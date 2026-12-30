@@ -177,7 +177,8 @@ impl ReaderBatchShape {
 /// then of the search's first read of the database (a sequence file that cannot be opened,
 /// `Subjects::sequence_file_read_error`; line WQA D10 round 6, review 4 M2), for the caller's
 /// `search_error` (`BatchSetUp::Fails`); `Searched` where the set-up passes with a valid context,
-/// `Unknown` for a `-matrix` that NCBI's tables do not have (or where the queries or the subjects' numbers cannot be read).
+/// `Unknown` for a `-matrix` that NCBI's tables do not have (or where the queries or the subjects'
+/// numbers cannot be read).
 /// NCBI splits no batch of two queries or more (`split::calculate_num_chunks`), and a refused
 /// batch that is set up holds two (line WQA D10 round 5, 2026-11-20).
 pub(crate) fn set_up_error(

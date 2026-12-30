@@ -108,11 +108,12 @@ fn the_rule_of_a_batch() {
             .join(name)
     };
     let (matrix, text, none) = (fixture("MYMAT"), fixture("TEXTF"), fixture("no_such_file"));
-    let error = |name: &str, file: Option<&Path>, answer: Option<bool>| {
+    let error_at = |compressed_word, name: &str, file: Option<&Path>, answer: Option<bool>| {
         batch_error(
             NamedMatrix {
                 name: name.as_bytes(),
                 file,
+                compressed_word,
                 program: "TBLASTX",
             },
             |_| Ok(answer.expect("the contexts are not asked for")),
@@ -120,6 +121,7 @@ fn the_rule_of_a_batch() {
         )
         .map(|error| error.to_string())
     };
+    let error = |name: &str, file, answer| error_at(None, name, file, answer);
     assert_eq!(error("pam30", None, None), None);
     for (name, file, status) in [
         ("FOO", None, -1),
@@ -153,5 +155,16 @@ fn the_rule_of_a_batch() {
             refusal.starts_with(text) && refusal.ends_with("not supported by LOSAT's TBLASTX"),
             "{name}: {refusal}"
         );
+        // The compressed lookup table, on which NCBI crashes without a valid context too.
+        let refusal = error_at(Some(5), name, file, Some(false)).unwrap();
+        assert_eq!(
+            refusal,
+            format!("-matrix {name} with the compressed lookup table (-word_size 5), with which NCBI BLAST+'s tblastx crashes, is not supported by LOSAT's TBLASTX")
+        );
+        let refusal = error_at(Some(5), name, file, Some(true)).unwrap();
+        assert!(refusal.starts_with(text), "{name}: {refusal}");
     }
+    assert_eq!(error_at(Some(5), "pam30", None, None), None);
+    let message = error_at(Some(5), "FOO", None, None).unwrap();
+    assert!(message.contains("Unknown error code -1"), "{message}");
 }

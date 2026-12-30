@@ -5730,8 +5730,8 @@ fn search_cli(
         read_queries, FastaInputSource, QueryEnd, QueryRecords, ReaderConfig,
     };
     // An ungapped search's `-matrix` that NCBI's tables do not have is looked for as a file with
-    // the settings' search when the options are resolved (`BlastpArgs::matrix_search`); the first
-    // query batch is refused then, and a run without a batch reads no file.
+    // the settings' search when the options are resolved (`BlastpArgs::matrix_search`); a
+    // query batch reads it (`ungapped_setup_failure`), and a run without a batch reads no file.
     args.matrix_search = Some(settings.matrix_search.clone());
     let mut resolved = args.check_options(outputs.diagnostics)?;
     // deltablast opens its domain database where its first domain search needs it.
@@ -13157,7 +13157,7 @@ fn call_window_pool(
 /// (`ungapped_setup_failure`).
 enum UngappedSetupFailure<'a> {
     /// The error of this batch at its score block (`common::unknown_matrix::batch_error`), after the
-    /// reports of the batches before (`matrix_setup_error`).
+    /// reports of the batches before (`reports_then_batch_error`).
     Matrix(&'a seq_range::RangedBatch, anyhow::Error),
     /// LOSAT's refusal of the first searched batch (after the reports of the batches before).
     Refusal(anyhow::Error),
@@ -13179,14 +13179,10 @@ fn ungapped_setup_failure<'a>(
     query_valid: &[bool],
     subject_source: BlastpSubjectSource<'_>,
 ) -> Option<UngappedSetupFailure<'a>> {
-    use crate::algorithm::common::unknown_matrix::{batch_error, NamedMatrix};
+    use crate::algorithm::common::unknown_matrix::batch_error;
     let args = call_in.args;
     if args.unknown_matrix {
-        let matrix = NamedMatrix {
-            name: &args.matrix_bytes,
-            file: args.matrix_file.as_deref(),
-            program: args.app.name(),
-        };
+        let matrix = args.named_matrix();
         let searched = query_batches
             .iter()
             .filter(|batch| !batch.searched.is_empty());

@@ -8,6 +8,7 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-523 (the score block of a
 //! query batch, then the Karlin blocks of its contexts)
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -51,6 +52,18 @@ fn run(
     threads: &str,
     batch_size: Option<&str>,
 ) -> Finished<Output, TempFile> {
+    let args = ["-outfmt", outfmt, "-num_threads", threads];
+    run_with(program, matrix.as_ref(), query, &args, batch_size)
+}
+
+/// `run` with the arguments `args`.
+fn run_with(
+    program: &str,
+    matrix: &OsStr,
+    query: &str,
+    args: &[&str],
+    batch_size: Option<&str>,
+) -> Finished<Output, TempFile> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -69,9 +82,10 @@ fn run(
         .env("BLASTMAT", dir())
         .current_dir(dir())
         .args([program, "-query", &format!("{kind}.{query}.fa")])
-        .args(["-subject", "sp.fa", "-matrix", matrix, "-outfmt", outfmt])
-        .args(["-ungapped", "-comp_based_stats", "0"])
-        .args(["-num_threads", threads])
+        .args(["-subject", "sp.fa", "-ungapped", "-comp_based_stats", "0"])
+        .arg("-matrix")
+        .arg(matrix)
+        .args(args)
         .stdin(Stdio::null())
         .output()
         .expect("run LOSAT");
@@ -179,6 +193,62 @@ fn a_matrix_file_decides_with_its_own_scores() {
             ends(&run(program, "ALL1", "v", "0", "1", None)),
             expected,
             "{case}"
+        );
+    }
+}
+
+// NCBI BLAST+ 2.17.0 crashes (exit status 139) on every batch with letters: its compressed lookup
+// table reads the matrix's frequency ratios. A batch that its score block fails comes first.
+#[test]
+fn the_compressed_lookup_table_is_refused_without_a_valid_context() {
+    for program in PROGRAMS {
+        let fast = format!("{program}-fast");
+        let sizes = [
+            (["-word_size", "5"], "5"),
+            (["-word_size", "7"], "7"),
+            (["-task", fast.as_str()], "5"),
+        ];
+        for (args, word) in sizes {
+            for matrix in ["IDENTITYX", "MYMAT", "ALL1"] {
+                for query in ["x", "xe"] {
+                    let output = run_with(program, matrix.as_ref(), query, &args, None);
+                    let refusal = format!(
+                        "Error: -matrix {matrix} with the compressed lookup table (-word_size {word}), with which NCBI BLAST+'s {program} crashes, is not supported by LOSAT's {}\n",
+                        program.to_uppercase()
+                    );
+                    let (status, _, err) = ends(&output);
+                    assert_eq!(
+                        (status, err),
+                        (Some(1), refusal),
+                        "{program} {args:?} {query}"
+                    );
+                }
+            }
+            let (status, _, err) = ends(&run_with(program, "TEXTF".as_ref(), "x", &args, None));
+            let error = "LOSAT engine error: Error: Unknown error code 2 \n";
+            assert_eq!(
+                (status, err.as_str()),
+                (Some(3), error),
+                "{program} {args:?}"
+            );
+        }
+    }
+}
+
+// NCBI BLAST+ 2.17.0 prints the bytes of the name as typed.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_utf8_is_printed_as_typed() {
+    use std::os::unix::ffi::OsStrExt;
+    for program in PROGRAMS {
+        let output = run_with(program, OsStr::from_bytes(b"IDENTITY\xff"), "x", &[], None);
+        assert_eq!(output.status.code(), Some(0), "{program}");
+        let report = output.stdout.as_slice();
+        let line = b"\nMatrix: IDENTITY\xff\n";
+        assert!(
+            report.windows(line.len()).any(|window| window == line),
+            "{program}: {}",
+            String::from_utf8_lossy(report)
         );
     }
 }

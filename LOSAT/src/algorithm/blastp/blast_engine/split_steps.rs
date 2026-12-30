@@ -17,7 +17,6 @@ use crate::algorithm::blastp::protein_query_split::{
     split_protein_batch, splits_query_batches, ProteinQueryChunk, ReadFails, SetupCheckFailure,
     SplitBatchSteps, UnmetChecks,
 };
-use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::app::ErrorAfterBatchReports;
@@ -656,9 +655,7 @@ pub(super) fn refused_batch_setup_error(
     // With a `-matrix` that NCBI's tables do not have, a name without a file fails the batch
     // whatever its letters (`ungapped_setup_failure`); else its letters decide, which `records` lack.
     if args.unknown_matrix {
-        let fails = ungapped_matrix(&args.matrix_bytes) == UngappedMatrix::Unknown
-            && args.matrix_file.is_none();
-        return if fails {
+        return if args.named_matrix().is_not_found() {
             BatchSetUp::Searched
         } else {
             BatchSetUp::Unknown

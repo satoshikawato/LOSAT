@@ -181,3 +181,18 @@ fn a_batch_with_a_valid_context_is_refused_after_the_reports_before() {
         }
     }
 }
+
+// NCBI BLAST+ 2.17.0 crashes (exit status 139) at the compressed lookup table.
+#[test]
+fn the_compressed_lookup_table_is_refused_without_a_valid_context() {
+    for (matrix, _) in REFUSALS {
+        for args in [["-word_size", "5"], ["-task", "tblastn-fast"]] {
+            let args = [&SUBJECT[..], &args].concat();
+            let (status, _, messages) = run(matrix, "x", &args, "1", None);
+            assert_eq!(status, Some(1), "{matrix} {messages}");
+            let refusal =
+                format!("-matrix {matrix} with the compressed lookup table (-word_size 5)");
+            assert!(messages.contains(&refusal), "{messages}");
+        }
+    }
+}

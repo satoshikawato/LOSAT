@@ -14,6 +14,7 @@ fn an_unknown_matrix_fails_each_query_with_the_warnings_of_its_setup() {
     let matrix = NamedMatrix {
         name: b"FOO",
         file: None,
+        compressed_word: None,
         program: "TBLASTN",
     };
     let error = check_unlisted_matrix(matrix, &queries, (None, 0), &[]).unwrap_err();

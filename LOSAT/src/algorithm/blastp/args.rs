@@ -3,7 +3,7 @@
 use anyhow::{bail, Result};
 use std::path::PathBuf;
 
-use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
+use crate::algorithm::common::unknown_matrix::{ungapped_matrix, NamedMatrix, UngappedMatrix};
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 
 pub use crate::blastinput::value_parsers::SegSpec as BlastpSegSpec;
@@ -1061,6 +1061,27 @@ impl ResolvedBlastpArgs {
             .map_or(self.matrix_name.as_str(), |formatter| {
                 formatter.matrix_name.as_str()
             })
+    }
+
+    /// `shown_matrix_name` in bytes: a name that is not UTF-8 is printed as typed in the pairwise
+    /// report's epilog. (A domain section's is one of the tables, a gapped search's.)
+    pub(crate) fn shown_matrix_bytes(&self) -> &[u8] {
+        match self.domain_formatter.as_deref() {
+            Some(formatter) => formatter.matrix_name.as_bytes(),
+            None => &self.matrix_bytes,
+        }
+    }
+
+    /// The matrix of an ungapped search as `common::unknown_matrix::batch_error` takes it.
+    pub(crate) fn named_matrix(&self) -> NamedMatrix<'_> {
+        NamedMatrix {
+            name: &self.matrix_bytes,
+            file: self.matrix_file.as_deref(),
+            compressed_word: (self.lookup_table_type
+                == BlastpLookupTableType::CompressedAaLookupTable)
+                .then_some(self.word_size as i32),
+            program: self.app.name(),
+        }
     }
 
     fn compute_traceback_hitlist_size(&self) -> usize {

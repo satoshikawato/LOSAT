@@ -3280,7 +3280,7 @@ fn write_tblastx_outputs(
                                 .map(|s_idx| run.subject_letters.length(s_idx) as i64)
                                 .sum(),
                         },
-                        matrix_name: Some(args.matrix_name().to_string()),
+                        matrix_name: Some(args.matrix_name_bytes().into_owned()),
                         word_threshold: args.word_threshold(),
                         // The window as given, signed: an imported strategy can carry a
                         // negative one, which the footer prints (`Window for multiple hits: -1`).
@@ -4879,6 +4879,8 @@ fn batch_matrix_error(
         NamedMatrix {
             name: &args.matrix_name_bytes(),
             file: args.matrix_file.as_deref(),
+            // TBLASTX's word sizes are 2 to 4.
+            compressed_word: None,
             program: args.app().name(),
         },
         // The frames as the batch's search has them (`search_query_batch`).

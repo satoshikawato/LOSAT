@@ -2492,7 +2492,10 @@ fn write_pairwise(
         database_total_letters: total_nt,
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2267
         // Matrix name from `GetMatrixName`, as typed.
-        matrix_name: Some(matrix_name.to_string()),
+        matrix_name: Some(match scoring.unlisted_matrix {
+            Some(matrix) => matrix.name.to_vec(),
+            None => matrix_name.as_bytes().to_vec(),
+        }),
         gap_open: scoring.gap_open,
         gap_extend: scoring.gap_extend,
         word_threshold: scoring.threshold,

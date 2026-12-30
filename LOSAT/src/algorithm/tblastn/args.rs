@@ -881,6 +881,7 @@ pub(super) fn search_settings(args: &ResolvedTblastnArgs) -> Result<SearchSettin
                 crate::algorithm::common::unknown_matrix::NamedMatrix {
                     name: args.matrix_name.as_bytes(),
                     file: args.matrix_file.as_deref(),
+                    compressed_word: args.compressed_lookup.then_some(args.word_size),
                     program: "TBLASTN",
                 }
             }),

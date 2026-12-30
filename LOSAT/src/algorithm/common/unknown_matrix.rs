@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use crate::blastinput::protein_options_check::compressed_lookup_refusal;
 use crate::config::ScoringMatrix;
 use crate::ncbi_str::scan_double;
 use crate::stats::karlin_calc::{
@@ -76,14 +77,30 @@ pub(crate) struct NamedMatrix<'a> {
     /// The file that NCBI finds for an `Unknown` name (`MatrixSearch::file`, looked up at the
     /// search's start); `None` without one.
     pub(crate) file: Option<&'a Path>,
+    /// The word size of a search with the compressed lookup table (`-word_size` 5 to 7), `None`
+    /// with another table.
+    pub(crate) compressed_word: Option<i32>,
     /// The running program's name in capitals.
     pub(crate) program: &'a str,
+}
+
+impl NamedMatrix<'_> {
+    /// Whether the score block finds neither a table nor a file, which fails a query batch whatever
+    /// its letters.
+    pub(crate) fn is_not_found(self) -> bool {
+        self.file.is_none() && ungapped_matrix(self.name) == UngappedMatrix::Unknown
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-501 (the score block's
 // status fails the batch, whatever its contexts), :515-523 (then each context's Karlin block)
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105,3136 (the length
 // adjustment of a valid context: a name without a statistics table leaves its arrays unset)
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:177-229 (then the lookup
+// table, also without a valid context)
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1308-1312 and
+// c++/src/algo/blast/core/blast_stat.c:4888-4898 (the compressed table reads the matrix's
+// frequency ratios)
 /// The error of a query batch at its score block for the matrix `matrix`, the one rule of the four
 /// programs. `None`: the batch goes on, with a matrix of the tables as ever; with another matrix it
 /// has no valid context, so it is not searched, its queries are reported without hits with NCBI's
@@ -95,7 +112,11 @@ pub(crate) struct NamedMatrix<'a> {
 ///   context, on which NCBI BLAST+ 2.17.0 crashes. `has_valid_context` answers it with
 ///   `BlockScores::is_valid_context` for the contexts as the batch's search would have them
 ///   (masked, of the searched strands); it is called for these matrices alone. Its own error is
-///   the batch's.
+///   the batch's. With the compressed lookup table NCBI crashes on the batch without a valid
+///   context too: it makes the table from the matrix's frequency ratios, which these have not.
+///
+/// One case is LOSAT's refusal where NCBI has an error of its own: a valid context and subjects
+/// without a letter (`The average subject length is too short`), a subject file made by hand.
 ///
 /// A program calls it for each batch where NCBI makes the score block: after the errors of a batch
 /// without a query and of one without letters, after the batch's reader messages, document start
@@ -109,6 +130,7 @@ pub(crate) fn batch_error(
     let NamedMatrix {
         name,
         file,
+        compressed_word,
         program,
     } = matrix;
     let scores = match (ungapped_matrix(name), file) {
@@ -129,7 +151,9 @@ pub(crate) fn batch_error(
         }
     };
     match has_valid_context(&scores) {
-        Ok(false) => None,
+        Ok(false) => compressed_word.map(|word| {
+            compressed_lookup_refusal(name, word, &program.to_ascii_lowercase(), program)
+        }),
         Ok(true) => Some(match file {
             Some(file) => anyhow::anyhow!(matrix_file_refusal(name, file, program)),
             None => identity_named_matrix_refusal(name, program),
@@ -194,7 +218,8 @@ impl BlockScores {
     ///
     /// NCBI's undefined behavior is not reproduced: a first line of more letters than the alphabet,
     /// and a score of a letter that is not ASCII, which NCBI writes out of its arrays' bounds, are
-    /// not a matrix here.
+    /// not a matrix here; a score that rounds to `BLAST_SCORE_MAX`, which NCBI leaves out of the
+    /// highest score and then counts past its array's end, has no frequency (`is_valid_context`).
     fn read(text: &[u8]) -> Result<Self, i32> {
         /// NCBI's line buffer without the NUL at its end.
         const LINE: usize = 514;

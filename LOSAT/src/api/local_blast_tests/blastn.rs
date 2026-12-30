@@ -628,11 +628,10 @@ fn hand_set_template_lookup_and_task_are_refused() {
             hits: None,
             observer: None,
         };
-        crate::api::local_blast::run_local_database_blastn(
-            args,
+        super::support::search_database_alone(
+            crate::cli::Commands::Blastn(args),
             &queries,
             &crate::api::QueryEnd::Input,
-            crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             &mut outputs,
         )
     };

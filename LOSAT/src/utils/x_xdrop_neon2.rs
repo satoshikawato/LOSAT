@@ -1,10 +1,9 @@
 //! LOSAT_X_DPNEON2 (a switch of the strict set: on unless `=0`, which leaves every call to the
-//! DPW128 / 128-bit NEON kernels): the 256-bit kernels of `x_xdrop_avx2.rs` on aarch64 NEON, each
-//! 256-bit vector held in two 128-bit registers: 16 lanes of 16 bits and 32 lanes of 8 bits, with
-//! (`TB`) and without the traceback. aarch64 only (NEON is a baseline feature of the targets).
+//! 128-bit kernels of `x_xdrop_w128.rs`): the 256-bit kernels of `x_xdrop_avx2.rs` on aarch64 NEON,
+//! each 256-bit vector held in two 128-bit registers: 16 lanes of 16 bits and 32 lanes of 8 bits,
+//! with (`TB`) and without the traceback. aarch64 only (NEON is a baseline feature of the targets).
 //! They run the recurrence of NCBI `ALIGN_EX` / `Blast_SemiGappedAlign` row by row, with the value
-//! representation of the 128-bit kernels, and return exactly the `XdropResult` and edit operations
-//! of those kernels.
+//! representation of `xdrop_simd.rs`.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:563-635
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:652-673
@@ -15,7 +14,7 @@
 //! band steps (16-bit: two 16-lane blocks per step while more than 16 lanes of the band are left,
 //! then 16-lane blocks with the stop test on the grid `first_b_index + 16k`; 8-bit: 32-lane blocks,
 //! then 16-lane blocks), so the same first and last survivors, cell count, best cell and traceback
-//! rows; the traceback walk is the 128-bit kernels' `finish`. What differs from that file:
+//! rows; the traceback walk is `finish`, as there. What differs from that file:
 //!
 //! 1. Registers. AVX2's low 128-bit half is `.0` of a `W`, its high half `.1`. Lane operations act
 //!    on both registers; the operations that cross the halves (one lane up, prefix maximum, last
@@ -27,8 +26,8 @@
 //!    lanes (16-bit) and 32 / 16 lanes (8-bit): `w[j] = v[j] + (j+1)*g` (no saturation: `v + L*g`
 //!    fits the unsigned lane, `v <= max - gap_open_extend`, checked, otherwise None), `pw` its
 //!    inclusive prefix maximum, `F[i] = sat(max(pw[i-1], carry) - i*g)` (`pw[-1]` = 0) and the next
-//!    carry `sat(max(carry, pw[L-1]) - L*g)`. That item shows these are the values of the 128-bit
-//!    kernel (and of the AVX2 file, whose form differs only in how the same maxima are grouped).
+//!    carry `sat(max(carry, pw[L-1]) - L*g)`. That item shows these are the values of the C loop
+//!    (the AVX2 file's form differs only in how the same maxima are grouped).
 //! 3. Lane masks. The any-lane test is `umaxv` over the two registers; lane positions (the cell of
 //!    a new best, the first and last survivor) come from a mask with 4 bits per lane (`shrn #4`),
 //!    the 16-bit lanes first narrowed to one byte each (`uzp1`).
@@ -42,6 +41,8 @@
 //!    and lowers `first`, `b_size`, `len2` and the buffers' write ends by
 //!    the same amount; the best cell and the traceback rows add `x_sh` back, so they keep absolute
 //!    columns, and the result is the same as with rows that hold every column.
+//! 6. Row end: E right of the last survivor is cleared after the row; the AVX2 file's 16-bit lanes
+//!    and its `EM` instances store it as 0 in the block instead.
 //!
 //! Index bytes of 32 and up (the fence sentinel, letters the kernel declines, columns past the
 //! band) give 0 through `tbl`; they reach only lanes the kernels mask or do not read, as in the
@@ -82,8 +83,8 @@ static HPM16: [i16; 8] = [-1, 0, 0, 0, 0, 0, 0, 0];
 static HPM8: [u8; 16] = [255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// No NCBI counterpart: LOSAT_X_DPNEON2, a switch of the strict set: on unless `LOSAT_X_DPNEON2=0`,
-/// which leaves the calls to the DPW128 / 128-bit NEON kernels. The two-register kernels run first
-/// on aarch64 (`x_extra_switches` in `xdrop_simd.rs`, which reads this once).
+/// which leaves the calls to the 128-bit kernels (`x_xdrop_w128.rs`). The two-register kernels run
+/// first on aarch64 (`x_extra_switches` in `xdrop_simd.rs`, which reads this once).
 pub(super) fn switch_on() -> bool {
     crate::utils::xswitch::on("LOSAT_X_DPNEON2")
 }
@@ -91,8 +92,7 @@ pub(super) fn switch_on() -> bool {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:766-770
 /// Dispatch point of these kernels: `tb == false` is the score-only recurrence
 /// (`Blast_SemiGappedAlign`, `s_BlastAlignPackedNucl`), `tb == true` is `ALIGN_EX`. The lane width
-/// is the one the 128-bit dispatch would choose (`fits_8bit`). None: not handled here; the caller
-/// runs the next dispatch.
+/// is that of `fits_8bit`. None: not handled here; the caller runs the 128-bit kernels.
 ///
 /// # Safety
 /// NEON (a baseline feature of the aarch64 targets).
@@ -447,7 +447,7 @@ neon_block! {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,563,638,652-673
 // The whole DP on 16-bit lanes, the steps of `align16` of the AVX2 file in the same order (row 0,
 // then per row: column residues, fence, row table, rebase, blocks, band update). None for a
-// problem the lanes do not hold (the caller then runs the next dispatch).
+// problem the lanes do not hold (the caller then runs the 128-bit kernels).
 unsafe fn align16<const TB: bool, const NIB: bool>(
     q: &RowSeq<'_>,
     s: &ColSeq<'_>,

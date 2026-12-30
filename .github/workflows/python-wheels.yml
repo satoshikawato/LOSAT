@@ -93,18 +93,14 @@ jobs:
           ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]'
           || '["ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025", "macos-15", "macos-15-intel"]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # "Build the wheel" alone took 37 to 86 minutes on macos-15-intel in December 2026
+    # (LOSAT's library and the link: the dependencies are 4 of the 86). At 90 minutes the job was
+    # cancelled (run 52293360640), and a run that uploads needs all five wheels.
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
     steps:
-      # The smoke's inputs are compared byte for byte; keep Git for Windows from turning them into
-      # CRLF (as in platform-checks.yml).
-      - name: Check out without line-ending conversion
-        if: runner.os == 'Windows'
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable

@@ -85,7 +85,7 @@ fn the_kway_merge_is_the_stable_sort_of_the_concatenation() {
         sorted.iter_mut().for_each(XUnitSort::x_sort);
         let unit_free = |lists: Vec<Vec<InitHSP>>| {
             // `InitHSP::init_hsp` does not read the unit; any `XExpand` of an empty subject.
-            let frames: [QueryFrame; 0] = [];
+            let frames: [OwnedFrame; 0] = [];
             let inp = XSubject {
                 s_frames_preliminary: &frames,
                 s_frames: &frames,
@@ -128,7 +128,7 @@ fn the_kway_merge_of_a_large_frame_has_the_mapped_capacity() {
         .collect();
     let mut expected: Vec<InitHSP> = lists.concat();
     expected.sort_by(score_compare_init_hsps_ncbi);
-    let frames: [QueryFrame; 0] = [];
+    let frames: [OwnedFrame; 0] = [];
     let inp = XSubject {
         s_frames_preliminary: &frames,
         s_frames: &frames,

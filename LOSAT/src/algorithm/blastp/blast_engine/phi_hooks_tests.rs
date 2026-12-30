@@ -7,7 +7,7 @@ fn frames(lengths: &[usize]) -> Vec<Vec<QueryFrame>> {
         .map(|&aa_len| {
             vec![QueryFrame {
                 frame: 1,
-                aa_seq: vec![0; aa_len + 2],
+                aa_seq: vec![0; aa_len + 2].into(),
                 aa_seq_nomask: None,
                 aa_len,
                 orig_len: aa_len,
@@ -1021,6 +1021,7 @@ fn matching_ids_are_refused_by_the_neighbours_of_each_pattern_occurrence() {
             phi
         });
         let checked = titles.check_joined_hits(
+            0,
             (&lists, phi.as_ref()),
             (
                 crate::algorithm::common::database::JoinedHits {

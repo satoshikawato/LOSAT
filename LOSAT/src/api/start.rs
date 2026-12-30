@@ -173,6 +173,13 @@ pub(crate) struct CallStart {
     /// The diagnostic stream of NCBI's main thread of the call's run (`ncbi_exception::MainDiag`),
     /// which the call's code reads where it runs (`CallStart::enter`).
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+    /// The call's databases (line LIB-SESSION `Held`, `api::held`): opened by the call's first
+    /// search of a `-db` and read by its later ones (`run`'s groups and reruns, its formats' runs
+    /// alone, the batches of `run_batches`), as the command line's run opens its database once for
+    /// all its batches. `AssertUnwindSafe`: a search takes its database out of its slot and gives it
+    /// back after it (`common::held_database::HeldDatabase::open`, `give_back`), so a search that
+    /// panics drops the database it read and the slot holds only one that no search was reading.
+    databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
     /// not keep the target (`log`).
@@ -282,6 +289,7 @@ impl CallStart {
             dry_run: search.dry_run(),
             command: std::panic::AssertUnwindSafe(command),
             diag,
+            databases: Default::default(),
         })
     }
 
@@ -316,6 +324,25 @@ impl CallStart {
     /// without them.
     pub(crate) fn settings(&self) -> ApplicationSettings {
         self.settings.clone()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
+    // NCBI's `Run` holds the database's adapter in a local variable, which goes at the
+    // run's end, after its last batch; here a caller can hold the iterator of the batches longer.
+    /// No search of the call follows: its databases are closed.
+    pub(super) fn end_searches(&mut self) {
+        self.databases = Default::default();
+    }
+
+    /// The call's databases, which every search of the call reads (`api::held`).
+    pub(crate) fn databases(&mut self) -> &mut super::held::HeldDatabases {
+        &mut self.databases
+    }
+
+    /// The call's parsed argv (`command_ref`) with its databases (`databases`), for a reading of
+    /// the command that reads the call's database (`batches::batch_sizes`).
+    pub(super) fn command_and_databases(&mut self) -> (&Commands, &mut super::held::HeldDatabases) {
+        (&self.command.0, &mut self.databases)
     }
 
     /// Gives the search of records `command` the call's settings for the file of its `-matrix`

@@ -42,8 +42,8 @@ type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
 
 /// `seed_stage_of` in the instance of `lean` (LOSAT_X_FOLDLEAN) and of the table's memo
 /// (LOSAT_X_DIAGLV2), with LOSAT_X_DCSEEDLEAN's stage or not (`lists`), whatever the
-/// environment says (`seed_stage` reads the switches), after the memo is made again at the
-/// stage's start as `seed_stage` does.
+/// environment says (`seed_stage` reads the switches), after the memo is made again where
+/// the reference fold left the mark, as `seed_stage` does.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -59,7 +59,7 @@ fn stage_of(
     fold_part: Option<part::FoldPart<'_>>,
 ) -> StageStats {
     if !hash.x_last.is_empty() {
-        hash.x_lv2_reset();
+        hash.x_lv2_begin();
     }
     match (lean, !hash.x_last.is_empty()) {
         (false, false) => seed_stage_of::<false, false, false>(
@@ -295,6 +295,7 @@ fn inputs<'a>(
         small_na_word: false,
         diagnostics: false,
         one_subject_owner: true,
+        ranges_can_step_back: false,
         timing: None,
     }
 }
@@ -590,9 +591,9 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                         expected_hash.offset = xc.diag_offset as i32;
                         let mut hits = Vec::new();
                         if stage {
-                            // as `seed_stage`: the memo made again at the stage's start
+                            // as `seed_stage`: the memo made again after the reference fold
                             if memo {
-                                expected_hash.x_lv2_reset();
+                                expected_hash.x_lv2_begin();
                             }
                             fold_serial(
                                 false,
@@ -605,6 +606,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                             );
                         } else {
                             fold_memo_free(xc, &mut expected_hash, &mut hits);
+                            expected_hash.x_memo_left = true;
                         }
                         let keys = hits.iter().map(key).collect::<Vec<_>>();
                         if levels {
@@ -683,6 +685,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                     assert_eq!(stats.counts.seeds, seeds.len() as u64, "{at}");
                                 } else {
                                     fold_memo_free(xc, &mut hash, &mut hits);
+                                    hash.x_memo_left = true;
                                 }
                                 let (keys, state, max_level, x_last) = &expected[chunk];
                                 assert_eq!(
@@ -1500,7 +1503,7 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
 // of `-db` with `-db_soft_mask` keeps its stored masks' order (`subject_split.rs`): `mask_case`'s
 // ranges rotated, reversed, two swapped, or one starting a position before the last position of
 // the one before. The seeds' S then steps back, and the decision of `run` (`latest_bound`, then
-// `latest_ranges_ascend`) sends the chunk to the chains. At the edges of the rule the ranges in
+// `ranges_can_step_back`, set here for these ranges) sends the chunk to the chains. At the edges of the rule the ranges in
 // order, unmasked, touching (a range starting at the last position of the one before) or with a
 // range too short to scan placed out of order keep S from stepping back and take the maps. Seed by
 // seed the fold the decision picks makes the reads, inserts and hits of the reference fold on the
@@ -1605,15 +1608,17 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
             }
             for w in [template_length + 1, 40] {
                 let at = format!("case {case_no} {name} w {w}");
-                let x = inputs(&c, &lookup, diag_offset, w);
+                let x = Inputs {
+                    ranges_can_step_back: steps_back,
+                    ..inputs(&c, &lookup, diag_offset, w)
+                };
                 let lv = super::super::super::x_diag_lv::LvSeeds::new(true, template_length, w);
                 assert_eq!(
                     latest_ranges_ascend(&x, template_length),
                     !steps_back,
                     "{at}"
                 );
-                let decided =
-                    latest_bound(&x).filter(|_| latest_ranges_ascend(&x, template_length));
+                let decided = latest_bound(&x).filter(|_| !x.ranges_can_step_back);
                 assert_eq!(decided.is_none(), steps_back, "{at}: the decision");
                 // the reference: the chains, seed by seed
                 let mut hash = plain_table(w, diag_offset as i32);

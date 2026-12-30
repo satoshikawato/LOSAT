@@ -669,6 +669,8 @@ pub(crate) trait RedoSubject<'a>: Copy {
     type Instance: RedoInstance;
     /// The letters an HSP of `frame` aligns to, as the redo's subject `subject` holds them.
     fn frame_letters(self, subject: &'a [u8], frame: i32) -> &'a [u8];
+    /// The SEG intervals of the frames (`x_frame_seg`); none for a protein subject.
+    fn frame_segs(self) -> &'a [FrameSeg];
     /// The redo of one match of this subject: `RedoMatch::redo_match` (a protein subject) or
     /// `RedoMatch::redo_windows` (frames).
     fn redo(
@@ -708,6 +710,11 @@ impl<'a> RedoSubject<'a> for ProteinSubject {
         subject
     }
 
+    #[inline(always)]
+    fn frame_segs(self) -> &'a [FrameSeg] {
+        &[]
+    }
+
     fn redo(
         self,
         matching: &RedoMatch<'_>,
@@ -739,6 +746,8 @@ impl<'a> RedoSubject<'a> for ProteinSubject {
 #[derive(Clone, Copy)]
 pub(crate) struct FrameSubject<'a> {
     pub(crate) frames: &'a [&'a [u8]],
+    /// The frames' SEG intervals, by context (`RpsQuery::segs`).
+    pub(crate) segs: &'a [FrameSeg],
 }
 
 impl<'a> RedoSubject<'a> for FrameSubject<'a> {
@@ -746,6 +755,11 @@ impl<'a> RedoSubject<'a> for FrameSubject<'a> {
 
     fn frame_letters(self, _subject: &'a [u8], frame: i32) -> &'a [u8] {
         self.frames[crate::core::blast_util::frame_to_context(frame)]
+    }
+
+    #[inline(always)]
+    fn frame_segs(self) -> &'a [FrameSeg] {
+        self.segs
     }
 
     fn redo(
@@ -825,7 +839,7 @@ fn translation_buffer_counts<C: RedoInstance>(
 /// `frame`'s letters. `end` may lie before `begin` (`end - begin` is NCBI's length, then below 0:
 /// `rpstblastn -strand`, whose translation buffer is shorter than `GET_NUCL_LENGTH` assumes). A
 /// protein subject's window (the whole sequence) is never read.
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct SubjectWindow {
     begin: i32,
     end: i32,
@@ -1202,9 +1216,9 @@ impl RedoMatch<'_> {
     ) -> Option<(BlastpHspList, i32, f64)> {
         // A protein subject is one window, the whole subject (`s_WindowsFromProteinAligns`).
         let alignments = if S::Instance::SUBJECT_IS_TRANSLATED {
-            self.redo_frame_windows::<S>(run, hsps, subject)
+            self.redo_frame_windows(run, hsps, subject, kind)
         } else {
-            self.redo_window::<S>(run, hsps, subject, SubjectWindow::default(), None)
+            self.redo_window(run, hsps, subject, kind, SubjectWindow::default(), None)
         };
         self.evaluate_windows::<S::Instance, S>(run, oid, hsps, subject, kind, alignments)
     }
@@ -1352,6 +1366,7 @@ impl RedoMatch<'_> {
         run: &mut RedoRun<'_>,
         hsps: &[BlastpPreliminaryHsp],
         subject: &'a [u8],
+        kind: S,
     ) -> Vec<Align> {
         let mut alignments: Vec<Align> = Vec::new();
         for (window, order) in
@@ -1359,7 +1374,7 @@ impl RedoMatch<'_> {
         {
             let window_hsps: Vec<BlastpPreliminaryHsp> = order.iter().map(|&k| hsps[k]).collect();
             alignments =
-                self.redo_window::<S>(run, &window_hsps, subject, window, Some(alignments));
+                self.redo_window(run, &window_hsps, subject, kind, window, Some(alignments));
         }
         alignments
     }
@@ -1367,7 +1382,7 @@ impl RedoMatch<'_> {
     /// The redo of one window of `Blast_RedoOneMatch` (`redo_one_match`'s steps, cited there;
     /// `window`, whose alignments are `hsps` in their order): the list of the windows before
     /// (`before`, none for the first) with the window's distinct redone alignments at its head. A
-    /// translated subject's range is the window of its frame (`frame_range`), and the matrix is
+    /// translated subject's range is the window of its frame (`window_letters`), and the matrix is
     /// adjusted for each alignment that is not contained, to the composition around it in the
     /// window (`s_GetComposition`, `window_composition`).
     fn redo_window<'a, S: RedoSubject<'a>>(
@@ -1375,6 +1390,7 @@ impl RedoMatch<'_> {
         run: &mut RedoRun<'_>,
         hsps: &[BlastpPreliminaryHsp],
         subject: &'a [u8],
+        kind: S,
         window: SubjectWindow,
         before: Option<Vec<Align>>,
     ) -> Vec<Align> {
@@ -1385,6 +1401,7 @@ impl RedoMatch<'_> {
         let mut alignments: Vec<Align> = before.unwrap_or_default();
         let mut matrix_adjust_rule = EMatrixAdjustRule::DontAdjustMatrix;
         let mut subject_data: Vec<u8> = Vec::new();
+        let mut window_data = WindowLetters::default();
         let mut near_identical = true;
         let mut old_near_identical = false;
         let mut subject_maybe_biased = true;
@@ -1406,10 +1423,12 @@ impl RedoMatch<'_> {
             }
             if hsp_index == 0 || (subject_maybe_biased && near_identical != old_near_identical) {
                 if S::Instance::SUBJECT_IS_TRANSLATED {
-                    subject_data = frame_range::<S::Instance>(
+                    window_data = window_letters::<S::Instance>(
                         run,
                         subject,
+                        kind.frame_segs(),
                         window,
+                        hsps.iter(),
                         &incoming[0],
                         near_identical,
                         &mut subject_maybe_biased,
@@ -1426,9 +1445,9 @@ impl RedoMatch<'_> {
                 }
             }
             // A protein subject's range holds its letters between two sentinel bytes
-            // (`subject_range`).
+            // (`subject_range`); a translated subject's window is in `window_data`.
             let subject_letters: &[u8] = if S::Instance::SUBJECT_IS_TRANSLATED {
-                &subject_data
+                &[]
             } else {
                 &subject_data[1..subject_data.len() - 1]
             };
@@ -1439,7 +1458,7 @@ impl RedoMatch<'_> {
                     || near_identical != old_near_identical
                 {
                     let subject_composition = if S::Instance::SUBJECT_IS_TRANSLATED {
-                        window_composition::<S::Instance>(&subject_data, window, in_align)
+                        window_composition::<S::Instance>(window_data.bytes(), window, in_align)
                     } else {
                         read_aa_composition(subject_letters)
                     };
@@ -1474,7 +1493,7 @@ impl RedoMatch<'_> {
                             run,
                             &hsps[hsp_index],
                             matrix_adjust_rule,
-                            &subject_data,
+                            window_data.bytes(),
                             window,
                         )
                     } else {
@@ -1674,14 +1693,32 @@ fn frame_windows<C: RedoInstance>(
         .collect()
 }
 
+/// The letters of the frame `frame` of a translated subject as NCBI finds them in the translation
+/// buffer `subject` (`GET_TRANSLATED_LENGTH` letters of `GET_NUCL_LENGTH` of the buffer's length,
+/// after the earlier frames' lengths plus a sentinel each; inside `subject`, `frame_range`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1610-1623
+fn frame_letters_in_buffer(subject: &[u8], frame: i32) -> &[u8] {
+    let f = get_seq_frame(frame);
+    let nucl_length = get_nucl_length(subject.len() as i32);
+    let frame_length = get_translated_length(nucl_length, f) as usize;
+    if frame_length == 0 {
+        return &[];
+    }
+    let offset: usize = (0..f)
+        .map(|i| get_translated_length(nucl_length, i) as usize + 1)
+        .sum();
+    &subject[offset..offset + frame_length]
+}
+
 /// `s_SequenceGetProteinRange` of a translated subject (`self->index` below 0, `align->frame`
 /// not 0) for the window `window` whose first alignment is `window_align`: NCBI's buffer of the
 /// translation buffer's length plus 2 bytes (`calloc`), whose second byte on holds the frame's
-/// letters as NCBI finds them in `subject` (`GET_TRANSLATED_LENGTH` letters of `GET_NUCL_LENGTH`
-/// of the buffer's length, after the earlier frames' lengths plus a sentinel each), masked by SEG
-/// unless the window's first alignment is near identical (`s_TestNearIdentical` on that buffer);
-/// then the byte before the window is zeroed (the fit: the window's letters start at byte
-/// `1 + window.begin`).
+/// letters (`frame_letters_in_buffer`), masked by SEG unless the window's first alignment is near
+/// identical (`s_TestNearIdentical` on that buffer); then the byte before the window is zeroed
+/// (the fit: the window's letters start at byte `1 + window.begin`). `LOSAT_X_RPSSEGONCE=0` runs
+/// it for each window; the default's bytes are its part around the window
+/// (`x_frame_seg::window_range`).
 ///
 /// Every read is inside `subject` and the buffer, also where NCBI's frame arithmetic does not
 /// match the buffer (`-strand plus|minus`, whose buffer holds three frames): with `nl` the
@@ -1702,15 +1739,9 @@ fn frame_range<C: RedoInstance>(
 ) -> Vec<u8> {
     let length = subject.len();
     let mut buffer = vec![0u8; length + 2];
-    let f = get_seq_frame(window_align.frame);
-    let nucl_length = get_nucl_length(length as i32);
-    let frame_length = get_translated_length(nucl_length, f) as usize;
-    if frame_length > 0 {
-        let offset: usize = (0..f)
-            .map(|i| get_translated_length(nucl_length, i) as usize + 1)
-            .sum();
-        buffer[1..1 + frame_length].copy_from_slice(&subject[offset..offset + frame_length]);
-    }
+    let frame_letters = frame_letters_in_buffer(subject, window_align.frame);
+    let frame_length = frame_letters.len();
+    buffer[1..1 + frame_length].copy_from_slice(frame_letters);
     if *subject_maybe_biased {
         // `s_TestNearIdentical` reads the buffer (not only the frame's letters) at the window's
         // first alignment.
@@ -1730,11 +1761,11 @@ fn frame_range<C: RedoInstance>(
 }
 
 /// `s_GetComposition` of a translated subject: the composition of the letters of `window`
-/// (in `data`, `frame_range`'s buffer) around the alignment `align` (`Blast_GetCompositionRange`
-/// of its range in the window's `end - begin` letters). Where the window holds fewer letters
-/// than the alignment reaches (`-strand plus|minus`), NCBI's range ends at the alignment's end
-/// (the scan to the right stops at once): the letters read here reach that end, which stays
-/// inside the buffer (`frame_range`).
+/// (in `data`, after the byte before the window: `WindowLetters::bytes`) around the alignment
+/// `align` (`Blast_GetCompositionRange` of its range in the window's `end - begin` letters). Where
+/// the window holds fewer letters than the alignment reaches (`-strand plus|minus`), NCBI's range
+/// ends at the alignment's end (the scan to the right stops at once): the letters read here reach
+/// that end, which stays inside `data` (`letters_end`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:921-936
 /// `C`, the redo's instance, keeps each instance's own copy (`translation_buffer_counts`).
@@ -1746,7 +1777,7 @@ fn window_composition<C: RedoInstance>(
     let length = (window.end - window.begin).max(0) as usize;
     let start = (align.match_start - window.begin) as usize;
     let finish = (align.match_end - window.begin) as usize;
-    let letters = &data[1 + window.begin as usize..][..length.max(finish)];
+    let letters = &data[1..][..length.max(finish)];
     let (left, right) = blast_get_composition_range(letters, start, finish)
         .expect("an alignment's range lies in the letters read");
     read_aa_composition(&letters[left..right])
@@ -1760,10 +1791,10 @@ fn profile_starts(reads: &dyn TraceReads, hsp: &BlastpPreliminaryHsp) -> bool {
 }
 
 /// `s_RedoOneAlignment` in a window of a translated subject: the gapped alignment of the
-/// preliminary HSP `hsp` from its gapped start on the window's letters (in `data`,
-/// `frame_range`'s buffer; `end - begin` of them, none where the window ends before it begins:
-/// then only the left extension runs, NCBI's `s_start < s_length` failing), shifted back into the
-/// frame (`s_NewAlignmentFromGapAlign`).
+/// preliminary HSP `hsp` from its gapped start on the window's letters (in `data`, after the byte
+/// before the window: `WindowLetters::bytes`; `end - begin` of them, none where the window
+/// ends before it begins: then only the left extension runs, NCBI's `s_start < s_length` failing),
+/// shifted back into the frame (`s_NewAlignmentFromGapAlign`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1925-1926
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1760-1765
@@ -1779,7 +1810,7 @@ fn redo_window_alignment(
     }
     let traced = pssm_gapped_alignment_with_traceback(
         &run.matrix,
-        &data[1 + window.begin as usize..],
+        &data[1..],
         (window.end - window.begin).max(0) as usize,
         hsp.gapped_query_start as usize,
         (hsp.gapped_subject_start - window.begin) as usize,
@@ -2053,6 +2084,10 @@ fn reap_contained<C: RedoInstance>(redone: &mut Vec<Redone>) {
 // `Blast_RedoOneMatchSmithWaterman` in the place of `Blast_RedoOneMatch` (series PR, item
 // PS11c-3: RPS-BLAST's redo).
 pub(crate) mod smith_waterman;
+
+// LOSAT_X_RPSSEGONCE: a translated subject's windows, with SEG once for each frame.
+pub(crate) mod x_frame_seg;
+use x_frame_seg::{window_letters, FrameSeg, WindowLetters};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3447-3449,3735-3738
 // (cited in the module): NCBI splits the loop over the matches between its threads; the windows

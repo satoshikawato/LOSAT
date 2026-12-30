@@ -1,5 +1,5 @@
 use super::*;
-use crate::seqid::model::Dbtag;
+use crate::seqid::model::{Dbtag, IdPat, ObjectId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
 
 fn domain(tag: i32) -> ParsedSeqId {
     ParsedSeqId::General(Dbtag {
@@ -11,6 +11,44 @@ fn domain(tag: i32) -> ParsedSeqId {
 /// A hit of the domain `tag` with segments `(query_start, subject_start, len)`.
 fn hit(tag: i32, e_value: f64, segments: &[(i32, i32, i32)]) -> Hit {
     hit_of_segments(domain(tag), tag as u32, e_value, segments.iter().copied())
+}
+
+/// A hit of the domain `id` (OID `oid`) with segments `(query_start, subject_start, len)`.
+fn id_hit(id: &ParsedSeqId, oid: u32, e_value: f64, segments: &[(i32, i32, i32)]) -> Hit {
+    hit_of_segments(id.clone(), oid, e_value, segments.iter().copied())
+}
+
+fn genbank(accession: &str, version: Option<i32>) -> ParsedSeqId {
+    ParsedSeqId::Genbank(TextseqId {
+        accession: Some(accession.as_bytes().to_vec()),
+        version,
+        ..Default::default()
+    })
+}
+
+fn pdb(mol: &str, chain_id: &str) -> ParsedSeqId {
+    ParsedSeqId::Pdb(PdbSeqId {
+        mol: mol.as_bytes().to_vec(),
+        chain: None,
+        rel: None,
+        chain_id: Some(chain_id.as_bytes().to_vec()),
+    })
+}
+
+/// The `patent` id of sequence `seqid` of the US patent `number`.
+fn patent(seqid: i32, number: &str) -> ParsedSeqId {
+    ParsedSeqId::Patent(PatentSeqId {
+        seqid,
+        cit: IdPat {
+            country: b"US".to_vec(),
+            id: PatentNumber::Number(number.as_bytes().to_vec()),
+            doc_type: None,
+        },
+    })
+}
+
+fn oids(hits: &[Hit]) -> Vec<u32> {
+    hits.iter().map(|h| h.oid).collect()
 }
 
 fn spans(hit: &Hit) -> Vec<(i32, i32, i32, i32)> {
@@ -69,21 +107,25 @@ fn a_hit_without_an_e_value_is_ncbis_error() {
 
 #[test]
 fn seq_ids_order_local_before_general_and_integers_before_strings() {
+    // The shared `CSeq_id::CompareOrdered` by which the domain hits are sorted.
     let local = ParsedSeqId::Local(ObjectId::Id(9));
-    assert_eq!(compare_ordered(&local, &domain(1)), Ordering::Less);
-    assert_eq!(compare_ordered(&domain(2), &domain(10)), Ordering::Less);
+    assert_eq!(compare_ordered(&local, &domain(1)), Some(Ordering::Less));
+    assert_eq!(
+        compare_ordered(&domain(2), &domain(10)),
+        Some(Ordering::Less)
+    );
     let text = ParsedSeqId::General(Dbtag {
         db: b"cdd".to_vec(),
         tag: ObjectId::Str(b"abc".to_vec()),
     });
     // The database name compares without case; an integer tag sorts before a string.
-    assert_eq!(compare_ordered(&domain(5), &text), Ordering::Less);
+    assert_eq!(compare_ordered(&domain(5), &text), Some(Ordering::Less));
     // A string that reads as an integer is the integer.
     let numeric = ParsedSeqId::General(Dbtag {
         db: b"CDD".to_vec(),
         tag: ObjectId::Str(b"7".to_vec()),
     });
-    assert_eq!(compare_ordered(&numeric, &domain(7)), Ordering::Equal);
+    assert_eq!(compare_ordered(&numeric, &domain(7)), Some(Ordering::Equal));
 }
 
 #[test]
@@ -147,15 +189,92 @@ fn hits_of_one_domain_with_one_evalue_keep_the_order_of_the_search() {
 }
 
 #[test]
-fn an_id_that_is_not_local_or_general_is_refused() {
-    let genbank = ParsedSeqId::Genbank(Default::default());
+fn a_worse_hit_of_one_genbank_domain_inside_the_better_one_is_dropped() {
+    let gb = genbank("AB600001", Some(1));
     let hits = vec![
-        hit_of_segments(genbank.clone(), 0, 1e-5, [(0, 0, 5)]),
-        hit_of_segments(genbank, 1, 1e-6, [(0, 0, 5)]),
+        id_hit(&gb, 1, 1e-5, &[(5, 5, 10)]),
+        id_hit(&gb, 1, 1e-9, &[(0, 0, 20)]),
+    ];
+    let kept = remove_multiple_cd_hits(hits).expect("one domain");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].e_value, 1e-9);
+}
+
+#[test]
+fn genbank_domains_sort_by_accession_and_before_pdb_ones() {
+    // `CSeq_id::CompareOrdered`: the kind of id first (`genbank` before `pdb`), then the
+    // accession; hits of different domains on the same columns do not trim each other.
+    let hits = vec![
+        id_hit(&pdb("1AB1", "A"), 3, 1e-20, &[(0, 0, 20)]),
+        id_hit(&genbank("AB600003", Some(1)), 2, 1e-12, &[(0, 0, 20)]),
+        id_hit(&genbank("AB600001", Some(1)), 1, 1e-6, &[(0, 0, 20)]),
+    ];
+    let kept = remove_multiple_cd_hits(hits).expect("three domains");
+    assert_eq!(oids(&kept), [1, 2, 3]);
+    assert!(kept.iter().all(|h| spans(h) == [(0, 20, 0, 20)]));
+}
+
+#[test]
+fn patent_ids_of_one_sequence_number_of_two_patents_are_refused() {
+    // NCBI orders them by their addresses in memory.
+    let hits = vec![
+        id_hit(&patent(1, "5000000"), 1, 1e-6, &[(0, 0, 5)]),
+        id_hit(&patent(1, "5000001"), 2, 1e-9, &[(0, 0, 5)]),
     ];
     assert!(matches!(
         remove_multiple_cd_hits(hits),
-        Err(CddRefusal::IdKind(_))
+        Err(CddRefusal::PatentOrder(_, _))
+    ));
+    // One patent's sequence is one domain; other sequence numbers sort by their number.
+    let hits = vec![
+        id_hit(&patent(2, "5000000"), 3, 1e-9, &[(0, 0, 20)]),
+        id_hit(&patent(1, "5000000"), 2, 1e-6, &[(5, 5, 10)]),
+        id_hit(&patent(1, "5000000"), 1, 1e-9, &[(0, 0, 20)]),
+    ];
+    let kept = remove_multiple_cd_hits(hits).expect("two domains");
+    assert_eq!(oids(&kept), [1, 3]);
+}
+
+#[test]
+fn ids_that_match_but_sort_apart_are_refused() {
+    // `gb|AB600001|` matches `gb|AB600001.1|` (a version on one side only) but sorts before it.
+    let hits = vec![
+        id_hit(&genbank("AB600001", Some(1)), 1, 1e-9, &[(0, 0, 5)]),
+        id_hit(&genbank("AB600001", None), 2, 1e-6, &[(0, 0, 5)]),
+    ];
+    assert_eq!(
+        remove_multiple_cd_hits(hits),
+        Err(CddRefusal::IdOrder(
+            "gb|AB600001|".to_string(),
+            "gb|AB600001.1|".to_string()
+        ))
+    );
+    // A `genbank` and an `embl` id of one accession match but sort by their kind.
+    let embl = ParsedSeqId::Embl(TextseqId {
+        accession: Some(b"AB600001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let hits = vec![
+        id_hit(&embl, 1, 1e-9, &[(0, 0, 5)]),
+        id_hit(&genbank("AB600001", Some(1)), 2, 1e-6, &[(0, 0, 5)]),
+    ];
+    assert!(matches!(
+        remove_multiple_cd_hits(hits),
+        Err(CddRefusal::IdOrder(_, _))
+    ));
+}
+
+#[test]
+fn ids_that_sort_as_one_but_do_not_match_are_refused() {
+    // `CompareOrdered` compares a PDB molecule without case, `Match` with it.
+    let hits = vec![
+        id_hit(&pdb("1abc", "A"), 1, 1e-9, &[(0, 0, 5)]),
+        id_hit(&pdb("1ABC", "A"), 2, 1e-6, &[(0, 0, 5)]),
+    ];
+    assert!(matches!(
+        remove_multiple_cd_hits(hits),
+        Err(CddRefusal::IdOrder(_, _))
     ));
 }
 

@@ -63,21 +63,11 @@
 //!   `(best + length) >> 32`. The walk keeps no offset of the best beside the key. The word loop
 //!   is `W` such steps (the word size) from 0 (its `right_d` is the length of its best); the
 //!   reference's has no stop, and where this one leaves early the word is read again from its
-//!   first letter (`word_and_left`, below).
-//! * The left walk does not read the word again. The reference starts it at the last letter of the
-//!   word's best and walks down through the word's first `right_d` letters, whose scores the word
-//!   loop has just added. With `F(i)` the word loop's key after `i` letters (`F(0)` 0, `F(right_d)`
-//!   its best), the walk's key once it has taken the letters down to letter `j` is
-//!   `F(right_d) - F(j)`: the score of letters `j` to `right_d - 1`, less one for each of them. So
-//!   its key before the word is `F(right_d)`, and its best there (0 before its first step
-//!   included, the first of equal scores) is `F(right_d)` less the smallest `F(j)`, `j <=
-//!   right_d`, of equal scores the later: the smaller key. The path takes the walk up there, one
-//!   letter before the word, a position that does not depend on `right_d`. That is the reference's
-//!   walk unless the walk stops inside the word, which takes a `k < right_d` and a `j < k` with
-//!   `F(j) - F(k) >= dropoff << 32`: a word in which a key falls by the X-drop below the best key
-//!   before it, at any letter but the last, takes the walk from the word's best down
-//!   (`word_and_left`). A walk with no step in the reference (the best's end at offset 0) reads a
-//!   sentinel and stops with a best of 0 and no length.
+//!   first letter (`x_key_walk::word_and_left`).
+//! * The left walk does not read the word again: it is taken up one letter before the word
+//!   (`x_key_walk::word_and_left_walk`, the argument in that module's comment). A walk with no
+//!   step in the reference (the best's end at offset 0) reads a sentinel and stops with a best of
+//!   0 and no length.
 //! * blastp's query block is kept as `u16` codes shifted by 5 (`q << 5`, [`XQueryCode`]), so that a
 //!   step's index into the keys is one OR with the subject's code; BLASTX's buffers stay bytes.
 //! * No score wraps (a wrapped score could step over a sentinel without stopping): a block on the
@@ -99,10 +89,10 @@
 
 use super::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
 use super::x_ungapped_fast::{MatrixTable, Table};
-// The key walks (`walk`, `best_of`), their keys (`KeyTable`) and the query codes they read
-// (`XQueryCode`) are in algorithm/common (`x_key_walk.rs`), where TBLASTX's sentinel walks take
-// them too.
-use crate::algorithm::common::x_key_walk::{best_of, walk, walk_from, KEY_TABLE_LEN};
+// The word loop and the key walks (`word_and_left_walk`, `walk`, `best_of`), their keys
+// (`KeyTable`) and the query codes they read (`XQueryCode`) are in algorithm/common
+// (`x_key_walk.rs`), where TBLASTX's sentinel walks take them too.
+use crate::algorithm::common::x_key_walk::{best_of, walk, word_and_left_walk, KEY_TABLE_LEN};
 pub(crate) use crate::algorithm::common::x_key_walk::{KeyTable, XQueryCode};
 use std::sync::OnceLock;
 
@@ -410,7 +400,7 @@ pub(crate) unsafe fn two_hit_of<const W: usize>(
 /// reading it at run time, [`two_hit`]; BLASTX 2 to 4). A const per caller keeps each caller's
 /// instance its own, and a const `W` makes the word loop's length the instance's, chosen once per
 /// subject by the caller (never per candidate); beside the word loop only the check that the word
-/// fits and the word's second reading (`word_and_left`) take `W` (the module comment of
+/// fits and the word's second reading (`x_key_walk::word_and_left`) take `W` (the module comment of
 /// `blastx/x_ungap_sent.rs` gives the argument for `W` other than 3).
 ///
 /// SAFETY: as [`two_hit_word`] with `word_size` `W`.
@@ -435,35 +425,6 @@ pub(crate) unsafe fn two_hit_in<const TAIL: usize, Q: XQueryCode, const W: usize
         dropoff,
         W,
     )
-}
-
-/// The word loop of [`two_hit_word`] and the reference's left walk from the word's best down (its
-/// first letters at `qw`, `sw`), for a word in which the scores drop by the X-drop, where the walk
-/// may stop inside the word: the best keys of both.
-///
-/// SAFETY: as [`two_hit_word`]'s, for a word that is inside both sequences.
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1106-1135 (the word loop and
-// the left walk of `s_BlastAaExtendTwoHit`).
-#[cold]
-#[inline(never)]
-unsafe fn word_and_left<Q: XQueryCode>(
-    tab: *const i64,
-    qw: *const Q,
-    sw: *const u8,
-    word_size: usize,
-    dropoff: i32,
-) -> (i64, i64) {
-    let (mut key, mut best) = (0i64, 0i64);
-    for i in 0..word_size {
-        key += *tab.add((*qw.add(i)).row() | *sw.add(i) as usize);
-        if key > best {
-            best = key;
-        }
-    }
-    // from the best's last letter; the letter before the word when no step is above 0
-    let from = best_of(best).1 as isize - 1;
-    let (left, _) = walk_from::<false, Q>(tab, qw.offset(from), sw.offset(from), dropoff, 0, 0);
-    (best, left)
 }
 
 /// The body of [`two_hit_in`] and [`two_hit`]: the word loop's length `word_size` a constant of
@@ -509,40 +470,17 @@ unsafe fn two_hit_word<const TAIL: usize, Q: XQueryCode>(
     let mut q_right_off = q_right_off as i32;
     let mut s_right_off = s_right_off as i32;
 
-    // the word loop of `word_size` letters (inside both sequences: checked above), on keys from
-    // 0: its best is `left_score` and the best's length `right_d`; `low` is the smallest key so
-    // far and `low_at_best` the smallest before the best's step. Then the left walk: its steps in
-    // the word are the word loop's keys, so it is taken up before the word (module comment).
-    let qw = qb.add(q_right_off as usize);
-    let sw = sb.add(s_right_off as usize);
-    let drop = (dropoff as i64) << 32;
-    let (best, left) = 'word: {
-        let (mut key, mut best) = (0i64, 0i64);
-        let (mut low, mut low_at_best) = (0i64, 0i64);
-        for i in 0..word_size - 1 {
-            key += *tab.add((*qw.add(i)).row() | *sw.add(i) as usize);
-            if key > best {
-                best = key;
-                low_at_best = low;
-            }
-            low = low.min(key);
-            if key + drop <= best {
-                // the left walk may stop inside the word
-                break 'word word_and_left(tab, qw, sw, word_size, dropoff);
-            }
-        }
-        let last = word_size - 1;
-        key += *tab.add((*qw.add(last)).row() | *sw.add(last) as usize);
-        if key > best {
-            best = key;
-            low_at_best = low;
-        }
-        // SAFETY: the query block and the subject have a sentinel before offset 0, which stops
-        // the walk where the reference takes no step.
-        let (left, _) =
-            walk_from::<false, Q>(tab, qw.sub(1), sw.sub(1), dropoff, best, best - low_at_best);
-        (best, left)
-    };
+    // the word loop of `word_size` letters (inside both sequences: checked above): its best is
+    // `left_score` and the best's length `right_d`; and the left walk, taken up before the word.
+    // SAFETY: the query block and the subject have a sentinel before offset 0, which stops the
+    // walk where the reference takes no step.
+    let (best, left) = word_and_left_walk::<Q>(
+        tab,
+        qb.add(q_right_off as usize),
+        sb.add(s_right_off as usize),
+        word_size,
+        dropoff,
+    );
     let right_d = best_of(best).1 as i32;
     q_right_off += right_d;
     s_right_off += right_d;

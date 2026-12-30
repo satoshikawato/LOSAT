@@ -12,7 +12,7 @@ use crate::algorithm::common::database::AmbiguityFetch;
 use crate::algorithm::common::x_db_stream::{XDbStream, XSequence};
 use crate::algorithm::tblastx::translation::{
     x_each_on_pool, x_frame_par, x_frames_on_pool, x_generate_frames_in_windows, x_subject_frames,
-    QueryFrame, XWindowLetters, X_FRAME_WINDOW,
+    OwnedFrame, XWindowLetters, X_FRAME_WINDOW,
 };
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::seqdb::SequenceBlock;
@@ -239,7 +239,7 @@ impl<'a> Subjects<'a> {
         table: &GeneticCode,
         kept: XKept,
         pool: &SearchPool<'_>,
-    ) -> Result<Vec<QueryFrame>> {
+    ) -> Result<Vec<OwnedFrame>> {
         let of_view = |view: PackedRef<'_>| {
             x_subject_frames(
                 view.len(),
@@ -286,7 +286,7 @@ impl<'a> Subjects<'a> {
 /// What `Subjects::x_preliminary_frames` makes of a subject long enough to be searched: its
 /// number of bases, its preliminary frames, whether they are the frames of its letters, and what
 /// the search keeps for those (`XKept`).
-pub(crate) type XPreliminary = (usize, Vec<QueryFrame>, bool, XKept);
+pub(crate) type XPreliminary = (usize, Vec<OwnedFrame>, bool, XKept);
 
 /// What the search of a `-db` subject keeps from its preliminary frames to the frames of its
 /// letters (`Subjects::x_letter_frames`): the block that holds a short sequence with ambiguous
@@ -432,7 +432,7 @@ fn x_record_frames(
     table: &GeneticCode,
     by_table: bool,
     pool: &SearchPool<'_>,
-) -> (Vec<QueryFrame>, bool) {
+) -> (Vec<OwnedFrame>, bool) {
     if x_frame_par() {
         return x_record_frames_on_pool(letters, table, by_table, pool, X_FRAME_WINDOW);
     }
@@ -460,7 +460,7 @@ fn x_resolved_frames_one_pass(
     letters: &[u8],
     table: &GeneticCode,
     by_table: bool,
-) -> Vec<QueryFrame> {
+) -> Vec<OwnedFrame> {
     let mut random = NcbiRandom::new(letters.len() as u32);
     x_generate_frames_in_windows(
         letters.len(),
@@ -636,7 +636,7 @@ fn x_record_frames_on_pool(
     by_table: bool,
     pool: &SearchPool<'_>,
     window: usize,
-) -> (Vec<QueryFrame>, bool) {
+) -> (Vec<OwnedFrame>, bool) {
     let windows = letters.len().div_ceil(window);
     // A record of one window (most records of a set of short ones) allocates nothing for it.
     let one = [AtomicUsize::new(0)];

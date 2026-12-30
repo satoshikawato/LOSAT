@@ -1,8 +1,7 @@
-//! EXPERIMENT: 256-bit AVX2 kernels for the X-drop dynamic programming of
-//! `xdrop_simd.rs`: 16 lanes of 16 bits and 32 lanes of 8 bits, with (`TB`) and without the
-//! traceback. x86_64 only, chosen at run time when the CPU has AVX2. They run the recurrence of
-//! NCBI `ALIGN_EX` / `Blast_SemiGappedAlign` row by row, with the value representation of the
-//! 128-bit kernels, and return exactly the `XdropResult` and edit operations of those kernels.
+//! 256-bit AVX2 kernels for the X-drop dynamic programming of `xdrop_simd.rs`: 16 lanes of 16
+//! bits and 32 lanes of 8 bits, with (`TB`) and without the traceback. x86_64 only, chosen at run
+//! time when the CPU has AVX2. They run the recurrence of NCBI `ALIGN_EX` /
+//! `Blast_SemiGappedAlign` row by row, with the value representation of `xdrop_simd.rs`.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:563-635
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:652-673
@@ -14,49 +13,52 @@
 //! the vector code computes differently from the C loop (gap states behind a dropped cell,
 //! saturated values, minus infinity plus a score) is `< thr` in both computations, so it cannot
 //! win the `max` of a surviving cell, change which cells are dropped, or change a script bit the
-//! traceback walk reads (the walk only visits surviving cells). Each lane here holds exactly the
-//! value the 128-bit kernel holds for the same cell, except the values below the threshold that
-//! the last item changes:
+//! traceback walk reads (the walk only visits surviving cells). Where a candidate is `>= thr`, the
+//! lanes hold NCBI's value:
 //!
-//! - Same stored values (`score - base + bias`, 0 = minus infinity), the same `bias`, rebase
-//!   limit and acceptance tests, and lookup tables with the bytes of `build_row_table`.
-//! - Diagonal, column gap, X-drop test and script bits: the same lane operations, 16 or 32
-//!   lanes at a time instead of 8 or 16.
-//! - Row gap (`score_gap_row`): both kernels compute, with saturating arithmetic,
+//! - Stored values are `score - base + bias`, 0 = minus infinity; the tests of `xdrop_bounds!`
+//!   keep every value that can still matter inside the lane. Lookup tables have the bytes of
+//!   `build_row_table`.
+//! - Diagonal, column gap, X-drop test and script bits: NCBI's operations, 16 or 32 lanes at a
+//!   time (one script bit differs past the band and changes nothing: item 1 at the head of
+//!   `x_xdrop_w128.rs`).
+//! - Row gap (`score_gap_row`): the C loop carries `max(score - gap_open_extend, score_gap_row -
+//!   gap_extend)` from cell to cell, over a block
 //!   `F[i] = max(max_{j<i} (v[j] - (i-1-j)*gap_extend), carry - i*gap_extend)` with
 //!   `v = max(next_score, score_gap_col) - gap_open_extend` and `carry` the row gap entering the
-//!   block. The 128-bit kernel uses shifted maxima with decay; this file uses the identity
+//!   block (item 2 at the head of `x_xdrop_w128.rs`). This file uses the identity
 //!   `max_j sat(v[j] - (i-1-j)g) = sat(max_j (v[j] + (j+1)g) - i*g)` (a plain prefix maximum),
 //!   exact because `v + 15g` (16-bit) or `v + 31g` (8-bit) fits the lane, which is checked
 //!   (otherwise None). The carry to the next block is the largest of the carry less `L` gaps
-//!   (`g` each), the last lane of `F_in` less one gap, and the last lane of `v`, the same value as
-//!   the 128-bit kernel's `max(H - gap_open_extend, F - g)`.
-//! - Running best: the per-lane exclusive prefix maximum of the row, as in the 128-bit kernel.
-//! - Band steps: the blocks of a row start at `first_b_index + 16k`, as in the 128-bit kernels,
-//!   and past the band (`b_size`) a row stops at the first such point where the row gap entering
-//!   the next block is below the threshold, or at the end of `B` (or the fence). A 32-lane step
-//!   is taken while more than 16 lanes of the band are left, so a row may run up to 16 lanes past
-//!   the point where the 128-bit kernel stops. Those lanes lie past the band with a row gap below
-//!   the threshold and nothing above it from the previous row, so they are dropped (H = 0; E 0
-//!   from the clearing at the row end, or from the block itself in the 8-bit `EM` instances) and
-//!   change nothing. The first and last survivors, hence the band of the next row, the cell
-//!   count, the best cell and the traceback rows the walk reads are those of the 128-bit kernel.
-//!   The traceback walk is the 128-bit kernels' `finish`.
-//! - Row end of the 8-bit lanes (`LOSAT_X_DPEMASK`, the `EM` instances of `align8`; on by
-//!   default): each block stores the E of a dropped cell as 0 (minus infinity) instead of
-//!   `max(H - gap_open_extend, E - gap_extend)`, and the row no longer clears E right of its last
-//!   survivor (it also keeps the high-water mark `dirty8` as a max, the same value). A dropped
-//!   cell has `H < thr` and `E <= H`, so the E it passes down is below the threshold in both
-//!   forms. What differs downstream is gap states below the threshold, and the gap-extension
-//!   script bits that only such gap states decide; the walk reads such a bit only where it enters
-//!   a cell through a gap whose state is at least the threshold, so no surviving cell's score,
-//!   drop decision or script bit the walk reads changes (the argument above). Every lane right of
-//!   the last survivor was dropped in the row that last wrote it (a lane the next row reads but
-//!   this row did not write lies right of the band of the row after the one that wrote it), so it
-//!   holds 0 without the clearing. Without the clearing the next row's E loads no longer overlap
-//!   a store whose address the end of the row decides, which made them wait until that store was
-//!   written (line R, R1). The 16-bit lanes keep the clearing: there the store-forward blocks
-//!   were 0.1-0.2 per row and the change gained nothing.
+//!   (`g` each), the last lane of `F_in` less one gap, and the last lane of `v`: the C loop's
+//!   `max(score - gap_open_extend, score_gap_row - gap_extend)` after the block's last cell.
+//! - Running best: the per-lane exclusive prefix maximum of the row, so each cell is tested
+//!   against NCBI's `best_score` at that cell.
+//! - Band steps: the blocks of a row start at `first_b_index + 16k`, and past the band (`b_size`)
+//!   a row stops at the first such point where the row gap entering the next block is below the
+//!   threshold, or at the end of `B` (or the fence): item 1 at the head of `x_xdrop_w128.rs` says
+//!   why the first and last survivors then give NCBI's next band. A 32-lane step is taken while
+//!   more than 16 lanes of the band are left, so a row may run up to 16 lanes past that point.
+//!   Those lanes lie past the band with a row gap below the threshold and nothing above it from the
+//!   previous row, so they are dropped (H = 0; E 0 from the block itself, or from the clearing at
+//!   the row end in the 8-bit instances without `EM`) and change nothing: not the survivors, the
+//!   cell count, the best cell or the traceback rows the walk (`finish`) reads.
+//! - Row end (the 16-bit lanes always; the 8-bit lanes in the `EM` instances of `align8`,
+//!   `LOSAT_X_DPEMASK`, on by default): each block stores the E of a dropped cell as 0 (minus
+//!   infinity) instead of `max(H - gap_open_extend, E - gap_extend)`, and the row no longer
+//!   clears E right of its last survivor (it also keeps the high-water mark `dirty` / `dirty8`
+//!   as a max, the same value). A dropped cell has `H < thr` and `E <= H`, so the E it passes
+//!   down is below the threshold in both forms. What differs downstream is gap states below the
+//!   threshold, and the gap-extension script bits that only such gap states decide; the walk
+//!   reads such a bit only where it enters a cell through a gap whose state is at least the
+//!   threshold, so no surviving cell's score, drop decision or script bit the walk reads
+//!   changes (the argument above). Every lane right of the last survivor was dropped in the row
+//!   that last wrote it (a lane the next row reads but this row did not write lies right of the
+//!   band of the row after the one that wrote it), so it holds 0 without the clearing. Without
+//!   the clearing the next row's E loads no longer overlap a store whose address the end of the
+//!   row decides, which made them wait until that store was written (line R, R1). On the 16-bit
+//!   lanes that store ran on nearly every row, at a place and for a count the row's data
+//!   decide, which showed on narrow bands (one block per row).
 //! - Edge of the matrix on the 8-bit lanes (`LOSAT_X_DPEDGE`, the `LM` instances of `align8`; on
 //!   by default): the lanes at and past `limit` (the end of `B`, or the fence) are masked to 0 in
 //!   the one block that crosses `limit` only; the other blocks of the row skip the mask, which was
@@ -64,11 +66,11 @@
 //!   end `bend` is at most `limit`, a 32-lane block runs only while more than 16 lanes are left
 //!   before `bend`, and a block that crosses `limit` leaves no lane before it for a next block.
 //!
-//! Less work per row and per call than the 128-bit kernels: wider steps, first and last
-//! survivor tracked while the row runs (no survivor bitmap), the first lane's missing diagonal
-//! as a lane mask instead of a store under the next load, the column residues copied 32 at a
-//! time, row tables of `Rows28` / `Flat` matrices built with vector instructions, and the row
-//! gap carried from block to block with two operations.
+//! What saves work per row and per call: the first and last survivor are tracked while the row runs
+//! (no survivor bitmap), the first lane's missing diagonal is a lane mask instead of a store under
+//! the next load, the column residues are copied 32 at a time, row tables of `Rows28` / `Flat`
+//! matrices are built with vector instructions, and the row gap goes from block to block with two
+//! operations.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -132,9 +134,8 @@ pub(super) fn available() -> bool {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:766-770
 /// Dispatch point of the 256-bit kernels: `tb == false` is the score-only recurrence
 /// (`Blast_SemiGappedAlign`, `s_BlastAlignPackedNucl`), `tb == true` is `ALIGN_EX`. The lane width
-/// is the one the 128-bit dispatch would choose (`fits_8bit`). `em`: the `EM` instances of
-/// `align8` (LOSAT_X_DPEMASK); `lm`: its `LM` instances (LOSAT_X_DPEDGE). None: not handled
-/// here; the caller runs the 128-bit dispatch.
+/// is that of `fits_8bit`. `em`: the `EM` instances of `align8` (LOSAT_X_DPEMASK); `lm`: its `LM`
+/// instances (LOSAT_X_DPEDGE). None: not handled here; the caller runs the 128-bit kernels.
 ///
 /// # Safety
 /// `available()` must be true.
@@ -391,10 +392,10 @@ unsafe fn build_row(scores: &Scores<'_>, q: usize, out: &mut [u8]) -> bool {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:554-557,566-576
 /// The column residues `s.get(k)` (`*b_ptr`) for `k` in `sc.sb_filled..to` into the lane buffer,
-/// with the fence and bad-residue bookkeeping of the 128-bit kernels (first column of each).
-/// 32 columns at a time while they are a plain forward or backward run of `s.data` with no
-/// residue `>= ncols`; the rest, and any block with such a residue, by the scalar loop of the
-/// 128-bit kernels.
+/// noting the first column with the fence (`sc.fence_k`) and the first with another residue
+/// `>= ncols` (`sc.bad_k`). 32 columns at a time while they are a plain forward or backward run of
+/// `s.data` with no residue `>= ncols`; the rest, and any block with such a residue, by the scalar
+/// loop below.
 #[inline(always)]
 unsafe fn fill_cols(
     s: &ColSeq<'_>,
@@ -493,13 +494,13 @@ struct Row {
 // SAFETY: the enclosing AVX2 loop reserves a padded row and supplies the lane mask.
 macro_rules! avx_block {
     (
-        $name:ident($lane:ident, $costs:ident $(, $em:ident)?)
+        $name:ident($lane:ident, $costs:ident)
         score($adds:ident, $max:ident, $sub:ident, $gt:ident, $add:ident)
         gap($adds_u:ident, $gapmax:ident, $prefix:ident, $up:ident, $last:ident, $kb:ident, $ge:ident)
         index($rm:ident => $idx:expr)
     ) => {
         #[inline(always)]
-        unsafe fn $name<const TB: bool $(, const $em: bool)?>(
+        unsafe fn $name<const TB: bool, const EM: bool>(
             c: &$costs,
             rs: &mut Row,
             hr: *const $lane,
@@ -545,8 +546,12 @@ macro_rules! avx_block {
             }
             let drop = $gt(thr, hh);
             st(hw.add(b), _mm256_andnot_si256(drop, hh));
-            // LOSAT_X_DPEMASK: the E of a dropped cell as minus infinity
-            $(let en = if $em { _mm256_andnot_si256(drop, en) } else { en };)?
+            // the E of a dropped cell as minus infinity
+            let en = if EM {
+                _mm256_andnot_si256(drop, en)
+            } else {
+                en
+            };
             st(e.add(b), en);
             let scr = if TB {
                 let me = $gt(ep, d);
@@ -571,9 +576,9 @@ avx_block! {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,563,638,652-673
-// The whole DP on 16-bit lanes, the steps of the 128-bit `align_body` in the same order (row 0,
-// then per row: column residues, fence, row table, rebase, blocks, band update). None for a
-// problem the lanes do not hold (the caller then runs the 128-bit dispatch).
+// The whole DP on 16-bit lanes: row 0, then one row per `a_index` (column residues, fence, row
+// table, rebase, blocks, band update). None for a problem the lanes do not hold (the caller then
+// runs the 128-bit kernels).
 #[target_feature(enable = "avx2,bmi1,lzcnt,popcnt")]
 unsafe fn align16<const TB: bool, const NIB: bool>(
     q: &RowSeq<'_>,
@@ -636,7 +641,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
         table(static_tabs, ncols),
         band(b_size, num_extra, bias, first, bend, limit),
         buffers(ha, hb, e, dirty, true),
-        clear(st, zero, 16, false),
+        clear(st, zero, 16, true),
         row(t, hr, hw, e, sb, base, best_rel),
         blocks(b0, lo_surv, hi_surv),
         {
@@ -678,11 +683,10 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
             let mut lo_surv = usize::MAX;
             let mut hi_surv = 0usize;
             let mut b0 = first;
-            // Two blocks (32 lanes) while more than 16 lanes of the band are left, then single blocks
-            // for the rest of the band and the row-gap extension. The stop test runs on the grid
-            // first + 16k once the band is passed; lanes processed past the point where the 128-bit
-            // kernel stops are computed exactly and dropped (row gap below the threshold), so the
-            // result is the same.
+            // Two blocks (32 lanes) while more than 16 lanes of the band are left, then single
+            // blocks for the rest of the band and the row-gap extension. The stop test runs on the
+            // grid first + 16k once the band is passed; the lanes a double step runs past that
+            // point have a row gap below the threshold and are dropped (head of this file).
             while b0 + 16 < bend {
                 // scores of lanes b0..b0+32 (lane b reads column b-1)
                 let idx = _mm256_permute4x64_epi64::<0xD8>(ld(sb.add(b0)));
@@ -697,7 +701,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                 } else {
                     Some(ld(LANE_MASK16.as_ptr().add(32 - (limit - b0))))
                 };
-                let (d0, r0) = block16::<TB>(
+                let (d0, r0) = block16::<TB, true>(
                     &c,
                     &mut rs,
                     hr,
@@ -709,7 +713,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                     hpm,
                 );
                 hpm = zero;
-                let (d1, r1) = block16::<TB>(
+                let (d1, r1) = block16::<TB, true>(
                     &c,
                     &mut rs,
                     hr,
@@ -760,7 +764,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                 } else {
                     Some(ld(LANE_MASK16.as_ptr().add(16 - (limit - b0))))
                 };
-                let (d0, r0) = block16::<TB>(
+                let (d0, r0) = block16::<TB, true>(
                     &c,
                     &mut rs,
                     hr,
@@ -820,7 +824,7 @@ struct C8 {
 }
 
 avx_block! {
-    block8(u8, C8, EM)
+    block8(u8, C8)
     score(_mm256_adds_epi8, _mm256_max_epi8, _mm256_subs_epu8, _mm256_cmpgt_epi8, _mm256_add_epi8)
     gap(_mm256_adds_epu8, _mm256_max_epu8, pmax8, up1_8, last8, kb15, ge32)
     index(rm => (31 - rm.leading_zeros()))
@@ -904,7 +908,7 @@ unsafe fn block8x<const TB: bool, const EM: bool>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,563,638,652-673
-// The whole DP on 8-bit lanes, the steps of the 128-bit `align_body8` in the same order. `max_m`
+// The whole DP on 8-bit lanes, the steps of `align16` in the same order. `max_m`
 // is the largest score of the matrix (`fits_8bit`). None for a problem the lanes do not hold.
 #[target_feature(enable = "avx2,bmi1,lzcnt,popcnt")]
 unsafe fn align8<const TB: bool, const EM: bool, const NIB: bool, const LM: bool>(

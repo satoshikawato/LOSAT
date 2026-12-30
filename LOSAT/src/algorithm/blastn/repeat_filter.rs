@@ -157,7 +157,8 @@ impl RepeatFilter {
     /// while its threads run (`SeqDb::reserve_on_demand_files`), as the larger of two rooms, not
     /// their sum, as the two databases' files are never open at the same time in the first query
     /// batch: the first repeat search, in that batch's set-up, closes this database's files before
-    /// the search's scan opens its own database's.
+    /// the search's scan opens its own database's (a search that reads a database held from an
+    /// earlier search has that database's files open too; they lie below the room).
     /// - The search's own database `beside` (with the algorithm of its mask; `None` for a search of
     ///   `-subject`): its files not open yet (`SeqDb::on_demand_files`), from the lowest free
     ///   descriptor before this opening, as its scan opens them once this database's have closed.

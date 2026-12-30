@@ -1208,6 +1208,8 @@ impl Runtime<'_> {
         full: &[ContextParameters],
         queries: &mut [HitList],
     ) -> Result<()> {
+        // One interval tree and one DP memory for the batch's lists (`preliminary::XGapped`).
+        let mut kept = None;
         for lists in result_batches {
             let encoded = self.subjects.read_searched(lists[0].oid, self.options)?;
             for list in lists {
@@ -1219,6 +1221,7 @@ impl Runtime<'_> {
                     full,
                     self.options,
                     &encoded,
+                    &mut kept,
                     &mut |h, contained| self.observer.containment(h, contained),
                 )?;
                 let (output, _) = finalize_redone(

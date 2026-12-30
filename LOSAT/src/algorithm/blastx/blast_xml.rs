@@ -1765,9 +1765,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         }
                         ShownSubjects::Fasta { .. } => None,
                     };
-                    slot.insert(HitNames::of(loads, list.oid, parsed, || {
-                        subject_names(shown, &subjects[list.oid], list.oid, options.app.name())
-                    })?);
+                    slot.insert(HitNames::of(
+                        loads,
+                        list.oid,
+                        parsed,
+                        None,
+                        options.app.name(),
+                        || subject_names(shown, &subjects[list.oid], list.oid, options.app.name()),
+                    )?);
                 }
             }
         }
@@ -1856,7 +1861,8 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             // and the taxonomy database's messages.
             let mut posts = crate::report::query_warnings::HitPosts::new(reads.is_some());
             let written = document.query(&run, &xml_query, &mut buf, |sink| {
-                // A subject that follows another whose `Hit` shows it (`joins_in_hit`).
+                // A subject whose HSPs the `Hit` of an earlier one shows (`hit_ranges`:
+                // `joins_in_hit` of the `Hit`'s first subject).
                 let hits = hit_ranges(
                     lists,
                     |list| reported(list, options.gapped).then_some(list.oid),

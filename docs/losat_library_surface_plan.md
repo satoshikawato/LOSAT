@@ -442,12 +442,12 @@ engine の変更は 2 つで、どちらも CLI の出力に触れない：統�
 |---|---|---|
 | 入力 | `Inputs::database(&query, name)`。`name` は `-db` の値（空白区切りの複数名も同じ）で、CLI と同じく `BLASTDB` の探索で開く | 開く処理は engine の中にあり、順番（リスト → オプション → 開く → `Query is Empty!`）が NCBI の順である。開いたものを渡す形は順番を呼び出し側に出す |
 | `validate` | `-subject` で解析し、失敗したら `-db` で解析する。`Search::command(inputs)` が入力の種類で解析し直す | argv は入力より先に検査する。`-subject_loc` と `-taxids` は片方の種類でしか解析を通らない |
-| 入口 | 各 program の `run_local_database(args, query, settings, outputs)`。`run_local` はブラウザの入口のままで、`-db` を拒否する | `settings` は呼び出しの application start のもの（`api::start::CallStart`、線 RG の E1w-2: 検索の呼び出しの始めに必ず走らせ（2026-11-21 の線 LIB E1 から。それまでは argv に `-logfile`・`-conffile`・`-dryrun` があれば始めに、なければ設定を初めて読む所だった）、NCBI の文を diagnostics と `-logfile` の file に書く。CLI は起動の `ApplicationStart::settings`）。レコードの検索も CLI と同じく始めに NCBI の設定を読み、CLI が断る設定（usage report の `maybe` など）で止まる（線 LIB E1。それまでは 3 語が無ければ読まなかった、§9）。データベースは `BLASTDB` と `.ncbirc` で見つかる |
+| 入口 | 各 program の `run_local_database(args, query, query_end, settings, held, outputs)`。`api::run::search_database` が program ごとに呼び分け、LOSAT Web も同じ関数を使う。`held` は 1 回の呼び出しの検索が共有するデータベース（`api::held`）。`run_local` はブラウザの入口のままで、`-db` を拒否する | `settings` は呼び出しの application start のもの（`api::start::CallStart`、線 RG の E1w-2: 検索の呼び出しの始めに必ず走らせ（2026-11-21 の線 LIB E1 から。それまでは argv に `-logfile`・`-conffile`・`-dryrun` があれば始めに、なければ設定を初めて読む所だった）、NCBI の文を diagnostics と `-logfile` の file に書く。CLI は起動の `ApplicationStart::settings`）。レコードの検索も CLI と同じく始めに NCBI の設定を読み、CLI が断る設定（usage report の `maybe` など）で止まる（線 LIB E1。それまでは 3 語が無ければ読まなかった、§9）。データベースは `BLASTDB` と `.ncbirc` で見つかる |
 | 共有 | データベースを開く塊を `open_search_database` に切り出し、`search_cli` と共有する。BLASTX は `reported_batch`、`database_search_error`、`ReportedAsks` を `native.rs` に切り出す | 重ねて書くと CLI との差が生まれる |
 | BLASTX の複数形式 | `report_batches`：`-subject` と `-db` が同じ batch loop を通る。1 回の検索で全形式を書き、`for_batch` の引数は全形式の和（`ReportedAsks::or`） | CLI の `run_inner` は 1 形式で、ライブラリは 1 回の検索で全形式を書く |
 | HSP の subject | `FormatObserver::database_subjects`（`ReportedSubject`：OID、`saccver`、長さ）。`HspRecord::s_idx` は database の順序 ID（`gnl\|BL_ORD_ID\|n` の n） | engine の `Hit::s_idx` は報告の rank で、バッチごとに意味が変わる。ID は表形式の報告が拒否するときも検索を失敗させない（`library_subject`） |
 | `-parse_deflines` | `read_inputs(&search, query, b"")`。query の id のスコープは各 program が batch を切る所で作る（`query_batch::QueryScopes`、線 RG の Q1c） | NCBI は batch ごとにスコープを空にする（outfmt 5 と `-subject` は空にしない）。データベースの配列は報告する batch のスコープに query の id を尋ねるだけ |
-| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。`-parse_deflines` で最初の語に範囲のある record は、archive と search strategy に NCBI と同じ Seq-hist alignment とともに書く（読み手がその record に印を付け、保持した defline から読む。line RG-XT U11 で拒否をやめた）。弱い id の family（version の有無、accession の有無）の 2 つの subject record は archive の読み手と同じく読み、outfmt 11 以外を求める検索で拒否する（`check_subject_id_families`）。この拒否は記録を検索する全入口（`run`、`run_to_file`、`run_collect`、`run_batches`）が `api::run::check_inputs` で形式とともに行う。後の reader error（後の subject、`read_inputs` では query）があるとそちらを先に返す（CLI は形式の読み手がこの拒否を先に出す。どちらも exit 1、文が違う） | 読むときに形式が分からない。archive は defline をそのまま書く |
+| 読み手 | `read_fasta` と `read_inputs` は defline を保持する（`with_defline`）。`-parse_deflines` で最初の語に範囲のある record は、archive と search strategy に NCBI と同じ Seq-hist alignment とともに書く（読み手がその record に印を付け、保持した defline から読む。line RG-XT U11 で拒否をやめた）。弱い id の family（version の有無、accession の有無）の subject record は、どの形式の検索でも NCBI の読み手と同じく読んで検索する（線 DBID の s7v。それまでは outfmt 11 以外を求める検索で拒否した）。一方に題が無い組だけは、NCBI が題を作る形式（outfmt 0〜5、13〜16、18）の出力で拒否する（`query_batch::SubjectFinds::resolve`、CLI と同じ場所） | 読むときに形式が分からない。archive は defline をそのまま書く |
 | BLASTN のバッチ | `QueryBatchSizes::of_database`：全体の文字数（リストがあっても全体）で `CBatchSizeMixer` を始める | `run_in_pool` と同じ値 |
 | archive | `ReportOutputs::finish_archive`：失敗と、どの archive にも載らなかったメッセージの error archive を CLI と同じく書く | `PrintErrorArchive` |
 
@@ -516,7 +516,7 @@ binding は API が持つものを Python の形にするだけで、engine の�
 - `makeblastdb(*words, input=b"")`、`blastdbcmd(*words)`：`ToolOutput`（`bytes`、`text`、`diagnostics`）を返す。失敗は `SearchError`、引数の誤りは `ArgumentError`。
 
 ### 13.7 残ること
-- `-db` のバッチごとの再利用：`run_batches` はバッチごとにデータベースを開き直す（§11.3 の測定の続き）。taxonomy データベースについて NCBI が 1 回だけ書くメッセージも、読むバッチごとに出る。
+- ~~`-db` のバッチごとの再利用：`run_batches` はバッチごとにデータベースを開き直す（§11.3 の測定の続き）。taxonomy データベースについて NCBI が 1 回だけ書くメッセージも、読むバッチごとに出る。~~ 線 LIB-SESSION PR A（#2431）で解決した：1 回の呼び出しはデータベースを 1 度だけ開き、taxonomy データベースを開くときのメッセージも 1 回だけ出る。`Offset error at end of taxdb file.` は、最後の項目を引くバッチごとに出る。
 
 ## 14. 公開の準備（2026-11-06）
 
@@ -694,7 +694,7 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 決まったこと：
 
 1. DB とスレッドプールを呼び出しをまたいで開いたままにする検索セッションを、Rust（`losat::api`）と Python（`pylosat`）に作る（測定だけではない。PR は他の LOSAT の PR と同じく `dev` に入る：決まった運用）。これはセッションに限って §18.1 と §18.4 の「測定だけ」（2026-12-24）を置き換える。§18 の残りは変えない（解析層は作らない：§18.1 の 2 行目（2026-12-24）。ライブラリ化の作業線の 8 項目）。（前の 2 文はこの計画の読み）
-2. 今の挙動を、説明のコメントがそう書いているというだけで残さず、変えた方がパフォーマンスや利便性が高まるなら変える（20:49 の保守者の言葉の要旨）。既にある入口も、DB を開くのとプールを作るのを 1 度で済む所では 1 度にする：`run_batches`、pylosat の `Search.batches` と `outfmt` なしの `Search.run`（1 回の呼び出しで DB を 1 度開き、プールを 1 つ）、`run`・`run_collect`・`run_to_file`（format の組ごとではなく呼び出しごとに 1 度）、Web の adapter（1 回の実行で 1 度）、tblastn の CLI の予備の経路（プールを batch ごとに作らない）。呼び出し側はコードを変えずに得をする（この 2 文はこの計画の読み）。呼び出し側に見える物が変わる所（例：今は分類の DB のメッセージが batch ごとに出る）は、PR と manual に書く（この計画の読み）。報告は CLI とバイト一致のままにする（LOSAT の規則）。
+2. 今の挙動を、説明のコメントがそう書いているというだけで残さず、変えた方がパフォーマンスや利便性が高まるなら変える（20:49 の保守者の言葉の要旨）。既にある入口も、DB を開くのとプールを作るのを 1 度で済む所では 1 度にする：`run_batches`、pylosat の `Search.batches` と `outfmt` なしの `Search.run`（1 回の呼び出しで DB を 1 度開き、プールを 1 つ）、`run`・`run_collect`・`run_to_file`（format の組ごとではなく呼び出しごとに 1 度）、Web の adapter（1 回の実行で 1 度）、tblastn の CLI の予備の経路（プールを batch ごとに作らない）。呼び出し側はコードを変えずに得をする（この 2 文はこの計画の読み）。呼び出し側に見える物が変わる所（例：今は分類の DB のメッセージが batch ごとに出る）は、PR と manual に書く（この計画の読み）。報告は CLI とバイト一致のままにする（LOSAT の規則）。（2026-12-27 注: `run_batches`、`Search.batches`、`outfmt` なしの `Search.run` の全 batch に 1 つのプールは、測って取りやめた。tblastn の CLI の予備の経路も dev のまま。DB は呼び出しで 1 度だけ開き、プールは dev と同じく batch ごとに作る。§19.6）
 
 ### 19.2 形
 
@@ -723,11 +723,11 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 その上に LOSAT の規則を置く：
 
 - どの呼び出しの報告も、同じ commit の `run` と CLI の報告とバイト一致する。
-- 経路は 1 つにする。`run` と `run_batches` は、セッションのコードを開く、走らせる、閉じる、の順に使う形にし、2 つ目の経路を作らない。
+- 経路は 1 つにする。`run` と `run_batches` は、セッションのコードを開く、走らせる、閉じる、の順に使う形にし、2 つ目の経路を作らない。（2026-12-27 注: `run_batches` がセッションと共有するのは DB を保つ部分だけで、プールは batch ごとに作る。§19.6）
 - CLI の時間とメモリは dev を上回らない（PR に dev との時間とメモリの比較の表を載せる）。
 - engine に足す物は NCBI の出典を持つ（ルートの `AGENTS.md` 規則 1）。NCBI の対応物は、1 回の実行の全 query batch に使う 1 つの `CLocalDbAdapter`（固定した tree の `c++/src/app/blast/blastp_app.cpp:193-277`）。スレッドプールを batch と呼び出しをまたいで保つこと（NCBI は batch ごとに予備検索のスレッドを作って join する：`c++/src/algo/blast/api/prelim_stage.cpp:142-188`）と、DB の更新時に開き直すこと（NCBI の process は DB を見直さない）には NCBI の対応物が無い。どちらも承認された文書の文（「DBとスレッドプールを保持する検索セッション」「DBの更新時には開き直す」）による。
 - 公開面を変える PR（B）で `LOSAT/tests/public_api.txt` を直す。
-- A（§19.6）は既にある入口の出力がバイト単位で変わらないこと、DB を開く回数とプールを作る回数、CLI の時間とメモリ（dev との比較の表）を示す。B はセッションの呼び出しごとの出力と、上の表の 3 つの条件を示す。
+- A（§19.6）は既にある入口の出力がバイト単位で変わらないこと、DB を開く回数とプールを作る回数、CLI の時間とメモリ（dev との比較の表）を示す。（2026-12-27 注: `run_batches` がプールを作る回数は dev と同じ。§19.6）B はセッションの呼び出しごとの出力と、上の表の 3 つの条件を示す。
 
 ### 19.4 測定
 
@@ -751,3 +751,5 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 ### 19.6 進め方
 
 作業線は LIB-SESSION。順は S1（今のコードの事実）→ S4（設計）→ S5（実装。PR は下の A と B）で、測定は並行して行う。実装の PR は `dev` への 2 本：A（branch `lib-session-proto`：1 回の呼び出しの中で DB を 1 度だけ開き、スレッドプールを 1 度だけ作り、既にある入口をその上に置く）、その後に B（branch `lib-session-open`：公開のセッション（Rust と pylosat））。
+
+2026-12-27 注: A は、`run_batches` の batch をまたいでプールを保つ形を取りやめた（委任による判断、`docs/decisions/OWNER_DECISIONS.d/2431.md`）。DB とプールの両方を保つ版を ws の 8 スレッドで dev（6eced5f69d）と比べると、blastp の query 1 件の呼び出しが 15.4 → 19.6 ms、`-seqidlist`（1,000 配列）で query 1 件ずつの 40 batch が 1062 → 1342 ms と遅くなった。はっきり速くなった 1 行（core_nt にリストを使う blastn）は、プールの無い 1 スレッドでも速い。1 件の分は検索を別のスレッドへ移す費用とみられる（dev も新しいスレッドから呼ぶと 19.0 ms）。40 batch の分の原因は分かっていない。A に残るのは、呼び出しの中で DB を 1 度だけ開くこと。セッション（B）が DB とスレッドプールを保つことは変わらず、保つプールの速さは B で測る。

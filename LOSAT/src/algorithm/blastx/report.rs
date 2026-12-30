@@ -66,7 +66,7 @@ pub(crate) fn query_endpoints(length: usize, frame: i8, start: i32, end: i32) ->
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
 // This is Seq-align construction, after runtime search/pruning and e-value
 pub(super) fn has_seqalign(hsp: &Hsp, gapped: bool) -> bool {
-    !gapped || hsp.hsp.score != 0
+    !gapped || crate::core::blast_hits::has_seqalign(hsp.hsp.score)
 }
 
 /// Whether the hit list `list` has an HSP that the reports show (`has_seqalign`), so that

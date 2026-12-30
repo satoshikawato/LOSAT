@@ -6,7 +6,7 @@
 use super::{
     archive,
     args::{BlastxArgs, ResolvedOptions, SemanticOptionsError},
-    database::{BlastxDatabase, ReportedSubjects},
+    database::{BlastxDatabase, HeldBlastx, ReportedSubjects},
     empty_rows::SubjectLoc,
     held_record::HeldRecord,
     input::FastaRecord,
@@ -1027,7 +1027,7 @@ fn write_run(
                 search_subjects,
                 results,
                 search_options.gapped,
-                asks,
+                batch_scopes.at_loads(asks, queries, &query_scopes.borrow(), queries_before),
                 (&mut *diagnostics, archive, &mut |read, diagnostics| {
                     let refused = refusals.iter().map(|refusal| refusal.refused());
                     let formats = written_formats(resolved, refused);
@@ -1593,11 +1593,15 @@ fn write_prefetch_posts(
 /// (`ReportOutputs::finish_archive`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
-pub fn run_local_database(
+/// The searches of one run (a library call or a run of LOSAT Web) share their
+/// database (`held`, `api::held`): every search of the run reads the database that its first
+/// opened.
+pub(crate) fn run_local_database(
     args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastx,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
@@ -1623,17 +1627,19 @@ pub fn run_local_database(
             crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
         },
         |(args, settings), outputs| {
-            search_formats_database(args, query_records, query_end, settings, outputs)
+            search_formats_database(args, query_records, query_end, settings, held, outputs)
         },
     )
 }
 
-/// `run_local_database` of the formats of one search.
+/// `run_local_database` of the formats of one search, which reads the call's database (`held`,
+/// `open_search_database`).
 fn search_formats_database(
     mut args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastx,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -1668,9 +1674,9 @@ fn search_formats_database(
         |args, outputs| {
             search_database(
                 &args,
-                query_records,
-                query_end,
-                settings,
+                (query_records, query_end),
+                &settings,
+                held,
                 (choices, resolutions),
                 archive.as_ref(),
                 outputs,
@@ -1679,12 +1685,92 @@ fn search_formats_database(
     )
 }
 
-/// `run_local_database` from the taxid or seqid list on.
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
+/// What `native::run_inner` and `run_local_database` do with the database `name` of `-db` after
+/// the options are processed and before the query is read (NCBI's `InitializeSubject`): the
+/// database of the run (`held`: the one that an earlier search of the call opened, else this
+/// opening, `BlastxDatabase::open_held`), restricted to the taxid or seqid list `list`, its posts
+/// written to `stderr` (and the message log of the BLAST archive `archive`), with what this search
+/// sets for itself: the scope's flags of its formats `outfmts` and the scan of `num_threads`
+/// threads (the resolved options'); and its list and statistics noted in the requests of the
+/// archive and of the search strategy `strategy`.
+pub(super) fn open_search_database<'o>(
+    held: &mut HeldBlastx,
+    (args, name): (&BlastxArgs, &[u8]),
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    list: Option<&crate::seqdb::DbList>,
+    (stderr, archive, strategy): (
+        &mut dyn Write,
+        Option<&crate::report::archive::ArchiveHandle>,
+        Option<&crate::report::archive::strategy::StrategyExport>,
+    ),
+    num_threads: i32,
+    outfmts: impl Iterator<Item = &'o [u8]> + Clone,
+) -> Result<BlastxDatabase> {
+    let program = args.program();
+    let (keeps_scope, separate_xml2) =
+        crate::report::db_subject::FormatThrow::scope_flags(outfmts.clone().next());
+    let database = BlastxDatabase::open_held(
+        held,
+        name,
+        args.first_query_ordinal,
+        settings,
+        list,
+        args.db_mask.option().as_ref(),
+        (stderr, archive),
+        program,
+    )?
+    .reading_tax_names(
+        crate::algorithm::common::database::TaxNameReads::NONE.of_formats(outfmts.clone()),
+    )
+    .showing_gis(args.show_gis)
+    .keeping_scope(
+        keeps_scope,
+        separate_xml2,
+        crate::report::db_subject::FormatThrow::record_keeps_scope(outfmts),
+    );
+    // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's own
+    // (`BatchResults::request_space`), and its units read `-dbsize` themselves
+    // (`rps_search::volumes::RpsUnits`): no program of RPS-BLAST takes a list.
+    let rps = args.rpstblastn.is_some();
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // The resolved thread count, not `-num_threads`: a negative window (a search strategy's)
+    // searches as NCBI's `-num_threads 1` (`BlastxArgs::resolve`), whose scan does not stop.
+    let mt_stop = !rps
+        && crate::algorithm::common::database::ncbi_mt_splits_db(
+            num_threads.max(1) as usize,
+            args.mt_mode,
+            database.x_seqdb().total_length(),
+            Some(args.query.as_path()),
+            900_000_000,
+            1_250_000,
+        );
+    let database = database.with_mt_stop_at_negative(mt_stop);
+    crate::algorithm::common::database::note_archive_database_filter(
+        archive,
+        strategy,
+        &args.db_filter,
+        database.list_gis(),
+        database.list_taxids(),
+        database.db.request_numbers(),
+        false,
+        rps || args.searchsp.is_some_and(|space| space != 0),
+        !rps && args.dbsize.is_some_and(|size| size > 0),
+        program.refusal,
+    )?;
+    Ok(database)
+}
+
+/// `run_local_database` from the taxid or seqid list on, reading the database of the call `held`
+/// (`open_search_database`), to which it gives the database back after the search, after an error
+/// too: what the search changed in it is given back before the next, but for a later query batch
+/// (`HeldDatabase::open`).
 fn search_database(
     args: &BlastxArgs,
-    query_records: &[fasta_reader::FastaRecord],
-    query_end: &QueryEnd,
-    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    queries: (&[fasta_reader::FastaRecord], &QueryEnd),
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastx,
     (choices, resolutions): ReadOptions,
     archive: Option<&crate::report::archive::ArchiveHandle>,
     outputs: &mut ReportOutputs<'_>,
@@ -1695,7 +1781,7 @@ fn search_database(
     // The handler of the database arguments reads the list before the other handlers
     // (`native::run_inner`).
     let list = args.db_filter.resolve(
-        &settings,
+        settings,
         args.app_name(),
         &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
     )?;
@@ -1703,7 +1789,7 @@ fn search_database(
     outputs.open_out()?;
     check_filtering(args)?;
     let query_range = parse_query_range(args)?;
-    let (choices, mut resolved) = check_resolutions(
+    let (choices, resolved) = check_resolutions(
         args,
         &choices,
         resolutions,
@@ -1712,53 +1798,41 @@ fn search_database(
     )?;
     // The database opens after the options are processed and before the query is read, as NCBI's
     // `InitializeSubject`.
-    let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
-        outputs.formats.first().map(|format| format.outfmt),
-    );
-    let database = BlastxDatabase::open_restricted(
-        &name,
-        &settings,
+    let database = open_search_database(
+        held,
+        (args, &name),
+        settings,
         list.as_ref(),
-        args.db_mask.option().as_ref(),
-        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
-        args.program(),
-    )?
-    .reading_tax_names(
-        crate::algorithm::common::database::TaxNameReads::NONE
-            .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
-    )
-    .showing_gis(args.show_gis)
-    .after_calls(args.first_query_ordinal > 0)
-    .keeping_scope(
-        keeps_scope,
-        separate_xml2,
-        crate::report::db_subject::FormatThrow::record_keeps_scope(
-            outputs.formats.iter().map(|format| format.outfmt),
-        ),
-    );
-    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-    let mt_stop = crate::algorithm::common::database::ncbi_mt_splits_db(
-        args.num_threads.max(1) as usize,
-        args.mt_mode,
-        database.x_seqdb().total_length(),
-        Some(args.query.as_path()),
-        900_000_000,
-        1_250_000,
-    );
-    let database = database.with_mt_stop_at_negative(mt_stop);
-    crate::algorithm::common::database::note_archive_database_filter(
-        archive,
-        args.strategy.as_ref(),
-        &args.db_filter,
-        database.list_gis(),
-        database.list_taxids(),
-        database.db.request_numbers(),
-        false,
-        args.searchsp.is_some_and(|space| space != 0),
-        args.dbsize.is_some_and(|size| size > 0),
-        args.app().name(),
+        (&mut *outputs.diagnostics, archive, args.strategy.as_ref()),
+        // The formats' options are the same search's.
+        resolved
+            .first()
+            .map_or(args.num_threads, |options| options.num_threads),
+        outputs.formats.iter().map(|format| format.outfmt),
     )?;
+    let searched = search_opened_database(
+        args,
+        queries,
+        &database,
+        (&choices, resolved),
+        query_range,
+        archive,
+        outputs,
+    );
+    held.give_back(database);
+    searched
+}
+
+/// `search_database` from the opened database `database` on.
+fn search_opened_database(
+    args: &BlastxArgs,
+    (query_records, query_end): (&[fasta_reader::FastaRecord], &QueryEnd),
+    database: &BlastxDatabase,
+    (choices, mut resolved): (&[app::FormatChoice], Vec<ResolvedOptions>),
+    query_range: Option<SequenceRange>,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
     for options in &mut resolved {
         options.query_range = query_range;
         options.filtered_empty = database.filtered_empty();
@@ -1771,7 +1845,7 @@ fn search_database(
     }
     // LOSAT's refusals of a database for the Seq-annot formats and of a name that BLAST XML cannot
     // write, before the search.
-    for choice in &choices {
+    for choice in choices {
         if let Some(serial) = app::ReportFormat::from_number(choice.number)
             .and_then(crate::report::serial::SerialFormat::of)
         {
@@ -1911,7 +1985,7 @@ fn search_database(
             query_end,
             query_range,
             batch_size,
-            choices: &choices,
+            choices,
             resolved: &resolved,
             subjects: &[],
             shown,
@@ -1923,7 +1997,7 @@ fn search_database(
             batch_starts,
             batch_keys,
             database: Some(DatabaseReports {
-                database: &database,
+                database,
                 pairwise: &pairwise,
             }),
             archive,

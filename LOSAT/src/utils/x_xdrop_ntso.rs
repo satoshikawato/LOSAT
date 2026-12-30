@@ -8,7 +8,7 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3033-3245
 //!
 //! What it computes. The same recurrence and value representation as the blocks of the 8-bit
-//! kernels (`x_xdrop_avx2.rs` `block8`/`block8x`, `xdrop_simd.rs` `align_body8`), so the argument
+//! kernels (`x_xdrop_avx2.rs` `block8`/`block8x`, `x_xdrop_w128.rs` `block8`), so the argument
 //! at the head of `xdrop_simd.rs` holds as it stands: with `thr = best_score - x_dropoff` at the
 //! moment a cell is evaluated, a surviving cell's score is decided by candidates `>= thr`, and what
 //! the lanes compute differently from the C loop is below `thr` in both. Stored value =
@@ -269,9 +269,10 @@ unsafe fn pmax32(w: W, kb15: W) -> W {
 /// No NCBI counterpart: whether the 8-bit lanes hold these gap costs, this X-drop and `reward`, the
 /// largest score of a BLASTNA matrix (its first cell): the value-range test of the shared 8-bit
 /// kernels (`fits_8bit` of `xdrop_simd.rs`: `max(x_drop, goe) + goe + 2 * reward <= 126`, `goe` =
-/// `gap_open + gap_extend`) and the bound of the prefix maximum (head of this file). The caller asks
-/// it first, so a call the lanes cannot hold pays these few instructions. `gap_open` and `reward` at
-/// most 62 and 63 follow from the test and keep the sums inside `i32`.
+/// `gap_open + gap_extend`; its row-gap test holds for every `gap_extend` up to 8) and the bound of
+/// the prefix maximum (head of this file). The caller asks it first, so a call the lanes cannot
+/// hold pays these few instructions. `gap_open` and `reward` at most 62 and 63 follow from the test
+/// and keep the sums inside `i32`.
 #[inline(always)]
 pub(crate) fn holds(gap_open: i32, gap_extend: i32, x_drop: i32, reward: i32) -> bool {
     if !(1..=8).contains(&gap_extend)

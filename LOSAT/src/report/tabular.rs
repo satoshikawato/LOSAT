@@ -6,8 +6,8 @@
 //! the rows.
 //!
 //! `TabularSpec::of_app` returns `None` for the default reports (outfmt 6 and 7 with the `std`
-//! fields and a tab): BLASTX writes them here too (`TabularSpec::std`), the other programs with
-//! their own writers.
+//! fields and a tab; for blastn, whose text also names no score, `InsertedScores`): BLASTX writes
+//! them here too (`TabularSpec::std`), the other programs with their own writers.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-786
 
@@ -303,6 +303,36 @@ pub struct TabularSpec {
     pub fields: Vec<TabularField>,
     /// The field delimiter of the rows (and of outfmt 20's header line).
     pub delimiter: Vec<u8>,
+    /// The scores that NCBI computes for the field list's text; blastn's writer reads them.
+    pub scores: InsertedScores,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:815-825
+/// The scores of a subject that NCBI computes before a query's rows (`InsertSubjectScores`): it
+/// searches the text of the field list for `qcovs` and `qcovus`, so a token that names no field
+/// (`xqcovs`) or takes one away (`-qcovs`) computes the score too, which no row then shows, and
+/// a score that throws ends the run as if it were shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InsertedScores {
+    /// `GetMasterCoverage` (`eQueryCovPerSubj`).
+    pub qcovs: bool,
+    /// `GetUniqSeqCoverage` (`eQueryCovPerUniqSubj`), which NCBI computes for blastn alone.
+    pub qcovus: bool,
+}
+
+impl InsertedScores {
+    /// The scores of the field list `text` (after the format number, without the delimiter).
+    pub fn of_text(text: &[u8]) -> Self {
+        Self {
+            qcovs: text.windows(5).any(|part| part == b"qcovs"),
+            qcovus: text.windows(6).any(|part| part == b"qcovus"),
+        }
+    }
+
+    /// Whether `InsertSubjectScores` runs.
+    pub fn any(self) -> bool {
+        self.qcovs || self.qcovus
+    }
 }
 
 /// What a program's adapter must give the writer besides the values every row has.
@@ -371,6 +401,15 @@ impl SubjectFetch {
             Self::Never => false,
             Self::Every => true,
             Self::WithIdentities => num_ident > 0,
+        }
+    }
+
+    /// The rows that this report or `other` reads, for both.
+    pub fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (one, other) if one == other => one,
+            (Self::Never, rows) | (rows, Self::Never) => rows,
+            _ => Self::Every,
         }
     }
 }
@@ -449,15 +488,18 @@ impl TabularSpec {
     /// The tabular report of `format` with the custom specification of `choice` as the formatter
     /// of `app`'s application writes it, or `None` for a format that is not tabular and for the
     /// default outfmt 6 and 7 (the `std` fields and a tab), which BLASTX writes with `std`'s spec
-    /// and the other programs with their own writers. The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and
-    /// tblastx hand `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`,
-    /// blastn_app.cpp:254, blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169);
-    /// psiblast's, deltablast's, rpsblast's and rpstblastn's never do, so their reports keep the
-    /// format's own delimiter, the tab or the comma (blast_format.cpp:783-785 above), and a
-    /// `delim=` with the `std` fields leaves the default outfmt 6 and 7 (`None`). Their `delim=`
-    /// is still checked against the fields (`custom_delimiter_conflict`). The one reading of a
-    /// tabular `-outfmt` value, of the command line and the library, for every program: no other
-    /// function makes a spec of a format choice.
+    /// and the other programs with their own writers. For blastn a text that names a score
+    /// (`std -qcovs`, `InsertedScores`) is not the default: the score can throw there, for an HSP
+    /// that starts left of its record (`left_of_query.rs`), which the other programs never report.
+    /// The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and tblastx hand
+    /// `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`, blastn_app.cpp:254,
+    /// blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169); psiblast's, deltablast's,
+    /// rpsblast's and rpstblastn's never do, so their reports keep the format's own delimiter, the
+    /// tab or the comma (blast_format.cpp:783-785 above), and a `delim=` with the `std` fields
+    /// leaves the default outfmt 6 and 7 (`None`). Their `delim=` is still checked against the
+    /// fields (`custom_delimiter_conflict`). The one reading of a tabular `-outfmt` value, of the
+    /// command line and the library, for every program: no other function makes a spec of a format
+    /// choice.
     pub fn of_app(
         format: ReportFormat,
         choice: &FormatChoice,
@@ -477,7 +519,12 @@ impl TabularSpec {
             | RequestKind::PsiTblastn
             | RequestKind::Tblastx => &choice.delimiter,
         };
-        Self::of_fields(format, &choice.spec, delimiter)
+        Self::of_fields(
+            format,
+            &choice.spec,
+            delimiter,
+            matches!(app, RequestKind::Blastn),
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:425
@@ -497,13 +544,19 @@ impl TabularSpec {
             return None;
         }
         Some(
-            Self::of_fields(format, &choice.spec, &choice.delimiter)
+            Self::of_fields(format, &choice.spec, &choice.delimiter, false)
                 .unwrap_or_else(|| Self::std(format == ReportFormat::TabularWithComments).clone()),
         )
     }
 
     /// [`TabularSpec::of_app`] with the delimiter `delimiter` (empty: the format's own).
-    fn of_fields(format: ReportFormat, spec: &[u8], delimiter: &[u8]) -> Option<Self> {
+    /// `scores_throw`: a text that names a score is not the default report.
+    fn of_fields(
+        format: ReportFormat,
+        spec: &[u8],
+        delimiter: &[u8],
+        scores_throw: bool,
+    ) -> Option<Self> {
         let (kind, default_delimiter): (_, &[u8]) = match format {
             ReportFormat::Tabular => (TabularKind::Tabular, b"\t"),
             ReportFormat::TabularWithComments => (TabularKind::Commented, b"\t"),
@@ -515,11 +568,13 @@ impl TabularSpec {
                     kind: TabularKind::TaxReport,
                     fields: Vec::new(),
                     delimiter: Vec::new(),
+                    scores: InsertedScores::default(),
                 })
             }
             _ => return None,
         };
         let fields = parse_fields(spec);
+        let scores = InsertedScores::of_text(spec);
         let delimiter = if delimiter.is_empty() {
             default_delimiter
         } else {
@@ -528,11 +583,13 @@ impl TabularSpec {
         .to_vec();
         let default_report = matches!(kind, TabularKind::Tabular | TabularKind::Commented)
             && fields == STD_FIELDS
-            && delimiter == b"\t";
+            && delimiter == b"\t"
+            && !(scores_throw && scores.any());
         (!default_report).then_some(TabularSpec {
             kind,
             fields,
             delimiter,
+            scores,
         })
     }
 
@@ -554,6 +611,7 @@ impl TabularSpec {
                 kind,
                 fields: STD_FIELDS.to_vec(),
                 delimiter: b"\t".to_vec(),
+                scores: InsertedScores::default(),
             }
             .intern()
         })

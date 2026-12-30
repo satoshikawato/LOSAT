@@ -12,8 +12,8 @@
 //! they read is a struct of references and `Copy` values.
 
 use super::{
-    trace_hsp_target, trace_match_target, AtomicOrdering, DiagnosticCounters, QueryContext,
-    QueryFrame, TblastxHsp, TbxScore, UngappedHit,
+    trace_hsp_target, trace_match_target, AtomicOrdering, DiagnosticCounters, OwnedFrame,
+    QueryContext, TblastxHsp, TbxScore, UngappedHit,
 };
 
 /// The HSP-saving statistics of a subject, which its frame loop and its re-evaluation counted.
@@ -207,8 +207,8 @@ pub(super) fn print_output_filter(
 pub(super) struct MaskTrace<'a> {
     pub(super) h: &'a UngappedHit,
     pub(super) ctx: &'a QueryContext,
-    pub(super) s_frame: &'a QueryFrame,
-    pub(super) s_score_frame: &'a QueryFrame,
+    pub(super) s_frame: &'a OwnedFrame,
+    pub(super) s_score_frame: &'a OwnedFrame,
     pub(super) len: usize,
     pub(super) q0: usize,
     pub(super) s0: usize,

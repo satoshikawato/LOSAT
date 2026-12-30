@@ -417,8 +417,8 @@ fn the_batches_with_few_hits_per_cell_take_the_other_loop() {
     }
     // LOSAT_X_BXCROSS=0, with LOSAT_X_BXDIAG not set and set: not set, no subject goes through the
     // fused loop (the timing line is not printed, as the switch is off) and the report is the
-    // reference's; set, the fused loop takes blastp's AVX2 batches where the CPU has AVX2 (the
-    // per-hit test elsewhere).
+    // reference's; set, the fused loop takes blastp's AVX2 batches where the CPU has AVX2 and
+    // POPCNT (the per-hit test elsewhere).
     for named in [false, true] {
         let diag = if named { "1" } else { "" };
         let what = format!("LOSAT_X_BXCROSS=0 LOSAT_X_BXDIAG={diag:?}");

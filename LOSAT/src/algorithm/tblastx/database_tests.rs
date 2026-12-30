@@ -163,7 +163,14 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     let text = |database: &TblastxDatabase, ordinals: &[u32]| -> String {
         let ordered: Vec<TblastxHsp> = ordinals.iter().map(|&ordinal| hit_on(ordinal)).collect();
         let mut titles = DatabaseTitles::new();
-        read_titles(database, &ordered, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            database,
+            &ordered,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         String::from_utf8(prefetch_messages(database, &ordered, &titles).unwrap()).unwrap()
     };
     let database = open_with_taxdb("x16_ntaxid_99990", Some("offset_last_past_end"), &cwd);
@@ -350,7 +357,9 @@ fn a_query_without_hits_keeps_the_numbers_of_the_reports_after_it() {
         })
         .collect();
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, &ordered, 0, Default::default(), &mut titles).unwrap();
+    let mut subjects = shared::BatchSubjects::default();
+    let read = (&mut titles, &mut subjects);
+    read_titles(&database, &ordered, 0, Default::default(), read).unwrap();
     let counts: [usize; 3] = [0, 2, 3];
     let prefetch = shared::BatchPrefetch::at(
         Some(2),
@@ -391,4 +400,79 @@ fn a_query_without_hits_keeps_the_numbers_of_the_reports_after_it() {
     let row = |report| loads.anchored_row_in(report, 1).flatten().unwrap_or(1);
     assert_eq!([row(1), row(2)], [1, 0]);
     std::fs::remove_dir_all(&cwd).unwrap();
+}
+
+// The number of a report in the walk of the call's loads is its query in the call: of three
+// queries, each a batch, the first has no hit, the second's report throws at `npig1`'s sequence,
+// whose Seq-id's lookup throws, and the scope of the third's batch finds it as that query.
+#[test]
+fn the_number_of_a_report_is_its_query() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let cwd = crate::utils::test_dir::temp_dir();
+    let database = open_with_taxdb("t5/npig1", None, &cwd);
+    let ordered: &[TblastxHsp] = &[1, 2].map(|query| {
+        let mut hsp = hit_on(0);
+        hsp.hit.q_idx = query;
+        hsp
+    });
+    let mut titles = DatabaseTitles::new();
+    let read = (&mut titles, &mut shared::BatchSubjects::default());
+    read_titles(&database, ordered, 0, Default::default(), read).unwrap();
+    let id = crate::seqid::parse::parse_ids(b"gnl|PIG|x001", 0, &mut |_| {})
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let mut own = Vec::new();
+    for id in &id {
+        crate::seqid::defline_set::scope_keys(id, &mut own);
+    }
+    let query = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
+    let record = |holder: usize| {
+        (holder == 2).then_some(QueryRecordRef {
+            believed: Some(&query),
+            local_id: "",
+            title: b"other query",
+            length: 360,
+            letters: &[],
+            source: None,
+        })
+    };
+    let keys = crate::seqid::relation::ReportedKeys {
+        own,
+        ..Default::default()
+    };
+    let mut found = FoundShown::default();
+    found
+        .note(2, 0, (&keys, &query.ids[0]), 2..3, 2..3, record, false)
+        .unwrap();
+    let seen = found.numbered_from(0);
+    let prefetch = batches_prefetch(
+        shared::PrefetchFormat::of(6, false),
+        (ordered, &titles, seen),
+        3,
+        &[0..1, 1..2, 2..3],
+    );
+    let (loads, _) = hit_loads(
+        &database.db,
+        ordered,
+        (&prefetch, seen),
+        (
+            after_throw(["6 qseqid slen"], &[], false),
+            None,
+            crate::report::db_subject::LoadsBefore::none(),
+            (3, 0),
+        ),
+        &titles,
+        &|hsp| hsp.hit.num_ident,
+    );
+    for query in 0..3 {
+        let read = loads.prefetch_of_report(query).unwrap();
+        assert_eq!(read.batch, Some(query));
+    }
+    assert!(loads.prefetch_of_report(3).is_none());
+    assert!(loads.thrown_in(1, 0).is_some());
+    assert!(loads.found(2, 0) && !loads.found(1, 0));
+    assert!(loads.thrown_in(2, 0).is_none());
 }

@@ -34,7 +34,7 @@
 //! (`tblastx/x_scan_bf.rs`).
 
 use crate::algorithm::tblastx::blast_aascan::{
-    assert_scan_range_bounds, BlastOffsetPair, XScanCells,
+    assert_scan_range_bounds, BlastOffsetPair, XNoBase, XScanBase, XScanCells,
 };
 use crate::algorithm::tblastx::lookup::{
     BlastAaLookupTable, XCell, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
@@ -87,12 +87,26 @@ pub fn print_summary() {
 /// that function's hits: a word's masked index reads its presence entry in bounds. `lookup` is an
 /// uncompacted table (a compacted one goes to `x_scan_bf.rs` `x_scan_one_range_compact`; debug
 /// builds refuse it here).
+#[inline(always)]
 pub(crate) fn x_scan_one_range_bf(
     lookup: &BlastAaLookupTable,
     subject: &[u8],
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+) -> i32 {
+    x_scan_one_range_bf_at(lookup, subject, offset_pairs, array_size, s_range, XNoBase)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (as above)
+/// `x_scan_one_range_bf` with `base` added to every subject offset it writes (`XScanBase`).
+pub(crate) fn x_scan_one_range_bf_at<B: XScanBase>(
+    lookup: &BlastAaLookupTable,
+    subject: &[u8],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: B,
 ) -> i32 {
     if s_range[1] > s_range[2] {
         return 0;
@@ -140,6 +154,7 @@ pub(crate) fn x_scan_one_range_bf(
                 (block_first, block_last),
                 &mut index,
                 &mut cand,
+                base,
             )
         };
         for c in &cand[..n] {
@@ -165,7 +180,7 @@ pub(crate) fn x_scan_one_range_bf(
             let numhits = cell.num_used;
             if numhits > array_size - totalhits {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-                s_range[1] = s_off as i32;
+                s_range[1] = (s_off - base.get()) as i32;
                 return totalhits;
             }
             // SAFETY: `totalhits + numhits <= array_size` and the array has `X_SCAN_BF_SLACK`
@@ -230,12 +245,13 @@ const X_MASK_W3C5: usize = (1 << 15) - 1;
 /// # Safety
 /// As [`x_block_candidates`], for a table of word size 3 whose mask is `X_MASK_W3C5`.
 #[inline(always)]
-unsafe fn x_candidates_w3c5<C: XCell>(
+unsafe fn x_candidates_w3c5<C: XCell, B: XScanBase>(
     subject: &[u8],
     cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
+    base: B,
 ) -> usize {
     debug_assert!(block.0 <= block.1 && block.1 - block.0 < X_BLOCK && block.1 + 2 < subject.len());
     debug_assert_eq!(cells.mask(), X_MASK_W3C5);
@@ -247,7 +263,7 @@ unsafe fn x_candidates_w3c5<C: XCell>(
     let out = cand.as_mut_ptr().cast::<u64>();
     let mut ix = *index;
     let mut n = 0usize;
-    let mut position = (block.0 as u64) << 32;
+    let mut position = (block.0 as u64 + u64::from(base.get())) << 32;
     for k in 0..words {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
         // SAFETY: as above.
@@ -267,7 +283,8 @@ unsafe fn x_candidates_w3c5<C: XCell>(
 }
 
 /// Writes the candidates of the words `block.0 ..= block.1`
-/// (`position << 32 | index`, the list's length advanced by the presence bit) and returns how
+/// (`position << 32 | index`, the position plus `base` (`XScanBase`), the list's length advanced by
+/// the presence bit) and returns how
 /// many; `index` is the rolling index of the word before `block.0` and becomes that of
 /// `block.1`. The table's word size, letter width, mask and presence vector come from `cells`,
 /// whose check (`XScanCells::new`) lets every masked index read its presence entry unchecked,
@@ -285,12 +302,13 @@ unsafe fn x_candidates_w3c5<C: XCell>(
 /// `block.0 <= block.1 < block.0 + X_BLOCK` and `block.1 + cells.word_length() <=
 /// subject.len()`: `subject` holds the last letter of every word of the block.
 #[inline(never)]
-pub(crate) unsafe fn x_block_candidates<C: XCell>(
+pub(crate) unsafe fn x_block_candidates<C: XCell, B: XScanBase>(
     subject: &[u8],
     cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
+    base: B,
 ) -> usize {
     let (word_length, charsize) = (cells.word_length(), cells.charsize());
     // tblastn's and blastx's table (word size 3, 5-bit letters) with the shifts and the mask as
@@ -299,11 +317,11 @@ pub(crate) unsafe fn x_block_candidates<C: XCell>(
     // table shape it reads (`x_candidates_w3c5` only when `cells.mask()` is `X_MASK_W3C5`).
     unsafe {
         if word_length == 3 && charsize == 5 && cells.mask() == X_MASK_W3C5 {
-            x_candidates_w3c5(subject, cells, block, index, cand)
+            x_candidates_w3c5(subject, cells, block, index, cand, base)
         } else if word_length == 3 && charsize == 5 {
-            x_candidates::<3, 5, C>(subject, cells, block, index, cand)
+            x_candidates::<3, 5, C, B>(subject, cells, block, index, cand, base)
         } else {
-            x_candidates::<0, 0, C>(subject, cells, block, index, cand)
+            x_candidates::<0, 0, C, B>(subject, cells, block, index, cand, base)
         }
     }
 }
@@ -315,12 +333,13 @@ pub(crate) unsafe fn x_block_candidates<C: XCell>(
 /// # Safety
 /// As [`x_block_candidates`].
 #[inline(always)]
-unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell>(
+unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell, B: XScanBase>(
     subject: &[u8],
     cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
+    base: B,
 ) -> usize {
     let word_length = if WORD != 0 { WORD } else { cells.word_length() };
     let charsize = if CHARSIZE != 0 {
@@ -350,7 +369,7 @@ unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell>(
         // SAFETY: `n <= s - block.0 < X_BLOCK`.
         unsafe {
             cand.get_unchecked_mut(n)
-                .write(((s as u64) << 32) | ix as u64);
+                .write(((s as u64 + u64::from(base.get())) << 32) | ix as u64);
         }
         n += bit as usize;
     }

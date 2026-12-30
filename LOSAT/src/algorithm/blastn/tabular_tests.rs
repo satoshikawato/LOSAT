@@ -151,7 +151,161 @@ fn uniq_coverage_skips_subject_letters_covered_before() {
     // A partly covered HSP: only its uncovered subject part maps to query letters.
     let partial = hsp((501, 600), (51, 150), false, None);
     assert_eq!(uniq_seq_coverage(&[a, partial], 0, true).unwrap(), 100 + 50);
-    assert_eq!(uniq_subject_coverage(&[], 100, 0, true), -1);
+    // No HSP covers no letter (`N/A`), and a query without lists has no coverage to show.
+    assert_eq!(uniq_seq_coverage(&[] as &[BlastnHsp], 0, true), Ok(0));
+    assert_eq!(coverage_percent(0, 100), -1);
+    let scores = InsertedScores::of_text(b"qcovus");
+    assert_eq!(
+        list_coverages(&[], &[], scores, 0, 100, true, &mut Vec::new()),
+        Ok(vec![])
+    );
+}
+
+#[test]
+fn list_coverages_throw_matches_qcovs_and_qcovus_per_group() {
+    let make = |q_off: i32, q_end: i32, s_start: usize, s_end: usize| BlastnHsp {
+        identity: 100.0,
+        length: (q_end - q_off) as usize,
+        mismatch: 0,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 100,
+        s_start,
+        s_end,
+        e_value: 1e-20,
+        bit_score: 200.0,
+        num_ident: (q_end - q_off) as usize,
+        query_frame: 1,
+        query_length: 300,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 200,
+        internal_q_offset_0: q_off,
+        internal_q_end_0: q_end,
+        internal_s_offset_0: s_start - 1,
+        internal_s_end_0: s_end,
+        internal_query_context_offset: 0,
+        gap_info: None,
+        num_positives: 0,
+    };
+    let list = |hsps: Vec<BlastnHsp>| BlastnHspList {
+        oid: 0,
+        query_index: 0,
+        hsps,
+        best_evalue: 1e-20,
+    };
+    let qcovs = InsertedScores {
+        qcovs: true,
+        qcovus: false,
+    };
+    let qcovus = InsertedScores {
+        qcovs: false,
+        qcovus: true,
+    };
+    let both = InsertedScores {
+        qcovs: true,
+        qcovus: true,
+    };
+    // A gapped search's query of 300 letters at offset 0.
+    let coverages =
+        |lists: &[BlastnHspList], groups: &[SubjectCoverage], scores: InsertedScores| {
+            list_coverages(lists, groups, scores, 0, 300, false, &mut Vec::new())
+        };
+    let thrown_line = |coverage: QueryCoverage| coverage.expect_err("throws").site().line;
+    // `qcovus` of query letters 0..=99 (every normal HSP of `make`) in a query of 300.
+    let normal = ListCoverage {
+        qcovs: -1,
+        qcovus: 33,
+    };
+    let one = [SubjectCoverage::Group(0..1)];
+
+    // One list: a normal HSP first covering subject 1..=200, then a class N HSP over subject
+    // 50..=150: qcovs reads every HSP -> throws Dense_seg.cpp:235; qcovus skips the second
+    // HSP, whose subject letters the first covers -> does not throw. A query of no letters
+    // throws nothing and shows neither coverage.
+    let covered = [list(vec![make(0, 200, 1, 200), make(-500, -400, 50, 150)])];
+    assert_eq!(thrown_line(coverages(&covered, &one, qcovs)), 235);
+    assert_eq!(coverages(&covered, &one, qcovus), Ok(vec![normal]));
+    assert_eq!(
+        list_coverages(&covered, &one, both, 0, 0, false, &mut Vec::new()),
+        Ok(vec![ListCoverage::UNSET])
+    );
+
+    // A disjoint class N second HSP throws for qcovus too.
+    let disjoint = [list(vec![make(0, 200, 1, 200), make(-500, -400, 300, 400)])];
+    assert_eq!(thrown_line(coverages(&disjoint, &one, qcovus)), 235);
+
+    // Partially covered B (51..=150) adds its uncovered subject range (101..=150) to
+    // `subj_rng_coll`, so class N C (121..=200) is partly covered and goes through `CAlnMap`
+    // without calling `GetSeqRange` on row 0 -> does not throw for `qcovus` (still throws for
+    // `qcovs`).
+    let chained_partial = [list(vec![
+        make(0, 100, 1, 100),
+        make(100, 200, 51, 150),
+        make(-500, -420, 121, 200),
+    ])];
+    assert!(coverages(&chained_partial, &one, qcovus).is_ok());
+    assert_eq!(thrown_line(coverages(&chained_partial, &one, qcovs)), 235);
+
+    // Class N as the first HSP calls `GetSeqRange` on row 0 at once -> throws for `qcovus`.
+    let first_class_n = [list(vec![make(-500, -400, 1, 100), make(0, 100, 1, 100)])];
+    assert_eq!(thrown_line(coverages(&first_class_n, &one, qcovus)), 235);
+
+    // Two lists of one group (the copies of a record in two databases): the group's HSPs are
+    // those of both lists in order, as in NCBI's `InsertSubjectScores`. A second list whose
+    // class N HSP lies inside the first list's subject range does not throw for `qcovus`, and
+    // both lists' rows show the group's coverage (the second keeps it); `qcovs` throws.
+    let group = [SubjectCoverage::Group(0..2), SubjectCoverage::Kept];
+    let copies = [
+        list(vec![make(0, 200, 1, 200)]),
+        list(vec![make(-500, -400, 50, 150)]),
+    ];
+    assert_eq!(coverages(&copies, &group, qcovus), Ok(vec![normal, normal]));
+    assert_eq!(thrown_line(coverages(&copies, &group, qcovs)), 235);
+    assert_eq!(thrown_line(coverages(&copies, &group, both)), 235);
+    // A later list of the group that forgets the coverage shows `N/A`.
+    let forgotten = [SubjectCoverage::Group(0..2), SubjectCoverage::Unset];
+    assert_eq!(
+        coverages(&copies, &forgotten, qcovus),
+        Ok(vec![normal, ListCoverage::UNSET])
+    );
+
+    // The second list's class N HSP partly inside the first's subject range: no throw.
+    let partial = [
+        list(vec![make(0, 200, 1, 200)]),
+        list(vec![make(-500, -400, 150, 250)]),
+    ];
+    assert!(coverages(&partial, &group, qcovus).is_ok());
+
+    // The group's first list starts with a class N HSP -> throws for `qcovus`.
+    let first_list_class_n = [
+        list(vec![make(-500, -400, 1, 100)]),
+        list(vec![make(0, 100, 1, 100)]),
+    ];
+    assert_eq!(
+        thrown_line(coverages(&first_list_class_n, &group, qcovus)),
+        235
+    );
+
+    // Each list its own group: the second group's class N HSP, outside the first group, is its
+    // first HSP -> the pass throws there, after the first group's coverage.
+    let own_groups = [SubjectCoverage::Group(0..1), SubjectCoverage::Group(1..2)];
+    assert_eq!(thrown_line(coverages(&copies, &own_groups, qcovus)), 235);
+    assert_eq!(coverages(&copies[..1], &one, qcovus), Ok(vec![normal]));
+
+    // A query of no letters throws nothing for any group and shows `N/A`.
+    assert_eq!(
+        list_coverages(
+            &first_list_class_n,
+            &group,
+            both,
+            0,
+            0,
+            false,
+            &mut Vec::new()
+        ),
+        Ok(vec![ListCoverage::UNSET, ListCoverage::UNSET])
+    );
 }
 
 /// One write, flush or NCBI flush of the report (`r`) or of the warnings' standard error (`e`),
@@ -293,6 +447,10 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
             "qseqid sseqid qstart qend sstart send evalue bitscore qcovs qcovus qcovhsp stitle",
         ),
         delimiter: b"\t".to_vec(),
+        scores: crate::report::tabular::InsertedScores::of_text(
+            "qseqid sseqid qstart qend sstart send evalue bitscore qcovs qcovus qcovhsp stitle"
+                .as_bytes(),
+        ),
     };
     let query_ids: Vec<Arc<[u8]>> = vec![Arc::from(&b"Query_1"[..])];
     let query_titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"Query_1 query one"[..])];
@@ -367,16 +525,32 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
     };
     // The query's own coverages (one group per list), and lists 0 and 1 as one group whose
     // second list keeps the first's coverages, or shows none (another sequence of the hit).
-    let joined: QueryCoverage = Ok(vec![
-        SubjectCoverage::Group(0..2),
-        SubjectCoverage::Kept,
-        SubjectCoverage::Group(2..3),
-    ]);
-    let unset: QueryCoverage = Ok(vec![
-        SubjectCoverage::Group(0..2),
-        SubjectCoverage::Unset,
-        SubjectCoverage::Group(2..3),
-    ]);
+    let joined: QueryCoverage = list_coverages(
+        &hit_list.hsplist_array,
+        &[
+            SubjectCoverage::Group(0..2),
+            SubjectCoverage::Kept,
+            SubjectCoverage::Group(2..3),
+        ],
+        spec.scores,
+        tab.query_offset(0),
+        tab.query_length(0),
+        tab.ungapped,
+        &mut Vec::new(),
+    );
+    let unset: QueryCoverage = list_coverages(
+        &hit_list.hsplist_array,
+        &[
+            SubjectCoverage::Group(0..2),
+            SubjectCoverage::Unset,
+            SubjectCoverage::Group(2..3),
+        ],
+        spec.scores,
+        tab.query_offset(0),
+        tab.query_length(0),
+        tab.ungapped,
+        &mut Vec::new(),
+    );
     let d0 = title_posts("D0").1;
     for coverage in [None, Some(&joined), Some(&unset)] {
         let whole = part_events(&tab, &hit_list, coverage, &[QueryPart::WHOLE]);

@@ -1052,10 +1052,32 @@ class NotRunTests(unittest.TestCase):
                 self.assertTrue(any(case.program == program and shape in " ".join(case.argv)
                                     and case.env.get("PRE_FETCH_SEQS_LIMIT") == "1" for case in hlb), (program, shape))
         for case in hlb:
-            for one in diff.RECORD_SET_LISTS:
+            for one in (*diff.RECORD_SET_LISTS, *diff.NO_PREFETCH_FIRST_LISTS):
                 self.assertIn(one, case.lists, case.stem)
         self.assertTrue(all(one not in case.lists for case in cases if not case.stem.startswith("db.hlb.")
                             for one in diff.RECORD_SET_LISTS[2:]))
+
+    def test_the_split_record_cells_of_the_programs_without_hlb_rows(self):
+        # Line DBID hlb-mix5-scope: blastn, tblastx and blastx have no cell of the family hlb, so a scope case gives
+        # them the split records: outfmt 8 and 11 first with the prefetch, outfmt 5 beside a table without it.
+        with tempfile.TemporaryDirectory() as work:
+            cases = {case.stem: case for case in diff.scope_cases({}, Path(work), set(diff.PROGRAMS))}
+            one = diff.scope_cases({}, Path(work), {"blastx"})
+            query = Path(cases["scope.split.blastx.q21.onebatch"].argv[3]).read_text()
+        stems = {f"scope.split.{program}.{order}.{name}" for program in ("blastn", "tblastx", "blastx")
+                 for order in ("q12", "q21") for name in ("onebatch", "batches", "noprefetch")}
+        self.assertEqual({stem for stem in cases if stem.startswith("scope.split.")}, stems)
+        self.assertEqual({case.program for case in one}, {"blastx"})
+        self.assertEqual([line for line in query.splitlines() if line.startswith(">")], [">nq2", ">nq1"])
+        for stem in stems:
+            case, name = cases[stem], stem.rsplit(".", 1)[1]
+            self.assertEqual(case.env.get("PRE_FETCH_SEQS_LIMIT"), "1" if name == "noprefetch" else None, stem)
+            self.assertEqual(case.env.get("BATCH_SIZE"), None if name == "onebatch" else "1", stem)
+            for lists, there in ((diff.NO_PREFETCH_FIRST_LISTS, name != "noprefetch"),
+                                 (diff.RUN_SCOPE_LISTS, name != "onebatch")):
+                self.assertEqual([formats in case.lists for formats in lists], [there] * len(lists), stem)
+            for database in case.argv[1].split():
+                self.assertTrue(list((diff.ENGINE / database).parent.glob(Path(database).name + ".[np]in")), database)
 
     def test_no_cwd_row_of_the_manifest_is_run(self):
         rows = [row for row in diff.fixtures.read_manifest()[1]

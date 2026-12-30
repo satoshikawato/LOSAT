@@ -1,6 +1,6 @@
 //! EXPERIMENT (`LOSAT_X_DPCAPTURE=<dir>`, `LOSAT_X_DPCAPTURE_EVERY=<n>`, default 25): diagnostic
 //! capture of the X-drop DP problems that reach `xdrop_align`, for the replay benchmark of the
-//! vector kernels (`LOSAT_X_DPREPLAY`, test `replay_captured_problems` in `x_xdrop_avx2.rs`).
+//! vector kernels (`LOSAT_X_DPREPLAY`, test `replay_captured_problems` in `x_xdrop_avx2_tests.rs`).
 //!
 //! No NCBI counterpart: a recording of the inputs and the result of calls of the port of
 //! `Blast_SemiGappedAlign` / `ALIGN_EX` / `s_BlastAlignPackedNucl`

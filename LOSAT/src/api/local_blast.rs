@@ -22,19 +22,21 @@ use crate::report::PairwiseHit;
 
 /// What every program's `run_local` returns when its arguments name `-db` (no NCBI counterpart:
 /// the caller contract of LOSAT's entries). `run_local` searches the caller's subject records; a
-/// `-db` search runs through the program's `run_local_database` (or the command line's `run`).
+/// `-db` search runs through the program's `run_local_database` (`api::run::search_database`, or
+/// the command line's `run`).
 pub(crate) const RUN_LOCAL_DB_REFUSAL: &str =
     "-db (a database search) is run by run_local_database, not run_local";
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:106-111
 pub use crate::algorithm::tblastx::blast_engine::run_local as run_local_tblastx;
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119
-pub use crate::algorithm::tblastx::blast_engine::run_local_database as run_local_database_tblastx;
+pub(crate) use crate::algorithm::tblastx::blast_engine::run_local_database as run_local_database_tblastx;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
 pub use crate::algorithm::blastn::blast_engine::run_local as run_local_blastn;
+pub(crate) use crate::algorithm::blastn::blast_engine::run_local_letters as run_local_letters_blastn;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
-pub use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
+pub(crate) use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
 
 // Re-export the pool of a run of several searches (`run_local` calls of one argv), which they
 // share instead of building one each (no NCBI counterpart: NCBI's CLI searches once per run).
@@ -44,19 +46,19 @@ pub use crate::utils::threading::with_run_pool;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:167-299
 pub use crate::algorithm::blastp::blast_engine::run_local as run_local_blastp;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:194-199
-pub use crate::algorithm::blastp::blast_engine::run_local_database as run_local_database_blastp;
+pub(crate) use crate::algorithm::blastp::blast_engine::run_local_database as run_local_database_blastp;
 
 // Re-export the TBLASTN entry
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289-301
 pub use crate::algorithm::tblastn::run_local as run_local_tblastn;
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:189-193
-pub use crate::algorithm::tblastn::run_local_database as run_local_database_tblastn;
+pub(crate) use crate::algorithm::tblastn::run_local_database as run_local_database_tblastn;
 
 // Re-export BLASTX's shared entry (web ABI v2).
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
 pub use crate::algorithm::blastx::run_local as run_local_blastx;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
-pub use crate::algorithm::blastx::run_local_database as run_local_database_blastx;
+pub(crate) use crate::algorithm::blastx::run_local_database as run_local_database_blastx;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3441-3443
@@ -432,9 +434,8 @@ impl OutFile {
                 }
             },
             OutState::Made { .. } => Ok(()),
-            // A call that goes on after a first attempt failed (`run::refusal_end`'s probe) meets
-            // the same error again where its run makes the file: `create_out_file`'s, which is the
-            // same for every failure of it.
+            // After a failed attempt: `create_out_file`'s error again, which is the same for every
+            // failure of it.
             OutState::Failed => Err(crate::cli::inaccessible("out", &self.path)),
         }
     }
@@ -2489,4 +2490,4 @@ impl<'a> ReportOutputs<'a> {
 
 #[cfg(test)]
 #[path = "local_blast_tests/mod.rs"]
-mod local_blast_tests;
+pub(super) mod local_blast_tests;

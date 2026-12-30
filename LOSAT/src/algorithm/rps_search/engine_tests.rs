@@ -100,6 +100,7 @@ fn cutoff_query(letters: &[u8], search_space: i64) -> RpsQuery<'_> {
             first_query_length: letters.len() - 2,
         }],
         batch_kbp: kbp,
+        segs: &[],
     }
 }
 
@@ -691,6 +692,7 @@ fn the_reports_identities_count_the_letters_as_read() {
             first_query_length: letters.len(),
         }],
         batch_kbp: KarlinParams::default(),
+        segs: &[],
     };
     // Query 2..10 against profile 1..11: MKTAY / MKTAY, a gap of WW in the query, IAKQ / IAKQ.
     let mut aligned = hsp(1, 1e-5, 2, 10);
@@ -757,6 +759,7 @@ fn a_coverage_filter_that_removes_a_best_hsp_reorders_and_cuts_the_volumes_list(
             first_query_length: 100,
         }],
         batch_kbp: KarlinParams::default(),
+        segs: &[],
     };
     use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
     let list = |oid: u32, hsps: Vec<_>, best: f64| BlastpHspList {
@@ -949,6 +952,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
                 })
                 .collect(),
             batch_kbp: kbp,
+            segs: &[],
         })
         .collect();
     let run = RpsRun {

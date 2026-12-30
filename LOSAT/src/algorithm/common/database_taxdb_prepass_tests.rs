@@ -6274,6 +6274,108 @@ fn prefetch_lookups_each_shown_selects_each_shown_batch_and_falls_back_when_none
     assert_eq!(collect(after, &unnumbered), vec![(Some(s1), None)]);
 }
 
+/// Line LIB-SESSION: `TaxdbRun::begin_search` and `TaxdbRun::restart` of a held database whose
+/// taxonomy database has a wrong magic number. The search of a later query batch goes on where the
+/// batches before left the texts of opening: its loads do not write them, and what `restart` goes
+/// back to (BLASTP's search of the batches before a failed one again) is that state, not a run
+/// that has looked nothing up. A search that stands for a run of its own writes them again, as
+/// the restart of a run's first search does. Red with a `restart` that starts the handle again
+/// whatever the batches before did (the only one until then): the text comes in the later batch.
+#[test]
+fn a_later_batchs_restart_keeps_the_opening_texts_with_the_batches_before() {
+    let cwd = empty_cwd("later_batch_restart");
+    let db = db_search("x16_taxid", Some(&variant("bad_magic")), &cwd);
+    let texts = |run: &TaxdbRun, query: usize| {
+        let posts = batch_prefetch(
+            &db,
+            run,
+            std::iter::empty(),
+            [PrefetchSubject::unflipped(0, None)],
+            "BLASTP",
+            &stop_queries(query),
+        )
+        .unwrap();
+        String::from_utf8(posts.text())
+            .unwrap()
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let mut run = TaxdbRun::default();
+    assert_eq!(texts(&run, 0), 1, "the run's first load");
+    assert!(run.looked_up(SlotsAt::Now));
+    run.restart();
+    assert!(!run.looked_up(SlotsAt::Now));
+    assert_eq!(texts(&run, 0), 1, "the first search again");
+    // Two later batches, each searched again.
+    for query in [1, 2] {
+        run.begin_search(true);
+        for pass in ["the batch", "the batch again"] {
+            assert!(run.looked_up(SlotsAt::Now), "{pass} {query}");
+            assert_eq!(texts(&run, query), 0, "{pass} {query}");
+            run.restart();
+        }
+    }
+    // The search of another format, a run of its own, and that search again.
+    run.begin_search(false);
+    for pass in ["another format", "another format again"] {
+        assert!(!run.looked_up(SlotsAt::Now), "{pass}");
+        assert_eq!(texts(&run, 0), 1, "{pass}");
+        assert_eq!(texts(&run, 1), 0, "{pass}: once");
+        run.restart();
+    }
+    // A later batch after one that looked nothing up: the first load of the run is its own, and
+    // it writes the texts again where it is searched again.
+    let mut run = TaxdbRun::default();
+    run.begin_search(true);
+    for pass in ["the batch", "the batch again"] {
+        assert!(!run.looked_up(SlotsAt::Now), "{pass}");
+        assert_eq!(texts(&run, 1), 1, "{pass}");
+        run.restart();
+    }
+}
+
+/// Line LIB-SESSION: the texts of opening kept for the rows (`TaxdbRun::open_for_rows`) that no
+/// row of the batches before wrote stay for a later batch's, and come back where that batch is
+/// searched again (`TaxdbRun::restart`), whether or not its rows took them; those that a batch
+/// before wrote do not. Red before: a later search dropped them with the run's other records, and
+/// `restart` cleared them.
+#[test]
+fn the_opening_texts_that_no_row_wrote_come_back_at_a_later_batchs_restart() {
+    let cwd = empty_cwd("later_batch_rows");
+    let db = db_search("x16_taxid", Some(&variant("bad_magic")), &cwd);
+    let taken = |run: &TaxdbRun| {
+        let posts = run.take_rows_opening("BLASTP");
+        String::from_utf8(posts)
+            .unwrap()
+            .matches("Tax database file has wrong magic number.")
+            .count()
+    };
+    let mut run = TaxdbRun::default();
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    run.begin_search(true);
+    // The handle gives them no more: the rows' texts are the only ones.
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    run.restart();
+    for pass in ["the batch", "the batch again"] {
+        assert_eq!(taken(&run), 1, "{pass}");
+        assert_eq!(taken(&run), 0, "{pass}: once");
+        run.restart();
+    }
+    // Taken by the batch: the next batch has none, also searched again.
+    assert_eq!(taken(&run), 1);
+    run.begin_search(true);
+    for pass in ["the next batch", "the next batch again"] {
+        run.open_for_rows(&db, "BLASTP").unwrap();
+        assert_eq!(taken(&run), 0, "{pass}");
+        run.restart();
+    }
+    // A run of its own opens for its rows again.
+    run.begin_search(false);
+    assert_eq!(taken(&run), 0);
+    run.open_for_rows(&db, "BLASTP").unwrap();
+    assert_eq!(taken(&run), 1);
+}
+
 #[test]
 fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() {
     // `TaxdbRun::as_answer_run` (line WQA's walk F2, piece (d), open point 2): the model of the
@@ -6364,6 +6466,33 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
     assert_eq!(opening(), wrong_magic);
     assert!(run.as_answer_run(&db, (1, true), opening).is_empty());
     assert!(std::ptr::eq(opened, files.database().unwrap()));
+}
+
+/// Line LIB-SESSION: the runs of the other answers' formats (`TaxdbRun::as_answer_run`) of a held
+/// database: a later search that stands for a run of its own (`TaxdbRun::begin_search`,
+/// `SeqDb::begin_search`) has looked nothing up and posted no UTF8String warning there either. Red
+/// where the answers that posted stay noted, or where `begin_search` keeps their runs.
+#[test]
+fn an_other_answers_run_starts_again_at_a_held_databases_later_search() {
+    let mut db = database("sprot", Some(&variant("bad_magic")));
+    let state = db.search_state();
+    let mut run = TaxdbRun::default();
+    for search in ["the first search", "a later search"] {
+        assert!(db.utf8_answers().is_empty(), "{search}");
+        db.note_scope_utf8();
+        let lazy = run.taxdb(&db).unwrap();
+        for texts in [1, 0] {
+            let mut messages = Vec::new();
+            let claimed = run.as_answer_run(&db, (1, true), || {
+                assert_eq!(lazy.names(9606, &mut messages).unwrap(), None);
+                db.claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)
+            });
+            assert_eq!((messages.len(), claimed), (texts, texts == 1), "{search}");
+        }
+        assert_eq!(db.utf8_answers(), [1], "{search}");
+        db.db.begin_search(&state, false);
+        run.begin_search(false);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314

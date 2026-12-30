@@ -219,7 +219,7 @@ impl SetupFailures {
             };
         }
         let read_error =
-            database.and_then(|database| database.sequence_file_read_error(args.app.name()));
+            database.and_then(|database| database.sequence_file_read_error(args.program_name()));
         let checks = setup_checks(args, database, subjects, any_valid);
         Self {
             read_fails: read_error.is_some().then_some(ReadFails::Search),
@@ -361,7 +361,7 @@ fn call_steps(
         };
         let stop = |refusal: anyhow::Error| batch_failure(args, range.start, refusal);
         let mut steps = match SplitBatchSteps::new(
-            args.app.name(),
+            args.program_name(),
             &chunks,
             sizes,
             failures.read_fails,
@@ -572,8 +572,14 @@ fn reaches_read(
     mut valid: impl FnMut(&ProteinQueryChunk) -> bool,
 ) -> Result<bool> {
     let plain = |refusal: anyhow::Error| refusal;
-    let mut steps =
-        SplitBatchSteps::new(args.app.name(), chunks, sizes, read_fails, Ok(()), &plain)?;
+    let mut steps = SplitBatchSteps::new(
+        args.program_name(),
+        chunks,
+        sizes,
+        read_fails,
+        Ok(()),
+        &plain,
+    )?;
     split_batch_reaches_read(&mut steps, chunks, |chunk| Ok(valid(chunk)))
 }
 
@@ -703,7 +709,7 @@ pub(super) fn refused_batch_setup_error(
     };
     let stop = |refusal: anyhow::Error| refusal.context(ChunkStop);
     let Ok(mut steps) = SplitBatchSteps::new(
-        args.app.name(),
+        args.program_name(),
         &chunks,
         sizes,
         failures.read_fails,

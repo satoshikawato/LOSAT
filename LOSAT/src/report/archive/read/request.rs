@@ -125,8 +125,11 @@ impl Request {
     // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:156-158
     // (`GetProgram` and `GetService` read the mandatory members `program` and `service` of the
     // `queue-search`.)
-    pub(crate) fn from_value(request: Value) -> Result<Option<Request>, Stop> {
-        Request::read(request, Reader::Archive)
+    /// The search is walked for an element stated as `NULL` in a list (`Stop::NullElement`) only
+    /// where `null_element`: where the reader may have kept one in the value
+    /// (`ObjectStream::null_element_read`; when it kept none, no part of the value holds one).
+    pub(crate) fn from_value(request: Value, null_element: bool) -> Result<Option<Request>, Stop> {
+        Request::read(request, Reader::Archive, null_element)
     }
 
     /// The request of a search strategy (`-import_search_strategy`): `CImportStrategy` over the
@@ -135,7 +138,7 @@ impl Request {
     /// write none; `E.*.ident` of line F2's probes: ignored). A search with an element stated as
     /// `NULL` in a list is refused (`Stop::NullElement`).
     pub(crate) fn from_strategy(request: Value) -> Result<Request, Stop> {
-        match Request::read(request, Reader::Strategy) {
+        match Request::read(request, Reader::Strategy, true) {
             Ok(request) => Ok(request.expect("a strategy's request is a search")),
             Err(stop @ (Stop::Exception(_) | Stop::NullElement)) => Err(stop),
             Err(stop) => unreachable!(
@@ -144,7 +147,11 @@ impl Request {
         }
     }
 
-    fn read(mut request: Value, reader: Reader) -> Result<Option<Request>, Stop> {
+    fn read(
+        mut request: Value,
+        reader: Reader,
+        null_element: bool,
+    ) -> Result<Option<Request>, Stop> {
         // `ident` (`GetCreatedBy`, the version of the program that wrote the archive) changes no
         // output (probes P8.001-012); NCBI's archive reader stops on a search request without it.
         let has_ident = take(&mut request, member::blast4_request::IDENT).is_some();
@@ -176,7 +183,7 @@ impl Request {
             });
         }
         let ty = named::BLAST4_QUEUE_SEARCH_REQUEST;
-        if V::new(ty, &search).holds_null_element() {
+        if null_element && V::new(ty, &search).holds_null_element() {
             return Err(Stop::NullElement);
         }
         use member::blast4_queue_search_request as qs;

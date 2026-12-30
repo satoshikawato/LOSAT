@@ -28,7 +28,8 @@ use std::ffi::OsString;
 use crate::algorithm::common::hard_chunk_walk::{HardStarts, NcbiStart, NcbiWalk};
 use crate::cli::NativeError;
 use crate::core::subject_split::{
-    clipped_letters, scan_reach, HardSplitState, PastScan, ScanData, ScanReach,
+    clipped_letters, masks_in_start_order, scan_reach, HardSplitState, PastScan, ScanData,
+    ScanReach,
 };
 use crate::report::archive::fields;
 use crate::report::archive::options::{Param, ParamValue};
@@ -156,6 +157,10 @@ pub struct ResolvedMask {
     /// ([`ScanReach::Before`]), from the walk of `ResolvedMask::check_losat_limits`, for each query
     /// batch's `ResolvedMask::check_batch_scan` (shared by the clones of the masking).
     pub(crate) before: std::sync::Arc<std::sync::OnceLock<EarlyScan>>,
+    /// With `-db_soft_mask`: whether a scanned sequence has masks out of the order of their start,
+    /// from the walk of `ResolvedMask::check_losat_limits`, for
+    /// `ResolvedMask::soft_ranges_go_back` (shared by the clones of the masking).
+    pub(crate) out_of_order: std::sync::Arc<std::sync::OnceLock<bool>>,
     /// The first scanned sequence, by ordinal id, whose masks or length
     /// `ResolvedMask::check_losat_limits` could not read: the ones after it are not checked, so
     /// BLASTN's search does not scan them and ends with an error (shared by the clones of the
@@ -274,6 +279,7 @@ impl DbMaskOption {
             shown,
             starts: Default::default(),
             before: Default::default(),
+            out_of_order: Default::default(),
             unread: Default::default(),
         })
     }
@@ -343,6 +349,7 @@ impl ResolvedMask {
         let mut unread = None;
         if self.kind == MaskKind::Soft {
             let mut before: Option<EarlyScan> = None;
+            let mut out_of_order = false;
             let past = db.first_searched_masks(
                 self.id,
                 scanned,
@@ -351,6 +358,7 @@ impl ResolvedMask {
                     if !scanned(sequence.oid) {
                         return Ok(None);
                     }
+                    out_of_order = out_of_order || !masks_in_start_order(masks);
                     let mapped = || sequence.mapped_bytes();
                     Ok(searched_past_scan(
                         masks,
@@ -378,6 +386,8 @@ impl ResolvedMask {
                 // A second check of the same masking finds the same range.
                 let _ = self.before.set(before);
             }
+            // (a second check of the same masking finds the same answer)
+            let _ = self.out_of_order.set(out_of_order);
         }
         if self.kind == MaskKind::Hard {
             let found = match scan {
@@ -477,6 +487,16 @@ impl ResolvedMask {
             let _ = self.unread.set(unread);
         }
         Ok(())
+    }
+
+    /// Whether the scan ranges of a searched sequence can go back in a search with this
+    /// `-db_soft_mask`: a sequence has masks out of the order of their start
+    /// (`core::subject_split::masks_in_start_order`), as the walk of
+    /// `ResolvedMask::check_losat_limits` found; also in a search that a caller set up without that
+    /// check. (A search with `-db_hard_mask` scans each range as its own chunk;
+    /// `HardMaskShape::of_scan` refuses masks out of order.)
+    pub(crate) fn soft_ranges_go_back(&self) -> bool {
+        self.kind == MaskKind::Soft && self.out_of_order.get().copied().unwrap_or(true)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58

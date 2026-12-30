@@ -114,6 +114,15 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
     assert!(last.hsps.is_empty());
     assert_eq!(String::from_utf8_lossy(&last.diagnostics), warning);
     assert!(batches.next().is_none());
+    // The run ends in its second batch, with queries left for a third: the database closes there.
+    let mut three = two.clone();
+    three.extend([record("q3", &long), record("q4", letters[0])]);
+    let mut batches = run_batches(&search, Inputs::database(&three, &db)).unwrap();
+    batches.next().unwrap().unwrap();
+    assert!(batches.start.databases().blastp.holds_database());
+    assert_eq!(batches.next().unwrap().unwrap().query_indices, 1..4);
+    assert!(!batches.start.databases().blastp.holds_database());
+    assert!(batches.next().is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -182,4 +191,44 @@ fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
     assert_eq!(ended(&pssm, true), failure, "the PSSM stream and the log");
     assert_eq!(ended(&[], true), failure, "the log");
     assert!(ended(&[], false).is_empty(), "no failure");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
+/// The database of a call is held between its batches and closes with the last, while the caller
+/// still holds the iterator; the records of the batches on `-subject` are `run_collect`'s (those on
+/// a database: `the_batches_of_a_call_read_one_restricted_database`). At 1 and 2 threads, in a
+/// child process of its own (`BATCH_SIZE=1`: a batch per query).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn the_database_of_a_call_closes_with_its_last_batch() {
+    use crate::lib_child_support;
+    let test = "the_database_of_a_call_closes_with_its_last_batch";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let query: Vec<FastaRecord> = (0..4)
+        .map(|index| FastaRecord::new(format!("Query_{}", index + 1), b"q", PROTEIN))
+        .collect();
+    let subject = vec![FastaRecord::new("Subject_1", b"s", PROTEIN)];
+    let db = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/t5/phd_utf8");
+    let db = db.to_str().unwrap();
+    for threads in ["1", "2"] {
+        let search = validate(Program::Blastp, &["-num_threads", threads]).unwrap();
+        let batches: Vec<Batch> = run_batches(&search, Inputs::new(&query, &subject))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(batches.len(), 4, "{threads} threads: a batch per query");
+        let outcome = run_collect(&search, Inputs::new(&query, &subject), &["6"]).unwrap();
+        let hsps: Vec<_> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
+        assert_eq!(hsps, outcome.hsps, "{threads} threads: the records");
+        let mut batches = run_batches(&search, Inputs::database(&query[..2], db)).unwrap();
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            batches.next().unwrap().unwrap();
+            held.push(batches.start.databases().blastp.holds_database());
+        }
+        assert_eq!(held, [true, false], "{threads} threads");
+        assert!(batches.next().is_none());
+    }
 }

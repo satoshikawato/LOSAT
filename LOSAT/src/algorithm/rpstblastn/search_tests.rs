@@ -38,7 +38,8 @@ fn the_frames_of_a_query_are_blastxs_contexts() {
     let prepared = prepare_unit_queries(&records, None, &options).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     assert_eq!(queries.len(), 2);
     let frames: Vec<i8> = queries[0].frames.iter().map(|f| f.frame).collect();
     assert_eq!(frames, [1, 2, 3, -1, -2, -3]);
@@ -78,7 +79,8 @@ fn options_and_frames(extra: &[&str]) -> Vec<usize> {
     let prepared = prepare_unit_queries(&records, None, &options).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     for frame in &queries[0].frames {
         assert_eq!(frame.valid, frame.length() > 0);
     }
@@ -93,21 +95,24 @@ fn the_preliminary_stat_length_is_the_last_frame_with_letters() {
     let prepared = prepare_unit_queries(&records, None, &options_both).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     // Frames of 59 letters: +1 19, +2 19, +3 19, -1 19, -2 19, -3 19 ((59 - i) / 3).
     assert_eq!(queries[0].stat_length(), queries[0].frames[5].length());
     let options_plus = options(&["-strand", "plus"]);
     let prepared = prepare_unit_queries(&[record("b", DNA)], None, &options_plus).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     assert_eq!(queries[0].stat_length(), 19);
     // A query of 4 letters: one letter in frames +1, -1 only (frames +2, +3: (4 - 1) / 3 =
     // 1, (4 - 2) / 3 = 0 letters).
     let prepared = prepare_unit_queries(&[record("c", b"ACGT")], None, &options_both).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     let lengths: Vec<usize> = queries[0].frames.iter().map(RpsFrame::length).collect();
     assert_eq!(lengths, [1, 1, 0, 1, 1, 0]);
     assert_eq!(queries[0].stat_length(), 1);
@@ -124,7 +129,8 @@ fn the_translation_buffer_has_ncbis_layout() {
         let prepared = prepare_unit_queries(&[record("a", letters)], None, &options).unwrap();
         let parameters = score_block(&prepared);
         let masked = vec![None; prepared.contexts.len()];
-        let queries = frame_queries(&prepared, &parameters, &masked, true);
+        let segs = RpsFrameSegs::new(prepared.contexts.len());
+        let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
         let first = prepared.contexts[0].offset;
         let contexts: Vec<(usize, usize)> = prepared.contexts[..NUM_FRAMES]
             .iter()

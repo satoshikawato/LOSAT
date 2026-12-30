@@ -123,6 +123,8 @@ pub(super) struct Inputs<'a> {
     pub(super) small_na_word: bool,
     pub(super) diagnostics: bool,
     pub(super) one_subject_owner: bool,
+    /// `ScanBatch::ranges_can_step_back` (LOSAT_X_DCLATEST's maps need ranges that ascend).
+    pub(super) ranges_can_step_back: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
 }
 
@@ -454,7 +456,7 @@ fn owner_chunk(
 /// threads or more), so a chunk that `run` would send back at once (every chunk of a database
 /// search: one thread has no pool, and a pool searches the subjects in parallel) costs neither
 /// the inputs nor the call. Such a chunk records the reference side of LOSAT_X_PAIRPAR here, as
-/// `run` recorded it.
+/// `run` recorded it, when the run records (`ScanBatch::x_reach_recording`: a test, no call).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn wants(
@@ -465,6 +467,7 @@ pub(super) fn wants(
     small_na_word: bool,
     diagnostics: bool,
     one_subject_owner: bool,
+    x_reach_recording: bool,
 ) -> bool {
     if disc {
         return true;
@@ -477,7 +480,7 @@ pub(super) fn wants(
         diagnostics,
         one_subject_owner,
     ) && pool_threads().is_some();
-    if !wanted {
+    if !wanted && x_reach_recording {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
     }
     wanted
@@ -883,7 +886,10 @@ fn seed_of_pair<O: SeedOut>(
             }
             let mut s_idx = s_off / COMPRESSION_RATIO;
             while ext_right < (ext_to - ext_left) {
-                // SAFETY: s_idx tracks s_off / COMPRESSION_RATIO within bounds by the s_range check above.
+                // SAFETY: s_idx = s_off / COMPRESSION_RATIO with `s_off < s_range` (`s_off +
+                // (ext_to - ext_left) <= s_range`, tested above); `s_range` is the right end of a
+                // range of the chunk, whose letters the chunk's slice holds (the paragraph on soft
+                // ranges of `SubjectChunk::packed_range`), so byte `(s_range - 1) / 4` is in it.
                 let s_byte = unsafe { *search_seq_packed.get_unchecked(s_idx) };
                 let s_base = (s_byte << (2 * (s_off % COMPRESSION_RATIO))) >> 6;
                 // SAFETY: q_right is bounded by the outer-sentinel query buffer.
@@ -1709,8 +1715,11 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         window: h.window,
         max_level: h.max_level.clone(),
         x_last: h.x_last.clone(),
+        x_memo_left: h.x_memo_left,
         #[cfg(debug_assertions)]
         x_last_fresh: h.x_last_fresh,
+        spec: None,
+        handed_over: None,
     }
 }
 
@@ -1749,6 +1758,8 @@ pub(super) fn run(
         return false;
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", true);
+    // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
+    debug_assert!(!diag_hash.is_spec());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);

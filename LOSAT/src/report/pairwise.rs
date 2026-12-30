@@ -4861,18 +4861,17 @@ fn tblastn_row_segments(
     )
 }
 
-/// The Dense-seg segments of a TBLASTX HSP of a query whose record has `query_length`
-/// nucleotides, for its rows in outfmt 0 (`write_tblastx_alignment`) and 1 to 4
-/// (`TblastxSections::alignments`): `seqalign::translated_row_segments` of two nucleotide rows of
-/// width 3 in the hit's frames of their records.
+/// The Dense-seg segments of a TBLASTX HSP, for its rows in outfmt 0 (`write_tblastx_alignment`)
+/// and 1 to 4 (`TblastxSections::alignments`): `seqalign::translated_row_segments` of two
+/// nucleotide rows of width 3 in the hit's frames of their records. The query's is that of the
+/// hit's row (`Hit::query_length`), which in an archive can be of another query than its block's.
 fn tblastx_row_segments(
     hit: &PairwiseHit,
-    query_length: usize,
     segments: &mut super::serial::seqalign::Segments,
 ) -> super::query_anchored::HspStrands {
     super::serial::seqalign::translated_row_segments(
         &hit.hit,
-        Some((hit.query_frame.unwrap_or(1), query_length)),
+        Some((hit.query_frame.unwrap_or(1), hit.hit.query_length)),
         Some((
             hit.subject_frame.unwrap_or(1),
             hit.subject_length.unwrap_or(0),
@@ -5163,8 +5162,8 @@ pub(crate) fn tblastx_section_hsps(
         parsed,
         is_query,
         |hsp, hit, segments| {
-            let strands = tblastx_row_segments(hit, query_length, segments);
-            query_row_strands(strandless, hsp, hit, query_length, strands)
+            let strands = tblastx_row_segments(hit, segments);
+            query_row_strands(strandless, hsp, hit, hit.hit.query_length, strands)
         },
     )
 }
@@ -8365,13 +8364,11 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 // The score line is `write_score_line`'s (`Expect` with a Seq-align's "sum_n" score n above 0
 // in parentheses). The counts are those of the displayed rows (`x_FillIdentityInfo`), which the caller puts
 // in the record; a TBLASTX search's HSP has no gaps.
-/// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`); the query's
-/// record has `query_length` nucleotides.
+/// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`).
 fn write_tblastx_hsp_info<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
     global: bool,
-    query_length: usize,
 ) -> io::Result<()> {
     let h = &hit.hit;
     write_score_line(writer, hit, (global, false))?;
@@ -8397,7 +8394,7 @@ fn write_tblastx_hsp_info<W: Write>(
     // A shown frame of 0 (`PairwiseHit::shown_query_frame`, `shown_subject_frame`) leaves its
     // row's frame out.
     match (
-        hit.shown_query_frame(query_length).unwrap_or(1),
+        hit.shown_query_frame(hit.hit.query_length).unwrap_or(1),
         hit.shown_subject_frame().unwrap_or(1),
     ) {
         (0, 0) => {}
@@ -8414,15 +8411,13 @@ fn write_tblastx_hsp_info<W: Write>(
 // Both rows are translated (widths 3, `CreateTranslatedDensegFromNADenseg`): a 60-residue line
 // spans 180 nucleotides, each row runs in the direction of its frame, and a minus-frame row is
 // not reversed (showalign.cpp:1852-1858 applies only without widths; `write_hsp_rows`). The
-// query's record has `query_length` nucleotides. The coordinate width is that of the largest
-// 0-based nucleotide coordinate (`coordinate_width`). The query row may carry lowercase masks,
-// which NCBI applies only when it prints the row (showalign.cpp:2495-2521), so the middle line
-// compares the uppercase residues.
+// coordinate width is that of the largest 0-based nucleotide coordinate (`coordinate_width`). The
+// query row may carry lowercase masks, which NCBI applies only when it prints the row
+// (showalign.cpp:2495-2521), so the middle line compares the uppercase residues.
 fn write_tblastx_alignment<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
     masks: Option<&super::query_anchored::HspMasks>,
-    query_length: usize,
     config: &PairwiseConfig,
 ) -> io::Result<()> {
     let (Some(qseq), Some(sseq)) = (&hit.query_seq, &hit.subject_seq) else {
@@ -8442,7 +8437,7 @@ fn write_tblastx_alignment<W: Write>(
     let width = coordinate_width(&hit.hit);
     write_hsp_rows(
         writer,
-        |segments| tblastx_row_segments(hit, query_length, segments),
+        |segments| tblastx_row_segments(hit, segments),
         [3, 3],
         config.line_length,
         [q, s],
@@ -8922,13 +8917,10 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
     ) -> io::Result<()> {
         let config = self.config;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3971-3980
-        // The query's record length (`Length=`), also with `-query_loc`: the hits of the query's
-        // group are its hits (`x_pairwise_par::write` groups them by `Hit::q_idx`).
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
-            let query_length = self.queries[hit.hit.q_idx as usize].query_length;
-            write_tblastx_hsp_info(writer, hit, config.global, query_length)?;
+            write_tblastx_hsp_info(writer, hit, config.global)?;
             let masks = self.row_masks.of(hsp_index);
-            write_tblastx_alignment(writer, hit, masks, query_length, config)?;
+            write_tblastx_alignment(writer, hit, masks, config)?;
             writeln!(writer)
         };
         // A database sequence's heading is its stored title after `>` (as BLASTP's,

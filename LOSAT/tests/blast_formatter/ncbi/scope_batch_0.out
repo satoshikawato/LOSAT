@@ -1,0 +1,240 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 40 total letters
+
+
+
+Query= 
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ss unnamed protein product                                            78.6    1e-27
+
+
+>ss unnamed protein product
+Length=40
+
+ Score = 78.6 bits (192),  Expect = 1e-27
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRV  40
+           MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRV
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRV  40
+
+
+
+Lambda      K        H
+   0.325    0.134    0.350 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 1600
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 40
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 317 total letters
+
+
+
+Query= AAAA01000001.1
+
+Length=77
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAAA01000001.1 unnamed protein product                                46.2    1e-12
+P12345-2.1 unnamed protein product                                    31.6    3e-07
+P12345-2.2 unnamed protein product                                    26.9    2e-05
+
+
+>AAAA01000001.1 unnamed protein product
+Length=77
+
+ Score = 46.2 bits (108),  Expect = 1e-12, Method: Compositional matrix adjust.
+ Identities = 28/119 (24%), Positives = 31/119 (26%), Gaps = 44/119 (37%)
+
+Query  1    MKTAYAKRS-----VKSHSRRGA--------------SRVGDGT-DN-SGA-KAV-GKVK  37
+            MKTAYAKRS      +  SR G               +     +            G   
+Sbjct  1    MKTAYAKRSVKSHSRRGASRVGDGTDNSGAKAVGKVKADAVVHSAKWKRTRGHDSAGGYT  60
+
+Query  38   A--DA---VVHS-AKWKR-TRG-HDSAGG---YTHMKAR---DDR---SHSVH----DW  75
+                              -   -      ---       ---   ---     ----  
+Sbjct  61   HMKARDDRSHSVHDWDW------------------------------------------  119
+
+
+>P12345-2.1 unnamed protein product
+Length=90
+
+ Score = 31.6 bits (70),  Expect = 3e-07, Method: Compositional matrix adjust.
+ Identities = 35/78 (45%), Positives = 39/78 (50%), Gaps = 29/78 (37%)
+
+Query  1   MKTAYAKR-----SVKSH------SRRGA--------SRVGDGT-DN-SGAKAVGKVKAD  39
+           MKTAY  +     +VKSH       R G         SRVGDGT DN SGA+   +VK  
+Sbjct  1   MKTAYIAKQRQSSTVKSHMSCQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+
+Query  40  A-------VVHS-AKWKR  49
+           A       VVHS AKWKR
+Sbjct  61  ALPDAQFEVVHSLAKWKR  78
+
+
+>P12345-2.2 unnamed protein product
+Length=150
+
+ Score = 26.9 bits (58),  Expect = 2e-05, Method: Compositional matrix adjust.
+ Identities = 35/98 (36%), Positives = 41/98 (42%), Gaps = 34/98 (35%)
+
+Query  1   MKTAYAKRS-----VKSHSRRGASR--------------VGDGTDNS--GAKAVGKVKAD  39
+           MKT Y  +      VKSH  R   R              VGDGT ++  GA+   +VK  
+Sbjct  1   MKTHYIAKQRQISFVKSHFSRQLERRLGLIEVQAPILSWVGDGTQDNLDGAEKAVQVKVK  60
+
+Query  40  A-------VVHS-AKWKRTR-GHDS----AGGYTHMKA  64
+           A       V HS AKWKR   G +      G YT MKA
+Sbjct  61  ARPDAQFEVCHSLAKWKRQELGQEDFSAGEGLYTTMKA  98
+
+
+
+Lambda      K        H
+   0.312    0.123    0.371 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 18408
+
+
+Query= P12345-2.2
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P12345-2.1 unnamed protein product                                    186     7e-68
+AAAA01000001.1 unnamed protein product                                160     2e-57
+P12345-2.2 unnamed protein product                                    152     1e-53
+
+
+>P12345-2.1 unnamed protein product
+Length=90
+
+ Score = 186 bits (471),  Expect = 7e-68, Method: Compositional matrix adjust.
+ Identities = 77/90 (86%), Positives = 78/90 (87%), Gaps = 0/90 (0%)
+
+Query  1   MKTHYIAKQRQISFVKSHFSRQLERRLGLIEVQAPILSWVGDGTQDNLDGAEKAVQVKVK  60
+           MKT YIAKQRQ S VKSH S QLE RLGLIEVQAPILS VGDGTQDNL GAEKAVQVKVK
+Sbjct  1   MKTAYIAKQRQSSTVKSHMSCQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+
+Query  61  ARPDAQFEVCHSLAKWKRQELGQEDFSAGE  90
+           A PDAQFEV HSLAKWKR+ LGQ DFSAGE
+Sbjct  61  ALPDAQFEVVHSLAKWKRRALGQHDFSAGE  90
+
+
+>AAAA01000001.1 unnamed protein product
+Length=77
+
+ Score = 160 bits (406),  Expect = 2e-57, Method: Compositional matrix adjust.
+ Identities = 4/90 (4%), Positives = 11/90 (12%), Gaps = 0/90 (0%)
+
+Query  1   MKTHYIAKQRQISFVKSHFSRQLERRLGLIEVQAPILSWVGDGTQDNLDGAEKAVQVKVK  60
+           MKT Y  +  +    +              +    + +     +                
+Sbjct  1   MKTAYAKRSVKSHSRRGASRVGDGTDNSGAKAVGKVKADAVVHSAKWKRTRGHDSAGGYT  60
+
+Query  61  ARPDAQFEVCHSLAKWKRQELGQEDFSAGE  90
+                                         
+Sbjct  61  HMKARDDRSHSVHDWDW-------------  90
+
+
+>P12345-2.2 unnamed protein product
+Length=150
+
+ Score = 152 bits (384),  Expect = 1e-53, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  1   MKTHYIAKQRQISFVKSHFSRQLERRLGLIEVQAPILSWVGDGTQDNLDGAEKAVQVKVK  60
+           MKTHYIAKQRQISFVKSHFSRQLERRLGLIEVQAPILSWVGDGTQDNLDGAEKAVQVKVK
+Sbjct  1   MKTHYIAKQRQISFVKSHFSRQLERRLGLIEVQAPILSWVGDGTQDNLDGAEKAVQVKVK  60
+
+Query  61  ARPDAQFEVCHSLAKWKRQELGQEDFSAGE  90
+           ARPDAQFEVCHSLAKWKRQELGQEDFSAGE
+Sbjct  61  ARPDAQFEVCHSLAKWKRQELGQEDFSAGE  90
+
+
+ Score = 15.8 bits (29),  Expect = 0.38, Method: Compositional matrix adjust.
+ Identities = 5/9 (56%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+
+Query  9    QRQISFVKS  17
+            +RQ S +KS
+Sbjct  127  ERQFSTLKS  135
+
+
+
+Lambda      K        H
+   0.312    0.123    0.371 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 18408
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 317
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

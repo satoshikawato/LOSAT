@@ -7742,7 +7742,7 @@ fn describe_by_others(
                 continue;
             }
             let protein = super::tabular::bioseq_aa(bioseq);
-            let record = bioseq_record(bioseq, protein, "a sequence of the request")?;
+            let record = bioseq_record(scope, bioseq, protein, "a sequence of the request")?;
             Arc::make_mut(subject).set_described_as(record);
             crate::report::db_subject::check_pairwise_records(
                 std::slice::from_ref(&shown[at].parsed),
@@ -7795,14 +7795,19 @@ fn describing_query(
 fn query_record(scope: &ScopeBioseqs<'_, '_>, query: usize) -> Result<Arc<ParsedSubject>> {
     let query = &scope.queries[query];
     let bioseq = query.bioseq().expect("a query Bioseq");
-    bioseq_record(bioseq, query.found_protein(), "a query Bioseq")
+    bioseq_record(scope, bioseq, query.found_protein(), "a query Bioseq")
 }
 
 /// The record of the Bioseq `bioseq` of the request (`what`, in a refusal), a protein where
 /// `protein` is set, whose title a description line writes.
-fn bioseq_record(bioseq: Bioseq<'_>, protein: bool, what: &str) -> Result<Arc<ParsedSubject>> {
+fn bioseq_record(
+    scope: &ScopeBioseqs<'_, '_>,
+    bioseq: Bioseq<'_>,
+    protein: bool,
+    what: &str,
+) -> Result<Arc<ParsedSubject>> {
     let ids: Vec<_> = bioseq.ids().cloned().collect();
-    let titles = super::tabular::bioseq_titles(bioseq, &ids)
+    let titles = super::tabular::bioseq_titles(bioseq, &scope.title_ids(bioseq))
         .map_err(|why| refused(&format!("{what} {why}")))?;
     let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
         ids,

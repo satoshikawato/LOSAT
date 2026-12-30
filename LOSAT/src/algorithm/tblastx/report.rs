@@ -1447,6 +1447,8 @@ impl<'a> PairwiseRows<'a> {
             .get(q_idx)
             .copied()
             .unwrap_or(self.queries[q_idx].seq().len());
+        // The length of the query's record, in which the pairwise reports show the row's frame.
+        hit.query_length = query_length;
         let subject_length = found.map_or_else(
             || {
                 self.subject_placements

@@ -243,7 +243,7 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
             bit_score: 120.5,
             num_ident: 60,
             query_frame: -2,
-            query_length: 0,
+            query_length: 300,
             q_idx: 0,
             s_idx: 0,
             raw_score: 255,
@@ -429,13 +429,13 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
 #[test]
 fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false, 1000).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         " Score = 120 bits (255),  Expect(4) = 2e-30\n Identities = 60/61 (98%), Positives = 60/61 (98%), Gaps = 0/61 (0%)\n Frame = -2/+3\n\n"
     );
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(1), false, 1000).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(1), false).unwrap();
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect = 2e-30\n"));
@@ -445,7 +445,7 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
         sum_n: Some(SumN::Score(1)),
         ..tblastx_hit(1)
     };
-    write_tblastx_hsp_info(&mut out, &archived, false, 1000).unwrap();
+    write_tblastx_hsp_info(&mut out, &archived, false).unwrap();
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect(1) = 2e-30\n"));
@@ -456,7 +456,7 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
         comp_adjust_method: Some(2),
         ..tblastx_hit(4)
     };
-    write_tblastx_hsp_info(&mut out, &adjusted, false, 1000).unwrap();
+    write_tblastx_hsp_info(&mut out, &adjusted, false).unwrap();
     assert!(String::from_utf8(out).unwrap().starts_with(
         " Score = 120 bits (255),  Expect(4) = 2e-30, Method: Compositional matrix adjust.\n"
     ));
@@ -469,7 +469,9 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
 fn tblastx_hsp_info_shows_the_frames_of_a_row_past_the_record_end() {
     let frame_line = |query_length: usize| {
         let mut out = Vec::new();
-        write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false, query_length).unwrap();
+        let mut row = tblastx_hit(4);
+        row.hit.query_length = query_length;
+        write_tblastx_hsp_info(&mut out, &row, false).unwrap();
         let out = String::from_utf8(out).unwrap();
         out.lines()
             .find(|line| line.starts_with(" Frame"))
@@ -490,14 +492,7 @@ fn tblastx_hsp_info_shows_the_frames_of_a_row_past_the_record_end() {
 fn tblastx_rows_step_three_nucleotides_in_each_frame_direction() {
     let mut out = Vec::new();
     // The query's record has 300 nucleotides (frame -2 at 200).
-    write_tblastx_alignment(
-        &mut out,
-        &tblastx_hit(1),
-        None,
-        300,
-        &PairwiseConfig::default(),
-    )
-    .unwrap();
+    write_tblastx_alignment(&mut out, &tblastx_hit(1), None, &PairwiseConfig::default()).unwrap();
     let text = String::from_utf8(out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     let row = "ACDEFGHIKL".repeat(6);

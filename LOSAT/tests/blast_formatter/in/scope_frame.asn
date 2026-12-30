@@ -1,0 +1,963 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastx",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              genbank {
+                name "NAMEY",
+                accession "CP000001",
+                version 1
+              }
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">gb|CP000001.1|NAMEY"
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 90,
+              seq-data ncbi2na 'ADEC4544E03A78E5A18216DEDD6791DEEC6E852E918200
+'H
+            }
+          },
+          seq {
+            id {
+              embl {
+                accession "CP000001",
+                version 1
+              }
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">emb|CP000001.1|"
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 135,
+              seq-data ncbi2na '17DB91DD281E7B76DE5A17A19C0ADBE5B9CF9C085EAE7B
+BD7AEACFAEB01EDE1AD16C'H
+            }
+          },
+          seq {
+            id {
+              local str "qq"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qq"
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 90,
+              seq-data ncbi2na '82E46758F877ACFAE1AC54A105EDEB9E0027B92B80B800
+'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            embl {
+              name "NAMEX",
+              accession "ABCDE1"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">emb|ABCDE1|NAMEX"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 90,
+            seq-data ncbi2na '82E4A758F7B7EAEAE1AC54A105EDEB9E0027B92BB1B800'H
+          }
+        },
+        {
+          id {
+            ddbj {
+              accession "ABCDE1"
+            },
+            genbank {
+              name "NAMEX",
+              accession "CP000001",
+              version 2
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">dbj|ABCDE1||gb|CP000001.2|NAMEX"
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 90,
+            seq-data ncbi2na '86702B6F96E73E70217AB9EEF5EBAB3EBAC07B786B45B0'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -4 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 968
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type diags,
+        segs std {
+          {
+            dim 2,
+            ids {
+              embl {
+                accession "CP000001",
+                version 1
+              },
+              genbank {
+                name "NAMEX",
+                accession "CP000001",
+                version 2
+              }
+            },
+            loc {
+              int {
+                from 47,
+                to 133,
+                strand plus,
+                id embl {
+                  accession "CP000001",
+                  version 1
+                }
+              },
+              int {
+                from 2,
+                to 88,
+                strand plus,
+                id genbank {
+                  name "NAMEX",
+                  accession "CP000001",
+                  version 2
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 167
+              },
+              {
+                id str "blast_score",
+                value int 167
+              },
+              {
+                id str "e_value",
+                value real { 363283768941793, 10, -35 }
+              },
+              {
+                id str "bit_score",
+                value real { 794209935229503, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 29
+              },
+              {
+                id str "num_positives",
+                value int 29
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 219814814814815, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              embl {
+                accession "CP000001",
+                version 1
+              },
+              genbank {
+                name "NAMEX",
+                accession "CP000001",
+                version 2
+              }
+            },
+            loc {
+              int {
+                from 46,
+                to 132,
+                strand minus,
+                id embl {
+                  accession "CP000001",
+                  version 1
+                }
+              },
+              int {
+                from 1,
+                to 87,
+                strand minus,
+                id genbank {
+                  name "NAMEX",
+                  accession "CP000001",
+                  version 2
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 156
+              },
+              {
+                id str "blast_score",
+                value int 156
+              },
+              {
+                id str "e_value",
+                value real { 122958940978899, 10, -33 }
+              },
+              {
+                id str "bit_score",
+                value real { 743806995825339, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 29
+              },
+              {
+                id str "num_positives",
+                value int 29
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 219814814814815, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              embl {
+                accession "CP000001",
+                version 1
+              },
+              genbank {
+                name "NAMEX",
+                accession "CP000001",
+                version 2
+              }
+            },
+            loc {
+              int {
+                from 45,
+                to 134,
+                strand plus,
+                id embl {
+                  accession "CP000001",
+                  version 1
+                }
+              },
+              int {
+                from 0,
+                to 89,
+                strand plus,
+                id genbank {
+                  name "NAMEX",
+                  accession "CP000001",
+                  version 2
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 155
+              },
+              {
+                id str "blast_score",
+                value int 155
+              },
+              {
+                id str "e_value",
+                value real { 164232904069337, 10, -33 }
+              },
+              {
+                id str "bit_score",
+                value real { 73922491042496, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 30
+              },
+              {
+                id str "num_positives",
+                value int 30
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 227222222222222, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              embl {
+                accession "CP000001",
+                version 1
+              },
+              genbank {
+                name "NAMEX",
+                accession "CP000001",
+                version 2
+              }
+            },
+            loc {
+              int {
+                from 45,
+                to 134,
+                strand minus,
+                id embl {
+                  accession "CP000001",
+                  version 1
+                }
+              },
+              int {
+                from 0,
+                to 89,
+                strand minus,
+                id genbank {
+                  name "NAMEX",
+                  accession "CP000001",
+                  version 2
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 152
+              },
+              {
+                id str "blast_score",
+                value int 152
+              },
+              {
+                id str "e_value",
+                value real { 438024268776781, 10, -33 }
+              },
+              {
+                id str "bit_score",
+                value real { 725478654223825, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 30
+              },
+              {
+                id str "num_positives",
+                value int 30
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 227222222222222, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              embl {
+                accession "CP000001",
+                version 1
+              },
+              genbank {
+                name "NAMEX",
+                accession "CP000001",
+                version 2
+              }
+            },
+            loc {
+              int {
+                from 47,
+                to 133,
+                strand minus,
+                id embl {
+                  accession "CP000001",
+                  version 1
+                }
+              },
+              int {
+                from 2,
+                to 88,
+                strand minus,
+                id genbank {
+                  name "NAMEX",
+                  accession "CP000001",
+                  version 2
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 143
+              },
+              {
+                id str "blast_score",
+                value int 143
+              },
+              {
+                id str "e_value",
+                value real { 763675409898028, 10, -32 }
+              },
+              {
+                id str "bit_score",
+                value real { 684239885620417, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 29
+              },
+              {
+                id str "num_positives",
+                value int 29
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 219814814814815, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              embl {
+                accession "CP000001",
+                version 1
+              },
+              genbank {
+                name "NAMEX",
+                accession "CP000001",
+                version 2
+              }
+            },
+            loc {
+              int {
+                from 91,
+                to 132,
+                strand plus,
+                id embl {
+                  accession "CP000001",
+                  version 1
+                }
+              },
+              int {
+                from 46,
+                to 87,
+                strand plus,
+                id genbank {
+                  name "NAMEX",
+                  accession "CP000001",
+                  version 2
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 84
+              },
+              {
+                id str "blast_score",
+                value int 84
+              },
+              {
+                id str "e_value",
+                value real { 102049463225995, 10, -23 }
+              },
+              {
+                id str "bit_score",
+                value real { 413896846998081, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 14
+              },
+              {
+                id str "num_positives",
+                value int 14
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 108703703703704, 10, -13 }
+              }
+            }
+          }
+        }
+      },
+      {
+        type diags,
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "qq",
+              embl {
+                name "NAMEX",
+                accession "ABCDE1"
+              }
+            },
+            loc {
+              int {
+                from 2,
+                to 88,
+                strand minus,
+                id local str "qq"
+              },
+              int {
+                from 2,
+                to 88,
+                strand minus,
+                id embl {
+                  name "NAMEX",
+                  accession "ABCDE1"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 137
+              },
+              {
+                id str "blast_score",
+                value int 137
+              },
+              {
+                id str "e_value",
+                value real { 328730092357739, 10, -31 }
+              },
+              {
+                id str "bit_score",
+                value real { 656747373218146, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 24
+              },
+              {
+                id str "num_positives",
+                value int 26
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 327222222222222, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "qq",
+              embl {
+                name "NAMEX",
+                accession "ABCDE1"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 89,
+                strand minus,
+                id local str "qq"
+              },
+              int {
+                from 0,
+                to 89,
+                strand minus,
+                id embl {
+                  name "NAMEX",
+                  accession "ABCDE1"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 133
+              },
+              {
+                id str "blast_score",
+                value int 133
+              },
+              {
+                id str "e_value",
+                value real { 117105561566794, 10, -30 }
+              },
+              {
+                id str "bit_score",
+                value real { 638419031616631, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 25
+              },
+              {
+                id str "num_positives",
+                value int 27
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 338333333333333, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "qq",
+              embl {
+                name "NAMEX",
+                accession "ABCDE1"
+              }
+            },
+            loc {
+              int {
+                from 1,
+                to 87,
+                strand minus,
+                id local str "qq"
+              },
+              int {
+                from 1,
+                to 87,
+                strand minus,
+                id embl {
+                  name "NAMEX",
+                  accession "ABCDE1"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 115
+              },
+              {
+                id str "blast_score",
+                value int 115
+              },
+              {
+                id str "e_value",
+                value real { 357560368841914, 10, -28 }
+              },
+              {
+                id str "bit_score",
+                value real { 555876697252719, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 21
+              },
+              {
+                id str "num_positives",
+                value int 25
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 327222222222222, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "qq",
+              embl {
+                name "NAMEX",
+                accession "ABCDE1"
+              }
+            },
+            loc {
+              int {
+                from 0,
+                to 89,
+                strand plus,
+                id local str "qq"
+              },
+              int {
+                from 0,
+                to 89,
+                strand plus,
+                id embl {
+                  name "NAMEX",
+                  accession "ABCDE1"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 117
+              },
+              {
+                id str "blast_score",
+                value int 117
+              },
+              {
+                id str "e_value",
+                value real { 748580112533688, 10, -28 }
+              },
+              {
+                id str "bit_score",
+                value real { 543874714531942, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 25
+              },
+              {
+                id str "num_positives",
+                value int 26
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 338333333333333, 10, -13 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "qq",
+              embl {
+                name "NAMEX",
+                accession "ABCDE1"
+              }
+            },
+            loc {
+              int {
+                from 2,
+                to 88,
+                strand plus,
+                id local str "qq"
+              },
+              int {
+                from 2,
+                to 88,
+                strand plus,
+                id embl {
+                  name "NAMEX",
+                  accession "ABCDE1"
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 99
+              },
+              {
+                id str "blast_score",
+                value int 99
+              },
+              {
+                id str "e_value",
+                value real { 522329137092607, 10, -26 }
+              },
+              {
+                id str "bit_score",
+                value real { 48262812800376, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 21
+              },
+              {
+                id str "num_positives",
+                value int 22
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 327222222222222, 10, -13 }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 27,
+              to 74,
+              id genbank {
+                name "NAMEY",
+                accession "CP000001",
+                version 1
+              }
+            }
+          }
+        },
+        frame minus1
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 40,
+              to 88,
+              id embl {
+                accession "CP000001",
+                version 1
+              }
+            }
+          }
+        },
+        frame plus2
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 17,
+              to 46,
+              id embl {
+                accession "CP000001",
+                version 1
+              }
+            }
+          }
+        },
+        frame minus2
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 4,
+              to 85,
+              id local str "qq"
+            }
+          }
+        },
+        frame plus2
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 968",
+      "Effective search space used: 968",
+      "Length adjustment: 8"
+    }
+  }
+}

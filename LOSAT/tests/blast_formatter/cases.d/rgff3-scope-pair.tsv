@@ -6,6 +6,9 @@
 # packed: the second query is the location gb|AB000002|, which no lookup asked before. The title of the -subject Bioseq gb|AB000002|NAMEX binds it to that Bioseq, as NCBI keeps the accessions of one prefix and one number of digits without a version in one entry of its Seq-id tree, which gb|AB000009| made (without that Bioseq the query is gb|AB000002.1|). same: such a title binds the second query's id to the -subject Bioseq of the same id, which is then the query of its block and of its rows. unsorted: -sorthits 0 shows the columns and sorts nothing: the query covers are of the first Seq-align's query. chainless: a PDB id without a chain gives no title, so NCBI goes on to the annotations and binds gb|AB000001| (dev: the other Bioseq's title).
 # shown: gb|AB000001.1| and, two hits later, gb|AB000001|, which without the prefetch finds the same Bioseq again although another one holds it: one Bioseq in two hits, of which the two alignments after -sorthits 1 show one. Dev writes this one too; it is refused where the count of the shown hits does not know that the lookups were followed.
 # joined: gb|AB000001.1| and gb|AB000001| make one hit, and -sorthsps 1 puts the second first, whose title NCBI makes of its gene features, as LOSAT's makeblastdb does not: refused, as where the hit begins with it (dev wrote an empty title, exit status 0).
+# frame (tblastx): NCBI's search lists the hits of emb|CP000001.1| (135 letters) as the result of the first query, gb|CP000001.1|NAMEY (90 letters): each row's frame and places are of the length of its own query, not of the block's (dev refuses the archive).
+# batch, apart: two archives in one file. Each is a report of its own, with its own scope, so an id that no Bioseq holds has no handle from the archive before. batch: the second is one that NCBI blastp wrote for its second query batch. apart: the first holds gb|AB000009|, whose handle there lets a title bind gb|AB000002|; the second does not (dev writes another query's alignment).
+# patent: the query pat|us|1234|1 and the -subject Bioseq pat|US|1234|1 are one handle, which keeps the letters of the first, so the subject's title is `Sequence 1 from Patent us 1234` (dev: US).
 scope_first_0	-archive in/scope_first.asn -outfmt 0
 scope_before_1	-archive in/scope_before.asn -outfmt 1
 scope_later_4	-archive in/scope_later.asn -outfmt 4
@@ -25,5 +28,9 @@ scope_unsorted_0	-archive in/scope_unsorted.asn -outfmt 0 -sorthits 0
 scope_chainless_0	-archive in/scope_chainless.asn -outfmt 0
 scope_past_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/scope_past.asn -outfmt 0 -num_descriptions 1 -num_alignments 3
 scope_shown_3	PRE_FETCH_SEQS_LIMIT=0 -archive in/scope_shown.asn -outfmt 3 -sorthits 1 -num_descriptions 2 -num_alignments 2
+scope_frame_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/scope_frame.asn -outfmt 0
+scope_batch_0	-archive in/scope_batch.asn -outfmt 0
+scope_apart_0	-archive in/scope_apart.asn -outfmt 0
+scope_patent_0	-archive in/scope_patent.asn -outfmt 0
 scope_joined_0	-archive in/scope_joined.asn -outfmt 0 -sorthsps 1
 scope_chains_0	-archive in/scope_chains.asn -outfmt 0

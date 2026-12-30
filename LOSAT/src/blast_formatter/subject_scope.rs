@@ -60,8 +60,6 @@ pub(super) fn ids_meet(
             }
         }
         let all = index.holds_name_alone()
-            || (index.pdb_kinds() & 2 != 0
-                && pdb_keys_mix(subjects.iter().copied(), std::iter::empty()))
             || (index.names_of_several_releases() && names_asked() && names_repeat(subjects));
         if all {
             return (0..subjects.len()).collect();
@@ -543,8 +541,6 @@ pub(super) struct SubjectScope {
     /// The keys of the infos ([`mask_info_key`]) of the packed handles without a version made so
     /// far, those of the request's Bioseqs from the first title on ([`unversioned_info`]).
     unversioned: FxHashSet<Vec<u8>>,
-    /// Of a later object: the first two of `titled` that hold an id which matches one of the key.
-    titled_ids: FxHashMap<AccessionKey, [Option<TitleSource>; 2]>,
     /// What a title bound where the lookups of the report, which ask the queries first, give
     /// another Bioseq ([`Self::taken`]).
     taken: FxHashMap<FoundKey, TitleSource>,
@@ -646,7 +642,6 @@ impl SubjectScope {
             titled: FxHashSet::default(),
             unbound: None,
             unversioned: FxHashSet::default(),
-            titled_ids: FxHashMap::default(),
             taken: FxHashMap::default(),
             unsure: FxHashMap::default(),
             find_unsure: false,
@@ -1088,13 +1083,6 @@ impl SubjectScope {
                 if sure {
                     unbound.remove(&matched);
                 }
-                if sure && self.places.is_none() {
-                    match self.titled_ids.entry(matched).or_default() {
-                        [first @ None, _] => *first = Some(source),
-                        [Some(first), other @ None] if *first != source => *other = Some(source),
-                        _ => {}
-                    }
-                }
             }
             let mut alone = id.clone();
             let Some(text) = alone.textseq_mut() else {
@@ -1153,23 +1141,21 @@ impl SubjectScope {
     }
 
     /// Whether a title may have bound the Seq-id `id` to another Bioseq than the one that its
-    /// lookup `found`: one that LOSAT does not know to bind it (`unsure`), or, where no Bioseq of
-    /// the request holds `id`, one in a later object of the archive, where an earlier one can have
-    /// made its handle. In the first object it had none before.
+    /// lookup `found`: one of which LOSAT does not know whether it binds it (`unsure`).
     fn title_may_bind(
         &self,
         request: &Request<'_, '_>,
         id: &ParsedSeqId,
         found: Option<Finds>,
     ) -> bool {
-        if self.titled_ids.is_empty() && self.unsure.is_empty() {
+        if self.unsure.is_empty() {
             return false;
         }
-        let of_later = accession_key(id).and_then(|key| self.titled_ids.get(&key));
-        let unsure = FoundKey::of(id).and_then(|key| self.unsure.get(&key));
-        let mut binding = (of_later.into_iter().flatten().flatten()).chain(unsure);
+        let Some(&titled) = FoundKey::of(id).and_then(|key| self.unsure.get(&key)) else {
+            return false;
+        };
         let source = (self.found_bioseq(request, id, Some(found))).map(|(source, _)| source);
-        binding.any(|&titled| Some(titled) != source)
+        Some(titled) != source
     }
 
     /// Whether the report looks up a Seq-id that a title may have bound to another Bioseq of the

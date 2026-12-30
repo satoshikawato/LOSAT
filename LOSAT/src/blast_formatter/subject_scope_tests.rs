@@ -430,13 +430,13 @@ fn a_title_made_of_annotations_binds_the_ids_not_asked_before() {
         assert_eq!(scope.look(&request, &gb, Read::Prefetch), one(found));
         assert!(!scope.find_unsure());
     }
-    // An id that no Bioseq holds, and whose lookup finds another Bioseq than the one of the title,
-    // has a handle before its lookup only where an earlier object of the archive made one.
+    // An id that no Bioseq holds has no handle before its lookup, in a later object of the archive
+    // neither: each has a scope of its own (`blast_formatter.cpp:553-557`, `357-359`).
     for first in [true, false] {
         let mut scope = SubjectScope::new(&subjects, all(&subjects), first, None);
         scope.title(&request, TitleSource::Subject(0), true);
         assert_eq!(scope.look(&request, &bare, Read::Prefetch), one(1));
-        assert_eq!(scope.find_unsure(), !first);
+        assert!(!scope.find_unsure());
     }
     // Accessions without a version that pack have one info: once `AB000009` has a handle, NCBI finds
     // one of `AB000001` (archive `min` of review 1, NCBI BLAST+ 2.17.0, 2026-12-30). `ABCDE1` does

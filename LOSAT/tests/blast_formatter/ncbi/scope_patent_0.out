@@ -1,0 +1,95 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 60 total letters
+
+
+
+Query= 
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000001.1 Sequence 1 from Patent us 1234                             106     4e-38
+
+
+>AB000001.1 Sequence 1 from Patent us 1234
+Length=60
+
+ Score = 106 bits (265),  Expect = 4e-38
+ Identities = 55/58 (95%), Positives = 55/58 (95%), Gaps = 0/58 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVK  58
+           MKTAYIAK RQISFVKSHFSRQLEERLG IEVQAPILSR GDGTQDNLSGAEKAVQVK
+Sbjct  1   MKTAYIAKARQISFVKSHFSRQLEERLGEIEVQAPILSRAGDGTQDNLSGAEKAVQVK  58
+
+
+
+Lambda      K        H
+   0.316    0.130    0.338 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 3136
+
+
+Query= us1234_1
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000001.1 Sequence 1 from Patent us 1234                             97.8    1e-34
+
+
+>AB000001.1 Sequence 1 from Patent us 1234
+Length=60
+
+ Score = 97.8 bits (242),  Expect = 1e-34
+ Identities = 51/58 (88%), Positives = 52/58 (90%), Gaps = 0/58 (0%)
+
+Query  1   MKTAYIAKQRQISFVKAHFSRQGEERLGLIEVQAPILSRTGDGTQDNPSGREKAVQVK  58
+           MKTAYIAK RQISFVK+HFSRQ EERLG IEVQAPILSR GDGTQDN SG EKAVQVK
+Sbjct  1   MKTAYIAKARQISFVKSHFSRQLEERLGEIEVQAPILSRAGDGTQDNLSGAEKAVQVK  58
+
+
+
+Lambda      K        H
+   0.316    0.130    0.338 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 3136
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 60
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

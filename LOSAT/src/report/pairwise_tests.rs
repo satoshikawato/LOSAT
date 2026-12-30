@@ -994,9 +994,10 @@ fn translated_alignment_rows_of_one_column_hide_only_a_letter_row_at_1() {
         "Query     M  \n          M\nSbjct  1  M  3\n\n\
              Query  2  R  2\n          R\nSbjct  4  R  6\n\n"
     );
-    let tblastx = hit(6, 6, Some(1), Some(1));
+    let mut tblastx = hit(6, 6, Some(1), Some(1));
+    tblastx.hit.query_length = 6;
     assert_eq!(
-        text(&|out| write_tblastx_alignment(out, &tblastx, None, 6, &config)),
+        text(&|out| write_tblastx_alignment(out, &tblastx, None, &config)),
         "Query  1  M  3\n          M\nSbjct  1  M  3\n\n\
              Query  4  R  6\n          R\nSbjct  4  R  6\n\n"
     );
@@ -1065,7 +1066,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
         );
     }
     let mut tblastx = hit((2, 16), (598, 584), Some(2), Some(-1));
-    tblastx.subject_length = Some(598);
+    (tblastx.hit.query_length, tblastx.subject_length) = (16, Some(598));
     for (line_length, ends) in [
         (1431655765, (16, 584)),
         (1431655766, (3, 597)),
@@ -1073,7 +1074,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
         (2147483647, (16, 584)),
     ] {
         assert_eq!(
-            text(&|out| write_tblastx_alignment(out, &tblastx, None, 16, &config(line_length))),
+            text(&|out| write_tblastx_alignment(out, &tblastx, None, &config(line_length))),
             format!(
                 "Query  2    MRKVL  {}\n            MRKVL\nSbjct  598  MRKVL  {}\n\n",
                 ends.0, ends.1

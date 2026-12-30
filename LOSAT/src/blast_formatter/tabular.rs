@@ -80,8 +80,8 @@ use crate::seqid::defline_set::{
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
-    mask_handle_key_into, one_handle, packed_genbank_family, unpacked_accession,
-    PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
+    handle_seq_id, mask_handle_key_into, mask_info_key, one_handle, packed_genbank_family,
+    unpacked_accession, PackedGenbankFamily, UnpackedAccessions, TEXT_TREES,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
@@ -1219,6 +1219,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// database load's name alone ([`load_names`]); `None` elsewhere (a lookup there takes no
     /// borrow).
     handles: Option<RefCell<UnpackedAccessions>>,
+    /// The first Seq-id of each patent's handle by its key, made by the first title of a Bioseq
+    /// with a patent id ([`Self::title_ids`]).
+    patents: OnceCell<FxHashMap<Vec<u8>, ParsedSeqId>>,
     /// For each query Bioseq of the request, the query Bioseq that the scope finds for its
     /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::seq_ids`:
     /// `query_bioseq_of`), [`NO_BIOSEQ`] where none or several do and for a query location:
@@ -1474,6 +1477,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             order_unknown: false,
             prefetched: RefCell::default(),
             handles: handles.map(RefCell::new),
+            patents: OnceCell::new(),
             bioseqs_found: Vec::new(),
             deflines_held: RefCell::default(),
         };
@@ -1537,6 +1541,41 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         {
             self.note_handles(subject.deflines().iter().flat_map(|line| line.ids.iter()));
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3116-3147
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:818-831
+    /// The Seq-ids of `bioseq`, one of the request's, as NCBI's title maker reads them: those of
+    /// its handles. A patent's handle keeps the letters of the first id that made it
+    /// ([`handle_seq_id`]), here the first among the queries' and then the `-subject` Bioseqs':
+    /// `pat|us|1234|1` before `pat|US|1234|1` gives both the title `Sequence 1 from Patent us 1234`.
+    pub(super) fn title_ids(&self, bioseq: Bioseq<'_>) -> Vec<ParsedSeqId> {
+        let patent = |id: &ParsedSeqId| match id {
+            ParsedSeqId::Patent(_) => mask_info_key(id).ok().flatten(),
+            _ => None,
+        };
+        let firsts = || {
+            let queries = self.queries.iter().flat_map(|query| {
+                let bioseq = query.bioseq().filter(|_| query.location.is_none());
+                let ids = bioseq.into_iter().flat_map(|bioseq| bioseq.ids());
+                query.location.iter().chain(ids)
+            });
+            let subjects = self.subjects.iter().flat_map(|bioseq| bioseq.ids());
+            let mut firsts = FxHashMap::default();
+            for id in queries.chain(subjects) {
+                if let Some(key) = patent(id) {
+                    firsts.entry(key).or_insert_with(|| id.clone());
+                }
+            }
+            firsts
+        };
+        let of_handle = |id: &ParsedSeqId| {
+            let first = self.patents.get_or_init(firsts).get(&patent(id)?)?;
+            Some(handle_seq_id(first, id))
+        };
+        let ids = bioseq.ids();
+        ids.map(|id| of_handle(id).unwrap_or_else(|| id.clone()))
+            .collect()
     }
 
     /// Whether the lookups see the handles at their moment (`handles`: a data source holds a name
@@ -5305,8 +5344,9 @@ fn molecule_aa(molecule: i64) -> bool {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:559,705
 /// The titles that NCBI's formatters make of the Bioseq `bioseq` of the request (a `-subject` or
 /// query Bioseq, which the scope holds as an entry of its own): `GenerateDefline` of the whole
-/// Bioseq, its Seq-ids (`ids`, as the Bioseq lists them), its own descriptors (a BioSource's
-/// names among them), its `inst` and its features, as makeblastdb makes the title of that Bioseq
+/// Bioseq, its Seq-ids (`ids`, in the Bioseq's order, `ScopeBioseqs::title_ids`), its own
+/// descriptors (a BioSource's names among them), its `inst` and its features, as makeblastdb makes
+/// the title of that Bioseq
 /// (`writedb::asn_source::lone_bioseq_titles`). `Err` with LOSAT's reason where LOSAT does not
 /// make them, after "a Bioseq"; the caller raises it only where the report uses the title.
 pub(crate) fn bioseq_titles(
@@ -5446,7 +5486,8 @@ impl BioseqRecords {
             };
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-            let mut titles = made.then(|| bioseq_titles(bioseq, &ids));
+            let make_titles = || bioseq_titles(bioseq, &scope.title_ids(bioseq));
+            let mut titles = made.then(make_titles);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,808-861
             // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the
             // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject: the
@@ -5544,7 +5585,7 @@ impl BioseqRecords {
                         _ => crate::seqid::defline_set::replaces_an_id(&defline.ids),
                     });
                     if bioseq_titled && titles.is_none() {
-                        titles = Some(bioseq_titles(bioseq, &ids));
+                        titles = Some(make_titles());
                     }
                     if let (true, Some(&Err(what))) = (bioseq_titled, titles.as_ref()) {
                         return Err(refused(&format!("a subject Bioseq {what}")));
@@ -5596,7 +5637,7 @@ impl BioseqRecords {
                     );
                     let id = crate::report::defline::listed_subject_id(replaced, || {
                         if row && subject_ids {
-                            titles = Some(bioseq_titles(bioseq, &ids));
+                            titles = Some(make_titles());
                         }
                         match &titles {
                             Some(Ok(titles)) => titles.title(false).map(|title| {
@@ -5624,7 +5665,7 @@ impl BioseqRecords {
                 }
                 _ => {
                     if row && subject_id_reads_title(&ids, title, parse_local) {
-                        titles = Some(bioseq_titles(bioseq, &ids));
+                        titles = Some(make_titles());
                     }
                     if let Some(&Err(what)) = titles.as_ref().filter(|_| made || subject_ids) {
                         records

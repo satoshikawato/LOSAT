@@ -1,0 +1,272 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 180 total letters
+
+
+
+Query= AB000002
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000002 unnamed protein product                                      116     1e-41
+AB000009 unnamed protein product                                      97.1    8e-34
+AB000002 unnamed protein product                                      116     1e-41
+AB000009 unnamed protein product                                      97.1    8e-34
+
+
+>AB000002 unnamed protein product
+Length=60
+
+ Score = 116 bits (291),  Expect = 1e-41
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+           MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+
+
+ Score = 106 bits (264),  Expect = 2e-37
+ Identities = 55/60 (92%), Positives = 56/60 (93%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+           MKTAYIAKQRQISFVK+HFSRQ EERLGLIEVQAPILSR GDGTQDN SG EKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKAHFSRQGEERLGLIEVQAPILSRTGDGTQDNPSGREKAVQVKVK  60
+
+
+>AB000009 unnamed protein product
+Length=60
+
+ Score = 97.1 bits (240),  Expect = 8e-34
+ Identities = 52/60 (87%), Positives = 53/60 (88%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+           MKTAYI  QRQISFV SHFSRQL +RLGLIEVQA I SRVGDGTQDNLSGAEKAV VKVK
+Sbjct  1   MKTAYIQGQRQISFVHSHFSRQLAQRLGLIEVQAMINSRVGDGTQDNLSGAEKAVFVKVK  60
+
+
+>AB000002 unnamed protein product
+Length=60
+
+ Score = 116 bits (291),  Expect = 1e-41
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+           MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+
+
+ Score = 106 bits (264),  Expect = 2e-37
+ Identities = 55/60 (92%), Positives = 56/60 (93%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+           MKTAYIAKQRQISFVK+HFSRQ EERLGLIEVQAPILSR GDGTQDN SG EKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKAHFSRQGEERLGLIEVQAPILSRTGDGTQDNPSGREKAVQVKVK  60
+
+
+>AB000009 unnamed protein product
+Length=60
+
+ Score = 97.1 bits (240),  Expect = 8e-34
+ Identities = 52/60 (87%), Positives = 53/60 (88%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+           MKTAYI  QRQISFV SHFSRQL +RLGLIEVQA I SRVGDGTQDNLSGAEKAV VKVK
+Sbjct  1   MKTAYIQGQRQISFVHSHFSRQLAQRLGLIEVQAMINSRVGDGTQDNLSGAEKAVFVKVK  60
+
+
+
+Lambda      K        H
+   0.316    0.130    0.338 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 7500
+
+
+Query= AB000002
+
+Length=60
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.316    0.130    0.338 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 7500
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 180
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 160 total letters
+
+
+
+Query= AB000002
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000002 unnamed protein product                                      116     1e-41
+AC000009 unnamed protein product                                      24.6    2e-05
+AB000002 unnamed protein product                                      116     1e-41
+AC000009 unnamed protein product                                      24.6    2e-05
+
+
+>AB000002 unnamed protein product
+Length=60
+
+ Score = 116 bits (291),  Expect = 1e-41
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+           MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+
+
+ Score = 106 bits (264),  Expect = 1e-37
+ Identities = 55/60 (92%), Positives = 56/60 (93%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+           MKTAYIAKQRQISFVK+HFSRQ EERLGLIEVQAPILSR GDGTQDN SG EKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKAHFSRQGEERLGLIEVQAPILSRTGDGTQDNPSGREKAVQVKVK  60
+
+
+>AC000009 unnamed protein product
+Length=40
+
+ Score = 24.6 bits (52),  Expect = 2e-05
+ Identities = 13/21 (62%), Positives = 16/21 (76%), Gaps = 2/21 (10%)
+
+Query  38  SRVGDGTQDNLSGAEKAVQVK  58
+           SRVGDGT +  SGA+  V+VK
+Sbjct  22  SRVGDGTDN--SGAKAVVKVK  40
+
+
+>AB000002 unnamed protein product
+Length=60
+
+ Score = 116 bits (291),  Expect = 1e-41
+ Identities = 55/60 (92%), Positives = 56/60 (93%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKAHFSRQGEERLGLIEVQAPILSRTGDGTQDNPSGREKAVQVKVK  60
+           MKTAYIAKQRQISFVK+HFSRQ EERLGLIEVQAPILSR GDGTQDN SG EKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK  60
+
+
+ Score = 106 bits (264),  Expect = 1e-37
+ Identities = 60/60 (100%), Positives = 60/60 (100%), Gaps = 0/60 (0%)
+
+Query  1   MKTAYIAKQRQISFVKAHFSRQGEERLGLIEVQAPILSRTGDGTQDNPSGREKAVQVKVK  60
+           MKTAYIAKQRQISFVKAHFSRQGEERLGLIEVQAPILSRTGDGTQDNPSGREKAVQVKVK
+Sbjct  1   MKTAYIAKQRQISFVKAHFSRQGEERLGLIEVQAPILSRTGDGTQDNPSGREKAVQVKVK  60
+
+
+>AC000009 unnamed protein product
+Length=40
+
+ Score = 24.6 bits (52),  Expect = 2e-05
+ Identities = 11/21 (52%), Positives = 14/21 (67%), Gaps = 2/21 (10%)
+
+Query  38  SRTGDGTQDNPSGREKAVQVK  58
+           SR GDGT +  SG +  V+VK
+Sbjct  22  SRVGDGTDN--SGAKAVVKVK  40
+
+
+
+Lambda      K        H
+   0.316    0.130    0.338 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 6783
+
+
+Query= AB000002.1
+
+Length=60
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.316    0.130    0.338 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 6783
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 160
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

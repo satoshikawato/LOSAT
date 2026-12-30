@@ -568,10 +568,10 @@ fn a_handle_that_a_sure_one_is_better_than_never_ends_the_walk() {
     assert_eq!(choice(&packed_before, &[0, 1, 0, 0]), Some(0));
 }
 
-/// Two ids are one `CSeq_id_Handle` exactly where their own keys and their marks are equal.
-#[test]
-fn an_own_key_with_its_mark_is_the_handle() {
-    let ids: Vec<ParsedSeqId> = [
+/// Ids that share an accession, name, number or molecule, of every kind that a FASTA definition line
+/// makes, and the two forms of a local number.
+pub(crate) fn handle_ids() -> Vec<ParsedSeqId> {
+    [
         "gb|KCW99999.1|",
         "emb|KCW99999.1|",
         "dbj|kcw99999.1|",
@@ -593,6 +593,8 @@ fn an_own_key_with_its_mark_is_the_handle() {
         "tpe|KCW99999.1|",
         "gb||KCNA",
         "gb||kcna",
+        "emb||KCNA",
+        "pir||KCNA",
         "lcl|5",
         "lcl|05",
         "lcl|abc",
@@ -601,11 +603,21 @@ fn an_own_key_with_its_mark_is_the_handle() {
         "gnl|DB|5",
         "gnl|db|05",
         "gnl|db|x",
+        "gnl|db|X",
         "gi|5",
         "pat|US|RE33188|1",
+        "pat|us|re33188|1",
         "pgp|US|RE33188|1",
         "pdb|1ABC|A",
+        "pdb|1abc|A",
+        "pdb|1ABC|a",
         "pdb|1ABC|B",
+        "pdb|1ABC|",
+        "pdb|1abc|",
+        "pdb|1ABC|AA",
+        "bbs|7",
+        "bbm|7",
+        "gim|7",
     ]
     .iter()
     .map(|text| id(text))
@@ -613,7 +625,13 @@ fn an_own_key_with_its_mark_is_the_handle() {
         ParsedSeqId::Local(ObjectId::Id(5)),
         ParsedSeqId::Local(ObjectId::Str(b"5".to_vec())),
     ])
-    .collect();
+    .collect()
+}
+
+/// Two ids are one `CSeq_id_Handle` exactly where their own keys and their marks are equal.
+#[test]
+fn an_own_key_with_its_mark_is_the_handle() {
+    let ids = handle_ids();
     for a in &ids {
         for b in &ids {
             let same =
@@ -621,6 +639,20 @@ fn an_own_key_with_its_mark_is_the_handle() {
             assert_eq!(same, one_handle(a, b), "{a:?} {b:?}");
         }
     }
+}
+
+/// One handle means a `CSeq_id::Match` in every kind but the PDB ids.
+#[test]
+fn one_handle_means_a_match_but_for_pdb_ids() {
+    let ids = handle_ids();
+    for a in &ids {
+        for b in ids.iter().filter(|b| one_handle(a, b)) {
+            assert_eq!(handle_implies_match(a), handle_implies_match(b));
+            assert!(matches(a, b) || !handle_implies_match(a), "{a:?} {b:?}");
+        }
+    }
+    let (upper, lower) = (id("pdb|1ABC|A"), id("pdb|1abc|A"));
+    assert!(one_handle(&upper, &lower) && !matches(&upper, &lower));
 }
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and

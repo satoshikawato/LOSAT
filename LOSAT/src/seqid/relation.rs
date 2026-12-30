@@ -3020,6 +3020,23 @@ pub(crate) fn handle_mark(id: &ParsedSeqId) -> Option<u64> {
     Some(hasher.finish())
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:411-482
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1131, 3408-3464
+/// Whether every id with the `CSeq_id_Handle` of `id` is one for `CSeq_id::Match` too ([`matches()`]).
+/// By kind, what the handle compares, and `Match` no more than it:
+/// - a text id: the accession, else the name, in any case, and the version; GenBank, EMBL and DDBJ,
+///   which share handles, match across;
+/// - a local or `general` id: the tag, a number or a string in any case, and the database in any case;
+/// - a patent: the country and number in any case, the kind of number and the sequence's number;
+/// - the others: a number.
+///
+/// Not so a PDB id: its handle takes the molecule's 2nd to 4th letters in either case and `chain` by
+/// its low byte (`CSeq_id_PDB_Info::Normalize`), `Match` both as written (`PDB_seq_id.cpp:53-67`):
+/// `pdb|1ABC|A` and `pdb|1abc|A` are one handle and do not match.
+pub(crate) fn handle_implies_match(id: &ParsedSeqId) -> bool {
+    !matches!(id, ParsedSeqId::Pdb(_))
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 463
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1447
@@ -3147,4 +3164,4 @@ fn spelling_key(text: &[u8]) -> u64 {
 
 #[cfg(test)]
 #[path = "relation_tests.rs"]
-mod tests;
+pub(crate) mod tests;

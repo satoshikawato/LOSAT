@@ -3642,12 +3642,16 @@ impl QueryScopes {
                 let candidate = other_form || (id.is_some() && meets != Some(Meets::New));
                 let query = first_searched + searched;
                 one_id &= believed.is_none_or(|believed| believed.ids.len() == 1);
-                // The first record of the scope with the query's Seq-id is the first query of the
-                // batch that it matches where the batch has that record, every record of it is
-                // searched and has no other id, and no earlier id is this one in another form.
+                // The first record of the scope with the handle of the query's Seq-id is the first
+                // query of the batch that it matches where the batch has that record, one handle
+                // means a match, every record of the batch is searched and has no other id, and no
+                // earlier id is this one in another form.
                 let repeats = match meets {
                     Some(Meets::Repeat { first: (first, _) })
-                        if one_id && !other_form && searched == place =>
+                        if one_id
+                            && !other_form
+                            && searched == place
+                            && id.is_some_and(crate::seqid::relation::handle_implies_match) =>
                     {
                         first.checked_sub(before)
                     }

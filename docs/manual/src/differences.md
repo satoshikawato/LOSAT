@@ -135,8 +135,11 @@ In `psiblast -phi_pattern` with `-parse_deflines` and the query's own record as 
 
 Two queries whose Seq-ids share the accession and version but differ in name or type (`gb|X.1|A` and `gb|X.1|B`, `gb|X.1|` and `ref|X.1|`) are two sequences. LOSAT searches each with its own letters and heads its results with its own id, title and length. NCBI BLAST+ does not in these runs:
 
-- It searches the second query with the letters of the first: in `blastn` with DUST (the default), when DUST masks a part of the first query and both are in one query batch (with `-subject`, in any batch); in `-outfmt 5`, when the first query has no title and the second, in a later batch, has no name (`gb|X.1|`); and when the second query is in a later batch and the first one hit a database or `-subject` sequence with the second query's Seq-id (`-subject` in every format, `-db` in `-outfmt 5`).
-- In `-outfmt 5` and `13` to `16` it writes the second query's hits under the first query's id, title and length when both are in one batch and the type does not tell them apart (with `-subject` in `13` to `16` as one report).
+- It searches the second query with the letters of the first, or stops with exit status `3` where the second is longer:
+  - in `blastn` with DUST (the default), when DUST masks a part of the first query and both are in one query batch. Queries of types as far apart as `gb` and `ref` are read right;
+  - when the second query has no name (`gb|X.1|`) and is in a later batch: in the same `blastn` runs with `-subject` or in `-outfmt 5`, and in every program in `-outfmt 5` when the first query has no title (with `-subject` also in `13` to `16`, when another query stands between);
+  - when the second query is in a later batch and the first one hit a sequence with the second query's Seq-id (`-subject` in every format, `-db` in `-outfmt 5`).
+- In `-outfmt 5` and `13` to `16` it writes the second query's hits under the first query's id, title and length when both are in one batch. With `-subject`, and in `psiblast`, `13` to `16` join the two in one report in any batch. `gb` and `ref` are told apart here too.
 
 Two queries with one whole Seq-id are searched as in NCBI, and one accession with and without its version (`ref|NP_1.1|` and `ref|NP_1|`) in one batch is headed in `-outfmt 5` and `13` to `16` as in NCBI, both with the first query's id, title and length ([Rare and pathological inputs](refusals-edge-cases.md#shared-query-and-subject-ids--parse_deflines)). Record: [exception #2558](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2558.md).
 

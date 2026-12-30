@@ -536,11 +536,67 @@ fn a_query_of_another_handle_shows_itself() {
                 assert_eq!(xml_shows(span, pair, batch), (vec![(None, false); 2], 1));
             }
         }
+        // One handle, whose molecules `CSeq_id::Match` compares as written (NCBI BLAST+ 2.17.0,
+        // `-outfmt` 5 and 15): the second shows itself, the third the first.
+        let pdb: &[u8] = b">pdb|1ABC|A first\nMKV\n>pdb|1abc|A second\nMK\n>pdb|1ABC|A third\nMK\n";
+        let shows = vec![(None, false), (None, false), (Some(0), false)];
+        assert_eq!(xml_shows(span, pdb, 3), (shows, 2));
         // One type to the scope: a repeat of the first.
         let emb: &[u8] = b">gb|KCW99999.1| first\nMKV\n>emb|KCW99999.1| second\nMK\n";
         let shows = vec![(None, false), (Some(0), true)];
         assert_eq!(xml_shows(span, emb, 2), (shows, 0));
     }
+}
+
+/// The queries of a batch that outfmt 5 and 13 to 16 show as an earlier one are those that a walk
+/// over the batch finds (the first earlier query that `HeldIds::matches`), also where the scope's
+/// own answer spares the walk: every three of the ids of `handle_ids`.
+#[test]
+fn the_scopes_answer_shows_the_query_that_a_walk_finds() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    let believed: Vec<BelievedIds> = (crate::seqid::relation::tests::handle_ids().into_iter())
+        .map(|id| {
+            BelievedIds::new(
+                vec![id],
+                crate::report::archive::bioseq::SeqLocStrand::Unknown,
+            )
+        })
+        .collect();
+    let mut wrong = Vec::new();
+    for a in &believed {
+        for b in &believed {
+            for c in &believed {
+                let batch = [a, b, c];
+                let mut scopes = super::QueryScopes::new(super::QueryScopeSpan::Batch, "BLASTP");
+                // A batch that LOSAT refuses writes no report.
+                if (scopes.add_batch_ids(batch.map(|ids| (Some(ids), 3)), 0)).is_err() {
+                    continue;
+                }
+                let shown =
+                    [0, 1, 2].map(|query| super::QueryScopes::xml_show(Some(&scopes), query).label);
+                let walk = [0, 1, 2].map(|query: usize| {
+                    (0..query).find(|&earlier| {
+                        super::HeldIds::matches(
+                            Some(&batch[earlier].best),
+                            Some(&batch[query].best),
+                        )
+                    })
+                });
+                if shown != walk {
+                    wrong.push(format!(
+                        "{:?} {shown:?} {walk:?}",
+                        batch.map(|ids| &ids.best)
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(40)]
+    );
 }
 
 /// Whether nothing of a scope of one batch stays in the scope being added once its batch is

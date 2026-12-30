@@ -1229,8 +1229,11 @@ BLASTP's `.hs.16` and `.hs.6.qcov`): NCBI's XML, XML2 and JSON reports and its `
 Seq-align id with that of the hit's first alignment, not with the one before it as outfmt 0 to 4 do. The search finds
 `gb|JHT00001|` first, and the third's id matches it, so NCBI writes one `Hit` with all three, and LOSAT
 too since line WQA D63-presort-join. psiblast and deltablast with outfmt 16 on the so pair (rows
-`db.sortjoin.{psiblast,deltablast}.so.16`) hold each report until the next query's result, and write NCBI's one `Hit`,
-as psiblast's outfmt 5, which holds no report (row `db.sortjoin.psiblast.so.5`).
+`db.sortjoin.{psiblast,deltablast}.so.16.reject`) hold each report until the next query's result, and the walk of the
+held reports joins two sequences by their own records, not by the record that NCBI finds for each: LOSAT refuses the
+pair by name, where NCBI writes one `Hit`. It refuses so in outfmt 13 to 16 of these two programs every pair of such
+sequences that are not copies of one record. psiblast's outfmt 5 holds no report and writes NCBI's one `Hit` (row
+`db.sortjoin.psiblast.so.5`).
 The other order (line WPUB S47; rows `db.sortjoin.<program>.hq.*`): `ids/psort_qs.faa`, the first 105 residues of the
 query, finds the three as first, second, third. The third matches the one before it, not the first, so NCBI's outfmt 0
 shows one hit (row `.hq.0`), and its outfmt 5 and 16 and `qcovs` two, as LOSAT writes them.
@@ -1300,14 +1303,12 @@ of `ids/make_sortjoin_fasta.py`):
   not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits. NCBI splits the hits into the
   two parts of the table and then joins the lines of each part by the ids, so the two are one line of the first part,
   though their records are not copies.
-- Row `db.sortjoin.psiblast.found.dropped.15` (`psort_hr`; `psort_q1.faa`; `-parse_deflines`): NCBI drops the query
-  from its scope before it makes an outfmt 13 to 16 report, so it reads the query's id from the database, whose sequence
-  it then writes for both sequences of the hit, and LOSAT too since line WQA D63-presort-join.
-- Row `db.sortjoin.psiblast.found.dropped.pf0.15` (`psort_h2`; `psort_qo.faa`; `-parse_deflines`; the prefetch off):
-  the same with a query whose id the lookup gives another sequence for, whose names NCBI writes.
-- Row `db.sortjoin.deltablast.found.held.15` (`psort_hr`; `psort_qh.faa`, two queries; `-parse_deflines`): NCBI makes the
-  first query's outfmt 13 to 16 report before it drops the queries and joins the two sequences by the ids, and LOSAT
-  writes it since line WQA D63-presort-join.
+- Row `db.sortjoin.psiblast.found.dropped.15.reject` (`psort_hr`; `psort_q1.faa`; `-parse_deflines`): NCBI drops the query
+  from its scope before it makes an outfmt 13 to 16 report, so it reads both sequences of the hit from the database.
+  LOSAT refuses the two records, which are not copies.
+- Row `db.sortjoin.deltablast.found.held.15.reject` (`psort_hr`; `psort_qh.faa`, two queries; `-parse_deflines`): NCBI makes
+  the first query's outfmt 13 to 16 report before it drops the queries and joins the two sequences by the ids. LOSAT joins
+  the hits of a report that it holds until the next query by the sequences' own records, so it refuses the two.
 - Row `db.sortjoin.blastp.pdb1.sp2.0` (`-subject ids/psort_pdb1.faa`, `-parse_deflines -sorthsps 2`, the default
   environment): `pdb|1ABC|AA` is found first, but the hit has the name of `pdb|1ABC|`, whose alignment starts first in
   the query.
@@ -5024,8 +5025,9 @@ of `q11.faa`; each half has one place of the pattern of `tests/fixtures/phi/klgk
 result for each pattern occurrence, so its alignments join within one occurrence only. In `phc` the first occurrence
 has `one` alone and the second `two` and `other`: the two ids follow each other in the round's hit list, and NCBI
 writes two hits (rows `db.sh1ids.psiblast.phi.apart.*`). In `pho` the first has `one` and `two`, the second `other`,
-whose E-value is between theirs: NCBI writes one hit for the two (rows
-`db.sh1ids.psiblast.phi.join.*`; `.qcovus`, which NCBI counts for `blastn` alone, is written). Rows in `tests/db_search_manifest/psiblast.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0
+whose E-value is between theirs: NCBI writes one hit for the two (rows `db.sh1ids.psiblast.phi.join.*`), and LOSAT
+too since line WQA D63-presort-join, except in outfmt 13 to 16, where it refuses the two (`.qcovus`, which NCBI counts
+for `blastn` alone, was written before). Rows in `tests/db_search_manifest/psiblast.sh1ids.tsv`. Made with NCBI BLAST+ 2.17.0
 from `LOSAT/tests/db_search/sh1_ids`:
 
     for d in phc pho; do makeblastdb -in $d.faa -dbtype prot -parse_seqids -title $d -out $d; done

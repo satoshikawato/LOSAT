@@ -4,7 +4,9 @@ Rows `db.d63pj.*` (`tests/db_search_manifest/<program>.d63pj.tsv`). Each databas
 ids are those of the shape, in OID order: two records whose ids match (NCBI's `CSeq_id::Match`) and that are not copies
 of one record, and `gb|JHT00002.1| record three`, which scores below them, so that the two are next to each other in the
 hit list before any sort. NCBI's reports join them into one hit: outfmt 0 and the cut to `-max_target_seqs` compare each
-Seq-align's id with the one before, the XML, JSON and coverage groups with the hit's first.
+Seq-align's id with the one before, the XML, JSON and coverage groups with the hit's first. LOSAT writes them as NCBI,
+but in outfmt 13 to 16 of psiblast and deltablast, where it refuses two such records by name
+(`common::database::refuse_held_joins`); no row here runs these formats.
 
 - Shape a (`a.faa`, `a.fna`; databases `a_p`, `a_n`): `pdb|1ABC| record one blank chain` and `pdb|1ABC|A record one chain
   A` (a blank chain matches any chain).
@@ -37,22 +39,7 @@ Made with NCBI BLAST+ 2.17.0: `makeblastdb -in a.faa -dbtype prot -parse_seqids 
 -dbtype nucl -title anucl`; `b_p`, `b_n` likewise with the titles `bprot`, `bnucl`), `makeblastdb -in t.faa -dbtype prot -parse_seqids -out t_p`, `makeblastdb -in s.fna
 -dbtype nucl -parse_seqids -out ldb`.
 
-## dual/: a kept Hit whose joined records have their own caught state (D63-pj s3)
-
-Row `db.d63pj.psiblast.dual.a.f15.ie`. `a` and `b` are v4 protein databases of two records each, the blank chain
-`pdb|1AB1| blank` and the record `pdb|1AB1|A|pdb|1AB1|B dual`, whose Seq-align id is `pdb|1AB1|A` and whose Bioseq build
-throws; the two ids match, so NCBI joins them into one hit. In `a` the dual record is first in the hit list, in `b` the
-blank one (the letters are swapped between the two). `a.faa` and `b.faa` are the letters; the databases were made with
-NCBI BLAST+ 2.17.0 `makeblastdb` and the pdb id rewrite of `../pdbchain/make_pdbchain.py` (`with_pdbs`), as the probe
-databases of D63-pj. `msa.faa` is the alignment given as `-in_msa`: a query and a near copy of it. The row runs two
-rounds with `PRE_FETCH_SEQS_LIMIT=0`, so that the Hits of round 2 are kept until their report is written.
-
-## dual/: a query found in the database, and the joined subjects of its report (D63-pj)
-
-Rows `db.d63pj.psiblast.qjoin.*`. The alignment given as `-in_msa` is `mA.faa` (query `pdb|1AB1|A query`), run on `b` above, so that the database finds the query's id. The rows run
-with `-parse_deflines`, two rounds and `PRE_FETCH_SEQS_LIMIT=0`, at outfmt 15.
-
-## held/: joined subjects of reports that NCBI makes after it dropped the query (D63-pj, review round 1 of #2522)
+## held/: what the load of a joined subject shows (D63-pj, review round 1 of #2522)
 
 Rows `db.d63pj.*.held.*`. Every row runs with `-max_hsps 1`, which keeps the reports short. The letters of the database
 records are those of `a.faa` (below: records 1, 2, 3), `q` is the query of `q.faa`. The record lines, `^A` being the
@@ -60,14 +47,11 @@ byte 1 between two definition lines:
 
 - `k1`: `gb|ZZZ00001.1| three` (3). `kk`: `pdb|1ABC| one` (1), `pdb|1ABC|A two^Agb|ZZZ00001.1| two b` (2).
 - `v`: `gb|V00001| none` (1), `gb|V00001.1| one` (2), `gb|V00001.2| two` (3). `w`: the same names with the letters 2, 1, 3.
-- `p`: `gb|V00001| none` (1), `gb|V00001.1| one` (2). `vc`: `gb|V00001| none` (1), `gb|JHT00002.1| three` (2),
-  `gb|V00001.1| one` (3): the control, whose two records are not neighbours.
 - `tb_p`, `tb_n`: `a.faa` and `a.fna` with the taxid 10090 of `tb.map` on `pdb|1ABC|A`, the joined record, alone. The
   rows run them with `BLASTDB=tests/seqdb/taxdb/bad_magic`.
-- Queries: `two.faa` (`one`: letters 1-100 of `q`; `two`: letters 101-400), `v1.faa` (`gb|V00001.1| q`), `qA.faa`
-  (`pdb|1ABC|A q`), `qs.faa` (`q1`: letters 101-400 of `q`).
+- Queries: `qA.faa` (`pdb|1ABC|A q`), `qs.faa` (`q1`: letters 101-400 of `q`).
 
 Made with NCBI BLAST+ 2.17.0: `makeblastdb -in <name>.faa -dbtype prot -parse_seqids -title <name> -out <name>` for
-`k1`, `kk`, `v`, `w`, `p` and `vc`; `makeblastdb -in ../a.faa -dbtype prot -parse_seqids -blastdb_version 5 -taxid_map
+`k1`, `kk`, `v` and `w`; `makeblastdb -in ../a.faa -dbtype prot -parse_seqids -blastdb_version 5 -taxid_map
 tb.map -title tbprot -out tb_p`, and `tb_n` likewise from `../a.fna` (`-dbtype nucl`, title `tbnucl`). The `.pjs` and
 `.njs` metadata files, which no search reads, are not kept (also not those of the other databases of this folder).

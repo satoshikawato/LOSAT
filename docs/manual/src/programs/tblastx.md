@@ -47,6 +47,7 @@ Details for `tblastx`: [Differences from NCBI BLAST+](../differences.md) and [th
 Full `tblastx` list: [What LOSAT refuses](../refusals.md).
 
 - `-db_gencode 32` and `-query_gencode 32`; `-remote` and `-entrez_query`.
+- `-matrix` names starting with `IDENTITY` other than `IDENTITY`, or a well-formed matrix file, for a query batch that can be scored.
 - `-xdrop_ungap` of ~15,000 bits or more (`BLOSUM62`) when an extension crosses into the next query frame.
 - Subjects (or `-subject_loc` ranges) under 12 bases reaching ungapped re-evaluation.
 

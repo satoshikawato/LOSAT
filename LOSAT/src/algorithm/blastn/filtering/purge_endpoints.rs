@@ -14,6 +14,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:637-669
 
+use super::super::alignment::greedy::FENCE_SENTRY;
 use super::super::alignment::{x_fence, ContextQuery};
 use super::super::hsp::{adjust_blastn_offsets, BlastnHsp};
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
@@ -894,16 +895,6 @@ pub fn blast_hsp_test_identity_and_length(
     crate::core::blast_hits::hsp_test(matches as i64, align_length as i64, percent_identity, 0)
 }
 
-/// No NCBI counterpart: counts a fence (`x_fence`) that ended the extension over identical letters
-/// of the re-evaluation at the letters `query` and `subject`: a base of the query that the
-/// subject's own letter there might have matched.
-#[inline]
-fn x_extension_end(query: u8, subject: u8) {
-    if subject == crate::seqdb::FENCE_SENTRY && query < 4 {
-        x_fence::x_fence_met();
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:479-647
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:440-470
 /// `Blast_HSPReevaluateWithAmbiguitiesGapped`: the score, offsets and edit script of a trimmed
@@ -912,8 +903,13 @@ fn x_extension_end(query: u8, subject: u8) {
 /// `s_HSPListPostTracebackUpdate` (blast_traceback.c:199-253; LOSAT's
 /// `traceback_finish::traceback_final_list`). The subject's letters are given with the offset of the
 /// first of them; they hold the HSP. Between the HSP and their end lies the subject's end or a fence
-/// (a letter that is no base), where the extension over identical letters stops; one that a fence
-/// stops counts it (`x_extension_end`), and the caller decides whether the subject is traced again.
+/// (a letter that is no base), where the extension over identical letters stops, as it does in the
+/// whole subject's letters.
+///
+/// No NCBI counterpart: where a fence of a subject decoded in ranges stops the extension over
+/// identical letters at an end of the HSP, the fence is counted (`x_fence::x_fence_met`), also when
+/// the HSP is then deleted: the letters behind it could have extended the HSP. The HSP is NCBI's on
+/// the same letters; the caller decides whether the fence counts (`TracebackCtx::x_walk_fenced`).
 pub fn reevaluate_hsp_with_ambiguities_gapped(
     hit: &mut BlastnHsp,
     query: ContextQuery<'_>,
@@ -1147,7 +1143,10 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                 sp -= 1;
                 ext += 1;
             } else {
-                x_extension_end(q_seq[q_prev], s_seq[s_prev]);
+                // No NCBI counterpart: the fence, not the query's letter, ends the extension.
+                if s_seq[s_prev] == FENCE_SENTRY && q_seq[q_prev] < 4 {
+                    x_fence::x_fence_met();
+                }
                 break;
             }
         }
@@ -1172,7 +1171,10 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                 sp += 1;
                 ext += 1;
             } else {
-                x_extension_end(q_seq[qp], s_seq[sp]);
+                // No NCBI counterpart: as at the start.
+                if s_seq[sp] == FENCE_SENTRY {
+                    x_fence::x_fence_met();
+                }
                 break;
             }
         }

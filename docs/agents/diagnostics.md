@@ -2083,24 +2083,34 @@ Rebuilding less:
   before unless it starts more than 1024 bases after its end (`x_partial_ranges`; `BLAST_SetupPartialFetching`,
   blast_traceback.c:1320-1370, blast_seqsrc.c:467-519), with `FENCE_SENTRY` (201) before and after each range inside
   the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer holds
-  pieces of the sequence, one after another (`seqdb::BasePieces`): the ranges and every letter that the traceback of a
-  kept HSP can be given (`traceback_subject::traceback_windows`: the subject range of `AdjustSubjectRange` for any start
-  in the HSP, about 3,000 letters and the rest of the query on each side). The offsets stay the whole sequence's; each
-  call takes the piece it reads and that piece's first offset (`TracedLetters::around`), and one that no piece holds
-  marks the sequence as a fence does. The buffer is zeroed by the allocator (from 1 MiB on it is mapped with 64-bit
-  glibc, and its pages outside the ranges are never written). Before, it had the whole length: Wasm's dlmalloc writes
-  every byte it gives, so there each thread of the traceback held a chromosome at one byte per base. The traceback kernels stop at a fence as NCBI's do; their
+  pieces of the sequence, one after another (`seqdb::BasePieces`): the ranges and every letter that the alignment of a
+  kept HSP can read (`traceback_hsp::x_trace_read_span`, below: about 3,000 letters and the rest of the query on each
+  side). The offsets stay the whole sequence's; each call takes the piece it reads and that piece's first offset
+  (`TracedLetters::around`), and one that no piece holds counts as a fence. The buffer is zeroed by the allocator (from
+  1 MiB on it is mapped with 64-bit glibc, and its pages outside the ranges are never written). Before, it had the whole
+  length: Wasm's dlmalloc writes every byte it gives, so there each thread of the traceback held a chromosome at one
+  byte per base. The traceback kernels stop at a fence as NCBI's do; their
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
-  it and marks the sequence (`BlastnSubjectRef::x_fenced`, also from the look-ahead helpers and the `LOSAT_X_QGROUPPAR`
-  tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` decodes every letter of those
-  windows and traces the sequence again on them from the same kept HSPs. No kernel reads past them; the
-  extension over identical letters of the re-evaluation can (blast_hits.c:617-638, after an alignment with more than
-  3,000 letters of gaps): in place of NCBI's whole fetch it counts the fence it ends at too
-  (`TracedLetters::extension_fenced`), and the sequence is traced once more on its whole decode; on the ranges of NCBI's
-  own partial fetch it ends there as NCBI's does (NCBI refetches the whole sequence and traces the list again from its copy,
-  blast_traceback.c:307-310, 516-520, 1651-1688). An alignment that met no fence read only decoded bytes, which are the
-  whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so values and order never
-  change. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,
+  it and marks the sequence (`BlastnSubjectRef::x_fenced`, also in the `LOSAT_X_QGROUPPAR` tasks; a call made ahead of
+  the ordered loop returns `XSpecTraceback::Fenced`, and the loop marks the sequence when it takes that value, not for an
+  HSP it finds contained, for which NCBI makes no call), the traceback loop makes no HSP once it is marked, and `traceback_listed` drops the ranges, decodes the
+  sequence in wider ones and traces it again, once, from the same kept HSPs. The wider ranges are the same widening and
+  merging of what the alignment of each kept HSP can read (`traceback_hsp::x_trace_read_span`): the HSP's span, 12 bases on each
+  side of its seed, and the subject window that `AdjustSubjectRange` leaves for each diagonal its alignment can start
+  on. So the alignments meet no fence on the second ranges. Only the re-evaluation's extension of an HSP over identical
+  letters (`reevaluate_hsp_with_ambiguities_gapped`, blast_hits.c:617-638) can leave them; a fence that stops it is
+  counted too (`BlastnSubjectRef::x_walk_fenced`), and the sequence is then decoded whole and traced once more, which
+  `LOSAT_X_BNTBRANGELOG` counts. On the first ranges such a stop counts only where NCBI does not fetch in parts: where
+  it does, its extension stops at the same fence and it keeps that result. NCBI traces the query lists of a sequence in
+  turn, though, from the last query to the first, and only the first list that meets a fence and the later ones on
+  the whole sequence: the lists before keep what its partial fetch gave. So where NCBI fetches in parts and the sequence has several
+  lists, an extension on the second ranges that passes an end of the first ones is counted too
+  (`BlastnSubjectRef::x_walk_ends`, `x_fence::x_walk_crosses`), and after such a count the lists are traced in turn as
+  NCBI traces them, on the first ranges and then on the whole sequence. (NCBI has no wider ranges: it refetches the whole sequence and
+  traces the list again from its copy, blast_traceback.c:307-310, 516-520, 1651-1688; LOSAT did so too before the
+  second ranges.) An alignment or extension that met no fence read only decoded bytes, which are the
+  whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so it is the one of the
+  whole decode. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,
   seqsrc_seqdb.cpp:234-260); LOSAT decides per sequence (a shorter one is decoded whole: its BLASTNA is small). Since
   #2294 the ranges take the ambiguity runs that the test for damage read (decoded once). A damaged sequence, whose
   slices may not hold the whole sequence's letters (its ambiguity runs' offsets decrease, `na8_runs_descend`, or its
@@ -2115,13 +2125,23 @@ Rebuilding less:
   `LOSAT_X_BNTBRANGEMIN=<bases>` the shortest sequence decoded in ranges (0 = every sequence; default 1,048,576),
   `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
-  meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit (sequences in ranges, traced again, traced again whole, their bases,
-  the bases of their ranges, `held` the bases of the buffers they were decoded into). Tests: the unit tests of `database.rs` (NCBI's ranges; the decode in ranges against the
-  whole decode on the `nucl_mv` fixture) and `seqdb/volume.rs` (the runs over ranges against the whole decode with
-  shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
+  meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit: `sequences in ranges`, those `traced again` after a
+  fence, the `bases` of the first, the bases `in ranges` and those the buffers `held`, the `bases traced again` (the lengths of
+  the second), those `in retrace ranges` and `held again`, and the sequences `traced again whole`: those whose second trace did not stand, traced once more
+  on the whole sequence, or list by list, where only the first fenced list and the later ones are. Tests: the unit tests of `database.rs` (NCBI's
+  ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
+  reads; several lists in turn) and `traceback_hsp.rs` (the span holds every window), `purge_endpoints.rs` (an extension that a fence stops),
+  `tests/blastn_db_search.rs` (four tasks on EDL933 with `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`, and
+  an extension past the second ranges and past the first, at either end of an HSP, and two queries in one batch in both orders) and `seqdb/volume.rs` (the runs over ranges against the
+  whole decode with shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
-  sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures meet a
-  fence and are traced again), all equal to NCBI 2.17.0's bytes; the shadow found no difference.
+  sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a
+  fence and were traced again, whole at that time), all equal to NCBI 2.17.0's bytes; the shadow found no difference.
+  `check_losat` searches `-subject` only, so it decodes nothing in ranges: a gate of the second trace needs `-db`
+  searches with `traced again` above 0. That of the second ranges (2026-12-30): 144 `-db` searches in the four tasks at 1
+  and 4 threads, with one and seven queries, on a database that NCBI fetches in parts and on one that it does not, at the
+  default minimum and pad, with `LOSAT_X_BNTBRANGEMIN=0`, and with `LOSAT_X_BNTBRANGEPAD=16` too; every sequence of the
+  last was traced again, none whole, all equal to NCBI 2.17.0's bytes.
   Measured on the workstation (v4-B session 14, `results/b16b/`; every output equal to NCBI 2.17.0's, the same with
   and without the switch). 1,500 D. melanogaster 2L cDNAs x the D. melanogaster genome `-db` (62 of its sequences of
   1 Mi bases or more traced by blastn, 1,236.6 M bases, 79.9 M of them in ranges; dc-megablast 10, 216.7 M, 5.0 M; no

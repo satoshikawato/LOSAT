@@ -18,6 +18,7 @@
 
 use super::batch_setup::BatchCutoffs;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
+use super::traceback_hsp::x_trace_read_span;
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
     feature = "parallel",
@@ -1145,9 +1146,17 @@ impl SubjectPasses<'_> {
                             .map(|hit| (hit.prelim_ss, hit.prelim_se))
                             .collect()
                     },
+                    // EXPERIMENT (LOSAT_X_BNTBRANGE): what the alignment of each kept HSP can
+                    // read: what the buffer of a sequence decoded in ranges holds, and the ranges of
+                    // the second trace of one whose first trace met a fence.
                     &|kept: &Vec<PrelimHit>, length: usize| {
-                        let query_contexts = self.trace_batch.query_contexts;
-                        traceback_subject::traceback_windows(kept, query_contexts, length)
+                        let contexts = self.trace_batch.query_contexts;
+                        kept.iter()
+                            .map(|hit| {
+                                let query_len = contexts[hit.context_idx as usize].len as i32;
+                                x_trace_read_span(hit, query_len, length)
+                            })
+                            .collect()
                     },
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
                     // NCBI's batch of a sequence: one list per query, traced from the last

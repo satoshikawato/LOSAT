@@ -2376,9 +2376,6 @@ fn pieces_hold_the_bases_of_their_parts() {
         let pieces = super::BasePieces::new(parts.clone(), length);
         let bases: Vec<usize> = (0..length).filter(|&at| held[at]).collect();
         assert_eq!(pieces.bases(), bases.len(), "case {case}: {parts:?}");
-        let again = pieces.ranges();
-        assert!(again.windows(2).all(|pair| pair[0].1 < pair[1].0));
-        assert_eq!(super::BasePieces::new(again, length), pieces);
         for (place, &at) in bases.iter().enumerate() {
             assert_eq!(
                 pieces.place(at),

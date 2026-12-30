@@ -19,7 +19,7 @@
 
 use super::traceback_finish::{self, TracebackCtx};
 use super::{
-    blastn_trace, traceback_hsp, x_qgroup_par, BlastIntervalTree, BlastnHsp, BlastnTiming,
+    blastn_trace, traceback_hsp, x_fence, x_qgroup_par, BlastIntervalTree, BlastnHsp, BlastnTiming,
     GapAlignScratch, GreedyAlignScratch, PrelimHit, SubjectHits, TreeHsp, XAheadScratch,
 };
 use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
@@ -91,6 +91,7 @@ pub(super) fn trace_hsp_list(
         blastn_trace_enabled,
         s_idx,
         s_id,
+        x_fenced,
         encoded_queries_nomask,
         query_contexts,
         min_diag_separation,
@@ -449,7 +450,14 @@ pub(super) fn trace_hsp_list(
                 let prepared = precomputed
                     .as_ref()
                     .map(|(prepared, _)| *prepared)
-                    .or_else(|| traceback_hsp::prepare_traceback(traceback_ctx, prelim));
+                    .or_else(|| {
+                        // EXPERIMENT (LOSAT_X_BNTBRANGE): letters that no piece holds count as a
+                        // fence here, where the loop needs them (`TracedLetters::around`).
+                        let x_mark = x_fence::x_fence_mark(x_fenced);
+                        let prepared = traceback_hsp::prepare_traceback(traceback_ctx, prelim);
+                        x_fence::x_fence_note(x_fenced, x_mark);
+                        prepared
+                    });
                 if let (Some(timing), Some(start)) = (timing_ref, start_offsets_start) {
                     BlastnTiming::record_duration(&timing.traceback_start_offsets_ns, start);
                 }

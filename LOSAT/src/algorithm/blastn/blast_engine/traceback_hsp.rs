@@ -19,9 +19,9 @@
 //! is `traceback_list::trace_hsp_list`. What the first three compute depends on the HSP alone, so
 //! a value computed ahead on any thread is the one the ordered loop would compute.
 //! `x_trace_compute` and the batch's jobs run on other threads of the pool, so what they read
-//! (`TracebackCtx`) is `Sync`, and each pairs its fence mark and note (`x_fence`, counted per
-//! thread) on the thread that computes, as `trace_align_one` does on the thread of the ordered
-//! loop.
+//! (`TracebackCtx`) is `Sync`, and each compares the count of fences (`x_fence`, per thread) on the
+//! thread that computes, as `trace_align_one` does on the thread of the ordered loop. A call made
+//! ahead does not mark the sequence: the loop does when it takes the value (`XSpecTraceback::Fenced`).
 
 use super::traceback_finish::TracebackCtx;
 use super::{
@@ -31,7 +31,7 @@ use super::{
     format_gap_edit_ops_for_trace, greedy_gapped_alignment_with_traceback, stats_from_edit_ops,
     x_fence, AdjustedSubject, BlastIntervalTree, BlastnHsp, BlastnTiming, GapAlignScratch,
     GreedyAlignScratch, IndexMethod, PrelimHit, QueryContext, TreeHsp, XAheadScratch,
-    XSpecTraceback,
+    XSpecTraceback, MAX_TOTAL_GAPS,
 };
 use crate::common::GapEditOp;
 #[cfg(all(
@@ -81,7 +81,8 @@ pub(super) type XTraced = (TraceStart, XSpecTraceback<DpTraceback, GreedyTraceba
 /// for an HSP without a gapped start, `BlastGetStartForGappedAlignmentNucl` otherwise) and the
 /// subject range of its alignment (`AdjustSubjectRange`). `None` when no start is found (NCBI frees
 /// the HSP and goes to the next one), or when the pieces decoded of the subject do not hold that
-/// range (`TracebackCtx::subject_around`: the subject is marked and traced again).
+/// range. This thread then met a fence (`TracedLetters::around`); the ordered loop marks the
+/// sequence for it, a call made ahead does not, and the loop prepares that HSP again if it takes it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-447,457-460,463-473
 ///
@@ -117,7 +118,7 @@ pub(super) fn prepare_traceback(
             prelim.prelim_se.max(trace_s_start),
         ),
     };
-    let (s_seq, s_first) = traceback_ctx.subject_around(hsp_from, hsp_to)?;
+    let (s_seq, s_first) = s_seq_blastna.around(hsp_from, hsp_to)?;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-460
     if no_start {
@@ -172,7 +173,7 @@ pub(super) fn prepare_traceback(
 const HELD: &str = "the letters that a prepared traceback reads are held";
 
 /// The letters of the subject around those that the traceback from `start` reads, and the subject
-/// offset of the first (`TracebackCtx::subject_around`; not `None` for a start that
+/// offset of the first (`TracedLetters::around`; not `None` for a start that
 /// `prepare_traceback` gave): from the start of the subject range to the start of the traceback and
 /// from there to the range's end (`SeqPointer::left_of`, `right_of`).
 #[inline]
@@ -182,14 +183,79 @@ fn traced_letters<'a>(
 ) -> Option<(&'a [u8], usize)> {
     let &(_, s_start, start_shift, adjusted_s_len, _) = start;
     let range_end = (i64::from(start_shift) + i64::from(adjusted_s_len)).max(0) as usize;
-    traceback_ctx.subject_around(s_start.min(start_shift as usize), s_start.max(range_end))
+    let (from, to) = (s_start.min(start_shift as usize), s_start.max(range_end));
+    traceback_ctx.s_seq_blastna.around(from, to)
+}
+
+/// No NCBI counterpart (EXPERIMENT LOSAT_X_BNTBRANGE; NCBI reads the whole sequence again after a
+/// fence, blast_traceback.c:1640-1688): the span `[from, to)` of a subject of `length` bases that
+/// holds every subject letter the alignment of `prelim` reads, for a context of `query_len`
+/// letters:
+///
+/// - the search for its start (`prepare_traceback`) reads inside the preliminary HSP, and with a
+///   seed also the seed's diagonal up to 12 bases on each side of the seed. Without a seed its
+///   window of 11 letters can pass the end of a shorter HSP by up to 10: the pad that
+///   `x_partial_ranges` adds on both sides (`x_tb_range_pad`, never below 16) holds them;
+/// - its alignment reads inside the range that `adjust_subject_range` keeps, which depends on the
+///   start's diagonal alone: that of the seed, or of one end of the preliminary HSP. The greedy
+///   aligner of a start outside that range reads between the start and the range at most
+///   (`SeqPointer::right_of`, `left_of`);
+/// - the re-evaluation scores the alignment inside it, and the identities are counted inside the
+///   HSP that the re-evaluation leaves.
+///
+/// A buffer decoded in ranges holds these spans with the ranges (`TracedLetters`), so the kernels
+/// read the same bytes, fences included, as in one of the whole length.
+///
+/// One read can leave the span: the re-evaluation extends the HSP over identical letters past the
+/// range that `adjust_subject_range` keeps. A fence that stops it is counted, and the sequence is
+/// decoded whole (`database::traceback_listed`).
+///
+/// The whole subject where NCBI's `Int4` arithmetic cannot hold the offsets.
+pub(super) fn x_trace_read_span(
+    prelim: &PrelimHit,
+    query_len: i32,
+    length: usize,
+) -> (usize, usize) {
+    let Ok(subject_length) = i32::try_from(length) else {
+        return (0, length);
+    };
+    let mut from = prelim.prelim_ss as i64;
+    let mut to = prelim.prelim_se as i64;
+    let seed = (prelim.seed_ss, prelim.seed_qs);
+    let seed = (seed != (0, 0)).then_some(seed);
+    if let Some((s, _)) = seed {
+        from = from.min(s as i64 - 12);
+        to = to.max(s as i64 + 13);
+    }
+    let ends = [
+        (prelim.prelim_ss, prelim.prelim_qs),
+        (prelim.prelim_se, prelim.prelim_qe),
+    ];
+    for (s, q) in seed.into_iter().chain(ends) {
+        let right = s as i64 + i64::from(query_len) - i64::from(q) + i64::from(MAX_TOTAL_GAPS);
+        if right > i64::from(i32::MAX) {
+            return (0, length);
+        }
+        let mut s_adjusted = s as i32;
+        let mut kept = subject_length;
+        let shift = i64::from(adjust_subject_range(
+            &mut s_adjusted,
+            &mut kept,
+            q,
+            query_len,
+        ));
+        let end = shift + i64::from(kept);
+        from = from.min(s as i64).min(shift).min(end);
+        to = to.max(s as i64).max(shift).max(end);
+    }
+    let bound = i64::from(subject_length);
+    (from.clamp(0, bound) as usize, to.clamp(0, bound) as usize)
 }
 
 /// NCBI's `adjusted_subject` and `adjusted_s_length` of the traceback that starts at `start`, on
 /// the letters `s_seq` of the subject from offset `s_first` (`traced_letters`; `AdjustedSubject`):
-/// the pointer at `start_shift`, which
-/// is 0 or `s_offset - max_extension_left > 0` (never below 0, past the subject's end for a start
-/// far before its context), and the signed length.
+/// the pointer at `start_shift`, which is 0 or `s_offset - max_extension_left > 0` (never below 0,
+/// past the subject's end for a start far before its context), and the signed length.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:466-469
 #[inline]
@@ -303,8 +369,9 @@ pub(super) fn dp_trace_call(
 }
 
 /// The traceback of `prelim_hits[x_index]`: where it starts and the value of its traceback call on
-/// the scratch `x_scratch`, or `None` when it has no start or the subject met a fence
-/// (LOSAT_X_BNTBRANGE). The look-ahead helpers call it on the other threads of the pool, the
+/// the scratch `x_scratch` (`XSpecTraceback::Fenced` for a call that met a fence,
+/// LOSAT_X_BNTBRANGE), or `None` when it has no start or the sequence is marked already. The
+/// speculative batch and the look-ahead helpers call it on the other threads of the pool, the
 /// ordered loop for an HSP no helper has taken.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-440,457,466-469,503-509
@@ -330,14 +397,25 @@ pub(super) fn x_trace_compute(
         return None;
     }
     let x_mark = x_fence::x_fence_mark(x_fenced);
-    if !use_dp {
-        let result = greedy_trace_call(traceback_ctx, p, &prepared, &mut *x_scratch.greedy);
-        x_fence::x_fence_note(x_fenced, x_mark);
-        return Some((prepared, XSpecTraceback::Greedy(result)));
+    let result = if use_dp {
+        XSpecTraceback::Dp(dp_trace_call(
+            traceback_ctx,
+            p,
+            &prepared,
+            &mut *x_scratch.gap,
+        ))
+    } else {
+        XSpecTraceback::Greedy(greedy_trace_call(
+            traceback_ctx,
+            p,
+            &prepared,
+            &mut *x_scratch.greedy,
+        ))
+    };
+    if x_fence::x_fence_since(x_mark) {
+        return Some((prepared, XSpecTraceback::Fenced));
     }
-    let result = dp_trace_call(traceback_ctx, p, &prepared, &mut *x_scratch.gap);
-    x_fence::x_fence_note(x_fenced, x_mark);
-    Some((prepared, XSpecTraceback::Dp(result)))
+    Some((prepared, result))
 }
 
 /// One speculative batch of the traceback loop: the loop's place, what the batch reads, and the
@@ -386,9 +464,7 @@ pub(super) struct SpeculativeBatch<'b, 's> {
 ))]
 pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: SpeculativeBatch<'_, '_>) {
     let &TracebackCtx {
-        use_dp,
         min_diag_separation,
-        x_fenced,
         query_contexts,
         ..
     } = traceback_ctx;
@@ -444,34 +520,16 @@ pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: Specula
                         .skip(slot)
                         .step_by(num_threads)
                         .filter_map(|&index| {
-                            let p = &prelim_hits[index];
-                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-472,509-513
-                            // Keep the exact preparation with its speculative DP.
-                            let prepared = prepare_traceback(traceback_ctx, p)?;
-                            if x_fence::x_fenced(x_fenced) {
-                                return None;
-                            }
-                            let x_mark = x_fence::x_fence_mark(x_fenced);
-                            if !use_dp {
-                                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:503-507
-                                // The greedy traceback call of the ordered loop, made ahead on this slot's
-                                // scratch. The call depends on its arguments only, so the value is the one the ordered loop would
-                                // compute.
-                                // No NCBI counterpart: the call of the ordered loop
-                                // (`trace_align_one`, called by `traceback_list::trace_hsp_list`), on this
-                                // slot's scratch.
-                                let result = greedy_trace_call(
-                                    traceback_ctx,
-                                    p,
-                                    &prepared,
-                                    x_greedy_scratch,
-                                );
-                                x_fence::x_fence_note(x_fenced, x_mark);
-                                return Some((index, (prepared, XSpecTraceback::Greedy(result))));
-                            }
-                            let result = dp_trace_call(traceback_ctx, p, &prepared, scratch);
-                            x_fence::x_fence_note(x_fenced, x_mark);
-                            Some((index, (prepared, XSpecTraceback::Dp(result))))
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-472,503-513
+                            // The preparation and the traceback call of the ordered loop, made ahead on this
+                            // slot's scratch. They depend on their arguments only, so the value is the one
+                            // the ordered loop would compute.
+                            let mut x_scratch = XAheadScratch {
+                                gap: scratch,
+                                greedy: x_greedy_scratch,
+                            };
+                            x_trace_compute(traceback_ctx, prelim_hits, index, &mut x_scratch)
+                                .map(|x_traced| (index, x_traced))
                         }),
                 );
             });
@@ -570,6 +628,10 @@ pub(super) fn trace_align_one(
     if let Some(timing) = timing_ref {
         BlastnTiming::record_count(&timing.traceback_full_traceback_hsps, 1);
     }
+    if let Some((_, XSpecTraceback::Fenced)) = precomputed {
+        x_fence::x_fence_set(x_fenced);
+        return None;
+    }
     let alignment_start = if timing_enabled {
         Some(std::time::Instant::now())
     } else {
@@ -615,8 +677,9 @@ pub(super) fn trace_align_one(
                 _ => dp_trace_call(traceback_ctx, prelim, &start, gap_scratch),
             };
             // EXPERIMENT (LOSAT_X_BNTBRANGE): an alignment that met a
-            // fence (here or ahead) makes no HSP; the sequence is traced
-            // again (NCBI breaks its loop, blast_traceback.c:516-520).
+            // fence (here or ahead) makes no HSP; the sequence is traced again
+            // on more of its letters (`database::traceback_listed`; NCBI
+            // breaks its loop, blast_traceback.c:516-520).
             x_fence::x_fence_note(x_fenced, x_mark);
             if x_fence::x_fenced(x_fenced) {
                 return None;
@@ -730,6 +793,7 @@ pub(super) fn trace_build_hsp(
         blastn_trace_enabled,
         s_idx,
         s_id,
+        s_seq_blastna,
         query_lengths,
         query_eff_searchsp,
         search_karlin_ref,
@@ -791,9 +855,7 @@ pub(super) fn trace_build_hsp(
     // into the query (`mask_query_letters`) these slices alias.
     // A dynamic-programming HSP lies in its context (`dp_trace_call`).
     let (matches, mismatches, gaps, gap_letters, aln_len) = if use_dp {
-        let (s_seq, s_first) = traceback_ctx
-            .subject_around(final_ss, final_se)
-            .expect(HELD);
+        let (s_seq, s_first) = s_seq_blastna.around(final_ss, final_se).expect(HELD);
         let (matches, mismatches, gaps, gap_letters) = stats_from_edit_ops(
             q_seq_nomask_blastna,
             s_seq,
@@ -962,3 +1024,7 @@ pub(super) fn trace_build_hsp(
     }
     true
 }
+
+#[cfg(test)]
+#[path = "traceback_hsp_tests.rs"]
+mod tests;

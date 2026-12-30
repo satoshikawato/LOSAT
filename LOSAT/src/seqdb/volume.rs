@@ -3323,11 +3323,6 @@ impl BasePieces {
         Self::new(vec![(0, length)], length)
     }
 
-    /// The bases `[from, to)` of each piece, in order.
-    pub fn ranges(&self) -> Vec<(usize, usize)> {
-        self.pieces.iter().map(|piece| (piece.0, piece.1)).collect()
-    }
-
     /// The number of bases that the pieces hold.
     pub fn bases(&self) -> usize {
         self.pieces
@@ -3740,11 +3735,11 @@ fn x_blastna_bases(packed: &[u8], from: usize, to: usize, letters: &mut [u8]) {
 
 /// EXPERIMENT (LOSAT_X_BNDECODE): the BLASTNA letters of the bases of `ranges` (sorted, disjoint,
 /// non-empty) of a stored sequence of `length` bases in `seq` (`x_overlay_runs_in_ranges`: base
-/// `at` at `place(at)`) with its ambiguity `runs` in stored order: the bases four per stored byte (`x_blastna_bases`), then each run's
-/// BLASTNA letter over the ranges it overlaps, with the whole decode's tests
-/// (`x_overlay_runs_in_ranges`). The bytes of `=0`'s decode, which writes the bases' NCBI8na
-/// values and the runs' NCBI4na codes and then maps each byte with `NCBINA8_TO_BLASTNA8`: that map
-/// is per byte, so mapping each letter where it is written gives the same byte.
+/// `at` at `place(at)`) with its ambiguity `runs` in stored order: the bases four per stored byte
+/// (`x_blastna_bases`), then each run's BLASTNA letter over the ranges it overlaps, with the whole
+/// decode's tests (`x_overlay_runs_in_ranges`). The bytes of `=0`'s decode, which writes the bases'
+/// NCBI8na values and the runs' NCBI4na codes and then maps each byte with `NCBINA8_TO_BLASTNA8`:
+/// that map is per byte, so mapping each letter where it is written gives the same byte.
 fn x_blastna_by_byte(
     packed: &[u8],
     length: usize,

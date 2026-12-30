@@ -102,16 +102,16 @@ pub use column::ColumnBlock;
 pub use header::Defline;
 pub(crate) use mask::MaskChoice;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
-#[cfg(test)]
-pub use volume::BLASTNA_SENTINEL;
 pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub(crate) use volume::{
-    ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock, FENCE_SENTRY,
+    ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
 };
 pub use volume::{
     AmbiguityReach, AmbiguityRun, BasePieces, CheckedBlock, NucleotideAmbiguity, RebuildDna,
     SequenceBlock, Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
 };
+#[cfg(test)]
+pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
 
 /// EXPERIMENT (LOSAT_X_BNDBSMALL): offsets per read of `SeqDb::x_next_blocks` (64 KiB).
 #[cfg(any(

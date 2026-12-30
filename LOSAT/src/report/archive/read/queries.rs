@@ -28,7 +28,7 @@ use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
 use crate::seqid::label::{bioseq_fasta, fasta};
-use crate::seqid::mask_handle::{handle_fasta_is_own, handle_tree, mask_handle_key};
+use crate::seqid::mask_handle::{handle_fasta_is_own, handle_tree, mask_handle_key, TreeHandle};
 use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
@@ -641,9 +641,12 @@ fn check_entry_ids<'a>(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2964
 /// [`check_entry_ids`] of a Bioseq that is an entry of its own (a `role` Bioseq of an archive's
-/// request): NCBI's exception where two of its ids have one handle. A `giim` id, whose handle
-/// depends on the ids made before it, leaves it unchecked.
+/// request): NCBI's exception where two of its ids have one handle. The handle of a `giim` id
+/// depends on the ids made before it, but only those of its number: two of one number, which NCBI
+/// takes as one where a different one is held (`giim { id 5 }` and `giim { id 5, db "x" }`: exit
+/// status 255, `duplicate Bioseq id gim|5`), are refused.
 pub(crate) fn check_bioseq_ids(bioseq: Bioseq<'_>, role: &str) -> Result<(), RenderError> {
     // Ids of different trees never have one handle.
     let mut trees = 0u32;
@@ -653,10 +656,18 @@ pub(crate) fn check_bioseq_ids(bioseq: Bioseq<'_>, role: &str) -> Result<(), Ren
         trees |= tree;
         held
     });
-    if !tree_repeats || !bioseq.ids().all(|id| mask_handle_key(id).is_ok()) {
+    if !tree_repeats {
         return Ok(());
     }
-    check_entry_ids(std::iter::once(bioseq), role)
+    let (mut keys, mut giims) = (HashSet::new(), HashSet::new());
+    let repeats = bioseq.ids().any(|id| match mask_handle_key(id) {
+        Ok(key) => key.is_some_and(|key| !keys.insert(key)),
+        Err(TreeHandle::Giim { id }) => !giims.insert(id),
+    });
+    match repeats {
+        true => check_entry_ids(std::iter::once(bioseq), role),
+        false => Ok(()),
+    }
 }
 
 /// `CBioseq_Info::IdString` of ids whose handles spell them as they are.

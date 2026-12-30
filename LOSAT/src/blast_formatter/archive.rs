@@ -1809,7 +1809,7 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
                     return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into())
                 }
                 ("seq", bioseq) => {
-                    add_bioseq(Bioseq::of(bioseq), "query Bioseq")?;
+                    add_query(Bioseq::of(bioseq))?;
                     1
                 }
                 _ => {
@@ -1838,7 +1838,7 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
                 return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into());
             }
             for &bioseq in &bioseqs {
-                add_bioseq(bioseq, "query Bioseq")?;
+                add_query(bioseq)?;
             }
             bioseqs.len()
         }
@@ -1866,6 +1866,23 @@ fn add_bioseq(bioseq: Bioseq<'_>, role: &str) -> anyhow::Result<()> {
         ))
         .into(),
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2964
+/// A query Bioseq added to NCBI's scope ([`add_bioseq`]). One whose best id is a `giim` id, which
+/// has a new handle at each lookup, is refused: NCBI does not find it by that id, asks NCBI's
+/// servers and ends the run (NCBI BLAST+ 2.17.0 exit status 255 at `-outfmt` 0, 6 and 7).
+fn add_query(bioseq: Bioseq<'_>) -> anyhow::Result<()> {
+    add_bioseq(bioseq, "query Bioseq")?;
+    match bioseq.best_id() {
+        Some(ParsedSeqId::Giim(_)) => Err(Refusal::UnreadArchive(
+            "a query Bioseq with a giim id as its best Seq-id, for which NCBI BLAST+ asks NCBI's \
+             servers"
+                .to_string(),
+        )
+        .into()),
+        _ => Ok(()),
+    }
 }
 
 /// What NCBI dereferences for a query Bioseq without an id.

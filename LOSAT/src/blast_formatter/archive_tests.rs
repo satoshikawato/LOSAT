@@ -2033,9 +2033,29 @@ fn a_subject_with_two_ids_of_one_handle_ends_the_run_as_it_is_added() {
         ),
         "{refusal:?}"
     );
-    // Two that differ, and a `giim` id, whose handle depends on the ids made before it.
     assert!(check("local str \"a\", local str \"b\"").is_ok());
-    assert!(check("giim { id 5 }, giim { id 5 }").is_ok());
+    // Two `giim` ids of one number, whose handles depend on the ids made before them, and a `giim`
+    // id beside two ids of one handle (NCBI BLAST+ 2.17.0, 2026-12-30: exit status 255 but for the
+    // third, which it writes where no other sequence has a `giim` id of the number).
+    let five = "giim { id 5 }";
+    let other = "giim { id 5, db \"x\" }";
+    let two_locals = "local str \"a\", local str \"A\"";
+    for ids in [
+        [five, other],
+        [other, five],
+        [five, five],
+        [five, two_locals],
+    ] {
+        let refusal = check(&ids.join(", ")).expect_err("a refusal");
+        assert!(
+            matches!(
+                refusal.downcast_ref::<Refusal>(),
+                Some(Refusal::UnreadArchive(_))
+            ),
+            "{refusal:?}"
+        );
+    }
+    assert!(check(&format!("{five}, giim {{ id 6 }}, gibbsq 5, gi 5")).is_ok());
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:170-187
@@ -2054,6 +2074,17 @@ fn a_pssm_s_query_with_two_ids_of_one_handle_ends_the_run() {
         check_queries(&Queries::Pssm(value.expect("a PSSM")))
     };
     assert!(check("local str \"q1\", local str \"b\"").is_ok());
+    // A `giim` id: refused where it is the best one (NCBI BLAST+ 2.17.0, 2026-12-30, the query of a
+    // search: exit status 255 with `lcl|q0` beside it, 0 with `gi|3`).
+    let refusal = check("local str \"q1\", giim { id 5 }").expect_err("a refusal");
+    assert!(
+        matches!(
+            refusal.downcast_ref::<Refusal>(),
+            Some(Refusal::UnreadArchive(what)) if what.starts_with("a query Bioseq with a giim id")
+        ),
+        "{refusal:?}"
+    );
+    assert!(check("gi 3, giim { id 5 }").is_ok());
     let (exit, text) = native(check("local str \"q1\", local str \"Q1\"").expect_err("NCBI ends"));
     assert_eq!(exit, 255, "{text}");
     assert!(

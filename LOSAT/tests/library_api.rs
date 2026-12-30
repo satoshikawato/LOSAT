@@ -3052,7 +3052,9 @@ fn a_pssm_file_that_cannot_be_opened_fails_the_batches_after_their_last() {
                 .output()
                 .unwrap();
             assert_eq!(cli.status.code(), Some(6), "{context}");
-            assert_eq!(cli.stderr, b"BLAST failed to write output\n", "{context}");
+            // (after the search's own warnings, which the rounds of the first query give)
+            let error = b"BLAST failed to write output\n";
+            assert!(cli.stderr.ends_with(error), "{context}");
         });
         assert!(!frozen.is_empty(), "{context}: the later query's file");
         // The records of the same search without PSSM files.

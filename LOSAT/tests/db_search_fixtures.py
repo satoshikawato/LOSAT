@@ -2002,7 +2002,18 @@ def own_inputs(row: dict[str, str], side: str, ncbi_bin: Path, env: dict[str, st
     problem = ncbi_own.own_problems(row, side, extra_tokens(row), format_number(row))
     if problem is not None:
         raise ncbi_own.Refused(problem)
-    return ncbi_own.read_inputs(row, side, ENGINE, ncbi_bin, row_env(row, env))
+    inputs = ncbi_own.read_inputs(row, side, ENGINE, ncbi_bin, row_env(row, env))
+    if row["db"].startswith("rps-gz:"):
+        directory = inflate_rps(row["db"])
+        try:
+            ncbi_own.read_profiles(inputs, directory, " ".join(subjects_argv(row["db"])[1:]))
+        finally:
+            shutil.rmtree(directory)
+    tokens = extra_tokens(row)
+    for option, names in zip(tokens, tokens[1:]):
+        if option == "-rpsdb":
+            ncbi_own.read_profiles(inputs, ENGINE, names)
+    return inputs
 
 
 def freeze_own(row: dict[str, str], ncbi_bin: Path, env: dict[str, str]) -> None:

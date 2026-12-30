@@ -13,16 +13,17 @@ module makes one: NCBI runs the same search with ids that meet nothing, and the 
   same case; an accession changes only its digits; the version and a PDB chain stay), and the new ids have the byte
   order of the old ones: no column, line break or tie moves. It is no word of the row's inputs.
 - A database is built again by makeblastdb from its own records (`rebuilt`), in a copy of LOSAT/ made of links
-  (`Shadow`) at the path that the row names, so that every path in a report stays. The new files must be the old ones
-  byte for byte but for the ids (`is_renamed`); the index file (title, date, offsets) is the old one itself.
+  (`Shadow`) at the path that the row names, so that every path in a report stays. With its own ids the build must give
+  the old files byte for byte (`problem_of_build`); with new ids its sequence and header files must be the old ones but
+  for the ids (`is_renamed`). The index file (title, date, offsets) is the old one itself.
 - Every row runs twice, with two sets of new ids that differ for every id. The two outputs must be the same bytes once
   the old ids are back: an id that stays somewhere (cut by a line break, packed in a number), a number that looks like a
   new id, or an order that hangs on the names shows as a difference, and the row is refused (`Refused`), as is
   one with a message that names an id.
 
 What cannot be judged this way is refused with its reason (`own_problems`, `rebuilt`): outfmt 8, 9, 11 and 12 (ids in
-parts), 19 to 21 (not proved), PSSM files with ids, profile databases on the side `db`, a database that makeblastdb does not write again,
-id lists and strategy files.
+parts), 19 to 21 (not proved), PSSM files with ids, profile databases on the side `db`, a database that makeblastdb
+does not write again, id lists and strategy files.
 
 Room for archives: a row that searches an archive will name two inputs, the archive that LOSAT reads and the FASTA that
 NCBI searches; the words after SIDE are kept for that and refused until it is built.
@@ -30,6 +31,7 @@ NCBI searches; the words after SIDE are kept for that and refused until it is bu
 from __future__ import annotations
 
 import contextlib
+import gzip
 import hashlib
 import os
 import re
@@ -80,8 +82,8 @@ ID_FIELDS = {**{name: TEXT_ID for name in ("gb", "emb", "dbj", "ref", "sp", "tr"
              "bbs": ((1, "num"),), "bbm": ((1, "num"),), "gim": ((1, "num"),), "pat": ((2, "free"),),
              "pgp": ((2, "free"),)}
 FIELD_COUNT = {"lcl": 2, "gi": 2, "bbs": 2, "bbm": 2, "gim": 2, "pat": 4, "pgp": 4}
-# An accession's letters say its database and whether it is a protein (NCBI's accguide2.txt): with other letters NCBI could
-# read a protein as a nucleotide sequence and drop letters. Its digits never change protein to nucleotide there. They
+# An accession's letters say its database and whether it is a protein (NCBI's accguide2.txt): with other letters NCBI
+# could read a protein as a nucleotide sequence and drop letters. Its digits never change protein to nucleotide there. They
 # change the database for the prefixes that databases share (`SHARED_PREFIX`); a word without a type is refused then.
 ACCESSION = re.compile(rb"[A-Za-z]{1,9}_?[0-9]{5,}|[A-Z][0-9][A-Z0-9]{3}[0-9](?:[A-Z][A-Z0-9]{2}[0-9])?")
 SHARED_PREFIX = re.compile(rb"[LMN][0-9]{5}", re.IGNORECASE)
@@ -142,13 +144,14 @@ def record_key(deflines: Iterable[bytes], letters: bytes) -> str:
 
 def allowed(core: Core, letters: bool) -> list[bytes]:
     """The bytes that each place of a new text may hold, in byte order: the digits at a digit (no 0 at the first place
-    where the old text has none there: an integer stays one of the same length), and, where `letters` or no digit is
+    where the old text has none there, and only 0 in a number where it has one), and, where `letters` or no digit is
     there, the letters of its case at a letter, but in an accession with digits, whose letters say what it is."""
     vary = not any(48 <= c < 58 for c in core.old) or (letters and core.kind != "acc")
     places = []
     for at, c in enumerate(core.old):
         if 48 <= c < 58:
-            places.append(b"123456789" if at == 0 and c != 48 else b"0123456789")
+            first = b"123456789" if c != 48 else b"0" if core.kind == "num" and len(core.old) > 1 else b"0123456789"
+            places.append(first if at == 0 else b"0123456789")
         elif vary and (65 <= c < 91 or 97 <= c < 123):
             places.append(bytes(range(65, 91) if c < 91 else range(97, 123)))
         else:
@@ -184,30 +187,53 @@ def following(places: list[bytes], before: bytes | None, down: bool) -> bytes | 
 def new_names(cores: Iterable[Core], texts: list[bytes], down: bool = False) -> dict[Core, bytes]:
     """New text for each core, in the byte order of the old ones (integers by value; equal old texts of two records in
     the order given), none of it a word of `texts` in any case; from the lowest names up, or with `down` from the
-    highest down, so that the two sets differ. Letters change only where the digits alone do not suffice."""
+    highest down, so that the two sets differ for every core. Letters change only where the digits alone do not
+    suffice for that."""
+    cores = list(cores)
+    for letters in (False, True):
+        low, high = (ordered_names(cores, texts, way, letters) for way in (False, True))
+        if low is not None and high is not None and not any(low[core] == high[core] for core in low):
+            return high if down else low
+    raise Refused("no two sets of new ids of the same form and order are left")
+
+
+def ordered_names(cores: list[Core], texts: list[bytes], down: bool, letters: bool) -> dict[Core, bytes] | None:
+    """One set of `new_names`, or None when the texts of that form do not suffice."""
     inputs = b"\n".join(texts).lower()
     order = {core: at for at, core in enumerate(dict.fromkeys(cores))}
     chains = [[core for core in order if (core.kind == "num") == number] for number in (True, False)]
-    for letters in (False, True):
-        names: dict[Core, bytes] = {}
-        taken: set[bytes] = set()
-        for number, chain in zip((True, False), chains):
-            chain.sort(key=lambda core: (len(core.old) if number else 0, core.old, order[core]), reverse=down)
-            before = None
-            for core in chain:
-                if number and before is not None and len(before) != len(core.old):
-                    before = None
-                places = allowed(core, letters)
-                name = following(places, before, down)
-                while name is not None and (name.lower() in taken or stands_in(name.lower(), inputs)):
-                    name = following(places, name, down)
-                if name is None:
-                    break
-                names[core] = before = name
-                taken.add(name.lower())
-        if len(names) == len(order):
-            return names
-    raise Refused("no new ids of the same form and order are left")
+    names: dict[Core, bytes] = {}
+    taken: set[bytes] = set()
+    for number, chain in zip((True, False), chains):
+        chain.sort(key=lambda core: (len(core.old) if number else 0, core.old, order[core]), reverse=down)
+        before, form = None, None
+        for core in chain:
+            if number and form != (form := number_form(core.old)):
+                before = bound_before(core.old, down)
+            places = allowed(core, letters)
+            name = following(places, before, down)
+            while name is not None and (name.lower() in taken or stands_in(name.lower(), inputs)):
+                name = following(places, name, down)
+            if name is None or number and number_form(name) != form:
+                return None
+            names[core] = before = name
+            taken.add(name.lower())
+    return names
+
+
+def number_form(text: bytes) -> tuple[int, bool, int]:
+    """What a new number shares with the old one `text`: the count of its digits, a 0 before them (it is a text then),
+    the count of its bytes in ASN.1, so that a header file keeps its layout."""
+    return len(text), text.startswith(b"0"), int(text).bit_length() // 8
+
+
+def bound_before(text: bytes, down: bool) -> bytes | None:
+    """The number next below (above with `down`) those of `text`'s form, None where all of its length are of it."""
+    digits, zero, size = number_form(text)
+    low, high = 1 << (8 * size - 1) if size else 0, 1 << (8 * size + 7)
+    if zero or (high >= 10 ** digits if down else low <= 10 ** (digits - 1)):
+        return None
+    return b"%d" % (high if down else low - 1)
 
 
 def is_alnum(byte: int) -> bool:
@@ -301,7 +327,8 @@ def rename_fasta(data: bytes, names: dict[Core, bytes]) -> bytes:
 @dataclass
 class Database:
     """One database volume of a row: its path relative to LOSAT/ without extension, `p` or `n`, its records (the
-    definition lines of `headers`, blastdbcmd's letters), the taxid of each definition line of each record, its files' extensions."""
+    definition lines of `headers`, the letters), the taxid of each definition line of each record, its files'
+    extensions."""
 
     path: str
     kind: str
@@ -313,6 +340,12 @@ class Database:
     def parsed(self) -> bool:
         """Whether it was made with -parse_seqids; without it a record's id is its number and NCBI finds none by name."""
         return f"{self.kind}og" in self.extensions
+
+
+def named_records(engine: Path, path: str) -> list[Record]:
+    """The records of a protein database that a search reads beside its database cell or as profiles: ids and titles."""
+    return [Record([ids + b" " + title for ids, title, _ in record], b"%d" % at)
+            for at, record in enumerate(headers(engine, path, "p"))]
 
 
 ALIAS_KEYS = {"TITLE", "DBLIST", "NSEQ", "LENGTH", "STATS_NSEQ", "STATS_TOTLEN", "FIRST_OID", "LAST_OID", "MAXOID",
@@ -425,7 +458,8 @@ def fasta_id(tag: int, content: list) -> bytes:
     if kind == 10:
         return b"gnl|" + parts[0] + b"|" + object_id(content[0][1][1][1])
     if kind == 14:
-        chain = parts.get(3) or (bytes([int.from_bytes(parts[1], "big")]) if 1 in parts else b"")
+        code = int.from_bytes(parts.get(1, b""), "big")
+        chain = parts.get(3) or (bytes([code]) if 0 < code < 256 else b"%d" % code if code else b"")
         return b"pdb|" + parts[0] + b"|" + chain
     if kind == 8:
         # Id-pat: country [0], id [1], a choice of number [0] (granted) and app-number [1].
@@ -447,19 +481,46 @@ def headers(engine: Path, path: str, kind: str) -> list[list[tuple[bytes, bytes,
             found.append([])
             for _, line, _ in ber(data, start)[1]:
                 member = members(line)
-                found[-1].append((b"|".join(fasta_id(tag, content) for tag, content, _ in member[1]),
-                                  member.get(0, b""), str(int.from_bytes(member.get(2, b""), "big"))))
+                ids = b"|".join(fasta_id(tag, content) for tag, content, _ in member[1])
+                if len(member[1]) == 1 and re.fullmatch(rb"sp\|[^|]+\|", ids) and 2 not in members(member[1][0][1][0][1]):
+                    # NCBI read a bare accession here: from `sp|` it writes the release `reviewed` too.
+                    ids = ids[3:-1]
+                found[-1].append((ids, member.get(0, b""), str(int.from_bytes(member.get(2, b""), "big"))))
     except (IndexError, KeyError, TypeError, ValueError, RecursionError, struct.error):
         raise Refused(f"{path}: its header file is damaged") from None
     return found
 
 
+# NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-119
+# The letter of each residue code of a protein database's sequence file.
+RESIDUES = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ"
+
+
+def protein_letters(engine: Path, path: str) -> list[bytes]:
+    """The letters of each protein, from the sequence file (blastdbcmd leaves out `*`)."""
+    index, data = ((engine / f"{path}.p{which}").read_bytes() for which in ("in", "sq"))
+    at = len(index) - len(index_offsets(index))
+    count = struct.unpack(">i", index[at:at + 4])[0]
+    offsets = struct.unpack(f">{count + 1}i", index[at + 20 + 4 * count:at + 24 + 8 * count])
+    table = bytes(RESIDUES[code] if code < len(RESIDUES) else 63 for code in range(256))
+    return [data[start:end - 1].translate(table) for start, end in zip(offsets, offsets[1:])]
+
+
 def read_database(engine: Path, path: str, kind: str, ncbi_bin: Path, env: dict[str, str]) -> Database:
     extensions = extensions_of(engine / path)
+    for ext in sorted({*extensions, *(kind + ext for ext in ("in", "hr", "sq"))}):
+        if ext[0] == kind and not (engine / f"{path}.{ext}").is_file():
+            raise Refused(f"{path}: no file .{ext}")
+    shared = index_names((engine / f"{path}.{kind}in").read_bytes())[1:-1]
+    if shared not in ([], [f"{Path(path).name}.{kind}db".encode()]):
+        raise Refused(f"{path}: its id index is that of several volumes, {shared[0].decode('latin-1')}")
     lines = headers(engine, path, kind)
-    text = tool([str(ncbi_bin / "blastdbcmd"), "-db", path, "-dbtype", {"p": "prot", "n": "nucl"}[kind], "-entry", "all",
-                 "-line_length", "1000000000", "-outfmt", "%s"], engine, env)
-    letters = text.split(b"\n")[:-1]
+    if kind == "p":
+        letters = protein_letters(engine, path)
+    else:
+        text = tool([str(ncbi_bin / "blastdbcmd"), "-db", path, "-dbtype", "nucl", "-entry", "all", "-line_length",
+                     "1000000000", "-outfmt", "%s"], engine, env)
+        letters = text.split(b"\n")[:-1]
     if len(letters) != len(lines):
         raise Refused(f"{path}: blastdbcmd writes {len(letters)} of its {len(lines)} records")
     records = []
@@ -477,31 +538,42 @@ def read_database(engine: Path, path: str, kind: str, ncbi_bin: Path, env: dict[
     return Database(path, kind, records, [[taxid for _, _, taxid in record] for record in lines], extensions)
 
 
-def index_offsets(data: bytes) -> bytes:
-    """What follows the title, the names and the date in a database's index file: the counts and offsets."""
+def index_names(data: bytes) -> list[bytes]:
+    """The texts of a database's index file: its title, in version 5 the name of its id index, its date."""
     version, _ = struct.unpack(">ii", data[:8])
-    at = 12 if version == 5 else 8
+    at, texts = 12 if version == 5 else 8, []
     for _ in range(3 if version == 5 else 2):
-        at += 4 + struct.unpack(">i", data[at:at + 4])[0]
-    return data[at:]
+        size = struct.unpack(">i", data[at:at + 4])[0]
+        texts.append(data[at + 4:at + 4 + size])
+        at += 4 + size
+    return texts
 
 
-def rebuilt(database: Database, names: dict[Core, bytes], engine: Path, shadow: "Shadow", ncbi_bin: Path,
-            env: dict[str, str]) -> None:
-    """Writes `database` with the new ids into `shadow` at its own path: makeblastdb on its records, then the files that
-    the old one has, the old index file kept. Refuses a database that makeblastdb does not write as it is (another
-    layout of the headers, other letters, damaged files): it was made in another way than from this FASTA."""
-    kind, base = database.kind, Path(database.path)
-    index = (engine / f"{base}.{kind}in").read_bytes()
-    version = struct.unpack(">i", index[:4])[0]
-    renamed = [record.renamed(names) for record in database.records]
-    old = {name: core.old for core, name in names.items()}
+def index_offsets(data: bytes) -> bytes:
+    """What follows the texts of `index_names`: the counts and offsets."""
+    texts = index_names(data)
+    return data[(12 if len(texts) == 3 else 8) + sum(4 + len(text) for text in texts):]
+
+
+def seq_ids(word: bytes) -> list[bytes]:
+    """The ids that a definition line's first word joins with bars."""
+    fields, index, found = word.split(b"|"), 0, []
+    while index < len(fields) and fields[index]:
+        count = FIELD_COUNT.get(fields[index].decode("latin-1").lower(), 3)
+        found.append(b"|".join(fields[index:index + count]))
+        index += count
+    return found
+
+
+def built(database: Database, deflines: list[list[bytes]], version: int, ncbi_bin: Path,
+          env: dict[str, str]) -> dict[str, bytes]:
+    """makeblastdb's files, by extension, from the records of `database` with the definition lines `deflines`."""
+    kind, name = database.kind, Path(database.path).name
     with tempfile.TemporaryDirectory(prefix="ncbi_own_db_") as directory:
-        fasta = b"".join(b">" + b"\x01".join(lines) + b"\n" + record.letters + b"\n"
-                         for lines, record in zip(renamed, database.records))
-        Path(directory, "in.fa").write_bytes(fasta)
+        Path(directory, "in.fa").write_bytes(b"".join(b">" + b"\x01".join(lines) + b"\n" + record.letters + b"\n"
+                                                      for lines, record in zip(deflines, database.records)))
         command = [str(ncbi_bin / "makeblastdb"), "-in", "in.fa", "-dbtype", {"p": "prot", "n": "nucl"}[kind], "-out",
-                   f"out/{base.name}", "-title", "t", "-blastdb_version", str(version)]
+                   f"out/{name}", "-title", "t", "-blastdb_version", str(version)]
         if database.parsed:
             command.append("-parse_seqids")
         if f"{kind}hd" in database.extensions:
@@ -512,62 +584,79 @@ def rebuilt(database: Database, names: dict[Core, bytes], engine: Path, shadow: 
                 command += ["-taxid", *taxids]
             elif database.parsed:
                 Path(directory, "taxids").write_bytes(b"".join(
-                    first_word(line).rstrip(b"|") + b" " + taxid.encode() + b"\n"
-                    for lines, numbers in zip(renamed, database.taxids) for line, taxid in zip(lines, numbers)
-                    if taxid != "0"))
+                    one + b" " + taxid.encode() + b"\n" for lines, numbers in zip(deflines, database.taxids)
+                    for line, taxid in zip(lines, numbers) if taxid != "0" for one in seq_ids(first_word(line))))
                 command += ["-taxid_map", "taxids"]
             else:
                 raise Refused(f"{database.path}: taxids that differ, without -parse_seqids")
         os.mkdir(Path(directory, "out"))
         tool(command, Path(directory), env)
-        made = {ext: Path(directory, "out", f"{base.name}.{ext}").read_bytes()
-                for ext in extensions_of(Path(directory, "out", base.name))}
-        # The column files (masks) and the JSON description hold no id; they stay the old ones.
-        lost = {ext for ext in database.extensions - set(made)
-                if not re.fullmatch(rf"{kind}(?:[a-z][abc]|js)", ext) and ext[0] == kind}
-        if lost:
-            raise Refused(f"{database.path}: makeblastdb writes no {', '.join(sorted(lost))}")
-        if index_offsets(made[f"{kind}in"]) != index_offsets(index):
-            raise Refused(f"{database.path}: makeblastdb writes another layout from its records")
-        if made[f"{kind}sq"] != (engine / f"{base}.{kind}sq").read_bytes():
-            raise Refused(f"{database.path}: makeblastdb writes other sequence bytes from its records")
-        made[f"{kind}in"] = index
-        for ext in sorted(database.extensions & set(made) - {f"{kind}js"}):
-            if not is_renamed(made[ext], (engine / f"{base}.{ext}").read_bytes(), old):
-                raise Refused(f"{database.path}: makeblastdb writes another .{ext} from its records")
-            shadow.write(f"{base}.{ext}", made[ext])
+        return {ext: Path(directory, "out", f"{name}.{ext}").read_bytes()
+                for ext in extensions_of(Path(directory, "out", name))}
+
+
+def compared(database: Database, made: dict[str, bytes]) -> list[str]:
+    """The extensions of the files that `database` and `made` both have, but its JSON description and its index file."""
+    return sorted(database.extensions & set(made) - {f"{database.kind}{which}" for which in ("js", "in")})
+
+
+def problem_of_build(database: Database, engine: Path, ncbi_bin: Path, env: dict[str, str]) -> str | None:
+    """Why makeblastdb does not write `database` again from its records with its own ids, or None when every file is the
+    same: only then do its records say all that NCBI reads there, and a build with new ids is the same database."""
+    base, kind = engine / database.path, database.kind
+    index = Path(f"{base}.{kind}in").read_bytes()
+    made = built(database, [record.deflines for record in database.records], struct.unpack(">i", index[:4])[0],
+                 ncbi_bin, env)
+    # The column files (masks) and the JSON description hold no id; they stay the old ones.
+    lost = {ext for ext in database.extensions - set(made)
+            if not re.fullmatch(rf"{kind}(?:[a-z][abc]|js)", ext) and ext[0] == kind}
+    if lost:
+        return f"makeblastdb writes no {', '.join(sorted(lost))}"
+    other = [ext for ext in compared(database, made) if made[ext] != Path(f"{base}.{ext}").read_bytes()]
+    if index_offsets(made[f"{kind}in"]) != index_offsets(index):
+        other.append(f"{kind}in")
+    return f"makeblastdb writes another .{', .'.join(other)} from its records" if other else None
+
+
+def rebuilt(database: Database, names: dict[Core, bytes], engine: Path, shadow: "Shadow", ncbi_bin: Path,
+            env: dict[str, str]) -> None:
+    """Writes `database` with the new ids into `shadow` at its own path: makeblastdb on its records, then the files that
+    the old one has, the old index file kept. Its id indexes are makeblastdb's own, whose order and number of entries
+    follow the ids (records of one id have one entry where the new ones have two)."""
+    base, kind = database.path, database.kind
+    index = (engine / f"{base}.{kind}in").read_bytes()
+    made = built(database, [record.renamed(names) for record in database.records], struct.unpack(">i", index[:4])[0],
+                 ncbi_bin, env)
+    old = {name: core.old for core, name in names.items()}
+    if (index_offsets(made[f"{kind}in"]) != index_offsets(index)
+            or made[f"{kind}sq"] != (engine / f"{base}.{kind}sq").read_bytes()
+            or not is_renamed(made[f"{kind}hr"], (engine / f"{base}.{kind}hr").read_bytes(), old)):
+        raise Refused(f"{base}: makeblastdb writes other headers or sequences with the new ids")
+    for ext in compared(database, made):
+        shadow.write(f"{base}.{ext}", made[ext])
+    shadow.write(f"{base}.{kind}in", index)
 
 
 def is_renamed(new: bytes, original: bytes, old: dict[bytes, bytes]) -> bool:
-    """Whether the database file `new` is `original` but for the ids of `old`: texts as they are or in lower case (the
-    string indexes), next to any byte (a length stands before a text), and integers in the headers' ASN.1 and in the
-    number index."""
-    if new == original:
-        return True
+    """Whether the header file `new` is `original` but for the ids of `old`: texts, next to any byte (a length stands
+    before a text), and integers."""
     if len(new) != len(original):
         return False
-    texts = {**{name.lower(): text.lower() for name, text in old.items()}, **old}
     numbers = {int(name): int(text) for name, text in old.items() if name.isdigit() and int(name) < 1 << 63}
-    lengths = sorted({len(name) for name in texts}, reverse=True)
+    lengths = sorted({len(name) for name in old}, reverse=True)
     at = 0
     while at < len(new):
         if new[at] == original[at]:
             at += 1
             continue
-        for start in range(at, max(-1, at - lengths[0]), -1):
-            if any((text := texts.get(new[start:start + length])) is not None and start + length > at
-                   and original[start:start + length] == text for length in lengths):
-                at = start + next(length for length in lengths if start + length > at
-                                  and texts.get(new[start:start + length]) == original[start:start + length])
-                break
-        else:
-            for start, size in ((start, size) for size in (8, 4, 3, 2, 1) for start in range(at, at - size, -1)):
-                if start >= 0 and numbers.get(int.from_bytes(new[start:start + size], "big")) == int.from_bytes(
-                        original[start:start + size], "big"):
-                    at = start + size
-                    break
-            else:
-                return False
+        ends = [start + length for length in lengths for start in range(at, max(-1, at - length), -1)
+                if old.get(new[start:start + length]) == original[start:start + length]]
+        ends += [start + size for size in (8, 4, 3, 2, 1) for start in range(at, max(-1, at - size), -1)
+                 if numbers.get(int.from_bytes(new[start:start + size], "big"))
+                 == int.from_bytes(original[start:start + size], "big")]
+        if not ends:
+            return False
+        at = ends[0]
     return True
 
 
@@ -643,7 +732,19 @@ class Inputs:
     queries: list[Record] = field(default_factory=list)
     subjects: list[Record] = field(default_factory=list)
     texts: list[bytes] = field(default_factory=list)
+    profiles: list[Record] = field(default_factory=list)  # of the profile databases, whose ids stay
+    query_text: bytes = b""  # the PSSM or alignment file that is the query
     unread: bool = False  # a database that cannot be read, whose ids stay
+
+
+def read_profiles(inputs: Inputs, root: Path, names: str) -> None:
+    """Adds the records of the profile databases `names` below `root` to `inputs`."""
+    try:
+        for path in volumes(root, names, "p"):
+            inputs.profiles += named_records(root, path)
+    except (Refused, OSError, struct.error):
+        inputs.unread = True
+    inputs.texts += [line for record in inputs.profiles for line in record.deflines]
 
 
 def read_inputs(row: dict[str, str], side: str, engine: Path, ncbi_bin: Path, env: dict[str, str]) -> Inputs:
@@ -659,6 +760,10 @@ def read_inputs(row: dict[str, str], side: str, engine: Path, ncbi_bin: Path, en
             inputs.fastas[path] = data
     elif side != "db":
         raise Refused("no query file")
+    elif path is None and (engine / row["query"].partition(":")[2]).is_file():
+        data = (engine / row["query"].partition(":")[2]).read_bytes()
+        inputs.query_text = gzip.decompress(data) if row["query"].startswith("pssm-gz:") else data
+        inputs.texts.append(inputs.query_text)
     if row["db"].startswith("subject:"):
         path = row["db"].removeprefix("subject:")
         if (engine / path).is_file():
@@ -679,6 +784,9 @@ def read_inputs(row: dict[str, str], side: str, engine: Path, ncbi_bin: Path, en
             if side != "query":
                 raise
             inputs.unread = True
+        for database in inputs.databases if side != "query" else []:
+            if (problem := problem_of_build(database, engine, ncbi_bin, env)) is not None:
+                raise Refused(f"{database.path}: {problem}")
     everything = [*inputs.queries, *inputs.subjects, *(r for d in inputs.databases for r in d.records)]
     inputs.texts += [line for record in everything for line in record.deflines]
     # NCBI's own names of sequences without a parsed id.
@@ -688,16 +796,22 @@ def read_inputs(row: dict[str, str], side: str, engine: Path, ncbi_bin: Path, en
 
 
 def meeting(row: dict[str, str], inputs: Inputs, arguments: list[str]) -> bool:
-    """Whether two sequences of the search may have ids that match: one id text in two records that are no copies,
-    or a record with NCBI's name `Query_N` of a query. An upper bound (the types are not looked at)."""
+    """Whether two sequences of the search may have ids that match: one id text in two records that are no copies, a
+    record with NCBI's name `Query_N` or `Subject_N` of a sequence without a parsed id, or a record whose id is a word
+    of the PSSM or alignment that is the query. An upper bound (the types are not looked at)."""
     parsed = "-parse_deflines" in arguments
     seen: dict[bytes, str] = {}
+    for name, records in (("query", inputs.queries), ("subject", inputs.subjects)):
+        for at, record in enumerate(records):
+            if not parsed or not record.cores():
+                seen[b"%s_%d" % (name.encode(), at + 1)] = name
     named = [record for database in inputs.databases if database.parsed for record in database.records]
+    named += inputs.profiles
+    query_text = inputs.query_text.lower()
+    if any(stands_in(core.old.lower(), query_text) for record in named for core in record.cores()):
+        return True
     if parsed:
         named = [*inputs.queries, *inputs.subjects, *named]
-    else:
-        for at in range(len(inputs.queries)):
-            seen[b"query_%d" % (at + 1)] = "query"
     for at, record in enumerate(named):
         is_query = parsed and at < len(inputs.queries)
         # A query and its copy in the database are two sequences of the search; copies in databases are one record.
@@ -744,10 +858,8 @@ def judged_run(row: dict[str, str], side: str, inputs: Inputs, engine: Path, ncb
             got = run_in(root)
         if put_back(got.err, old) != got.err:
             raise Refused("a message names an id")
-        results.append((mapped(got, lambda data: put_back(data, old)), old))
-    (first, low), (second, high) = results
-    if any(high.get(name) == text for name, text in low.items()):
-        raise Refused("too few new ids for two sets")
+        results.append(mapped(got, lambda data: put_back(data, old)))
+    first, second = results
     if shown(first) != shown(second):
         raise Refused("the two sets of new ids give two outputs: " + difference(shown(first), shown(second)))
     return first

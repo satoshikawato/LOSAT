@@ -527,13 +527,42 @@ class OwnIdTests(unittest.TestCase):
             Path(directory, "d.phr").write_bytes(header)
             self.assertEqual(ncbi_own.headers(Path(directory), "d", "p"), [[(b"lcl|a", b"t", "9606")]])
 
-    def test_a_database_file_differs_in_its_ids_alone(self):
+    def test_a_header_file_differs_in_its_ids_alone(self):
         old = {b"AAB1": b"KCX7", b"100000": b"123456"}
-        original = b"\x1a\x04KCX7 9KCX7\x02\x03" + (123456).to_bytes(3, "big") + b"kcx7\x02"
-        renamed = b"\x1a\x04AAB1 9AAB1\x02\x03" + (100000).to_bytes(3, "big") + b"aab1\x02"
+        original = b"\x1a\x04KCX7 9KCX7\x02\x03" + (123456).to_bytes(3, "big") + b"\x1a\x02tt"
+        renamed = b"\x1a\x04AAB1 9AAB1\x02\x03" + (100000).to_bytes(3, "big") + b"\x1a\x02tt"
         self.assertTrue(ncbi_own.is_renamed(renamed, original, old))
-        for other in (renamed[:-1], renamed.replace(b" 9", b" 8"), renamed.replace(b"aab1", b"aab2")):
+        for other in (renamed[:-1], renamed.replace(b" 9", b" 8"), renamed.replace(b"9AAB1", b"9AAB2")):
             self.assertFalse(ncbi_own.is_renamed(other, original, old))
+
+    def test_a_new_number_has_the_size_of_the_old(self):
+        """In a header file it is an integer of as many bytes, so that the offsets stay."""
+        records = self.records(*(b"gi|%d|" % n for n in (5, 127, 128, 777, 9999, 32767, 32768, 70000)), b"lcl|007")
+        cores = [core for record in records for core in record.cores()]
+        texts = [line for record in records for line in record.deflines]
+        for down in (False, True):
+            names = ncbi_own.new_names(cores, texts, down)
+            for core, name in names.items():
+                self.assertEqual(len(name), len(core.old))
+                self.assertEqual(int(name).bit_length() // 8, int(core.old).bit_length() // 8, (core.old, name))
+                self.assertEqual(name.startswith(b"0"), core.old.startswith(b"0"))
+            self.assertEqual([names[core] for core in cores[:8]], sorted((names[core] for core in cores[:8]), key=int))
+
+    def test_the_ids_of_a_definition_line(self):
+        self.assertEqual(ncbi_own.seq_ids(b"gi|5|ref|NP_000001.1||lcl|a"), [b"gi|5", b"ref|NP_000001.1|", b"lcl|a"])
+        self.assertEqual(ncbi_own.seq_ids(b"pat|US|123|4|gnl|CDD|7"), [b"pat|US|123|4", b"gnl|CDD|7"])
+
+    def test_ids_meet_a_generated_name_a_profile_or_a_pssm(self):
+        row, record = {}, ncbi_own.Record([b"gi|5|lcl|Subject_1 later"], b"MAK")
+        for subject, meets in ((b"", True), (b"s1 title", False)):
+            inputs = ncbi_own.Inputs(queries=[record], subjects=[ncbi_own.Record([subject], b"MAC")])
+            self.assertEqual(ncbi_own.meeting(row, inputs, ["-parse_deflines"]), meets)
+        query, profile = self.records(b"gnl|CDD|101 q", b"gnl|CDD|101 p")
+        inputs = ncbi_own.Inputs(queries=[query], profiles=[ncbi_own.Record(profile.deflines, b"0")])
+        self.assertTrue(ncbi_own.meeting(row, inputs, ["-parse_deflines"]))
+        self.assertFalse(ncbi_own.meeting(row, inputs, []))
+        inputs = ncbi_own.Inputs(profiles=self.records(b"sp|P69905.2|HBA_HUMAN t"), query_text=b'accession "P69905"')
+        self.assertTrue(ncbi_own.meeting(row, inputs, []))
 
     def judged(self, write) -> bytes:
         """The judge on a row of a query file and a subject file whose ids meet; `write` gives a run's stdout and stderr

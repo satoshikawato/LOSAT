@@ -170,20 +170,24 @@ describe('Save session and Open session', () => {
 
   it('do nothing after Cancel, whenever it comes', async () => {
     const { file1 } = await savedOne();
-    // Every step at which the work asks the Data worker or the file.
-    for (const step of ['readSavedStream', 'openSavedRuns', 'appendSavedRun', 'indexInput'] as const) {
+    const counted = session();
+    let stores = 0;
+    const append = counted.data.appendSavedRun.bind(counted.data);
+    counted.data.appendSavedRun = (...args) => (stores++, append(...args));
+    await counted.file.open(file1);
+    // Every step at which the work asks the Data worker, and the last of the outputs, after which it would commit the runs.
+    for (const [step, at] of [['readSavedStream', 1], ['openSavedRuns', 1], ['appendSavedRun', 1], ['indexInput', 1], ['appendSavedRun', stores]] as const) {
       const two = session();
       await two.search();
       const stored = two.store.usage();
       const call = two.data[step].bind(two.data) as (...args: unknown[]) => Promise<unknown>;
       let calls = 0;
       (two.data as unknown as Record<string, unknown>)[step] = (...args: unknown[]) => {
-        calls++;
-        two.file.cancel();
+        if (++calls === at) two.file.cancel();
         return call(...args);
       };
       await (step === 'readSavedStream' ? two.file.save() : two.file.open(file1));
-      expect(calls, step).toBe(1);
+      expect(calls, step).toBe(at);
       expect(two.file.state.get(), step).toEqual({});
       expect(two.saved).toEqual([]);
       expect(numbers(two)).toEqual([1]);
@@ -203,6 +207,48 @@ describe('Save session and Open session', () => {
     await one.file.save();
     expect(message(one)).toMatchObject({ kind: 'error', text: 'The session was not saved: no run of it can be in a session file.' });
     expect(one.saved).toHaveLength(1);
+  });
+
+  it('say of each run what the file does not have, under the number that it has on the page', async () => {
+    const one = session();
+    await one.search();
+    await one.search();
+    const { coordinator } = one;
+    const savedRun: SessionFileDeps['coordinator']['savedRun'] = async (view) => {
+      const run = await coordinator.savedRun(view);
+      return run.snapshot.number === 1 ? { ...run, madeOutputs: 2 } : { ...run, snapshot: { ...run.snapshot, argv: ['blastn'] } };
+    };
+    const work = sessionFileWork({ ...one.deps, coordinator: { state: coordinator.state, savedRun, addOpened: coordinator.addOpened.bind(coordinator) } });
+    const { signal } = new AbortController();
+    const said = await work.save(() => undefined, signal);
+    expect(said.without).toEqual([expect.stringMatching(/^Run 2 cannot be saved in a session file: its argv/), '2 outputs that blast_formatter made of Run 1']);
+    expect((await work.open(fileOf(one.saved[0]!), () => undefined, signal)).without).toEqual(['2 outputs that blast_formatter made of Run 3']);
+  });
+
+  it('store nothing where the browser has no room for the runs', async () => {
+    const { file1 } = await savedOne();
+    const two = session();
+    let stored = 0;
+    two.data.openSavedRuns = () => Promise.reject(new Error('Not enough temporary storage.'));
+    two.data.appendSavedRun = () => (stored++, Promise.resolve());
+    await two.file.open(file1);
+    expect(message(two)?.text).toBe(`${NAME} was not opened. Not enough temporary storage.`);
+    expect(stored).toBe(0);
+  });
+
+  it('count the outputs made of a run, without the text that the results screen made, and wait for the runs being queued', async () => {
+    const { coordinator, search, runs } = session();
+    const runId = await search();
+    const made = (coordinator as unknown as { made: Map<string, unknown> }).made;
+    const job = { runId, alignments: undefined, settled: { made: {} } };
+    for (const [k, one] of [job, { ...job, alignments: 5 }, { ...job, settled: undefined }, { ...job, settled: { error: 1 } }, { ...job, runId: 'other' }].entries()) made.set(`${k}`, one);
+    expect((await coordinator.savedRun(runs()[0] as Required<RunView>)).madeOutputs).toBe(1);
+    made.clear();
+    const queued = coordinator.enqueue(request);
+    let taken: ReadonlySet<number> = new Set();
+    await coordinator.addOpened((numbers) => ((taken = numbers), []), { name: 'a.gz', savedAt: 0 });
+    expect([...taken]).toEqual([1, 2]);
+    await queued;
   });
 
   it('say how far they are, one at a time, and that their part of LOSAT did not load', async () => {
@@ -256,5 +302,9 @@ describe('an input that an opened run only names', () => {
     const html = await renderHtml(RunDetails, { run: opened, loaded });
     expect(html).toContain('123.5\u00a0kB');
     expect(html).toContain('a.gz, saved ');
+    const database = { name: 'mydb', kind: 'nucl' as const, fileCount: 3, totalBytes: 1, files: [], taxdb: false, sqlite: false };
+    const ofDatabase = async (notHeld?: true) => renderHtml(RunDetails, { run: { ...opened, snapshot: { ...opened.snapshot, database: { ...database, ...(notHeld && { notHeld }) } } }, loaded });
+    expect(await ofDatabase(true)).toContain('not in the session file');
+    expect(await ofDatabase()).not.toContain('not in the session file');
   });
 });

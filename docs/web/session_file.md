@@ -9,6 +9,12 @@ another tab or browser, **without searching again** (design §12.2). This docume
 of a run whether the file has it),
 `infra/browser/compression.ts` does the gzip, and `SavedRunStore` of `ports/data.ts` reads and stores the runs' outputs.
 
+On the page it is saved with "Save session" and opened with "Open session…", on the line of the heading "Results"
+(`ui/SessionFileActions.vue`; `application/session-file.ts` has the state and Cancel, `application/session-file-work.ts` the
+work, which loads when one of them starts). Opening adds the runs of the file after those of the page and replaces none; a run
+whose number is taken gets the next free one. After both, the page lists what the file does not have: runs that did not
+complete, runs of the tools, databases, and outputs that blast_formatter made.
+
 ## What it holds, and what it never holds
 
 It holds, for each completed search:

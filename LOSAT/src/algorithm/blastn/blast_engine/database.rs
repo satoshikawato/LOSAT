@@ -2276,7 +2276,7 @@ where
 /// traceback alignment meets a fence, the ranges of `windows` are decoded in full and the sequence
 /// is traced again from `kept` on them; the whole sequence is decoded only where a letter past them is
 /// needed (the extension over identical letters of the re-evaluation can go on past the range of its
-/// alignment).
+/// alignment; on the ranges of NCBI's own partial fetch it ends at the fence as NCBI's does).
 /// Its slices have the whole sequence's letters, so the alignments that meet no fence are those of
 /// the whole sequence, and the lists traced at once give what they give in turn. A shorter
 /// sequence, or with `=0` every sequence that is not damaged, is decoded whole.

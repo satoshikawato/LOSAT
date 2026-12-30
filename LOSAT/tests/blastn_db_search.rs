@@ -438,18 +438,18 @@ fn random_bases(state: &mut u64, count: usize) -> String {
         .collect()
 }
 
-/// Searches a database of the one sequence `record` with `query` (FASTA) in `dir`: the report of the
+/// Searches a database of `records` with `query` (both FASTA) in `dir`: the report of the
 /// whole decode, which the decode in ranges of `pad` bases around the HSPs has to give too, and the
 /// numbers of its LOSAT_X_BNTBRANGELOG line by name.
 fn ranged_as_whole(
     dir: &std::path::Path,
-    record: &str,
+    records: &str,
     query: &str,
     pad: &str,
     args: &[&str],
 ) -> (String, impl Fn(&str) -> usize) {
     let (set, db, query_file) = (dir.join("set.fna"), dir.join("set"), dir.join("query.fna"));
-    std::fs::write(&set, format!(">s\n{record}\n")).unwrap();
+    std::fs::write(&set, records).unwrap();
     std::fs::write(&query_file, query).unwrap();
     let output = losat()
         .args(["makeblastdb", "-dbtype", "nucl", "-in"])
@@ -522,9 +522,10 @@ fn a_second_traceback_holds_the_windows_and_not_the_sequence() {
         )
     };
     let query = format!(">a\n{}\n>b\n{}\n", hit(100_000), hit(300_000));
+    let records = format!(">s\n{record}\n");
     let mut again = 0;
     for task in ["blastn", "blastn-short", "dc-megablast", "megablast"] {
-        let (whole, count) = ranged_as_whole(&dir, &record, &query, "16", &["-task", task]);
+        let (whole, count) = ranged_as_whole(&dir, &records, &query, "16", &["-task", task]);
         assert!(whole.lines().count() >= 2, "{task}: {whole}");
         assert_eq!(count("traced again whole"), 0, "{task}");
         assert!(count("held") < 100_000, "{task}");
@@ -560,16 +561,23 @@ fn an_extension_past_the_windows_is_made_on_the_whole_sequence() {
         tail.to_lowercase()
     );
     let args = ["-task", "megablast", "-lcase_masking"];
-    let (whole, count) = ranged_as_whole(&dir, &record, &query, "1024", &args);
-    let ends: Vec<&str> = whole
-        .lines()
-        .filter_map(|row| row.split('\t').nth(7))
+    // With NCBI's ranges the alignment itself meets the first fence. Among short records NCBI fetches
+    // the sequence whole (`SeqDb::supports_partial_fetching`: a mean length below 2,048), and with
+    // ranges that end past the alignment's the extension meets the first fence too.
+    let long = format!(">s\n{record}\n");
+    let short: String = (0..150)
+        .map(|at| format!(">x{at}\n{}\n", random_bases(state, 100)))
         .collect();
-    assert_eq!(ends, ["24060"], "{whole}");
-    assert_eq!(
-        (count("traced again "), count("traced again whole")),
-        (1, 1)
-    );
+    for (records, pad) in [(long.clone(), "1024"), (long + &short, "27000")] {
+        let (whole, count) = ranged_as_whole(&dir, &records, &query, pad, &args);
+        let ends: Vec<&str> = whole
+            .lines()
+            .filter_map(|row| row.split('\t').nth(7))
+            .collect();
+        assert_eq!(ends, ["24060"], "pad {pad}: {whole}");
+        let counts = (count("traced again "), count("traced again whole"));
+        assert_eq!(counts, (1, 1), "pad {pad}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

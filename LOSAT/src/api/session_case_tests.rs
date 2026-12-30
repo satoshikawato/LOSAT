@@ -114,36 +114,46 @@ fn the_registry_file_of_html_is_left_to_the_calls_that_read_it() {
     }
 }
 
-// tblastn's `-ungapped` with composition-based statistics, its default, is refused for records
-// and not for a PSSM (whose ungapped search LOSAT refuses later, with an error of its own); with
-// `-comp_based_stats 0` records are searched.
+// Options that every kind of query refuses fail in the opening: tblastn's `-ungapped` with
+// composition-based statistics, its default (a PSSM's ungapped search LOSAT refuses too), and
+// psiblast's `-word_size`, `-threshold` and `-xdrop_ungap` with an option that only an alignment
+// query takes, with which PHI-BLAST's pattern does not go.
 #[test]
-fn ungapped_tblastn_with_composition_statistics_is_left_to_the_calls() {
-    let test = "ungapped_tblastn_with_composition_statistics_is_left_to_the_calls";
+fn options_that_every_query_refuses_fail_in_the_opening() {
+    let test = "options_that_every_query_refuses_fail_in_the_opening";
     if !in_child(module_path!(), test, &[]) {
         return;
     }
-    let _dir = scratch("api-session-tbn-ungapped");
+    let _dir = scratch("api-session-refused-options");
     let database = tests_path("db_search/tslice");
     let queries = records(Program::Tblastn, "db_search/tslice_q.faa");
     let queries = Ask::Records(&queries[..2]);
-    let pssm = pssm_file("ps4_tk_paja");
-    let asks = [queries, Ask::Pssm(&pssm), queries];
-    // LOSAT refuses the archive of a PSSM query of tblastn.
-    let formats = &FORMATS[..3];
     let search = validate(Program::Tblastn, &["-ungapped"]).unwrap();
-    let steps = assert_calls_as_alone(&search, text(&database), &asks, formats);
-    let refused = "not supported with an ungapped search";
-    assert_refused(&steps, 0, refused);
-    assert_refused(&steps, 1, "");
-    let of_pssm = steps.iter().find(|step| step.what.contains("query 1,"));
-    let error = refusal(&of_pssm.unwrap().gave).unwrap().to_string();
-    assert!(!error.contains(refused), "{error}");
+    assert_opening_fails_as_alone(&search, text(&database), queries);
+    let pssm = pssm_file("ps4_tk_paja");
+    let of_pssm = Inputs::pssm_database(&pssm, text(&database));
+    assert!(run_collect_written(&search, of_pssm, &["6"]).is_err());
 
     let search = validate(Program::Tblastn, &["-ungapped", "-comp_based_stats", "0"]).unwrap();
-    let steps = assert_calls_as_alone(&search, text(&database), &asks, formats);
+    let asks = [queries, Ask::Pssm(&pssm), queries];
+    // LOSAT refuses the archive of a PSSM query of tblastn.
+    let steps = assert_calls_as_alone(&search, text(&database), &asks, &FORMATS[..3]);
     assert!(!outcome(&steps, 0).hsps.is_empty(), "hits");
     assert_refused(&steps, 1, "");
+
+    let database = tests_path("db_search/paja");
+    let alignment = tests_path("fixtures/msa/ps6_b_db_0.aln");
+    for of_alignment in [&["-msa_master_idx", "2"][..], &["-ignore_msa_master"]] {
+        for option in [
+            ["-word_size", "5"],
+            ["-threshold", "0"],
+            ["-xdrop_ungap", "0"],
+        ] {
+            let argv = [of_alignment, &option].concat();
+            let search = validate(Program::Psiblast, &argv).unwrap();
+            assert_opening_fails_as_alone(&search, text(&database), Ask::Msa(&alignment));
+        }
+    }
 }
 
 // The calls search the database with the mask (`-db_soft_mask`, `-db_hard_mask`) or the GI list

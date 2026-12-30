@@ -14,18 +14,19 @@
 //! database is open (`common::held_database::HeldDatabase::search_opened`). So it makes the
 //! application start (the configuration files, the environment's settings), parses the argv, reads
 //! the lists of the database arguments, checks the options in the command line's order, and opens
-//! the database. It reads no query, makes no report and no PSSM file. An error of one of these steps
-//! is the opening's, with the text that `run` gives for it. The opening refuses what every call
-//! refuses and nothing else: what only some kinds of query or some formats refuse is left out of
-//! its arguments (`search::leave_to_the_calls`), and each call checks every option for its own.
+//! the database. It reads no query, makes no report and no PSSM file. An error of one of these
+//! steps is the opening's, with the text that `run` gives for it. The opening refuses what every
+//! call refuses and nothing else: what only some kinds of query or some formats refuse is left out
+//! of its arguments (`search::leave_to_the_calls`), and each call checks every option for its own.
 //!
 //! # Where each message and file goes
 //!
 //! - The start's messages about the configuration files: in the opening's diagnostics (or the file
 //!   of `-logfile`), once. A call loads no configuration and does not repeat them.
 //! - The messages of the arguments and of the opening of the database (alias files, `-seqidlist`,
-//!   the options' warnings): with every call, as `run` writes them (`DiagnosticWrites::write_again`),
-//!   so the opening drops them. Only an opening that fails writes them, before its error, as `run`.
+//!   the options' warnings): with every call, as `run` writes them
+//!   (`DiagnosticWrites::write_again`), so the opening drops them. Only an opening that fails
+//!   writes them, before its error, as `run`.
 //! - `-logfile`: the opening and each call open the file and append to it, as each `run` does, and
 //!   refuse a name that is also an input of theirs. A post of the opening that failed is the
 //!   opening's error (`RunLog::end`), one of a call the call's.
@@ -71,17 +72,22 @@
 //! The next call then opens the database again. So it does after a call that panics, which drops
 //! the database that its search was reading (`HeldDatabase::open` took it out of its slot).
 //!
+//! While the system refuses a file, one call can differ from `run`: with `-taxids` or `-taxidlist`
+//! each call reads `taxonomy4blast.sqlite3` for the taxids below those given. Where that is refused
+//! the call has `run`'s warning, but it searches the open database, which the opening restricted
+//! to all of them; `run` searches the given taxids only.
+//!
 //! # What is fixed at the opening
 //!
 //! The settings of the configuration files and of the environment variables that the application's
 //! start reads (`ApplicationSettings`), and the search path of the database: the working directory
 //! and `BLASTDB` as they were at the opening (`files_read::search_environment`), on which a call
-//! looks the names up again. A relative name (of a database, or of a directory in `BLASTDB`) is not
-//! made absolute: its files follow the process's working directory where they are asked for, so
-//! after a change of directory a call finds them changed or gone. The variables that a search
-//! reads where it needs them (`BATCH_SIZE`, `CHUNK_SIZE`, `OLD_FSC`) are read by each call, as by
-//! each `run`; of the `LOSAT_X_*` switches, which change no output, some are, and others are read
-//! once in a process.
+//! looks the names up again. A relative name of a database stays the one of the opening's working
+//! directory. A relative directory in `BLASTDB` is not made absolute: its files follow the
+//! process's working directory where they are asked for, so after a change of directory a call may
+//! find them changed or gone. The variables that a search reads where it needs them (`BATCH_SIZE`,
+//! `CHUNK_SIZE`, `OLD_FSC`) are read by each call, as by each `run`; of the `LOSAT_X_*` switches,
+//! which change no output, some are, and others are read once in a process.
 
 use std::fmt;
 use std::io::{self, Write};
@@ -195,13 +201,15 @@ impl InputRecords {
 /// start's messages about the configuration files, which the opening had. Dropping the session
 /// closes the database.
 ///
-/// A call that finds the database changed on disk since it was opened (rebuilt, moved away, a volume
-/// or an alias file added, an id list edited) opens it again, so its result, or its error, is that
-/// of a search made at that moment. A file rewritten while a call reads it is not seen before the
-/// next call. A call that fails leaves the session usable; where the system refused to open or to
-/// read a file of the database, the next call opens the database again.
+/// A call that finds the database changed on disk since it was opened (rebuilt, moved away, a
+/// volume or an alias file added, an id list edited) opens it again, so its result, or its error,
+/// is that of a search made at that moment. A file rewritten while a call reads it is not seen
+/// before the next call. A call that fails leaves the session usable; where the system refused to
+/// open or to read a file of the database, the next call opens the database again.
 ///
-/// Relative names, of the database or in `BLASTDB`, follow the working directory of the process.
+/// A relative name of the database stays the one of the opening's working directory. A relative
+/// directory in `BLASTDB` follows the working directory of the process, so after a change of
+/// directory a call may not find its files.
 ///
 /// The calls of a session run one at a time (`&mut self`), each with its own thread pool
 /// (`-num_threads`). A session can move to another thread, and several sessions can search at the
@@ -237,14 +245,14 @@ const _: fn() = || {
 /// Opens the BLAST database `database` (the command line's `-db`, found on the `BLASTDB` search
 /// path) for the searches of `search`, which the calls of the returned [`Session`] make.
 ///
-/// The opening runs what comes before the first query of a search: the application start, the checks
-/// of the options and the opening of the database. An error there is this function's, with the
-/// message that [`run()`](super::run()) gives; an option that only some queries or formats refuse
-/// (psiblast's `-word_size 5`, which a PHI-BLAST pattern allows) fails in the calls that refuse it.
-/// `diagnostics` receives the messages of the start about the configuration files, and with an
-/// error what `run` writes before it; the messages of the options and of the database come with
-/// each call, as `run` writes them. With `-dryrun` no database is opened, and each call is a dry
-/// run.
+/// The opening runs what comes before the first query of a search: the application start, the
+/// checks of the options and the opening of the database. An error there is this function's, with
+/// the message that [`run()`](super::run()) gives; an option that only some queries or formats
+/// refuse (psiblast's `-word_size 5`, which a PHI-BLAST pattern allows) fails in the calls that
+/// refuse it. `diagnostics` receives the messages of the start about the configuration files, and
+/// with an error what `run` writes before it; the messages of the options and of the database come
+/// with each call, as `run` writes them. With `-dryrun` no database is opened, and each call is a
+/// dry run.
 pub fn open_session(
     search: &Search,
     database: &str,

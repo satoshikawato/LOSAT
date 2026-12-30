@@ -32,8 +32,8 @@
 //! - the program's own fields are proved, and made again where a search writes them, at
 //!   [`SearchDatabase::begin_own_fields`], whose exhaustive pattern does not build when a field is
 //!   added until it is put there;
-//! - its files are those of the opening: a run reads them as NCBI's process does, whatever becomes of
-//!   their names; a session drops the held databases before a call where a file has changed
+//! - its files are those of the opening: a run reads them as NCBI's process does, whatever becomes
+//!   of their names; a session drops the held databases before a call where a file has changed
 //!   (`utils::files_read`);
 //! - the opening's writes (the list's and the alias files' warnings) are written again where the
 //!   later search would open the database (`report::archive::DiagnosticWrites::write_again`).

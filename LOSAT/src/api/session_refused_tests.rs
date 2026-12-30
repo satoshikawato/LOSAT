@@ -43,7 +43,8 @@ fn a_taxonomy_database_that_is_refused_is_opened_again() {
     if !in_child(module_path!(), test, &[("BLASTDB", text(&dir))]) {
         return;
     }
-    let dir = PathBuf::from(std::env::var_os("BLASTDB").unwrap());
+    // The files are refused by the names that the reader gives them, their links followed.
+    let dir = ncbi_dir(Path::new(&std::env::var_os("BLASTDB").unwrap()));
     build(&dir.join("db"), &fasta(&[0], "first", false), false);
     let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
     for name in ["taxdb.bti", "taxdb.btd"] {
@@ -80,7 +81,8 @@ fn a_volume_s_file_that_is_refused_is_opened_again() {
         .collect();
     for version in ["4", "5"] {
         for name in ["db.pni", "db.phr"] {
-            let dir = TempDir::unique("session-refused");
+            let temp = TempDir::unique("session-refused");
+            let dir = ncbi_dir(&temp);
             let database = dir.join("db");
             let argv = [
                 "-dbtype",
@@ -160,7 +162,8 @@ fn the_total_of_a_failed_opening_sizes_no_later_batch() {
     if !in_child(module_path!(), test, &[]) {
         return;
     }
-    let dir = TempDir::unique("session-total");
+    let temp = TempDir::unique("session-total");
+    let dir = ncbi_dir(&temp);
     let mut session = mixed(&dir);
     assert_eq!(batches(&mut session), [Ok(0..60)]);
     // Written again, so that the next call opens the database, which is refused.
@@ -182,7 +185,8 @@ fn a_batches_call_that_is_dropped_leaves_no_error_to_the_next() {
     if !in_child(module_path!(), test, &[]) {
         return;
     }
-    let dir = TempDir::unique("session-dropped");
+    let temp = TempDir::unique("session-dropped");
+    let dir = ncbi_dir(&temp);
     let mut session = mixed(&dir);
     let dropped = |session: &mut Compared| {
         let before = SEARCH_OPENINGS.load(Relaxed);

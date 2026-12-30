@@ -372,9 +372,8 @@ fn some_alignment() -> (&'static str, &'static OsStr) {
 /// What the queries decide before the database is open:
 ///
 /// - `-word_size`, `-threshold` and `-xdrop_ungap` of psiblast, which PHI-BLAST does not check
-///   (`Inputs::phi_pattern`; `protein_options_check::validate_protein_options`);
-/// - `-comp_based_stats` with `-ungapped` of tblastn, which PSI-TBLASTN takes in any mode
-///   (`Inputs::pssm`; `tblastn::args`). Its other checks refuse more than those of records;
+///   (`Inputs::phi_pattern`; `protein_options_check::validate_protein_options`), unless the words
+///   hold an option of an alignment query, which no pattern goes with;
 /// - the alignment of psiblast, whose options the opening parses with a name (`Search::words`).
 ///
 /// What the formats decide there: `-html`, for which the formats up to 4 read the registry files
@@ -387,18 +386,14 @@ fn leave_to_the_calls(commands: &mut Commands) {
         Commands::Blastn(args) => args.html = false,
         Commands::Blastx(args) => args.html = false,
         Commands::Tblastx(args) => args.html = false,
-        Commands::Tblastn(args) => {
-            args.html = false;
-            if args.ungapped {
-                args.comp_based_stats = "0".into();
-            }
-        }
+        Commands::Tblastn(args) => args.html = false,
         Commands::Psiblast(args) => {
             args.html = false;
-            args.word_size = None;
-            args.threshold = None;
-            args.xdrop_ungap = None;
-            args.in_msa = None;
+            if args.in_msa.take().is_none() {
+                args.word_size = None;
+                args.threshold = None;
+                args.xdrop_ungap = None;
+            }
         }
         Commands::Rpsblast(_)
         | Commands::Deltablast(_)

@@ -788,8 +788,8 @@ class Session:
 
     The configuration files, `BLASTDB` and the working directory in which the name is looked up are
     those of the opening: a later change of them does not lead the session to another database.
-    Relative names, in `BLASTDB` too, follow the working directory of the process, so after
-    `os.chdir` the calls may not find their files.
+    A relative directory in `BLASTDB` follows the working directory of the process, so after
+    `os.chdir` a call may not find its files.
 
         with search.open_session(pylosat.Database("swissprot")) as session:
             for query in queries:

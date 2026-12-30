@@ -80,6 +80,13 @@ fn a_stop_in_each_word_finder_leaves_no_trace() {
                 "na scan",
                 "na scan",
             ),
+            (
+                "blastn-short, hash",
+                &long,
+                &["-task", "blastn-short", "-evalue", "1e-5"][..],
+                "na scan",
+                "na strips",
+            ),
         ] {
             for threads in [1, 2, 4] {
                 let name = &format!("{task} -num_threads {threads}");

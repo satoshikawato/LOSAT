@@ -6,9 +6,9 @@ import { Places } from './reactor/places.js';
 const turn = new Places(1);
 
 /**
- * Milliseconds from the making of a worker in which its script has to run: one request, of a script of about 50 kB at most as
+ * Milliseconds from the making of a worker in which its script has to run: one request, of a script of about 33 kB at most as
  * the site sends it. A page cannot see how much of the script came, so this is the time for all of it, not that of a silence as
- * in download.ts: a script that comes at less than about 2 kB/s is given up too. No browser gave up such a request without an
+ * in download.ts: a script that comes at less than about 1 kB/s is given up too. No browser gave up such a request without an
  * answer within 5 minutes. A busy page does not come near it: its starts took up to 0.5 s. The end of a worker does not end
  * its script's request (measured 2026-12-30): Chromium and Firefox then hold the request of the next such worker back for
  * 20 s, which this limit lets pass; WebKit gives the next one the same request, so none starts before that ends or the page is
@@ -25,7 +25,7 @@ export class WorkerStartTimeout extends Error {
 }
 
 /** A limit that ends later than this after its time was not counted by a page that ran (limitStart). */
-const STOOD_STILL_MS = 1000;
+const STOOD_STILL_MS = 100;
 
 /**
  * Calls `late` once if the function that it returns is not called within `limitMs`: for a worker made now, whose maker

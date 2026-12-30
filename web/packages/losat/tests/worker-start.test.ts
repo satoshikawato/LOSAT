@@ -24,11 +24,11 @@ it('counts again from the start after the page stood still, until the worker sta
   const begun = performance.now();
   const inTime = limitStart(late);
   // The timer is there at once when the page goes on, long after its time.
-  now.mockReturnValue(begun + DOWNLOAD_STALL_MS + 10_000);
+  now.mockReturnValue(begun + DOWNLOAD_STALL_MS + 200);
   vi.advanceTimersByTime(DOWNLOAD_STALL_MS);
   expect(late).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(1);
-  now.mockReturnValue(begun + 2 * DOWNLOAD_STALL_MS + 10_000);
+  now.mockReturnValue(begun + 2 * DOWNLOAD_STALL_MS + 200);
   vi.advanceTimersByTime(DOWNLOAD_STALL_MS);
   expect(late).toHaveBeenCalledTimes(1);
   inTime();

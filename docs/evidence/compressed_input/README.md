@@ -64,7 +64,7 @@ database in both).
 | inside the stream's 10-byte trailer | the whole data (the stream's CRC is not checked) |
 | after a whole first stream, anywhere in the second | the first stream only (18,168 bytes): makeblastdb reads one stream (exception 7) |
 
-LOSAT refuses the 28 files cut short (exit status 1; `PD-LOSAT-NCBI-DEFECTS #@PR@`).
+LOSAT refuses the 28 files cut short (exit status 1; `PD-LOSAT-NCBI-DEFECTS #2595`).
 
 `.gz`: makeblastdb builds the whole data from a file that lacks only trailer bytes, and refuses a
 file cut in a member's header, right after it or inside its deflate data (`BLAST failed to write

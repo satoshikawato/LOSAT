@@ -13,6 +13,8 @@ export interface StrategySupply extends Pick<StrategyInputs, 'program' | 'queryR
   /** The file chosen, and what the answer was asked with (`supplyKey`): it is for these and no others. */
   readonly file: File;
   readonly key: string;
+  /** Why the engine does not import the file, which then supplies nothing. */
+  readonly refused?: string;
   readonly query?: SuppliedInput;
   readonly subject?: SuppliedInput;
 }

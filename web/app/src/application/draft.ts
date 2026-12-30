@@ -2601,7 +2601,10 @@ export class SearchDraft {
     if (accessions !== undefined) return { message: accessions, short: accessions };
     if (draft.sources.length === 0) {
       if (this.supplied().includes(role)) return undefined;
-      const wanted = role === 'subject' ? this.supply()?.database : undefined;
+      const { database: named, refused } = this.supply() ?? {};
+      // With -outfmt 11 the validation passes a file that the engine does not import.
+      if (refused !== undefined && this.state.get().validation.state === 'ok') return { message: refused, short: refused };
+      const wanted = role === 'subject' ? named : undefined;
       if (wanted !== undefined) {
         const message = `The search strategy file names the database ${wanted}: choose it as a local BLAST database, or add the subject sequences.`;
         return { message, short: message };
@@ -3250,7 +3253,7 @@ export class SearchDraft {
   /**
    * Asks the engine what the search strategy file supplies to the argv that the form makes, and reads the sequences as those of
    * an opened file are read (`addSource`, `indexSource`). An argv that the engine does not import the file for has nothing
-   * supplied: the validation, which follows, gives the same message.
+   * supplied, with the engine's message: the validation, which follows, gives it too, but for -outfmt 11 (`problemOf`).
    */
   private async readSupply(strategy: ChosenFile): Promise<void> {
     const generation = this.generations.get('validate');
@@ -3261,7 +3264,7 @@ export class SearchDraft {
     const answer = await this.deps.engine.strategyInputs(argv, strategy);
     if (this.generations.get('validate') !== generation) return;
     if (!answer.ok) {
-      this.set({ supply: undefined });
+      this.set({ supply: Object.freeze({ file: strategy.file, key, program, refused: answer.message }) });
       return;
     }
     const { program: searches, query, subject, queryRange, database } = answer.inputs;
@@ -3358,14 +3361,17 @@ export class SearchDraft {
       // ABI v2 does not run) has the engine's message, as validate gives it.
       // The answer that `askStart` asked for the same argv, if it did: one start of the engine per argv.
       if (failed !== undefined) throw failed;
-      // What the search strategy file supplies comes before the argv, which does not name it.
+      let started = await this.answers.start(argv);
+      // What the search strategy file supplies, which the argv does not name; a run that prints the help or the version reads none.
       strategy = this.strategyFile(program);
-      if (strategy !== undefined) {
+      if (strategy === undefined) {
+        if (state.supply !== undefined) this.set({ supply: undefined });
+      } else if (started.ok && started.start.prints === null && this.generations.get('validate') === generation) {
         await this.readSupply(strategy);
         if (this.generations.get('validate') !== generation) return undefined;
-        argv = this.currentArgv();
-      } else if (state.supply !== undefined) this.set({ supply: undefined });
-      const started = await this.answers.start(argv);
+        const without = this.currentArgv();
+        if (!isSame(without, argv)) started = await this.answers.start((argv = without));
+      }
       answered = true;
       if (extraKey !== undefined) this.noteStart(extraKey, started.ok ? started.start.prints : null);
       // A newer change came meanwhile: its validation follows, and this one reads no file.

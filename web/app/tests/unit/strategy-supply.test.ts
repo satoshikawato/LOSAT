@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha256Hex } from 'losat';
 import type { ProgramId } from 'losat/domain';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { findReactors } from '../../build/reactors';
 import { SearchDraft } from '../../src/application/draft';
 import { SearchSettingsFiles } from '../../src/application/search-settings';
@@ -169,5 +169,27 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     await form('blastx.db', 'tblastx');
     const said = `The search strategy file is of BLASTX and names the protein database ${draft.supply()!.database}: choose BLASTX to search it.`;
     expect([says('subject'), draft.readiness()]).toEqual([said, said]);
+  }, 60_000);
+
+  it('says why a file supplies nothing where the check of -outfmt 11 passes it, and asks nothing of it for the help', async () => {
+    await form('blastn.sub');
+    draft.setStrategy(new File(['not a strategy'], 'broken.ss'));
+    await draft.idle();
+    expect(draft.state.get().validation.state).toBe('invalid');
+    draft.setExtra('-outfmt 11 -import_search_strategy s.ss');
+    await draft.idle();
+    expect(draft.state.get().validation).toEqual({ state: 'ok' });
+    const { refused } = draft.supply()!;
+    expect(refused).toMatch(/\S/);
+    expect(draft.readiness()).toBe(refused);
+    expect(await draft.submit()).toEqual({ ok: false, message: refused });
+
+    const asked = vi.spyOn(session.engine, 'strategyInputs');
+    draft.setStrategy(strategyFile('blastn.sub'));
+    draft.setExtra('-version -import_search_strategy s.ss');
+    await draft.idle();
+    expect(asked).not.toHaveBeenCalled();
+    expect([draft.state.get().validation, draft.printsKind(), draft.readiness()]).toEqual([{ state: 'ok' }, 'version', undefined]);
+    asked.mockRestore();
   }, 60_000);
 });

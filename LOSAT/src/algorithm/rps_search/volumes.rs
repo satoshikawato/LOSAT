@@ -866,15 +866,6 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
     let Some(&found) = found.first() else {
         return Ok(Found::Nothing);
     };
-    let record = |set: &crate::seqid::DeflineSet| -> Vec<crate::seqid::BlastDefline> {
-        set.deflines
-            .iter()
-            .map(|defline| crate::seqid::BlastDefline {
-                taxid: None,
-                ..defline.clone()
-            })
-            .collect()
-    };
     let letters = |oid: u32| -> Result<Vec<u8>, crate::seqdb::SeqDbError> {
         Ok(db
             .read_sequence_at(db.locate_oid(oid)?)?
@@ -883,7 +874,8 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
     };
     let copy = match db.read_header_of_oid(found)? {
         SequenceHeader::Parsed(other) => {
-            record(&set) == record(&other) && letters(oid)? == letters(found)?
+            crate::report::db_subject::copies_of_one_record(&set, &other)
+                && letters(oid)? == letters(found)?
         }
         SequenceHeader::Ordinal(_) => false,
     };
@@ -952,9 +944,9 @@ fn past_cut_ordinal<'a>(
 }
 
 /// The number of HSP lists at the start of `list` that NCBI's formatter keeps in its cut to `cut`
-/// subjects (`PruneSeqalign`, cited at `report_ordinal_ids`): following lists whose profiles'
-/// Seq-align ids match count as one subject, as NCBI's Seq-aligns name them (the headers read by
-/// OID, `SeqDb::read_header_of_oid`). Two volumes that hold one profile (a volume given twice
+/// subjects (`PruneSeqalign`, cited at `report_ordinal_ids`): following lists whose profiles
+/// are copies of one record count as one subject (the headers read by OID,
+/// `SeqDb::read_header_of_oid`). Two volumes that hold one profile (a volume given twice
 /// under two paths) give such lists; the reports keep the same number
 /// (`common::database::joined_cut`): both take the one count, `common::database::pruned_kept`.
 /// A list of `cut` lists or fewer is kept whole, unread. The volumes searched bare (`bare`) name
@@ -965,7 +957,6 @@ fn formatter_kept(
     cut: usize,
     bare: bool,
 ) -> Result<usize, crate::seqdb::SeqDbError> {
-    use crate::seqid::defline_set::{compare, Sic};
     let lists = &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())];
     if lists.len() <= cut {
         return Ok(lists.len());
@@ -984,12 +975,15 @@ fn formatter_kept(
                 db.read_header_of_oid(hsp_list.oid)?
             };
             Ok(match header {
-                crate::seqdb::SequenceHeader::Parsed(set) => set.alignment_id().cloned(),
+                crate::seqdb::SequenceHeader::Parsed(set) => Some(set),
                 crate::seqdb::SequenceHeader::Ordinal(_) => None,
             })
         }),
-        |previous, id| {
-            Ok(matches!((previous, id), (Some(a), Some(b)) if compare(a, b) == Sic::Yes))
+        |previous, set| {
+            Ok(matches!(
+                (previous, set),
+                (Some(a), Some(b)) if crate::report::db_subject::copies_of_one_record(a, b)
+            ))
         },
     )?;
     Ok(aligned.nth(kept).map_or(lists.len(), |(place, _)| place))

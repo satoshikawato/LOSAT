@@ -236,7 +236,7 @@ impl<'a> RoundSections<'a> {
             |hit| hit.hit.s_idx,
             self.report.num_descriptions,
             found_before,
-            |previous, s_idx| self.rejoins(previous, s_idx),
+            |previous, s_idx| self.joins(previous, s_idx),
         );
         self.write_part(writer, group, &repeated, true, &mut *place)?;
         writeln!(writer)?;
@@ -376,7 +376,7 @@ impl<'a> RoundSections<'a> {
             key,
             0..group.subject_hits[&key].len(),
             HtmlRowMasks::new(None, 0),
-            (display, |previous, s_idx| self.rejoins(previous, s_idx)),
+            (display, |previous, s_idx| self.joins(previous, s_idx)),
             place,
             decoration,
         )
@@ -464,15 +464,7 @@ impl QuerySections for RoundSections<'_> {
 
     /// `BlastpSections::joins` (`db_subject::rank_search_joins`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        let (joins, _) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
-        joins(previous, s_idx)
-    }
-
-    /// `BlastpSections::rejoins`: the lines of the two-part table ask it (`write_two_part_table`;
-    /// a search's rounds are not sorted).
-    fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
-        let (_, rejoins) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
-        rejoins(previous, s_idx)
+        crate::report::db_subject::rank_search_joins(self.parsed_subjects)(previous, s_idx)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
@@ -578,7 +570,7 @@ impl QuerySections for RoundSections<'_> {
             key,
             part,
             HtmlRowMasks::new(None, 0),
-            (display, |previous, s_idx| self.rejoins(previous, s_idx)),
+            (display, |previous, s_idx| self.joins(previous, s_idx)),
             place,
             &super::PlainRows,
         )

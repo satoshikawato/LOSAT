@@ -1924,8 +1924,7 @@ fn cut_queries<R, K>(
 /// format's writer reads them (`PairwiseView::reading` of `-sorthits`, `-sorthsps`,
 /// `-num_descriptions` and `-num_alignments`; the formats of a run whose loads they make share
 /// one view's order, `FormatThrow::and`), for the loads of a subject whose lookup throws and the
-/// texts of its reads (line DBID item pfoff-3), with the sort of a later one that reads another
-/// (`PairwiseReading::with_later`); `None` without one.
+/// texts of its reads (line DBID item pfoff-3); `None` without one.
 fn pairwise_reading(
     resolved: &ResolvedTblastnArgs,
     formats: &[crate::api::local_blast::FormatOutput<'_>],
@@ -1942,7 +1941,7 @@ fn pairwise_reading(
                 },
             ))
         })
-        .reduce(crate::report::pairwise::PairwiseReading::with_later)
+        .next()
 }
 
 /// The query records that NCBI's scope holds for the batch whose input records are `input`, the

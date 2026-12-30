@@ -279,7 +279,6 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
             for (descriptions, alignments) in [(0, 0), (1, 2), (2, 1), (500, 500)] {
                 let reading = crate::report::pairwise::PairwiseReading {
                     sort: crate::report::hit_sort::ReportSort { hits, hsps },
-                    joining_sorts: [None; 2],
                     shown: crate::report::db_subject::Shown {
                         descriptions,
                         alignments,
@@ -293,7 +292,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     ),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
-                        (|_, _| false, |_, _| false),
+                        |_, _| false,
                         reading,
                         true,
                         None
@@ -377,7 +376,6 @@ fn a_query_without_hits_keeps_the_numbers_of_the_reports_after_it() {
             hits: None,
             hsps: None,
         },
-        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,

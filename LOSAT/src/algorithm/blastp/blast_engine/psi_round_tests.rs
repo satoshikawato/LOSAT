@@ -563,11 +563,11 @@ fn a_subject_records_key_is_its_seq_align_id() {
     };
     let by_id = keys(&records);
     assert_ne!(by_id.key(0), by_id.key(1));
-    assert!(by_id.key(0).matches(&by_id.key(1)));
-    assert!(!by_id.key(1).matches(&by_id.key(2)));
+    assert!(by_id.key(0).shares_row(&by_id.key(1)));
+    assert!(!by_id.key(1).shares_row(&by_id.key(2)));
     let by_index = keys(&[]);
     assert_eq!(by_index.key(1), SetKey::Index(1));
-    assert!(!by_index.key(0).matches(&by_index.key(1)));
+    assert!(!by_index.key(0).shares_row(&by_index.key(1)));
 }
 
 // Line RG-XT item X7-2d (sweep cells `ps.msb.qs1.*`, `de.sb.two_b.sv.*`; rows `db.x7d.ps.sb.short.*`,

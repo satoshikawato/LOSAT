@@ -37,7 +37,7 @@ use super::{
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
-use crate::algorithm::common::database::{BatchPrefetch, JoinedHits, RankReads};
+use crate::algorithm::common::database::{BatchPrefetch, RankReads};
 use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
@@ -1698,7 +1698,6 @@ pub(super) fn prefetch_reported_subjects(
         }),
         found: Default::default(),
         domain: Default::default(),
-        several_results: phi.is_some(),
         held,
         joins: held_joins(held, reports, reported_lists.len()),
         // The epilog makes the held report of the call's last query: the call's own (the last
@@ -4772,46 +4771,6 @@ fn check_answer_reports(
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
-    // The hits that the reports join in the search's order, and the empty handles that the sort of
-    // a pairwise report (each format's, `PairwiseReading::with_later`) joins in a hit, of the hits
-    // that NCBI's run writes (`HitLoads::joining_hits`), PHI-BLAST's in each pattern occurrence's
-    // result. psiblast hands no sort to its formatter (`ResolvedBlastpArgs::sort`).
-    let joined = JoinedHits {
-        by_previous: (format_plans.iter())
-            .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
-        by_first: format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-            BlastpReport::CustomTabular(spec) => spec
-                .needs()
-                .joins_subjects(crate::blastinput::app::Program::Blastp),
-            _ => false,
-        }),
-    };
-    if joined.any() {
-        let reading = (format_plans.iter())
-            .filter_map(|&plan| pairwise_reading(args, plan))
-            .reduce(crate::report::pairwise::PairwiseReading::with_later);
-        let found_before = prep
-            .psi_found_before
-            .as_ref()
-            .map(|found| found.found.as_slice());
-        titles.check_joined_hits(
-            prep.ranges.searched_base,
-            (reported_lists, prep.phi),
-            (joined, reading),
-            |query, result, reading| {
-                pairwise_read_order(
-                    &titles.parsed,
-                    std::slice::from_ref(result),
-                    query,
-                    prep.engine_counts,
-                    reading,
-                    found_before,
-                )
-            },
-            (&shown_records, hit_loads),
-        )?;
-    }
     check_holder_titles(prep, &shown_records, title_reads, (domain, scope_next))?;
     refuse_scoped_records(titles, &shown_records, format_plans, args.program_name())?;
     Ok((shown_records, rank_reads))
@@ -7494,41 +7453,12 @@ pub(super) fn format_report_reading(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
-/// The number of HSP lists of each query's hit list that the formatter's cut to `max_target_seqs`
-/// subjects keeps where the subjects are `-subject` records read with `-parse_deflines`
-/// (`records`, by subject index, `prefetch_call`'s `records_parsed`): a following record whose
-/// Seq-align id matches the one before it counts as the same subject (`pruned_kept`, the one count
-/// of that cut), as the reports show the two in one hit (`db_subject::rank_joins_in_hit`). Line
-/// DBID item s7v-mts: `emb||X` after `gb||X`, where NCBI keeps one more record (row
-/// `db.x7.s7.v.ps.u.mts1`; line DBID item s7v: `gb|X.1|` after `gb|X|`, row `db.x7.s7.v.ps.mts1`).
-/// A database's lists: `ListedTitles::joined_cut`; the frame of both: `database::lists_kept`.
-fn records_joined_cut(
-    hit_lists: &[Option<BlastpHitList>],
-    records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    max_target_seqs: usize,
-) -> Vec<usize> {
-    let Ok(kept) = database::lists_kept(hit_lists, max_target_seqs, |_, hsp_lists| {
-        crate::algorithm::common::database::pruned_kept(
-            max_target_seqs,
-            hsp_lists
-                .iter()
-                .map(|hsp_list| Ok::<_, std::convert::Infallible>(hsp_list.oid as usize)),
-            |&earlier, &later| {
-                Ok(crate::report::db_subject::rank_joins_in_hit(
-                    records, earlier, later,
-                ))
-            },
-        )
-    });
-    kept
-}
-
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any
 /// report (the lists are in the Seq-aligns' order, `ListedTitles::seqalign_order`): whether and how each batch prefetches the
 /// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (`PssmFiles`, each saved after its
 /// query's report) and a psiblast round's outcome, psiblast's cut of the lists to the formatter's
 /// (after the prefetch's ranks and the PSSMs, which read the lists before it; `records_parsed`
-/// gives the `-subject` records whose ids the cut compares, `records_joined_cut`), and the
+/// gives the `-subject` records whose ids the cut compares), and the
 /// identities that the reports show (`recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
@@ -7560,12 +7490,9 @@ pub(super) fn report_values<'a>(
     // the `# N hits found` line of -outfmt 7 counts them all, and the formatter keeps the first
     // `max_target_seqs` subjects that have one (the pairwise report shows at most as many, its
     // numbers of descriptions and alignments).
-    // NCBI's cut counts the Seq-aligns of subjects whose Seq-align ids match as those of one
-    // subject (`PruneSeqalign`, cited at `joined_cut`): a copy of one record that follows
-    // another is kept with it; where it keeps another subject for others, the run is LOSAT's
-    // refusal before any format is written. `-subject` records read with `-parse_deflines`
-    // (`records_parsed`) are cut so too: a following record whose Seq-align id matches is kept
-    // with the one before it (`records_joined_cut`).
+    // A subject that the reports show in the hit of the one before it is kept with it
+    // (`database::lists_kept`): a copy of one database record, or a `-subject` record read with
+    // `-parse_deflines` (`records_parsed`) whose Seq-align id matches.
     // The archive holds the results as the search made them: no formatter cuts rpsblast's merged
     // volumes or psiblast's lists before `WriteArchive` (the other formats' formatters cut them).
     // psiblast's XML formatter cuts the round's results themselves (`TrimSeqAlign`, the subjects
@@ -7575,13 +7502,15 @@ pub(super) fn report_values<'a>(
     let prunes_lists = list_cut != ListCut::Uncut;
     let cuts_before_pssm = list_cut == ListCut::BeforePssm;
     let psiblast_kept: Option<Vec<usize>> = match (args.app, listed_titles.as_ref()) {
-        (_, Some(titles)) if prunes_lists => {
-            Some(titles.joined_cut(setup.ranges.searched_base, hit_lists, args.max_target_seqs)?)
-        }
-        (_, None) if prunes_lists && !records_parsed.is_empty() => Some(records_joined_cut(
+        (_, Some(titles)) if prunes_lists => Some(database::lists_kept(
             hit_lists,
-            records_parsed,
             args.max_target_seqs,
+            |rank| titles.parsed_subject(rank),
+        )),
+        (_, None) if prunes_lists && !records_parsed.is_empty() => Some(database::lists_kept(
+            hit_lists,
+            args.max_target_seqs,
+            |s_idx| records_parsed.get(s_idx)?.as_deref(),
         )),
         _ => None,
     };

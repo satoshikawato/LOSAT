@@ -1801,16 +1801,6 @@ fn parsed_shown(
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
-        joined: shared::JoinedHits {
-            by_previous: pairwise,
-            by_first: formats.iter().any(|format| {
-                super::stage_e_report::is_structured_xml(format.outfmt)
-                    || super::tabular::tabular_spec(format.outfmt).is_some_and(|spec| {
-                        spec.needs()
-                            .joins_subjects(crate::blastinput::app::Program::Tblastn)
-                    })
-            }),
-        },
         sam: false,
         taxonomy: formats.iter().any(|format| {
             super::stage_e_report::xml2_kind(format.outfmt).is_some()
@@ -2423,41 +2413,6 @@ pub(super) fn reported_subjects(
     } else {
         Vec::new()
     };
-    if shown.joined.any() && !parsed.is_empty() {
-        for (query, hitlist) in hitlists.iter().enumerate() {
-            let lists = || {
-                hitlist
-                    .lists()
-                    .iter()
-                    .filter(|list| !list.hsps.hsps.is_empty())
-            };
-            shared::check_joined_hits(
-                query,
-                (&loads, query, shown.joined),
-                lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
-                |rank| {
-                    let ordinal = *ordinals.get(rank)?;
-                    let Some(ReportedHeader::Parsed(own)) = titles.get(&ordinal) else {
-                        return None;
-                    };
-                    Some(shared::ListedRecord {
-                        ordinal,
-                        own,
-                        written: parsed[rank].as_deref()?,
-                    })
-                },
-                (reading.pairwise, |reading| {
-                    pairwise_read_order(
-                        lists(),
-                        |rank| Ok(lengths[rank]),
-                        |rank| parsed.get(rank).and_then(Option::as_deref),
-                        reading,
-                    )
-                }),
-                (database.db.oid_map(), PROGRAM),
-            )?;
-        }
-    }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());
     Ok(ReportedSubjects {
         ordinals,

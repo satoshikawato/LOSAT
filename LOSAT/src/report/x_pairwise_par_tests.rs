@@ -405,7 +405,7 @@ fn the_texts_of_the_reads_come_where_the_serial_writer_reads_the_subjects() {
         "{serial}"
     );
     assert!(serial.ends_with("T6\n"), "{serial}");
-    for chunks in [(1, 1), (1_000, 500), (usize::MAX, 2_000)] {
+    for chunks in [1, (1_000, 500), (usize::MAX, 2_000)] {
         assert_eq!(run(Some(chunks)), serial, "{chunks:?}");
     }
 }
@@ -489,7 +489,7 @@ fn the_posts_of_the_title_reads_come_where_the_serial_writer_reads_the_titles() 
         !serial.contains("D2") && serial.contains("\nsubject 2\n"),
         "{serial}"
     );
-    for chunks in [(1, 1), (1_000, 500), (usize::MAX, 2_000)] {
+    for chunks in [1, (1_000, 500), (usize::MAX, 2_000)] {
         assert_eq!(run(Some(chunks)), serial, "{chunks:?}");
     }
 }
@@ -530,7 +530,7 @@ fn parallel_reports_equal(
     serial: &[u8],
 ) {
     crate::utils::threading::with_search_pool(4, "test", |pool| {
-        for (budget, piece_bytes) in [(1, 1), (1_000, 500), (3_000, 900), (usize::MAX, 2_000)] {
+        for (budget, piece_bytes) in [1, (1_000, 500), (3_000, 900), (usize::MAX, 2_000)] {
             let mut parallel = Vec::new();
             let (chunks, pieces) = write_parallel_with(
                 &mut parallel,
@@ -627,7 +627,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
     let sorted = |hits: Option<u8>| {
         let sort = ReportSort { hits, hsps: None };
         let how = (false, GivenScores::NONE, SortReread::BY_SUBJECTS);
-        QueryGroup::sorted(&query_hits, &[], (joins, joins), sort, how).unwrap()
+        QueryGroup::sorted(&query_hits, &[], joins, sort, how).unwrap()
     };
     // Without a sort, and where the sort keeps 9 between them (by identity: all are 100%), the
     // copies are two hits.
@@ -656,7 +656,6 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         let sort = ReportSort { hits, hsps: None };
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
-            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments: 500,
@@ -665,7 +664,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
-            (joins, joins),
+            joins,
             SortReread::BY_SUBJECTS,
             reading,
             false,
@@ -675,7 +674,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         assert_eq!(model.hits, [vec![9], copies.to_vec()], "{hits:?}");
         assert_eq!(
             model,
-            writer_reads(&rows, (joins, joins), reading, false, None)
+            writer_reads(&rows, joins, reading, false, None)
         );
     }
     // The `seq_` scores that an archive gives of the rows (`GivenScores`, by row) are what the
@@ -689,7 +688,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         hsps: None,
     };
     let how = (false, given, SortReread::BY_SUBJECTS);
-    let group = QueryGroup::sorted(&query_hits, &[], (joins, joins), sort, how).unwrap();
+    let group = QueryGroup::sorted(&query_hits, &[], joins, sort, how).unwrap();
     assert_eq!(group.subject_order.len(), 2);
     assert_eq!(group.subject_order[0], 9);
     assert_eq!(group.subject_hits[&group.subject_order[1]].len(), 2);
@@ -713,7 +712,7 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
             count,
             q_idx,
             &hits,
-            (joins, joins),
+            joins,
         )
     };
     let none: fn(u32, u32) -> bool = |_, _| false;
@@ -781,7 +780,7 @@ fn a_sorted_hit_s_described_subject_is_that_of_its_first_hsp_for_every_program()
                 500,
                 0,
                 &rows,
-                (joined, joined),
+                joined,
             )
         };
         // Unsorted, the hit's first HSP is its own subject's.
@@ -814,7 +813,6 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
         let matching = |a: u32, b: u32| matches!((a, b), (0, 1 | 2) | (1 | 2, 0));
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort { hits, hsps },
-            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions,
                 alignments,
@@ -823,13 +821,13 @@ fn matching_subjects_are_read_in_the_order_of_the_sorted_hit() {
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
-            (matching, matching),
+            matching,
             SortReread::BY_SUBJECTS,
             reading,
             false,
             None,
         );
-        let writer = writer_reads(&rows, (matching, matching), reading, false, None);
+        let writer = writer_reads(&rows, matching, reading, false, None);
         assert_eq!(model, writer, "{reading:?}");
         model
     };
@@ -918,12 +916,11 @@ fn the_model_of_the_reads_is_the_writers_group() {
     found[4] = true;
     for hits in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
         for hsps in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
-            for (descriptions, alignments) in [(0, 0), (1, 0), (2, 1), (3, 5), (500, 2)] {
+            for (descriptions, alignments) in [0, (1, 0), (2, 1), (3, 5), (500, 2)] {
                 for found_before in [None, Some(&found[..])] {
                     for tblastx in [false, true] {
                         let reading = crate::report::pairwise::PairwiseReading {
                             sort: super::super::hit_sort::ReportSort { hits, hsps },
-                            joining_sorts: [None; 2],
                             shown: crate::report::db_subject::Shown {
                                 descriptions,
                                 alignments,
@@ -932,14 +929,14 @@ fn the_model_of_the_reads_is_the_writers_group() {
                         let model = QueryGroup::read_order(
                             rows.iter().map(|row| (row.hit.s_idx, row)),
                             |row| super::super::hit_sort::HspScores::of(row),
-                            (joins, joins),
+                            joins,
                             SortReread::BY_SUBJECTS,
                             reading,
                             tblastx,
                             found_before,
                         );
                         let writer =
-                            writer_reads(&rows, (joins, joins), reading, tblastx, found_before);
+                            writer_reads(&rows, joins, reading, tblastx, found_before);
                         assert_eq!(model, writer, "{reading:?} {found_before:?} {tblastx}");
                         // The subjects that the reads load are those the writer shows: a line that
                         // of its first HSP alone (NCBI's line loads the id of its first Seq-align,
@@ -967,7 +964,7 @@ fn the_model_of_the_reads_is_the_writers_group() {
 // (at least one) are put; an HSP of the subject of the part's last HSP joins that HSP's line.
 #[test]
 fn the_two_part_lines_split_the_first_hsps_by_their_subjects() {
-    let hsps = [(5, 5), (5, 6), (2, 2), (5, 5), (7, 7)];
+    let hsps = [5, (5, 6), 2, 5, (7, 7)];
     let found = [false, false, false, false, false, false, true, true];
     let lines = |count| two_part_lines(hsps, |&own| own, count, &found, |_, _| false);
     let [repeated, new] = lines(4);
@@ -994,15 +991,15 @@ fn the_two_part_lines_join_the_neighbours_of_a_part_whose_ids_match() {
     let third = [false, false, false, true];
     // Two hits (each shows its own subject) that only the other part's subject stands between: one
     // line, of the first.
-    let [repeated, new] = lines(&[(0, 0), (3, 3), (1, 1), (1, 1)], &third);
+    let [repeated, new] = lines(&[0, 3, 1, (1, 1)], &third);
     assert_eq!(repeated, [(3, vec![3])]);
     assert_eq!(new, [(0, vec![0, 1, 1])]);
-    let [repeated, new] = lines(&[(0, 0), (3, 3), (1, 1)], &[true, true]);
+    let [repeated, new] = lines(&[0, 3, (1, 1)], &[true, true]);
     assert_eq!(repeated, [(0, vec![0, 1])]);
     assert_eq!(new, [(3, vec![3])]);
     // One hit of the report, whose middle subject alone is in the other part: the two others are
     // neighbours that do not match, a line each.
-    let chain = [(1, 1), (1, 0), (1, 2)];
+    let chain = [1, (1, 0), (1, 2)];
     let [repeated, new] = lines(&chain, &[true]);
     assert_eq!(repeated, [(1, vec![0])]);
     assert_eq!(new, [(1, vec![1]), (1, vec![2])]);
@@ -1024,7 +1021,6 @@ fn the_lines_of_a_part_load_the_subjects_of_their_first_hsps() {
         let rows: Vec<PairwiseHit> = subjects.iter().map(|&own| hit(0, own, 100)).collect();
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort::default(),
-            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments: 0,
@@ -1033,7 +1029,7 @@ fn the_lines_of_a_part_load_the_subjects_of_their_first_hsps() {
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| HspScores::of(row),
-            (matching, matching),
+            matching,
             SortReread::BY_SUBJECTS,
             reading,
             false,
@@ -1070,7 +1066,7 @@ fn the_lines_of_a_part_load_the_subjects_of_their_first_hsps() {
     // part.
     assert_eq!(
         read(&[1, 0, 2], &[true]),
-        (vec![(0, 1), (0, 0), (0, 2)], vec![0, 1, 2])
+        (vec![(0, 1), 0, (0, 2)], vec![0, 1, 2])
     );
 }
 
@@ -1387,7 +1383,7 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
         for threads in [1, 2, 4] {
             crate::utils::threading::with_search_pool(threads, "test", |pool| {
                 for (budget, piece_bytes) in
-                    [(1, 1), (1_000, 500), (3_000, 900), (10_000, 5_000), (usize::MAX, 2_000)]
+                    [1, (1_000, 500), (3_000, 900), (10_000, 5_000), (usize::MAX, 2_000)]
                 {
                     let mut parallel = Insertions::default();
                     {
@@ -1575,7 +1571,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         QueryGroup::sorted(
             &query_hits,
             &[],
-            (joins, joins),
+            joins,
             sort,
             (
                 false,
@@ -1603,7 +1599,6 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], alignments: usize| {
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
-            joining_sorts: [None; 2],
             shown: crate::report::db_subject::Shown {
                 descriptions: 500,
                 alignments,
@@ -1615,7 +1610,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         QueryGroup::read_order(
             rows,
             scores,
-            (none, none),
+            none,
             SortReread::Read(ids),
             reading,
             false,
@@ -1624,7 +1619,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     };
     let reads = reads_of(&same, 1);
     assert_eq!(reads.hits, vec![vec![0, 2], vec![1]]);
-    assert_eq!((reads.described, reads.aligned), (vec![(0, 0), (1, 0)], 1));
+    assert_eq!((reads.described, reads.aligned), (vec![0, (1, 0)], 1));
     // `A.1` `Match`es `A` (no version): one hit; `A.1` and `A.2` do not: two.
     let (a1, a2) = (versioned(b"A", Some(1)), versioned(b"A", Some(2)));
     let unversioned = [(0, a1.clone()), (1, id(b"B")), (2, id(b"A"))];
@@ -1668,7 +1663,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let unsorted = QueryGroup::sorted(
         &query_hits,
         &[],
-        (joins_0_2, joins_0_2),
+        joins_0_2,
         Default::default(),
         (
             false,
@@ -1719,7 +1714,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     let group = QueryGroup::sorted(
         &query_hits,
         &[],
-        (none, none),
+        none,
         sort,
         (
             false,
@@ -1748,7 +1743,6 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     assert_eq!(groups, vec![vec![0], vec![2, 1]]);
     let reading = crate::report::pairwise::PairwiseReading {
         sort,
-        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 1,
@@ -1761,7 +1755,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         QueryGroup::read_order(
             rows,
             scores,
-            (none, none),
+            none,
             SortReread::Read(ids),
             reading,
             false,
@@ -1771,12 +1765,12 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     // Each hit shows the subject: a split hit repeats it.
     let reads = reads_of(&ids);
     assert_eq!(reads.hits, vec![vec![0], vec![0]]);
-    assert_eq!((reads.described, reads.aligned), (vec![(0, 0), (1, 0)], 1));
+    assert_eq!((reads.described, reads.aligned), (vec![0, (1, 0)], 1));
     // No ids (a search): one hit.
     let search = QueryGroup::sorted(
         &query_hits,
         &[],
-        (none, none),
+        none,
         sort,
         (
             false,
@@ -2295,7 +2289,7 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
         let group = QueryGroup::sorted(
             &indexed,
             &[],
-            (chain, chain),
+            chain,
             sort,
             (
                 false,
@@ -2310,12 +2304,11 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
                 descriptions: 500,
                 alignments: 500,
             },
-            joining_sorts: [None; 2],
         };
         let model = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            (chain, chain),
+            chain,
             SortReread::BY_SUBJECTS,
             reading,
             false,
@@ -2323,7 +2316,7 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
         );
         assert_eq!(
             model,
-            writer_reads(&rows, (chain, chain), reading, false, None)
+            writer_reads(&rows, chain, reading, false, None)
         );
         group
             .subject_order
@@ -2363,12 +2356,12 @@ fn a_part_groups_its_lines_by_its_own_hsps() {
     let (a, b, m) = (0, 1, 2);
     let joins = |previous: u32, s_idx: u32| previous == m || s_idx == m;
     let found = [true, true, false];
-    let [repeated, new] = two_part_lines([(a, a), (a, m)], |&own| own, 500, &found, joins);
+    let [repeated, new] = two_part_lines([a, (a, m)], |&own| own, 500, &found, joins);
     assert_eq!(repeated, [(a, vec![a])]);
     assert_eq!(new, [(a, vec![m])]);
-    let [repeated, new] = two_part_lines([(a, a), (a, m), (a, b)], |&own| own, 500, &found, joins);
+    let [repeated, new] = two_part_lines([a, (a, m), (a, b)], |&own| own, 500, &found, joins);
     assert_eq!(repeated, [(a, vec![a]), (a, vec![b])]);
     assert_eq!(new, [(a, vec![m])]);
-    let [repeated, _] = two_part_lines([(m, m), (m, a)], |&own| own, 500, &[true; 3], joins);
+    let [repeated, _] = two_part_lines([m, (m, a)], |&own| own, 500, &[true; 3], joins);
     assert_eq!(repeated, [(m, vec![m, a])]);
 }

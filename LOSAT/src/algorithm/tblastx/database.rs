@@ -1270,8 +1270,7 @@ pub(crate) fn after_throw<O: AsRef<[u8]>>(
 /// How the pairwise reports of the formats `formats` read each query's subjects, as the first
 /// pairwise format's writer reads them (`PairwiseView::reading` of `-sorthits` and `-sorthsps`
 /// `sort` and the run's numbers `counts`; the formats of a run whose loads they make share one
-/// view's order, `FormatThrow::and`), with the sort of a later one that reads another
-/// (`PairwiseReading::with_later`); `None` without one.
+/// view's order, `FormatThrow::and`); `None` without one.
 pub(crate) fn pairwise_reading(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     sort: crate::report::hit_sort::ReportSort,
@@ -1283,7 +1282,7 @@ pub(crate) fn pairwise_reading(
             let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
             Some(view.reading(sort, counts.shown()))
         })
-        .reduce(crate::report::pairwise::PairwiseReading::with_later)
+        .next()
 }
 
 /// What one query's report of the hits `ordered` (in report order) loads where its batch's
@@ -1468,12 +1467,6 @@ pub(crate) fn parsed_shown(
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
         structured: formats.iter().any(|format| format.is_structured_xml()),
-        joined: shared::JoinedHits {
-            by_previous: pairwise,
-            by_first: formats
-                .iter()
-                .any(|format| format.is_structured_xml() || format.tabular_joins_subjects()),
-        },
         sam: formats
             .iter()
             .any(|format| matches!(format, super::report::TblastxOutputFormat::Sam(_))),
@@ -1887,45 +1880,6 @@ pub(crate) fn reported_subjects(
             warnings: Vec::new(),
             source: Default::default(),
         });
-    }
-    if shown.joined.any() && !parsed.is_empty() {
-        // The subjects of each query's hit list in its order: the HSPs of a subject follow
-        // each other in report order.
-        let mut start = 0;
-        while start < ordered.len() {
-            let q_idx = ordered[start].hit.q_idx;
-            let end = start
-                + ordered[start..]
-                    .iter()
-                    .take_while(|hsp| hsp.hit.q_idx == q_idx)
-                    .count();
-            let mut ranks: Vec<u32> = ordered[start..end]
-                .iter()
-                .map(|hsp| hsp.hit.s_idx)
-                .collect();
-            ranks.dedup();
-            shared::check_joined_hits(
-                q_idx as usize,
-                (&loads, q_idx as usize, shown.joined),
-                ranks.iter().map(|&rank| rank as usize),
-                |rank| {
-                    Some(shared::ListedRecord {
-                        ordinal: ordinals[rank],
-                        own: titled_parsed(titles, ordinals[rank] as usize)?,
-                        written: parsed[rank].as_deref()?,
-                    })
-                },
-                (pairwise, |reading| {
-                    Ok(pairwise_read_order(
-                        &ordered[start..end],
-                        |rank| parsed.get(rank).and_then(Option::as_deref),
-                        reading,
-                    ))
-                }),
-                (database.db.oid_map(), database.program),
-            )?;
-            start = end;
-        }
     }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());
     // The query-anchored rows read a holder's letters at its HSPs and at the copies' of its

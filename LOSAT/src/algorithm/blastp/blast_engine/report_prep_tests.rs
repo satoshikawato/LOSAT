@@ -535,7 +535,6 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     hit_list.update(list(1, 1e-9));
     let reading = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
-        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,
@@ -554,7 +553,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
 // Line DBID item s7v-mts: psiblast's cut to `-max_target_seqs` of the hit lists of `-subject`
-// records read with `-parse_deflines` (`records_joined_cut`) counts a following record whose
+// records read with `-parse_deflines` (`database::lists_kept`) counts a following record whose
 // Seq-align id matches the one before it as the same subject, as NCBI BLAST+ 2.17.0 does (row
 // `db.x7.s7.v.ps.u.mts1`: `emb||LOCUSZ` after `gb||LOCUSZ` at `-max_target_seqs 1`, both
 // records' rows; line DBID item s7v, row `db.x7.s7.v.ps.mts1`: `gb|AAA00001.1|` after
@@ -593,29 +592,34 @@ fn psiblast_cut_counts_following_matching_subject_records_as_one() {
         list.hsplist_count = oids.len();
         Some(list)
     };
+    let kept = |lists: &[Option<BlastpHitList>],
+                records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+                max: usize| {
+        super::super::database::lists_kept(lists, max, |s_idx| records.get(s_idx)?.as_deref())
+    };
     // Both records of the name at -max_target_seqs 1, in either order; the unrelated record after
     // them is cut, and kept at -max_target_seqs 2.
-    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
-    assert_eq!(records_joined_cut(&[hit_list(&[1, 0, 2])], &parsed, 1), [2]);
-    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 2), [3]);
+    assert_eq!(kept(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
+    assert_eq!(kept(&[hit_list(&[1, 0, 2])], &parsed, 1), [2]);
+    assert_eq!(kept(&[hit_list(&[0, 1, 2])], &parsed, 2), [3]);
     // The records apart: the second subject is another sequence.
-    assert_eq!(records_joined_cut(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
+    assert_eq!(kept(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
     // A list within the cut, and a query without hits, keep the cut itself.
     assert_eq!(
-        records_joined_cut(&[hit_list(&[2]), None], &parsed, 1),
+        kept(&[hit_list(&[2]), None], &parsed, 1),
         [1, 1]
     );
     // Records without parsed ids are never joined.
     assert_eq!(
-        records_joined_cut(&[hit_list(&[0, 1])], &[None, None], 1),
+        kept(&[hit_list(&[0, 1])], &[None, None], 1),
         [1]
     );
     // One accession without and with a version (v_s1.fa's ids), then an unrelated record: one
     // subject too, whose two records NCBI keeps at -max_target_seqs 1.
     let parsed = parsed_of(b">gb|AAA00001| A\nACDE\n>gb|AAA00001.1| B\nACDE\n>lcl|rnd C\nACDE\n");
     assert_eq!(parsed.len(), 3);
-    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
-    assert_eq!(records_joined_cut(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
+    assert_eq!(kept(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
+    assert_eq!(kept(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
 }
 
 // Line RG-XT item X7-2h-U12 (K-B): the end of a call's reports where LOSAT refused a read of a later

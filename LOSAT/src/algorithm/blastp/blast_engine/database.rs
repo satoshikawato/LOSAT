@@ -8170,96 +8170,6 @@ impl ListedTitles<'_> {
         Ok(shown_records)
     }
 
-    /// The parsed subject that the reports write for the subject of rank `rank`, by which they
-    /// tell the copies of one record among following hits with matching Seq-align ids
-    /// (`QuerySections::joins`): in a call that holds its reports the subject's own record, by
-    /// which the walk of the held reports joins them (`db_subject::held_hits`), else the record of
-    /// its holder or domain sequence that every batch's reports write (`shown`:
-    /// `ShownRecords::call`, ascending by rank, as `check_parsed_reports` keeps them, which
-    /// `show_holders` puts in the subject's place), else its own (`None` for a subject without
-    /// parsed Seq-ids). So two sequences whose holder is one record (NCBI's lookup of the second's
-    /// Seq-align id gives the first) are the copies that the writer shows in one hit. A holder's
-    /// record that only some batches write (`ShownRecords::scoped`) joins no hits: the writers join
-    /// by the subjects' places, where the subject's own record stays. The one reading of the checks
-    /// of the joined hits (`check_joined_hits`).
-    pub(super) fn written_subject<'s>(
-        &'s self,
-        (shown, loads): (&'s ShownRecords, &HitLoads),
-        rank: usize,
-    ) -> Option<&'s ParsedSubject> {
-        if loads.holds_reports() {
-            return self.parsed_subject(rank);
-        }
-        match shown.call.binary_search_by_key(&rank, |&(held, _)| held) {
-            Ok(index) => Some(shown.call[index].1.record.as_ref()),
-            Err(_) => self.parsed_subject(rank),
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3600-3632
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
-    /// `shared::check_joined_hits` of the hits of each query's report: of its list of `hit_lists`,
-    /// in the order of the reports, or of PHI-BLAST's call `phi`, whose reports write one result
-    /// per pattern occurrence, of each result (`PhiCall::lookup_results`). `joined`: how the call's
-    /// formats join hits (`shared::JoinedHits`); `reading`: how its pairwise formats read them,
-    /// with the sort of each (`PairwiseReading::with_later`; `None` without one), and `reads` what
-    /// such a report reads of a query's result (`report_prep::pairwise_read_order`), asked only
-    /// where a subject has an empty handle. Each subject is asked with its own record, whose
-    /// Seq-align id NCBI compares, and with the record that the writer writes for it
-    /// (`written_subject` of `shown`, the records that `check_parsed_reports` returns, and the
-    /// loads `loads` of its reports): its own again in a call that holds its reports, whose walk
-    /// joins their `Hit`s by it (`db_subject::held_hits`), so a sequence written as the record
-    /// before it is refused there. `searched_base`: the run's searched query of the call's first
-    /// (`BlastpRanges::searched_base`), by which the refusal numbers the query.
-    pub(super) fn check_joined_hits(
-        &self,
-        searched_base: usize,
-        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
-        (joined, reading): (
-            shared::JoinedHits,
-            Option<crate::report::pairwise::PairwiseReading>,
-        ),
-        reads: impl Fn(
-            usize,
-            &Option<BlastpHitList>,
-            crate::report::pairwise::PairwiseReading,
-        ) -> crate::report::db_subject::PairwiseReads,
-        (shown, loads): (&ShownRecords, &HitLoads),
-    ) -> Result<()> {
-        if self.parsed.is_empty() {
-            return Ok(());
-        }
-        let subject = |rank: usize| {
-            Some(shared::ListedRecord {
-                ordinal: self.listed.ordinals[rank],
-                own: self.parsed_subject(rank)?,
-                written: self.written_subject((shown, loads), rank)?,
-            })
-        };
-        for query in 0..hit_lists.len() {
-            for result in super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query) {
-                let Some(hit_list) = result else {
-                    continue;
-                };
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                shared::check_joined_hits(
-                    searched_base + query,
-                    (loads, query, joined),
-                    // A list without HSPs is no hit.
-                    hit_list.hsplist_array[..count]
-                        .iter()
-                        .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                        .map(|hsp_list| hsp_list.oid as usize),
-                    subject,
-                    (reading, |reading| Ok(reads(query, result, reading))),
-                    (self.oids, self.program),
-                )?;
-            }
-        }
-        Ok(())
-    }
-
     /// The record of the holder that the reports write for the subject of rank `rank` (with the
     /// record `subject`) where its loads give one (`shared::ShownHolders::shown`; `flags`: a
     /// table's light `slen`, the queries' scopes that find the subject): the holder's record of
@@ -8457,36 +8367,6 @@ impl ListedTitles<'_> {
         }
     }
 
-    /// The number of HSP lists of each of psiblast's traceback hit lists `hit_lists` (in the
-    /// order of the reports) that its cut to `max_target_seqs` subjects keeps for every format,
-    /// as NCBI's formatter counts them (`shared::joined_cut`): a copy of one record that follows
-    /// another counts with it; two other parsed subjects that follow each other with matching
-    /// Seq-align ids where the count reaches them are LOSAT's refusal (`searched_base` as
-    /// `check_joined_hits` takes it).
-    pub(super) fn joined_cut(
-        &self,
-        searched_base: usize,
-        hit_lists: &[Option<BlastpHitList>],
-        max_target_seqs: usize,
-    ) -> Result<Vec<usize>> {
-        lists_kept(hit_lists, max_target_seqs, |query, hsp_lists| {
-            if self.parsed.is_empty() {
-                return Ok(max_target_seqs);
-            }
-            shared::joined_cut(
-                searched_base + query,
-                max_target_seqs,
-                hsp_lists.iter().map(|hsp_list| {
-                    let rank = hsp_list.oid as usize;
-                    self.parsed_subject(rank)
-                        .map(|subject| (self.listed.ordinals[rank], subject))
-                }),
-                self.oids,
-                self.program,
-            )
-        })
-    }
-
     /// The `stitle` text of every listed subject, by rank: the stored title (an empty
     /// one is written `N/A` by the shared tabular writer, `report::tabular`).
     pub(super) fn stitles(&self) -> Vec<Arc<[u8]>> {
@@ -8541,36 +8421,28 @@ impl ListedTitles<'_> {
     }
 }
 
-/// The frame of psiblast's cut of its traceback hit lists `hit_lists` (in the order of the
-/// reports) to `max_target_seqs` subjects (`PruneSeqalign`, cited at `shared::pruned_kept`): the
-/// number of HSP lists that each list keeps, `max_target_seqs` for a missing list and for one of
-/// at most `max_target_seqs` HSP lists, otherwise `kept(query, hsp_lists)` of its first
-/// `hsplist_count` HSP lists (`query`: the list's index). The one frame of a database's cut
-/// (`ListedTitles::joined_cut`) and of that of `-subject` records read with `-parse_deflines`
-/// (`report_prep::records_joined_cut`); an error of `kept` ends the cut.
-pub(super) fn lists_kept<E>(
+/// The number of HSP lists that psiblast's cut to `max_target_seqs` subjects keeps of each of its
+/// traceback hit lists `hit_lists`, in the order of the reports (`shared::joined_cut`; `subject`
+/// gives the record of the subject of an HSP list, `None` without parsed Seq-ids):
+/// `max_target_seqs` for a missing list and for one of at most `max_target_seqs` HSP lists.
+pub(super) fn lists_kept<'p>(
     hit_lists: &[Option<BlastpHitList>],
     max_target_seqs: usize,
-    mut kept: impl FnMut(
-        usize,
-        &[crate::algorithm::blastp::hsp::BlastpHspList],
-    ) -> std::result::Result<usize, E>,
-) -> std::result::Result<Vec<usize>, E> {
-    hit_lists
-        .iter()
-        .enumerate()
-        .map(|(query, hit_list)| match hit_list {
-            Some(hit_list) => {
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                if count <= max_target_seqs {
-                    Ok(max_target_seqs)
-                } else {
-                    kept(query, &hit_list.hsplist_array[..count])
-                }
-            }
-            None => Ok(max_target_seqs),
-        })
-        .collect()
+    subject: impl Fn(usize) -> Option<&'p ParsedSubject>,
+) -> Vec<usize> {
+    let kept = |hit_list: &Option<BlastpHitList>| {
+        let lists = hit_list.as_ref().map_or(&[][..], |hit_list| {
+            &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
+        });
+        if lists.len() <= max_target_seqs {
+            return max_target_seqs;
+        }
+        shared::joined_cut(
+            max_target_seqs,
+            lists.iter().map(|hsp_list| subject(hsp_list.oid as usize)),
+        )
+    };
+    hit_lists.iter().map(kept).collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450 (cited at

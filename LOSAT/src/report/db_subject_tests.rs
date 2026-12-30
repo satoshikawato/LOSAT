@@ -4390,7 +4390,6 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             parsed.iter().map(ParsedSubject::lookup_throws).collect();
         let reading = crate::report::pairwise::PairwiseReading {
             sort: ReportSort { hits, hsps: None },
-            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions: 0,
                 alignments,
@@ -4399,7 +4398,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         let reads = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            (|_, _| false, |_, _| false),
+            |_, _| false,
             crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
             reading,
             false,
@@ -4412,7 +4411,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             |key| parsed.get(key),
             |_, _| 0,
         );
-        let writer = writer_reads(&rows, (|_, _| false, |_, _| false), reading, false, None);
+        let writer = writer_reads(&rows, |_, _| false, reading, false, None);
         let aligned: Vec<u32> = (0..writer.aligned)
             .map(|hit| writer.hits[hit][0] as u32)
             .collect();
@@ -4506,81 +4505,6 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         assert!(!other.is_pairwise());
         assert_eq!(other.alignment_end([0], |_| true, |_| false), None);
     }
-}
-
-// NCBI BLAST+ 2.17.0: the pairwise report whose load ends the run has written its description lines
-// (with `-html`, those before the one that threw) and no alignment.
-#[test]
-fn the_report_that_ends_the_run_shows_the_joins_of_its_written_lines() {
-    let throws = Some(FoundInstead::Failed(LookupFailure::ncbi(
-        crate::seqdb::tax_files::NO_ACCESSION_INFO,
-    )));
-    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
-    // 2 throws.
-    let parsed = [
-        plain("AAA00001"),
-        plain("AAA00002"),
-        plain("AAA00003").found_instead(throws),
-        plain("AAA00004"),
-    ];
-    let report = |hits: &[usize], described: &[usize]| {
-        ReportKeys::Pairwise(PairwiseReads {
-            hits: hits.iter().map(|&key| vec![key]).collect(),
-            described: described.iter().map(|&hit| (hit, 0)).collect(),
-            aligned: hits.len(),
-        })
-    };
-    let loads_of = |after, reports: [ReportKeys; 3], several_results| {
-        HitLoads::of_call(
-            LoadsBefore::none(),
-            Some(RunThrow::every_row(after)),
-            reports.map(|keys| (true, keys)),
-            |key| parsed.get(key),
-            |_, _| 0,
-            (
-                &CallReads {
-                    several_results,
-                    ..Default::default()
-                },
-                NO_HOLDER_LINES,
-            ),
-        )
-    };
-    let loads = |after, ending, several_results| {
-        let reports = [report(&[0], &[0]), ending, report(&[3], &[0])];
-        loads_of(after, reports, several_results)
-    };
-    let every = usize::MAX;
-    let joining = |loads: &HitLoads| [0, 1, 2].map(|report| loads.joining_hits(report));
-    let pairwise = |html| AfterThrow::SkipsAlignment { html };
-    let anchored = |html| AfterThrow::EndsAtAlignment { html };
-    for (after, hits, described, lines) in [
-        (pairwise(false), &[2, 0, 1][..], &[0, 1, 2][..], 3),
-        (pairwise(false), &[2, 0, 1], &[0], 1),
-        (pairwise(false), &[2, 0, 1], &[], 0),
-        (anchored(false), &[0, 1, 2], &[0, 1], 2),
-        // The line of the second hit throws, then that of the first.
-        (pairwise(true), &[0, 2, 1], &[0, 1, 2], 1),
-        (anchored(true), &[2, 0, 1], &[0, 1, 2], 0),
-        // Without a line that throws, the end is the alignment's.
-        (pairwise(true), &[2, 0, 1], &[], 0),
-        // psiblast's two-part table: the lines are up to the third hit.
-        (anchored(false), &[0, 2, 1, 3], &[2, 0], 3),
-    ] {
-        let ended = loads(after, report(hits, described), false);
-        let what = format!("{after:?} {hits:?} {described:?}");
-        assert_eq!(joining(&ended), [every, lines, 0], "{what}");
-        assert_eq!(joining(&ended.renamed(Some)), [every, lines, 0], "{what}");
-        // Several results of the query: the lines do not tell the hits.
-        let several = loads(after, report(hits, described), true);
-        assert_eq!(joining(&several), [every, every, 0], "{what}");
-    }
-    // A run that goes on, and the end in another writer's report.
-    let goes_on = loads(pairwise(false), report(&[0, 2], &[0, 1]), false);
-    assert_eq!(joining(&goes_on), [every; 3]);
-    let entries = [vec![Some(0)], vec![Some(2), Some(0)], vec![Some(3)]].map(ReportKeys::Entries);
-    let ended = loads_of(AfterThrow::EndsRun, entries, false);
-    assert_eq!(joining(&ended), [every, every, 0]);
 }
 
 // DBID pfoff-3: the description lines load each shown subject in order (one that throws
@@ -14158,7 +14082,6 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
     use crate::report::pairwise::PairwiseReading;
     let reading = |hits: Option<u8>, hsps: Option<u8>| PairwiseReading {
         sort: ReportSort { hits, hsps },
-        joining_sorts: [None; 2],
         shown: Shown {
             descriptions: 500,
             alignments: 250,
@@ -14308,18 +14231,17 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 hits: Some(hits),
                 hsps: None,
             },
-            joining_sorts: [None; 2],
             shown: Shown {
                 descriptions: 500,
                 alignments: 250,
             },
         };
-        let model = |joins: &dyn Fn(u32, u32) -> bool, rejoins: &dyn Fn(u32, u32) -> bool| {
+        let model = |joins: &dyn Fn(u32, u32) -> bool| {
             SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
                 Ok(QueryGroup::read_order(
                     rows.iter().map(|row| (row.hit.s_idx, row)),
                     |row| HspScores::of(row),
-                    (joins, rejoins),
+                    joins,
                     crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
                     reading,
                     false,
@@ -14330,7 +14252,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             .iter()
             .collect::<Vec<_>>()
         };
-        let reads = model(&in_hit.0, &in_hit.1);
+        let reads = model(&in_hit);
         assert_eq!(
             reads,
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
@@ -14345,7 +14267,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         let expected = if hits == 3 { [2, 1, 0] } else { [0, 2, 1] };
         assert_eq!(reads, expected, "-sorthits {hits}");
         if hits == 3 {
-            assert_eq!(model(&as_copy, &as_copy), [1, 2, 0]);
+            assert_eq!(model(&as_copy), [1, 2, 0]);
         }
     }
 }

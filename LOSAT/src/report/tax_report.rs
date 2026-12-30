@@ -866,9 +866,7 @@ impl TaxSubjects for SubjectTable<'_> {
             return true;
         }
         match (self.parsed(previous), self.parsed(subject)) {
-            (Some(a), Some(b)) => {
-                crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
-            }
+            (Some(a), Some(b)) => crate::report::db_subject::joins_in_hit(a, b),
             _ => false,
         }
     }

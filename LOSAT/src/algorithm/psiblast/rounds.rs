@@ -88,6 +88,8 @@ pub(crate) struct IdKey {
     /// compares: `check_handles` refuses it in the rows of a PSSM, and only a set that passed
     /// that check is a later round's previous set, in which NCBI finds no such id either.
     handle: Option<Vec<u8>>,
+    /// Whether the id is a `-subject` record's (`SetKey::of_record`).
+    record: bool,
 }
 
 impl PartialEq for IdKey {
@@ -125,7 +127,20 @@ impl SetKey {
         let handle = crate::seqid::mask_handle::mask_handle_key(&id)
             .ok()
             .flatten();
-        SetKey::Id(Box::new(IdKey { id, handle }))
+        SetKey::Id(Box::new(IdKey {
+            id,
+            handle,
+            record: false,
+        }))
+    }
+
+    /// The key of a `-subject` record whose Seq-align id is `id`.
+    pub(crate) fn of_record(id: ParsedSeqId) -> Self {
+        let mut key = Self::of_id(id);
+        if let SetKey::Id(key) = &mut key {
+            key.record = true;
+        }
+        key
     }
 
     /// The key of a database sequence: that of its parsed Seq-align id (`alignment_id`), else its
@@ -142,23 +157,17 @@ impl SetKey {
         }
     }
 
-    /// `CSeq_id::Match` of the two keys' Seq-align ids (`Compare` gives `e_YES`).
-    pub(crate) fn matches(&self, other: &SetKey) -> bool {
+    /// Whether a following Seq-align of `other` takes the PSSM row of this key: two `-subject`
+    /// records whose Seq-align ids match (`CSeq_id::Match`: `Compare` gives `e_YES`), or one key,
+    /// also of copies of one database record. NCBI BLAST+ 2.17.0 also gives one row to two other
+    /// database sequences whose ids match, which LOSAT does not (`report::db_subject::joins_in_hit`).
+    pub(crate) fn shares_row(&self, other: &SetKey) -> bool {
         use crate::seqid::defline_set::{compare, Sic};
-        // The Seq-align id of an index key, as NCBI names a database sequence without parsed
-        // Seq-ids; a `-subject` record's index is compared with other indices only.
-        let ordinal_id = |index: u32| {
-            ParsedSeqId::General(Dbtag {
-                db: BL_ORD_ID.to_vec(),
-                tag: ObjectId::Id(index as i32),
-            })
-        };
         match (self, other) {
-            (SetKey::Index(a), SetKey::Index(b)) => a == b,
-            (SetKey::Id(a), SetKey::Id(b)) => compare(&a.id, &b.id) == Sic::Yes,
-            (SetKey::Index(index), SetKey::Id(key)) | (SetKey::Id(key), SetKey::Index(index)) => {
-                compare(&ordinal_id(*index), &key.id) == Sic::Yes
+            (SetKey::Id(a), SetKey::Id(b)) if a.record && b.record => {
+                compare(&a.id, &b.id) == Sic::Yes
             }
+            _ => self == other,
         }
     }
 

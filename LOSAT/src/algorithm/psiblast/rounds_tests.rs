@@ -210,12 +210,11 @@ fn keys_of_records_and_ids_differ() {
 }
 
 // Line DBID pssmrows (weakbatch DECISIONS 43 (4)): the keys of a database's subjects are their
-// Seq-align ids as `ParsedSubject` reads them; psiblast's PSSM puts following hits whose ids
-// `Match` in one row and counts its rows by their handles (psi_pssm_input.cpp
-// x_CountAndSelectQualifyingAlignments and x_ExtractAlignmentData, cited at
-// `pssm::input_msa`).
+// Seq-align ids as `ParsedSubject` reads them; each has its own row of psiblast's PSSM, also where
+// the ids of two that follow each other `Match` (NCBI BLAST+ 2.17.0 gives those one row and leaves
+// one empty; cited at `pssm::input_msa`).
 #[test]
-fn a_pssm_row_joins_following_hits_whose_seq_align_ids_match() {
+fn two_database_sequences_whose_ids_match_have_a_pssm_row_each() {
     use crate::seqdb::{SeqDb, SeqType};
     // tests/db_search/ids/pweak_v5: 7 `gb|FFF00043|`, 8 `gb|FFF00043.1|`, 4 `gb|FFF00041.1|`.
     let base =
@@ -227,25 +226,29 @@ fn a_pssm_row_joins_following_hits_whose_seq_align_ids_match() {
                 .unwrap();
         SetKey::of_id(subject.alignment_id().clone())
     };
-    // Two handles whose ids `Match`: two keys, one row where they follow each other.
     assert_ne!(key(8), key(7));
-    assert!(key(8).matches(&key(7)) && key(7).matches(&key(8)));
-    assert!(!key(8).matches(&key(4)));
+    assert!(!key(8).shares_row(&key(7)) && !key(7).shares_row(&key(8)));
+    assert!(key(8).shares_row(&key(8)) && !key(8).shares_row(&key(4)));
     SetKey::check_handles(&[key(8), key(7), key(4)], BlastpApp::Psiblast).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:310-320 (cited at
-// `pssm::input_msa`): following Seq-aligns whose ids `Match` share a row.
+// `pssm::input_msa`): following Seq-aligns of `-subject`
+// records whose ids `Match` share a row.
 #[test]
-fn keys_match_as_their_seq_align_ids() {
-    assert!(id("gb|X1|").matches(&id("gb|X1.1|")));
-    assert!(id("gb|X1.1|").matches(&id("emb|x1.1|")));
-    assert!(!id("gb|X1.1|").matches(&id("gb|X1.2|")));
-    assert!(id("sp||NAMEY").matches(&id("sp|P00042.1|NAMEY")));
-    assert!(SetKey::Index(5).matches(&SetKey::Index(5)));
-    assert!(!SetKey::Index(5).matches(&SetKey::Index(6)));
-    assert!(SetKey::Index(5).matches(&id("gnl|BL_ORD_ID|5")));
-    assert!(!id("gnl|BL_ORD_ID|5").matches(&SetKey::Index(6)));
+fn keys_of_subject_records_share_a_row_as_their_seq_align_ids_match() {
+    let id = |text: &str| match id(text) {
+        SetKey::Id(key) => SetKey::of_record(key.id),
+        index => index,
+    };
+    assert!(id("gb|X1|").shares_row(&id("gb|X1.1|")));
+    assert!(id("gb|X1.1|").shares_row(&id("emb|x1.1|")));
+    assert!(!id("gb|X1.1|").shares_row(&id("gb|X1.2|")));
+    assert!(id("sp||NAMEY").shares_row(&id("sp|P00042.1|NAMEY")));
+    assert!(SetKey::Index(5).shares_row(&SetKey::Index(5)));
+    assert!(!SetKey::Index(5).shares_row(&SetKey::Index(6)));
+    assert!(SetKey::Index(5).shares_row(&id("gnl|BL_ORD_ID|5")));
+    assert!(!id("gnl|BL_ORD_ID|5").shares_row(&SetKey::Index(6)));
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 and 1161-1185 (cited at

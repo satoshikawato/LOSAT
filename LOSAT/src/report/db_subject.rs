@@ -8877,10 +8877,6 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
-// No NCBI counterpart: before the sort, LOSAT joins the hits that NCBI joins only where they are
-// copies of one record; it refuses the others (`common::database::refuse_joined_hits`). Where a
-// sort makes two other database sequences neighbours, the reread after it joins them as NCBI
-// does (`rejoins_in_hit`).
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
 /// reports that join following hits (`joined_in_reports`) as LOSAT writes them: the two are
 /// copies of one record (the same definition lines but for their taxids). NCBI shows that hit
@@ -8889,30 +8885,35 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 /// subject where another sequence holding its Seq-align id is not shown as it (`fetched`: other
 /// letters, other taxids where they are written), so the copies' names and letters are the same.
 pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
+    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
+        && copies_of_one_record(&earlier.set, &later.set)
+}
+
+/// Whether two database headers are copies of one record: the same definition lines but for their
+/// taxids.
+pub(crate) fn copies_of_one_record(
+    a: &crate::seqid::DeflineSet,
+    b: &crate::seqid::DeflineSet,
+) -> bool {
     let without_taxid = |defline: &BlastDefline| BlastDefline {
         taxid: None,
         ..defline.clone()
     };
-    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
-        && earlier.set.deflines.len() == later.set.deflines.len()
-        && earlier
-            .set
-            .deflines
-            .iter()
-            .zip(&later.set.deflines)
-            .all(|(a, b)| without_taxid(a) == without_taxid(b))
+    a.deflines.len() == b.deflines.len()
+        && (a.deflines.iter().zip(&b.deflines)).all(|(a, b)| without_taxid(a) == without_taxid(b))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
 // `joined_in_reports`)
-/// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
-/// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
-/// records (`of_record`), or copies of one database record (`joins_as_copy`).
-/// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`) where
-/// they follow each other before the sort; where a sort makes them neighbours, the reread after
-/// it joins them (`rejoins_in_hit`). Only copies are one Bioseq for NCBI's scope: two records are
-/// two, each alignment showing its own record (`pairwise::section_hsps`). Two subjects of
-/// blast_formatter's hits ([`ParsedSubject::in_hit`]): whether the hits are one.
+/// Whether `later`, which follows `earlier` in a hit list (the search's, or a sort's), is shown in
+/// `earlier`'s hit: two `-subject` records (`of_record`) whose Seq-align ids match, or copies of
+/// one database record (`joins_as_copy`). Two other database sequences are two hits whatever their
+/// ids: NCBI BLAST+ 2.17.0 joins those whose ids match, which hides the second sequence and counts
+/// its alignments on the first; LOSAT does not reproduce that defect
+/// (`PD-LOSAT-NCBI-DEFECTS`, the difference for sequences whose ids match). Only copies are one
+/// Bioseq for NCBI's scope: two records are two, each alignment showing its own record
+/// (`pairwise::section_hsps`). Two subjects of blast_formatter's hits ([`ParsedSubject::in_hit`]):
+/// whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
         return earlier == later;
@@ -8939,83 +8940,28 @@ pub fn rank_joins_in_hit(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1980
-/// Whether `later`, which a sort (`-sorthits`, `-sorthsps`) puts right after `earlier` in a
-/// search's hit list, continues `earlier`'s hit when the reports read the sorted Seq-aligns again
-/// as hits (`x_pairwise_par::hit_continues`): their Seq-align ids match (`joined_in_reports`),
-/// as NCBI's description table and alignments compare each Seq-align's subject id with the one
-/// before. Unlike the grouping before the sort (`joins_in_hit`), two database sequences that are
-/// not copies of one record join: the sort may make two such neighbours (such as `pdb|1ABC|` and
-/// `pdb|1ABC|A`, a blank chain matching any chain), which LOSAT refuses before it, and after it
-/// only where NCBI's scope gives an empty handle for one of them
-/// (`common::database::check_joined_hits`); each is its own Bioseq for NCBI's scope (its own
-/// letters in its alignments, its own row in a query-anchored section,
-/// `pairwise::section_hsps`), as two `-subject` records of one hit are. Two subjects of
-/// blast_formatter's hits ([`ParsedSubject::in_hit`]), whose Bioseq's ids are not the
-/// Seq-aligns' own: `joins_in_hit` (blast_formatter reads its sorted hits again by its Seq-aligns'
-/// ids, `QuerySections::reread`, and never asks this).
-pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    match (earlier.hit, later.hit) {
-        (None, None) => joined_in_reports(&earlier.alignment_id, &later.alignment_id),
-        _ => joins_in_hit(earlier, later),
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
-/// The joins (before a sort, and in the reread after it) of the models of what a pairwise report
-/// reads (each program's `pairwise_read_order`, for the loads of a database's subjects and the
-/// reads of the `-subject` records, `SeqAlignReads::of_batch` and BLASTP's
-/// `report_prep::RecordReads::add_report_reads`) and of the description table's values
-/// (`report::subject_scores`, which read no record of the subjects), of the keys whose subjects with
-/// parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): both NCBI's, by the
-/// Seq-align ids alone (`rejoins_in_hit`). The writer joins two database sequences before the sort
-/// only where they are copies of one record (`rank_search_joins`); a model that parted others
-/// there would load the second one's id at a description line that NCBI does not write, before
-/// the alignments load the first one's again. Which record the loads give each of them decides
-/// after that whether the writer joins them too (`common::database::refuse_joined_hits`).
-pub fn read_joins<'p, P>(
-    parsed: P,
-) -> (
-    impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
-    impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
-)
+/// `joins_in_hit` of the subjects of two keys, whose records `parsed` gives (`None` without parsed
+/// Seq-ids: such a subject joins nothing): the one join of a pairwise report's hits, before a sort
+/// and where its sorted hits are read again, for its writer, for the models of what it reads (each
+/// program's `pairwise_read_order`) and for the description table's values
+/// (`report::subject_scores`).
+pub fn read_joins<'p, P>(parsed: P) -> impl Fn(u32, u32) -> bool + Copy + use<'p, P>
 where
     P: Fn(u32) -> Option<&'p ParsedSubject> + Copy,
 {
-    let joins = move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
-        (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
-        _ => false,
-    };
-    (joins, joins)
+    move |earlier: u32, later: u32| {
+        parsed(earlier)
+            .zip(parsed(later))
+            .is_some_and(|(earlier, later)| joins_in_hit(earlier, later))
+    }
 }
 
-// No NCBI counterpart: LOSAT's writers join before the sort only what they can show in one hit.
-/// The two joins of a search's subjects that its pairwise report makes (`QueryGroup::sorted`; the
-/// described subjects; the writers' `QuerySections::joins` and `QuerySections::rejoins`), of the
-/// subjects of ranks (or subject indices) of `parsed` (the records that the report writes; one
-/// without parsed Seq-ids joins nothing): before the sort, a subject joins the hit before as the
-/// writer shows it (`joins_in_hit`: two `-subject` records whose Seq-align ids match, line DBID
-/// item s7sort; copies of one database record); in the reread after it, a subject whose Seq-align
-/// id matches continues the hit before (`rejoins_in_hit`: for `-subject` records the same join, for
-/// database sequences also two that are no copies of one record, line WQA item D63-sh1).
+/// `read_joins` of the subjects of ranks (or subject indices) of `parsed`, the records that the
+/// report writes.
 pub fn rank_search_joins(
     parsed: &[Option<std::sync::Arc<ParsedSubject>>],
-) -> (
-    impl Fn(u32, u32) -> bool + Copy + '_,
-    impl Fn(u32, u32) -> bool + Copy + '_,
-) {
-    let subject = move |at: u32| parsed.get(at as usize).and_then(Option::as_deref);
-    (
-        move |earlier: u32, later: u32| match (subject(earlier), subject(later)) {
-            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
-            _ => false,
-        },
-        move |earlier: u32, later: u32| match (subject(earlier), subject(later)) {
-            (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
-            _ => false,
-        },
-    )
+) -> impl Fn(u32, u32) -> bool + Copy + '_ {
+    read_joins(move |at: u32| parsed.get(at as usize).and_then(Option::as_deref))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
@@ -9026,9 +8972,7 @@ pub fn rank_search_joins(
 /// database sequence (no `hit`) of another Seq-align id or that is no copy of `shown`'s record
 /// (`joins_as_copy`; `parsed` holds one record for two Seq-align ids whose lookups give one
 /// sequence, but each id loads by itself, and the section takes the row that the loads give,
-/// [`HitLoads::anchored_row_in`]), which only the reread after a sort shows in that hit
-/// (`rejoins_in_hit` of a search; blast_formatter's reread by the Seq-align ids: its Seq-id is
-/// another, whose Bioseq the scope gives), or another subject of blast_formatter's hits
+/// [`HitLoads::anchored_row_in`]), or another subject of blast_formatter's hits
 /// ([`ParsedSubject::in_hit`]), which makes one subject of each
 /// Bioseq that the Seq-align ids find: also each definition line's of one database sequence
 /// (`bioseq_line`; NCBI BLAST+ 2.17.0 labels the rows of `gb|AAA00001.1|` and `gb|AAA00001|` of
@@ -12142,10 +12086,6 @@ pub struct HitLoads {
     /// The number of the reports given that NCBI's run reaches, where a report's load ended it
     /// (`None`: the run reaches every one).
     reached: Option<usize>,
-    /// Where a load of a pairwise report ended the run, how many of the query's first hits hold
-    /// those of the description lines that the report had written ([`HitLoads::joining_hits`]);
-    /// `None` for a report of several results ([`CallReads::several_results`]).
-    ended_lines: Option<usize>,
     /// Whether the run ended at the arrival of report `reached`, after its batch's prefetch: the
     /// held report before it threw (`CallReads::held`; [`HitLoads::prefetches`]); not where it
     /// threw before that prefetch (`CallReads::held_made_first`).
@@ -12414,12 +12354,6 @@ pub struct CallReads {
     /// takes the walk's state as it is ([`WalkIds::walk`], [`ScopeRecord::take_walk`]). False
     /// elsewhere: a call of psiblast's rounds notes its one batch, the search of all queries none.
     pub walk_goes_on: bool,
-    /// Whether a report shows several results of its query, one after another (PHI-BLAST's, one per
-    /// pattern occurrence): the places of the hits in its reads are not those in the query's hit
-    /// list, and the results before the one whose load ended the run have their alignments, so the
-    /// lines of such a report do not tell which hits of that list it shows
-    /// ([`HitLoads::joining_hits`]).
-    pub several_results: bool,
 }
 
 /// A subject of another call of a query batch that the batch's one prefetch loads
@@ -13302,9 +13236,6 @@ impl HitLoads {
                         (ended, &mut *walk),
                         (&mut loaded, &mut passed, &mut counted, &mut found_keys),
                     );
-                    if call.several_results {
-                        loads.ended_lines = None;
-                    }
                     continue;
                 }
                 ReportKeys::Entries(subjects) => subjects,
@@ -14468,14 +14399,8 @@ impl HitLoads {
                 .description_end(described.iter().copied(), |load| {
                     matches!(describe(load), Read::Throws)
                 });
-            // The hits of the lines written before an end (`HitLoads::joining_hits`): psiblast's
-            // two-part table does not show its lines in the order of the hits, hence the last hit.
-            let lines = |written: &[(usize, usize)]| {
-                (written.iter().map(|&(hit, _)| hit).max()).map_or(0, |last| last + 1)
-            };
-            if let Some(end) = description_end {
+            if description_end.is_some() {
                 ended.set(true);
-                self.ended_lines = Some(lines(&reads.described[..end]));
             } else {
                 // The description lines that the end above did not read (all, without `-html`; where `-html`
                 // read them all, no line threw, and the loop reads them again, which changes nothing:
@@ -14495,7 +14420,6 @@ impl HitLoads {
                     read(load);
                 }
                 ended.set(end.is_some());
-                self.ended_lines = end.map(|_| lines(&reads.described));
             }
         }
         if rows {
@@ -14650,7 +14574,6 @@ impl HitLoads {
             refused: self.refused,
             mixed: self.mixed.into_iter().filter_map(&key).collect(),
             reached: self.reached,
-            ended_lines: self.ended_lines,
             ended_at_arrival: self.ended_at_arrival,
             prefetched: self.prefetched.renamed(&key),
             read_alone: self.read_alone.into_iter().filter_map(&key).collect(),
@@ -14864,31 +14787,8 @@ impl HitLoads {
         self.reached.is_none_or(|reached| report < reached)
     }
 
-    /// Whether the call holds its reports ([`CallReads::held`]): the walk joins their `Hit`s by
-    /// the subjects' own records (`held_hits`).
-    pub fn holds_reports(&self) -> bool {
-        self.scoped.by_making
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
     // `RunLoads`)
-    /// How many of the first hits of the report `report` (counted from 0, in the order that the
-    /// report shows them) NCBI's output can show joined with the next, for the check of the hits
-    /// that NCBI joins and LOSAT does not (`common::database::check_joined_hits`): every one
-    /// (`usize::MAX`) where the run goes on after the report, none where the run does not reach it
-    /// ([`HitLoads::reaches`]). A pairwise report whose load ended the run wrote its description
-    /// lines up to there and no alignment ([`AfterThrow::alignment_end`]; with `-html` the lines
-    /// before the one that threw, [`AfterThrow::description_end`]), so the hits of those lines;
-    /// every one for a report of several results, which may have written the lines and alignments
-    /// of those before ([`CallReads::several_results`]), and for the other writers' reports.
-    pub(crate) fn joining_hits(&self, report: usize) -> usize {
-        match self.reached {
-            Some(reached) if report >= reached => 0,
-            Some(reached) if report + 1 == reached => self.ended_lines.unwrap_or(usize::MAX),
-            _ => usize::MAX,
-        }
-    }
-
     /// Whether NCBI's run reaches the prefetch of the batch of report `report` (or of the
     /// stopping batch after the reports, numbered after them), and the reads after the report
     /// before it: as [`HitLoads::reaches`], and also where the run ended at that report's arrival

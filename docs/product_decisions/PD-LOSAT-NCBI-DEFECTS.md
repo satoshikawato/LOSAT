@@ -6517,10 +6517,8 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
 - A reported sequence whose id NCBI's lookup finds as another sequence first: NCBI writes that
   sequence's names, in every program but BLASTN also its identities (for the same record with
   other tax ids, its tax ids).
-- Following hits whose ids NCBI takes for one sequence, other than copies of one record (which
-  LOSAT shows in one hit as NCBI does): NCBI shows them as one hit, writes their tabular `qcovs`
-  and `qcovus` as one subject's, and PSIBLAST's cut to `-max_target_seqs` counts them as one
-  subject.
+- (Ended by `PD-LOSAT-NCBI-DEFECTS #PRNUM`: following hits whose ids NCBI takes for one sequence,
+  other than copies of one record, are two hits in LOSAT.)
 - A reported sequence with the id, or the display id of its description line (outfmt 0 to 4 of
   BLASTP, PSIBLAST and RPSBLAST, 1 to 4 of BLASTN and TBLASTN since version 1.28, of BLASTX and
   TBLASTX since version 1.39), of a query read with `-parse_deflines` in the query batch that

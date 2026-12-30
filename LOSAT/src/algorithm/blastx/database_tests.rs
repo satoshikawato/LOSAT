@@ -191,7 +191,6 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     let parsed = crate::report::db_subject::records_joined_in_hit();
     let reading = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
-        joining_sorts: [None; 2],
         shown: crate::report::db_subject::Shown {
             descriptions: 500,
             alignments: 250,
@@ -248,7 +247,6 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             false,
             false,
             false,
-            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,
@@ -336,7 +334,6 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             false,
             false,
             false,
-            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,

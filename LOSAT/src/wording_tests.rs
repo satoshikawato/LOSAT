@@ -898,6 +898,58 @@ fn internal_names_are_one_to_one_and_losats_words() {
     }
 }
 
+// `internal_names_bytes` copies a run of bytes that no rule reads at once: its text is the one of
+// the rules asked at every byte, for each NCBI text of the table, a serial getter, a byte's post
+// and a gap modifier's warning, whole and cut short, alone and between bytes that start a rule
+// and bytes that do not.
+#[test]
+fn internal_names_are_replaced_as_by_the_rules_at_every_byte() {
+    fn at_every_byte(text: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < text.len() {
+            let rest = &text[i..];
+            if let Some(kept) = kept_piece(&out, rest) {
+                out.extend_from_slice(&rest[..kept]);
+                i += kept;
+            } else if let Some((ncbi, losat)) = internal_name(rest) {
+                out.extend_from_slice(losat.as_bytes());
+                i += ncbi.len();
+            } else if let Some((ncbi, losat)) = serial_getter(rest) {
+                out.extend_from_slice(&losat);
+                i += ncbi;
+            } else {
+                out.push(rest[0]);
+                i += 1;
+            }
+        }
+        out
+    }
+    let getter = "CUser_field::C_Data::GetStr(): Invalid choice selection: \
+                  NCBI-General::User-field.data.int";
+    let quoted = "Bad char [0x1] in string at byte 20 \u{1}CFastaReader: x";
+    let modifier = "Unknown gap-type: CFastaReader: x";
+    assert_ne!(internal_names_text(getter), getter);
+    assert_eq!(internal_names_text(quoted), quoted);
+    assert_eq!(internal_names_text(modifier), modifier);
+    let mut pieces = vec![getter, quoted, modifier];
+    pieces.extend(INTERNAL_NAMES.iter().flat_map(|s| s.iter()).map(|e| e.0));
+    for piece in pieces {
+        let piece = piece.as_bytes();
+        for before in ["", "x", " ", "\n", "B", "C", "U", "Warning: a query BCU "] {
+            for after in ["", "x", "\n", "C", " Bad CUB text\nCFastaReader: y"] {
+                for cut in [&piece[..1], &piece[..piece.len() - 1], piece, &piece[1..]] {
+                    let text = [before.as_bytes(), cut, after.as_bytes()].concat();
+                    let losat = at_every_byte(&text);
+                    let got = internal_names_bytes(&text);
+                    assert_eq!(got, losat, "{:?}", String::from_utf8_lossy(&text));
+                    assert_eq!(matches!(got, Cow::Borrowed(_)), losat == text);
+                }
+            }
+        }
+    }
+}
+
 // `internal_name` (the entries of the text's first two bytes, `INTERNAL_NAMES_BY_PAIR`) finds
 // the entry that the first match over the whole table in its order finds: on each cut of each
 // NCBI text, each NCBI text with bytes after it or with another NCBI text after it, and at each

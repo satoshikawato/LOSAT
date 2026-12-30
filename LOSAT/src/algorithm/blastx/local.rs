@@ -1113,6 +1113,11 @@ fn write_run(
             .zip(refusals.iter())
             .all(|(options, refusal)| refusal.refused() || options.outfmt == 11);
         let checks_finds = !archive_alone || query_range.is_some();
+        // The run's scopes as the batch numbers its queries, for the finds and the observer.
+        let run_scopes = query_scopes.borrow();
+        let call_scopes = run_scopes
+            .as_ref()
+            .map(|scopes| scopes.numbered_from(queries_before));
         let found = match shown {
             ShownSubjects::Fasta { parsed, .. } if database.is_none() && checks_finds => {
                 super::native::check_subject_finds(
@@ -1120,10 +1125,7 @@ fn write_run(
                     (&parsed.subjects, subject_finds.map(|(_, records)| records)),
                     results,
                     queries,
-                    query_scopes
-                        .borrow()
-                        .as_ref()
-                        .map(|scopes| scopes.numbered_from(queries_before)),
+                    call_scopes,
                     (search_options, &mut *refusals),
                 )?
             }
@@ -1147,15 +1149,20 @@ fn write_run(
             false => None,
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
-        // The statistics of each query of the batch for the observer.
+        // The statistics and the messages of each query of the batch for the observer.
         if let Some(observer) = observer.as_deref_mut() {
             super::blast_xml::observe_query_stats(
                 search_options,
                 results,
+                (
+                    queries,
+                    crate::blastinput::query_batch::repeat_slice_from(call_scopes),
+                ),
                 queries_before,
                 &mut *observer,
             );
         }
+        drop(run_scopes);
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:289-290
         // Whether a format of the batch wrote the warnings that the formats share. This is
         // LOSAT's own: NCBI's command line writes one format. The first format that is written

@@ -15,6 +15,7 @@ mod format_refusal;
 mod later_warnings;
 mod outfmt13_14;
 mod phi;
+mod query_messages;
 mod record_names;
 mod scope_spans;
 mod several_formats;

@@ -540,7 +540,7 @@ pub(super) fn render(
     // (`QueryWarnings::subject_read`).
     query_reads: &[crate::report::query_warnings::QueryReads],
     ranges: &ReportRanges<'_>,
-    xml_values: super::blast_xml::XmlValues,
+    xml_values: super::blast_xml::XmlValues<'_>,
     xml_taxa: super::database::XmlTaxa,
     out: Option<&std::path::Path>,
     archive: Option<&super::archive::ArchiveRender<'_>>,
@@ -1137,6 +1137,11 @@ pub(super) fn render(
         );
         for (q_idx, stats) in stats.into_iter().enumerate() {
             observer.query_stats(q_idx, stats);
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+        // The messages of each query's result, those of its warning (an empty list for none).
+        if let Some(messages) = xml_values.messages {
+            messages.hand_over(query_records.len(), observer);
         }
     }
     // What the archive reads of the report's data.

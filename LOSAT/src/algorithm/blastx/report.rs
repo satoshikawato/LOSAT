@@ -1996,7 +1996,7 @@ pub(super) fn query_warning_cold(
     bytes.extend_from_slice(b": ");
     // Each message in LOSAT's words (`crate::wording::internal_names_bytes`: a read past an
     // earlier record's end; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), in this order.
-    for message in &messages {
+    for message in crate::report::query_warnings::sorted_query_messages(&messages) {
         bytes.extend_from_slice(&crate::wording::internal_names_bytes(message.as_bytes()));
         bytes.push(b' ');
     }

@@ -19,11 +19,10 @@ use crate::utils::matrix::{
 /// NCBI's `BLAST_SCORE_MAX`.
 const BLAST_SCORE_MAX: i32 = i16::MAX as i32;
 
-/// The status of NCBI's score block for a name without a table and without a file that it can
-/// open.
-const NOT_FOUND: i32 = -1;
-/// The status of NCBI's score block for a file that its reader does not take.
-const NOT_A_MATRIX: i32 = 2;
+/// NCBI's error of the score block for a name without a table and without a file that it can open.
+pub(crate) const UNKNOWN_MATRIX: &[u8] = b"Unknown error code -1";
+/// NCBI's error of the score block for a file that its reader does not take.
+const NOT_A_MATRIX: &[u8] = b"Unknown error code 2";
 
 /// What NCBI's score block makes of the `-matrix` name of an ungapped search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,16 +137,16 @@ pub(crate) fn batch_error(
         (UngappedMatrix::IdentityNamed, _) => Ok(BlockScores::identity()),
         (UngappedMatrix::Unknown, Some(file)) => match std::fs::read(file) {
             Ok(text) => BlockScores::read(&text),
-            Err(_) => Err(NOT_FOUND),
+            Err(_) => Err(UNKNOWN_MATRIX),
         },
-        (UngappedMatrix::Unknown, None) => Err(NOT_FOUND),
+        (UngappedMatrix::Unknown, None) => Err(UNKNOWN_MATRIX),
     };
     let scores = match scores {
         Ok(scores) => scores,
-        Err(status) => {
-            return Some(crate::blastinput::app::engine_error(score_block_message(
-                status, messages,
-            )))
+        Err(error) => {
+            return Some(crate::blastinput::app::engine_error(
+                score_block_message_of(&[error.to_vec()], messages),
+            ))
         }
     };
     match has_valid_context(&scores) {
@@ -211,7 +210,7 @@ impl BlockScores {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1351-1489
     // (`BlastScoreBlkProteinMatrixRead`)
-    /// The scores of the matrix file `text`, or NCBI's status for a file that is not a matrix: a
+    /// The scores of the matrix file `text`, or NCBI's error for a file that is not a matrix: a
     /// line of letters, then a line for each letter with a score, or `na`, for the letters of the
     /// first line in their order (a line may end early); `#` starts a comment, a blank line is
     /// skipped, and every line has at most 513 bytes and its newline.
@@ -220,12 +219,12 @@ impl BlockScores {
     /// and a score of a letter that is not ASCII, which NCBI writes out of its arrays' bounds, are
     /// not a matrix here; a score that rounds to `BLAST_SCORE_MAX`, which NCBI leaves out of the
     /// highest score and then counts past its array's end, has no frequency (`is_valid_context`).
-    fn read(text: &[u8]) -> Result<Self, i32> {
+    fn read(text: &[u8]) -> Result<Self, &'static [u8]> {
         /// NCBI's line buffer without the NUL at its end.
         const LINE: usize = 514;
         let mut rest = text;
         // The words of the next line that is not blank; `None` at the file's end.
-        let mut next_line = || -> Result<Option<Vec<&[u8]>>, i32> {
+        let mut next_line = || -> Result<Option<Vec<&[u8]>>, &'static [u8]> {
             while !rest.is_empty() {
                 let end = rest
                     .iter()
@@ -294,7 +293,7 @@ impl BlockScores {
     }
 
     /// The score of the word `word` of a matrix file.
-    fn score_of(word: &[u8]) -> Result<i32, i32> {
+    fn score_of(word: &[u8]) -> Result<i32, &'static [u8]> {
         if word.eq_ignore_ascii_case(b"na") {
             return Ok(BLAST_SCORE_MIN);
         }
@@ -337,36 +336,36 @@ impl BlockScores {
     }
 }
 
-/// NCBI's error of a query batch whose score block cannot load the `-matrix` of an ungapped search
-/// (BLASTX's `blastx::query_setup::unknown_matrix_message`, BLASTP's `unknown_matrix_message`), for
-/// queries given by the messages that each has besides the error (BLASTP's queries hold the O
-/// warning of a protein reader as well as `Sequence contains no data`, and its records are
-/// another type): each query's error, then its messages as warnings,
-/// sorted and without repeats as NCBI keeps them (`TSearchMessages::RemoveDuplicates`,
-/// `report::query_warnings::sorted_query_messages`).
+/// The error of a matrix that NCBI's loader does not know.
+pub(crate) const UNKNOWN_MATRIX: &[u8] = b"Unknown error code -1";
+
+/// NCBI's error of a query batch whose score block posts `errors` for each query (`batch_error`'s
+/// one, or those of a profile database: `rps_search::scoring::RpsScoring::of`), for queries given by
+/// the messages that each has besides them (BLASTP's queries hold the O warning of a protein reader as
+/// well as `Sequence contains no data`, and its records are another type than BLASTX's): each
+/// query's errors, then its messages as warnings, sorted and without repeats as NCBI keeps them
+/// (`TSearchMessages::RemoveDuplicates`, `report::query_warnings::sorted_query_messages`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (cited at
-/// `blastx::query_setup::unknown_matrix_message`: the text is `search_messages.ToString()`, every
+/// `blastx::query_setup::score_block_message`: the text is `search_messages.ToString()`, every
 /// message of each query)
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:919-926
-pub(crate) fn unknown_matrix_message_of(messages: impl IntoIterator<Item = Vec<String>>) -> String {
-    score_block_message(NOT_FOUND, messages)
-}
-
-/// `unknown_matrix_message_of` for the status `status` of the score block: `NOT_FOUND`, or
-/// `NOT_A_MATRIX` for a file that NCBI's reader does not take.
-fn score_block_message(status: i32, messages: impl IntoIterator<Item = Vec<String>>) -> String {
+pub(crate) fn score_block_message_of(
+    errors: &[Vec<u8>],
+    messages: impl IntoIterator<Item = Vec<String>>,
+) -> Vec<u8> {
     use crate::ncbi_exception::Severity;
     use crate::report::query_warnings::push_search_message;
-    let error = format!("Unknown error code {status}");
     let mut message = Vec::new();
     for query in messages {
-        push_search_message(&mut message, Severity::Error, error.as_bytes());
+        for error in errors {
+            push_search_message(&mut message, Severity::Error, error);
+        }
         for warning in crate::report::query_warnings::sorted_query_messages(&query) {
             push_search_message(&mut message, Severity::Warning, warning.as_bytes());
         }
     }
-    String::from_utf8(message).expect("messages of text are text")
+    message
 }
 
 #[cfg(test)]

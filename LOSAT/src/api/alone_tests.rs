@@ -1712,10 +1712,11 @@ fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
     );
 }
 
-/// An observer that keeps the queries whose statistics (`FormatObserver::query_stats`) and whose
-/// pattern positions (`FormatObserver::phi_pattern_positions`) it is given.
+/// An observer that keeps the queries whose statistics (`FormatObserver::query_stats`), whose
+/// pattern positions (`FormatObserver::phi_pattern_positions`) and whose messages
+/// (`FormatObserver::search_messages`, with their number) it is given.
 #[derive(Default)]
-struct Stats(Vec<usize>, Vec<usize>);
+struct Stats(Vec<usize>, Vec<usize>, Vec<(usize, usize)>);
 
 impl FormatObserver for Stats {
     fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
@@ -1729,14 +1730,26 @@ impl FormatObserver for Stats {
     fn phi_pattern_positions(&mut self, query: usize, _positions: Vec<u64>) {
         self.1.push(query);
     }
+
+    fn search_messages(
+        &mut self,
+        q_idx: usize,
+        messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+        self.2.push((q_idx, messages.len()));
+    }
 }
 
-// The call's hit list and the search's own events (no format's, here the queries' statistics
-// and pattern positions) come once: from the shared search where it gave them, else from the runs alone after those that
-// the call's searches gave, where the shared search ended at an error of its own (K10's archive
-// bail, K12's prefetch limit, TX17's outfmt 17) before giving them all. Each search of the
-// script gives two hit lists, each after its query's statistics; the shared search gives none
-// (`before`) or the first only before its error, or both where a format diverges.
+// The call's hit list and the search's own events (no format's, here the queries' statistics,
+// messages and pattern positions) come once: from the shared search where it gave them, else from
+// the runs alone after those that the call's searches gave, where the shared search ended at an
+// error of its own (K10's archive bail, K12's prefetch limit, TX17's outfmt 17) before giving them
+// all. Each search of the script gives two hit lists, each after its query's statistics; the
+// shared search gives none (`before`) or the first only before its error, or both where a format
+// diverges. The second query has a message in the scope of a run alone only (as outfmt 5's, where
+// it repeats an earlier batch's id): an event for each query, also with an empty list, keeps the
+// counts of the two searches alike, so that no event of the run alone passes after the shared
+// search's.
 #[test]
 fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
     for before in [Some(0), Some(1), None] {
@@ -1770,6 +1783,13 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
                     }
                     if let Some(observer) = outputs.observer.as_deref_mut() {
                         observer.query_stats(query, XmlStats::NONE);
+                        let messages = match place.is_some() && query == 1 {
+                            true => crate::report::query_warnings::search_messages(&[
+                                "a message of the run alone".to_string(),
+                            ]),
+                            false => Vec::new(),
+                        };
+                        observer.search_messages(query, messages);
                         observer.phi_pattern_positions(query, vec![1]);
                     }
                     if let Some(hits) = outputs.hits.as_deref_mut() {
@@ -1790,6 +1810,13 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
         assert_eq!(lists, 2, "{before:?}: each hit list once");
         assert_eq!(stats.0, [0, 1], "{before:?}: each query's statistics once");
         assert_eq!(stats.1, [0, 1], "{before:?}: each query's positions once");
+        // Those of the search that gave the query's event first.
+        let of_second = usize::from(before.is_some());
+        assert_eq!(
+            stats.2,
+            [(0, 0), (1, of_second)],
+            "{before:?}: each query's messages once"
+        );
     }
 }
 

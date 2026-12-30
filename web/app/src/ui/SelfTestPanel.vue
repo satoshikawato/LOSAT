@@ -3,7 +3,6 @@
 // cancels the self-test here (application/self-test.ts), and reads what each of its searches gave. A screen reader is told
 // that it started, how it ended, and why it did not start, once each; the table's changes are not told.
 import { computed, ref, useId, watch } from 'vue';
-import type { HeldBySession } from '../application/attention';
 import type { SelfTest, SelfTestCase } from '../application/self-test';
 import { adviceSentence, problemSentence } from '../application/self-test-words';
 import { programById } from '../domain/programs';
@@ -19,8 +18,8 @@ const props = defineProps<{
   version: string;
   /** Undefined in a page of no release (`vite dev`). */
   release: string | undefined;
-  /** What this session holds that a reload loses. */
-  held: HeldBySession;
+  /** Whether runs hold results, which a reload loses. */
+  resultsHeld: boolean;
 }>();
 defineEmits<{ close: [] }>();
 const NCBI_BLAST = `NCBI BLAST+ ${NCBI_BLAST_VERSION}`;
@@ -43,7 +42,7 @@ defineExpose({
 
 const state = useStore(props.selfTest.state);
 const active = computed(() => state.value.status === 'loading' || state.value.status === 'running');
-const problem = computed(() => (active.value || state.value.problem === undefined ? undefined : problemSentence(state.value.problem, props.held)));
+const problem = computed(() => (active.value || state.value.problem === undefined ? undefined : problemSentence(state.value.problem, props.resultsHeld)));
 /** How far it is, then how it ended. */
 const summary = computed(() => {
   const { cases, summary: ended } = state.value;
@@ -122,7 +121,7 @@ const report = computed(() =>
     </div>
     <div v-if="different.length + failed.length > 0" class="warning" data-testid="self-test-advice">
       <p>
-        {{ adviceSentence(different.length > 0, held) }} If it ends the same way, use another browser, and please report it
+        {{ adviceSentence(different.length > 0, resultsHeld) }} If it ends the same way, use another browser, and please report it
         with the text below at <a :href="ISSUES" target="_blank" rel="noopener">{{ ISSUES.replace('https://', '') }}</a>.
       </p>
       <pre role="group" aria-label="Text for the report" data-testid="self-test-report">{{ report }}</pre>

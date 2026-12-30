@@ -245,9 +245,9 @@ fn matrix_error(
     )
 }
 
-/// NCBI's error of a query batch whose score block cannot load the `-matrix` of an ungapped search
-/// (a name its matrix loader does not know: `matrix_error`): the message of each query
-/// of the batch, a query without letters with its own after it.
+/// NCBI's error of a query batch whose score block posts `errors` for each query (RPSTBLASTN's of a
+/// database's `.aux`, `RpsVolumeError::ScoreBlock`): the errors of each query of the batch, a query
+/// without letters with its own after them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (the score block of
 /// the batch: a name that the matrix loader does not know fails with -1, blast_stat.c:1679-1680,
@@ -257,14 +257,17 @@ fn matrix_error(
 /// without letters keeps its `Sequence contains no data` (blast_setup_cxx.cpp:631-638) after the
 /// error, which `RemoveDuplicates` sorts first (`CSearchMessage::operator<`,
 /// blast_types.hpp:295-304), as TBLASTX's (`tblastx/blast_engine/run_impl.rs`) and TBLASTN's
-/// (`tblastn/stage_d_pipeline.rs`): the text of `common::unknown_matrix::unknown_matrix_message_of`.
+/// (`tblastn/stage_d_pipeline.rs`): the text of `common::unknown_matrix::score_block_message_of`.
 /// A query whose ids repeat an earlier record's and that NCBI reads past that record's end (the
 /// batch's view of it, `FastaRecord::repeat_query`) keeps the failure of its read
 /// (`query_batch::RepeatQuery::message`) in place of the message of its letters, which NCBI never
 /// reads: in BLASTX's batch views and in RPSTBLASTN's failure of a database without a matrix name
-/// (`rpstblastn::search`, `RpsVolumeError::NoMatrix`) alike.
-pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
-    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(set_up_messages(records))
+/// (`rpstblastn::search`, `RpsVolumeError::ScoreBlock`) alike.
+pub(crate) fn score_block_message(errors: &[Vec<u8>], records: &[FastaRecord]) -> Vec<u8> {
+    crate::algorithm::common::unknown_matrix::score_block_message_of(
+        errors,
+        set_up_messages(records),
+    )
 }
 
 /// The messages that each query of the batch `records` has from its set-up, beside the error of

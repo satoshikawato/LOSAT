@@ -508,6 +508,8 @@ describe('the message of a press, on the Search tab', () => {
         world.onQueued();
         return { ok: true, runIds: ['run'] };
       },
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher,
       now: () => 0,
       debounceMs: 0,

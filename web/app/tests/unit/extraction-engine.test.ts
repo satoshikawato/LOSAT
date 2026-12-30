@@ -1,7 +1,7 @@
 // The FASTA files of the hits of real searches (domain/extraction.ts, application/residues.ts and sequence-files.ts): the
 // built serial reactor reads the inputs, searches them and reads the letters again, in Node (support/node-engine.ts). The
 // sequences of every HSP are compared (support/extraction-check.ts) with the letters that the test wrote
-// (support/fasta-writer.ts) and with qseq and sseq, for each program, strand and frame.
+// (support/fasta-writer.ts) and with sseq, for each program, strand and frame.
 // It needs LOSAT_WEB_REACTORS.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { InputRole, ProgramId } from 'losat/domain';
@@ -44,7 +44,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
   });
 
   const search = (program: ProgramId, { query, subject }: Readonly<Record<InputRole, Input>>, parameters: SearchRequest['parameters'] = []) =>
-    searched(session, { program, query: { text: query.text }, subject: { text: subject.text }, parameters }, { query: query.letters, subject: subject.letters });
+    searched(session, { program, query: { text: query.text }, subject: { text: subject.text }, parameters }, subject.letters);
 
   it('BLASTN: both strands, gaps, U and lower case', async () => {
     const random = seeded(101);
@@ -59,9 +59,8 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
       subject: fasta(1, [[null, near], ['far', far], ['long', long], ['short', short]], NOISY, 2),
     });
     const seen = await checkExtraction(run);
-    expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
-    expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
-    expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
+    expect(seen.strands).toEqual(new Set(['plus', 'minus']));
+    expect(seen.ends).toEqual(new Set(['none', 'left', 'right', 'both']));
     expect(seen.gaps).toBeGreaterThan(1);
     expect(new Set(run.hsps.map((hsp) => hsp.s_idx))).toEqual(new Set([0, 1, 2, 3]));
   });
@@ -92,8 +91,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
       subject: fasta(2, [['late', late], ['early', early], ['two', two], ['middle', middle], ['short', other.slice(5, 70)]], NOISY, 2),
     });
     const seen = await checkExtraction(run);
-    expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
-    expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
+    expect(seen.ends).toEqual(new Set(['none', 'left', 'right', 'both']));
     expect(seen.gaps).toBeGreaterThan(1);
     expect(new Set(run.hsps.map((hsp) => hsp.s_idx))).toEqual(new Set([0, 1, 2, 3, 4]));
   });
@@ -109,7 +107,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
     // The hit before the subject's location is not searched; the other is at its place in the whole record.
     expect(run.hsps.every((hsp) => Math.min(hsp.s_start, hsp.s_end) > 1500)).toBe(true);
     const seen = await checkExtraction(run);
-    expect(seen.strands.subject).toEqual(new Set(['minus']));
+    expect(seen.strands).toEqual(new Set(['minus']));
   });
 
   it('BLASTP: two subjects of one ID are each their own record', async () => {
@@ -120,7 +118,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
     const run = await search('blastp', { query: fasta(2, [['p', query]]), subject: fasta(2, [['same first one', first], ['same second one', second]]) });
     expect(new Set(run.hsps.map((hsp) => hsp.s_idx))).toEqual(new Set([0, 1]));
     const seen = await checkExtraction(run);
-    expect(seen.records.subject).toEqual(new Set([0, 1]));
+    expect(seen.records).toEqual(new Set([0, 1]));
   });
 
   it('PSI-BLAST: the sequences of each round', async () => {
@@ -159,7 +157,8 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
       );
       const seen = await checkExtraction(run);
       expect(seen.frames).toEqual(new Set(FRAMES.map((frame) => `${frame}/0`)));
-      expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
+      // The short proteins are shorter than their flanks, and the long ones have room for them.
+      expect([...seen.ends]).toEqual(expect.arrayContaining(['none', 'both']));
       expect(seen.gaps).toBeGreaterThan(1);
     });
 
@@ -176,7 +175,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
       );
       const seen = await checkExtraction(run);
       expect(seen.frames).toEqual(new Set(FRAMES.map((frame) => `0/${frame}`)));
-      expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
+      expect(seen.ends).toEqual(new Set(['none', 'left', 'right', 'both']));
       expect(seen.gaps).toBeGreaterThan(1);
     });
   }
@@ -195,8 +194,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
       );
       const seen = await checkExtraction(run);
       for (const q of FRAMES) for (const s of FRAMES) expect(seen.frames).toContain(`${q}/${s}`);
-      expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
-      expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
+      expect(seen.ends).toEqual(new Set(['none', 'left', 'right', 'both']));
     });
   }
 

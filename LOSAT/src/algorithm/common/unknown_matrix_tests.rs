@@ -62,7 +62,7 @@ fn another_file_has_the_status_of_ncbis_reader() {
         "A R\nA 1 1\nR 1 \0\n",
         "A R\n\u{e9} 1 1\nR 1 1\n",
     ] {
-        assert_eq!(read(text), Err(2), "{text:?}");
+        assert_eq!(read(text), Err(NOT_A_MATRIX), "{text:?}");
     }
 }
 

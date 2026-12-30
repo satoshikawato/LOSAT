@@ -1,0 +1,62 @@
+name: SPD-ARM scan2
+on:
+  push:
+    branches: ['bench/spd-arm-scan2']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [dev, head]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: The pull request's sources
+        if: matrix.arm != 'dev'
+        run: |
+          git fetch -q --depth=1 origin 054335dc22219dd57c6d89e6b6263f7d74c21ce5 && git checkout -q FETCH_HEAD
+          git log -1 --format=%H; git diff --stat
+      - run: cd LOSAT && cargo build --release --locked --bin losat
+      - run: |
+          mkdir out && cp LOSAT/target/release/losat out/losat-${{ matrix.arm }}
+          sha256sum out/*; lscpu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bin-${{ matrix.arm }}
+          path: out/
+          retention-days: 14
+  run:
+    needs: [build]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [one, few, bx]
+        copy: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, sparse-checkout: bench/arm}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {path: art}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: {name: work, path: art/work, run-id: 52539993254, github-token: '${{ github.token }}'}
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq time "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          chmod +x art/bin-*/losat-*
+          mkdir res; lscpu | tee res/cpu.txt; sha256sum art/bin-*/* | tee res/bin.txt
+          python3 -u bench/arm/scan2.py art/work res ${{ matrix.part }} art/bin-dev/losat-dev art/bin-head/losat-head | tee res/log.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: 'res-${{ matrix.part }}-${{ matrix.copy }}', path: res/, retention-days: 30}

@@ -14,7 +14,7 @@ LOSAT gives the tag the measurement ID and nothing else. By default the tag then
 | What | Google's page |
 |---|---|
 | With every event: the page's address and title, the address of the page before it, the language, the screen size | [Automatically collected events](https://support.google.com/analytics/answer/9234069) |
-| The browser, the operating system and the kind of device; an approximate place, such as the country and the city | [Data collection](https://support.google.com/analytics/answer/11593727), [user dimensions](https://support.google.com/analytics/answer/9268042) |
+| The browser, the operating system and the kind of device. Google also works out an approximate place, such as the country and the city, from the IP address | [Data collection](https://support.google.com/analytics/answer/11593727), [user dimensions](https://support.google.com/analytics/answer/9268042) |
 | A random number that stands for this browser | [Data collection](https://support.google.com/analytics/answer/11593727) |
 | Events: the first visit, the start of a session, a view of the page, how long the page was in use | [Automatically collected events](https://support.google.com/analytics/answer/9234069) |
 
@@ -33,7 +33,7 @@ GA4's "enhanced measurement" is on for losat.app. With it the tag also looks for
 
 Measured on 2026-12-21 with Google's script for losat.app in Chromium, Firefox and WebKit, every request caught before it left
 the computer: the events held the page's address and title, the address and the words of the pressed links (licences, Google's
-page), the address of a form and the kind of its first field, times and the browser details of the first table. Sequences, their headers (with an e-mail address, a phone number and a postal address in one), file names, job
+page), the address of a form and the kind of its first field, times, the language, the screen size and the random number that stands for the browser. The requests also named the browser and the operating system. Sequences, their headers (with an e-mail address, a phone number and a postal address in one), file names, job
 titles, database names, accessions and search options were in none of them, as text, encoded or hashed.
 
 Sequences, their names, file names, job titles, search options and results do not go to Google. The tag runs in LOSAT's page and

@@ -60,5 +60,5 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <path class="ns" d="M498 186H334" marker-end="url(#an)"/>
 <text x="428" y="238" text-anchor="middle">page address,</text>
 <path class="ls" d="M334 246H496" marker-end="url(#al)"/>
-<text x="428" y="263" text-anchor="middle">browser type</text>
+<text x="428" y="263" text-anchor="middle">browser type, …</text>
 </svg>

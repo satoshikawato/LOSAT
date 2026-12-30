@@ -57,27 +57,36 @@ const SUBJECT = '>s1\nACGTACGTACGTAGCTAGCTAGCATCGATCGACTAGCTAGCATCGACTAGC\n';
 
 /**
  * Keeps the workers that the page starts, by their names ('losat-data', 'losat-engine'), so that a test can end one,
- * and counts those that the page ended itself (`endedWorkers`). With `holdEnd`, the page does not see that the first
- * Engine worker's search ended: for the page it goes on, however late the test acts (CI's Edge ended the search first).
+ * and counts those that the page ended itself (`endedWorkers`). With `holdEnds`, the page does not see that a search of
+ * the first `holdEnds` Engine workers ended, until `letSearchEnd`: for the page it goes on, however late the test acts
+ * (CI's Edge ended the search first).
  */
-async function keepWorkers(page: Page, { holdEnd = false } = {}): Promise<void> {
+async function keepWorkers(page: Page, { holdEnds = 0 } = {}): Promise<void> {
   await page.addInitScript((hold) => {
     const Native = window.Worker;
     const kept: Record<string, Worker[]> = {};
     const ended: Record<string, number> = {};
     const endedSet = new Set<Worker>();
-    Object.assign(window, { keptWorkers: kept, endedWorkers: ended, endedWorkerSet: endedSet });
+    const held: Array<() => void> = [];
+    let holding = true;
+    const letSearchEnd = (): void => {
+      holding = false;
+      for (const post of held.splice(0)) post();
+    };
+    Object.assign(window, { keptWorkers: kept, endedWorkers: ended, endedWorkerSet: endedSet, letSearchEnd });
     window.Worker = class extends Native {
       private readonly kind: string;
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
         this.kind = options?.name ?? '';
         (kept[this.kind] ??= []).push(this);
-        if (!hold || this.kind !== 'losat-engine' || kept[this.kind]!.length > 1) return;
+        if (this.kind !== 'losat-engine' || kept[this.kind]!.length > hold) return;
         // Set before the page's own listener: it runs first.
         this.addEventListener('message', (event: MessageEvent<{ type?: string; phase?: string } | null>) => {
-          const { type, phase } = event.data ?? {};
-          if (type === 'done' || (type === 'phase' && phase === 'finalizing')) event.stopImmediatePropagation();
+          const { data } = event;
+          if (!holding || !(data?.type === 'done' || (data?.type === 'phase' && data.phase === 'finalizing'))) return;
+          event.stopImmediatePropagation();
+          held.push(() => this.dispatchEvent(new MessageEvent('message', { data })));
         });
       }
       override terminate(): void {
@@ -86,7 +95,12 @@ async function keepWorkers(page: Page, { holdEnd = false } = {}): Promise<void> 
         super.terminate();
       }
     };
-  }, holdEnd);
+  }, holdEnds);
+}
+
+/** The page sees from now on that a search held by `holdEnds` ended, also one that ended before. */
+async function letSearchEnd(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { letSearchEnd: () => void }).letSearchEnd());
 }
 
 /**
@@ -824,7 +838,7 @@ async function startLongSearch(page: Page): Promise<void> {
 test('a search whose Data worker ended fails at once with what stopped, and its search ends', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   test.setTimeout(180_000);
-  await keepWorkers(page, { holdEnd: true });
+  await keepWorkers(page, { holdEnds: 1 });
   await startLongSearch(page);
   const engines = await endedByPage(page, 'losat-engine');
   await endWorker(page, 'losat-data');
@@ -839,7 +853,7 @@ test('a search whose Data worker ended fails at once with what stopped, and its 
 test('a search whose Engine worker ended fails with what stopped, and the next search runs', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   test.setTimeout(180_000);
-  await keepWorkers(page, { holdEnd: true });
+  await keepWorkers(page, { holdEnds: 1 });
   await watchKeepers(page);
   await startLongSearch(page);
   expect(await openKeeperLinks(page)).toBe(1);
@@ -847,7 +861,8 @@ test('a search whose Engine worker ended fails with what stopped, and the next s
   await waitStatus(page, 1, 'failed', 30_000);
   expect(await runMessage(page, 1)).toBe(`Run 1 failed: ${ENGINE_ENDED} It keeps no outputs.`);
   // The worker's threads and its keeper ended with it: the page ends its runtime at once. Before, the page waited for the
-  // keeper's answer for good, with the keeper's channel open (here in Chromium, Firefox and WebKit).
+  // keeper's answer for good, with the keeper's channel open (here in Chromium, Firefox and WebKit). A search that had
+  // ended before the worker did would not show that.
   await expect.poll(() => openKeeperLinks(page), { timeout: 15_000 }).toBe(0);
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
   await page.getByTestId('tab-search').click();
@@ -892,7 +907,7 @@ for (const [end, sentence] of [
   test(`the first search of a new Engine worker fails with what stopped when the worker ${end} during it`, async ({ page }) => {
     test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
     test.setTimeout(180_000);
-    await keepWorkers(page);
+    await keepWorkers(page, { holdEnds: 2 });
     // 1 thread: the search runs in the Engine worker itself, which takes no message until it ends.
     await longSearchForm(page, '1');
     await submit(page);
@@ -932,9 +947,10 @@ test('Cancel ends a search whose results are not organized', async ({ page }) =>
   // Without Web Locks on the page, the page cannot learn that the Data worker ended (its workers keep theirs): the run
   // waits for the commit of its results, as it does for a Data worker that does not answer.
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'locks', { configurable: true, get: () => undefined }));
-  await keepWorkers(page);
+  await keepWorkers(page, { holdEnds: 1 });
   await startLongSearch(page);
   await endWorker(page, 'losat-data');
+  await letSearchEnd(page);
   await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'finalizing', { timeout: 60_000 });
   // Before, a run that organizes its results had no Cancel.
   await expect(page.getByTestId('run-status-cancel')).toBeVisible({ timeout: 5_000 });

@@ -3133,12 +3133,13 @@ impl ParsedSubjects {
     /// (`HeaderReader::batch_start`), and ends the reads (`Ok`): the run raises it where it
     /// reaches that batch (`report_prep::prefetch_reported_subjects`, line RG-XT item X7-2h-U12,
     /// K-B). NCBI's reader error (`ErrorAfterBatchReports`) is returned, as the failure of its
-    /// batch. Off the reads' path: the reads match [`Self::read`]'s result as dev did (a wrapper
+    /// batch, and so is the end of a stopped call, which reads no more. Off the reads' path: the
+    /// reads match [`Self::read`]'s result as dev did (a wrapper
     /// that returned and moved each title cost the reads time, p4ab of 61a8bb1dd6, row spbp).
     #[cold]
     #[inline(never)]
     pub(super) fn hold(&mut self, error: anyhow::Error, batch: usize) -> Result<()> {
-        if error.is::<ErrorAfterBatchReports>() {
+        if error.is::<ErrorAfterBatchReports>() || error.is::<crate::utils::stop::Stopped>() {
             return Err(error);
         }
         self.refused = Some(Box::new(HeldTitleRefusal::of(batch, error)));

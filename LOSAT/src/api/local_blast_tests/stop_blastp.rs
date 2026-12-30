@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use super::stop_support::{step, stop_everywhere, watched, Case};
+use super::stop_support::{step, stop_everywhere, times_from_a_stop_at, watched, Case};
 use super::support::{read_records, temp_path};
 use crate::api::{run, validate, Error, Program, Search, StopSignal};
 use crate::lib_child_support;
@@ -70,6 +70,12 @@ fn a_stop_in_a_database_search_leaves_no_trace() {
         stopped("-db", 1, &[], case, &["database blocks"]);
         for threads in [2, 4] {
             stopped("-db", threads, &[], case, &["database window"]);
+        }
+        // The residues that the reports show are read again after the redo, one subject at a time.
+        for threads in [1, 2] {
+            let path = "shown subjects";
+            let [[all, read]] = times_from_a_stop_at(&search(threads, &[]), case, path, [path]);
+            assert!(all > 1 && read == 1, "{read} of {all} at {threads} threads");
         }
         let _ = std::fs::remove_dir_all(&folder);
     });

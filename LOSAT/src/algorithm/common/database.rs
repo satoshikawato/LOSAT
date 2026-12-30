@@ -3117,6 +3117,9 @@ pub(crate) struct HeaderReader<'a> {
     /// `LookupTexts::of`, asked at the first record found with other taxids or in another
     /// volume (`copy_of`).
     lookup_texts: std::cell::OnceCell<LookupTexts>,
+    /// The signal of the library call that makes the reads, looked at before each title
+    /// (`check_stop`).
+    signal: Option<crate::utils::stop::StopSignal>,
 }
 
 /// How a sequence of a database differs from another as the reports show them
@@ -4610,7 +4613,20 @@ impl<'a> HeaderReader<'a> {
             taxdb: std::cell::OnceCell::new(),
             source_names: Default::default(),
             lookup_texts: std::cell::OnceCell::new(),
+            signal: crate::utils::stop::current(),
         }
+    }
+
+    // No NCBI counterpart: NCBI does not look at the callback after its traceback.
+    /// The look at the call's stop signal before each title of a batch (`read_header`,
+    /// `read_header_without_lookup`): the final hit lists can name very many sequences.
+    #[inline]
+    fn check_stop(&self) -> Result<()> {
+        let stop = crate::utils::stop::Stop::of(&self.signal);
+        stop.check()?;
+        #[cfg(test)]
+        stop.note("titles");
+        Ok(())
     }
 
     /// The first of the batch's reads, in NCBI's order, of a record that holds a UTF8String where
@@ -5516,6 +5532,7 @@ pub(crate) fn read_header(
     query: usize,
     program: &str,
 ) -> Result<ReportedHeader> {
+    headers.check_stop()?;
     reported_header(
         headers,
         headers.db.read_header(ordinal),
@@ -5538,6 +5555,7 @@ pub(crate) fn read_header_without_lookup(
     query: usize,
     program: &str,
 ) -> Result<ReportedHeader> {
+    headers.check_stop()?;
     reported_header(
         headers,
         headers.db.read_header(ordinal),

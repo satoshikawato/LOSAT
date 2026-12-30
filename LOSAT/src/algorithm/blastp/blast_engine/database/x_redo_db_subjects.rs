@@ -228,7 +228,12 @@ impl ListedSubjects {
             })
             .collect();
         let mut shown: XShownEncoded = XShownEncoded::x_lend(length_only, &reads);
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         for &rank in &reads {
+            stop.check()?;
+            #[cfg(test)]
+            stop.note("shown subjects");
             // A subject without a buffer of the pool gets one of exactly its bytes. (A sequence
             // with a gap residue or a foreign byte never reaches a hit list:
             // `prepare_search_block` rejects its block.)

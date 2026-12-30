@@ -177,8 +177,9 @@ fn looks(search: &Search, case: &Case, whole: &Outcome) -> (Vec<usize>, Vec<&'st
 }
 
 /// Stops `search` at some of its looks (`looks`): the call gives `Stopped`, and the same search
-/// after it, on the same thread, the result of one on a thread that saw no stop. Gives the
-/// engine's paths that the search took.
+/// after it, on the same thread, the result of one on a thread that saw no stop. Of a database, a
+/// stop at the first title that the search reads leaves the others unread. Gives the engine's paths
+/// that the search took.
 pub(super) fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&'static str> {
     let whole =
         std::thread::scope(|scope| scope.spawn(|| collect(search, case)).join().expect("fresh"));
@@ -199,6 +200,10 @@ pub(super) fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&
             whole,
             "{name}: the search after a stop at look {at}"
         );
+    }
+    if case.database.is_some() {
+        let [[all, read]] = times_from_a_stop_at(search, case, "titles", ["titles"]);
+        assert!(read == 1 && all >= 1, "{name}: {read} of {all} titles");
     }
     took
 }

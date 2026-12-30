@@ -360,7 +360,7 @@ where
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1380-1381
-// The order of `sort_today` for indices that ascend, as both callers give them (`0..n`): with ties
+// The order of `sort_today` for indices that ascend (`0..n`, or a chunk of them): with ties
 // broken by the index the comparator is a total order whose one result is the stable order (module
 // doc, (S)), so an unstable sort gives it, and that one sorts in place: `sort_by` would take a
 // buffer of up to the size of the indices.

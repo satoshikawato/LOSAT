@@ -28,8 +28,8 @@
 //!    a comparator that reads only the two records, taken from an untouched copy of the list.
 //!    This path sorts the same initial indices (`x_link_sort::sort_indices`, which returns the
 //!    same order as that `sort_by`) and reads the records from the list itself, which is not
-//!    written during the sort: the same records at the same indices, so the same index order. The reference then wrote
-//!    `hits[dst] = original[indices[dst]]`; `apply_permutation_in_place` produces exactly that
+//!    written during the sort: the same records at the same indices, so the same index order.
+//!    The reference then wrote `hits[dst] = original[indices[dst]]`; `apply_permutation_in_place` produces exactly that
 //!    arrangement by walking each cycle of the permutation with swaps (after the walk of a cycle
 //!    every position `dst` of it holds the record that was at `indices[dst]`, and the cycle's
 //!    first record has travelled to the position that asks for it). No record is cloned, so no

@@ -3187,7 +3187,8 @@ impl LookupTexts {
 pub(crate) struct PrefetchLookups<'r> {
     run: &'r TaxdbRun,
     /// The record of the run's lookups that the batch's loads meet: `None` where LOSAT does not
-    /// know it.
+    /// know it. Only the check of a batch's prefetch loads among the posts of their titles reads
+    /// it ([`TitleLoads::ask`]); [`PrefetchLookups::apart`] answers alike at every record.
     slots: Option<SlotsAt>,
 }
 
@@ -3253,8 +3254,8 @@ impl<'r> PrefetchLookups<'r> {
     /// subject, by batch number: `report::db_subject::HitLoads::prefetched_batches`) that is
     /// another sequence (`HitLoad::Shown`), with that answer and the lookups before that batch's
     /// prefetch ([`PrefetchLookups::of_batch`]); where none is, once with no answer and the
-    /// lookups of no named batch. Each batch's slots are checked with its own holder (RG-D
-    /// pf-batch D2: a subject in the prefetches of several batches).
+    /// lookups of no named batch (RG-D pf-batch D2: a subject in the prefetches of several batches
+    /// has a holder of each).
     pub(crate) fn each_shown(
         self,
         answers: &[crate::report::db_subject::PrefetchAnswer],
@@ -5358,9 +5359,13 @@ impl<'a> HeaderReader<'a> {
         let taxids = subject.volume_taxids();
         match copy {
             RecordCopy::Same => {
-                // The same taxids look the same up first: only a database that does not open can
-                // write another text.
-                if texts().differ(&taxids, &taxids) {
+                let other_volume = !matches!(
+                    (self.db.volume_index(a), self.db.volume_index(b)),
+                    (Ok(volume_a), Ok(volume_b)) if volume_a == volume_b
+                );
+                // The same taxids look the same up first: only another volume's lookups in a
+                // database that does not open can write another text.
+                if other_volume && texts().differ(&taxids, &taxids) {
                     return RecordCopy::Apart(CopyApart::TaxonomyTexts);
                 }
                 RecordCopy::Same
@@ -10593,7 +10598,7 @@ impl TaxdbRun {
     // `GetBioseq` makes the sources of a Bioseq it gives (one with definition lines and, with its
     // data, letters) through `x_GetTaxonomy`, whose `GetTaxNames`
     // writes its texts through `ERR_POST` where it reads them.
-    /// The `ERR_POST` texts of `CSeqDB::GetBioseq` of NCBI's OID `oid` of `db` in a sequential run
+    /// The `ERR_POST` texts of `CSeqDB::GetBioseq` of a sequence of `db` in a sequential run
     /// ([`TaxdbRun::sequential`]), whose definition lines are `set` and target `target`: the
     /// lookups of its positive taxids in the order of `x_GetTaxonomy`
     /// (`DeflineSet::taxonomy_order`, the target's line first) write the texts of opening the
@@ -10690,6 +10695,34 @@ impl TaxdbRun {
     /// leaves NCBI's warning there (`ReadLoad::of_scope_utf8`).
     fn ledger(&self) -> std::sync::Arc<crate::report::query_warnings::LoadTexts> {
         std::sync::Arc::clone(&self.load_texts)
+    }
+
+    /// The run's one warning of a short `taxdb.btd` where a load that the models of the reports'
+    /// loads do not hold looks the taxids `taxids` up (the database sequence that NCBI's scope
+    /// gives a dropped query, `report::query_bioseq::DroppedFind`), as a line of the run's program:
+    /// empty where they do not hold the last entry's or the run gave it before. The texts of
+    /// opening stay for the run's first lookup.
+    pub(crate) fn short_btd_line(
+        &self,
+        db: &SeqDb,
+        taxids: &[i32],
+        program: &str,
+    ) -> Result<String> {
+        let last = self.prefetch_texts(db).short_btd_taxid;
+        let mut messages = Vec::new();
+        if let (Some(taxid), Some(taxdb)) = (
+            last.filter(|last| taxids.contains(last)),
+            self.lazy_taxdb(db),
+        ) {
+            taxdb
+                .names_of_opened(taxid, &mut messages)
+                .map_err(|error| taxdb_error(error, program))?;
+        }
+        let prefix = self.prefix(program);
+        Ok(messages
+            .iter()
+            .map(|line| crate::seqdb::taxdb::err_post_line(prefix.as_deref(), line) + "\n")
+            .collect())
     }
 
     /// The texts of a load ([`TaxdbRun::load`]) as `ERR_POST` lines of the program `lower`.

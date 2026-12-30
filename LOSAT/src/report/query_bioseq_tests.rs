@@ -1604,6 +1604,7 @@ fn a_dropped_querys_row_reads_its_finds_letters() {
         id: Vec::new(),
         title: Vec::new(),
         letters: b"ABCDEFG".to_vec(),
+        taxids: Vec::new(),
     };
     let mut out = b"stale".to_vec();
     let mut row = |row: &[u8], first| {
@@ -1628,6 +1629,7 @@ fn a_runs_dropped_finds_are_set_once() {
                 id: Vec::new(),
                 title: title.to_vec(),
                 letters: Vec::new(),
+                taxids: Vec::new(),
             }),
             None,
         )
@@ -1682,6 +1684,7 @@ fn queries_that_share_a_local_id_keep_their_own_dropped_query() {
                 id: Vec::new(),
                 title: record.title.clone(),
                 letters: record.seq().to_vec(),
+                taxids: Vec::new(),
             };
             (
                 query,
@@ -6992,6 +6995,7 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
             id: Vec::new(),
             title: Vec::new(),
             letters: Vec::new(),
+            taxids: Vec::new(),
         }),
     );
     assert_eq!(
@@ -7083,6 +7087,7 @@ fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database(
             id: Vec::new(),
             title: Vec::new(),
             letters: Vec::new(),
+            taxids: Vec::new(),
         }),
         None,
     );
@@ -7406,6 +7411,7 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_a_catch_where_its_own_load_
             id: Vec::new(),
             title: Vec::new(),
             letters: Vec::new(),
+            taxids: Vec::new(),
         }),
         None,
     );

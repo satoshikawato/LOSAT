@@ -489,9 +489,9 @@ impl TaxDb {
                 // NCBI's `ERR_POST` "Offset error at end of taxdb file.", once a run and in LOSAT's
                 // words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`, `LazyTaxDb::warn_once`).
                 messages.push(format!(
-                    "{SHORT_BTD}: the last entry of {} begins past the end of {}, so the names of \
-                     taxid {tax_id} are missing from the output. Download taxdb.tar.gz again and \
-                     put both files in place together.",
+                    "{SHORT_BTD}: the last entry of {} begins past the end of {}, so taxid {tax_id} \
+                     gets no names. Download taxdb.tar.gz again and put both files in place \
+                     together.",
                     files.index.path().display(),
                     files.data.path().display(),
                 ));

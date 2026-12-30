@@ -4318,6 +4318,70 @@ fn the_holder_writer_asks_the_shared_checks_question_of_losats_load() {
 }
 
 #[test]
+fn a_subject_that_losats_prefetch_refuses_is_compared_by_its_own_taxids() {
+    // Line DBID item pcnc, review 2, N3: where LOSAT's prefetch refuses the subject
+    // (`prefetch_load` None: a copy whose taxonomy texts the reads tell apart), `load_differs`
+    // asks the subject's own taxids (`pshare_t5`: every sequence with 99990). With `bad_magic` the
+    // text of opening moves where only one of the two loads looks a taxid up.
+    use crate::report::db_subject::{CopyApart, FoundInstead};
+    let cwd = empty_cwd("refused_load");
+    let db = db_search("ids/pshare_t5", Some(&variant("bad_magic")), &cwd);
+    let texts = LookupTexts::of(&db);
+    let headers = HeaderReader::new(&db, false);
+    let ReportedHeader::Parsed(own) = read_header(&headers, 0, 0, "BLASTP").unwrap() else {
+        panic!("pshare_t5 0: a sequence with parsed Seq-ids");
+    };
+    let refused = crate::report::db_subject::ParsedSubject::clone(&own).found_instead(Some(
+        FoundInstead::CopyApart(
+            crate::seqdb::DbSequence::of_unrestricted(1),
+            CopyApart::TaxonomyTexts,
+        ),
+    ));
+    assert_eq!(prefetch_load(&db, 0, &refused, "BLASTP").unwrap(), None);
+    let held = db.defline_set(1).unwrap();
+    assert_eq!(defline_set_taxids(&held), [99990]);
+    let mut bare = held.clone();
+    bare.deflines.iter_mut().for_each(|line| line.taxid = None);
+    let run = TaxdbRun::default();
+    let lookups = PrefetchLookups::unknown(&run);
+    for (set, differs) in [(&held, false), (&bare, true)] {
+        let answer = lookups.load_differs(&db, texts, (0, &refused), set, "BLASTP");
+        assert_eq!(answer.unwrap(), differs);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_in_the_same_volume_is_the_same_with_a_taxdb_that_does_not_open() {
+    // The same record in another volume may write other texts of a taxonomy database that LOSAT
+    // cannot open (`LookupTexts::unknown`), in the same volume never: its lookups are the same.
+    use crate::report::db_subject::CopyApart;
+    let cwd = empty_cwd("copy_volume");
+    let dir = TempDir::unique("copy_volume_taxdb");
+    std::fs::copy(variant("good").join("taxdb.bti"), dir.join("taxdb.bti")).unwrap();
+    // A file that is there and does not open.
+    std::fs::write(dir.join("taxdb.btd"), b"").unwrap();
+    let closed = std::os::unix::fs::PermissionsExt::from_mode(0o000);
+    std::fs::set_permissions(dir.join("taxdb.btd"), closed).unwrap();
+    if std::fs::File::open(dir.join("taxdb.btd")).is_ok() {
+        // A user that reads every file (root): nothing fails to open.
+        return;
+    }
+    // Two volumes of the same records, all with taxid 99990.
+    let db = db_search("ids/pdup_no", Some(&dir), &cwd);
+    assert!(LookupTexts::of(&db).unknown);
+    let subject = &parsed_subjects(&db)[0];
+    assert!(!subject.volume_taxids().is_empty());
+    let other = (1..db.num_seqs())
+        .find(|&other| db.volume_index(other).unwrap() != db.volume_index(0).unwrap())
+        .expect("pdup_no: two volumes");
+    let headers = HeaderReader::new(&db, false);
+    let apart = RecordCopy::Apart(CopyApart::TaxonomyTexts);
+    assert_eq!(headers.copy_of(subject, 0, other), apart);
+    assert_eq!(headers.copy_of(subject, 0, 0), RecordCopy::Same);
+}
+
+#[test]
 fn the_holder_writer_takes_a_prefetch_that_loads_nothing_as_no_lookup() {
     // Line DBID item pcnc, review of session 5, F2: where LOSAT's prefetch reads nothing for the
     // subject (`Prefetched::Nothing`), `prefetch_load`'s `(ordinal, [])` is its load, not the

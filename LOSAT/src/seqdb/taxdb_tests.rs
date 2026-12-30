@@ -81,8 +81,8 @@ fn short_btd_warning(db: &TaxDb, taxid: i32) -> String {
     let files = db.files.as_ref().unwrap();
     format!(
         "The taxonomy database is damaged or its two files are of different releases: the last \
-         entry of {} begins past the end of {}, so the names of taxid {taxid} are missing from \
-         the output. Download taxdb.tar.gz again and put both files in place together.",
+         entry of {} begins past the end of {}, so taxid {taxid} gets no names. Download \
+         taxdb.tar.gz again and put both files in place together.",
         files.index.path().display(),
         files.data.path().display(),
     )

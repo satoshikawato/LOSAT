@@ -32,7 +32,7 @@ use std::process::{Command, Stdio};
 
 mod short_btd_support;
 mod temp_support;
-use short_btd_support::expected_short_btd;
+use short_btd_support::{expected_short_btd, short_btd_warnings};
 use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -814,5 +814,56 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
             lines[lines.len() - 1].contains("has the Seq-id lcl|Query_2"),
             "{program} ({outfmt}): {stderr}"
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:262-273
+// A query without a hit whose generated id `lcl|Query_1` the database holds (`x7r/ptax`, taxid
+// 9606): the XML2 and JSON report of psiblast and deltablast, made after NCBI dropped the query
+// from its scope, loads that sequence for the query's title, and NCBI BLAST+ 2.17.0 posts its
+// offset error there where that taxid is the last of a `taxdb.bti` past the end of `taxdb.btd`.
+// LOSAT writes its one warning; outfmt 0 loads nothing and writes none (review 1 of PR #2544, N1).
+#[test]
+fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let taxdb = temp_support::unique_dir("dropped-short-btd");
+    let source = tests.join("seqdb/taxdb/index_one_entry");
+    let mut index = std::fs::read(source.join("taxdb.bti")).unwrap();
+    let data = std::fs::read(source.join("taxdb.btd")).unwrap();
+    // The offset of the one entry (9606).
+    let offset = index.len() - 4;
+    index[offset..].copy_from_slice(&(data.len() as u32 + 10).to_be_bytes());
+    std::fs::write(taxdb.path().join("taxdb.bti"), index).unwrap();
+    std::fs::write(taxdb.path().join("taxdb.btd"), data).unwrap();
+    for (program, options) in [
+        ("psiblast", &[][..]),
+        ("deltablast", &["-rpsdb", "x7r/domqid"][..]),
+    ] {
+        for (outfmt, warnings) in [("15", 1), ("16", 1), ("0", 0)] {
+            let mut command = Command::new(BIN);
+            command
+                .current_dir(tests.join("db_search"))
+                .args([program, "-db", "x7r/ptax", "-query", "x7r/dom_q1.fa"])
+                .args(["-outfmt", outfmt])
+                .args(options);
+            for variable in ["BATCH_SIZE", "PRE_FETCH_SEQS_LIMIT"] {
+                command.env_remove(variable);
+            }
+            empty_home(&mut command, taxdb.path());
+            let output = command
+                .env("BLASTDB", taxdb.path())
+                .output()
+                .expect("run LOSAT CLI");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{program} {outfmt}: {stderr}");
+            assert_eq!(
+                (stderr.lines().count(), short_btd_warnings(&output.stderr)),
+                (warnings, warnings),
+                "{program} {outfmt}: {stderr}"
+            );
+            let prefix = format!("Warning: [{program}] ");
+            assert!(stderr.lines().all(|line| line.starts_with(&prefix)));
+        }
     }
 }

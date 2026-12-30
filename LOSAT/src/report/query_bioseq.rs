@@ -4683,6 +4683,8 @@ pub(crate) struct DroppedFind {
     pub(crate) title: Vec<u8>,
     /// The sequence's letters (iupacaa).
     letters: Vec<u8>,
+    /// The taxids that the sequence's load looks up (`DeflineSet::taxonomy_order`).
+    pub(crate) taxids: Vec<i32>,
 }
 
 impl DroppedFind {
@@ -4736,7 +4738,8 @@ impl DroppedFind {
         crate::seqid::label::seq_id_string(&defline.ids, &mut id);
         let stored = defline.title.as_deref().unwrap_or_default();
         let mut facts = crate::report::defline::bioseq_facts(&defline.ids);
-        facts.has_source = set.first_source_taxid(Some(&*loader_id)).is_some();
+        let taxids: Vec<i32> = set.taxonomy_order(Some(&*loader_id)).collect();
+        facts.has_source = !taxids.is_empty();
         if facts.has_source
             && crate::report::defline::bioseq_title_from_source(stored, || facts.clone())
         {
@@ -4760,7 +4763,12 @@ impl DroppedFind {
             })
             .collect::<Option<Vec<u8>>>()
             .ok_or_else(|| refused("with a letter outside NCBIstdaa"))?;
-        Ok(DroppedFind { id, title, letters })
+        Ok(DroppedFind {
+            id,
+            title,
+            letters,
+            taxids,
+        })
     }
 
     /// The row of an `Hsp` of the query whose row is `row` (a FASTA query's: `-` only for its

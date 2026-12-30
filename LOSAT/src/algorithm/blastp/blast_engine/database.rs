@@ -292,6 +292,12 @@ impl BlastpDatabase {
         self.taxdb.loads_can_post(&self.db)
     }
 
+    /// The run's warning of a short `taxdb.btd` at the load of a sequence with the taxids `taxids`
+    /// that no model of the loads holds (`shared::TaxdbRun::short_btd_line`).
+    pub(super) fn short_btd_line(&self, taxids: &[i32]) -> Result<String> {
+        self.taxdb.short_btd_line(&self.db, taxids, self.program)
+    }
+
     /// Whether a load of a sequence can post a text in this run, which a run of the same search
     /// would post at another place: a load that writes a text or throws
     /// (`shared::TaxdbRun::loads_can_post`, which holds `load_throws`) or a UTF8String header

@@ -288,3 +288,5 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   residue): `listedown` queries `gb|KCW99999|` (a b), `gb|KCW99999.2|` (b) and `lcl|m` (a c), records `gb|KCW99999|` (b a) and `lcl|r` (d).
   `recsynonym` queries `gb|KCW99999.1|` (a b) and `lcl|m` (d), records `gi|50|gb|KCW99999.1|` without a title (b c) and `lcl|r` (d). `recbound`
   queries `gb|KCW99999|KCNA` (a, 25 times AT, b), `gb|KCW99999|` (b) and `lcl|m` (a c), records `gb|KCW99999|` (b a) and `lcl|r` (d).
+- Added 2026-12-30 (random letters, Python `random.Random('ST3S late')`; segments a to d of 60 residues): `heldweak` queries
+  `gi|5|gb|KCW99999.1|` (a b) and `gb|KCW99999.1|KCNB` (c d), records `gb|KCW99999.1|KCNA` (b d) and `lcl|r` (c).

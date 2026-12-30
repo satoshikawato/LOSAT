@@ -5539,7 +5539,8 @@ pub(crate) fn check(
         });
     if matches!(named, Named::Record(_)) {
         scopes.refuse_unfollowed_record(found)?;
-        if (run.writers).is_some_and(FoundWriters::refuses_subject_finds) {
+        if scopes.looks_up_late() || (run.writers).is_some_and(FoundWriters::refuses_subject_finds)
+        {
             return Err(named.generated_refusal(subject, program, ""));
         }
     }

@@ -3260,6 +3260,8 @@ pub(crate) struct QueryScopes {
     record_finds: bool,
     /// Whether it follows also the finds of the records' display ids (`with_record_finds`).
     display_finds: bool,
+    /// Whether a report may look a record up after the last batch (`with_held_reports`).
+    looks_up_late: bool,
     /// Whether no query is written by its own Seq-id where the scope finds an earlier one
     /// (`with_queries_as_found`).
     writes_found_queries: bool,
@@ -4547,6 +4549,7 @@ impl QueryScopes {
             whole_run_handles: crate::seqid::relation::QueryHandles::default(),
             finds_kept: false,
             record_finds: false,
+            looks_up_late: false,
             display_finds: false,
             writes_found_queries: false,
             shown_checked: false,
@@ -4977,12 +4980,19 @@ impl QueryScopes {
     /// the last batch: its records are looked up at their batch's prefetch, but not where
     /// `PRE_FETCH_SEQS_LIMIT` may turn that off. Such a run is then read by no find that its reports
     /// tell (`with_record_finds`), as one whose reports look no record up: refused where a report
-    /// shows a record of a later batch's query.
+    /// shows a record of a later batch's query, or one that is found as a query (`looks_up_late`).
     pub(crate) fn with_held_reports(mut self, held: bool) -> Self {
         if held && !matches!(crate::blastinput::app::prefetch_seqs_limit(), Ok(None)) {
             (self.record_finds, self.display_finds) = (false, false);
+            self.looks_up_late = true;
         }
         self
+    }
+
+    /// Whether a report may look a `-subject` record up with the later batches' queries in the scope
+    /// (`with_held_reports`).
+    pub(crate) fn looks_up_late(&self) -> bool {
+        self.looks_up_late
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1057

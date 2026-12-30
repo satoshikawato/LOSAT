@@ -583,11 +583,10 @@ fn write_documents<W: StructuredXml>(
             });
             made_written
         } else {
-            let hit_rows: &[PairwiseHit] = match hit_list {
+            let mut hit_rows: &[PairwiseHit] = match hit_list {
                 Some(_) => rows.query(q_idx)?,
                 None => &[],
             };
-            let mut hit_rows = hit_rows.iter();
             let posting = warnings.is_some();
             // NCBI's posts of the formatter's read of each `Hit`'s definition line.
             let titles = warnings
@@ -824,14 +823,8 @@ impl MadeRecords<'_> {
         s_idx: usize,
         dropped: Option<&crate::report::query_bioseq::DroppedQuery>,
     ) -> Result<(&HitNames, SubjectPos)> {
-        self.names.held(self.scope_query(q_idx), dropped, s_idx)
-    }
-
-    /// The call's query `q_idx` where the scope of the report finds queries for its `Hit`s and
-    /// their HSPs (`XmlSubjects::found`): `None` where the call's queries are dropped from it
-    /// (`query_dropped`).
-    fn scope_query(&self, q_idx: usize) -> Option<usize> {
-        (!self.query_dropped).then_some(q_idx)
+        self.names
+            .held((!self.query_dropped).then_some(q_idx), dropped, s_idx)
     }
 
     /// The names that `hit` shows, whose lookups the document posts where the report is made
@@ -850,8 +843,7 @@ impl MadeRecords<'_> {
 
     /// The call's `Search` `search` as a later call makes it (`HeldSearch`): its query's id,
     /// title and length, the call's run `run`, and each `Hit` with the names and length that the
-    /// call writes for it, its HSPs as the report made later writes them (`KeptHsps`, each list
-    /// by its own subject's load, `XmlSubjects::hsps_caught`, and all by whether
+    /// call writes for it, its HSPs as the report made later writes them (`KeptHsps`, by whether
     /// the run's query is dropped there; copied: the call's hit lists and rows end with it), and
     /// the text of its lookups that `text` makes of its names and `Hit` (the call's
     /// `TaxdbPrinter`, in the order of the call's reports).
@@ -895,12 +887,7 @@ impl MadeRecords<'_> {
                     names: names.xml2_kept(),
                     len,
                     hsps: KeptHsps::of(
-                        lists.iter().filter_map(|hsp_list| {
-                            let own = hsp_list.hsps.first()?.s_idx as usize;
-                            let query = self.scope_query(q_idx);
-                            let caught = self.subjects.hsps_caught(query, s_idx, own);
-                            Some((caught, &hsp_list.hsps[..]))
-                        }),
+                        lists.iter().flat_map(|hsp_list| &hsp_list.hsps),
                         rows,
                         caught,
                     )?,
@@ -1016,20 +1003,10 @@ impl<'c> HeldRecords for MadeRecords<'c> {
         flags: HspFlags,
     ) -> Result<()> {
         match *hit {
-            MadeHit::Call {
-                q_idx,
-                s_idx,
-                lists,
-                rows,
-                ..
-            } => write_lists(
+            MadeHit::Call { lists, rows, .. } => write_hsps(
                 sink,
-                lists,
-                &mut rows.iter(),
-                |own| {
-                    self.subjects
-                        .hsps_caught(self.scope_query(q_idx), s_idx, own)
-                },
+                lists.iter().flat_map(|hsp_list| &hsp_list.hsps),
+                rows,
                 flags,
             ),
             MadeHit::Kept(hit) => self.records.write_hsps(hit, record, sink, flags),
@@ -1390,13 +1367,13 @@ impl CaughtHsp {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
 /// Writes the HSPs of the HSP lists `lists` of a `Hit` (its range, `hit_ranges`) with their rows
-/// taken from `rows` (in order) through `sink` ([`write_hsp`], with `flags`), each list's after
+/// taken from `rows` (in order) through `sink` ([`write_hsps`], with `flags`), each list's after
 /// `HspSink::subject` with `caught` of its subject (`XmlSubjects::hsps_caught`): each HSP's `try`
 /// gets the Bioseq handle of its own Seq-align's subject. A list without HSPs writes nothing.
-fn write_lists<'r>(
+fn write_lists(
     sink: &mut HspSink<'_>,
     lists: &[BlastpHspList],
-    rows: &mut impl Iterator<Item = &'r PairwiseHit>,
+    rows: &mut &[PairwiseHit],
     caught: impl Fn(usize) -> Option<bool>,
     flags: HspFlags,
 ) -> Result<()> {
@@ -1404,24 +1381,24 @@ fn write_lists<'r>(
         let Some(first) = list.hsps.first() else {
             continue;
         };
-        let caught = caught(first.s_idx as usize);
-        write_list(sink, (caught, &list.hsps), rows, flags)?;
+        let (own, later) = rows.split_at(list.hsps.len().min(rows.len()));
+        *rows = later;
+        sink.subject(caught(first.s_idx as usize));
+        write_hsps(sink, &list.hsps, own, flags)?;
     }
     Ok(())
 }
 
-/// Writes the HSPs `hsps` of one HSP list of a `Hit` with their rows taken from `rows` (in order)
-/// through `sink` ([`write_hsp`], with `flags`), after `HspSink::subject` with the state `caught`
-/// of their subject: the one list body of the call's own reports and of a kept `Hit`
-/// (`held_report::KeptList`).
-pub(crate) fn write_list<'r>(
+/// Writes the HSPs `hsps` of a `Hit` with their rows `rows` (in order) through `sink`
+/// ([`write_hsp`], with `flags`).
+pub(crate) fn write_hsps<'h>(
     sink: &mut HspSink<'_>,
-    (caught, hsps): (Option<bool>, &[BlastpHsp]),
-    rows: &mut impl Iterator<Item = &'r PairwiseHit>,
+    hsps: impl IntoIterator<Item = &'h BlastpHsp>,
+    rows: &[PairwiseHit],
     flags: HspFlags,
 ) -> Result<()> {
-    sink.subject(caught);
-    hsps.iter()
+    let mut rows = rows.iter();
+    hsps.into_iter()
         .try_for_each(|hsp| write_hsp(sink, hsp, rows.next(), flags))
 }
 

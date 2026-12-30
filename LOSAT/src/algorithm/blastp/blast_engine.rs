@@ -7610,13 +7610,16 @@ fn check_held_xml2_reports(
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
             // A load that throws is no find: the report's catch writes the query by its Seq-loc
             // id (`DroppedLoad::Throws`).
-            use crate::report::query_bioseq::DroppedFind;
-            let (find, sequence) = match found {
-                Some(DroppedLoad::Find(source, oid)) => (
-                    Some(DroppedFind::read(&databases[source], oid, &id, program)?),
-                    DroppedFind::sequence(&databases[source], oid, &id)?,
-                ),
-                Some(DroppedLoad::Throws(..)) | None => (None, None),
+            let find = match found {
+                Some(DroppedLoad::Find(source, oid)) => {
+                    Some(crate::report::query_bioseq::DroppedFind::read(
+                        &databases[source],
+                        oid,
+                        &id,
+                        program,
+                    )?)
+                }
+                Some(DroppedLoad::Throws(..)) | None => None,
             };
             // `-db`'s answer (the last of `databases`), which the run checks against its
             // batch's loads at the end of the batch (`DroppedQueries::refuse_batch_loads`); none
@@ -7638,7 +7641,6 @@ fn check_held_xml2_reports(
                 dropped.push((
                     query,
                     crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer)
-                        .with_sequence(sequence)
                         .with_domain(domain_ask),
                 ));
             }
@@ -7655,9 +7657,7 @@ fn check_held_xml2_reports(
 /// the best of the ids that `-parse_deflines` read of its own record (a repeated query's, not the
 /// earlier record's that its view shows: `FastaRecord::seq_loc_believed`), else its generated
 /// local id. Borrowed from the record where `-parse_deflines` read it.
-pub(crate) fn held_query_id(
-    record: &FastaRecord,
-) -> std::borrow::Cow<'_, crate::seqid::ParsedSeqId> {
+fn held_query_id(record: &FastaRecord) -> std::borrow::Cow<'_, crate::seqid::ParsedSeqId> {
     match record.seq_loc_believed() {
         Some(ids) => std::borrow::Cow::Borrowed(&ids.best),
         None => std::borrow::Cow::Owned(crate::seqid::ParsedSeqId::Local(
@@ -7709,20 +7709,16 @@ fn held_report_maker(
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-368
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-264
 /// LOSAT's refusals of the call's XML2 and JSON reports, which NCBI makes after it dropped the
-/// call's queries: `refuse_dropped_loads` of the call's loads and `refuse_other_query` of its
-/// walks (`prefetched`), then, where such a query is dropped (`dropped`), `refuse_dropped_hits`.
+/// call's queries: `refuse_dropped_loads` of the call's loads (`loads`), then, where such a query
+/// is dropped (`dropped`), `refuse_dropped_hits`.
 fn refuse_dropped(
     prep: &report_prep::ReportPrep<'_, '_>,
-    prefetched: &report_prep::ReportedPrefetch,
+    loads: &[(std::ops::Range<usize>, Vec<usize>)],
     dropped: bool,
 ) -> Result<()> {
     let titles = prep.listed_titles.as_ref();
-    let loads = &prefetched.dropped_loads;
     let ends_batch = prep.reports.scope_records.is_none();
     refuse_dropped_loads(prep.args, prep.database, titles, loads, ends_batch)?;
-    if let Some(database) = prep.database {
-        (prefetched.walks.iter()).try_for_each(|walk| database.refuse_other_query(walk))?;
-    }
     match titles {
         Some(titles) if dropped => refuse_dropped_hits(
             titles,
@@ -15578,6 +15574,12 @@ fn prefetch_call<'a>(
     } else {
         Vec::new()
     };
+    report_prep::refuse_held_cut(
+        &setup,
+        listed_titles.as_ref(),
+        &hit_lists,
+        &mut outputs.formats,
+    )?;
     let report_prep::ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -15881,7 +15883,7 @@ fn prefetch_call<'a>(
     // line alone does (line RG item X7-2h, review RV2H-1 A3).
     let (xml2_live, _) = live_reports(&requested_formats, &outputs.formats);
     let dropped_refusal = match xml2_live {
-        true => refuse_dropped(&prep, &prefetched, dropped).err(),
+        true => refuse_dropped(&prep, &prefetched.dropped_loads, dropped).err(),
         false => None,
     };
     report_prep::refuse_unreportable(

@@ -496,9 +496,7 @@ impl BlastpDatabase {
     /// order) where NCBI makes the report (`made`, `HitLoads::made`: the arrival of a report of the
     /// call, after its batch's prefetch, or the epilog): each `Hit` loads its subject, up to the
     /// one whose load throws and fails the report (`made.thrown`; a `Hit` that the `catch` writes
-    /// goes on to the next), after the sequence that the dropped query's Seq-id gives and before
-    /// the joined subjects that the `Hit`'s HSPs load (`others`: that sequence, and those
-    /// subjects each with its `Hit`'s place), and the first that asks the taxonomy database opens
+    /// goes on to the next), and the first that asks the taxonomy database opens
     /// it where the run's lookups have not (`shared::RowLookups::Taxids`). The run's record takes
     /// those loads with the call's own, in the order of the call's walk
     /// (`BlastpDatabase::note_call_loads`).
@@ -506,10 +504,6 @@ impl BlastpDatabase {
         &self,
         made: &crate::report::db_subject::HeldMade,
         hits: &[crate::report::db_subject::HeldHit],
-        others: (
-            Option<&ParsedSubject>,
-            &[(usize, crate::report::db_subject::HeldHit)],
-        ),
         held_found: &std::collections::HashSet<(usize, crate::report::db_subject::HeldKey)>,
     ) -> Result<crate::report::blast_xml2::HeldArrival> {
         let made_hits = &hits[..made
@@ -523,21 +517,14 @@ impl BlastpDatabase {
                 .get(place)
                 .is_some_and(|&hit| held_found.contains(&(made.at, hit)))
         };
-        let (query, joined) = others;
-        let query =
-            query.and_then(|query| Some((0, query.database_sequence()?.ordinal(), Some(query))));
-        let of_hits = made_hits.iter().enumerate().flat_map(|(place, hit)| {
-            let joined = joined.iter().filter(move |&&(at, _)| at == place);
-            (!found(place))
-                .then_some(hit)
-                .into_iter()
-                .chain(joined.map(|(_, hit)| hit))
-                .map(move |hit| (place as u32, hit.ordinal, hit.subject.as_deref()))
-        });
         let reads = shared::subject_read_texts(
             &self.db,
             &self.taxdb,
-            query.into_iter().chain(of_hits),
+            made_hits
+                .iter()
+                .enumerate()
+                .filter(|&(place, _)| !found(place))
+                .map(|(place, hit)| (place as u32, hit.ordinal, hit.subject.as_deref())),
             (shared::RowLookups::Taxids, &shared::nothing_found),
             self.program,
         )?;
@@ -590,24 +577,6 @@ impl BlastpDatabase {
     /// next block goes on from, in the run record `record` (`shared::TaxdbRun::take_walk`).
     pub(super) fn take_call_walk(&self, record: usize, walk: crate::report::db_subject::WalkIds) {
         self.taxdb.take_walk(record, walk);
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
-    /// LOSAT's refusal of a held report that the walk `loads` makes after NCBI dropped its query,
-    /// where NCBI's places give another sequence for the query's Seq-id than the lookup
-    /// (`MadeLoads::query_other`): one that a load of the batch holds by that id's handle, which
-    /// `refuse_dropped_loads` refuses first by its OID, or by an id that matches it weakly.
-    pub(super) fn refuse_other_query(&self, loads: &HitLoads) -> Result<()> {
-        let other = |made| loads.made_loads(made).is_some_and(|made| made.query_other);
-        anyhow::ensure!(
-            !loads.made().iter().any(other),
-            "-outfmt 13 to 16: NCBI BLAST+ makes the report after it dropped the report's query \
-             from its scope, which then holds, for the query's Seq-id, another database sequence \
-             than the database's lookup gives, and shows that sequence for the query; this is not \
-             supported by LOSAT's {}",
-            self.program
-        );
-        Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410 (cited at
@@ -681,63 +650,47 @@ impl BlastpDatabase {
                         )
                     })?;
                     records.push(record);
+                    continue;
                 }
                 // The call's own `Hit`s are checked with its reports
                 // (`ListedTitles::check_parsed_reports`).
                 let crate::report::db_subject::HeldKey::Carried(place) = key else {
                     continue;
                 };
-                // The `Hit`'s load, then those of its joined subjects at its HSPs (none where they
-                // load nothing, `HitLoads::carried_joined`), each checked alike, but those that
-                // the scope finds as a query (`HitLoad::Unread`), which load nothing.
+                let load = loads.carried(place);
                 let hit = &held_in[place];
-                let joined = hit
-                    .joined
-                    .iter()
-                    .zip(loads.carried_joined(place).iter().copied());
-                let unread = crate::report::db_subject::HitLoad::Unread;
-                let loads = std::iter::once((hit, loads.carried(place))).chain(joined);
-                for (hit, load) in loads.filter(|&(_, load)| load != unread) {
-                    let Some(subject) = hit.subject.as_deref() else {
-                        continue;
-                    };
-                    let refused = |reason: &str| {
-                        shared::parsed_refusal(
-                            self.oid_map().oid(hit.ordinal),
-                            reason,
-                            self.program,
-                        )
-                    };
-                    match hit.check_load(load, made.thrown.is_some()) {
-                        HeldHitCheck::Nothing => {}
-                        HeldHitCheck::Texts => shared::check_prefetched_parsed(
-                            &self.db,
-                            subject,
-                            load,
-                            (hit.ordinal, shared::PrefetchLookups::unknown(&self.taxdb)),
-                            false,
-                            self.program,
-                        )?,
-                        HeldHitCheck::Fetched(load) => subject
-                            .fetched(true, load)
-                            .map_err(|reason| refused(&reason))?,
-                    }
-                    let kept = hit.written.map_or(HeldRecord::Own, |(holder, line)| {
-                        HeldRecord::Holder(holder, line)
-                    });
-                    // The checks above refuse every load that gives another record than the one that
-                    // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
-                    // the subject's own record, comes only where the call wrote that record too
-                    // (`HeldHit::written` None).
-                    if making.is_some()
-                        && made.thrown.is_none()
-                        && HeldRecord::written(load) != kept
-                    {
-                        return Err(refused(
-                            "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
-                             another record than the one that its search wrote",
-                        ));
-                    }
+                let Some(subject) = hit.subject.as_deref() else {
+                    continue;
+                };
+                let refused = |reason: &str| {
+                    shared::parsed_refusal(self.oid_map().oid(hit.ordinal), reason, self.program)
+                };
+                match hit.check_load(load, made.thrown.is_some()) {
+                    HeldHitCheck::Nothing => {}
+                    HeldHitCheck::Texts => shared::check_prefetched_parsed(
+                        &self.db,
+                        subject,
+                        load,
+                        (hit.ordinal, shared::PrefetchLookups::unknown(&self.taxdb)),
+                        false,
+                        self.program,
+                    )?,
+                    HeldHitCheck::Fetched(load) => subject
+                        .fetched(true, load)
+                        .map_err(|reason| refused(&reason))?,
+                }
+                let kept = hit.written.map_or(HeldRecord::Own, |(holder, line)| {
+                    HeldRecord::Holder(holder, line)
+                });
+                // The checks above refuse every load that gives another record than the one that
+                // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
+                // the subject's own record, comes only where the call wrote that record too
+                // (`HeldHit::written` None).
+                if making.is_some() && made.thrown.is_none() && HeldRecord::written(load) != kept {
+                    return Err(refused(
+                        "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
+                         another record than the one that its search wrote",
+                    ));
                 }
             }
         }
@@ -6244,9 +6197,7 @@ impl ListedTitles<'_> {
             report_pairs(hit_lists).filter(|&(query, rank)| loads_subject(query, rank))
         {
             if let Some(subject) = self.parsed.get(rank).and_then(Option::as_deref) {
-                // Not where the making of a held report loads the subject (`ScopeLoads::load_seen`).
-                let finds = seen.hides_ordinal([query], self.listed.ordinals[rank])
-                    && !loads.in_report(query).making_loads(rank);
+                let finds = seen.hides_ordinal([query], self.listed.ordinals[rank]);
                 shared::check_loaded_title(db, subject, loads.load(rank), finds, self.program)?;
             }
         }
@@ -8152,16 +8103,6 @@ impl ListedTitles<'_> {
                         // Not where a held report's making loads the subject: that load asks the
                         // database's loader (`ScopeLoads::load_seen`).
                         let (load, seen_by_scope) = scope_loads.load_seen(rank, finds.every);
-                        // A subject that the batches' scopes find and a making loads has its
-                        // holder from that load, in a scope that has no query of the batches.
-                        let queries = match scope_loads.making_loads(rank) {
-                            true => Default::default(),
-                            false => seen,
-                        };
-                        let finds = crate::report::query_bioseq::ScopeFinds {
-                            every: seen_by_scope,
-                            ..finds
-                        };
                         let shown = match &holders {
                             _ if domain_record.is_some() => domain_record.cloned(),
                             _ if refused_before.is_some() => None,
@@ -8169,7 +8110,7 @@ impl ListedTitles<'_> {
                                 holders,
                                 scope_loads,
                                 (rank, subject),
-                                (holder_tables, finds, queries),
+                                (holder_tables, finds),
                             )?,
                             None => None,
                         };
@@ -8271,10 +8212,12 @@ impl ListedTitles<'_> {
     /// loads `loads` of its reports): its own again in a call that holds its reports, whose walk
     /// joins their `Hit`s by it (`db_subject::held_hits`), so a sequence written as the record
     /// before it is refused there. `searched_base`: the run's searched query of the call's first
-    /// (`BlastpRanges::searched_base`), by which the refusal numbers the query.
+    /// (`BlastpRanges::searched_base`), by which the refusal numbers the query. `held`: whether a
+    /// format is psiblast's or deltablast's XML2 or JSON report, which refuses every joined hit of
+    /// sequences that are no copies (`shared::refuse_held_joins`).
     pub(super) fn check_joined_hits(
         &self,
-        searched_base: usize,
+        (searched_base, held): (usize, bool),
         (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
         (joined, reading): (
             shared::JoinedHits,
@@ -8303,17 +8246,23 @@ impl ListedTitles<'_> {
                     continue;
                 };
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                shared::check_joined_hits(
-                    searched_base + query,
-                    (loads, query, joined),
-                    // A list without HSPs is no hit.
-                    hit_list.hsplist_array[..count]
-                        .iter()
+                // A list without HSPs is no hit.
+                let ranks = || {
+                    (hit_list.hsplist_array[..count].iter())
                         .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                        .map(|hsp_list| hsp_list.oid as usize),
+                        .map(|hsp_list| hsp_list.oid as usize)
+                };
+                let (number, names) = (searched_base + query, (self.oids, self.program));
+                if held {
+                    shared::refuse_held_joins(number, (loads, query), ranks(), subject, names)?;
+                }
+                shared::check_joined_hits(
+                    number,
+                    (loads, query, joined),
+                    ranks(),
                     subject,
                     (reading, |reading| Ok(reads(query, result, reading))),
-                    (self.oids, self.program),
+                    names,
                 )?;
             }
         }
@@ -8333,12 +8282,10 @@ impl ListedTitles<'_> {
         flags: (
             shared::HolderTables,
             crate::report::query_bioseq::ScopeFinds,
-            crate::report::query_bioseq::FoundFrom<'_>,
         ),
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let ordinal = self.listed.ordinals[rank];
-        let (tables, finds, queries) = flags;
-        holders.shown(loads, rank, (ordinal, subject), (tables, finds), queries)
+        holders.shown(loads, rank, (ordinal, subject), flags, self.seen())
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
@@ -8506,8 +8453,7 @@ impl ListedTitles<'_> {
     /// The `Hit` of the subject of rank `rank` in a held report that the call hands on
     /// (`HitLoads::held_out`): its parsed Seq-ids, ordinal id and the holder whose record the
     /// call's reports write for it (`loads`, `HitLoads::written_holder`, as
-    /// `ListedTitles::check_parsed_reports` takes it), without its joined subjects
-    /// (`HeldHit::joined`, which the hand-on adds by `HitLoads::held_out_joined`).
+    /// `ListedTitles::check_parsed_reports` takes it).
     pub(super) fn held_hit(
         &self,
         rank: usize,
@@ -8517,7 +8463,6 @@ impl ListedTitles<'_> {
             subject: self.parsed.get(rank).cloned().flatten(),
             ordinal: self.listed.ordinals[rank],
             written: loads.written_holder(rank),
-            joined: Vec::new(),
         }
     }
 
@@ -8541,6 +8486,34 @@ impl ListedTitles<'_> {
                     .map(|hsp_list| self.parsed_subject(hsp_list.oid as usize)),
             ))
         })
+    }
+
+    /// `shared::refuse_held_cut` of each query's hit list of `hit_lists` (`joined_cut`), where a
+    /// format is psiblast's or deltablast's XML2 or JSON report. `searched_base` as
+    /// `check_joined_hits` takes it.
+    pub(super) fn refuse_held_cut(
+        &self,
+        searched_base: usize,
+        hit_lists: &[Option<BlastpHitList>],
+        max_target_seqs: usize,
+    ) -> Result<()> {
+        if self.parsed.is_empty() {
+            return Ok(());
+        }
+        lists_kept(hit_lists, max_target_seqs, |query, hsp_lists| {
+            shared::refuse_held_cut(
+                searched_base + query,
+                max_target_seqs,
+                hsp_lists.iter().map(|hsp_list| {
+                    let rank = hsp_list.oid as usize;
+                    self.parsed_subject(rank)
+                        .map(|subject| (self.listed.ordinals[rank], subject))
+                }),
+                (self.oids, self.program),
+            )?;
+            Ok(max_target_seqs)
+        })
+        .map(drop)
     }
 
     /// The `stitle` text of every listed subject, by rank: the stored title (an empty

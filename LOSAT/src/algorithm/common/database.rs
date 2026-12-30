@@ -6165,8 +6165,8 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
     Ok(())
 }
 
-/// LOSAT's refusal of a reported database sequence with parsed Seq-ids (`parsed_refusal`), or
-/// of `-subject` records with parsed Seq-ids that NCBI's scope takes
+/// LOSAT's refusal of a reported database sequence with parsed Seq-ids (`parsed_refusal`,
+/// `refuse_held_joins`), or of `-subject` records with parsed Seq-ids that NCBI's scope takes
 /// for one (`parsed_records_refusal`). BLASTX finds one only when it reports a
 /// batch, after the start of its document: a run that holds its XML, XML2 or JSON document
 /// drops it on this error (`ReportedSubjects::for_batch`).
@@ -6454,6 +6454,69 @@ pub(crate) fn check_joined_hits<'a>(
     Ok(())
 }
 
+/// LOSAT's refusal of two parsed subjects of query `query`'s hits that one hit of psiblast's and
+/// deltablast's XML2 and JSON reports (outfmt 13 to 16) shows and that are not copies of one
+/// record: NCBI makes those reports after it dropped the query (`HitLoads::holds_reports`), and
+/// LOSAT does not follow what their HSPs load then. The arguments are `check_joined_hits`'s.
+pub(crate) fn refuse_held_joins<'a>(
+    query: usize,
+    (loads, report): (&crate::report::db_subject::HitLoads, usize),
+    keys: impl IntoIterator<Item = usize>,
+    subject: impl Fn(usize) -> Option<ListedRecord<'a>>,
+    (oids, program): (crate::seqdb::OidMap<'_>, &str),
+) -> Result<()> {
+    if !loads.reaches(report) {
+        return Ok(());
+    }
+    let subjects: Vec<Option<ListedRecord<'_>>> = keys.into_iter().map(subject).collect();
+    let hits = crate::report::blast_xml::hit_ranges(
+        &subjects,
+        |subject| Some(*subject),
+        |first, subject| {
+            (first.zip(subject)).is_some_and(|(first, subject)| {
+                let (first, own) = (first.own.alignment_id(), subject.own.alignment_id());
+                crate::report::db_subject::joined_in_reports(first, own)
+            })
+        },
+    );
+    for (first, at) in
+        (hits.into_iter()).flat_map(|hit| (hit.start + 1..hit.end).map(move |at| (hit.start, at)))
+    {
+        let Some((before, ordinal)) = joined_apart(subjects[first], subjects[at]) else {
+            continue;
+        };
+        let place = match subjects[at - 1].is_some_and(|previous| previous.ordinal == before) {
+            true => format!("follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and BLASTN's qcovus count them as one)", query + 1),
+            false => format!("are in the hits of query {} with only sequences between them that NCBI BLAST+ shows in the hit of the first, and have Seq-align ids that it takes for one sequence (its outfmt 5 and 13 to 16 reports show their alignments as one hit, its tabular qcovs and BLASTN's qcovus count them as one)", query + 1),
+        };
+        return Err(anyhow::Error::new(ParsedRefusal::of(format!(
+            "database sequences {} and {} {place} but are not copies of one record; this is not supported by LOSAT's {program}",
+            oids.oid(before),
+            oids.oid(ordinal),
+        ))));
+    }
+    Ok(())
+}
+
+/// The ordinal ids of `previous` and `subject`, parsed subjects of a hit list, where their Seq-align
+/// ids match (`report::db_subject::joined_in_reports`) but the records that the reports write for
+/// them are not copies of one record (`joins_as_copy`).
+fn joined_apart(
+    previous: Option<ListedRecord<'_>>,
+    subject: Option<ListedRecord<'_>>,
+) -> Option<(u32, u32)> {
+    use crate::report::db_subject::{joined_in_reports, joins_as_copy};
+    match (previous, subject) {
+        (Some(a), Some(b))
+            if joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
+                && !joins_as_copy(a.written, b.written) =>
+        {
+            Some((a.ordinal, b.ordinal))
+        }
+        _ => None,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3103-3118
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
@@ -6553,6 +6616,37 @@ pub(crate) fn joined_cut<'a>(
         Ok(kept) => kept,
         Err(never) => match never {},
     }
+}
+
+/// `refuse_held_joins` of the subjects that the cut to `-max_target_seqs` counts (`joined_cut`),
+/// before the reports and their loads: each subject (with its ordinal id) with its own record.
+pub(crate) fn refuse_held_cut<'a>(
+    query: usize,
+    max_target_seqs: usize,
+    subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
+    (oids, program): (crate::seqdb::OidMap<'_>, &str),
+) -> Result<()> {
+    let listed = |(ordinal, own)| ListedRecord {
+        ordinal,
+        own,
+        written: own,
+    };
+    let subjects = subjects.into_iter().map(|subject| Ok(subject.map(listed)));
+    pruned_kept(max_target_seqs, subjects, |&previous, &subject| {
+        if let Some((before, ordinal)) = joined_apart(previous, subject) {
+            return Err(anyhow::Error::new(ParsedRefusal::of(format!(
+                "database sequences {} and {} follow each other in the hits of query {} that the cut to -max_target_seqs {max_target_seqs} counts and have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one record (it counts them as one sequence and keeps one more); this is not supported by LOSAT's {program}",
+                oids.oid(before),
+                oids.oid(ordinal),
+                query + 1
+            ))));
+        }
+        Ok(matches!(
+            (previous, subject),
+            (Some(a), Some(b)) if crate::report::db_subject::joins_as_copy(a.own, b.own)
+        ))
+    })
+    .map(drop)
 }
 
 /// The refusal of a description id that NCBI's cut of the description line leaves no room for

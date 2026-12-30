@@ -4251,22 +4251,17 @@ type EpilogLoads = (
 /// exception of the first whose load throws and the made records (`EpilogLoads`): the one making
 /// of the domain database's (deltablast's `-show_domain_hits`) and of `-db`'s. The `Hit`s whose
 /// Seq-align id the epilog's scope finds as a query (`HeldMaking::arrival`) load nothing
-/// (`CallReads::held_found`), nor do the joined subjects `joined_found` that it finds
-/// (`CallReads::joined_found`; none in the domain database's walk). `in_scope`: the epilog's scope
-/// is the last round's, which NCBI's formatter keeps (`CallReads::epilog_in_scope`). `Hit`s that a
-/// result of the other database made first (`HeldCarry::made_first`: the last domain section's of a
-/// batch of several queries with rounds, whose report the first query's round 1 made) are not the
-/// epilog's report's: a load that throws among them is refused there (`program`, the one that
-/// LOSAT's refusal names), as in the walk of a later batch's first section
-/// (`BlastpDatabase::check_held_in`), and fails no report.
+/// (`CallReads::held_found`). `in_scope`: the epilog's scope is the last round's, which NCBI's
+/// formatter keeps (`CallReads::epilog_in_scope`). `Hit`s that a result of the other database made
+/// first (`HeldCarry::made_first`: the last domain section's of a batch of several queries with
+/// rounds, whose report the first query's round 1 made) are not the epilog's report's: a load
+/// that throws among them is refused there (`program`, the one that LOSAT's refusal names), as in
+/// the walk of a later batch's first section (`BlastpDatabase::check_held_in`), and fails no
+/// report.
 fn epilog_held_loads(
     database: &super::database::BlastpDatabase,
     held: &crate::report::db_subject::HeldCarry,
-    (making, joined_found): (
-        Option<&super::database::HeldMaking<'_>>,
-        std::collections::HashSet<(usize, usize)>,
-    ),
-    in_scope: bool,
+    (making, in_scope): (Option<&super::database::HeldMaking<'_>>, bool),
     program: &str,
 ) -> Result<EpilogLoads> {
     let call = crate::report::db_subject::CallReads {
@@ -4274,11 +4269,9 @@ fn epilog_held_loads(
         epilog: true,
         epilog_in_scope: in_scope,
         held_in: held.hits.clone(),
-        held_in_query: held.query.clone(),
         held_found: making
             .map(|making| making.arrival.keys().copied().collect())
             .unwrap_or_default(),
-        joined_found,
         ..Default::default()
     };
     // The epilog's loads go into no record: its walk's order is not kept.
@@ -4288,7 +4281,6 @@ fn epilog_held_loads(
         (held.run, &call),
     );
     let others_made = held.made_first.then_some(program);
-    database.refuse_other_query(&loads)?;
     let records = database.check_held_in(&call.held_in, &loads, others_made, making)?;
     let failure = loads.held_failure().cloned();
     Ok((call, loads, failure, records))
@@ -4302,15 +4294,12 @@ fn epilog_made_loads(
     database: &super::database::BlastpDatabase,
     (held, in_scope): (&crate::report::db_subject::HeldCarry, bool),
 ) -> Result<EpilogLoads> {
-    let psi = args.psi_search.as_deref();
-    let arrival = super::report_prep::epilog_finds(psi, &held.hits);
-    let joined = super::report_prep::epilog_joined_finds(psi, &held.hits);
+    let arrival = super::report_prep::epilog_finds(args.psi_search.as_deref(), &held.hits);
     let making = super::database::HeldMaking { arrival: &arrival };
     epilog_held_loads(
         database,
         held,
-        (Some(&making), joined),
-        in_scope,
+        (Some(&making), in_scope),
         args.program_name(),
     )
 }
@@ -4368,16 +4357,15 @@ fn write_round_epilogs(
     // Those of a report made before (`HeldCarry::made_first`) fail none (`epilog_held_loads`).
     let make_held = || -> Result<_> {
         let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
-            Some(side) if ends.domain_held.loads() => {
+            Some(side) if !ends.domain_held.hits.is_empty() => {
                 let held = ends.domain_held;
-                let none = (None, Default::default());
-                epilog_held_loads(side.database(), held, none, in_scope, args.program_name())?.2
+                epilog_held_loads(side.database(), held, (None, in_scope), args.program_name())?.2
             }
             _ => None,
         };
         Ok(match subject_source.database() {
             _ if domain_failure.is_some() => (domain_failure, None, None, Vec::new()),
-            Some(database) if ends.held.loads() => {
+            Some(database) if !ends.held.hits.is_empty() => {
                 let (call, loads, failure, records) =
                     epilog_made_loads(args, database, (ends.held, in_scope))?;
                 let made = loads.made().first().cloned();
@@ -4393,12 +4381,7 @@ fn write_round_epilogs(
                                 crate::report::db_subject::HeldKey::Key(_) => None,
                             })
                             .collect();
-                        let others = loads.made_loads(made);
-                        let query = others.and_then(|others| others.query.as_deref());
-                        let joined =
-                            super::report_prep::held_joined_loads(made, &hits, others, &|_| None);
-                        let others = (query, joined.as_slice());
-                        Some(database.held_arrival(made, &hits, others, &call.held_found)?)
+                        Some(database.held_arrival(made, &hits, &call.held_found)?)
                     }
                     None => None,
                 };

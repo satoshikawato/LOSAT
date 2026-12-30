@@ -2235,7 +2235,6 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
         subject: Some(std::sync::Arc::new(parsed[key].clone())),
         ordinal: key as u32,
         written: None,
-        joined: Vec::new(),
     };
     let next = CallReads {
         held: true,
@@ -2554,7 +2553,6 @@ fn handed_on(subject: &ParsedSubject, ordinal: u32) -> crate::report::db_subject
         subject: Some(std::sync::Arc::new(subject.clone())),
         ordinal,
         written: None,
-        joined: Vec::new(),
     }
 }
 
@@ -2593,190 +2591,6 @@ fn held_call_loads(
             NO_HOLDER_LINES,
         ),
     )
-}
-
-// Line WQA, D63-presort-join (as NCBI's rows `db.d63pj.psiblast.dual.*`): a `Hit` of a held report
-// that a call hands on keeps its joined subjects that are Bioseqs of their own (not a copy of the
-// joined one's record, 3), and the call that makes the report loads each after the `Hit`'s first,
-// by its own Seq-align id: a lookup that throws there is its own answer, which leaves the `Hit`'s
-// and the report as they are; where the first's throw fails the report, none loads.
-#[test]
-fn a_hit_handed_on_loads_its_joined_subjects_where_its_report_is_made() {
-    let pdb =
-        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
-    let throws = || {
-        Some(FoundInstead::ThrowsOnId(
-            crate::ncbi_exception::NcbiException::new(
-                crate::seqdb::isam::OBJECT_ID_GET_ID,
-                "Invalid choice selection",
-            ),
-        ))
-    };
-    let parsed: Vec<ParsedSubject> = vec![
-        sequence(vec![pdb(None)], 0),
-        sequence(vec![pdb(Some("A"))], 1).found_instead(throws()),
-        sequence(vec![gb("AAA00003", 1)], 2),
-        sequence(vec![pdb(Some("A"))], 3).found_instead(throws()),
-    ];
-    let subject = |key: usize| parsed.get(key);
-    assert_eq!(own_bioseqs((0, &[0, 1, 3, 2]), &subject), [1, 2]);
-    assert!(own_bioseqs((1, &[1, 3]), &subject).is_empty());
-    let later = HitLoads::of_call(
-        LoadsBefore::none(),
-        Some(RunThrow::every_row(AfterThrow::EndsReport)),
-        [(
-            ReportRead {
-                one_by_one: true,
-                batch: Some(0),
-                prefetch_fails: false,
-            },
-            ReportKeys::Entries(vec![Some(0), Some(1), Some(3), Some(2)]),
-        )],
-        subject,
-        |_, _| 0,
-        (
-            &CallReads {
-                held: true,
-                later: true,
-                ..CallReads::default()
-            },
-            NO_HOLDER_LINES,
-        ),
-    );
-    assert_eq!(later.held_out(), [HeldKey::Key(0), HeldKey::Key(2)]);
-    assert_eq!(later.held_out_joined(0), [1]);
-    assert!(later.held_out_joined(1).is_empty());
-    assert_eq!(later.load(1), HitLoad::Throws);
-    // The call that makes the report.
-    let handed = |first: usize, joined: usize| HeldHit {
-        joined: vec![handed_on(&parsed[joined], joined as u32)],
-        ..handed_on(&parsed[first], first as u32)
-    };
-    let made = held_call_loads(&parsed, &[(0, vec![2])], (Vec::new(), vec![handed(0, 1)]));
-    assert_eq!(made.carried(0), HitLoad::Loaded);
-    assert_eq!(made.carried_joined(0), [HitLoad::Throws]);
-    assert!(made.held_failure().is_none());
-    let failed = held_call_loads(&parsed, &[(0, vec![2])], (Vec::new(), vec![handed(1, 0)]));
-    assert_eq!(failed.carried(0), HitLoad::Throws);
-    assert!(failed.held_failure().is_some() && failed.carried_joined(0).is_empty());
-}
-
-// Line WQA, D63-presort-join (NCBI's rows `db.d63pj.psiblast.qjoin.*`): the HSPs of a held `Hit`
-// look each joined subject up by its own Seq-align id. Where the scope finds the `Hit`'s first (0)
-// as a query and not the joined one (1, whose lookup throws), the joined one loads and throws;
-// where the scope finds the joined one, nothing of it loads and nothing throws, whatever the first
-// does. For a call's own `Hit` at the epilog, handed on in the batch's scope and handed on after
-// the batch's drop, and for a carried `Hit` where its report is made or handed on.
-#[test]
-fn a_held_hits_joined_subject_loads_unless_the_scope_finds_it_itself() {
-    let pdb =
-        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
-    let throws = Some(FoundInstead::ThrowsOnId(
-        crate::ncbi_exception::NcbiException::new(
-            crate::seqdb::isam::OBJECT_ID_GET_ID,
-            "Invalid choice selection",
-        ),
-    ));
-    let parsed: Vec<ParsedSubject> = vec![
-        sequence(vec![pdb(None)], 0),
-        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
-        sequence(vec![gb("AAA00003", 1)], 2),
-    ];
-    let walk = |keys: &[usize], call: &CallReads| {
-        HitLoads::of_call(
-            LoadsBefore::none(),
-            Some(RunThrow::every_row(AfterThrow::EndsReport)),
-            [(
-                ReportRead {
-                    one_by_one: true,
-                    batch: Some(0),
-                    prefetch_fails: false,
-                },
-                ReportKeys::Entries(keys.iter().copied().map(Some).collect()),
-            )],
-            |key: usize| parsed.get(key),
-            |_, _| 0,
-            (call, NO_HOLDER_LINES),
-        )
-    };
-    let held = CallReads {
-        held: true,
-        ..CallReads::default()
-    };
-    // The call's own `Hit` [0, 1], with the subjects `found` that the making's scope finds.
-    let epilog = |found: &[usize]| CallReads {
-        epilog: true,
-        held_found: found.iter().map(|&key| (1, HeldKey::Key(key))).collect(),
-        ..held.clone()
-    };
-    let kept = |found: &[usize]| CallReads {
-        later: true,
-        found: found.iter().map(|&key| (0, key)).collect(),
-        ..held.clone()
-    };
-    let dropped = |found: &[usize]| CallReads {
-        later: true,
-        dropped: true,
-        later_found: found.iter().map(|&key| HeldKey::Key(key)).collect(),
-        ..held.clone()
-    };
-    let makings: [(&str, &dyn Fn(&[usize]) -> CallReads); 3] =
-        [("epilog", &epilog), ("kept", &kept), ("dropped", &dropped)];
-    for (name, making) in makings {
-        let first = walk(&[0, 1], &making(&[0]));
-        assert_eq!(first.load(1), HitLoad::Throws, "{name}: first found");
-        assert_ne!(first.load(0), HitLoad::Throws, "{name}: first found");
-        for found in [&[1][..], &[0, 1]] {
-            let loads = walk(&[0, 1], &making(found));
-            assert_ne!(loads.load(1), HitLoad::Throws, "{name}: {found:?} found");
-            assert!(loads.thrown(1).is_none(), "{name}: {found:?} found");
-        }
-    }
-    for making in [&epilog as &dyn Fn(&[usize]) -> CallReads, &dropped] {
-        let loads = walk(&[0, 1], &making(&[1]));
-        assert_eq!(loads.load(0), HitLoad::Loaded);
-        assert_eq!(loads.load(1), HitLoad::Unread);
-        assert_eq!(walk(&[0, 1], &making(&[0])).load(0), HitLoad::Unread);
-    }
-    // The carried `Hit` 0 with its joined subject 1: made at the arrival of report 0, or handed on
-    // again where that report joins the held one.
-    let carried = || CallReads {
-        held_in: vec![HeldHit {
-            joined: vec![handed_on(&parsed[1], 1)],
-            ..handed_on(&parsed[0], 0)
-        }],
-        ..held.clone()
-    };
-    let made = CallReads {
-        epilog: true,
-        held_found: [(0, HeldKey::Carried(0))].into(),
-        ..carried()
-    };
-    let handed = CallReads {
-        later: true,
-        joins: vec![true],
-        later_found: [HeldKey::Carried(0)].into(),
-        ..carried()
-    };
-    for call in [made, handed] {
-        let loads = walk(&[2], &call);
-        assert_eq!(loads.carried_joined(0), [HitLoad::Throws], "{call:?}");
-        assert!(loads.held_failure().is_none());
-        let found = CallReads {
-            joined_found: [(0, 0)].into(),
-            ..call
-        };
-        let loads = walk(&[2], &found);
-        assert_eq!(loads.carried_joined(0), [HitLoad::Unread], "{found:?}");
-    }
-    let first_loads = CallReads {
-        epilog: true,
-        joined_found: [(0, 0)].into(),
-        ..carried()
-    };
-    let loads = walk(&[2], &first_loads);
-    assert_eq!(loads.carried(0), HitLoad::Loaded);
-    assert_eq!(loads.carried_joined(0), [HitLoad::Unread]);
 }
 
 // Line PS, PS15b-5 (review r5-2, F2): X (`gb|UU000001.1|`) was a `Hit` of the query before, handed
@@ -2919,7 +2733,7 @@ fn a_held_hit_handed_on_whose_load_throws_writes_no_holder() {
     let mut pending = vec![(HeldKey::Key(0), vec![0])];
     let mut passed = rustc_hash::FxHashSet::default();
     loads.hand_held_on(
-        (&mut pending, HeldQuery::InScope),
+        &mut pending,
         (
             Some(RunThrow::every_row(AfterThrow::EndsRun)),
             &CallReads::default(),
@@ -3016,7 +2830,7 @@ fn a_held_hit_whose_bioseq_build_throws_leaves_the_later_hits_to_load() {
         let mut pending: Vec<_> = (0..3).map(|key| (HeldKey::Key(key), vec![key])).collect();
         let mut passed = rustc_hash::FxHashSet::default();
         loads.hand_held_on(
-            (&mut pending, HeldQuery::InScope),
+            &mut pending,
             (Some(run), &CallReads::default()),
             &walk,
             &|key: usize| parsed.get(key),
@@ -3393,7 +3207,6 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
         subject: Some(std::sync::Arc::new(x.clone())),
         ordinal: 2,
         written,
-        joined: Vec::new(),
     };
     let at_h = shown_at(0, ShownBy::Holder, 1);
     // The holder whose record the call wrote, by the same line.
@@ -7872,7 +7685,6 @@ fn a_carried_hit_is_answered_where_the_next_call_makes_its_report() {
         subject: key.map(|key| std::sync::Arc::new(subjects[key].clone())),
         ordinal: key.map_or(9, |key| key as u32),
         written: None,
-        joined: Vec::new(),
     };
     let held_in = vec![carried(Some(2)), carried(Some(1)), carried(None)];
     let loads = placed_held_walk(&subjects, &[(0, &[])], (held_in, vec![true]));
@@ -8109,11 +7921,7 @@ fn a_carried_hit_that_the_kept_scope_finds_is_not_loaded() {
             ..CallReads::default()
         };
         // A holder noted for B before: B's load in the prediction writes it no more.
-        // One place for each `Hit` of `held_in`, as a call's walk starts.
-        let mut loads = HitLoads {
-            carried_joined: vec![Vec::new()],
-            ..HitLoads::default()
-        };
+        let mut loads = HitLoads::default();
         loads.note_shown(1, ShownInstead::new(Some(h), ShownBy::Holder, 1), &none);
         let mut pending = vec![
             (HeldKey::Carried(0), Vec::new()),
@@ -8121,7 +7929,7 @@ fn a_carried_hit_that_the_kept_scope_finds_is_not_loaded() {
         ];
         let mut passed = rustc_hash::FxHashSet::default();
         loads.hand_held_on(
-            (&mut pending, HeldQuery::InScope),
+            &mut pending,
             (Some(RunThrow::every_row(AfterThrow::EndsReport)), &call),
             &walk,
             &|key: usize| (key == 1).then_some(&b),
@@ -8240,8 +8048,8 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught() {
         0,
     );
     assert!(q.bioseq_load_throws());
-    let read = |batch: usize, one_by_one: bool| ReportRead {
-        one_by_one,
+    let read = |batch: usize| ReportRead {
+        one_by_one: false,
         batch: Some(batch),
         prefetch_fails: false,
     };
@@ -8301,12 +8109,10 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught() {
     let reads = BioseqReads { taxonomy: false };
     let ordered = FormatThrow::from(Some(RunThrow::every_row(AfterThrow::EndsReport)));
     let mut wrong = Vec::new();
-    // With the batches' prefetches, which note Q as found, and without them.
-    let cases = (cases.into_iter()).flat_map(|case| [(case.clone(), false), (case, true)]);
-    for ((case, call, arrives, loads_q), one_by_one) in cases {
-        let mut reports = vec![(read(0, one_by_one), vec![Some(0)])];
+    for (case, call, arrives, loads_q) in cases {
+        let mut reports = vec![(read(0), vec![Some(0)])];
         if arrives {
-            reports.push((read(1, one_by_one), Vec::new()));
+            reports.push((read(1), Vec::new()));
         }
         let loads = HitLoads::of_call(
             LoadsBefore::none(),
@@ -8322,9 +8128,9 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught() {
             wrong.push(format!("{case}: {:?} {:?}", loads.load(0), loads.thrown(0)));
         }
         let (load, seen) = loads.load_seen(0, true);
-        // The record of Q's report reads the call's rule (`ScopeLoads::load_seen`).
-        if seen == loads_q || loads.in_report(0).load_seen(0, true) != (load, seen) {
-            wrong.push(format!("{case}: one by one {one_by_one}, seen {seen}"));
+        // Every scope's record reads the call's rule (`ScopeLoads::load_seen`).
+        if (0..reports.len()).any(|at| loads.in_report(at).load_seen(0, true) != (load, seen)) {
+            wrong.push(format!("{case}: a scope's load_seen differs"));
         }
         let check = q.fetched_with_scope(reads, load, seen);
         if check.is_err() {
@@ -13887,98 +13693,6 @@ fn a_holder_shown_in_two_batches_is_walked_once() {
     assert_eq!(loads.written_holder(0).map(|(holder, _)| holder), Some(b));
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 579-597
-// A held report (outfmt 13 to 16) asks for its dropped query before its `Hit`s, and each HSP for
-// the query before its own subject: what the scope gives for the query's Seq-id decides which
-// sequences the `Hit`s after it find.
-/// The walk of one held report with the `Hit`s `keys`, whose query the scope has as `query`, at
-/// the epilog: the answer of each of the `subjects`, and the report's other loads.
-fn held_report_of(
-    query: HeldQuery,
-    subjects: &[ParsedSubject],
-    keys: &[usize],
-) -> (Vec<HitLoad>, MadeLoads) {
-    let call = CallReads {
-        held: true,
-        epilog: true,
-        dropped: true,
-        held_queries: vec![query],
-        ..CallReads::default()
-    };
-    let read = ReportRead {
-        one_by_one: true,
-        batch: Some(0),
-        prefetch_fails: false,
-    };
-    let entries = ReportKeys::Entries(keys.iter().map(|&key| Some(key)).collect());
-    let (loads, _) = HitLoads::walk_call(
-        LoadsBefore::none(),
-        Some(RunThrow::every_row(AfterThrow::EndsReport)),
-        vec![(read, entries)],
-        |key: usize| subjects.get(key),
-        |_, _| 0,
-        (&call, NO_HOLDER_LINES),
-        (false, true),
-    );
-    let made = loads.made_loads(&loads.made()[0]).unwrap().clone();
-    let answers = (0..subjects.len()).map(|key| loads.load(key)).collect();
-    (answers, made)
-}
-
-#[test]
-fn a_held_reports_joined_subject_loads_only_where_its_query_has_a_bioseq() {
-    // `Hit` 0: record 0 and the joined record 1, whose second line's id is record 2's.
-    let subjects = [
-        sequence(vec![pdb_id("1ABC", None, None)], 0),
-        lines(vec![
-            vec![pdb_id("1ABC", Some(65), Some("A"))],
-            vec![gb("ZZZ00001", 1)],
-        ])
-        .in_database(DbSequence::of_unrestricted(1)),
-        sequence(vec![gb("ZZZ00001", 1)], 2),
-    ];
-    let of = |query: HeldQuery| held_report_of(query, &subjects, &[0, 1, 2]);
-    let (answers, made) = of(HeldQuery::InScope);
-    assert!(matches!(answers[2], HitLoad::Shown(_)), "{:?}", answers[2]);
-    assert_eq!(made.joined, [(0, 1)]);
-    let unserved = HeldQuery::Unserved(IdKeys::of(&gb("QQQ00001", 1)));
-    for query in [unserved, HeldQuery::Throws] {
-        let (answers, made) = of(query);
-        assert!(matches!(answers[2], HitLoad::Loaded), "{:?}", answers[2]);
-        assert_eq!(made.joined, []);
-    }
-}
-
-#[test]
-fn a_held_report_loads_the_sequence_of_its_dropped_querys_id_before_its_hits() {
-    let subjects = [
-        sequence(vec![gb_unversioned("VVV00001")], 0),
-        sequence(vec![gb("JHT00002", 1)], 1),
-        sequence(vec![gb("VVV00001", 1)], 2),
-    ];
-    // Next to each other, and with another `Hit` between them.
-    for keys in [&[0, 2][..], &[0, 1, 2]] {
-        let (answers, made) = held_report_of(HeldQuery::InScope, &subjects, keys);
-        assert!(matches!(answers[0], HitLoad::Loaded), "{:?}", answers[0]);
-        assert!(made.query.is_none());
-        let served = HeldQuery::Served(std::sync::Arc::new(subjects[2].clone()));
-        let (answers, made) = held_report_of(served, &subjects, keys);
-        assert!(matches!(answers[0], HitLoad::Shown(_)), "{:?}", answers[0]);
-        assert!(!matches!(answers[2], HitLoad::Shown(_)), "{:?}", answers[2]);
-        assert!(made.query.is_some() && !made.query_other);
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
-#[test]
-fn a_held_report_without_hits_loads_the_sequence_of_its_dropped_querys_id() {
-    let subjects = [sequence(vec![gb("VVV00001", 1)], 2)];
-    let served = HeldQuery::Served(std::sync::Arc::new(subjects[0].clone()));
-    let (_, made) = held_report_of(served, &subjects, &[]);
-    assert!(made.query.is_some() && !made.query_other && made.joined.is_empty());
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
 #[test]
 fn a_copy_of_a_joined_record_shows_what_the_record_shows() {
     // `Hit` 0: two records with the same id without a version, both given sequence 0.
@@ -13987,54 +13701,19 @@ fn a_copy_of_a_joined_record_shows_what_the_record_shows() {
         sequence(vec![gb_unversioned("VVV00001")], 1),
         sequence(vec![gb_unversioned("VVV00001")], 2),
     ];
-    let (answers, _) = held_report_of(HeldQuery::InScope, &subjects, &[0, 1, 2]);
-    assert!(matches!(answers[1], HitLoad::Shown(_)), "{:?}", answers[1]);
-    assert_eq!(answers[2], answers[1]);
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-517
-// Two queries of one round, the first with an id that the subject's weakly matches: its held
-// report is made after NCBI dropped it and shows the sequence that its id loads for the subject,
-// the second's the subject itself. The check reads both records, though the first query's batch
-// finds the subject as that query.
-#[test]
-fn a_found_subject_has_the_record_of_each_making_that_loads_it() {
-    let subjects = [
-        sequence(vec![gb_unversioned("VVV00001")], 0),
-        sequence(vec![gb("VVV00001", 1)], 1),
-    ];
-    let served = || HeldQuery::Served(std::sync::Arc::new(subjects[1].clone()));
-    let read = |batch: usize| ReportRead {
-        one_by_one: true,
-        batch: Some(batch),
-        prefetch_fails: false,
-    };
-    // Whether the scope of the first making finds the query too (nothing is loaded there).
-    for held_found in [false, true] {
-        let call = CallReads {
-            held: true,
-            epilog: true,
-            dropped: true,
-            found: [(0, 0)].into_iter().collect(),
-            held_found: (held_found.then_some((1, HeldKey::Key(0))).into_iter()).collect(),
-            held_queries: vec![served(), HeldQuery::InScope],
-            ..CallReads::default()
-        };
-        let (loads, _) = HitLoads::walk_call(
-            LoadsBefore::none(),
-            Some(RunThrow::every_row(AfterThrow::EndsReport)),
-            (0..2).map(|batch| (read(batch), ReportKeys::Entries(vec![Some(0)]))),
-            |key: usize| subjects.get(key),
-            |_, _| 0,
-            (&call, NO_HOLDER_LINES),
-            (false, true),
-        );
-        let shown: Vec<bool> = (loads.record_scopes(0, 0..2))
-            .map(|scope| matches!(scope.load_seen(0, false).0, HitLoad::Shown(_)))
-            .collect();
-        let expected: &[bool] = if held_found { &[false] } else { &[true, false] };
-        assert_eq!(shown, expected);
-    }
+    let loads = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesHit)),
+        [(true, vec![Some(0), Some(1), Some(2)])],
+        |key: usize| subjects.get(key),
+        |_, _| 0,
+    );
+    assert!(
+        matches!(loads.load(1), HitLoad::Shown(_)),
+        "{:?}",
+        loads.load(1)
+    );
+    assert_eq!(loads.load(2), loads.load(1));
 }
 
 #[test]

@@ -4763,21 +4763,6 @@ impl DroppedFind {
         Ok(DroppedFind { id, title, letters })
     }
 
-    /// The record of the sequence `oid` of `database`, a find of the query `query_id`
-    /// ([`DroppedFind::read`]), by that Seq-id, as the walk of the report's loads reads it.
-    pub(crate) fn sequence(
-        database: &ScopeDatabase<'_, '_>,
-        oid: u32,
-        query_id: &crate::seqid::ParsedSeqId,
-    ) -> anyhow::Result<Option<ParsedSubject>> {
-        let seqdb = database.seqdb;
-        let ordinal = seqdb.ordinal_of(oid);
-        let set = crate::algorithm::common::database::bioseq_lines(seqdb, ordinal)?;
-        Ok(ParsedSubject::of_seq_align_id(set, Some(query_id))
-            .ok()
-            .map(|subject| subject.in_database(seqdb.sequence(ordinal))))
-    }
-
     /// The row of an `Hsp` of the query whose row is `row` (a FASTA query's: `-` only for its
     /// gaps) and whose first residue is at the query position `first` (0-based), as NCBI shows it
     /// with this sequence's letters (`out`): each residue the letter at its position, `-` past the
@@ -4804,8 +4789,6 @@ impl DroppedFind {
 pub(crate) struct DroppedQuery {
     /// The database sequence that the report shows for the query, if any.
     pub(crate) find: Option<DroppedFind>,
-    /// The record of `find` by the query's Seq-id, which the report's scope loads for it.
-    sequence: Option<std::sync::Arc<ParsedSubject>>,
     /// The own key of the query's Seq-loc id (at most one, `defline_set::scope_keys_with`).
     own: Option<u64>,
     /// The query's Seq-loc id.
@@ -4908,31 +4891,10 @@ impl DroppedQuery {
         crate::seqid::defline_set::scope_keys_with(query_id, |key| own = Some(key));
         DroppedQuery {
             find,
-            sequence: None,
             own,
             id: query_id.clone(),
             database,
             domain: None,
-        }
-    }
-
-    /// The record with that of its find by the query's Seq-id ([`DroppedQuery::sequence`]).
-    pub(crate) fn with_sequence(mut self, sequence: Option<ParsedSubject>) -> Self {
-        self.sequence = sequence.map(std::sync::Arc::new);
-        self
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
-    /// What the scope of the query's held report, which NCBI makes after it dropped the query,
-    /// gives for its Seq-id in the walk of `-db`, or of deltablast's domain database (`domain`).
-    pub(crate) fn held(&self, domain: bool) -> crate::report::db_subject::HeldQuery {
-        use crate::report::db_subject::{HeldQuery, IdKeys};
-        let of_domain = self.database.is_none();
-        match (&self.sequence, &self.find) {
-            (Some(sequence), _) if domain == of_domain => HeldQuery::Served(sequence.clone()),
-            (_, Some(_)) => HeldQuery::ServedElsewhere,
-            (_, None) if self.database == Some(None) => HeldQuery::Unserved(IdKeys::of(&self.id)),
-            (_, None) => HeldQuery::Throws,
         }
     }
 

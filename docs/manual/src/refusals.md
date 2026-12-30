@@ -8,7 +8,7 @@ Refusal reason codes used across this page:
 - `[undef]` — NCBI's result depends on memory contents, an uninitialised value, or the machine.
 - `[server]` — Needs NCBI's servers.
 - `[pending]` — Not implemented yet.
-- `[scope]` — Not part of v0.2.0.
+- `[scope]` — Not part of v0.2.1.
 
 A refusal occurs before the first output byte unless noted. With `-outfmt` `0` to `4`, every program writes the report header (program/version line, references, database lines) before reading the first query batch (with `-in_pssm`, after reading the PSSM), so refusals found in a query batch, search, or report follow that header. Refusals of `-in_pssm` values read only after the search strategy request follow what NCBI writes before that stage ([Rare and pathological inputs](refusals-edge-cases.md#psiblast)). Where noted, LOSAT writes NCBI's pre-failure output (with LOSAT's version line) before stopping.
 
@@ -47,7 +47,7 @@ One section covers the five core search programs (`blastn`, `blastp`, `blastx`, 
 
 ### At a glance: common CLI refusals
 
-| Option or feature | Programs affected | Status in v0.2.0 |
+| Option or feature | Programs affected | Status in v0.2.1 |
 | :--- | :--- | :--- |
 | `-remote`, `-entrez_query` | All search programs | Refused `[server]` |
 | `-import_search_strategy` | `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`; binary or XML strategies | Refused `[pending]` (text strategies run in `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`) |
@@ -287,7 +287,7 @@ Rare inputs: [tblastn with `-in_pssm`](refusals-edge-cases.md#tblastn-with--in_p
 
 ## rpsblast
 
-Missing or unreadable `.aux`, missing, non-regular, or unreadable (non-empty) `.loo`/`.rps`, bad magic numbers (of `.loo` and `.rps`, and with composition-based statistics of `.freq`; including 1–3-byte files), and an `.aux` without a matrix name (empty, or its first word begins with a NUL byte) give NCBI's errors (exit `3`); a non-regular volume-1 `.freq` under composition-based statistics warns and disables composition-based statistics as when absent. Refusals during a batch's search occur at the batch where NCBI reaches the refused step, after earlier batches' reports (and after the `-outfmt 0` header on batch 1); a run whose queries are all invalid (such as all `X`) is not refused for search-stage options or limits and writes NCBI's report (exit `0`).
+Missing or unreadable `.aux`, missing, non-regular, or unreadable (non-empty) `.loo`/`.rps`, bad magic numbers (of `.loo` and `.rps`, and with composition-based statistics of `.freq`; including 1–3-byte files), with composition-based statistics an unreadable `.freq` or one missing in a volume after the first, and an `.aux` without a matrix name (empty, or its first word begins with a NUL byte) give NCBI's errors (exit `3`); a non-regular volume-1 `.freq` under composition-based statistics warns and disables composition-based statistics as when absent. Refusals during a batch's search occur at the batch where NCBI reaches the refused step, after earlier batches' reports (and after the `-outfmt 0` header on batch 1); a run whose queries are all invalid (such as all `X`) is not refused for search-stage options or limits and writes NCBI's report (exit `0`).
 
 | Option or value | What happens |
 | :--- | :--- |

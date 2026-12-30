@@ -7,7 +7,7 @@ another tab or browser, **without searching again** (design §12.2). This docume
 `domain/saved-session-reader.ts`, `domain/saved-session-parts.ts` holds what the page keeps of it,
 `domain/saved-session-runs.ts` turns the runs of a session into a manifest and back (its tables of fields say of every field
 of a run whether the file has it),
-`infra/browser/compression.ts` does the gzip, and `SavedRunStore` of `ports/data.ts` reads and stores the runs' outputs.
+and `infra/browser/compression.ts` does the gzip. Nothing on the page saves or opens a session yet.
 
 ## What it holds, and what it never holds
 
@@ -213,10 +213,10 @@ The limits are what a search or a browser cannot have more of. Names, IDs, words
 5. Each text is read by the engine's reader, and must give the records by which its run counts its hits: the text of another
    input is refused. This also finds the places of the records, which are not in the file.
 
-Only then does `openSession` return, and only then may the page take the runs into the session (`takeSavedRuns`, in one step).
+Only then does `openSession` return, and only then may the page take the runs into the session, all in one step.
 
 **The load is all or nothing.** Until the last step no result of the file can be read; after a refusal, a failure or a
-cancel, `discardSavedRuns` removes what was stored, and the runs that the session had are as they were.
+cancel, what was stored is removed, and the runs that the session had are as they were.
 
 **Nothing is searched.** The runs get new IDs. The argv of a file is shown and copied, never run by itself.
 

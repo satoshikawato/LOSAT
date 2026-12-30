@@ -132,7 +132,7 @@ export interface SavedRun {
   readonly snapshot: RunSnapshot;
   readonly record: RunRecord;
   readonly result: SessionResult;
-  /** Bytes of each of its stored outputs (`SavedRunStore.savedStreams`). */
+  /** Bytes of each of its stored outputs. */
   readonly blocks: SessionBlocks;
   /** The bytes of its -conffile, where the session keeps them. */
   readonly conffile?: Uint8Array;

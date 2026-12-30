@@ -573,7 +573,7 @@ fn packed_windows_give_the_frames_of_the_letters() {
             }
         }
     };
-    run(&SearchPool::x_serial());
+    run(&SearchPool::x_serial(crate::utils::stop::Stop::NONE));
     #[cfg(feature = "parallel")]
     crate::utils::threading::with_search_pool(4, "tblastx", |pool| {
         run(pool);
@@ -589,5 +589,11 @@ fn a_packed_window_is_a_multiple_of_twelve() {
     let view = PackedRef::x_stored(&[0x1b; 8], 32, &[]);
     let bases = XStoredBases { view, direct: true };
     let code = GeneticCode::from_id(1);
-    x_frames_on_pool(32, 8, &bases, &code, &SearchPool::x_serial());
+    x_frames_on_pool(
+        32,
+        8,
+        &bases,
+        &code,
+        &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
+    );
 }

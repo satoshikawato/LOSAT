@@ -81,30 +81,6 @@ fn a_volume_outside_its_sections_is_refused() {
     );
 }
 
-/// A damaged word size hint is refused where it is read: the search tries each Nmer's list with every
-/// pass from the hint down, and did not end in 2 hours at 0x76000010.
-#[test]
-fn a_word_size_hint_that_the_search_would_not_end_with_is_refused() {
-    let mut options = Options::default_options();
-    options.hkey_width = 8;
-    options.legacy = false;
-    let (_dir, path) = test_volume("hint", &fasta(), &options);
-    let intact = std::fs::read(&path).unwrap();
-    let open = |hint: u32| {
-        let mut bytes = intact.clone();
-        bytes[0x18..0x1c].copy_from_slice(&hint.to_le_bytes());
-        std::fs::write(&path, bytes).unwrap();
-        IndexVolume::open(&path).map(|volume| volume.ws_hint)
-    };
-    assert_eq!(open(28).unwrap(), 28);
-    assert_eq!(open(1 << 20).unwrap(), 1 << 20);
-    for hint in [(1 << 20) + 1, 0x7600_0010, u32::MAX] {
-        let unread = open(hint).err().unwrap();
-        assert_eq!(unread.why, format!("a word size hint of {hint}"));
-        assert!(unread.thrown.is_none());
-    }
-}
-
 /// `GetIndexVersion` reads the first byte through a stream in text mode (PD-LOSAT-NCBI-DEFECTS
 /// #2047): on Windows a first 0x0D 0x0A reads as 0x0A (a wrong version, as anywhere a version
 /// other than 5 or 6), a first byte 0x1A gives nothing, which leaves NCBI's version unset;

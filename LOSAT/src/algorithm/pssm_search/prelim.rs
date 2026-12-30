@@ -563,3 +563,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "prelim_tests.rs"]
+mod tests;

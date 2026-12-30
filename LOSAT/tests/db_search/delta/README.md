@@ -80,3 +80,6 @@ sequence, smart00093). With `-domain_inclusion_ethresh 1e-15` only OID 2's domai
 moves (1 or 0); NCBI builds the PSSM of OID 2's columns (rows `db.dlz.dlr.dtf2.*`, `.dtf3.*` of
 `../../db_search_manifest/deltablast.dlz.tsv`). LOSAT before the fix read the ordinal id as an OID: OID 1's PSSM (other
 E-values and subjects) over `dt_f2`, and over `dt_f3` OID 0, whose Seq-align id the range does not hold (LOSAT's refusal).
+
+Line RG-XT (2026-12-30) adds `subj_slc.faa` for the rows `db.slc.dl.*` (`-subject` with `-lcase_masking`): `s1` of
+`subj_serpin.faa` six times, with the lower-case letters of `../../fasta/psiblast/slc_tk.faa` (README.md there).

@@ -188,3 +188,8 @@ reverse) and `hlbb3_sp_yx.fa` (the same letters with the two names swapped). Rev
 `pir|ABCD| b`, letters 21-55 of `x`, both found by occurrence 1; `pir||ABCD c`, `y`'s letters, found by occurrence 2),
 `hlbb3_nd_yx.fa` (the names of `b` and `c` swapped) and `hlbb3_ne_xy.fa` (`pir||ABCD c`, `y`'s letters, and
 `pir|ABCD| d`, letters 41-85 of `y`, both found by occurrence 2 alone).
+
+Line RG-XT (2026-12-30) adds `slc_tk.faa` for the rows `db.slc.*` of `psiblast.slc.tsv` (`-subject` with `-lcase_masking`):
+BDT63550.1 of `tests/fasta/PajaWSV.faa` six times, its letters in lower case from end to end (`slc_all`), nowhere (`slc_upper`),
+in the first half (`slc_head`), in all but two of twelve letters (`slc_comb`), after the first letter (`slc_first`) and in
+the last two thirds (`slc_tail`).

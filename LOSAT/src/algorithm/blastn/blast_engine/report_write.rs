@@ -68,9 +68,8 @@ pub(super) fn refuse_pairwise_reports(
     let rows_of_query = |q_idx: usize| query_rows(pairwise_hits, rows_of, q_idx);
     let reported_ranks = |q_idx: usize| reported_subjects(hit_lists, q_idx);
     // The subjects whose description lines the reports of query `q_idx` show (`view`'s
-    // `-sorthits` and `-sorthsps`, `PairwiseView::report_sort`). The records shown in one hit
-    // (`db_subject::joins_in_hit`; after a sort, those whose Seq-align ids match,
-    // `rejoins_in_hit`) show one description line, the first's.
+    // `-sorthits` and `-sorthsps`, `PairwiseView::report_sort`). The copies shown in one hit
+    // (`db_subject::joins_in_hit`) show one description line, the first's.
     let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
         let rows = rows_of_query(q_idx)?;
         Ok(crate::report::pairwise::blastp_described_subjects(

@@ -217,14 +217,14 @@ fn the_reach_of_a_minus_frame_counts_from_the_subjects_end() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
-// Line DBID item s7sort, review 2 note a: TBLASTN's model joins two `-subject` records whose
-// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
-// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
+// TBLASTN's model reads two `-subject` records whose Seq-align ids match
+// (`db_subject::records_whose_ids_match`) as two hits, as the writer shows them (`db_subject::read_joins`),
+// where NCBI has one.
 #[test]
-fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+fn the_pairwise_reads_keep_records_whose_ids_match_apart() {
     use super::super::stage_d_results::KappaHspPayload;
     use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
-    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let parsed = crate::report::db_subject::records_whose_ids_match();
     let pairwise = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
         shown: crate::report::db_subject::Shown {
@@ -257,7 +257,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
         pairwise,
     )
     .unwrap();
-    assert_eq!(reads.hits, [vec![0, 1]]);
+    assert_eq!(reads.hits, [vec![0], vec![1]]);
 }
 
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.

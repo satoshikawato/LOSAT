@@ -3558,7 +3558,7 @@ pub enum SubjectCoverage {
 /// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs) by its
 /// index in `parsed` (the subjects with parsed Seq-ids, as the writer reads them): the lists that
 /// follow each other and whose subjects the writer shows in one hit (`blast_xml::hit_ranges` with
-/// `db_subject::rank_joins_in_hit`: their Seq-align ids match) are one group, whose coverage, of
+/// `db_subject::rank_joins_in_hit`) are one group, whose coverage, of
 /// the HSPs of all its lists, its first list's rows show; a later list's rows show that coverage
 /// where its subject's Seq-align id has the FASTA string of the one before it, which the rows
 /// compare (`ParsedSubject::alignment_fasta`: a holder's record in a subject's place keeps the

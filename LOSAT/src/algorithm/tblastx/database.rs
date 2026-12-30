@@ -1595,8 +1595,7 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// `stream`, `written_letters`) are kept for the reports. A reported sequence whose stored title LOSAT does not
 /// report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports
 /// `shown` (with the format `format`, whose prefetch the reports' loads take, [`loads_format`]) do
-/// not write as NCBI (`common::database::check_reported_parsed`, and with
-/// `shown.joined` `check_joined_hits`; where only the prefetch reads a subject, a batch whose
+/// not write as NCBI (`common::database::check_reported_parsed`; where only the prefetch reads a subject, a batch whose
 /// prefetch is on reports it, `batches_prefetch` of the hits' `queries` queries and the queries of
 /// each batch `spans`; `after`: what the formats do after a subject whose lookup throws and how
 /// the pairwise reports read the subjects, for the one answer of what the reports load,

@@ -285,10 +285,7 @@ pub fn forced_accession<'a>(
 /// ([`ParsedSubject::fetched_with_scope`]): its taxids or their names (`taxonomy`: outfmt 13 to
 /// 16, a table of taxonomy fields, the organism report of outfmt 18). A subject whose handle is
 /// empty (`ParsedSubject::empty_handle`) is written by every report as NCBI writes it, the
-/// organism report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`); the check of
-/// each query's hits refuses it, as any other subject, where NCBI shows it and another hit as one
-/// and the two are not copies of one record (`common::database::check_joined_hits`: neighbours
-/// whose Seq-align ids match, in the search's order and in that of a pairwise report's sort).
+/// organism report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BioseqReads {
     pub taxonomy: bool,
@@ -7322,10 +7319,7 @@ impl ParsedSubject {
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
             // The formatters' handle is empty (`empty_handle`): the formats write it as NCBI
-            // does, and the loads read that sequence's blob (line DBID item pdbblank). Where the
-            // search or a pairwise report's sort puts it next to another hit whose Seq-align id
-            // matches its own, which NCBI then shows with it as one hit, the check of the query's
-            // hits refuses it (`common::database::check_joined_hits`).
+            // does, and the loads read that sequence's blob (line DBID item pdbblank).
             FoundInstead::Sequence(_) if self.scope_finds_none_of_other() => return None,
             FoundInstead::Sequence(other) => format!(
                 "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first (NCBI BLAST+ 2.17.0 writes that sequence's names and letters, or stops)"
@@ -8906,22 +8900,18 @@ pub(crate) fn copies_of_one_record(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
 // `joined_in_reports`)
 /// Whether `later`, which follows `earlier` in a hit list (the search's, or a sort's), is shown in
-/// `earlier`'s hit: two `-subject` records (`of_record`) whose Seq-align ids match, or copies of
-/// one database record (`joins_as_copy`). Two other database sequences are two hits whatever their
-/// ids: NCBI BLAST+ 2.17.0 joins those whose ids match, which hides the second sequence and counts
-/// its alignments on the first; LOSAT does not reproduce that defect
-/// (`PD-LOSAT-NCBI-DEFECTS`, the difference for sequences whose ids match). Only copies are one
-/// Bioseq for NCBI's scope: two records are two, each alignment showing its own record
-/// (`pairwise::section_hsps`). Two subjects of blast_formatter's hits ([`ParsedSubject::in_hit`]):
+/// `earlier`'s hit: copies of one database record (`joins_as_copy`). Two other sequences, of a
+/// database or of `-subject`, are two hits whatever their ids: NCBI BLAST+ 2.17.0 joins those whose
+/// ids match, which hides the second sequence and counts its alignments on the first; LOSAT does
+/// not reproduce that defect (`PD-LOSAT-NCBI-DEFECTS`, the difference for sequences whose ids
+/// match). Two `-subject` records are never one: their reader refuses two of one id
+/// (`fasta_reader::believed`). Two subjects of blast_formatter's hits ([`ParsedSubject::in_hit`]):
 /// whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
-        return earlier == later;
+    match (earlier.hit, later.hit) {
+        (Some(earlier), Some(later)) => earlier == later,
+        _ => joins_as_copy(earlier, later),
     }
-    (earlier.record.is_some()
-        && later.record.is_some()
-        && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
-        || joins_as_copy(earlier, later)
 }
 
 /// `joins_in_hit` of the subjects of ranks (or subject indices) `earlier` and `later` of `parsed`
@@ -8999,11 +8989,9 @@ pub fn rank_own_bioseq_in_hit(
 
 /// Subjects 0 and 1 for the tests of each program's `pairwise_read_order`: the `-subject`
 /// records `emb||LOCUSY x` and `gb||LOCUSY y` read with `-parse_deflines` (one name under two
-/// types), which the writer shows in one hit (`joins_in_hit`) and which are no copies of one
-/// record (`joins_as_copy`: other titles). A model that joined them as copies only would read
-/// two hits (review 2 of line DBID item s7sort, note a).
+/// types), whose Seq-align ids match and which the writer shows as two hits (`joins_in_hit`).
 #[cfg(test)]
-pub fn records_joined_in_hit() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
+pub fn records_whose_ids_match() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
     let record = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, title: &[u8]| {
         record_of(
             kind(crate::seqid::model::TextseqId {
@@ -9017,11 +9005,9 @@ pub fn records_joined_in_hit() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
         record(ParsedSeqId::Embl, b"x"),
         record(ParsedSeqId::Genbank, b"y"),
     ];
-    assert!(rank_joins_in_hit(&records, 0, 1));
-    assert!(!joins_as_copy(
-        records[0].as_deref().unwrap(),
-        records[1].as_deref().unwrap()
-    ));
+    let id = |at: usize| records[at].as_deref().unwrap().alignment_id();
+    assert!(joined_in_reports(id(0), id(1)));
+    assert!(!rank_joins_in_hit(&records, 0, 1));
     records
 }
 
@@ -14451,9 +14437,7 @@ impl HitLoads {
         // load. No load reads their other subjects. A hit with two lines in psiblast's table (one in
         // each part, or two in one part around an HSP of the other: `two_part_lines`) gives them no
         // record (`None`): which line such a subject continues is not known here. A search sorts no
-        // round with that table, so its hits are those of the hit list, and where such a subject's
-        // own record is no copy of its neighbour's there, the search refuses the two
-        // (`common::database::refuse_joined_hits`).
+        // round with that table, so its hits are those of the hit list.
         let mut lines_alone: std::collections::HashMap<usize, Option<(usize, usize)>> =
             std::collections::HashMap::new();
         for (&(hit, nth), &load) in reads.described.iter().zip(&described) {

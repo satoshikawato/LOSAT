@@ -4892,7 +4892,7 @@ impl<'a> SubjectKeys<'a> {
     pub(super) fn key(&self, s_idx: u32) -> SetKey {
         match self.listed_ordinals {
             None => match self.records.get(s_idx as usize) {
-                Some(record) => SetKey::of_record(super::held_query_id(record).into_owned()),
+                Some(record) => SetKey::of_id(super::held_query_id(record).into_owned()),
                 None => SetKey::Index(s_idx),
             },
             // Without parsed Seq-ids, the Seq-align id `gnl|BL_ORD_ID|<oid>` (`SetKey::Index`).

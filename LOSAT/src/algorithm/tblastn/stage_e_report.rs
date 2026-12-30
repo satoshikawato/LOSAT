@@ -922,7 +922,7 @@ pub(super) fn render(
     // `db_subject::check_pairwise_records`), and of a reported database sequence whose display id
     // NCBI's scope finds as a query of its batch (`common::database::refuse_display_ids_of_queries`,
     // as BLASTN's, line RG T3b and item X7-1): NCBI shows the query's title in its description
-    // line. The Seq-align ids are checked per batch (`report::query_bioseq::check`). The records
+    // line. The Seq-align ids are checked per batch (`report::query_bioseq::check`). The copies
     // shown in one hit (`db_subject::joins_in_hit`) show one description line, the first's.
     if let Some(rows) = pairwise_hits.as_deref() {
         // Made only where the call makes the rows (review RV2H-2 N7): one view or none per
@@ -945,8 +945,7 @@ pub(super) fn render(
         };
         // The subjects whose description lines the reports of query `q_idx` show (`view`'s
         // `-sorthits` and `-sorthsps`), joined as the reports join them: a database's copies of
-        // one sequence or the `-subject` records of one hit, and after a sort the subjects whose
-        // Seq-align ids match (`rank_search_joins`).
+        // one record (`rank_search_joins`).
         let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
             crate::report::pairwise::blastp_described_subjects(
                 (view.report_sort(formatting.report_sort()), false),

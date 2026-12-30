@@ -12774,9 +12774,13 @@ fn subjects_of_formatter_hits_join_by_their_hits() {
     assert!(!joins_in_hit(&v2, &v3));
     assert!(joins_in_hit(&v2.in_hit(0), &v3.in_hit(0)));
     assert!(!joins_in_hit(&v3.in_hit(0), &v1.in_hit(1)));
-    // Untagged, the ids decide.
+    // Untagged, two records are two hits, whose ids match too.
     let unversioned = record_subject(">gb|LOCUSV| none", true);
-    assert!(joins_in_hit(&v2, &unversioned));
+    assert!(joined_in_reports(
+        v2.alignment_id(),
+        unversioned.alignment_id()
+    ));
+    assert!(!joins_in_hit(&v2, &unversioned));
     assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(1)));
 }
 
@@ -14158,17 +14162,12 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
-// Line DBID item s7sort, review 1 S1 (`blastdb-ids-20261021/R/ad115/s7sort/rv1/review.md`): the
-// sorted reads join two `-subject` records whose Seq-align ids match (S7's `emb||LOCUSY x` and
-// `gb||LOCUSY y`, other definition lines) in one hit, as the writer joins them
-// (`rank_search_joins`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
-// `HspListToHitList`): the hit reads the first at its description line, which loads its hit's first
-// Seq-align id alone (showdefline.cpp:1096-1127), and the second at its alignments, after every
-// line, wherever the sort puts the hit. Joined as
-// copies only (`rank_joins_as_copy`, before the sort and in the reread), the two would be two
-// hits that `-sorthits 3` puts apart.
+// The sorted reads keep two `-subject` records whose Seq-align ids match (`emb||LOCUSY x` and
+// `gb||LOCUSY y`) apart, before the sort and in the reread, as the writer does
+// (`rank_search_joins`): two hits, each read at its description line, which `-sorthits 3` puts
+// around another. NCBI's sort joins such neighbours (`HspListToHitList`).
 #[test]
-fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
+fn the_sorted_reads_keep_records_whose_ids_match_apart_as_the_writer_does() {
     use crate::report::hit_sort::{HspScores, ReportSort};
     use crate::report::pairwise::{PairwiseHit, PairwiseReading};
     use crate::report::x_pairwise_par::{writer_reads, QueryGroup};
@@ -14184,9 +14183,9 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         record(ParsedSeqId::Genbank, "LOCUSY", b"y"),
         record(ParsedSeqId::Genbank, "MIDDLE", b"z"),
     ];
-    assert!(rank_joins_in_hit(&parsed, 0, 1));
-    assert!(!rank_joins_as_copy(&parsed, 0, 1));
-    assert!(!rank_joins_in_hit(&parsed, 1, 2));
+    let id = |at: usize| parsed[at].as_deref().unwrap().alignment_id();
+    assert!(joined_in_reports(id(0), id(1)));
+    assert!(!rank_joins_in_hit(&parsed, 0, 1));
     // The Seq-aligns in E-value order: subject 0 (50 % identity), 1 (100 %), 2 (80 %).
     let rows: Vec<PairwiseHit> = [
         (0u32, 90.0, 1e-20, 5u32),
@@ -14223,8 +14222,6 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
     })
     .collect();
     let in_hit = rank_search_joins(&parsed);
-    let as_copy =
-        |previous: u32, s_idx: u32| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize);
     for hits in 1..=4 {
         let reading = PairwiseReading {
             sort: ReportSort {
@@ -14236,12 +14233,12 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 alignments: 250,
             },
         };
-        let model = |joins: &dyn Fn(u32, u32) -> bool| {
+        let reads: Vec<_> = {
             SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
                 Ok(QueryGroup::read_order(
                     rows.iter().map(|row| (row.hit.s_idx, row)),
                     |row| HspScores::of(row),
-                    joins,
+                    in_hit,
                     crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
                     reading,
                     false,
@@ -14250,25 +14247,16 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             })
             .unwrap()
             .iter()
-            .collect::<Vec<_>>()
+            .collect()
         };
-        let reads = model(&in_hit);
         assert_eq!(
             reads,
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
             "-sorthits {hits}"
         );
-        // The two hits' lines read the first Seq-align's id of each, then the alignments the
-        // joined hit's other record.
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1549-1556
-        // `-sorthits 3` sorts the HSPs inside the hits that it compares too, by percent identity: 1
-        // (100 %) stands before 0 (50 %), whose hit's percent identity, that of its best-scoring
-        // HSP, puts it after 2 (80 %).
-        let expected = if hits == 3 { [2, 1, 0] } else { [0, 2, 1] };
+        // By percent identity (`-sorthits 3`): 1 (100 %), 2 (80 %), 0 (50 %).
+        let expected = if hits == 3 { [1, 2, 0] } else { [0, 1, 2] };
         assert_eq!(reads, expected, "-sorthits {hits}");
-        if hits == 3 {
-            assert_eq!(model(&as_copy), [1, 2, 0]);
-        }
     }
 }
 

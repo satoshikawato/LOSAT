@@ -325,11 +325,11 @@ fn key_of(ids: &'static [&'static str]) -> impl Fn(u32) -> SetKey {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:178-184 and 310-320
-// (cited at `input_msa`): the rows are the handles of the counted Seq-align ids, and a
-// Seq-align whose id `Match`es the previous one's takes its row (review 2 of line DBID
-// weakbatch, H1 and P2-P3; weakbatch DECISIONS 43 (4)).
+// (cited at `input_msa`): the rows are the handles of the counted Seq-align ids. NCBI
+// also puts a Seq-align whose id `Match`es the previous one's into its row, LOSAT only one of the
+// same handle (review 2 of line DBID weakbatch, H1 and P2-P3).
 #[test]
-fn following_seq_aligns_whose_ids_match_share_a_row() {
+fn following_seq_aligns_of_one_handle_share_a_row() {
     let query = [1, 2, 3, 4];
     let subjects: [&[u8]; 4] = [
         &[5, 6, 7, 8],
@@ -370,8 +370,8 @@ fn following_seq_aligns_whose_ids_match_share_a_row() {
         row_letters(&msa.rows[2]),
         vec![Some(9), Some(10), Some(11), Some(12)]
     );
-    // `gb|BBB00002.1|` and `gb|BBB00002|` `Match` but are two handles: two rows, the second
-    // one left empty.
+    // `gb|BBB00002.1|` and `gb|BBB00002|` `Match` but are two handles: a row each (NCBI
+    // BLAST+ 2.17.0 writes both into the first and leaves the second empty).
     let alignments = [
         alignment(2, 1e-10, 0, 0, 2, None),
         alignment(3, 1e-9, 2, 2, 2, None),
@@ -389,9 +389,12 @@ fn following_seq_aligns_whose_ids_match_share_a_row() {
     assert_eq!(msa.rows.len(), 3);
     assert_eq!(
         row_letters(&msa.rows[1]),
-        vec![Some(9), Some(10), Some(15), Some(16)]
+        vec![Some(9), Some(10), None, None]
     );
-    assert_eq!(row_letters(&msa.rows[2]), vec![None; 4]);
+    assert_eq!(
+        row_letters(&msa.rows[2]),
+        vec![None, None, Some(15), Some(16)]
+    );
     // Such ids with another subject between them take two rows of their own.
     let alignments = [
         alignment(2, 1e-10, 0, 0, 2, None),

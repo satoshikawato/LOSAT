@@ -6496,7 +6496,7 @@ pub(super) fn query_rows<'r>(
 /// `view`, by rank: `pairwise::blastp_described_subjects` of the rows `rows` that the reports read
 /// (`query_rows`), sorted by the view's `-sorthits` (none in psiblast and rpsblast), with the
 /// subjects shown in one hit joined (`parsed`, the subjects with parsed Seq-ids:
-/// `db_subject::joins_in_hit`, and in the reread after a sort `rejoins_in_hit`) and, in
+/// `db_subject::joins_in_hit`) and, in
 /// psiblast's round after the first, the lines of its two-part
 /// table (`psi_found_before`, `psiblast_round`).
 pub(super) fn described_subjects(
@@ -7469,7 +7469,6 @@ pub(super) fn report_values<'a>(
     shown_subjects: ShownSubjects<'a>,
     hit_lists: &mut [Option<BlastpHitList>],
     prefetch_limit: Option<i32>,
-    records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> Result<ReportValues<'a>> {
     let ReportSetup {
         args,
@@ -7490,9 +7489,8 @@ pub(super) fn report_values<'a>(
     // the `# N hits found` line of -outfmt 7 counts them all, and the formatter keeps the first
     // `max_target_seqs` subjects that have one (the pairwise report shows at most as many, its
     // numbers of descriptions and alignments).
-    // A subject that the reports show in the hit of the one before it is kept with it
-    // (`database::lists_kept`): a copy of one database record, or a `-subject` record read with
-    // `-parse_deflines` (`records_parsed`) whose Seq-align id matches.
+    // A copy of one database record, which the reports show in the hit of the one before it, is
+    // kept with it (`database::lists_kept`).
     // The archive holds the results as the search made them: no formatter cuts rpsblast's merged
     // volumes or psiblast's lists before `WriteArchive` (the other formats' formatters cut them).
     // psiblast's XML formatter cuts the round's results themselves (`TrimSeqAlign`, the subjects
@@ -7501,19 +7499,14 @@ pub(super) fn report_values<'a>(
     use crate::algorithm::blastp::args::ListCut;
     let prunes_lists = list_cut != ListCut::Uncut;
     let cuts_before_pssm = list_cut == ListCut::BeforePssm;
-    let psiblast_kept: Option<Vec<usize>> = match (args.app, listed_titles.as_ref()) {
-        (_, Some(titles)) if prunes_lists => Some(database::lists_kept(
-            hit_lists,
-            args.max_target_seqs,
-            |rank| titles.parsed_subject(rank),
-        )),
-        (_, None) if prunes_lists && !records_parsed.is_empty() => Some(database::lists_kept(
-            hit_lists,
-            args.max_target_seqs,
-            |s_idx| records_parsed.get(s_idx)?.as_deref(),
-        )),
-        _ => None,
-    };
+    let psiblast_kept: Option<Vec<usize>> =
+        (listed_titles.as_ref())
+            .filter(|_| prunes_lists)
+            .map(|titles| {
+                database::lists_kept(hit_lists, args.max_target_seqs, |rank| {
+                    titles.parsed_subject(rank)
+                })
+            });
     let archive_after_prefetch = args.archive_after_prefetch();
     let prefetch_format = prefetch_format(archive_after_prefetch, requested_formats);
     // The first format as its writer reads the subjects (`BlastpReport::read_as`): PHI-BLAST's

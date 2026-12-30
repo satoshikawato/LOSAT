@@ -203,7 +203,7 @@ pub(crate) fn refuse_pairwise_reports(
         return Ok(());
     }
     // The subjects that the report shows in one hit (`db_subject::joins_in_hit`): the reported
-    // database sequences', or the `-subject` records'.
+    // database sequences' (the `-subject` records join none).
     let joined: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>] =
         match run.database {
             Some(database) => &database.reported.parsed,

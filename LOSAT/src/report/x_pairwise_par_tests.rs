@@ -672,10 +672,7 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
         );
         let copies = if shown == 3 { [3, 4] } else { [4, 3] };
         assert_eq!(model.hits, [vec![9], copies.to_vec()], "{hits:?}");
-        assert_eq!(
-            model,
-            writer_reads(&rows, joins, reading, false, None)
-        );
+        assert_eq!(model, writer_reads(&rows, joins, reading, false, None));
     }
     // The `seq_` scores that an archive gives of the rows (`GivenScores`, by row) are what the
     // sort by identity compares: 9 comes first by them, so the copies are one hit there too.
@@ -935,8 +932,7 @@ fn the_model_of_the_reads_is_the_writers_group() {
                             tblastx,
                             found_before,
                         );
-                        let writer =
-                            writer_reads(&rows, joins, reading, tblastx, found_before);
+                        let writer = writer_reads(&rows, joins, reading, tblastx, found_before);
                         assert_eq!(model, writer, "{reading:?} {found_before:?} {tblastx}");
                         // The subjects that the reads load are those the writer shows: a line that
                         // of its first HSP alone (NCBI's line loads the id of its first Seq-align,
@@ -2314,10 +2310,7 @@ fn a_sort_splits_a_search_s_chain_of_records_where_two_do_not_match() {
             false,
             None,
         );
-        assert_eq!(
-            model,
-            writer_reads(&rows, chain, reading, false, None)
-        );
+        assert_eq!(model, writer_reads(&rows, chain, reading, false, None));
         group
             .subject_order
             .iter()

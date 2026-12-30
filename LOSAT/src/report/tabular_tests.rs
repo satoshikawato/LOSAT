@@ -337,27 +337,12 @@ fn subject_coverage_shows_a_joined_group_on_its_first_list() {
         coverage(&[None, Some(5), Some(5), Some(4), Some(4)]),
         [Unset, Group(1..3), Kept, Group(3..5), Kept]
     );
-    // `-subject` records: one Seq-align id with other titles keeps the coverage; two names under
-    // two types are one hit of two Seq-align ids.
-    let record = |id: ParsedSeqId, title: &[u8]| {
-        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-            vec![id],
-            crate::report::archive::bioseq::SeqLocStrand::Unknown,
-        );
-        Some(Arc::new(ParsedSubject::of_record(&ids, title)))
-    };
-    let mut records = vec![
-        record(gb("JHT00001", Some(1)), b"record one"),
-        record(gb("JHT00001", Some(1)), b"record two"),
-    ];
-    records.extend(crate::report::db_subject::records_joined_in_hit());
+    // `-subject` records are never one hit: two names under two types, whose ids match, each have
+    // their own coverage.
+    let records = crate::report::db_subject::records_whose_ids_match();
     assert_eq!(
         subject_coverage(&[Some(0), Some(1)], |list| *list, &records),
-        [Group(0..2), Kept]
-    );
-    assert_eq!(
-        subject_coverage(&[Some(2), Some(3)], |list| *list, &records),
-        [Group(0..2), Unset]
+        [Group(0..1), Group(1..2)]
     );
 }
 

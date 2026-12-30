@@ -7993,8 +7993,7 @@ impl ListedTitles<'_> {
     /// find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0 to 5, 13 to 16
     /// and a table whose fields read the subject, `BlastpReport::reads_subjects`;
     /// `ParsedSubject::fetched`), and a word of a title made from the taxids that a table prints
-    /// (`words`, `ParsedSubject::check_printed_word`); the hits that the reports join are checked
-    /// with the records returned (`check_joined_hits`). `finds_before`: whether the call is one of
+    /// (`words`, `ParsedSubject::check_printed_word`). `finds_before`: whether the call is one of
     /// the block search's (LOSAT_X_BPQBLOCK), whose finds of a subject come after those of the
     /// blocks before (`BlastpDatabase::finds_after_calls`). `reads`: what the formats that read a
     /// subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or their

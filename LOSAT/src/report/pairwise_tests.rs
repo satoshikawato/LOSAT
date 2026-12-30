@@ -2543,7 +2543,7 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
 
 // Line WQA item D63-sh1-retry (showalign.cpp:1941-1984): a heading that throws sets no
 // `previousId`, so the next HSP of the hit tries its own subject's heading. In a hit of two
-// `-subject` records whose ids `Match`, the HSPs of the first, whose title NCBI cannot decode,
+// subjects (blast_formatter's), the HSPs of the first, whose title NCBI cannot decode,
 // write NCBI's line in place of their alignments, and the second's first HSP makes its own heading,
 // under which its HSPs follow (the line with the first's id for every HSP before the fix). Every
 // split of the hit's HSPs into parts writes the same bytes (the display carried from part to part).
@@ -2602,7 +2602,7 @@ fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
 
 // Review r4 of line WQA D63-sh1, M1 (showalign.cpp:1976-1981): an HSP skipped before the display
 // (`PairwiseHit::skips_pairwise_hsp`) writes NCBI's line with the id of its own Seq-align's
-// subject. In a hit of two `-subject` records whose ids `Match`, where the report holds no
+// subject. In a hit of two subjects, where the report holds no
 // Seq-align ids (a search, `AlignIds::NONE`), the second record's skipped HSP names that record
 // (`Subject_2`), not the hit's heading subject (`Subject_1`, before the fix), under a heading and,
 // where the hit continues the one shown before it, without one.
@@ -3670,8 +3670,9 @@ fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
 }
 
 // Line DBID item S7 (NCBI BLAST+ 2.17.0's blastp with `-subject -parse_deflines`, probes
-// `blastdb-ids-20261021/R/ad63/s7wk/p1/`): the reports show the hits of `-subject` records whose
-// Seq-align ids match (`emb||LOCUSY`, `gb||LOCUSY`) in the first one's hit, so `-num_alignments 1`
+// `blastdb-ids-20261021/R/ad63/s7wk/p1/`): NCBI's reports show the hits of `-subject` records
+// whose Seq-align ids match (`emb||LOCUSY`, `gb||LOCUSY`) in the first one's hit, as blast_formatter
+// does here (`ParsedSubject::in_hit`), so `-num_alignments 1`
 // aligns both records' HSPs, each in its own row. The crash models join as the report does
 // (`db_subject::rank_search_joins`): an ungapped HSP of length 0 of the second record, which a
 // model that did not join cut away, is in the section whose merge frees its segment
@@ -3707,7 +3708,10 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
         })
         .collect()
     };
-    let (joined, apart) = (records("LOCUSY"), records("LOCUSZ"));
+    let apart = records("LOCUSY");
+    let joined: Vec<_> = (apart.iter().zip([0, 0, 2]))
+        .map(|(record, hit)| Some(Arc::new(record.as_deref()?.in_hit(hit))))
+        .collect();
     // The first record's HSP over query 1-30, the second's of length 0 at query 7, the third's.
     let hit = |s_idx: u32, (q_start, q_end): (usize, usize), raw_score: i32| {
         PairwiseHit::from(Hit {

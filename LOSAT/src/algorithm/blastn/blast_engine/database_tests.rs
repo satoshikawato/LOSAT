@@ -447,12 +447,12 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
-// Line DBID item s7sort, review 2 note a: BLASTN's model joins two `-subject` records whose
-// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
-// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
+// BLASTN's model reads two `-subject` records whose Seq-align ids match
+// (`db_subject::records_whose_ids_match`) as two hits, as the writer shows them (`db_subject::read_joins`),
+// where NCBI has one.
 #[test]
-fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
-    let parsed = crate::report::db_subject::records_joined_in_hit();
+fn the_pairwise_reads_keep_records_whose_ids_match_apart() {
+    let parsed = crate::report::db_subject::records_whose_ids_match();
     let reading = crate::report::pairwise::PairwiseReading {
         sort: crate::report::hit_sort::ReportSort::default(),
         shown: crate::report::db_subject::Shown {
@@ -467,7 +467,7 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
         reading,
         |key| parsed[key as usize].as_deref(),
     );
-    assert_eq!(reads.hits, [vec![0, 1]]);
+    assert_eq!(reads.hits, [vec![0], vec![1]]);
 }
 
 // Review R2 finding 1: for an ungapped `-query_loc` search with one HSP lifted to >= 0 by the

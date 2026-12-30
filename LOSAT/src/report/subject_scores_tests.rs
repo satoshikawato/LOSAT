@@ -137,11 +137,10 @@ fn records_of(
 // `db_subject::joined_in_reports`)
 /// Line DBID item s7v: two `-subject` records of one accession with and without a version
 /// (`gb|AAA00001|` and `gb|AAA00001.1|`, as `x7s7/v_s1.fa`), whose hits follow each other, are
-/// one hit of the reports that join following hits (`db_subject::rank_joins_in_hit`): NCBI BLAST+
-/// 2.17.0's outfmt 0 of `v_s1.fa` lists one description row (row db.x7.s7.v.bp.f0), so the second
-/// subject has the first's row, made of both subjects' HSPs. Without parsed ids each has its own.
+/// two hits of LOSAT's reports (`db_subject::rank_joins_in_hit`), each with a row of its own HSPs,
+/// where NCBI BLAST+ 2.17.0's outfmt 0 of `v_s1.fa` lists one description row.
 #[test]
-fn a_subject_of_a_weak_id_family_shown_in_the_one_before_has_its_row() {
+fn two_subjects_whose_ids_match_have_a_row_each() {
     let parsed = records_of(b">gb|AAA00001| part A\nMKV\n>gb|AAA00001.1| part B\nMKV\n");
     assert_eq!(parsed.len(), 2);
     let report = TableReport {
@@ -157,16 +156,17 @@ fn a_subject_of_a_weak_id_family_shown_in_the_one_before_has_its_row() {
     let scores = SubjectScores::of_hits(&hits, &report, |_| 290);
     let pairs: Vec<_> = scores.iter().map(|s| (s.q_idx, s.s_idx)).collect();
     assert_eq!(pairs, [(0, 0), (0, 1)]);
-    let row = scores[0].row.expect("a row");
-    assert_eq!(scores[1].row, Some(row));
-    assert_eq!((row.max_score, row.total_score), (317.0, 610.0));
-    assert_eq!((row.query_cover, row.e_value), (Some(100), 9e-116));
-    let alone = of_hits(&hits, false, RowReads::All);
-    let maxima: Vec<_> = alone
-        .iter()
-        .map(|s| s.row.map(|row| row.max_score))
+    let rows: Vec<_> = (scores.iter())
+        .map(|s| s.row.expect("a row"))
+        .map(|row| (row.max_score, row.total_score, row.query_cover, row.e_value))
         .collect();
-    assert_eq!(maxima, [Some(317.0), Some(293.0)]);
+    assert_eq!(
+        rows,
+        [
+            (317.0, 317.0, Some(52), 9e-116),
+            (293.0, 293.0, Some(48), 1e-106)
+        ]
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128

@@ -950,11 +950,11 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:283-323
 // The rows are the handles of the counted Seq-align ids (`key`: `rounds::SetKey`, compared as the
 // handles are; `SetKey::check_handles`), and a Seq-align whose id `Match`es
-// the previous Seq-align's id takes the previous row. So copies of one record that follow each
-// other share a row (their later HSPs fill only cells left unaligned), and so do two `-subject`
-// records of two handles that `Match` (`gb|X|` and `gb|X.1|`), which leave the last row empty
-// (line DBID weakbatch, review 2 H1 and DECISIONS 43 (4)); two database sequences have a row each
-// (`SetKey::shares_row`).
+// the previous Seq-align's id takes the previous row: copies of one record that follow each other
+// share a row (their later HSPs fill only cells left unaligned), and in NCBI also two sequences of
+// two handles that `Match` (`gb|X|` and `gb|X.1|`), which leaves the last row empty. LOSAT gives
+// each handle its own row, as it shows two such sequences as two hits
+// (`report::db_subject::joins_in_hit`).
 // `msa_index` also moves on after a subject that is not counted, so an HSP below the threshold
 // whose subject comes after one without such an HSP, before the first counted subject, can take
 // `msa_index` past the rows NCBI allocates (one per counted handle), as can a copy of a record
@@ -1007,7 +1007,7 @@ fn input_msa<'s>(
     let aligned = (subjects.iter()).flat_map(|(run, key)| run.iter().map(move |one| (one, key)));
     for (alignment, current_sid) in aligned {
         if counted(alignment) {
-            if last_sid.is_some_and(|last| !current_sid.shares_row(last)) {
+            if last_sid.is_some_and(|last| current_sid != last) {
                 msa_index += 1;
             }
             let Some(row) = msa.rows.get_mut(msa_index) else {

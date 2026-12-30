@@ -4300,10 +4300,9 @@ struct BlastpSections<'a> {
 /// query's own Bioseq. An HSP of a subject whose Bioseq NCBI's scope does not get (`parsed`, by
 /// subject index: `ParsedSubject::empty_handle`) is left out, its hit counted among the first
 /// `num_alignments`. Each HSP is in the row of its own subject's Bioseq (`CAlnMix` tells its
-/// sequences apart by Bioseq handle; `HitRows`): the subjects shown in one hit (`joins`, and the
-/// reread after a sort, `rejoins`) share the hit's row where they are copies of one record (one
-/// Bioseq for NCBI's scope), but a `-subject` record is its own (`db_subject::joins_in_hit`), and
-/// so is a database sequence whose record or loads give a Bioseq of its own (a Seq-align id of
+/// sequences apart by Bioseq handle; `HitRows`): the subjects shown in one hit (`joins`)
+/// share the hit's row as copies of one record (one Bioseq for NCBI's scope), but for
+/// one whose record or loads give a Bioseq of its own (a Seq-align id of
 /// its own handle, `db_subject::rank_own_bioseq_in_hit`, `loads`); a subject whose
 /// load gives the Bioseq that another subject loads as its own (`HitLoads::anchored_row`) puts
 /// its HSPs in that subject's row. `found`: the records that the report of the section's query
@@ -5482,7 +5481,7 @@ pub(crate) type ReportRows<'r> = (
 /// of the call's hits (`ReportRows`, as the writer's): its subjects grouped by `joins` (copies of a
 /// database record, `QuerySections::joins`), sorted by `sort` (`PairwiseConfig::sort`; with
 /// `tblastx`, TBLASTX's alignment lengths in nucleotides, `QuerySections::sort`) and read again as
-/// hits after the sort (`reread`, `rejoins`: `QuerySections::joins`). `None` for a query without
+/// hits after the sort (`reread`, by `joins` too). `None` for a query without
 /// hits.
 fn blastp_report_group<'h>(
     (sort, tblastx): (super::hit_sort::ReportSort, bool),
@@ -9912,8 +9911,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         self.config.reread()
     }
 
-    // A copy of one record of the database, or a `-subject` record whose Seq-align id matches,
-    // that follows another is shown in its hit (`QueryGroup::new`, `db_subject::joins_in_hit`).
+    // A copy of one record of the database that follows another is shown in its hit (`QueryGroup::new`, `db_subject::joins_in_hit`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         crate::report::db_subject::rank_search_joins(self.database_parsed())(previous, s_idx)
     }

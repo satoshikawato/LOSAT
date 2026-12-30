@@ -269,10 +269,9 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         None,
     );
     let titles = DatabaseTitles::new();
-    // Line DBID item s7sort, review 2 note a: subjects 0 and 1 as two `-subject` records whose
-    // Seq-align ids match, which the writer joins in one hit (`db_subject::joins_in_hit`), and so
-    // does the model; two hits where it joined copies of one record only.
-    let parsed = crate::report::db_subject::records_joined_in_hit();
+    // Subjects 0 and 1 as two `-subject` records whose Seq-align ids match, two hits of the writer
+    // (`db_subject::joins_in_hit`) and of the model.
+    let parsed = crate::report::db_subject::records_whose_ids_match();
     let in_hit = crate::report::db_subject::rank_search_joins(&parsed);
     for hits in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
         for hsps in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {

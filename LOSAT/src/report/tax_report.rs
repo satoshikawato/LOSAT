@@ -757,8 +757,8 @@ enum SubjectName {
 }
 
 /// The subjects of a report by subject index (a subject set's index, a database's rank): their
-/// definition lines and names, and the parsed subjects, whose Seq-align ids `Match` where they
-/// hold equal ids (`db_subject::joined_in_reports`).
+/// definition lines and names, and the parsed subjects, by which following subjects are one
+/// (`SubjectTable::same`).
 pub struct SubjectTable<'p> {
     /// Each subject's lines, name and whether the walk of its listed lines meets a line without
     /// a Seq-id (`ParsedSubject::tax_walk_meets_lineless_line`).
@@ -865,10 +865,15 @@ impl TaxSubjects for SubjectTable<'_> {
         {
             return true;
         }
-        match (self.parsed(previous), self.parsed(subject)) {
-            (Some(a), Some(b)) => crate::report::db_subject::joins_in_hit(a, b),
-            _ => false,
-        }
+        // blast_formatter (`with_sources`) joins the Seq-aligns of an archive by their ids alone, as
+        // NCBI does.
+        use crate::report::db_subject::{joined_in_reports, joins_in_hit};
+        (self.parsed(previous).zip(self.parsed(subject))).is_some_and(|(a, b)| {
+            match self.source_of {
+                Some(_) => joined_in_reports(a.alignment_id(), b.alignment_id()),
+                None => joins_in_hit(a, b),
+            }
+        })
     }
 
     fn refused(&self, subject: usize, reason: &str) -> anyhow::Error {

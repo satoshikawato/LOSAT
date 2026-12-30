@@ -1104,9 +1104,7 @@ impl ReportedSubjects {
     /// (`titles`, `read_titles`), before any report of the batch: a title LOSAT does not show as
     /// NCBI is its refusal (with `tabular`, `tabular_subject_id`; with `pairwise`,
     /// `check_shown_protein_title`). A sequence with parsed Seq-ids has LOSAT's refusals of
-    /// `ParsedSubject::fetched`, of `shared::check_shown_parsed_subject` (with `pairwise`), of
-    /// `shared::check_joined_hits` (with `joined`: outfmt 0 to 5, 13 to 16 and a table with
-    /// `qcovs` or `qcovus`) and of `ParsedSubject::tabular_ids` (with `tabular_reads`, and
+    /// `ParsedSubject::fetched`, of `shared::check_shown_parsed_subject` (with `pairwise`) and of `ParsedSubject::tabular_ids` (with `tabular_reads`, and
     /// `ParsedSubject::check_printed_word` of the ids it prints, `words`). `tabular`: a tabular
     /// report, which takes every reported sequence's ids (`tabular_ids`); `tabular_reads`: one
     /// whose fields read the sequence found by the subject's Seq-align id

@@ -1275,9 +1275,7 @@ impl SortReread<'_> {
 /// runs of one sequence under ids that do not `Match` two hits, and one run whose ids `Match`
 /// only in a chain, `X.1`, `X`, `X.2`, two where the sort puts `X.2` after `X.1`), else the two
 /// are HSPs of one subject or the subjects' `joins` holds (a search's `QuerySections::joins`,
-/// as before the sort). Subjects that one hit showed before the sort are asked too: `-subject`
-/// records whose ids `Match` only in a chain (`pdb|1ABC|AA`, `pdb|1ABC|`, `pdb|1ABC|BB`) are two
-/// hits, each with its line and its heading, where the sort puts the last after the first.
+/// as before the sort).
 pub(crate) fn hit_continues(
     seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
     (before, previous): HspOfSubject,

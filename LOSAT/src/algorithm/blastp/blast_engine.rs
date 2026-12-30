@@ -15580,9 +15580,7 @@ fn prefetch_call<'a>(
         &call_titles,
         record_titles.as_deref(),
     );
-    // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
-    // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too; the
-    // formatter's cut of psiblast's lists counts them so (`report_prep::records_joined_cut`).
+    // The records of a subject set whose ids `-parse_deflines` read, by subject index.
     let records_parsed = if args.parse_deflines && listed_titles.is_none() {
         crate::report::db_subject::parsed_records(
             subject_records
@@ -15618,7 +15616,6 @@ fn prefetch_call<'a>(
         shown_subjects,
         &mut hit_lists,
         prefetch_limit,
-        &records_parsed,
     )?;
 
     let report_prep::ReportLabels {

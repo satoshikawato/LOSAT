@@ -3503,8 +3503,7 @@ fn run_reads(
 /// from `titles`, with their stored data when `letters` (outfmt 0, the hit records and the
 /// formats with letters read them; `reported_store`). A reported sequence whose stored title LOSAT
 /// does not report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the
-/// reports `shown` do not write as NCBI (`common::database::check_reported_parsed`, and with
-/// `shown.joined` `check_joined_hits`; `first_query`: the index of the query of `hit_lists[0]`;
+/// reports `shown` do not write as NCBI (`common::database::check_reported_parsed`; `first_query`: the index of the query of `hit_lists[0]`;
 /// `batches`: the queries of each batch, numbered from `first_query`, whose prefetch, where only
 /// the prefetch reads a subject, is `batches_prefetch`'s, with the Seq-aligns of a `gapped`
 /// search or not; `after`: what the formats do after a subject whose lookup throws

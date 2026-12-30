@@ -1910,9 +1910,9 @@ fn search_block<T, R>(
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     let stopped = block.stopped_at_negative();
     // EXPERIMENT (LOSAT_X_BNUNITS): scheduling only; no NCBI counterpart.
-    let items_left = crate::utils::threading::XItemsLeft::here();
+    let of_many = crate::utils::threading::XItemOfMany::here();
+    of_many.set(block.len() > 1);
     for i in 0..block.len() {
-        items_left.set(i + 1 < block.len());
         let ordinal = block.range.first_ordinal + i as u32;
         let subject = block_subject(&block, i).map_err(read_error)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432

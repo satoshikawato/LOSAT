@@ -488,7 +488,7 @@ fn the_split_hook_shares_no_single_strip_and_closes_at_the_last_segment() {
     assert_eq!(idle.idle(), 0);
 }
 
-// A chunk whose thread has more sequences of its block (`XItemsLeft`) stops for an idle thread only
+// A chunk of one of several sequences of a block (`XItemOfMany`) stops for an idle thread only
 // once a segment of grid points is behind it: not at its start, nor after short ranges that add up to
 // less (a masked sequence of about 1 kb has many).
 #[cfg(all(
@@ -496,11 +496,11 @@ fn the_split_hook_shares_no_single_strip_and_closes_at_the_last_segment() {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 #[test]
-fn the_split_hook_waits_for_a_segment_while_the_thread_has_more_sequences() {
-    use crate::utils::threading::{XHelpers, XIdle, XItemsLeft};
+fn the_split_hook_waits_for_a_segment_in_one_of_many_sequences() {
+    use crate::utils::threading::{XHelpers, XIdle, XItemOfMany};
     let idle = XIdle::new(2);
     let _busy = idle.busy();
-    let items = XItemsLeft::here();
+    let items = XItemOfMany::here();
     items.set(true);
     let helpers = XHelpers::new(&idle);
     let left = |ranges, points| ScanLeft { ranges, points };

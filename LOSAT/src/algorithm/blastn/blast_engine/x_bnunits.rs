@@ -368,8 +368,8 @@ pub(super) const SPLIT_SEG: usize = 1 << 14;
 /// helpers for one more (`XHelpers::split`: a claimant of the chunk's subject or an idle thread),
 /// unless one strip is left, which has nothing to share; with one, the scan stops there and the
 /// stage takes the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) with it
-/// and any other there then. A chunk whose thread has more sequences of its block to search, and
-/// that no claimant took, takes idle threads only once a segment is behind it (`XHelpers::waits`).
+/// and any other there then. A chunk of one of several sequences of a block (`XItemOfMany`) that no
+/// claimant took takes idle threads only once a segment is behind it (`XHelpers::waits`).
 /// From the last segment on the chunk's offers are closed. The tests choose the segment and the
 /// stop (`TestSplit`).
 pub(super) struct Split<'h, 'a> {

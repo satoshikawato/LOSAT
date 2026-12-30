@@ -2204,11 +2204,11 @@ Rebuilding less:
   rule a megablast search of a database of 5 to 10 Mb genomes at 16 threads was 3 to 4 % slower than without the switch.
   The traceback pass over a subject set visits only the subjects with a kept HSP (`prelim_hits_by_subject`), as the
   database path does.
-  While the block of a `-db` pass that a thread claimed has sequences after the one it searches
-  (`utils::threading::XItemsLeft`, set by `search_block`), a chunk that no claimant took takes no idle thread at its
-  start, and at a split only once its scan has a segment (16,384 grid points) behind it (`XHelpers::waits`): a stage has
-  a fixed cost that a sequence of a few kb does not pay for. The block's last sequence, a `-subject` search and a
-  claimed chunk do not wait.
+  Where the block of a `-db` pass that a thread claimed has several sequences (`utils::threading::XItemOfMany`, set by
+  `search_block`), a chunk of one of them that no claimant took takes no idle thread at its start, and at a split only
+  once its scan has a segment (16,384 grid points) behind it (`XHelpers::waits`): a stage has a fixed cost in time and
+  memory that a sequence of a few kb does not pay for. The only sequence of a block, a `-subject` search and a claimed
+  chunk do not wait.
   Stage D1: with the switch on a pool, a subject whose chunks go to the pool in a batch of more than one job hands
   them, from that batch to its last chunk, to an ordered claim (`x_bnunits::x_claim_chunks`): the subject's thread and
   claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for

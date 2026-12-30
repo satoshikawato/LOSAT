@@ -645,17 +645,17 @@ fn a_promised_token_goes_back_once() {
     assert_eq!(now(), (2, 0, 0), "unwound");
 }
 
-// A chunk whose thread has more sequences of its block to search (`XItemsLeft`) takes no idle thread
-// at its start nor at a split until its scan has a segment behind it (`wait_over`); the block's last
-// sequence, and a chunk that a claimant took (it has offers), do not wait. Catches a stage for every
-// short sequence at the end of a database pass, and a thread left waiting for its whole block.
+// A chunk of one of several sequences of a block (`XItemOfMany`) takes no idle thread at its start
+// nor at a split until its scan has a segment behind it (`wait_over`); the only sequence of a block,
+// and a chunk that a claimant took (it has offers), do not wait. Catches a stage for every short
+// sequence at the end of a database pass, and a thread left waiting for its whole block.
 #[test]
-fn a_chunk_waits_while_its_thread_has_more_sequences() {
+fn a_chunk_of_one_of_many_sequences_waits() {
     let idle = XIdle::new(3);
     let _busy = idle.busy();
     {
-        let left = XItemsLeft::here();
-        left.set(true);
+        let many = XItemOfMany::here();
+        many.set(true);
         let helpers = XHelpers::new(&idle);
         assert_eq!(helpers.top_up(2), 0, "idle threads wait");
         assert!(helpers.wanted() && helpers.splittable());
@@ -665,9 +665,9 @@ fn a_chunk_waits_while_its_thread_has_more_sequences() {
         assert!(helpers.split());
         assert_eq!(helpers.top_up(2), 2);
         drop(helpers);
-        left.set(false);
-        assert_eq!(XHelpers::new(&idle).top_up(2), 2, "the last sequence");
-        left.set(true);
+        many.set(false);
+        assert_eq!(XHelpers::new(&idle).top_up(2), 2, "the only sequence");
+        many.set(true);
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")

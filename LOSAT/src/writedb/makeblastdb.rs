@@ -748,7 +748,7 @@ impl Read for CompressedInput<'_> {
 }
 
 /// The sentence of a `-in` name ending in `.gz`, `.bz2` or `.zst` whose bytes are not that
-/// format, or are cut short where makeblastdb's decompressor fails (`.gz`,
+/// format, or are cut short (`.gz`: where makeblastdb's decompressor fails,
 /// `compressed::GzipMembers`; line GZ, DECISIONS 5): exit status 1, the files of the build
 /// removed.
 fn compressed_fault_error(name: &[u8], compression: Compression, fault: &str) -> MakedbError {

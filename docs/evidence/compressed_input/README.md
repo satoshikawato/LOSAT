@@ -64,14 +64,7 @@ database in both).
 | inside the stream's 10-byte trailer | the whole data (the stream's CRC is not checked) |
 | after a whole first stream, anywhere in the second | the first stream only (18,168 bytes): makeblastdb reads one stream (exception 7) |
 
-LOSAT before the change refused all 28 files cut short (`is named .bz2 but is not bzip2 data
-(decompression not finished but EOF reached)`, exit status 1). It now reads them as makeblastdb
-does, in makeblastdb's 16 KiB reads and calls of the decoder (`NcbiReads`, `Bzip2Streams` in
-`LOSAT/src/blastinput/compressed.rs`), and reads a later stream by the same rule from the
-stream's own start (exception 7; from the last three files 18,168 + 99,165, 18,168 + 16,384 and
-18,168 bytes). The rule depends on
-makeblastdb's buffer sizes, not on the decoder's: libbz2-rs-sys driven in makeblastdb's calls gives
-makeblastdb's count in all 29 cases.
+LOSAT refuses the 28 files cut short (exit status 1; `PD-LOSAT-NCBI-DEFECTS #@PR@`).
 
 `.gz`: makeblastdb builds the whole data from a file that lacks only trailer bytes, and refuses a
 file cut in a member's header, right after it or inside its deflate data (`BLAST failed to write

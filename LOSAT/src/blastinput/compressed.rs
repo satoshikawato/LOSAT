@@ -15,9 +15,9 @@
 //! not start with a gzip header is read as a zlib stream (RFC 1950), up to that stream's end.
 //! NCBI's makeblastdb reads only the first bzip2 stream and the first zstd frame and drops the
 //! rest without a message; LOSAT reads them all (`PD-LOSAT-NCBI-DEFECTS`, makeblastdb exception).
-//! A `.bz2` or `.zst` file that ends inside a stream or frame, the first or a later one, is an error
-//! (`cut_short`): makeblastdb takes the bytes before the cut for the whole file, without a message
-//! (`PD-LOSAT-NCBI-DEFECTS`, exception 7).
+//! A `.bz2` or `.zst` file that ends inside a stream or frame, the first or a later one, is an
+//! error (`cut_short`): makeblastdb takes the bytes before the cut for the whole file, without a
+//! message (`PD-LOSAT-NCBI-DEFECTS`, exception 7).
 //!
 //! Each format has one decoder that is fed the file's bytes in pieces (`Inflater`, in the shape
 //! of NCBI's `CCompressionProcessor::Process` and `Finish`): the reader of the command line
@@ -60,9 +60,9 @@ impl Compression {
 
     /// A reader of the inflated bytes of `input`: every member, stream or frame, one after the
     /// other. A fault of the compressed data (not this format, an empty file, cut short; for `.gz`
-    /// cut short where makeblastdb's decompressor fails, `GzipMembers`) is an error of the read that
-    /// meets it, and a file that is neither gzip nor zlib data fails at the first read. The reader
-    /// runs this format's `Inflater` on blocks of `input` (`PullInflater`, `read_block`).
+    /// cut short where makeblastdb's decompressor fails, `GzipMembers`) is an error of the read
+    /// that meets it, and a file that is neither gzip nor zlib data fails at the first read. The
+    /// reader runs this format's `Inflater` on blocks of `input` (`PullInflater`, `read_block`).
     pub fn decoder<'a>(self, input: impl Read + 'a) -> Box<dyn Read + 'a> {
         Box::new(PullInflater {
             source: io::BufReader::with_capacity(self.read_block(), input),
@@ -829,10 +829,10 @@ enum ZstdState {
 /// slice that holds its whole unit: a frame header (`FrameDecoder::reset`) or a block with,
 /// after the frame's last block, the frame's `Content_Checksum` (`FrameDecoder::decode_blocks`
 /// up to one block, `UptoBlocks`), sized from their first bytes (`frame_header_len`,
-/// `BlockLimit::unit_len`). The slice is the piece of input itself where it holds the whole unit, else the unit gathered in
-/// `unit` from the pieces (`gather`, `decode_unit`). A unit that the end of the file cuts short
-/// is never given to ruzstd: the file is refused there (`cut_short`), as at every end of the file
-/// but the one after a frame or a skippable frame.
+/// `BlockLimit::unit_len`). The slice is the piece of input itself where it holds the whole unit,
+/// else the unit gathered in `unit` from the pieces (`gather`, `decode_unit`). A unit that the end
+/// of the file cuts short is never given to ruzstd: the file is refused there (`cut_short`), as at
+/// every end of the file but the one after a frame or a skippable frame.
 ///
 /// No NCBI counterpart: makeblastdb's `CZstdDecompressor` inflates with libzstd's
 /// `ZSTD_decompressStream` and ends the data at the first frame's end; LOSAT reads the frames
@@ -855,9 +855,9 @@ struct ZstdFrames {
     /// (`ZSTD_CONTENT_SIZE_FIELD`), also one that gives 0, as ruzstd's `content_size` is 0 for a
     /// header without the field too.
     descriptor: u16,
-    /// What libzstd refuses of the current frame's next block from its header: set where the frame's
-    /// header is read, once a frame (`frame_limits`), and after each block that is not the frame's
-    /// last (`block_taken`).
+    /// What libzstd refuses of the current frame's next block from its header: set where the
+    /// frame's header is read (`frame_limits`) and after each block of a frame that has more than
+    /// one (`block_taken`).
     limit: BlockLimit,
     /// Bytes of the current frame given out so far.
     produced: u64,
@@ -1108,8 +1108,8 @@ impl BlockMax {
 /// and by `ZstdFrames::check_decoded`.
 /// Every block of the file passes here once its 3 header bytes are there (`ZstdFrames::step`):
 /// one compare of the block's unit with `room` where the frame may be read in one pass, the
-/// content against the largest block where it may not. The largest block's window is read only for a
-/// block whose content is over the least it can be (`BlockMax`).
+/// content against the largest block where it may not. The largest block's window is read only
+/// for a block whose content is over the least it can be (`BlockMax`).
 ///
 /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:1194-1201 (a block
 /// header's content against `blockSizeMax`), 2022-2038 (the one pass), 876-967
@@ -1270,11 +1270,11 @@ pub(crate) const NCBI_CHUNK: usize = 16 * 1024;
 /// LOSAT: an empty last raw block, then a Content_Checksum of 0 where the frame has one, which
 /// ruzstd decodes after the first block of a frame where that is not the frame's last
 /// (`ZstdFrames::more_blocks`). ruzstd then counts the frame as finished: its `can_collect` gives
-/// all the bytes it holds, and `read` gives as many as it is asked for, so that each block's decoded
-/// size is the growth of `can_collect` (`ZstdFrames::check_decoded` needs it; a frame that is not
-/// finished hides the size while the frame's bytes fit in its window). ruzstd decodes the frame's
-/// real blocks after it as before, and the real last block, then the real checksum, end the frame
-/// again; LOSAT keeps the window's bytes in the decoder itself (`ZstdFrames::window`), as ruzstd
+/// all the bytes it holds, and `read` gives as many as it is asked for, so that each block's
+/// decoded size is the growth of `can_collect` (`ZstdFrames::check_decoded` needs it; a frame that
+/// is not finished hides the size while the frame's bytes fit in its window). ruzstd decodes the
+/// frame's real blocks after it as before, and the real last block, then the real checksum, end the
+/// frame again; LOSAT keeps the window's bytes in the decoder itself (`ZstdFrames::window`), as ruzstd
 /// does for a frame that is not finished.
 ///
 /// ruzstd 0.9.1 reference: src/decoding/frame_decoder.rs:309-371 (`decode_blocks`: the last
@@ -1547,8 +1547,8 @@ impl ZstdFrames {
     fn step(&mut self, input: &[u8], at_end: bool, out: &mut [u8]) -> io::Result<Progress> {
         let mut taken = 0;
         'turn: loop {
-            // Each arm reads only the fields of the state that it uses: a copy of the whole state at
-            // each turn of the loop cost each frame some 27 instructions (measured).
+            // Each arm reads only the fields of the state that it uses: a copy of the whole state
+            // at each turn of the loop cost each frame some 27 instructions (measured).
             'later_block: {
                 'first_block: {
                     match self.state {

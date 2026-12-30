@@ -1206,7 +1206,8 @@ impl<'u, L, M> XChunkClaims<'u, L, M> {
                 return;
             }
             if !scan.is_open() {
-                // (the job of an offer is there before its stage closes the chunk, `Late::join`)
+                // (the job of an offer is there before its stage closes the chunk, `Late::join`, unless
+                // no strip is left)
                 super::x_bnstream::run_pending_job();
                 return;
             }

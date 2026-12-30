@@ -427,6 +427,10 @@ pub(super) fn play(
 fn load(database: &BlastpDatabase, subject: &ParsedSubject, answer: Answer) -> PlayedLoad {
     let refused = Ok(HitLoad::Shown(ShownInstead::unlined(None, ShownBy::Order)));
     match answer {
+        // The length alone, by the index: the writers read the lookup's where the handle stays empty.
+        Answer::Found(found) if found.bioseq.is_none() && subject.index_gives_nothing() => {
+            Ok(HitLoad::Loaded)
+        }
         Answer::Found(found) if matches!(found.origin, Origin::Loader(_)) => {
             let sequence = database.seqdb().sequence(found.number);
             Ok(subject.load_of(sequence, found.line))

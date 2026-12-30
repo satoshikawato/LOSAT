@@ -4,8 +4,8 @@
 // - the record tables (dataset revisions), built with the index scan port;
 //   both until `dropSource` (the application's SourceRefs says when no one uses a source);
 // - the run registry: staged runs, whose outputs arrive from the engine (openRun's sink, or
-//   postRunOutput in the Data worker), and committed runs. Staged and committed runs use the same blocks; the
-//   registry, not a move of files, says which runs are committed (plan §2.3).
+//   postRunOutput in the Data worker), the runs of a session file while they are loaded (openSavedRuns), and committed
+//   runs. All use the same blocks; the registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
 import { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, pieceRanges, RunOutputReceiver, UnavailableError, type BlobRange, type BlobReader, type SourceChecker } from 'losat';
@@ -53,8 +53,10 @@ import {
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
+import { OUTPUT_BLOCKS, SESSION_STREAMS, storedBytesOf, type SessionBlocks, type SessionStream } from '../../domain/saved-session';
 import { subjectTable, type SubjectTable } from '../../domain/subject-values';
-import { InputTooLargeError } from '../../ports/data';
+import { withUnit } from '../../domain/units';
+import { InputTooLargeError, MEMORY_RESULTS_CAPACITY } from '../../ports/data';
 import type {
   ArchiveLoss,
   CleanupState,
@@ -65,6 +67,7 @@ import type {
   ResidueRead,
   ResultSetRef,
   RunInput,
+  SavedRunBlocks,
   SessionFileRef,
   SourceRef,
   StorageInfo,
@@ -75,7 +78,7 @@ import type {
   ToolOutputsSummary,
 } from '../../ports/data';
 import { concatBytes } from '../bytes';
-import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
+import { asStorageFull, isStorageFull, isStorageRemoved, StorageFullError, type BlockStore, type BlockWriter } from './block-store';
 import { inflateAndScan, inflateHead, InflatedTooLargeError, inflateToWriter, type Settled } from './inflate';
 import { pageError, pageMemory, readRange, withinMemory } from './input-memory';
 import { lineEndsBefore, readPieces, readWhole } from './run-input';
@@ -129,17 +132,17 @@ interface FirstScan {
   readonly scanned: Settled<ScanResponse>;
 }
 
-/** Block names of a run; tmp/<session-token>/runs/<run-token>/<name> in OPFS. */
-const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
-  0: 'out0',
-  6: 'out6',
-  7: 'out7',
-  [CUSTOM_OUTPUT]: 'outcustom',
-  [ARCHIVE_STREAM]: 'arch',
+/** Block names of a run, tmp/<session-token>/runs/<run-token>/<name> in OPFS: those of a session file (domain/saved-session.ts). */
+const BLOCK_NAMES: Readonly<Record<OutputStream, SessionStream>> = {
+  ...OUTPUT_BLOCKS,
   [HITS_STREAM]: 'hits',
   [SUBJECT_SCORES_STREAM]: 'scores',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
+/** The stream of each block of a session file. */
+const STREAM_OF = Object.fromEntries(
+  Object.entries(BLOCK_NAMES).map(([stream, name]) => [name, Number(stream)]),
+) as unknown as Readonly<Record<SessionStream, OutputStream>>;
 /** The letters that `nextResidues` gives at a time, about: it gives what it has once it has this many. */
 const RESIDUES_PART = 1024 * 1024;
 /** The bytes of an input after which it gives the letters that it has, however few: a pass over a large input shows how far it is. */
@@ -183,6 +186,28 @@ interface CommittedRun {
   readonly state: 'committed';
   readonly token: string;
   readonly lengths: Readonly<Lengths>;
+  /** Of a run of a session file: where each stream starts in the one block that has them all (`savedPath`). */
+  readonly starts?: Readonly<Lengths>;
+}
+
+/** A run of a session file whose blocks arrive (`openSavedRuns`), until `takeSavedRuns` commits it. */
+interface LoadingRun {
+  readonly state: 'loading';
+  readonly token: string;
+  readonly blocks: SessionBlocks;
+  /** The blocks that the run has, in the order in which they arrive, and which of them the next bytes belong to. */
+  readonly streams: readonly SessionStream[];
+  next: number;
+  /** How many bytes that block has. */
+  written: number;
+  /**
+   * The one stored block of the run, which has the file's blocks one after another. Firefox makes, opens and closes a file of
+   * the site's storage in 26 ms, whatever its size: with a file for each block, 30 small runs took 6 to 8 s to open.
+   */
+  writer: BlockWriter | undefined;
+  sealed: boolean;
+  /** Settles when the calls so far have ended: a later call, and the removal of the blocks, wait for it. */
+  chain: Promise<unknown>;
 }
 
 interface StagedToolFile {
@@ -232,7 +257,7 @@ export class DataService implements DataGateway {
   private readonly sources = new Map<string, SourceFile>();
   private readonly firstScans = new Map<string, FirstScan>();
   private readonly revisions = new Map<string, DatasetRevision>();
-  private readonly runs = new Map<string, StagedRun | CommittedRun>();
+  private readonly runs = new Map<string, StagedRun | CommittedRun | LoadingRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
   /** The readings of records in progress (`openResidues`). */
   private readonly readings = new Map<string, { readonly parts: AsyncGenerator<Uint8Array, void, void>; readonly stop: AbortController }>();
@@ -763,17 +788,27 @@ export class DataService implements DataGateway {
   }
 
   async getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File> {
-    this.committed(runId, output);
-    return this.storage.store.readFile(blockPath(this.runs.get(runId)!.token, output), fileName, type);
+    const length = this.committed(runId, output);
+    const { path, start } = placeOf(this.runs.get(runId) as CommittedRun, output);
+    return this.storage.store.readFile(path, fileName, type, { offset: start, length });
   }
 
   async readOutputRange(runId: string, format: RunOutput, start: number, end: number): Promise<Uint8Array> {
-    const length = this.committed(runId, format);
-    const run = this.runs.get(runId)!;
+    return this.readStreamRange(runId, format, `outfmt ${format}`, start, end);
+  }
+
+  /** Bytes [start, end) of a stream of a committed run; `what` names it in an error. */
+  private async readStreamRange(runId: string, stream: OutputStream, what: string, start: number, end: number): Promise<Uint8Array> {
+    const length = this.committed(runId, stream);
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > length) {
-      throw new RangeError(`bytes [${start}, ${end}) are not in outfmt ${format} of run ${runId} (${length} bytes)`);
+      throw new RangeError(`bytes [${start}, ${end}) are not in ${what} of run ${runId} (${length} bytes)`);
     }
-    return this.storage.store.read(blockPath(run.token, format), start, end - start);
+    return this.readRange(this.runs.get(runId) as CommittedRun, stream, start, end);
+  }
+
+  private readRange(run: CommittedRun, stream: OutputStream, start: number, end: number): Promise<Uint8Array> {
+    const place = placeOf(run, stream);
+    return this.storage.store.read(place.path, place.start + start, end - start);
   }
 
   async readHits(runId: string): Promise<readonly HspRecord[]> {
@@ -801,6 +836,154 @@ export class DataService implements DataGateway {
     if (run !== undefined) await this.drop(runId, run);
     const tool = this.toolRuns.get(runId);
     if (tool !== undefined) await this.dropTool(runId, tool);
+  }
+
+  // --- the runs of session files (docs/web/session_file.md) ------------------------------
+
+  async savedStreams(runId: string): Promise<SessionBlocks> {
+    // Every run has the six required ones (`openRun`, `openSavedRuns`).
+    this.committed(runId, HITS_STREAM);
+    const { lengths } = this.runs.get(runId) as CommittedRun;
+    return Object.fromEntries(
+      SESSION_STREAMS.flatMap((stream) => {
+        const length = lengths[STREAM_OF[stream]];
+        return length === undefined ? [] : [[stream, length] as const];
+      }),
+    ) as unknown as SessionBlocks;
+  }
+
+  async readSavedStream(runId: string, stream: SessionStream, start: number, end: number): Promise<Uint8Array> {
+    return this.readStreamRange(runId, STREAM_OF[stream], `block ${stream}`, start, end);
+  }
+
+  async openSavedRuns(runs: readonly SavedRunBlocks[]): Promise<void> {
+    const needed = runs.reduce((sum, run) => sum + storedBytesOf(run), 0);
+    const { store } = this.storage;
+    const free = store.capacityBytes === undefined ? await this.freeInBrowser() : store.capacityBytes() - store.usage();
+    if (free !== undefined && needed > free) {
+      const kept = store.capacityBytes === undefined ? `the browser has ${megabytes(Math.floor, free)} left for this site` : MEMORY_KEPT;
+      throw new StorageFullError(`${LOAD_FULL}: they take ${megabytes(Math.ceil, needed)}, and ${kept}.`);
+    }
+    // Every ID is looked up before one is registered: nothing is loading where one is in use.
+    const ids = new Set<string>();
+    for (const { runId } of runs) {
+      if (this.runs.has(runId) || this.toolRuns.has(runId) || ids.has(runId)) throw new Error(`run ${runId} already exists`);
+      ids.add(runId);
+    }
+    // No block is made yet: a thousand runs would keep thousands of files open.
+    for (const { runId, blocks } of runs) {
+      this.runs.set(runId, {
+        state: 'loading',
+        token: this.deps.newToken(),
+        blocks,
+        streams: SESSION_STREAMS.filter((stream) => blocks[stream] !== undefined),
+        next: 0,
+        written: 0,
+        writer: undefined,
+        sealed: false,
+        chain: Promise.resolve(),
+      });
+    }
+  }
+
+  /** The bytes that the browser says it has left for the site, or undefined where it does not say. */
+  private async freeInBrowser(): Promise<number | undefined> {
+    const estimate = await this.deps.estimate?.().catch(() => undefined);
+    return estimate === undefined ? undefined : Math.max(0, estimate.quota - estimate.usage);
+  }
+
+  appendSavedRun(runId: string, stream: SessionStream, bytes: Uint8Array): Promise<void> {
+    return this.loadStep(runId, async (run) => {
+      if (bytes.length === 0) return;
+      // The blocks before this one that have no bytes.
+      while (run.streams[run.next] !== stream) {
+        const current = run.streams[run.next];
+        if (current === undefined) throw new Error(`bytes of block ${stream} of run ${runId} came after its last block`);
+        if (run.blocks[current] !== 0) throw new Error(`bytes of block ${stream} of run ${runId} came where block ${current} belongs`);
+        nextLoaded(run);
+      }
+      const length = run.blocks[stream]!;
+      if (run.written + bytes.length > length) throw new Error(`block ${stream} of run ${runId} is longer than its ${length} bytes`);
+      run.writer ??= await this.storage.store.create(savedPath(run.token));
+      run.writer.append(bytes);
+      run.written += bytes.length;
+      if (run.written === length) nextLoaded(run);
+      // Its file closes before the next run's opens.
+      if (run.streams.slice(run.next).every((rest) => run.blocks[rest] === 0)) await this.sealLoaded(run);
+    });
+  }
+
+  /** Ends the stored block of a loading run that has all its bytes; one of no bytes is made here. */
+  private async sealLoaded(run: LoadingRun): Promise<void> {
+    if (run.sealed) return;
+    run.writer ??= await this.storage.store.create(savedPath(run.token));
+    await run.writer.seal();
+    run.sealed = true;
+  }
+
+  async takeSavedRuns(runIds: readonly string[]): Promise<void> {
+    for (const runId of runIds) {
+      await this.loadStep(runId, async (run) => {
+        for (let stream = run.streams[run.next]; stream !== undefined; stream = run.streams[run.next]) {
+          if (run.blocks[stream] !== 0) throw new Error(`block ${stream} of run ${runId} has ${run.written} of its ${run.blocks[stream]} bytes`);
+          nextLoaded(run);
+        }
+        await this.sealLoaded(run);
+      });
+    }
+    // All in one step, after the last of them is whole.
+    const taken = runIds.map((runId) => {
+      const run = this.runs.get(runId);
+      if (run?.state !== 'loading') throw new Error(`run ${runId} is not being loaded`);
+      return [runId, run] as const;
+    });
+    for (const [runId, { token, blocks }] of taken) {
+      const lengths: Lengths = {};
+      const starts: Lengths = {};
+      let start = 0;
+      for (const stream of SESSION_STREAMS) {
+        const length = blocks[stream];
+        if (length === undefined) continue;
+        lengths[STREAM_OF[stream]] = length;
+        starts[STREAM_OF[stream]] = start;
+        start += length;
+      }
+      this.runs.set(runId, { state: 'committed', token, lengths: Object.freeze(lengths), starts: Object.freeze(starts) });
+    }
+  }
+
+  async discardSavedRuns(runIds: readonly string[]): Promise<void> {
+    const loading = runIds.flatMap((runId) => {
+      const run = this.runs.get(runId);
+      return run?.state === 'loading' ? [[runId, run] as const] : [];
+    });
+    // Each is out of the registry before the first removal, so that no call stores more.
+    for (const [runId] of loading) this.runs.delete(runId);
+    // A removal that fails does not keep the blocks of the other runs.
+    let failure: { readonly error: unknown } | undefined;
+    for (const [runId, run] of loading) await this.drop(runId, run).catch((error: unknown) => (failure ??= { error }));
+    if (failure !== undefined) throw toError(failure.error);
+  }
+
+  /** Runs `step` on a loading run after its earlier calls. A step that fails drops the run's blocks, and the later calls reject. */
+  private loadStep<T>(runId: string, step: (run: LoadingRun) => Promise<T>): Promise<T> {
+    const run = this.runs.get(runId);
+    if (run?.state !== 'loading') return Promise.reject(new Error(`run ${runId} is not being loaded`));
+    const done = run.chain.then(() => {
+      this.loading(runId, run);
+      return step(run);
+    });
+    const ended = () => undefined;
+    run.chain = done.then(ended, ended);
+    return done.catch(async (error: unknown) => {
+      if (this.runs.get(runId) === run) await this.drop(runId, run).catch(() => undefined);
+      throw isStorageFull(error) ? new StorageFullError(`${LOAD_FULL}.`, error) : error;
+    });
+  }
+
+  /** Throws unless `run` is still the loading run `runId`. */
+  private loading(runId: string, run: LoadingRun): void {
+    if (this.runs.get(runId) !== run) throw new Error(`run ${runId} is not being loaded`);
   }
 
   // --- tool runs and OPFS-backed session files (WW3b) -----------------------------------
@@ -888,7 +1071,7 @@ export class DataService implements DataGateway {
 
   async checkStoredResults(): Promise<StoredResultsCheck> {
     type Entry =
-      | { readonly kind: 'search'; readonly runId: string; readonly run: StagedRun | CommittedRun }
+      | { readonly kind: 'search'; readonly runId: string; readonly run: StagedRun | CommittedRun | LoadingRun }
       | { readonly kind: 'tool'; readonly runId: string; readonly run: StagedToolRun | CommittedToolRun };
     const entries: Entry[] = [
       ...[...this.runs].map(([runId, run]): Entry => ({ kind: 'search', runId, run })),
@@ -917,11 +1100,11 @@ export class DataService implements DataGateway {
    * first byte (none of an empty block). The other blocks of the run are in the same directory, which the
    * application removes only as a whole.
    */
-  private async checkStored(runId: string, run: StagedRun | CommittedRun): Promise<StoredOutcome> {
+  private async checkStored(runId: string, run: StagedRun | CommittedRun | LoadingRun): Promise<StoredOutcome> {
     if (run.state !== 'committed') return 'kept';
     let failure: { readonly error: unknown } | undefined;
     try {
-      await this.storage.store.read(blockPath(run.token, HITS_STREAM), 0, Math.min(1, run.lengths[HITS_STREAM]!));
+      await this.readRange(run, HITS_STREAM, 0, Math.min(1, run.lengths[HITS_STREAM]!));
     } catch (error) {
       failure = { error };
     }
@@ -1220,7 +1403,7 @@ export class DataService implements DataGateway {
 
   private async readStream(runId: string, stream: OutputStream): Promise<Uint8Array> {
     const length = this.committed(runId, stream);
-    return this.storage.store.read(blockPath(this.runs.get(runId)!.token, stream), 0, length);
+    return this.readRange(this.runs.get(runId) as CommittedRun, stream, 0, length);
   }
 
   /** The bytes of a stream of a committed run; throws for a run that is not committed, and for an output that it does not write. */
@@ -1232,9 +1415,11 @@ export class DataService implements DataGateway {
     return length;
   }
 
-  private async drop(runId: string, run: StagedRun | CommittedRun): Promise<void> {
+  private async drop(runId: string, run: StagedRun | CommittedRun | LoadingRun): Promise<void> {
     this.runs.delete(runId);
     if (run.state === 'staged') run.receiver.close();
+    // A call in progress can make a block: the removal comes after it, and later calls find the run gone.
+    if (run.state === 'loading') await run.chain;
     // The outputs made from its archive are blocks of its directory.
     for (const [id, made] of [...this.toolRuns]) if (made.madeFrom === runId) this.toolRuns.delete(id);
     await this.storage.store.removeAll(runPrefix(run.token));
@@ -1259,12 +1444,31 @@ export class DataService implements DataGateway {
   }
 }
 
+/** Why the runs of a session file cannot be stored, in LOSAT's words. */
+const LOAD_FULL = 'Not enough temporary storage for the runs of this session file';
+const MEMORY_KEPT = `this browser keeps results in memory, at most ${MEMORY_RESULTS_CAPACITY} in a tab`;
+const megabytes = (round: (value: number) => number, bytes: number): string =>
+  withUnit(round(bytes / (1024 * 1024)).toLocaleString('en-US'), 'MB');
+
 function unknownRevision(revisionId: string): Error {
   return new Error(`unknown dataset revision ${revisionId}`);
 }
 
 function runPrefix(token: string): string {
   return `runs/${token}`;
+}
+
+/** The block of a run of a session file: all its streams, in the order of SESSION_STREAMS. */
+const savedPath = (token: string): string => `${runPrefix(token)}/saved`;
+
+/** The block that has a stream of a committed run, and where the stream starts in it. */
+const placeOf = ({ token, starts }: CommittedRun, stream: OutputStream): { readonly path: string; readonly start: number } =>
+  starts === undefined ? { path: blockPath(token, stream), start: 0 } : { path: savedPath(token), start: starts[stream]! };
+
+/** The next bytes of a loading run belong to its next block. */
+function nextLoaded(run: LoadingRun): void {
+  run.written = 0;
+  run.next++;
 }
 
 function blockPath(token: string, stream: OutputStream): string {

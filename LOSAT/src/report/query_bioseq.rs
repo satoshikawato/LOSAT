@@ -114,10 +114,6 @@ struct JoinedQueries {
     /// shows more than the accession, and `record_shown`; `sam`: whether SAM is one of all.
     ids_beside_sam: bool,
     shown_beside_sam: RecordParts,
-    /// Where these reports show of the record no more than its aligned rows and its title by the
-    /// display id ([`FoundWriter::shows_rows_alone`]): the end of the rows on it, and whether one
-    /// shows the title.
-    rows_beside_sam: Option<(usize, bool)>,
     sam: bool,
 }
 
@@ -1578,7 +1574,6 @@ impl FoundShown {
         scopes: &crate::blastinput::query_batch::QueryScopes,
         writers: Option<&FoundWriters<'_>>,
         query: usize,
-        hsps: &ReportedHsps<'_>,
     ) {
         use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
         let first = |repeat: RepeatQuery| scopes.holder_of(repeat.first_input).number();
@@ -1593,7 +1588,7 @@ impl FoundShown {
             let earlier = (repeats.iter()).map(|&(query, repeat)| (query, first(repeat)));
             self.joined.queries = earlier.collect();
         }
-        self.note_shown(scopes, writers, query, hsps);
+        self.note_shown(scopes, writers, query);
     }
 
     /// Notes what the reports `writers` show of a query found for the sequence, by which queries of one
@@ -1603,7 +1598,6 @@ impl FoundShown {
         scopes: &crate::blastinput::query_batch::QueryScopes,
         writers: Option<&FoundWriters<'_>>,
         query: usize,
-        hsps: &ReportedHsps<'_>,
     ) {
         use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
         let first = |repeat: RepeatQuery| scopes.holder_of(repeat.first_input).number();
@@ -1617,7 +1611,7 @@ impl FoundShown {
             Some(writers) => writers.found_parts_shown(),
             None => RecordParts::ALL,
         };
-        (self.joined.sam, self.joined.rows_beside_sam) = (false, None);
+        self.joined.sam = false;
         (self.joined.ids_beside_sam, self.joined.shown_beside_sam) = (true, RecordParts::ALL);
         if let Some(writers) = writers.filter(|_| !self.hit_records) {
             self.joined.sam = writers.writers.iter().any(FoundWriter::is_sam);
@@ -1629,14 +1623,6 @@ impl FoundShown {
             self.joined.shown_beside_sam = beside()
                 .map(|writer| writer.found_parts_shown(writers.program))
                 .fold(writers.found_parts_searched(), RecordParts::with);
-            let rows_alone = writers.search_reads == SearchReads::None
-                && self.joined.shown_beside_sam.letters
-                && beside().all(|writer| writer.shows_rows_alone(writers.program));
-            if rows_alone {
-                let end = (hsps.ranges)().iter().map(|range| range.end).max();
-                let titled = self.joined.shown_beside_sam.title;
-                self.joined.rows_beside_sam = end.map(|end| (end, titled));
-            }
         }
     }
 
@@ -2529,9 +2515,7 @@ impl SpanHolders {
     /// the Bioseq found up again, by the accession with its version: where that is the query's Seq-loc
     /// id, which was found as the earlier query, it finds that one. Where the Seq-loc id is another
     /// (a GI, by which the query repeats the earlier one), nothing resolved the accession: SAM finds
-    /// the query's own Bioseq and writes its length. The organism report leaves a query out. Where the two
-    /// differ behind the aligned rows alone, a report of no more of the record than these shows both
-    /// alike.
+    /// the query's own Bioseq and writes its length. The organism report leaves a query out.
     fn shown_as_earlier<'r>(
         &self,
         joined: &JoinedQueries,
@@ -2545,18 +2529,9 @@ impl SpanHolders {
         let own = query.own_ids()?;
         let named = super::db_subject::forced_accession(&own.best, &own.ids);
         let like = query.own_like(first);
-        // The title is that of what the description line's lookup of the display id finds: the
-        // earlier query's where that id is the Seq-loc's.
-        let rows_alike = || {
-            joined.rows_beside_sam.is_some_and(|(end, titled)| {
-                let display =
-                    crate::seqid::rank::find_best(&own.ids, crate::seqid::rank::text_score);
-                end <= like.first_letters && (!titled || display == Some(&own.best))
-            })
-        };
         let alike = accessions_of(query) == accessions_of(first)
             && !joined.ids_beside_sam
-            && (joined.shown_beside_sam.within(like) || rows_alike())
+            && joined.shown_beside_sam.within(like)
             && (!joined.sam || *named == own.best);
         alike.then_some(earlier)
     }
@@ -3169,7 +3144,6 @@ impl FoundWriter<'_> {
             title: false,
             length: letters || length,
             letters,
-            first_letters: 0,
         };
         match *self {
             FoundWriter::Annots => RecordParts::default(),
@@ -3182,25 +3156,6 @@ impl FoundWriter<'_> {
                 table(fields.letters || query_row, fields.length || fields.frames)
             }
             _ => RecordParts::ALL,
-        }
-    }
-}
-
-impl FoundWriter<'_> {
-    /// Whether the report of `program` shows of a found query's record, beside its Seq-ids, no more
-    /// than the letters of the aligned rows, and its title where a description line looks it up again
-    /// by the display id.
-    fn shows_rows_alone(&self, program: crate::blastinput::app::Program) -> bool {
-        use crate::report::tabular::{TabularField, TabularKind};
-        match *self {
-            FoundWriter::Anchored | FoundWriter::Table(None) => true,
-            FoundWriter::Table(Some(spec)) if spec.kind != TabularKind::TaxReport => {
-                let fields = found_fields(spec, program, 1);
-                let query_row = program == crate::blastinput::app::Program::Tblastx
-                    && spec.has(TabularField::QuerySeq);
-                !(fields.length || fields.frames || query_row)
-            }
-            _ => false,
         }
     }
 }
@@ -3448,7 +3403,6 @@ impl FoundWriters<'_> {
                 title: false,
                 length: true,
                 letters: true,
-                first_letters: 0,
             },
         }
     }
@@ -5491,7 +5445,7 @@ pub(crate) fn check(
             };
         }
     };
-    seen.note_joined(scopes, run.writers, query, hsps);
+    seen.note_joined(scopes, run.writers, query);
     // Whether no repeat makes a find another query's (`WalkFind`).
     let plain = seen.joined.queries.is_empty();
     if let Named::Twin(_, twin) = named {
@@ -5565,7 +5519,7 @@ pub(crate) fn check(
         return Ok(());
     }
     if matches!(found, crate::seqid::relation::Found::Several { .. }) {
-        seen.note_shown(scopes, run.writers, query, hsps);
+        seen.note_shown(scopes, run.writers, query);
     }
     // The first lookup of the sequence in the run (`FirstReports`, by that Seq-align id: a
     // `-show_domain_hits` section's domain database sequence is apart from the `-db` sequence of

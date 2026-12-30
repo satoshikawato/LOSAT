@@ -5434,27 +5434,30 @@ impl QueryScopes {
             "the count's refusals name the scopes' name, its part of the batch comes with it"
         );
         {
-            // DUST asks the scope for each id of a masked query without its name too
-            // (`dust_binds`), which makes the info of a named id.
-            let named = matches!(self.query_masks, QueryMasks::Reads { .. });
+            let written = self.types_written;
             let types = self.types.get_mut();
             let types = types.unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut reads = counted.reads.iter().peekable();
-            for (place, (believed, _, _)) in batch_records.clone().enumerate() {
-                // A query of one Seq-id that repeats an earlier one is written as that one alone.
-                let read = reads.next_if(|&&(at, _)| at == place);
-                let Some(believed) = believed else {
-                    continue;
-                };
-                let ids = &believed.ids[..];
-                let repeats = self.writes_found_queries
-                    && read.is_some_and(|(_, read)| {
-                        matches!(read.meets, Meets::Repeat { first: Some(_) }) && ids.len() == 1
-                    });
-                let written = self.types_written;
-                types.note((ids, &believed.best), written, (named, !repeats));
-                if ids.len() > 1 && self.doubled.is_none() {
-                    self.doubled = crate::seqid::relation::doubled_id(ids).cloned();
+            // DUST asks the scope for each id of a masked query without its name too
+            // (`dust_binds`), which makes the info of a named id, once the batch is read.
+            let dusted = matches!(self.query_masks, QueryMasks::Reads { .. })
+                && written != crate::seqid::mask_handle::TypesWritten::None;
+            for named in [false, true].into_iter().take(1 + usize::from(dusted)) {
+                let mut reads = counted.reads.iter().peekable();
+                for (place, (believed, _, _)) in batch_records.clone().enumerate() {
+                    // A query of one Seq-id that repeats an earlier one is written as that one alone.
+                    let read = reads.next_if(|&&(at, _)| at == place);
+                    let Some(believed) = believed else {
+                        continue;
+                    };
+                    let ids = &believed.ids[..];
+                    let repeats = self.writes_found_queries
+                        && read.is_some_and(|(_, read)| {
+                            matches!(read.meets, Meets::Repeat { first: Some(_) }) && ids.len() == 1
+                        });
+                    types.note((ids, &believed.best), written, (named, !repeats));
+                    if !named && ids.len() > 1 && self.doubled.is_none() {
+                        self.doubled = crate::seqid::relation::doubled_id(ids).cloned();
+                    }
                 }
             }
         }

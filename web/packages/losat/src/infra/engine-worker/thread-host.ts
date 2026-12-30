@@ -19,6 +19,7 @@
 // has one set of N-1 thread workers, all ready before the search starts (`prepare`).
 import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { endWaits, growToMaximum } from '../reactor/shared-memory.js';
+import { workerError } from '../worker-start.js';
 import type { InstanceUse } from './instance-use.js';
 import { EngineSignals } from './signals.js';
 import {
@@ -63,15 +64,6 @@ export interface ThreadHostOptions {
   readonly readyTimeoutMs?: number;
   /** How long a prepared thread worker may take to start a thread; 30 s by default. */
   readonly startTimeoutMs?: number;
-}
-
-/**
- * What failed in a worker, from its error event. A script that does not load fires a plain Event, without a message: a
- * thread worker's then read "a thread worker failed: undefined" (the second review of line WQA's D1 and D2, L3,
- * 2026-11-19).
- */
-function workerError(event: ErrorEvent | Event): string {
-  return ('message' in event && event.message) || 'its script did not load';
 }
 
 export class ThreadHostError extends Error {

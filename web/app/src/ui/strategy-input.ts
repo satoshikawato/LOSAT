@@ -48,7 +48,7 @@ function hasOwn(draft: Pick<SearchDraft, 'state'>, role: InputRole): boolean {
 function rangeText({ queryRange: range }: StrategySupply, count: number): string {
   if (range === undefined) return '';
   const of = count === 1 ? '' : ' of each';
-  return range.to === undefined ? `, from ${formatCount(range.from)} to the end${of}` : `, ${formatCount(range.from)} to ${formatCount(range.to)}${of}`;
+  return range.to === undefined ? `, letters ${formatCount(range.from)} to the end${of}` : `, letters ${formatCount(range.from)} to ${formatCount(range.to)}${of}`;
 }
 
 function titlesText({ titles }: SuppliedInput, count: number): string {

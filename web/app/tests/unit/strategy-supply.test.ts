@@ -118,7 +118,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     await form('blastn.sub_qloc');
     const { queryRange } = draft.supply()!;
     expect(queryRange).toBeDefined();
-    expect(says('query')).toContain(`sequences, ${queryRange!.from} to ${queryRange!.to} of each: `);
+    expect(says('query')).toContain(`sequences, letters ${queryRange!.from} to ${queryRange!.to} of each: `);
   });
 
   it('searches the database of exactly the name that the file has, and says before the search when there is none', async () => {

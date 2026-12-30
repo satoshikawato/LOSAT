@@ -320,16 +320,18 @@ export function loadedRuns(parts: SessionParts, newId: () => string, taken: Read
     });
   };
   return runs.map((run, k): SavedRun => {
-    const { query: _query, subject: _subject, group, windowMasker, conffile, record, result, blocks, files, printed, madeOutputs, ...kept } = run;
+    const { group, database, filteringDb, windowMasker, conffile, record, result, blocks, files, printed, madeOutputs } = run;
     if (group !== undefined && !groups.has(group.index)) groups.set(group.index, newId());
     const { readRecords, shownIds, ...recorded } = record;
     return Object.freeze({
       snapshot: Object.freeze({
-        ...kept,
+        ...asItIs(run, SNAPSHOT_FIELDS),
         runId: newId(),
-        number: taken.has(kept.number) ? ++last : kept.number,
+        number: taken.has(run.number) ? ++last : run.number,
         query: inputOf(run, 'query'),
         subject: inputOf(run, 'subject'),
+        ...(database === undefined ? {} : { database }),
+        ...(filteringDb === undefined ? {} : { filteringDb }),
         ...(conffile === undefined ? {} : { conffile: withoutHeld(conffile) }),
         ...(group === undefined ? {} : { group: Object.freeze({ groupId: groups.get(group.index)!, position: group.position, size: group.size }) }),
         ...(windowMasker === undefined ? {} : { windowMasker: Object.freeze({ ...windowMasker, file: new Blob() }) }),

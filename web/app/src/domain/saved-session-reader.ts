@@ -114,7 +114,7 @@ export class SessionFileReader {
           const text = String.fromCharCode(...this.line);
           this.line = [];
           if (this.state === 'first') this.firstLine(text);
-          else this.headerLine(text, events);
+          else this.headerLine(text);
           break;
         }
         case 'body': {
@@ -162,7 +162,7 @@ export class SessionFileReader {
     this.state = 'header';
   }
 
-  private headerLine(text: string, events: SessionEvent[]): void {
+  private headerLine(text: string): void {
     const wanted = this.expected[this.next];
     const after = this.next === 0 ? 'its first line' : `block "${this.expected[this.next - 1]!.name}"`;
     if (text === SESSION_END) {

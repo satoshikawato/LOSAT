@@ -229,7 +229,8 @@ describe('the runs of a session file', () => {
 
   it('say what the file does not have of them, and where their records are', async () => {
     const full = await fullRun();
-    const { conffile: _bytes, ...without } = full;
+    const { snapshot, record, result, blocks, madeOutputs } = full;
+    const without: SavedRun = { snapshot, record, result, blocks, madeOutputs: madeOutputs! };
     const lacks = (run: SavedRun, sequences: boolean) => {
       const { manifest } = savedSession([run], { app, savedAt: 1, sequences });
       return notInFile(manifest, manifest.runs[0]!);

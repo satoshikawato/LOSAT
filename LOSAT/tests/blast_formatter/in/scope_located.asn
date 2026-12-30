@@ -7,24 +7,28 @@ Blast4-archive ::= {
       queries seq-loc-list {
         int {
           from 0,
-          to 199,
+          to 59,
           strand unknown,
-          id genbank {
-            accession "ABCDE7"
+          id patent {
+            seqid 1,
+            cit {
+              country "US",
+              id number "1234"
+            }
           }
         }
       },
       subject sequences {
         {
           id {
-            embl {
-              accession "ABCDE7",
-              version 1
+            patent {
+              seqid 1,
+              cit {
+                country "us",
+                id number "1234"
+              }
             },
-            other {
-              accession "ABCDE7",
-              version 1
-            }
+            gi 6
           },
           descr {
             user {
@@ -32,47 +36,17 @@ Blast4-archive ::= {
               data {
                 {
                   label str "DefLine",
-                  data str ">emb|ABCDE7.1|ref|ABCDE7.1| B"
+                  data str ">pat|us|1234|1|gi|6"
                 }
               }
-            },
-            title "B"
-          },
-          inst {
-            repr raw,
-            mol aa,
-            length 280,
-            seq-data ncbieaa "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNL
-SGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWERVMGDG
-ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVGIGGK
-LSDGHRHDVRAPDYDDWSTPSELGHAGLNGDILVWNPVLEDAFELSSMGIRVDADTLKHQLALTGDEDRLELEWHQ"
-          }
-        },
-        {
-          id {
-            genbank {
-              accession "ABCDE7"
             }
           },
-          descr {
-            user {
-              type str "CFastaReader",
-              data {
-                {
-                  label str "DefLine",
-                  data str ">gb|ABCDE7| q"
-                }
-              }
-            },
-            title "q"
-          },
           inst {
             repr raw,
             mol aa,
-            length 200,
-            seq-data ncbieaa "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNL
-SGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDRLSPLHSVYVDQWDWERVMGDG
-ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVG"
+            length 60,
+            seq-data ncbieaa "MKTAYIAKQRQISFVKSHFSRQLEERLGLIAVQAPILSRVGDGTQDNL
+SGAEKAVQVKVK"
           }
         }
       },
@@ -115,7 +89,7 @@ ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVG"
         },
         {
           name "EffectiveSearchSpace",
-          value big-integer 84968
+          value big-integer 3136
         }
       }
     }
@@ -128,23 +102,23 @@ ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVG"
         score {
           {
             id str "score",
-            value int 1044
+            value int 300
           },
           {
             id str "blast_score",
-            value int 1044
+            value int 300
           },
           {
             id str "e_value",
-            value real { 224690921553707, 10, -164 }
+            value real { 206456833347957, 10, -57 }
           },
           {
             id str "bit_score",
-            value real { 406756589537761, 10, -12 }
+            value real { 12016810505525, 10, -11 }
           },
           {
             id str "num_ident",
-            value int 200
+            value int 59
           },
           {
             id str "comp_adjustment_method",
@@ -152,7 +126,7 @@ ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVG"
           },
           {
             id str "num_positives",
-            value int 200
+            value int 59
           },
           {
             id str "hsp_percent_coverage",
@@ -163,82 +137,21 @@ ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVG"
           dim 2,
           numseg 1,
           ids {
-            genbank {
-              accession "ABCDE7"
+            patent {
+              seqid 1,
+              cit {
+                country "us",
+                id number "1234"
+              }
             },
-            genbank {
-              name "NAMEY",
-              accession "ABCDE7"
-            }
+            gi 6
           },
           starts {
             0,
             0
           },
           lens {
-            200
-          },
-          strands {
-            plus,
-            plus
-          }
-        }
-      },
-      {
-        type partial,
-        dim 2,
-        score {
-          {
-            id str "score",
-            value int 1043
-          },
-          {
-            id str "blast_score",
-            value int 1043
-          },
-          {
-            id str "e_value",
-            value real { 377902582131003, 10, -164 }
-          },
-          {
-            id str "bit_score",
-            value real { 406371389961843, 10, -12 }
-          },
-          {
-            id str "num_ident",
-            value int 200
-          },
-          {
-            id str "comp_adjustment_method",
-            value int 2
-          },
-          {
-            id str "num_positives",
-            value int 200
-          },
-          {
-            id str "hsp_percent_coverage",
-            value real { 1, 10, 2 }
-          }
-        },
-        segs denseg {
-          dim 2,
-          numseg 1,
-          ids {
-            genbank {
-              accession "ABCDE7"
-            },
-            embl {
-              accession "ABCDE7",
-              version 1
-            }
-          },
-          starts {
-            0,
-            0
-          },
-          lens {
-            200
+            60
           },
           strands {
             plus,
@@ -251,9 +164,9 @@ ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVG"
     },
     ka-blocks {
       {
-        lambda { 318107845753362, 10, -15 },
-        k { 133348456938684, 10, -15 },
-        h { 389562654315181, 10, -15 },
+        lambda { 315862505096838, 10, -15 },
+        k { 130239414942425, 10, -15 },
+        h { 338303913801696, 10, -15 },
         gapped FALSE
       },
       {
@@ -264,9 +177,9 @@ ERQFSTLKSTVEAIWAGIKATEAAVSEEFGLAPFLPDQIHFVHSQELLSRYPDLDAKGRERAIAKDLGAVFLVG"
       }
     },
     search-stats {
-      "Effective search space: 84968",
-      "Effective search space used: 84968",
-      "Length adjustment: 28"
+      "Effective search space: 3136",
+      "Effective search space used: 3136",
+      "Length adjustment: 4"
     }
   }
 }

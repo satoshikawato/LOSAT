@@ -1547,19 +1547,19 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:818-831
     /// The Seq-ids of `bioseq`, one of the request's, as NCBI's title maker reads them: those of
     /// its handles. A patent's handle keeps the letters of the first id that made it
-    /// ([`handle_seq_id`]), here the first among the queries' and then the `-subject` Bioseqs':
+    /// ([`handle_seq_id`]), here the first among the query Bioseqs' and then the `-subject` ones':
     /// `pat|us|1234|1` before `pat|US|1234|1` gives both the title `Sequence 1 from Patent us 1234`.
+    /// The id of a query location has a handle only once its Bioseq is asked for, after the
+    /// `-subject` Bioseqs' (c++/src/app/blast/blast_formatter.cpp:196-205, 238-246, 397-406).
     pub(super) fn title_ids(&self, bioseq: Bioseq<'_>) -> Vec<ParsedSeqId> {
         let patent = |id: &ParsedSeqId| match id {
             ParsedSeqId::Patent(_) => mask_info_key(id).ok().flatten(),
             _ => None,
         };
         let firsts = || {
-            let queries = self.queries.iter().flat_map(|query| {
-                let bioseq = query.bioseq().filter(|_| query.location.is_none());
-                let ids = bioseq.into_iter().flat_map(|bioseq| bioseq.ids());
-                query.location.iter().chain(ids)
-            });
+            let queries = (self.queries.iter().filter(|query| query.location.is_none()))
+                .filter_map(QueryEntry::bioseq)
+                .flat_map(|bioseq| bioseq.ids());
             let subjects = self.subjects.iter().flat_map(|bioseq| bioseq.ids());
             let mut firsts = FxHashMap::default();
             for id in queries.chain(subjects) {

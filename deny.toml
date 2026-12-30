@@ -1,7 +1,6 @@
 # cargo-deny (https://github.com/EmbarkStudios/cargo-deny) for the Cargo projects with a lock file:
 # LOSAT, web/adapter, python and LOSAT/fuzz (the fuzz targets). No NCBI counterpart: supply-chain
-# checks of LOSAT's own dependencies (SWEBOK 2026-11-04 audit, KA13/KA15: C15b, C15e). ci.yml does not
-# check LOSAT/fuzz yet; scripts/dependency_advisories.sh does.
+# checks of LOSAT's own dependencies (SWEBOK 2026-11-04 audit, KA13/KA15: C15b, C15e).
 #
 # - ci.yml, job `rust lint`: `check bans licenses sources`, on every pull request. Their result
 #   changes only with the lock files, so they fail only on a pull request that changes one: a new
@@ -10,7 +9,7 @@
 #   changes from day to day, so this stays off pull requests (as cargo audit did before it).
 #
 # Run from the repository root, without --locked (whether each lock file is current is checked
-# where it is built: clippy in `rust lint`, web.yml's `adapter`, python.yml):
+# where it is built: clippy in `rust lint`, web.yml's `adapter`, python.yml, fuzz.yml):
 #   cargo deny --manifest-path <LOSAT|web/adapter|python|LOSAT/fuzz>/Cargo.toml --config deny.toml check
 
 [graph]

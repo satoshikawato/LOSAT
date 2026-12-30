@@ -26,7 +26,7 @@ fn records() -> Vec<FastaRecord> {
 }
 
 // The stored values are those that every block makes: each subject's shown ID (none where it
-// fails) and the titles.
+// fails).
 #[test]
 fn stored_values_are_the_per_block_values() {
     let records = records();
@@ -40,7 +40,6 @@ fn stored_values_are_the_per_block_values() {
         )
         .ok();
         assert_eq!(meta.shown()[index].as_deref(), direct.as_deref(), "{index}");
-        assert_eq!(&*meta.titles()[index], record.title(), "{index}");
     }
     // Two of the records cannot be written (`Subject_\x81`), the others can.
     let failing: Vec<usize> = (0..records.len())

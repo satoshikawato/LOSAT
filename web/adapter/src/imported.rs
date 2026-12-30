@@ -246,7 +246,8 @@ impl Supplied {
 /// The strategy file that `words` import, as `losat_web2_strategy` gives it: the *strategy* JSON on
 /// stream 2, then the sequences that a run of `words` would read from the file, on stream 17 (the
 /// texts that `register_inputs` reads in place of the host's bytes, `Supplied::take`). Nothing of
-/// the import is held after the call; its error is the one that `validate` gives.
+/// the import is held after the call. Its error is the import's, the one that `validate` gives, or
+/// says that the argv reaches no import (`run::strategy_import`).
 pub fn emit_inputs(words: &[&str]) -> Result<(), String> {
     let result = send_inputs(words);
     end_run();
@@ -254,14 +255,13 @@ pub fn emit_inputs(words: &[&str]) -> Result<(), String> {
 }
 
 fn send_inputs(words: &[&str]) -> Result<(), String> {
-    let (program, _, supplied) = crate::run::parse_imported(words)?;
-    let supplied = supplied.ok_or_else(|| "the argv has no -import_search_strategy".to_string())?;
+    let supplied = crate::run::strategy_import(words)?;
     let database = supplied.database();
     let range = supplied.query_range();
     let Texts { queries, subjects } = supplied.take()?;
     let mut response = format!(
         "{{\"program\":\"{}\",\"query\":{},\"query_range\":",
-        program.name(),
+        supplied.program().name(),
         !queries.is_empty()
     );
     match range {

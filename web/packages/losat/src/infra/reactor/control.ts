@@ -1,4 +1,4 @@
-// `describe`, `start` and `validate` over a serial reactor (docs/web/abi_v2.md §4, §9). The Data
+// `describe`, `start`, `validate` and `strategyInputs` over a serial reactor (docs/web/abi_v2.md §4, §9). The Data
 // worker answers them with its own serial instance, so that the application can check a
 // search while the Engine worker is inside a long `run` (the Engine worker's thread is
 // then busy). Validation there gives the same result as in the module that runs the

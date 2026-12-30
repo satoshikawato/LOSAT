@@ -30,7 +30,7 @@ use super::{RebuildDna, SeqDb, SeqDbError, SeqType};
 use crate::utils::test_dir::{ncbi_path, TempDir};
 
 /// Seeded rounds of damage per target file, after the cuts.
-const ROUNDS: usize = 1000;
+pub(super) const ROUNDS: usize = 1000;
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db")
@@ -62,7 +62,7 @@ impl Rng {
 }
 
 /// Copies every file of `from` whose name starts with one of `stems` followed by a dot.
-pub(super) fn copy_fixtures(dir: &Path, from: &Path, stems: &[&str]) {
+pub(crate) fn copy_fixtures(dir: &Path, from: &Path, stems: &[&str]) {
     let mut copied = 0;
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();

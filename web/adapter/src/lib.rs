@@ -250,7 +250,8 @@ pub unsafe extern "C" fn losat_web2_validate(argv_ptr: *const u8, argv_len: usiz
 
 /// Gives what the search strategy file of the argv (`-import_search_strategy NAME`, registered as
 /// kind 3) supplies to its run (`imported::emit_inputs`): the *strategy* JSON on stream 2 and the
-/// strategy's sequences on stream 17. Fails with the CLI's message where the import does.
+/// strategy's sequences on stream 17. Fails with the CLI's message where the import does, and with
+/// a sentence of its own for an argv that reaches no import (`run::strategy_import`).
 ///
 /// # Safety
 /// The pointer arguments must describe readable buffers of the given lengths.

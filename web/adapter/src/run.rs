@@ -318,6 +318,35 @@ pub fn parse_imported(words: &[&str]) -> Result<(Program, Commands, Option<Suppl
     }
 }
 
+/// The import of the search strategy file that `words` name, for the host's question about that file
+/// before the run (`imported::emit_inputs`). An import that fails gives the text of `validate`. An
+/// argv that reaches no import says so in LOSAT's own words, because the host shows the message
+/// beside the file, and the help or the reader's refusal alone reads there as an error of the file:
+/// an argv that prints a text in place of a search, one that the reader (or the adapter's rule of
+/// `-out`) refuses, whose message follows, and one without `-import_search_strategy`.
+pub fn strategy_import(words: &[&str]) -> Result<Supplied, String> {
+    use losat::web_adapter::Preparsed;
+    let prints = |text: &str| {
+        Err(format!(
+            "the command line prints its {text} in place of a search: no search strategy file is read"
+        ))
+    };
+    if let Preparsed::Version(_) = losat::web_adapter::preparse(words.get(1..).unwrap_or(&[])) {
+        return prints("version");
+    }
+    match parse_printing(words, None) {
+        Ok(Parsed::Command(_, _, Some(supplied))) => Ok(supplied),
+        Ok(Parsed::Command(_, _, None)) => {
+            Err("the argv has no -import_search_strategy".to_string())
+        }
+        Ok(Parsed::Prints(_)) => prints("help"),
+        Ok(Parsed::ImportFailed(failure)) => Err(failure_text(&failure)),
+        Err(error) => Err(format!(
+            "the command line is refused before its search strategy file is read:\n{error}"
+        )),
+    }
+}
+
 /// The failure of the import of the search strategy file that `words` name, if it fails
 /// (`Parsed::ImportFailed`): the run of `words` ends at the start of its run, before it reads any
 /// input.

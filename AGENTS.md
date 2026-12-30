@@ -218,8 +218,8 @@ authoritative, current guidance for agent behavior in LOSAT.
        where the reviewer doubts that the result is a bug. A difference whose cause is not found
        is a LOSAT defect.
    - A damaged file is refused (Owner, 2026-12-31; the wording is a work session's): a file cut
-     short, or one whose structure its format does not allow. LOSAT does not copy what NCBI makes of
-     the damage.
+     short, or one whose bytes or structure its format does not allow (a checksum that does not match
+     included). LOSAT does not copy what NCBI makes of the damage.
      - Not damage: text that NCBI's reader skips or takes with a warning (letters that are no
        residues in a FASTA file), and any file that NCBI's or LOSAT's own programs write in ordinary
        use, however unusual. What a killed run or a full disk leaves is damaged.

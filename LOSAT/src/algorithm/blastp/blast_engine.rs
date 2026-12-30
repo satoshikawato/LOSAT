@@ -16219,13 +16219,7 @@ fn prefetch_call<'a>(
             (database, next, own_ordinals),
             &mut phi_call,
             (query_records, args, shown_subjects),
-            (
-                &rows_before,
-                ranges,
-                report_contexts,
-                subjects,
-                x_rows_pool,
-            ),
+            (&rows_before, ranges, report_contexts, subjects, x_rows_pool),
         )?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
@@ -17185,8 +17179,7 @@ fn report_call(
         // (`report_write::delta_batch_archive`); with one round, `-show_domain_hits` skips domain
         // results for `-outfmt 11` (`skip_archive`).
         if outfmt == BlastpReport::Archive
-            && (args.domain_formatter.is_some()
-                || report_write::delta_batch_archive(args, reports))
+            && (args.domain_formatter.is_some() || report_write::delta_batch_archive(args, reports))
         {
             continue;
         }

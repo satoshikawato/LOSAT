@@ -16389,6 +16389,7 @@ fn report_database_subjects(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
 /// The subjects of the rows `hits` whose record the reports of a query's batch alone write
 /// (`FormatObserver::found_subjects`): the query's that `found` gives for the pair, else the
 /// holder's of that batch (`held`).

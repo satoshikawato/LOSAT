@@ -1028,7 +1028,7 @@ fn tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope() {
 // rv2e1 N6): each HSP record gives the id and length that its row of the table writes, and each
 // hit the title, so a pair whose query's batch alone writes a holder's record for the subject
 // (qp1's pair with vnN) is one record, the holder's (`FormatObserver::found_subjects`,
-// `ShownSubjects::scoped_subjects`), not the holder's length with the id and title of the record
+// `ShownSubjects::pair_record`), not the holder's length with the id and title of the record
 // in the subject's place.
 #[test]
 fn tblastn_library_records_of_a_query_batchs_holder_are_the_holders() {

@@ -22,7 +22,7 @@ use super::{
 };
 use crate::algorithm::common::database::library_subject;
 use crate::api::local_blast::{
-    run_part_stderr, FormatProbe, FoundSubject, ReportOutputs, ReportedSubject,
+    run_part_stderr, FormatProbe, FoundSubject, PairRecord, ReportOutputs, ReportedSubject,
 };
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
@@ -716,14 +716,19 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     let RunHits {
         hits: run_hits,
         subjects: run_subjects,
-        found: run_found,
+        found: mut run_found,
         scores: run_scores,
     } = written?;
     if let Some(sink) = hits_sink {
         sink(std::sync::Arc::new(run_hits));
-        if let (Some(database), Some(observer)) = (database, observer.as_deref_mut()) {
-            observer.database_subjects(run_subjects, database.database.db.is_restricted());
+        if let Some(observer) = observer.as_deref_mut() {
+            if let Some(database) = database {
+                observer.database_subjects(run_subjects, database.database.db.is_restricted());
+            }
             if !run_found.is_empty() {
+                // `FoundSubject::of` searches them by pair.
+                run_found.sort_by_key(|found| found.pair);
+                run_found.dedup_by_key(|found| found.pair);
                 observer.found_subjects(run_found);
             }
         }
@@ -762,7 +767,8 @@ struct RunHits {
     hits: Vec<crate::report::pairwise::PairwiseHit>,
     /// The database sequences that the hit list names (`FormatObserver::database_subjects`).
     subjects: Vec<ReportedSubject>,
-    /// The pairs whose sequence the scope finds as a query (`FormatObserver::found_subjects`).
+    /// The pairs whose subject the reports write with another record than the run's list names, in
+    /// the hits' order (`FormatObserver::found_subjects`).
     found: Vec<FoundSubject>,
     /// `FormatObserver::subject_scores`, `None` where the observer does not read them.
     scores: Option<Vec<SubjectScores>>,
@@ -982,7 +988,8 @@ fn write_run(
     // and the place in them of each ordinal id: a batch names them by its own ranks.
     let mut run_subjects: Vec<ReportedSubject> = Vec::new();
     let mut subject_places = std::collections::HashMap::new();
-    // The pairs of the run's hit list whose sequence the scope finds as a query.
+    // The pairs of the run's hit list whose subject the reports write with a query's record, or
+    // with another database sequence's than in the batch that first named it.
     let mut run_found: Vec<FoundSubject> = Vec::new();
     let mut run_scores =
         crate::api::local_blast::wants_subject_scores(wants_hits, observer.as_deref())
@@ -1351,13 +1358,12 @@ fn write_run(
             None => report::reported_hsps(results, search_options.gapped),
         };
         // The run's hit list numbers the queries of the run, and a database's sequences in the
-        // order that it first names them. A pair whose sequence the scope finds as a query of the
-        // batch has that query's id and length in the tables (`ReportedSubjects::seen_of`), and
-        // so in the caller's records (`FormatObserver::found_subjects`).
+        // order that it first names them. A pair whose subject the scope finds as a query of the
+        // batch has that query's id and length in the tables (`ShownSubjects::seen_of`), and so in
+        // the caller's records (`FormatObserver::found_subjects`), as one whose batch writes
+        // another holder's record than the batch that first named the sequence has that holder's.
         if wants_hits {
-            let finds = reported
-                .as_ref()
-                .is_some_and(ReportedSubjects::finds_queries);
+            let batch_subjects = batch_shown(database.as_ref(), reported.as_ref(), shown);
             // The values of the batch's subjects, by the batch's queries and ranks; numbered as
             // the run's hit list below.
             let scores = run_scores.is_some().then(|| {
@@ -1369,47 +1375,57 @@ fn write_run(
                         reads: RowReads::StdSegs {
                             remaps: database.is_none(),
                         },
-                        parsed: batch_shown(database.as_ref(), reported.as_ref(), shown)
-                            .parsed_subjects(),
+                        parsed: batch_subjects.parsed_subjects(),
                     },
                     |q_idx| queries[q_idx].bioseq_length(),
                 )
             });
+            let mut last_pair = None;
             for mut hit in hits.into_iter().flatten() {
-                let q_idx = hit.hit.q_idx as usize;
+                let (q_idx, rank) = (hit.hit.q_idx as usize, hit.hit.s_idx as usize);
+                let new_pair = last_pair.replace((q_idx, rank)) != Some((q_idx, rank));
                 hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
+                // The record of the sequence that the batch writes, where it is not the one of
+                // the batch that first named it.
+                let mut other = None;
                 if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
-                    let rank = hit.hit.s_idx as usize;
                     let ordinal = reported.ordinal(rank);
+                    let named = || {
+                        library_subject(
+                            run.database.x_seqdb(),
+                            reported.stored_titles()[rank].as_ref(),
+                            crate::report::pairwise::stored_source(reported.sources(), rank as u32),
+                            ordinal,
+                            reported.parsed_subject(rank),
+                            true,
+                            search_options.app.name(),
+                        )
+                    };
                     let place = match subject_places.entry(ordinal) {
-                        std::collections::hash_map::Entry::Occupied(place) => *place.get(),
+                        std::collections::hash_map::Entry::Occupied(place) => {
+                            if new_pair {
+                                other = Some(named()?)
+                                    .filter(|subject| *subject != run_subjects[*place.get()]);
+                            }
+                            *place.get()
+                        }
                         std::collections::hash_map::Entry::Vacant(place) => {
-                            run_subjects.push(library_subject(
-                                run.database.x_seqdb(),
-                                reported.stored_titles()[rank].as_ref(),
-                                crate::report::pairwise::stored_source(
-                                    reported.sources(),
-                                    rank as u32,
-                                ),
-                                ordinal,
-                                reported.parsed_subject(rank),
-                                true,
-                                search_options.app.name(),
-                            )?);
+                            run_subjects.push(named()?);
                             *place.insert(run_subjects.len() - 1)
                         }
                     };
                     hit.hit.s_idx = u32::try_from(place)?;
-                    if let Some(bioseq) = finds.then(|| reported.seen_of(q_idx, rank)).flatten() {
-                        let pair = (hit.hit.q_idx, hit.hit.s_idx);
-                        if run_found
-                            .last()
-                            .is_none_or(|last: &FoundSubject| last.pair != pair)
-                        {
-                            let record = crate::api::local_blast::PairRecord::Query(bioseq);
-                            run_found.push(FoundSubject::of_record(pair, true, record));
+                }
+                if new_pair {
+                    let pair = (hit.hit.q_idx, hit.hit.s_idx);
+                    let query = batch_subjects.seen_of(q_idx, rank).map(PairRecord::Query);
+                    run_found.extend(match (query, other) {
+                        (Some(query), _) => Some(FoundSubject::of_record(pair, true, query)),
+                        (None, Some(ReportedSubject { id, length, .. })) => {
+                            Some(FoundSubject { pair, id, length })
                         }
-                    }
+                        (None, None) => None,
+                    });
                 }
                 run_hits.push(hit);
             }

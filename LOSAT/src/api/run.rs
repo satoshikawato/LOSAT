@@ -134,7 +134,9 @@ pub struct HspRecord {
     /// title that NCBI makes for it; for a database, the `saccver` of the sequence. Where NCBI
     /// writes no `saccver` for the subject (its lookup fails: a title whose encoding it cannot tell,
     /// or `-parse_deflines` ids that LOSAT refuses), the id by the query's rules; for a database
-    /// sequence, the first word of its title. Cloning is cheap; it does not copy the bytes.
+    /// sequence, the first word of its title. Where two sequences share an id, it is the id of the
+    /// record that the reports write for the hit, which can be another sequence's than `s_idx`.
+    /// Cloning is cheap; it does not copy the bytes.
     pub subject_id: Id,
     /// The raw alignment score (`score`).
     pub raw_score: i32,
@@ -168,7 +170,8 @@ pub struct HspRecord {
     /// the record.
     pub query_length: usize,
     /// The subject's length (`slen`) in the letters of the record or the database sequence,
-    /// nucleotides for a translated subject: the whole record's, also with `-subject_loc`.
+    /// nucleotides for a translated subject: the whole record's, also with `-subject_loc`; that of
+    /// the record that `subject_id` names.
     pub subject_length: usize,
     /// The alignment's columns, gaps included (`length`), inside the query row's aligned range as
     /// the tables count them: the gaps before the query's first letter or after its last (a
@@ -1976,7 +1979,7 @@ fn taken_row(row: Option<String>) -> Option<String> {
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
 /// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
 /// reports write the subject with another sequence's record (`found_subjects`: a query that the
-/// scope finds for the subject, or, for tblastn with query batches, a holder of the query's batch
+/// scope finds for the subject, or, with query batches, a holder of the query's batch
 /// alone), that record's, with its id, as the tables write them.
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches

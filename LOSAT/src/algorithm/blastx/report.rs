@@ -346,6 +346,20 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
+    /// The query Bioseq that NCBI's scope finds for the subject `subject` (rank or index) in the
+    /// report of the reader batch's query `query`: a database sequence's
+    /// (`ReportedSubjects::seen_of`), or a `-subject` record's (line RG-XT item X7-6).
+    pub(crate) fn seen_of(
+        &self,
+        query: usize,
+        subject: usize,
+    ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
+        match *self {
+            Self::Database { reported, .. } => reported.seen_of(query, subject),
+            Self::Fasta { seen, .. } => seen.of(query, u32::try_from(subject).ok()?),
+        }
+    }
+
     /// The archive's listing of the run's `-subject` records (`RecordsParsed::with_listing`);
     /// each its own for a database.
     pub(crate) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {

@@ -206,8 +206,8 @@ impl SubjectValues<'_> {
 /// The values of the subject `subject` (rank or index `oid`) of a report of `shown`, in the
 /// report of the reader batch's query `query`; `slen` is the length of the record, also with
 /// `-subject_loc`. The `sall*` of a record are made only for a report that shows them
-/// (`all_deflines`, `TabularNeeds::all_deflines`). A database sequence that NCBI's scope finds as
-/// a query of its batch shows that query's Bioseq (`ReportedSubjects::seen_of`,
+/// (`all_deflines`, `TabularNeeds::all_deflines`). A subject that NCBI's scope finds as
+/// a query of its batch shows that query's Bioseq (`ShownSubjects::seen_of`,
 /// `report::query_bioseq`): the query's ids, no title (`N/A`), the query record's length, no
 /// taxonomy.
 fn subject_values<'a>(
@@ -217,14 +217,7 @@ fn subject_values<'a>(
     no_taxonomy: &'a TabularTaxonomy,
     all_deflines: bool,
 ) -> SubjectValues<'a> {
-    let found = match shown {
-        ShownSubjects::Database { reported, .. } => reported.seen_of(query, oid),
-        // A `-subject` record that the scope finds as a query of its batch (line RG-XT item X7-6).
-        ShownSubjects::Fasta { seen, .. } => {
-            u32::try_from(oid).ok().and_then(|oid| seen.of(query, oid))
-        }
-    };
-    if let Some(bioseq) = found {
+    if let Some(bioseq) = shown.seen_of(query, oid) {
         let [id, accession, accession_version] = bioseq.tabular_ids();
         return SubjectValues {
             id: std::borrow::Cow::Borrowed(id.as_slice()),
@@ -1134,18 +1127,13 @@ fn write_blastx_tax_report(
         ShownSubjects::Database { reported, .. } => Some(reported.loads()),
         ShownSubjects::Fasta { .. } => None,
     };
-    // A database sequence that the scope finds as a query of its batch: the query's line
-    // (`ReportedSubjects::seen_of`, by the query of the reader batch).
+    // A subject that the scope finds as a query of its batch: the query's line
+    // (`ShownSubjects::seen_of`, by the query of the reader batch).
     let ordinals: Vec<usize> = batches
         .iter()
         .flat_map(|batch| (0..batch.queries.len()).map(move |qidx| batch.query_ordinal + qidx))
         .collect();
-    let seen = |q_idx: usize, s_idx: usize| match shown {
-        ShownSubjects::Database { reported, .. } => reported.seen_of(*ordinals.get(q_idx)?, s_idx),
-        ShownSubjects::Fasta { seen, .. } => {
-            seen.of(*ordinals.get(q_idx)?, u32::try_from(s_idx).ok()?)
-        }
-    };
+    let seen = |q_idx: usize, s_idx: usize| shown.seen_of(*ordinals.get(q_idx)?, s_idx);
     let report = report_batch(
         &tax_queries,
         parsed,

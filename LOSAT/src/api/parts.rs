@@ -34,7 +34,7 @@ struct Part {
     database_subjects: Option<Vec<ReportedSubject>>,
     /// The pairs of the call's hit list whose subjects the reports write with another sequence's
     /// record (`FormatObserver::found_subjects`): a query that the scope finds for the subject,
-    /// or (tblastn with query batches) a holder of the query's batch alone; `None` for a call
+    /// or (with query batches) a holder of the query's batch alone; `None` for a call
     /// without them.
     found_subjects: Option<Vec<FoundSubject>>,
     /// PHI-BLAST's result of each HSP of the call's hit list, its query and pattern occurrence

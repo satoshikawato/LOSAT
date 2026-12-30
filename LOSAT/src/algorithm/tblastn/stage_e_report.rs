@@ -259,16 +259,19 @@ impl<'a> ShownSubjects<'a> {
         records
     }
 
-    /// The record that the reports of the call's query `q_idx` write for the database sequence of
-    /// rank `rank` in its place: a found query's (`seen`), else a holder's of that query's batch
-    /// alone (`scoped_at`), as `tabular::values_at` reads them.
-    pub(super) fn pair_record(&self, q_idx: usize, rank: usize) -> Option<PairRecord<'a>> {
-        let Self::Database { reported, seen, .. } = *self else {
-            return None;
+    /// The record that the reports of the call's query `q_idx` write for subject `rank` in its
+    /// place: a found query's (`seen`), else a holder's of that query's batch alone (`scoped_at`),
+    /// as `tabular::values_at` reads them.
+    fn pair_record(&self, q_idx: usize, rank: usize) -> Option<PairRecord<'a>> {
+        let query = match *self {
+            Self::Fasta { seen, .. } if seen.any() => seen.of(q_idx, u32::try_from(rank).ok()?),
+            Self::Database { reported, seen, .. } if seen.any() => {
+                seen.of(q_idx, *reported.ordinals.get(rank)?)
+            }
+            _ => None,
         };
-        let query = || seen.of(q_idx, *reported.ordinals.get(rank)?);
-        query().map(PairRecord::Query).or_else(|| {
-            let (_, held) = reported.scoped_at(q_idx, rank)?;
+        query.map(PairRecord::Query).or_else(|| {
+            let (_, held) = self.scoped_at(q_idx, rank)?;
             Some(PairRecord::Holder(&held.bioseq.record, held.length))
         })
     }
@@ -761,12 +764,12 @@ pub(super) fn render(
         .collect();
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
     // The reported sequences whose Bioseq NCBI's scope finds as a query (line RG item X7-3,
-    // `report::pairwise::ReportedFinds`), where a pairwise format (outfmt 0 to 4) is written or the
-    // caller receives the hits, whose records do not depend on the formats of the call: the
+    // `report::pairwise::ReportedFinds`), where a pairwise format (outfmt 0 to 4) is written: the
     // rows of such a pair read that query's letters (`pairwise_hits`), and the reports write its
     // record in the subject's place (`found_list`), the query-anchored sections its Bioseq
-    // (`anchored::AnchoredSequences`).
-    let finds = if !pairwise_views.is_empty() || outputs.hits.is_some() {
+    // (`anchored::AnchoredSequences`). In a call without one, the caller's hits keep the rows of
+    // the alignment and take that record's length and title alone (`ShownSubjects::pair_record`).
+    let finds = if !pairwise_views.is_empty() {
         shown.reported_finds()
     } else {
         crate::report::pairwise::ReportedFinds::default()
@@ -839,19 +842,14 @@ pub(super) fn render(
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
-        // A database sequence that the scope finds as a query of the report has that query's id
+        // A subject that the scope finds as a query of the report has that query's id
         // and length in the tables (`common::tabular::TabularSubjects`), and one for which the
         // query's batch alone writes a holder's record has the holder's (`tabular::values_at`);
         // so in the caller's records (`FormatObserver::found_subjects`), in one call.
-        if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
-            (shown, outputs.observer.as_deref_mut())
-        {
-            let subjects = if seen.any() || !reported.scoped.is_empty() {
-                let record = |q, rank| shown.pair_record(q, rank);
-                crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, false, record)
-            } else {
-                Vec::new()
-            };
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            let record = |q, rank| shown.pair_record(q, rank);
+            let subjects =
+                crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, false, record);
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);
             }
@@ -2000,10 +1998,9 @@ fn pairwise_hits(
                 Some(_) => None,
                 None => shown.scoped_at(q_idx, oid),
             };
-            let pair_record = match found {
-                Some((bioseq, _)) => Some(PairRecord::Query(bioseq)),
-                None => held.map(|(_, held)| PairRecord::Holder(&held.bioseq.record, held.length)),
-            };
+            // The record whose length and title the hits give, also where the rows are the
+            // alignment's (`found` is asked for a pairwise format only).
+            let pair_record = shown.pair_record(q_idx, oid);
             let subject_seq = held_letters(held, subject_letters, oid);
             // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask that
             // misses the query's row then goes through the subject's (`query_row_masks`).
@@ -2178,13 +2175,17 @@ fn pairwise_hits(
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
                 // A found query's identities are those of its rows' letters (as
                 // blast_formatter's, `found_query_rows`).
-                let num_ident = match &found_rows {
-                    Some((Some(rows), ..)) => rows.letters[0]
-                        .iter()
-                        .zip(&rows.letters[1])
-                        .filter(|&(query, subject)| query.eq_ignore_ascii_case(subject))
-                        .count(),
-                    _ => payload.report_num_ident,
+                let (num_ident, mismatch) = match &found_rows {
+                    Some((Some(rows), ..)) => {
+                        let num_ident = rows.letters[0]
+                            .iter()
+                            .zip(&rows.letters[1])
+                            .filter(|&(query, subject)| query.eq_ignore_ascii_case(subject))
+                            .count();
+                        let others = payload.align_length as i64 - num_ident as i64;
+                        (num_ident, others - payload.gap_letters as i64)
+                    }
+                    _ => (payload.report_num_ident, payload.report_mismatches),
                 };
                 let hit = Hit {
                     identity: if payload.align_length > 0 {
@@ -2193,7 +2194,7 @@ fn pairwise_hits(
                         0.0
                     },
                     length: payload.align_length,
-                    mismatch: payload.report_mismatches,
+                    mismatch,
                     gapopen: payload.gap_opens,
                     q_start: usize::try_from(q_start)?,
                     q_end: usize::try_from(q_end)?,
@@ -2223,7 +2224,11 @@ fn pairwise_hits(
                     subject_frame: Some(i8::try_from(subject_frame)?),
                     positives: Some(report_positives),
                     gaps: Some(payload.gap_letters),
-                    subject_length: Some(subject_length),
+                    // A pairwise format's rows of a found query have that length already.
+                    subject_length: match (found, pair_record) {
+                        (None, Some(record)) => Some(record.length()),
+                        _ => Some(subject_length),
+                    },
                     subject_title: pair_record.map_or_else(
                         || crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
                         PairRecord::hit_title,

@@ -1442,11 +1442,11 @@ pub struct ReportedSubject {
 
 /// A pair of a search's final hit list whose subject the reports of its query write with
 /// another sequence's record (`FormatObserver::found_subjects`): a query that NCBI's scope finds
-/// for the subject, whose rows the reports read from that query's Bioseq, or (blastp, psiblast and
-/// tblastn with query batches) the database sequence whose record the scope of that query's batch
-/// alone holds for the subject's Seq-align id (its holder in that batch only, which is the subject itself where
-/// the reports of the other batches write no record of it; a holder of every batch is the
-/// subject's `ReportedSubject` already).
+/// for the subject, whose rows the reports read from that query's Bioseq, or (blastp, blastx,
+/// psiblast and tblastn with query batches) the database sequence whose record the scope of that
+/// query's batch alone holds for the subject's Seq-align id (its holder in that batch only, which
+/// is the subject itself where the reports of the other batches write no record of it; a holder of
+/// every batch is the subject's `ReportedSubject` already).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundSubject {
     /// The pair's `Hit::q_idx` and `Hit::s_idx` in the hit list.
@@ -1461,8 +1461,9 @@ pub struct FoundSubject {
 // NCBI's formatters read a subject's ids, length and title from the one Bioseq that the scope gives
 // for the Seq-align's id.
 /// The record that the reports of a query write for a subject in the place of the subject's own:
-/// the one owner of its id and length (`FoundSubject`) and of the length and title of the hits
-/// (`PairwiseHit::subject_length`, `PairwiseHit::subject_title`) in every program.
+/// its id and length (`FoundSubject`), and the length and title of the hits
+/// (`PairwiseHit::subject_length`, `PairwiseHit::subject_title`; BLASTX gives a database hit no
+/// title).
 #[derive(Clone, Copy)]
 pub(crate) enum PairRecord<'a> {
     /// The query whose Bioseq the scope finds for the subject; it comes before a holder.
@@ -1655,7 +1656,7 @@ pub trait FormatObserver {
     // Seq-align's id, a query's where the scope holds one of that id.
     /// The pairs of the final hit list (`ReportOutputs::hits`) whose subjects the reports write
     /// with another sequence's record (`FoundSubject`): a query that the scope finds for the
-    /// subject, or (tblastn with query batches) a holder of the query's batch alone (which can be
+    /// subject, or (with query batches) a holder of the query's batch alone (which can be
     /// the subject itself, `FoundSubject`), whose ids and lengths the tables write for them. The
     /// call comes once, with `ReportOutputs::hits` only, and only from a search with such pairs.
     fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}

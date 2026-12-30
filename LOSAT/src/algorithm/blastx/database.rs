@@ -2160,11 +2160,6 @@ impl ReportedSubjects {
         Ok(())
     }
 
-    /// Whether NCBI's scope finds a query for some reported sequence (`seen_of`).
-    pub(crate) fn finds_queries(&self) -> bool {
-        !self.seen.is_empty()
-    }
-
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
     /// the reader batch's query `ordinal` (`report::pairwise::ReportedFinds::of`).
     pub(crate) fn seen_of(

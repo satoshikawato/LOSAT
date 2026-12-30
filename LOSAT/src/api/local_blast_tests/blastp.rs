@@ -4475,7 +4475,8 @@ fn library_hits_of_a_found_query_have_its_length_and_title() {
         let (query, database) = (db(query), db(database));
         let mut argv = vec!["losat", program, "-query", &query, "-db", &database];
         argv.extend(more);
-        // LOSAT refuses outfmt 0 for these inputs, and TBLASTN's tables that show the subject's id.
+        // LOSAT refuses outfmt 0 for these inputs, and TBLASTN's tables that read a found query's
+        // letters, such as the default one (`record_names` compares its ids).
         let outfmt = match program {
             "tblastn" => "6 qseqid evalue",
             _ => "6",

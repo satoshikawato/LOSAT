@@ -26,7 +26,7 @@ use super::blast_engine::query_rows::QueryRows;
 use super::hsp::{BlastpHitList, BlastpHsp};
 use crate::algorithm::common::tabular::FailedValues;
 use crate::algorithm::psiblast::rounds::{InclusionSet, SetKey};
-use crate::api::local_blast::{FormatProbe, HspIndex};
+use crate::api::local_blast::{FormatProbe, HspIndex, PairRecord};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ScoringMatrix;
 use crate::report::db_subject::ParsedSubject;
@@ -196,18 +196,6 @@ pub(super) enum TabularSubjects<'a> {
         /// `None` where each row's query is the call's.
         rows_query: Option<usize>,
     },
-}
-
-/// The record that the reports of a query's batch write for a subject
-/// (`TabularSubjects::pair_record`).
-#[derive(Clone, Copy)]
-enum PairRecord<'a> {
-    /// The query Bioseq that NCBI's scope finds for it (`report::query_bioseq`).
-    Found(&'a crate::report::shown_bioseq::FoundBioseq),
-    /// The holder that those reports only write for it, with its length (line DBID hlb).
-    Holder(usize, &'a ParsedSubject),
-    /// Its own record.
-    Own,
 }
 
 /// The values of one subject that its rows show (`TabularSubject` without the coverages).
@@ -490,14 +478,14 @@ impl<'a> TabularSubjects<'a> {
         light: LightLength,
     ) -> Result<SubjectValues<'a>> {
         let holder = match self.pair_record(q_idx, s_idx) {
-            PairRecord::Found(bioseq) => {
+            Some(PairRecord::Query(bioseq)) => {
                 return Ok(SubjectValues::of_query_bioseq(
                     bioseq,
                     spec.needs().all_deflines,
                 ));
             }
-            PairRecord::Holder(length, record) => Some((length, record)),
-            PairRecord::Own => None,
+            Some(PairRecord::Holder(record, length)) => Some((length, record)),
+            None => None,
         };
         self.values(
             self.call_query(q_idx),
@@ -520,18 +508,16 @@ impl<'a> TabularSubjects<'a> {
     }
 
     /// The record that the reports of the batch of the rows' query `q_idx` write for subject
-    /// `s_idx` (`PairRecord`): the query Bioseq that NCBI's scope finds for it there (`seen_at`),
-    /// else the holder that those reports only write for it (`batch_holder`), else its own. The
+    /// `s_idx` in its place: the query Bioseq that NCBI's scope finds for it there (`seen_at`),
+    /// else the holder that those reports only write for it (`batch_holder`); `None`: its own. The
     /// one order of the rows (`values_for`) and the organism report (`TaxScopes`,
     /// `holder_tax_lines`).
-    fn pair_record(&self, q_idx: usize, s_idx: usize) -> PairRecord<'a> {
+    fn pair_record(&self, q_idx: usize, s_idx: usize) -> Option<PairRecord<'a>> {
         if let Some(bioseq) = self.seen_at(q_idx, s_idx) {
-            return PairRecord::Found(bioseq);
+            return Some(PairRecord::Query(bioseq));
         }
-        match self.batch_holder(q_idx, s_idx) {
-            Some((length, record)) => PairRecord::Holder(length, record),
-            None => PairRecord::Own,
-        }
+        let (length, record) = self.batch_holder(q_idx, s_idx)?;
+        Some(PairRecord::Holder(record, length))
     }
 
     /// The holder that the reports of the batch of the rows' query `q_idx` only write for subject
@@ -1181,15 +1167,13 @@ impl<'t, 's: 't> crate::report::tax_report::SeenRecords<'t> for TaxScopes<'t, 's
     ) -> Option<crate::report::tax_report::SeenRecord<'t>> {
         use crate::report::tax_report::SeenRecord;
         let query = self.query_of.map_or(query, |query_of| query_of[query]);
-        match self.subjects.pair_record(query, subject) {
-            PairRecord::Found(bioseq) => Some(SeenRecord::Found(bioseq)),
-            PairRecord::Holder(_, record) => Some(
-                self.holders
-                    .expect("`holder_tax_lines` adds the holder of every reported pair")
-                    .seen(record),
-            ),
-            PairRecord::Own => None,
-        }
+        Some(match self.subjects.pair_record(query, subject)? {
+            PairRecord::Query(bioseq) => SeenRecord::Found(bioseq),
+            PairRecord::Holder(record, _) => self
+                .holders
+                .expect("`holder_tax_lines` adds the holder of every reported pair")
+                .seen(record),
+        })
     }
 
     fn may_have_lineless_holder(&self) -> bool {
@@ -1212,7 +1196,7 @@ fn holder_tax_lines(
     for (report, query) in queries.iter().enumerate() {
         let q_idx = query_of.map_or(report, |query_of| query_of[report]);
         for hsp in query.hsps.iter().flatten() {
-            if let PairRecord::Holder(_, record) = subjects.pair_record(q_idx, hsp.subject) {
+            if let Some(PairRecord::Holder(record, _)) = subjects.pair_record(q_idx, hsp.subject) {
                 lines.add(record, true);
             }
         }

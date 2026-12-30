@@ -9,7 +9,7 @@ export interface SuppliedInput {
   readonly titles: readonly string[];
 }
 
-export interface StrategySupply extends Pick<StrategyInputs, 'queryRange' | 'database'> {
+export interface StrategySupply extends Pick<StrategyInputs, 'program' | 'queryRange' | 'database'> {
   /** The file chosen, and what the answer was asked with (`supplyKey`): it is for these and no others. */
   readonly file: File;
   readonly key: string;

@@ -2200,7 +2200,8 @@ export class SearchDraft {
       query: querySource !== 'fasta' ? [] : this.inputGroups('query'),
       subject: subjectSource === 'database' ? [] : this.inputGroups('subject'),
     };
-    const supplied = this.supplied();
+    const roles = this.supplied();
+    const supplied = roles.length === 0 ? undefined : { roles, program: this.supply()!.program };
     // Their sources stay until the runs have their inputs, also when the form lets them go meanwhile.
     this.refs.set(
       'submit',
@@ -2314,7 +2315,7 @@ export class SearchDraft {
       ...(kept === undefined ? {} : { windowMaskerOrigin: kept.origin }),
       ...(conffile === undefined ? {} : { conffile }),
       ...(strategy === undefined ? {} : { strategy }),
-      ...(supplied.length === 0 ? {} : { supplied }),
+      ...(supplied === undefined ? {} : { supplied }),
       ...(title.trim() === '' ? {} : { title }),
     };
 
@@ -2571,6 +2572,8 @@ export class SearchDraft {
         return { message, short: message };
       }
       const wanted = this.supply()?.database;
+      const other = this.otherKindOfDatabase();
+      if (other !== undefined && database.selected === undefined) return { message: other, short: other };
       if (database.discovery === undefined && wanted !== undefined) {
         const message = `Choose the folder or files of the database ${wanted}, which the search strategy file names.`;
         return { message, short: message };
@@ -3233,6 +3236,18 @@ export class SearchDraft {
   }
 
   /**
+   * Why the database that the file names cannot be chosen in this form: the file is of a program that searches the other kind
+   * of database (a BLASTX file in a TBLASTX form).
+   */
+  otherKindOfDatabase(): string | undefined {
+    const supply = this.supply();
+    if (supply?.database === undefined) return undefined;
+    const [form, file] = [programById(this.state.get().program), programById(supply.program)];
+    if (form.subject === file.subject) return undefined;
+    return `The search strategy file is of ${file.label} and names the ${file.subject} database ${supply.database}: choose ${file.label} to search it.`;
+  }
+
+  /**
    * Asks the engine what the search strategy file supplies to the argv that the form makes, and reads the sequences as those of
    * an opened file are read (`addSource`, `indexSource`). An argv that the engine does not import the file for has nothing
    * supplied: the validation, which follows, gives the same message.
@@ -3249,12 +3264,13 @@ export class SearchDraft {
       this.set({ supply: undefined });
       return;
     }
-    const { query, subject, queryRange, database } = answer.inputs;
+    const { program: searches, query, subject, queryRange, database } = answer.inputs;
     const holder = `supply:${generation}`;
     const held: string[] = [];
     const read = async (role: InputRole, fasta: Blob | undefined): Promise<SuppliedInput | undefined> => {
       if (fasta === undefined) return undefined;
-      const reader = this.readerOf(role);
+      // The program that searches is the file's, which can read other letters than the form's (a BLASTX file in a TBLASTX form).
+      const reader = { ...this.readerOf(role), program: searches };
       const file = new File([fasta], strategy.file.name);
       const { sourceId, name, size } = await this.deps.data.addSource(file, reader);
       held.push(sourceId);
@@ -3269,7 +3285,7 @@ export class SearchDraft {
         sourceId,
         status: 'ready',
         base,
-        parser: this.parserOf(role),
+        parser: fastaParser(programById(searches), role),
         excluded: [],
         excludedKeys: EMPTY_EXCLUDED_KEYS,
       };
@@ -3282,6 +3298,7 @@ export class SearchDraft {
         supply: Object.freeze({
           file: strategy.file,
           key,
+          program: searches,
           ...(own.query === undefined ? {} : { query: own.query }),
           ...(own.subject === undefined ? {} : { subject: own.subject }),
           ...(queryRange === undefined ? {} : { queryRange }),

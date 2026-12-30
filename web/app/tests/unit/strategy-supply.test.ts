@@ -3,11 +3,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha256Hex } from 'losat';
+import type { ProgramId } from 'losat/domain';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { findReactors } from '../../build/reactors';
 import { SearchDraft } from '../../src/application/draft';
 import { SearchSettingsFiles } from '../../src/application/search-settings';
-import type { RunSnapshot } from '../../src/domain/run';
+import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { strategyInputText } from '../../src/ui/strategy-input';
 import { REPOSITORY } from '../e2e/support/harness-server';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
@@ -32,8 +33,8 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     session = engineSession(reactors!.serial.bytes);
   });
 
-  const runs = () => session.coordinator.state.get().runs as never as Array<{ snapshot: RunSnapshot; status: string; record: { error?: string } }>;
-  async function form(strategy: string) {
+  const runs = () => session.coordinator.state.get().runs as never as Array<{ snapshot: RunSnapshot; status: string; record: RunRecord }>;
+  async function form(strategy: string, program: ProgramId = 'blastn') {
     draft = new SearchDraft({
       engine: session.engine as never,
       data: session.data,
@@ -45,6 +46,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       debounceMs: 0,
     });
     settings = new SearchSettingsFiles({ draft, runs, downloader: { save: () => undefined }, counts: { downloading: () => undefined }, maxThreads: () => 4 } as never);
+    draft.setProgram(program);
     draft.setExtra('-outfmt 6 -import_search_strategy s.ss');
     draft.setStrategy(strategyFile(strategy));
     await draft.idle();
@@ -153,5 +155,19 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     expect(await settings.edit(snapshot)).toBe(true);
     await draft.idle();
     expect([draft.state.get().subjectSource, draft.state.get().database.selected, draft.supplied()]).toEqual(['database', NAMED, ['query', 'subject']]);
+  }, 60_000);
+
+  it('reads the sequences as the program of the file does, also in the form of a program that reads the other kind', async () => {
+    await form('blastx.sub', 'tblastx');
+    expect(draft.supplied()).toEqual(['query', 'subject']);
+    const { snapshot, rows } = await run();
+    expect([snapshot.program, snapshot.query.reader?.program, snapshot.subject.reader?.program]).toEqual(['tblastx', 'blastx', 'blastx']);
+    expect(rows[0]).toMatch(/^lcl\|Query_1\t/);
+    // The engine found what the page has read.
+    const { readRecords } = runs().at(-1)!.record;
+    for (const role of ['query', 'subject'] as const) expect(readRecords?.[role]?.lengths ?? snapshot[role].records.lengths).toEqual(snapshot[role].records.lengths);
+    await form('blastx.db', 'tblastx');
+    const said = `The search strategy file is of BLASTX and names the protein database ${draft.supply()!.database}: choose BLASTX to search it.`;
+    expect([says('subject'), draft.readiness()]).toEqual([said, said]);
   }, 60_000);
 });

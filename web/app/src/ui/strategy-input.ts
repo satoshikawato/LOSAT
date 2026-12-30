@@ -7,7 +7,7 @@ import type { StrategySupply, SuppliedInput } from '../application/strategy-supp
 import { cutText } from '../domain/settings-file';
 import { formatCount } from './format';
 
-export function strategyInputText(draft: Pick<SearchDraft, 'state' | 'supply' | 'supplied'>, role: InputRole): string | undefined {
+export function strategyInputText(draft: Pick<SearchDraft, 'state' | 'supply' | 'supplied' | 'otherKindOfDatabase'>, role: InputRole): string | undefined {
   const supply = draft.supply();
   if (supply === undefined) return undefined;
   const used = draft.supplied().includes(role);
@@ -20,7 +20,7 @@ export function strategyInputText(draft: Pick<SearchDraft, 'state' | 'supply' | 
   return `From the search strategy file: ${sequences}${role === 'query' ? rangeText(supply, count) : ''}: ${titlesText(input, count)}`;
 }
 
-function databaseText(draft: Pick<SearchDraft, 'state' | 'supplied'>, name: string, used: boolean): string {
+function databaseText(draft: Pick<SearchDraft, 'state' | 'otherKindOfDatabase'>, name: string, used: boolean): string {
   const { subjectSource, database } = draft.state.get();
   const names = `The search strategy file names the database ${name}`;
   if (used) return `${names}: it is searched.`;
@@ -30,6 +30,8 @@ function databaseText(draft: Pick<SearchDraft, 'state' | 'supplied'>, name: stri
     const there = database.discovery?.databases.some((each) => each.name === name) === true;
     return `${names}${there ? '' : ', which is not in the files chosen'}: ${database.selected!} is searched instead.`;
   }
+  const other = draft.otherKindOfDatabase();
+  if (other !== undefined) return other;
   if (subjectSource === 'database' && database.discovery !== undefined) return `${names}, which is not in the files chosen.`;
   return subjectSource === 'database' ? `${names}: choose its folder or files.` : `${names}: choose it under Database.`;
 }

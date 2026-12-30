@@ -2447,6 +2447,9 @@ def check(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--rows-dir", type=Path,
+                        help="rows outside the harness, which CI does not run (a branch's rows before its code lands): a "
+                             "directory with a file for each program as in db_search_manifest, its frozen bytes in frozen/")
     sub = parser.add_subparsers(dest="command", required=True)
     fz = sub.add_parser("freeze", help="run NCBI and write the frozen bytes and the manifest columns")
     fz.add_argument("--ncbi-bin", required=True)
@@ -2477,6 +2480,9 @@ def main() -> int:
     pf.add_argument("--jobs", type=int, required=True)
     pf.add_argument("--out", required=True)
     args = parser.parse_args()
+    if args.rows_dir:
+        global MANIFEST, FROZEN
+        MANIFEST, FROZEN = args.rows_dir.resolve(), args.rows_dir.resolve() / "frozen"
     no_core_dumps()
     return {"freeze": freeze, "check": check, "own-proof": own_proof}[args.command](args)
 

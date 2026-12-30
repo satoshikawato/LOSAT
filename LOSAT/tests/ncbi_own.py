@@ -21,7 +21,7 @@ module makes one: NCBI runs the same search with ids that meet nothing, and the 
   one with a message that names an id.
 
 What cannot be judged this way is refused with its reason (`own_problems`, `rebuilt`): outfmt 8, 9, 11 and 12 (ids in
-parts), PSSM files with ids, profile databases on the side `db`, a database that makeblastdb does not write again,
+parts), 19 to 21 (not proved), PSSM files with ids, profile databases on the side `db`, a database that makeblastdb does not write again,
 id lists and strategy files.
 
 Room for archives: a row that searches an archive will name two inputs, the archive that LOSAT reads and the FASTA that
@@ -45,6 +45,8 @@ SIDES = ("query", "db", "both")
 MARKER = "ncbi-own:"
 # Formats that write an id in parts (accession, name and version, or a number) or as packed bytes.
 ID_IN_PARTS = ("8", "9", "11", "12")
+# Formats that `own-proof` was not run on in a number that shows something.
+NOT_PROVED = ("19", "20", "21")
 # Arguments whose file names ids of the database, or holds the search with its ids.
 ID_FILES = ("-seqidlist", "-negative_seqidlist", "-gilist", "-negative_gilist", "-ipglist", "-negative_ipglist")
 STRATEGIES = ("-import_search_strategy", "-export_search_strategy")
@@ -613,6 +615,8 @@ def own_problems(row: dict[str, str], side: str, arguments: list[str], outfmt: s
     format's number); None when nothing speaks against it."""
     if outfmt in ID_IN_PARTS:
         return f"outfmt {outfmt} writes ids in parts or packed"
+    if outfmt in NOT_PROVED:
+        return f"outfmt {outfmt} is not proved"
     if row.get("files") in ("pssm-asn", "pssm-both"):
         return "a PSSM file holds the query's id in parts"
     for word in arguments:

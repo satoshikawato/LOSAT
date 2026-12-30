@@ -1,7 +1,7 @@
 //! The setup of a BLASTP call before its search (`run_call`, from its requested formats to the
 //! shape of its scan): the reports that the call's formats ask for (`requested_reports`), the
 //! queries' IDs, titles and lengths (`query_meta`), the query frames (`query_frames_of`), the
-//! encoded subjects and their titles (`call_subjects`), the scoring values and X-drops
+//! encoded subjects (`call_subjects`), the scoring values and X-drops
 //! (`call_scoring`), the query batches, the lookup table and the query contexts (`call_lookup`),
 //! the database's extent (`db_extent`), the search spaces (`call_search_spaces`), the cutoffs
 //! (`prelim_cutoffs`), the statistics of each subject (`subject_parameters`), the hit lists

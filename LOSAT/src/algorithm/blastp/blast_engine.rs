@@ -5320,7 +5320,7 @@ fn read_cli_subjects(
     // The subjects of blastp are read as proteins (`IsProtein()`). NCBI reads the records
     // one at a time, writes each one's messages as it reads it, and checks each one's range
     // after reading it: a range that starts past the end of a record stops the reading
-    // there (`read_subjects_map`). Records without residues (and intervals without letters) are
+    // there (`read_subjects_held`). Records without residues (and intervals without letters) are
     // read without a message and reported when the formatter sets up the subjects
     // (`make_formatter`).
     let mut subject_source = FastaInputSource::from_file(
@@ -14290,7 +14290,7 @@ fn search_head<'a>(
         BlastpTiming::record_duration(&timing.subject_encoding_ns, subject_encoding_start);
     }
     // Diagnostic (LOSAT_TIMING): the same interval for the common line (utils/xtiming.rs): the
-    // subjects' encoding (and their titles). No NCBI counterpart.
+    // subjects' encoding. No NCBI counterpart.
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, subject_encoding_start);
 
     let lookup_start = blastp_timing_start(timing_enabled);

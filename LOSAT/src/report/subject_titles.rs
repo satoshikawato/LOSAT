@@ -1,5 +1,6 @@
 //! The titles of a report's subjects, by the subject index that the report's HSPs use (the rank
-//! for a database's listed sequences), as their owner holds them: a report copies none.
+//! for a database's listed sequences), as their owner holds them: a report does not copy the
+//! titles of the whole set.
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273

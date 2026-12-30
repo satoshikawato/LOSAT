@@ -50,7 +50,7 @@ import {
   type AbiExports,
   type FileLoader,
 } from '../../../packages/losat/src/infra/reactor/abi';
-import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
+import type { InputSource } from '../../../packages/losat/src/ports/input-check';
 
 /** The adapter's reading of an argv (web/adapter/src/lib.rs `words`): NUL-separated words, the empty one after the last NUL dropped. */
 function words(argv: string): string[] {
@@ -637,11 +637,11 @@ function fakeAbi(
       },
     }),
     memoryBytes: () => 1,
-    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
+    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputSource) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
       return { handle: ++handle, records: recordKeys([{ id: role === ROLE_SUBJECT ? 's' : 'q', length: bytes.size }]) };
     },
-    registerInputs: (argv: readonly string[], query: InputPieces, subject: InputPieces) => {
+    registerInputs: (argv: readonly string[], query: InputSource, subject: InputSource) => {
       calls.push(`register inputs ${argv.join(' ')}`);
       // A run of -db reads the query alone (ABI v2 §9 *inputs*, `subject` null).
       const database = argv.includes('-db');
@@ -1138,14 +1138,16 @@ describe("the Engine worker's runtime and the files of a run", () => {
       seen.push(loaded.directory.blastdb);
       return validate(argv);
     };
-    await runtime.run(database, sink, () => undefined);
+    // Each message brings pieces of its own.
+    const message = (given: WorkerRun): WorkerRun => ({ ...given, query: structuredClone(given.query)! });
+    await runtime.run(message(database), sink, () => undefined);
     expect(opened.mock.calls).toEqual([[files, { blastdb: 'blast', threads: 1 }], [[]]]);
     expect(seen).toEqual(['blast']);
     // After the run, and for a run whose command sets none, the directory has no BLASTDB.
     expect(loaded.directory.blastdb).toBeUndefined();
     const withoutBlastdb: WorkerRun = { ...database };
     delete (withoutBlastdb as { blastdb?: unknown }).blastdb;
-    await runtime.run(withoutBlastdb, sink, () => undefined);
+    await runtime.run(message(withoutBlastdb), sink, () => undefined);
     expect(seen).toEqual(['blast', undefined]);
     opened.mockRestore();
     close();
@@ -1184,6 +1186,8 @@ describe("the Engine worker's runtime and the files of a run", () => {
     delete (withoutSubject as { subject?: unknown }).subject;
     const files = [{ name: 'db/x.nal', file: new Blob(['TITLE x\n']) }];
     const database: WorkerRun = { ...withoutSubject, argv: ['tblastx', '-query', 'q.fa', '-db', 'db/x'], files };
+    // Each message brings pieces of its own.
+    const [query, ...queries] = [1, 2, 3].map(() => structuredClone(database.query)!);
     const opened = vi.spyOn(RunDirectory.prototype, 'open');
     const result = await runtime.run(database, sink, () => undefined);
     expect(calls).toEqual(['validate tblastx -query q.fa -db db/x -num_threads 1', 'register query', 'run without a subject', 'release 101']);
@@ -1195,7 +1199,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     expect(loaded.directory.list).toEqual([]);
     // -parse_deflines reads the query alone; the shown IDs of the subjects are the database's.
     calls.length = 0;
-    const together = await runtime.run({ ...database, argv: [...database.argv, '-parse_deflines'] }, sink, () => undefined);
+    const together = await runtime.run({ ...database, query: query!, argv: [...database.argv, '-parse_deflines'] }, sink, () => undefined);
     expect(calls).toEqual([
       'validate tblastx -query q.fa -db db/x -parse_deflines -num_threads 1',
       'register inputs tblastx -query q.fa -db db/x -parse_deflines -num_threads 1',
@@ -1206,7 +1210,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     // The engine's answer on whether the search's list restricted the database goes with the result; none where it sent none.
     expect(result).not.toHaveProperty('databaseListApplied');
     for (const applied of [true, false]) {
-      expect((await runtimeWith(fakeAbi({ databaseListApplied: applied }).abi).run(database, sink, () => undefined)).databaseListApplied).toBe(applied);
+      expect((await runtimeWith(fakeAbi({ databaseListApplied: applied }).abi).run({ ...database, query: queries.pop()! }, sink, () => undefined)).databaseListApplied).toBe(applied);
     }
     // A subject with -db, and a run of neither: refused before the inputs are read.
     await expect(runtime.run({ ...database, subject: run.subject! }, sink, () => undefined)).rejects.toThrow('a run of -db has no subject: give no subject');

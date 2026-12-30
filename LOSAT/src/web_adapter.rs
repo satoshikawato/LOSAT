@@ -1071,26 +1071,33 @@ pub use crate::report::tabular::field_names;
 // The archive that a run does not ask for is read with the run's reader, which keeps the deflines
 // for it.
 pub use crate::api::input::{
-    parse_deflines_of, read_query_records, read_search_inputs, set_id_scope, RecordFiles,
+    parse_deflines_of, read_query_records, set_id_scope, RecordFiles, SearchReading,
 };
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).
 pub use crate::seqid::id_scope::IdScope;
 
-/// The ids of the reading of `records` under `-parse_deflines` (`read_search_inputs`), which LOSAT
+/// The ids of the reading of `records` under `-parse_deflines` (`SearchReading`), which LOSAT
 /// Web keeps with the handles of both inputs and gives their run (`set_id_scope`).
 pub fn input_id_scope(records: &crate::api::InputRecords) -> Option<std::sync::Arc<IdScope>> {
     records.id_scope.clone()
 }
 
+/// The text of the error that ends the reading of a subject (`SearchReading::subject`), as a run's
+/// error has it (`InputError::text`).
+pub fn subject_error_text(error: &crate::api::input::InputError) -> Vec<u8> {
+    error.text()
+}
+
 /// The text of the error `error` that ends the reading of a query, as a run's error has it (as
-/// `InputError::text`, that of `read_search_inputs`' error): with its line end where the command
+/// `subject_error_text`): with its line end where the command
 /// line writes it as it is, without one where it is LOSAT's own refusal.
 pub fn query_error_text(error: &crate::api::QueryError) -> Vec<u8> {
     crate::api::error::chain_bytes(&error.app_error())
 }
 pub use crate::blastinput::fasta_reader::{
-    read_all, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig, RecordSource,
+    read_all, BytesReader, FastaInputSource, InputBytes, ParseErrorCode, ReadError, ReaderConfig,
+    RecordSource,
 };
 // The reader's own counts for LOSAT Web's index scan (`web/adapter/src/scan/ncbi.rs`), which reads
 // the inputs as the reader does without holding their letters: the letters of a `>?` gap line and

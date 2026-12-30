@@ -38,7 +38,7 @@ import {
   type AbiExports,
   type FileInfo,
 } from '../../../packages/losat/src/infra/reactor/abi';
-import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
+import type { InputSource } from '../../../packages/losat/src/ports/input-check';
 
 // --- the form and the argv ---------------------------------------------------------------------
 
@@ -268,7 +268,7 @@ function fakeAbi(options: { failEnd?: boolean; stopOnBegin?: boolean } = {}) {
     },
     start: () => ({ ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
     memoryBytes: () => 1,
-    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
+    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputSource) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
       return { handle: ++handle, records: recordKeys(role === ROLE_QUERY ? [{ id: 'q', length: bytes.size }] : [{ id: 's', length: bytes.size }]) };
     },

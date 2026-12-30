@@ -123,7 +123,7 @@ for (const { form, name, range, bytes } of FORMS) {
 
 test('two inputs that the check reads in more than one piece, given together, are both accepted, and a query given with them too', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine checks no text of this size in time: the engine build runs this test');
-  // The check reads 64 MiB at once (data-service.ts CHECK_PIECE_BYTES): each file holds a little more, in 65 records of 1 MiB.
+  // The check reads 16 MiB at once (BLOB_WINDOW_BYTES): each file holds more, in 65 records of 1 MiB.
   const directory = test.info().outputPath();
   mkdirSync(directory, { recursive: true });
   const paths = ['one.fna', 'two.fna'].map((name) => join(directory, name));

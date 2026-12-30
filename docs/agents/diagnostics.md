@@ -1780,7 +1780,7 @@ Rebuilding less:
   dev / `=0` / on 27.45 / 27.20 / 27.34 s, 110 MiB in each arm (three rounds; `dropin-survey-20261029/BIGDB/s2/n1_ab.tsv`).
 - `LOSAT_X_BNDCONE=1` (BLASTN `-task dc-megablast`, speed; in the strict set from the pull request that added it
   (perf/dc-one-thread, evidence at the end of this entry): on unless it is `0`; acts only where a chunk in scope has
-  one thread: a search with no pool of two threads or more, and, since perf/spd-dc-c1, a subject or a chunk of a long
+  one thread: a search with no pool of two threads or more, and, since #2552, a subject or a chunk of a long
   subject searched as a task of the pool; nothing while
   `LOSAT_X_PAIRPARDISC` / `LOSAT_X_PAIRPARDISCARR` is `0`) the seed stages of `LOSAT_X_PAIRPARDISC` (diagonal hash) and
   `LOSAT_X_PAIRPARDISCARR` (diagonal array) also run on one thread: a chunk in their scope (masked or not, `scan_range` 0, no
@@ -1789,7 +1789,7 @@ Rebuilding less:
   discontiguous table) takes them too. Before, such a chunk took the reference fold (`extend_offset_pairs`), which
   keeps neither the memo of `LOSAT_X_DIAGLV2` nor the lean folds of `LOSAT_X_FOLDLEAN` (it reads the CSR table of
   `LOSAT_X_DCCSR` as the stage does). Exact for the stages' reason: the owner folds every
-  pair in the reference order with the reference statements whatever the number of threads (their entries). Until perf/spd-dc-c1 the subject and chunk tasks of a
+  pair in the reference order with the reference statements whatever the number of threads (their entries). Until #2552 the subject and chunk tasks of a
   search on two threads or more (many subjects on a pool) kept the reference fold in every worker; since then each task
   runs the stage on its own thread, with no pool or lock of its own, and `=0` gives it the reference fold as before.
   The dated measurements below are of the earlier scope. Reach: recorded where a chunk in the scope has one thread. Tests:
@@ -1862,7 +1862,7 @@ Rebuilding less:
   that the seed stage scans each chunk in strips (`blastn/blast_engine/x_few_subj.rs`, exactness argument in its
   header). Without it a search of two subjects or more searches each subject as one task of the pool, and a subject of
   two 5 Mb chunks or more (`MAX_DBSEQ_LEN`) its chunks as tasks, both without strips on the pool (since
-  perf/spd-dc-c1 a dc-megablast task scans strips too, on its own thread: `LOSAT_X_BNDCONE`): the Sakai genome against MG1655 and
+  #2552 a dc-megablast task scans strips too, on its own thread: `LOSAT_X_BNDCONE`): the Sakai genome against MG1655 and
   its 92 kb plasmid scanned MG1655 on one thread. The rule: the longest unit's letters x S^(p) > all the letters, the
   unit a subject up to 5 Mb (subjects) or a chunk with its overlap (a batch), S^(p) per kind of table at the largest of
   2 / 4 / 8 / 16 threads not above p: dc-megablast 1.7 / 2.5 / 3.2 / 3.4, blastn 1.7 / 2.9 / 4.1 / 4.7, any other
@@ -5308,7 +5308,7 @@ Scheduling (each value computed by one thread with the original function; order 
   scan runs: the stages of `LOSAT_X_PAIRPARDISC` and `LOSAT_X_PAIRPARDISCARR`, every form of the table (chains of one
   or two templates, and `LOSAT_X_DCCSR`'s CSR), any thread count, with or without `LOSAT_X_PAIRPARFOLD`'s partitions
   and `LOSAT_X_SEEDPIECE`'s pieces; in the strict set from the pull request that added it, 2026-11-26, for the CSR
-  alone, and since perf/spd-dc-emit for every form: `LOSAT_X_DCEMITHOIST=0` turns it off) scans a strip in blocks of
+  alone, and since #2552 for every form: `LOSAT_X_DCEMITHOIST=0` turns it off) scans a strip in blocks of
   64 words (`blast_engine/x_dc_emit.rs`). The scan kernel tests a word's presence bit and writes its place and cell to
   a buffer without a branch; a full buffer goes through three loops: prefetch the cells; read the heads and
   prefetch the pairs, dropping empty cells without a branch; walk the pairs into the seed list, whose end stays in
@@ -5385,7 +5385,7 @@ Scheduling (each value computed by one thread with the original function; order 
   wall-time reductions). `=0` took x0.983 to x1.005 of dev's time (cycles x0.994 to x1.006).
 - `LOSAT_X_DCLATEST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever
   `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, a subject searched
-  by its owner on two threads or more, or, with `LOSAT_X_BNDCONE`, one thread (since perf/spd-dc-c1 also a subject or
+  by its owner on two threads or more, or, with `LOSAT_X_BNDCONE`, one thread (since #2552 also a subject or
   chunk task of the pool), masked or not, with or without
   `LOSAT_X_PAIRPARFOLD`'s partitions, except in a `-db_soft_mask` search where a sequence has masks out of order; in the strict set from the pull request that added it, 2026-11-24: `LOSAT_X_DCLATEST=0` turns
   it off) folds the stage's seeds into a map of each diagonal's latest insert (`blast_engine/x_dc_latest.rs`,
@@ -5754,7 +5754,7 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_PAIRPARDISC=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`; it does not depend on PAIRPAR) blastn `-task dc-megablast`, one query-subject pair
   on a pool of 2+ threads (or on one thread, a subject or chunk task of the pool included: `LOSAT_X_BNDCONE`): the two-hit seed stage of a subject chunk with a discontiguous megablast
   table (one or two templates) and the diagonal hash (query block over 8000 letters, `scan_range`
-  0, a subject masked or not, which the thread searches by itself or, since perf/spd-dc-c1 on one thread, as a task, no debug or trace). The pool threads scan strips of the subject
+  0, a subject masked or not, which the thread searches by itself or, since #2552 on one thread, as a task, no debug or trace). The pool threads scan strips of the subject
   with the discontiguous scan kernel (both templates' chains in NCBI's order, the query context of
   each pair), and the owner thread folds the pairs in scan order through a copy of the two-hit
   diagonal-hash code (window test, `s_TypeOfWord`, ungapped extension, every insert;
@@ -6133,7 +6133,7 @@ Scheduling (each value computed by one thread with the original function; order 
   keeps and reads it, from stage to stage: a stage makes it again from `LOSAT_X_DIAGLV`'s bounds at its start only where
   the reference fold took a chunk with the table since (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
   bucket's bound, which answers no cell exactly where the bound skips), so the reference fold
-  (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, the subject and chunk tasks of a pool included; until perf/spd-dc-c1 every worker with many subjects) runs the code before the switch
+  (`extend_offset_pairs`: one thread without `LOSAT_X_BNDCONE`, the subject and chunk tasks of a pool included; until #2552 every worker with many subjects) runs the code before the switch
   (`DiagHashTable::insert_of`, `retrieve_below::<false>`) and may change the table between stages. (Keeping the memo
   in the reference fold made 100 16S queries against a 16S database at 16 threads x1.008 slower, where the walks it
   saves are one cell long.) One-hit tables (megablast, blastn, blastn-short) keep no memo, and the one-hit strips folds
@@ -6151,7 +6151,7 @@ Scheduling (each value computed by one thread with the original function; order 
   named): 31,168 dmel cDNAs
   against 3 Mb of dmel genome with `-subject`, 16 threads 1.842 -> 1.611 s (x0.872, 8 of 8 pairs; cycles:u 69.35
   -> 59.37 G, instructions 167.81 -> 150.18 G), 8 threads 3.083 -> 2.660 s (x0.862), 1 thread x0.998 (then the
-  reference fold, no memo; since `LOSAT_X_BNDCONE` one thread runs the strips stage too, and since perf/spd-dc-c1 so do
+  reference fold, no memo; since `LOSAT_X_BNDCONE` one thread runs the strips stage too, and since #2552 so do
   subject and chunk tasks: see there); the same queries against that genome as `-db`, 16 threads 2.065 -> 1.786 s (x0.864);
   1,775 cDNAs x0.890 (16 threads, 60 pairs) and x0.997 (1 thread); 236 cDNAs (a small table: the memo answers 7 %
   of the retrieves) x0.995 / x0.985 / x0.981 / x1.001 at 16 / 8 / 4 / 1 threads (300 / 150 / 80 / 60 pairs); 100
@@ -6176,7 +6176,7 @@ Scheduling (each value computed by one thread with the original function; order 
   itself (na_ungapped.c:531 `if (word_length == lut_word_length) return 1;`, always so for a discontiguous word: no call, no
   arguments, the offsets unchanged and nothing extended) and inlines the diagonal-hash insert
   (`DiagHashTable::insert_inl`: the statements of `insert_plain`, or of `insert_memo` with the memo). Same statements in the same order. The reference
-  fold (`extend_offset_pairs`) is not changed (one-thread searches, and since perf/spd-dc-c1 subject and chunk tasks,
+  fold (`extend_offset_pairs`) is not changed (one-thread searches, and since #2552 subject and chunk tasks,
   reach the strips folds with `LOSAT_X_BNDCONE`).
   Tests: the dc strips stage tests of `x_pair_seed_disc.rs` (both instances on a table with bounds and memo),
   `LOSAT/tests/blastn_diag_lv.rs` (`the_memo_and_the_lean_folds_give_the_same_report`).

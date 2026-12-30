@@ -427,7 +427,8 @@ impl BatchCount {
     /// `query_range`: `-query_loc`, whose records past their end it skips), cut into the batches
     /// of the sizes `sizes` (the program's, read only here), reads a record whose ids meet those
     /// of a record of an earlier batch (`Meets::Repeat` of that record; `Meets::Other`, which finds
-    /// no one record, in any batch after the first): from that record on, outfmt 5, whose scope NCBI's formatter keeps for the run, reads the queries otherwise than
+    /// no one record, in any batch after the first): from that record on, outfmt 5, whose scope
+    /// NCBI's formatter keeps for the run, reads the queries otherwise than
     /// a format whose scope holds one batch (the repeat in the earlier record's letters, the
     /// batches cut by those letters), so a call of both reads them apart
     /// (`api::local_blast::ReportOutputs::search_spans_apart`). Up to that record both read alike,
@@ -1114,8 +1115,8 @@ pub(crate) fn index_of_bioseq_ids(
 /// repeats (`Meets::Repeat`'s earlier record), ascending and distinct: the records that a later
 /// batch's repeat reads (`RepeatQuery::first_input`), which an input that cannot be read again
 /// keeps (`earlier_records::Keep::Listed`). Empty in a run without repeated ids. Uses one hash map
-/// over the handles of the records' ids (`defline_set::scope_keys`, `relation::handle_mark`): records that LOSAT refuses
-/// (`believed::duplicate_id`) or that share only a key with an earlier record may be listed
+/// over the handles of the records' ids (`defline_set::scope_keys`, `relation::handle_mark`):
+/// records that LOSAT refuses (`believed::duplicate_id`) or that share only a key with an earlier record may be listed
 /// (never missed), and a record never lists itself.
 pub(crate) fn repeated_earlier_ids<'a>(
     believed: impl IntoIterator<
@@ -3512,7 +3513,8 @@ impl QueryScopes {
     /// repeat of one earlier record is no refusal (decision KB-B52-R1). The refusal
     /// holds how it reads each (`ScopeRefusal`, `SetUpRead`), where every searched repeat of the
     /// batch is one that LOSAT can follow there: no searched record meets the scope otherwise
-    /// (`Meets::Other`, whose record NCBI finds by its best choice of the ids), and in BLASTN no repeat is longer than its earlier record (NCBI's set-up
+    /// (`Meets::Other`, whose record NCBI finds by its best choice of the ids), and in BLASTN no
+    /// repeat is longer than its earlier record (NCBI's set-up
     /// of blastn reads the repeat's interval past the earlier record's letters and stops there:
     /// `BLAST engine error: ... CSeqVector_CI: cannot locate segment`, `r5/probe`; the other
     /// programs set such a batch up as the others where another context is valid,

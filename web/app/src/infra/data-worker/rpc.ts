@@ -70,7 +70,7 @@ interface RpcUnread {
   readonly unread: true;
 }
 
-/** The client's pending calls, after a message that one of the sides could not read. */
+/** The client's pending calls, after a message that one of the sides could not read; none of them, the first message of a client with a limit (RpcLife.limitStart). */
 interface RpcCheck {
   readonly check: readonly number[];
 }
@@ -207,7 +207,7 @@ export function serveRpc<T extends object>(
 
 /** How a client learns that its worker could not start or has ended (rpcClient). */
 export interface RpcLife {
-  /** The error of every call once the endpoint reported an error before its first answer: a worker that could not start. */
+  /** The error of every call once the endpoint reported an error before its first message, or gave none in time (`limitStart`): a worker that could not start. */
   readonly notStarted?: (detail: string) => Error;
   /**
    * Limits the time to the endpoint's first message (`limitStart` of the package): the client asks for one at once, and one

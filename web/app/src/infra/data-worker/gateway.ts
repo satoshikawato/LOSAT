@@ -18,6 +18,12 @@ export const DATA_NOT_STARTED = 'LOSAT could not start the part that keeps the r
 export const DATA_ENDED = 'The part of LOSAT that keeps the results stopped';
 
 /**
+ * The limit of the Data worker's start, longer than that of the others (worker-start.ts in the package): its end is for good
+ * until the page is loaded again, and its script comes together with the page's other files on a slow line.
+ */
+export const DATA_START_LIMIT_MS = 120_000;
+
+/**
  * Starts a Data worker for this tab. It lives as long as the tab (plan §3.1): `onEnd` is told
  * when it could not start or ended, with the error that its calls get from then on; `onEngineDownload` how much came of
  * the engine file that it downloads for its calls, and `undefined` once it has the file or could not get it.
@@ -35,7 +41,7 @@ export function startDataWorker(
       worker.terminate();
       return new UnavailableError(DATA_NOT_STARTED);
     },
-    limitStart,
+    limitStart: (late) => limitStart(late, DATA_START_LIMIT_MS),
     ended,
     ...(onEnd === undefined ? {} : { onEnd }),
   });

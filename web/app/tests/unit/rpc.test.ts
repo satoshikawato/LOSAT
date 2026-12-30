@@ -530,6 +530,21 @@ describe('rpc', () => {
     expect(told).toHaveLength(1);
   });
 
+  it.each([
+    ['an error event', (target: EventTarget) => void target.dispatchEvent(new Event('error'))],
+    ['the end of the worker', (_: EventTarget, end: (error: Error) => void) => end(new Error('ended'))],
+    ['a message that cannot be read', (target: EventTarget) => void target.dispatchEvent(new MessageEvent('messageerror'))],
+  ])('ends the limit of the start with %s', async (_, happen) => {
+    const target = new EventTarget();
+    const { state, limitStart } = limit();
+    let end!: (error: Error) => void;
+    const ended = new Promise<Error>((resolve) => (end = resolve));
+    rpcClient<Service>({ postMessage: () => undefined, addEventListener: (type, listener) => target.addEventListener(type, listener) }, ['add'], { limitStart, ended });
+    expect(state.open).toBe(true);
+    happen(target, end);
+    await expect.poll(() => state.open).toBe(false);
+  });
+
   // Line WQA's sweep, D2 (2026-11-19): a worker that ends without an error event (the browser ended it) never answered,
   // and its calls waited for good: a run stayed "Organizing results", a pasted text "Reading the records…".
   it('rejects pending and later calls once the worker has ended without an error event', async () => {

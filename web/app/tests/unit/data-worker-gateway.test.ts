@@ -1,8 +1,7 @@
 // The page's side of the Data worker (data-worker/gateway.ts): the worker's messages beside its answers.
 import { afterEach, expect, it, vi } from 'vitest';
-import { DOWNLOAD_STALL_MS } from '../../../packages/losat/src/infra/reactor/download';
 import type { EngineDownloadPost } from '../../src/infra/data-worker/methods';
-import { DATA_NOT_STARTED, startDataWorker } from '../../src/infra/data-worker/gateway';
+import { DATA_NOT_STARTED, DATA_START_LIMIT_MS, startDataWorker } from '../../src/infra/data-worker/gateway';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -48,7 +47,7 @@ it('ends a worker whose script does not run in time, fails its calls and tells t
     });
     const told = vi.fn();
     const failure = startDataWorker(told).storageInfo().catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS - 1);
+    await vi.advanceTimersByTimeAsync(DATA_START_LIMIT_MS - 1);
     expect(told).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(await failure).toMatchObject({ name: 'UnavailableError', message: DATA_NOT_STARTED });

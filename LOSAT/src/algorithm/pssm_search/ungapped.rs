@@ -85,9 +85,11 @@ fn pssm_extend_left<R: PssmRows>(
     (maxscore, n - best_i + 1)
 }
 
-/// `s_BlastAaExtendOneHit` with `use_pssm`.
+/// `s_BlastAaExtendOneHit` with `use_pssm`. Always inlined: it runs for most words of a one-hit
+/// search, and psiblast's has two scans that call it (`PssmPrelim::word_finder`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1036-1085
+#[inline(always)]
 pub(crate) fn pssm_extend_one_hit<R: PssmRows>(
     rows: &R,
     subject: &[u8],

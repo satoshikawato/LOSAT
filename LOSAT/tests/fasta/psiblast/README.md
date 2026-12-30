@@ -192,5 +192,4 @@ reverse) and `hlbb3_sp_yx.fa` (the same letters with the two names swapped). Rev
 Line RG-XT (2026-12-30) adds `slc_tk.faa` for the rows `db.slc.*` of `psiblast.slc.tsv` (`-subject` with `-lcase_masking`):
 BDT63550.1 of `tests/fasta/PajaWSV.faa` six times, its letters in lower case from end to end (`slc_all`), nowhere (`slc_upper`),
 in the first half (`slc_head`), in all but two of twelve letters (`slc_comb`), from the second letter to
-the end of the first third (`slc_first`) and in the last two thirds (`slc_tail`). `slc_phi.faa` (row `db.slc.phi.it3.6`):
-the letters of `ps8_c2c.faa` with the first 60 in lower case (`slc_p60`) and all in lower case (`slc_pall`).
+the end of the first third (`slc_first`) and in the last two thirds (`slc_tail`).

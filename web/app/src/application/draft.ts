@@ -848,11 +848,12 @@ export class SearchDraft {
   /**
    * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed as it is, under its own name (a
-   * .gz too, which makeblastdb reads as the command line does), with
-   * the marks of what the page read of it (`DataGateway.fileAsRead`); pasted text, several files and a file with records left out are
-   * the bytes that the search's `-subject` reads (`runInput`), as `subject.fa`, with the revisions they are of. The run looks whether the files changed (`Coordinator.checkFiles`). Refused when the subject is no longer that
-   * one, and when several files hold more together than one input may (MAX_FASTA_BYTES), with where their database is made. The
-   * sources stay held while their bytes are read, also when the form lets them go meanwhile.
+   * .gz too, which makeblastdb reads as the command line does), with the marks of what the page read of it
+   * (`DataGateway.fileAsRead`); pasted text, several files and a file with records left out are the bytes that the search's
+   * `-subject` reads (`runInput`), as `subject.fa`, with the revisions they are of. The run looks whether the files changed
+   * (`Coordinator.checkFiles`). Refused when the subject is no longer that one, and when several files hold more together than
+   * one input may (MAX_FASTA_BYTES), with where their database is made. The sources stay held while their bytes are read, also
+   * when the form lets them go meanwhile.
    */
   async subjectDatabaseInput(subject: SubjectForDatabase): Promise<SubjectDatabaseInput> {
     const now = subjectForDatabase(this.state.get());

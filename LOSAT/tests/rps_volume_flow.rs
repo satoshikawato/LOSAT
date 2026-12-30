@@ -36,9 +36,9 @@ impl Databases {
         let rps = tests_dir().join("db_search/rps");
         for entry in fs::read_dir(&rps).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
-            let plain = name.strip_suffix(".gz").filter(|plain| {
-                plain.starts_with("rps_mini3v.") || plain.starts_with("rps_cdd.")
-            });
+            let plain = name
+                .strip_suffix(".gz")
+                .filter(|plain| plain.starts_with("rps_mini3v.") || plain.starts_with("rps_cdd."));
             if let Some(plain) = plain {
                 let mut bytes = Vec::new();
                 flate2::read::GzDecoder::new(fs::File::open(rps.join(&name)).unwrap())

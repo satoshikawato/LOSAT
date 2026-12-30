@@ -177,15 +177,16 @@ authoritative, current guidance for agent behavior in LOSAT.
    - NCBI's bugs need not be reproduced (Owner, 2026-10-10 on an overflow, 2026-12-30 for the
      whole of LOSAT). The rule in five steps:
      - Not a bug, and this list goes before the signs of one: seeds, extension, cutoffs,
-       statistics and limits, with what they take from the query batch (TBLASTX links with the
-       batch's average query length), and the hits that `-max_target_seqs` drops; tie orders,
+       statistics and limits, with a value that NCBI's algorithm takes from the whole query
+       batch on purpose (TBLASTX links with the batch's average query length), and the hits that `-max_target_seqs` drops; tie orders,
        rounding, defined truncation, formats and layout, option checks and their errors; copies
        of one record (same id, same letters) in one hit. These stay byte-identical. Where
        `-num_threads` changes NCBI's result, its one-thread result is the reference. An Owner's
        decision on a named case stands before this rule until the Owner changes it.
      - A bug is a result of NCBI BLAST+ 2.17.0 that is wrong for the user's input, where NCBI's
        source shows why: it shows values, title, id or letters of another sequence than the one
-       aligned or asked for; it gives values of one alignment that cannot all be true (2.000 %
+       aligned or asked for; it computes with a value of the wrong query (blastp
+       `-comp_based_stats 1u` to `3u` take the next query's length); it gives values of one alignment that cannot all be true (2.000 %
        identity beside an E-value of 4.53e-119); it goes against what NCBI documents; it
        crashes, hangs or stops on sound input that NCBI's option checks accept, and the right
        result can be checked (`PD-LOSAT-NCBI-DEFECTS` rule 1); or it changes from run to run,

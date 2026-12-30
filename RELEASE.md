@@ -33,10 +33,10 @@ these are the steps around them.
    "step 1"), with the release's contract `docs/release/vX.Y.Z_rc_contract.json` (a copy of the
    last one with an empty lineage; `LOSAT/tests/test_prepare_release_candidate.py` fails without
    it). `LOSAT/Cargo.toml` and `LOSAT/Cargo.lock` are runtime inputs, which stay as they are from
-   the promotion to the tag. So do the documents that tests or the program read; they are final
-   here: `docs/manual/src/refusals.md` (it names the version), `docs/agents/`,
-   `docs/product_decisions/`, `docs/evidence/` (but for the release's own folder), `LICENSE`,
-   `THIRD_PARTY_NOTICES` and `THIRD_PARTY_LICENSES`.
+   the promotion to the tag. So do these texts, which tests read or the archives hold; they are
+   final here: `docs/manual/src/refusals.md` (it names the version), `docs/agents/`,
+   `docs/product_decisions/`, `docs/evidence/` (but for the release's own folder), `packaging/`,
+   `LICENSE` and `THIRD_PARTY_NOTICES`.
 2. Promote `dev` to `main` (`CONTRIBUTING.md`, "Branches and auto-merge") and keep `main` frozen until
    the tag ("Publish" below).
 3. Before the tag, in `dev` before step 2 or after it by a pull request into `main` that changes

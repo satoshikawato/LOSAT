@@ -27,7 +27,7 @@
   "certification_lineage": {
     "candidate_sha": "",
     "candidate_sha_note": "C, the tested commit of dev (docs/release/v0.2.1_certification_plan.md). Each set names the commit it ran on: C, or an ancestor of C from which nothing that the set reads has changed up to C.",
-    "runtime_input_note": "Every file of the repository is a runtime input, except runtime_input_excludes: documents, the release's own tools, what no set of tests reads, and the npm and Cargo files of LOSAT Web and pylosat that an advisory fix changes (none of the release's eight files is built from them). The Rust tests read three excluded folders for one check of names: scripts, tests and .github (no_test_script_or_workflow_sets_a_name; .github also holds nextest.toml); ci.yml runs every Rust test on a pull request that changes them, also into main. runtime_input_documents are the documents in an excluded folder that cargo test reads. A run's own workflow file counts for its set too.",
+    "runtime_input_note": "Every file of the repository is a runtime input, except runtime_input_excludes: documents, the release's own tools, what no set of tests reads, and the npm, Cargo and pip files of LOSAT Web, pylosat and the fuzz targets that an advisory fix changes, with the generated THIRD_PARTY_LICENSES (of these, the release's eight files hold that list alone; ci.yml compares it with the lock files). The Rust tests read three excluded folders for one check of names: scripts, tests and .github (no_test_script_or_workflow_sets_a_name; .github also holds nextest.toml); ci.yml runs every Rust test on a pull request that changes them, also into main. runtime_input_documents are the documents in an excluded folder that cargo test reads. A run's own workflow file counts for its set too.",
     "runtime_input_paths": [
       "."
     ],
@@ -45,6 +45,7 @@
       "CODE_OF_CONDUCT.md",
       "CONTRIBUTING.md",
       "LOSAT/README.md",
+      "LOSAT/fuzz/Cargo.lock",
       "LOSAT/tests/prepare_release_candidate.py",
       "LOSAT/tests/test_prepare_release_candidate.py",
       "LOSAT/tests/test_verify_release_archive.py",
@@ -52,6 +53,7 @@
       "README.md",
       "RELEASE.md",
       "SECURITY.md",
+      "THIRD_PARTY_LICENSES",
       "benchmarks",
       "changelog.d",
       "deny.toml",
@@ -79,9 +81,13 @@
       "docs/web",
       "python/Cargo.lock",
       "python/README.md",
+      "python/THIRD_PARTY_LICENSES",
+      "python/tests/requirements.txt",
       "scripts",
       "tests",
       "web/adapter/Cargo.lock",
+      "web/deploy/package-lock.json",
+      "web/deploy/package.json",
       "web/package-lock.json",
       "web/package.json",
       "web/packages/losat/README.md"
@@ -127,13 +133,15 @@
         ],
         "sets": [
           "B",
+          "C",
           "D",
           "E",
           "F",
           "G",
+          "H",
           "J"
         ],
-        "why": "the fuzz targets: set A compares the hash of their build.rs, and Rust tests read their folder"
+        "why": "the fuzz targets: only set A reads their folder (the hash of build.rs)"
       },
       {
         "paths": [

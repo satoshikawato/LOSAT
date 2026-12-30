@@ -343,8 +343,9 @@ class ContractTests(unittest.TestCase):
             ],
         }
         unread = release.load_contract(REPO_ROOT)["certification_lineage"]["unread"]
-        # J measures the program on inputs outside the repository: it has no script here.
-        self.assertEqual({label for item in unread for label in item["sets"]}, {*tools, "J"})
+        # J measures the program on inputs outside the repository, and C and H run the Rust tests: no script here.
+        self.assertEqual({label for item in unread for label in item["sets"]}, {*tools, "C", "H", "J"})
+        self.assertEqual([item["paths"] for item in unread if {"C", "H"} & set(item["sets"])], [["LOSAT/fuzz/**"]])
         for label, roots in tools.items():
             read = imported(REPO_ROOT / root for root in roots)
             for item in unread:
@@ -499,6 +500,14 @@ class LineageTests(unittest.TestCase):
                 self.commit(name, "# tooling only\n")
         self.assertTrue(self.validate(filled_contract(self.tested)))
 
+    def test_accepts_an_advisory_fix_outside_losats_own_dependencies(self) -> None:
+        for name in ("python/Cargo.lock", "web/adapter/Cargo.lock", "THIRD_PARTY_LICENSES", "python/THIRD_PARTY_LICENSES",
+                     "web/package-lock.json", "web/deploy/package-lock.json", "python/tests/requirements.txt"):
+            self.commit(name, "fixed\n")
+        self.assertTrue(self.validate(filled_contract(self.tested)))
+        self.commit("LOSAT/Cargo.lock", "fixed\n")
+        self.refuses("changes runtime inputs after the tested commit: LOSAT/Cargo.lock", filled_contract(self.tested))
+
     def test_refuses_a_commit_that_is_no_release_source(self) -> None:
         head = self.commit("README.md", "new readme\n")
         with self.assertRaisesRegex(release.ReleaseFailure, "not a release source"):
@@ -572,7 +581,9 @@ class LineageTests(unittest.TestCase):
             ("LOSAT/examples/library_command_line.rs", "ABDEFJ"),
             ("web/app/src/main.ts", "ABDEFJ"),
             (".gitattributes", ""),
-            ("LOSAT/fuzz/build.rs", "BDEFGJ"),
+            ("LOSAT/fuzz/build.rs", "BCDEFGHJ"),
+            ("LOSAT/fuzz/Cargo.lock", "ABCDEFGHJ"),
+            ("THIRD_PARTY_NOTICES", ""),
             ("packaging/bioconda/meta.yaml.template", "ABDEFGJ"),
             ("web/package-lock.json", "ABCDEFGHJ"),
             ("a_new_folder/file.txt", ""),

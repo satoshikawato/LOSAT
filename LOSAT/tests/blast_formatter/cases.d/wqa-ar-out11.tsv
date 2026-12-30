@@ -25,6 +25,10 @@ out11_lb2_11	-archive in/out11_lb2.asn -outfmt 11
 out11_db1_11	-archive in/out11_db1.asn -outfmt 11
 # That archive, then one with -subject Bioseqs of one id (d75_ttl): the database stays the subject of the second object, whose own subjects are not looked up (NCBI's bytes frozen 2026-12-30, twice the same).
 out11_dbsub_11	-archive in/out11_dbsub.asn -outfmt 11
+# NCBI's own output of of11_loc_db_lens read again: queries without sequence data (1,025 to 65,536 letters), which the loader of the archive's database finds (NCBI's output = the input, 2026-12-30, twice the same).
+out11_nd_db_11	-archive in/out11_nd_db.asn -outfmt 11
+# Two queries pdb|1ABC|A, the first with a release date, and a database: each query is found by its own id (NCBI's bytes frozen 2026-12-30, twice the same).
+out11_pdbq_11	-archive in/out11_pdbq.asn -outfmt 11
 # Refused by LOSAT (REFUSED_ROWS), archives of cases.d/rgff3-scope.tsv; NCBI's bytes frozen 2026-12-30, the conda build on ws. scope_dated: the query holds pdb|1ABC|A with a release date, the -subject Bioseq without: NCBI writes the query in its place. scope_giim: a -subject Bioseq whose shown id is a giim id, on which NCBI ends (status 3).
 scope_dated_11	-archive in/scope_dated.asn -outfmt 11
 scope_giim_11	-archive in/scope_giim.asn -outfmt 11

@@ -39,11 +39,12 @@ pub(super) struct SharedIds {
 
 impl SharedIds {
     /// Those of `queries` and `subjects`, `None` where no two Bioseqs have a key alike, none has a
-    /// `giim` id or an accession that finds another id's name (`finds_name`), and each query has
-    /// its data: every id then finds its own Bioseq (an ordinary archive).
+    /// `giim` id or an accession that finds another id's name (`finds_name`), and each query beside
+    /// `subjects` has its data: every id then finds its own Bioseq (an ordinary archive). With a
+    /// database (`subjects` empty) its loader finds a query without data.
     pub(super) fn of(queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]) -> Option<SharedIds> {
         let mut keys = Vec::with_capacity(2 * (queries.len() + subjects.len()));
-        let mut more = queries.iter().any(|query| !query.has_raw_data());
+        let mut more = !subjects.is_empty() && queries.iter().any(|query| !query.has_raw_data());
         for (at, bioseq) in queries.iter().chain(subjects).enumerate() {
             for id in bioseq.ids() {
                 more |= matches!(id, ParsedSeqId::Giim(_)) || finds_name(id);

@@ -770,7 +770,6 @@ fn subject_results(searched: super::SearchedCall<'_>, results: usize) -> Subject
                 .push(hsp_list);
         }
     }
-    first.x_meta = None;
     // The set's `-subject` finds (line RG-XT item X7-6), by the set's subject indices, which the
     // reports check by each HSP list's subject (`check_subject_finds`): each call's are its
     // subject's alone, as its subject 0 (`SubjectFinds::of_one`); none in an ordinary run. A
@@ -1389,12 +1388,13 @@ struct DeltaQuery<'s> {
     source: BlastpSubjectSource<'s>,
     placements: seq_range::Placements,
     /// Each record's own placements, by the record's index, of the batch's set of several records
-    /// (`DeltaCall::placements`); shared by the batch's queries.
+    /// (`DeltaCall::call_placements`); shared by the batch's queries.
     record_placements: Arc<[seq_range::Placements]>,
 }
 
-/// A call of deltablast's round 1 of a batch (`search_delta_batch`), held from its search to its
-/// report: what its phases read besides what the search hands on (`SearchedCall`). `Deref` gives
+/// A call of deltablast's round 1 of a batch (`search_delta_batch`), held from its prefetch (the
+/// first of a query's, from its search) to its report: what its phases read besides what the
+/// search hands on (`SearchedCall`). `Deref` gives
 /// the query's values (`DeltaQuery`), `run_queries`' fields of the same names for that call.
 struct DeltaCall<'s> {
     shared: Arc<DeltaQuery<'s>>,
@@ -2329,8 +2329,9 @@ fn search_delta_batch(
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
         // The round's one search of the query (`CPsiBl2Seq` for a subject set), then its results
-        // (`subject_results`): each is held as a call of its own from its search to its report,
-        // its query's report of its subject alone, after the first an extra result of the batch.
+        // (`subject_results`): each is held as a call of its own from its prefetch (the first of
+        // a query's, from its search) to its report, its query's report of its subject alone,
+        // after the first an extra result of the batch.
         // What the query's results share: its PSSM's letters and its round's query input.
         let cdd_letters: Arc<[u8]> = Arc::from(cdd.query.seq());
         let call_query_input = Arc::new(delta_round_query_input(
@@ -2719,7 +2720,7 @@ fn search_delta_batch(
         // The results are made one query at a time, as each is prefetched, so that the calls that
         // are not prefetched yet are not held (`subject_results`): each query's `results`
         // results, in order, the first with the query's call and the others with a call of their
-        // own (`delta_call`).
+        // own (`DeltaCall::of`).
         let last = (held.len() * results).saturating_sub(1);
         let mut at = 0;
         for (held_at, (first_call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {

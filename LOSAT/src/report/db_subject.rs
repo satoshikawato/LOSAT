@@ -11725,6 +11725,12 @@ struct PrefetchRecord {
 }
 
 impl PrefetchRecord {
+    /// Whether no answer is noted (`PrefetchRecord::default()`).
+    fn is_empty(&self) -> bool {
+        let PrefetchRecord { one, several } = self;
+        one.is_empty() && several.is_empty()
+    }
+
     /// The record's key of the subject `key`, an ordinal id or its rank among a call's subjects
     /// (`HitLoads::renamed`).
     fn key(key: usize) -> u32 {
@@ -12306,7 +12312,8 @@ struct ReadRun {
 impl ReportReads {
     /// Whether no run is noted (`ReportReads::default()`).
     fn is_resting(&self) -> bool {
-        self.first.is_none() && self.more.is_empty()
+        let ReportReads { first, more } = self;
+        first.is_none() && more.is_empty()
     }
 
     /// The reads of the walk's `reports`. A report that reads as the one before it costs one
@@ -12837,8 +12844,7 @@ impl HitLoads {
             && made.is_empty()
             && carried.is_empty()
             && held_out.is_empty()
-            && prefetched.one.is_empty()
-            && prefetched.several.is_empty()
+            && prefetched.is_empty()
             && read_alone.is_empty()
             && loader_holds.is_empty()
             && after_shown.is_empty()

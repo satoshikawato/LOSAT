@@ -2,5 +2,5 @@
   Its first round makes one result for each query and subject, and each held a copy of the whole
   search's state until the batch's reports; what belongs to the query is now held once a query, what
   belongs to the subject once a batch, and a result holds only its own. 20 yeast proteins against
-  23,879 human proteins took 7.5 GB of private memory and take 315 MiB (NCBI BLAST+ 2.17.0: 412 MiB).
+  23,879 human proteins took 7,468 MiB of private memory and take 315 MiB (NCBI BLAST+ 2.17.0: 412 MiB).
   The output does not change.

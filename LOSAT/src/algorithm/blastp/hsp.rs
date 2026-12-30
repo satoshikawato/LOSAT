@@ -1217,14 +1217,25 @@ impl<H: HitListHsp> BlastpHitList<H> {
 
     /// Whether the list is `new(hitlist_size)`, as the search made it.
     pub(crate) fn is_new_of(&self, hitlist_size: usize) -> bool {
-        self.hsplist_max == hitlist_size
-            && self.hsplist_count == 0
-            && self.hsplist_array.is_empty()
-            && self.worst_evalue.to_bits() == 0.0f64.to_bits()
-            && self.low_score == i32::MAX
-            && !self.heapified
-            && self.hsplist_current == 0
-            && self.num_hits == 0
+        // No `..`: a new field must be told here.
+        let BlastpHitList {
+            hsplist_count,
+            hsplist_max,
+            worst_evalue,
+            low_score,
+            heapified,
+            hsplist_array,
+            hsplist_current,
+            num_hits,
+        } = self;
+        *hsplist_max == hitlist_size
+            && *hsplist_count == 0
+            && hsplist_array.is_empty()
+            && worst_evalue.to_bits() == 0.0f64.to_bits()
+            && *low_score == i32::MAX
+            && !*heapified
+            && *hsplist_current == 0
+            && *num_hits == 0
     }
 
     /// An empty hit list (`new`) whose lists go into `array`, emptied first: the memory of an

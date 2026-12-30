@@ -2658,35 +2658,72 @@ fn tabular_subject_ids(
         .collect()
 }
 
+/// The records of the call's `-subject` set as `-parse_deflines` reads them, by subject index (the
+/// set's one table, `FastaSubjects::parsed`); none for a database's listed titles, which parse
+/// their own, and without the option.
+fn set_parsed<'a>(
+    subject_source: BlastpSubjectSource<'a>,
+    args: &ResolvedBlastpArgs,
+    listed_titles: bool,
+) -> &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>] {
+    match subject_source.fasta() {
+        Some(set) if args.parse_deflines && !listed_titles => set.parsed(args.show_gis),
+        _ => &[],
+    }
+}
+
 /// The tabular subject ids of a subject set under `-parse_deflines`: `tabular_subject_ids`, with
-/// `sseqid`, `sacc` and `saccver` of the records in `parsed` (`ParsedSubject::tabular_ids`).
-#[allow(clippy::type_complexity)]
+/// `sseqid`, `sacc` and `saccver` of the records in `parsed` (`ParsedSubject::tabular_ids`). A
+/// record whose lookup throws is noted (`ParsedIds::problems`), for the call that reads it to
+/// refuse (`parsed_ids_of`).
 fn record_tabular_ids(
     subjects: &[FastaRecord],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    program: &str,
-) -> Result<(
-    Vec<crate::algorithm::common::tabular::SubjectId>,
-    Vec<Option<[Arc<[u8]>; 2]>>,
-)> {
+) -> crate::blastinput::coded_subjects::ParsedIds {
     let mut ids = tabular_subject_ids(subjects);
     let mut accessions = vec![None; ids.len()];
+    let mut problems = Vec::new();
     for (index, subject) in parsed.iter().enumerate() {
         let Some(subject) = subject else {
             continue;
         };
         // No ids where the lookup throws (`ParsedSubject::tabular_ids`).
-        let found = subject.tabular_ids(true).map_err(|problem| {
-            anyhow::anyhow!(
-                "the subject record {} has {problem}, which is not supported by LOSAT's {program}",
-                String::from_utf8_lossy(&subject.alignment_fasta())
-            )
-        })?;
-        ids[index] = found.as_ref().map(|[id, _, _]| Arc::from(id.as_slice()));
-        accessions[index] =
-            found.map(|[_, accession, version]| [Arc::from(accession), Arc::from(version)]);
+        match subject.tabular_ids(true) {
+            Err(problem) => problems.push((index, problem)),
+            Ok(found) => {
+                ids[index] = found.as_ref().map(|[id, _, _]| Arc::from(id.as_slice()));
+                accessions[index] =
+                    found.map(|[_, accession, version]| [Arc::from(accession), Arc::from(version)]);
+            }
+        }
     }
-    Ok((ids, accessions))
+    crate::blastinput::coded_subjects::ParsedIds {
+        ids,
+        accessions,
+        problems,
+    }
+}
+
+/// The tabular ids of the subjects `set` under `-parse_deflines` (`record_tabular_ids`, made once
+/// for the whole set), with the `parsed` records of the set's subjects. The refusal of the first
+/// record whose lookup throws, as one call that reads the set's records meets it first.
+fn parsed_ids_of<'a>(
+    set: FastaSubjects<'a>,
+    show_gis: bool,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    program: &str,
+) -> Result<crate::blastinput::coded_subjects::ParsedIdsOf<'a>> {
+    let ids = set.parsed_ids(show_gis, record_tabular_ids);
+    if let Some((index, problem)) = ids.problem {
+        let subject = parsed[index]
+            .as_ref()
+            .expect("a record whose lookup throws is parsed");
+        return Err(anyhow::anyhow!(
+            "the subject record {} has {problem}, which is not supported by LOSAT's {program}",
+            String::from_utf8_lossy(&subject.alignment_fasta())
+        ));
+    }
+    Ok(ids)
 }
 
 /// The tabular subject id field of one subject that the default fields print: `saccver`. It is
@@ -14319,8 +14356,10 @@ where
 /// LOSAT_X_PSIARCH).
 struct CallPrefetch<'a> {
     engine_counts: super::seqalign::EngineCounts,
-    // Boxed (here to `subject_seen`): a result of a `-subject` set holds none of them, and holds
-    // 480,000 of this record at 20 queries and 24,000 records.
+    // `uncut`, `held`, `psi_found_before`, `psiblast_pssms`, `subject_start_exception` and
+    // `subject_seen` are boxed or sparse: a result of a `-subject` set holds none of them (480,000
+    // of this record at 20 queries and 24,000 records), but a `subject_seen` box where the set
+    // has finds (`check_subject_finds` answers for each of its results).
     uncut: Option<Box<report_prep::UncutLists>>,
     held: report_prep::Sparse<report_prep::HeldLetters>,
     psi_found_before: Option<Box<psi_round::FoundBefore>>,
@@ -14342,6 +14381,10 @@ struct CallPrefetch<'a> {
     /// in an ordinary run.
     subject_seen: Option<Box<(crate::report::query_bioseq::FoundShown, usize)>>,
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
+    /// `sacc` and `saccver` of a `-subject` set's records with parsed Seq-ids, by subject index:
+    /// the set's table's slice (`FastaSubjects::parsed_ids`); empty without them. A database's
+    /// are `CallExtras::subject_accessions`.
+    set_accessions: &'a [Option<[Arc<[u8]>; 2]>],
     /// The record set of each format of the call (0: the call's own fields above; its throw
     /// answer's, `report_prep::ReportedPrefetch::record_sets`, or outfmt 5's of the run's scope,
     /// `report_prep::format_record_sets`), and the writes of the sets after the first
@@ -14363,8 +14406,9 @@ struct CallExtras {
     kept: Option<Vec<Vec<u8>>>,
     phi_messages: Option<Vec<Vec<String>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
+    /// `sacc` and `saccver` of the database sequences with parsed Seq-ids, by rank (empty
+    /// without them: the others' are their `sseqid`).
     subject_accessions: Vec<Option<[Arc<[u8]>; 2]>>,
-    records_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
     set_writes: Vec<SetWrites>,
 }
 
@@ -14377,7 +14421,6 @@ impl report_prep::Resting for CallExtras {
             phi_messages,
             phi_result_warnings,
             subject_accessions,
-            records_parsed,
             set_writes,
         } = self;
         observed_messages.is_empty()
@@ -14386,7 +14429,6 @@ impl report_prep::Resting for CallExtras {
             && phi_messages.is_none()
             && phi_result_warnings.is_none()
             && subject_accessions.is_empty()
-            && records_parsed.is_empty()
             && set_writes.is_empty()
     }
 
@@ -15733,16 +15775,7 @@ fn prefetch_call<'a>(
     // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
     // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too; the
     // formatter's cut of psiblast's lists counts them so (`report_prep::records_joined_cut`).
-    let records_parsed = if args.parse_deflines && listed_titles.is_none() {
-        crate::report::db_subject::parsed_records(
-            subject_records
-                .iter()
-                .map(|record| (record.believed(), record.title.as_slice())),
-            args.show_gis,
-        )
-    } else {
-        Vec::new()
-    };
+    let records_parsed = set_parsed(subject_source, args, listed_titles.is_some());
     let report_prep::ReportValues {
         prefetch_format,
         batches_prefetch,
@@ -15768,7 +15801,7 @@ fn prefetch_call<'a>(
         shown_subjects,
         &mut hit_lists,
         prefetch_limit,
-        &records_parsed,
+        records_parsed,
     )?;
 
     let labels = shared.labels_of(subject_records.len(), || {
@@ -15798,7 +15831,7 @@ fn prefetch_call<'a>(
     if let Some(reads) = record_reads.as_mut() {
         reads.add_run_reads(
             (&hit_lists, phi_call.as_ref(), &engine_counts),
-            (&records_parsed, psi_found_before.as_ref()),
+            (records_parsed, psi_found_before.as_ref()),
             &batch_prefetch,
             reports.delta_result,
         );
@@ -15915,7 +15948,7 @@ fn prefetch_call<'a>(
                 args,
                 &pairwise_hits,
                 &rows_of,
-                &records_parsed,
+                records_parsed,
                 &psi_found_before,
             )(query)
         });
@@ -15924,7 +15957,7 @@ fn prefetch_call<'a>(
     let subject_seen = match subject_finds {
         Some(finds) => check_subject_finds(
             finds,
-            &records_parsed,
+            records_parsed,
             (&hit_lists, batch_scopes),
             query_records,
             args,
@@ -15967,7 +16000,7 @@ fn prefetch_call<'a>(
         finds_queries,
         subject_seen: subject_found,
         subject_records,
-        records_parsed: &records_parsed,
+        records_parsed,
         subject_titles,
         format_plans: &read_plans,
         hit_lists: &hit_lists,
@@ -16126,7 +16159,7 @@ fn prefetch_call<'a>(
     // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`),
     // with its Seq-align id as a database subject's (`alignment_id`):
     // the finds that the models asked before the reports (`report_prep::CallFinds`).
-    let subject_finds = (subject_found, records_parsed.as_slice());
+    let subject_finds = (subject_found, records_parsed);
     let finds = finding_after_drop(
         report_prep::CallFinds::of(listed_titles.as_ref(), subject_finds, finds_queries),
         dropped,
@@ -16157,7 +16190,7 @@ fn prefetch_call<'a>(
             titles.described_records(QueryScopeSpan::Batch, &hit_lists, &prefetched.shown_records)
         }
         None if subject_seen.is_some() => {
-            subject_described(subject_found, &records_parsed, &hit_lists)
+            subject_described(subject_found, records_parsed, &hit_lists)
         }
         None => Vec::new(),
     };
@@ -16242,7 +16275,7 @@ fn prefetch_call<'a>(
         if let Some(observer) = outputs.observer.as_deref_mut() {
             let parsed = listed_titles
                 .as_ref()
-                .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice());
+                .map_or(records_parsed, |titles| titles.parsed.as_slice());
             let hits = (&pairwise_hits[..], phi_occurrences.as_deref());
             post_subject_scores(
                 observer,
@@ -16258,6 +16291,7 @@ fn prefetch_call<'a>(
     // `sacc` and `saccver` of the database sequences with parsed Seq-ids, by rank (empty
     // without them: the others' are their `sseqid`).
     let mut subject_accessions: Vec<Option<[Arc<[u8]>; 2]>> = Vec::new();
+    let mut set_accessions: &'a [Option<[Arc<[u8]>; 2]>] = &[];
     // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
     // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
     // each such format's (`FormatRefusal`): of each query batch whose prefetch is off, by the
@@ -16327,7 +16361,7 @@ fn prefetch_call<'a>(
                 format
                     .refusal
                     .check(crate::report::db_subject::check_pairwise_records(
-                        &records_parsed,
+                        records_parsed,
                         true,
                         args.program_name(),
                     ))?;
@@ -16424,14 +16458,15 @@ fn prefetch_call<'a>(
     let subject_ids: std::borrow::Cow<'_, [crate::algorithm::common::tabular::SubjectId]> =
         if first_set_plans().any(|outfmt| outfmt.is_tabular()) {
             match (listed_titles.as_ref(), x_meta) {
+                // The records' ids are one table for all the set's results too (`parsed_ids_of`).
                 (None, _) if !records_parsed.is_empty() => {
-                    let (ids, accessions) = record_tabular_ids(
-                        subject_source.fasta_records(),
-                        &records_parsed,
-                        args.program_name(),
-                    )?;
-                    subject_accessions = accessions;
-                    ids.into()
+                    let set = subject_source
+                        .fasta()
+                        .expect("a call with parsed records has a subject set");
+                    let ids =
+                        parsed_ids_of(set, args.show_gis, records_parsed, args.program_name())?;
+                    set_accessions = ids.accessions;
+                    ids.ids.into()
                 }
                 (Some(titles), _) => {
                     let (ids, accessions) = titles.tabular_subject_ids(
@@ -16494,6 +16529,7 @@ fn prefetch_call<'a>(
         subject_start_exception: subject_start_exception.map(Box::new),
         subject_seen: subject_seen.map(Box::new),
         subject_ids,
+        set_accessions,
         set_of_format: report_prep::Blanks::of(set_of_format),
         extras: report_prep::Sparse::of(CallExtras {
             observed_messages,
@@ -16502,7 +16538,6 @@ fn prefetch_call<'a>(
             phi_messages,
             phi_result_warnings,
             subject_accessions,
-            records_parsed,
             set_writes,
         }),
     };
@@ -16663,6 +16698,7 @@ fn report_call(
         subject_start_exception,
         subject_seen,
         subject_ids,
+        set_accessions,
         set_of_format,
         extras,
     } = prefetched;
@@ -16674,9 +16710,12 @@ fn report_call(
         phi_messages,
         phi_result_warnings,
         subject_accessions,
-        records_parsed,
         mut set_writes,
     } = extras.into_value();
+    let subject_accessions: &[Option<[Arc<[u8]>; 2]>] = match set_accessions.is_empty() {
+        true => &subject_accessions,
+        false => set_accessions,
+    };
     // The warning lines are written below, which add the lines of a later record set's.
     let mut query_warning_lines = query_warning_lines.into_vec();
     let set_of_format = set_of_format.into_vec();
@@ -16808,9 +16847,10 @@ fn report_call(
     let pairwise_database =
         database.map(|database| database.pairwise_database_masked(args.db_mask_resolved.as_ref()));
     // The reported database sequences with parsed Seq-ids by rank (empty without them).
+    let records_parsed = set_parsed(subject_source, args, listed_titles.is_some());
     let listed_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>] = listed_titles
         .as_ref()
-        .map_or(records_parsed.as_slice(), |titles| &titles.parsed);
+        .map_or(records_parsed, |titles| &titles.parsed);
     // The sources from which NCBI makes the empty stored titles of the others, by rank (empty
     // without them; `report::pairwise::stored_source`).
     let listed_sources: &[crate::report::defline::SourceTaxname] = listed_titles
@@ -16925,7 +16965,6 @@ fn report_call(
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
     let xml_only_xml2 = !format_plans.contains(&BlastpReport::Xml);
-    // What the reports of the loop over the formats read of the call (`report_write`).
     // The lists that this call writes out (`ReportedLists`), taken before the formats' reads
     // borrow the rest of the prefetch.
     let (mut title_posts, other_posts, search_posts, call_posts) = {
@@ -16937,6 +16976,7 @@ fn report_call(
             std::mem::take(&mut lists.posts),
         )
     };
+    // What the reports of the loop over the formats read of the call (`report_write`).
     let mut report_view = report_write::ReportView {
         args,
         reports,
@@ -16972,7 +17012,7 @@ fn report_call(
         subject_titles,
         shown_subjects,
         subject_ids: &subject_ids,
-        subject_accessions: &subject_accessions,
+        subject_accessions,
         subject_stitles: &subject_stitles,
         hit_lists: &hit_lists,
         hit_loads: prefetched
@@ -17010,7 +17050,7 @@ fn report_call(
                 listed_titles: titles,
                 listed_parsed: titles
                     .as_ref()
-                    .map_or(records_parsed.as_slice(), |titles| &titles.parsed),
+                    .map_or(records_parsed, |titles| &titles.parsed),
                 subject_ids: &set.subject_ids,
                 subject_accessions: &set.subject_accessions,
                 hit_lists: &set.hit_lists,
@@ -17102,7 +17142,6 @@ fn report_call(
     // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
     // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`), after the
     // title posts.
-    let archive_prefetches = prefetched.archive_prefetches;
     for (answer, batches) in other_posts {
         title_posts.extend(batches.iter().map(|(first, own)| {
             let mut posts = crate::report::diag_log::Posts::new();
@@ -17116,7 +17155,7 @@ fn report_call(
         // NCBI's posts of the titles that the batches' Seq-aligns read: the archive's too.
         title_posts,
         call_posts,
-        archive_prefetches,
+        prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         // The query's result warnings where its lines hold them: the kept text
         // (`report_prep::query_warning_lines`).

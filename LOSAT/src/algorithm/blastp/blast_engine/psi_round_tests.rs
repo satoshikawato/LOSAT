@@ -1151,7 +1151,7 @@ fn an_archive_stops_where_its_own_run_makes_another_pssm() {
 // Deltablast's round 1 of a `-subject` set holds one result for each query and subject from its
 // prefetch to its report (`search_delta_batch`: `prefetched`; the search's one `held` entry is
 // one for each query), so the size of a result is the run's memory by pairs (20 queries x 23,879
-// records = 477,580 pairs; NCBI's whole run takes 412 MiB, under 900 bytes a pair): what is the
+// records = 477,580 pairs; NCBI's whole run takes 412 MiB, 905 bytes a pair): what is the
 // query's is held once (`CallShared`, `DeltaQuery`, `PsiRoundShared`, `ReportLabels`), and what
 // only a database's or a PHI-BLAST call has, or most results have none of, is boxed or held
 // only where it is not empty (`Sparse`, `HitLists`). The three parts of a result together stay

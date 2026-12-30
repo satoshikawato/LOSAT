@@ -55,18 +55,31 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
             }
         };
         // On a look-ahead board (LOSAT_X_BNUNITS, `XAheadBoard::x_run_loop`): at most one scratch
-        // per thread of the pool, and no thread counted helping once the loop is over.
+        // alive per helping thread, none once the loop is over, and no thread counted helping then.
         if form == "board" {
-            let board = std::sync::Arc::new(crate::utils::xahead_board::XAheadBoard::new());
-            let made = AtomicUsize::new(0);
+            let board = std::sync::Arc::new(crate::utils::xahead_board::XAheadBoard::<()>::new());
+            let (live, live_max) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            struct Scratch<'a>(u64, &'a AtomicUsize);
+            impl Drop for Scratch<'_> {
+                fn drop(&mut self) {
+                    self.1.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
             let make = || {
-                made.fetch_add(1, Ordering::Relaxed);
-                0u64
+                let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                live_max.fetch_max(now, Ordering::SeqCst);
+                Scratch(0, &live)
             };
+            let on_board = |index: usize, scratch: &mut Scratch<'_>| compute(index, &mut scratch.0);
             let idle = std::sync::Arc::new(crate::utils::threading::XIdle::new(helpers + 1));
-            board.x_run_loop(&ahead, &idle, &|| false, &make, &compute, body);
-            let made = made.load(Ordering::Relaxed);
-            assert!(made <= helpers + 1, "{made} scratches");
+            board.x_run_loop(&ahead, &idle, &|| false, &make, &on_board, body);
+            assert_eq!(
+                live.load(Ordering::SeqCst),
+                0,
+                "a scratch left after the loop"
+            );
+            let most = live_max.load(Ordering::SeqCst);
+            assert!(most <= helpers, "{most} scratches at once");
             crate::utils::thread_wait_tests::wait_for(
                 || idle.idle() == helpers + 1,
                 "every helper job's end",

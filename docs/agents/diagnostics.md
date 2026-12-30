@@ -2235,18 +2235,19 @@ Rebuilding less:
   waits while none is open, until the loop ends or until a source has an item (its job ends before the next hit, and its
   thread goes back to its own work or to claim; another loop gets it by an offer of its own). The owner
   evaluates itself a hit nobody took, and while a helper produces the hit it needs, later hits of its own loop only.
-  The board keeps one scratch per thread of the pool, used by whichever loop that thread evaluates. BLASTX's
-  composition redo uses the same board with helpers that go from loop to loop per match, as before. With `=0`, and on
+  A helper makes its scratch when it enters a loop and frees it when it leaves, so the batch holds one per thread that
+  helps at that moment. BLASTX's composition redo uses the same board with helpers that go from loop to loop per match
+  and one scratch kept per thread, as before. With `=0`, and on
   one thread, the helpers are those of `utils::xahead::with_blocking_helpers`, each with a scratch it makes when it joins.
   Memory: a stage's scratch goes back to the batch's free scratches without the partitions' long hit and key lists and
   without the pieces' seeds, the merged list of initial hits is a mapped buffer (`LOSAT_X_BNMAPPED`), and the gapped
-  loop over a chunk's whole list (not the per-query lists of `LOSAT_X_QGROUPPAR`) gives the pages of its initial hits
-  back as it has read them where they are more than 65,536, so a chunk that waits for its merge holds its hit list alone.
+  loop over a chunk's whole list gives the pages of its initial hits back as it has read them where they are more than
+  65,536 (the per-query tasks of `LOSAT_X_QGROUPPAR` read the list where it is, and it is freed after them), so a chunk that waits for its merge holds its hit list alone.
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= live_max=
   ahead_scratch_max= joined= offers=` gives those chunks on a pool (the switch's side), how many of their stages ran
   from the start, from a later point or not at all, the most chunk hit lists alive at once (from a chunk's claim to its list's merge) across
-  one query batch's subjects, the largest over the run, the most look-ahead scratches one query batch's board
-  made, the largest over the run (at most the threads), the late participants over the run (`joined=`: the helpers,
+  one query batch's subjects, the largest over the run, the most look-ahead scratches of one query batch's
+  board alive at once, the largest over the run (fewer than the threads), the late participants over the run (`joined=`: the helpers,
   claimants or idle threads, that a stage took after its start, `XHelpers::late`) and the claimants' offers that a
   stage took up over the run (`offers=`, at its start, at a split or late, so an offer taken up late counts in both);
   the line is printed when any of the counts before `joined=` is above zero.

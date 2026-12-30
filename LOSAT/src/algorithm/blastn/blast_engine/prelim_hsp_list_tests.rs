@@ -418,6 +418,7 @@ fn chunk_list(
         x_census: &None,
         x_order: &None,
         x_asks: x_enough_queries(hits, batch.query_contexts, ahead.is_some()),
+        x_piece: x_gapped_piece(batch),
         gapped_start_time: None,
     };
     cut.set(at);
@@ -547,6 +548,59 @@ fn a_long_list_cut_at_any_hit_keeps_the_owner_loops_hsps() {
     };
     let (_, calls, skipped) = check_every_cut(&lists, 2, form);
     assert!(calls >= 24 && skipped >= 50, "{calls} {skipped}");
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): a chunk's list of more than one piece has given
+// its memory back when the gapped stage ends, also where the loop ran per query from its first hit
+// (a thread that kept it would hold its pages while the same sequence is searched again), and a
+// shorter one stays the thread's; the chunk's HSPs are the same.
+#[test]
+fn a_long_list_is_freed_after_the_query_tasks() {
+    let lists = Lists::random(0x2545_F491, 12, 300);
+    let form = Form {
+        dp: true,
+        ahead: false,
+        separation: 0,
+    };
+    with_search_pool(4, "blastn", |pool| {
+        lists.with(pool, form, |gapped, scratch| {
+            let mut run = |per_query: PerQuery, piece: usize| {
+                let mut hits = lists.hits.clone();
+                let (census, order, x_asks, _) = sort_ungapped_hits_for_gapped(
+                    &mut hits,
+                    &lists.contexts,
+                    per_query,
+                    None,
+                    &lists.queries,
+                );
+                assert_eq!(order.is_some(), per_query == PerQuery::FromStart);
+                let drive = GappedDrive {
+                    x_census: &census,
+                    x_order: &order,
+                    x_asks,
+                    x_piece: piece,
+                    gapped_start_time: None,
+                };
+                let list = gapped_hsp_list(
+                    gapped,
+                    &drive,
+                    &mut hits,
+                    scratch.state(gapped),
+                    &mut DiagHashTable::new(gapped.batch.window_size as i32),
+                );
+                let list: Vec<String> = list.iter().map(|hit| format!("{hit:?}")).collect();
+                (list, hits.capacity())
+            };
+            let n = lists.hits.len();
+            for per_query in [PerQuery::No, PerQuery::FromStart] {
+                let (whole, kept) = run(per_query, n);
+                assert!(!whole.is_empty() && kept >= n, "{per_query:?}");
+                assert_eq!(run(per_query, n - 1), (whole, 0), "{per_query:?}");
+            }
+        });
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// The queries of the two lists below: query 0's plus strand of 200 letters, whose letters 150 to

@@ -46,8 +46,9 @@
 //! is 0. For look-ahead on the batch's board (stage D2a, `x_bnunits::x_ahead_loop`), LC738874
 //! against LC738868 alone at 2 and 16 threads (541 HSPs: both loops have look-ahead), where the
 //! board's helpers ran at 16 threads;
-//! in every case the line's `ahead_scratch_max=` is at most the threads. Cut from the plan's matrix (DESIGN.md of line PAUD D2) for the time of a debug build: the
-//! word sizes are the tasks' own (7 and 11 for blastn-short and blastn, no `-word_size`), 3
+//! in every case the line's `ahead_scratch_max=` (the board's scratches alive at once) is below the
+//! threads, one of which is the loop's owner. Cut from the plan's matrix (DESIGN.md of line PAUD D2)
+//! for the time of a debug build: the word sizes are the tasks' own (7 and 11 for blastn-short and blastn, no `-word_size`), 3
 //! threads, 16 threads beyond four cases, `-db` beyond blastn and megablast, the other outfmts
 //! beyond the diagonal array's case, and the masks beyond one task each.
 //!
@@ -277,7 +278,7 @@ fn assert_same(report: &[u8], expected: &[u8], what: &str) {
 /// The counts of the `[X_STATS] BNUNITS` line of `stderr`: the chunks in the stages' scope on a
 /// pool and those whose stage ran from the start, from a split and not at all (`chunks=`,
 /// `at_start=`, `splits=`, `none=`), and the most chunk hit lists of the ordered claims alive at
-/// once (`live_max=`), and the most look-ahead scratches one query batch's board made
+/// once (`live_max=`), and the most look-ahead scratches of one query batch's board alive at once
 /// (`ahead_scratch_max=`, stage D2a), and the participants that joined a stage after its start and
 /// the claimants' offers that a stage took up (`joined=`, `offers=`, stage D2c); zeros without the
 /// line (no such chunk, no claim and no board scratch).
@@ -311,8 +312,8 @@ fn bnunits(stderr: &str) -> [u64; 8] {
 /// counts `chunks` chunks (`None`: some), a chunk list of an ordered claim (`live_max=` at least
 /// 1: a subject of more than one chunk job, whose chunks go to the claim at two threads or more,
 /// `x_bnunits::x_claim_chunks`) and, where the count is more than `busy` (the most threads the
-/// search's subjects and chunk tasks hold at once), a stage at the start or from a split, and at
-/// most as many look-ahead board scratches as threads (`ahead_scratch_max=`, stage D2a), no late
+/// search's subjects and chunk tasks hold at once), a stage at the start or from a split, and
+/// fewer look-ahead board scratches at once than threads (`ahead_scratch_max=`, stage D2a), no late
 /// participant (`joined=`) without a stage and no offer taken up (`offers=`) without an ordered
 /// claim, whose claimants make them (stage D2c); then the search with `LOSAT_X_BNUNITS=0` at the largest count, without the line. Returns
 /// `expected` and the standard error of the search with `=0`.
@@ -359,8 +360,8 @@ fn check_claims(
         let [counted, at_start, splits, _, live_max, ahead_scratch_max, joined, offers] =
             bnunits(&stderr);
         assert!(
-            ahead_scratch_max <= u64::from(count),
-            "{what} at {count} threads: more board scratches than threads: {stderr}"
+            ahead_scratch_max < u64::from(count),
+            "{what} at {count} threads: as many board scratches at once as threads: {stderr}"
         );
         assert!(
             joined == 0 || at_start + splits > 0,
@@ -431,7 +432,8 @@ fn two_subjects_megablast() {
 // megablast, whose report holds 541 HSPs (more than twice the look-ahead window of 16, so the
 // traceback loop and the preliminary loop have look-ahead): the one-thread report at 2 and 16
 // threads and with `=0`, and at 16 threads, where the other threads have no subject, look-ahead
-// helpers ran (the board made a scratch) and made no more scratches than threads.
+// helpers ran (a scratch of the board was alive), at most one scratch at once per thread beside the
+// loop's owner.
 #[test]
 fn look_ahead_units_on_one_subject() {
     let query = fasta("LC738874.fasta");
@@ -448,8 +450,8 @@ fn look_ahead_units_on_one_subject() {
     let (_, stderr) = search.run(16, &[STATS]);
     let ahead_scratch_max = bnunits(&stderr)[5];
     assert!(
-        (1..=16).contains(&ahead_scratch_max),
-        "16 threads: {ahead_scratch_max} board scratches: {stderr}"
+        (1..=15).contains(&ahead_scratch_max),
+        "16 threads: {ahead_scratch_max} board scratches at once: {stderr}"
     );
 }
 

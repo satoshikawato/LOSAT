@@ -434,15 +434,21 @@ pub(super) fn group_in_place<T>(items: &mut [T], query_of: impl Fn(&T) -> u32, c
         for (&(query, _), &start) in census.groups.iter().zip(&census.starts) {
             next[query as usize] = start as u32;
         }
-        let destination: Vec<u32> = items
-            .iter()
-            .map(|item| {
-                let next = &mut next[query_of(item) as usize];
-                let at = *next;
-                *next += 1;
-                at
-            })
-            .collect();
+        // EXPERIMENT (LOSAT_X_BNMAPPED): from 1 MiB on a mapped buffer, whose free does not raise
+        // glibc's mmap threshold, and with it the free room that each thread's arena keeps
+        // (`utils/x_mapped.rs`).
+        let mut destination: Vec<u32> = Vec::new();
+        if super::x_bn_mapped() {
+            crate::utils::x_mapped::x_reserve_mapped(&mut destination, items.len());
+        } else {
+            destination.reserve_exact(items.len());
+        }
+        destination.extend(items.iter().map(|item| {
+            let next = &mut next[query_of(item) as usize];
+            let at = *next;
+            *next += 1;
+            at
+        }));
         for &(query, _) in &census.groups {
             next[query as usize] = 0;
         }

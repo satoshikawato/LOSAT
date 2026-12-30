@@ -1363,6 +1363,7 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
             x_census: &x_census,
             x_order: &x_order,
             x_asks,
+            x_piece: prelim_hsp_list::x_gapped_piece(batch),
             gapped_start_time,
         },
         ungapped_hits,

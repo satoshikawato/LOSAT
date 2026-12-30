@@ -92,11 +92,12 @@
 //! loop or the pool that ran the job, which looks for work before it sleeps, so no wakeup is lost;
 //! a source read a moment late costs time only). The owner never waits for a helper to start (an
 //! index nobody took it evaluates itself), and while a helper produces the index it needs it
-//! evaluates later ones of its own loop. The board keeps one scratch per thread of the pool
-//! (`ahead_scratch_max=` of the line above: the scratches a batch made) where a chunk's state
-//! filled `threads - 1` helper scratches. With `=0`, and at one thread, the helpers are as before
-//! (`utils::xahead::with_blocking_helpers`). The values evaluated ahead are the same function of the index,
-//! and the owner takes them in the loop's order.
+//! evaluates later ones of its own loop. A helper makes its scratch when it enters a loop and frees
+//! it when it leaves, as without the board, so the scratches alive are those of the threads that
+//! help at that moment (`ahead_scratch_max=` of the line above: the most of them at once), where
+//! each loop had up to `threads - 1` of its own. With `=0`, and at one thread, the helpers are as
+//! before (`utils::xahead::with_blocking_helpers`). The values evaluated ahead are the same function
+//! of the index, and the owner takes them in the loop's order.
 
 use super::x_pair_seed::ScanLeft;
 #[cfg(all(
@@ -170,8 +171,9 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 /// chunks in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage
 /// ran from their start (`at_start`), from a later point (`splits`) or not at all (`none`), the most
 /// chunk hit lists alive at once across one query batch's subjects, the largest over the run
-/// (`live_max`, `XUnits`), and the most look-ahead scratches one query batch's board made, the
-/// largest over the run (`ahead_scratch_max`, `XUnits::ahead_made`: at most the batch's threads);
+/// (`live_max`, `XUnits`), and the most look-ahead scratches of one query batch's board alive at
+/// once, the largest over the run (`ahead_scratch_max`, `XBoardScratch`: fewer than the batch's
+/// threads, since a loop's owner is one and makes none);
 /// then, over the run, the participants that joined a stage after its start (`joined`,
 /// `XHelpers::late`) and the offers of claimants that a stage took up (`offers`, `XOffers`).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
@@ -592,24 +594,18 @@ pub(super) struct XUnits {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     sources: AtomicIsize,
-    /// the look-ahead board of the batch's loops (stages D2a and D2d, `x_ahead_loop`), with one
-    /// scratch slot per thread of the pool
+    /// the look-ahead board of the batch's loops (stages D2a and D2d, `x_ahead_loop`)
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    board: std::sync::Arc<
-        crate::utils::xahead_board::XAheadBoard<(
-            super::GapAlignScratch,
-            super::GreedyAlignScratch,
-        )>,
-    >,
-    /// the scratches the board's steps made (`x_new_scratch`)
+    board: std::sync::Arc<crate::utils::xahead_board::XAheadBoard<()>>,
+    /// the scratches of the board's helpers alive now (`XBoardScratch`)
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    ahead_made: AtomicUsize,
+    ahead_live: AtomicUsize,
 }
 
 impl XUnits {
@@ -647,21 +643,8 @@ impl XUnits {
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
-            ahead_made: AtomicUsize::new(0),
+            ahead_live: AtomicUsize::new(0),
         }
-    }
-
-    /// A scratch for a step of the board (`x_ahead_loop`) on a thread whose slot has none.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    fn x_new_scratch(&self) -> (super::GapAlignScratch, super::GreedyAlignScratch) {
-        self.ahead_made.fetch_add(1, Ordering::Relaxed);
-        (
-            super::GapAlignScratch::new(),
-            super::GreedyAlignScratch::new(),
-        )
     }
 
     /// The batch's idle count.
@@ -875,24 +858,52 @@ impl Drop for XSource<'_> {
 /// The most chunk hit lists alive at once in a batch (`XUnits::live`), over the run.
 static LIVE_MAX: AtomicU64 = AtomicU64::new(0);
 
-/// The most look-ahead scratches one batch's board made (`XUnits::ahead_made`), over the run.
+/// The most look-ahead scratches of one batch's board alive at once (`XUnits::ahead_live`), over
+/// the run.
 static AHEAD_SCRATCH_MAX: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-impl Drop for XUnits {
-    // No NCBI counterpart: the batch's count for `ahead_scratch_max=` (`print_summary`), and the
-    // board's scratches freed now, whatever still holds the board (every loop of this batch has
-    // ended, so no scratch is in use; a helper job still queued holds only its loop and the count).
-    fn drop(&mut self) {
-        self.board.x_clear_slots();
-        AHEAD_SCRATCH_MAX.fetch_max(
-            self.ahead_made.load(Ordering::Relaxed) as u64,
-            Ordering::Relaxed,
-        );
+/// No NCBI counterpart (scheduling only): the scratch of one helper's stay on a loop of the batch's
+/// board (`x_ahead_loop`), counted while it is alive (`XUnits::ahead_live`).
+struct XBoardScratch<'a> {
+    scratch: (super::GapAlignScratch, super::GreedyAlignScratch),
+    units: &'a XUnits,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl<'a> XBoardScratch<'a> {
+    fn new(units: &'a XUnits) -> Self {
+        let now = units.ahead_live.fetch_add(1, Ordering::Relaxed) + 1;
+        AHEAD_SCRATCH_MAX.fetch_max(now as u64, Ordering::Relaxed);
+        XBoardScratch {
+            scratch: new_ahead_scratch(),
+            units,
+        }
     }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XBoardScratch<'_> {
+    fn drop(&mut self) {
+        self.units.ahead_live.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+// No NCBI counterpart: the buffers a helper's alignment calls fill (`x_ahead_loop`).
+fn new_ahead_scratch() -> (super::GapAlignScratch, super::GreedyAlignScratch) {
+    (
+        super::GapAlignScratch::new(),
+        super::GreedyAlignScratch::new(),
+    )
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,4087-4088
@@ -903,9 +914,9 @@ impl Drop for XUnits {
 /// D2a and D2d): with the batch's registry (`units`) the loop runs on the batch's look-ahead board
 /// (`utils::xahead_board::XAheadBoard::x_run_loop`): its helpers are threads idle in the batch's
 /// count (`XUnits::idle`) while no source has an item to claim (`XUnits::to_claim`), each stays on
-/// one loop until it ends or there is something to claim, with the board's scratches, one per
-/// thread of the pool at most; without it (`=0`, one thread) `threads - 1` helpers at most, each with
-/// a scratch it makes when it starts (`utils::xahead::with_blocking_helpers`), as before the switch.
+/// one loop until it ends or there is something to claim; without it (`=0`, one thread)
+/// `threads - 1` helpers at most (`utils::xahead::with_blocking_helpers`), as before the switch. On
+/// both sides a helper makes its scratch when it starts on the loop and frees it when it leaves.
 /// `body` gets the offer, which it calls when it opened new indexes; without units the offer does
 /// nothing. Returns what `body` returns. Scheduling only: values evaluated ahead are the same
 /// function of the index.
@@ -929,22 +940,16 @@ pub(super) fn x_ahead_loop<R: Send, T>(
             ahead,
             &units.idle,
             &|| units.to_claim(),
-            &|| units.x_new_scratch(),
-            &compute,
+            &|| XBoardScratch::new(units),
+            &|index: usize, own: &mut XBoardScratch<'_>| compute(index, &mut own.scratch),
             body,
         );
     }
     let _ = units;
-    let new_scratch = || {
-        (
-            super::GapAlignScratch::new(),
-            super::GreedyAlignScratch::new(),
-        )
-    };
     crate::utils::xahead::with_blocking_helpers(
         ahead,
         threads.saturating_sub(1),
-        &new_scratch,
+        &new_ahead_scratch,
         &compute,
         || body(&|| {}),
     )

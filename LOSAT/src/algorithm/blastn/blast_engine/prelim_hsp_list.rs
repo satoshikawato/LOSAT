@@ -910,12 +910,25 @@ pub(super) struct GappedDrive<'d> {
     pub(super) x_census: &'d Option<x_qgroup_par::Census>,
     pub(super) x_order: &'d Option<Vec<u32>>,
     pub(super) x_asks: bool,
+    /// The hits the loop over the chunk's list takes at a time (`x_gapped_piece`): a list of more
+    /// than that has given its memory back when the gapped stage ends.
+    pub(super) x_piece: usize,
     pub(super) gapped_start_time: Option<std::time::Instant>,
 }
 
 /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): the initial hits that the gapped loop takes at
 /// a time from a chunk's list (`x_give_back_hits`): 2 MiB of them.
 const X_GAPPED_PIECE: usize = (2 << 20) / size_of::<UngappedHit>();
+
+/// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): `GappedDrive::x_piece` of a batch: the whole
+/// list without the batch's registry (`=0`, one thread).
+pub(super) fn x_gapped_piece(batch: &PrelimBatch<'_>) -> usize {
+    if batch.x_units.is_some() {
+        X_GAPPED_PIECE
+    } else {
+        usize::MAX
+    }
+}
 
 /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): calls `run` on the list `hits` in order, at most
 /// `piece` hits at a time, with the place in the list of the first of them, and gives the memory of
@@ -1180,13 +1193,13 @@ pub(super) fn gapped_hsp_list(
         x_qgroup_batch,
         timing_ref,
         x_idle,
-        x_units,
         ..
     } = batch;
     let &GappedDrive {
         x_census,
         x_order,
         x_asks,
+        x_piece,
         gapped_start_time,
     } = drive;
     let GappedListState {
@@ -1287,6 +1300,13 @@ pub(super) fn gapped_hsp_list(
             x_hits.extend(hits);
         }
         x_grouped_hits = Some(x_hits);
+        // EXPERIMENT (LOSAT_X_BNUNITS): the queries' tasks have read a long list whole, and it goes
+        // back as after the loop in pieces (`gapped_list_in_pieces`): this thread's scratch would
+        // else hold its pages while other threads search (the hand-over of a `-db` search may
+        // search the same sequence again then, on a list of its own, `diag_spec.rs`).
+        if ungapped_hits.len() > x_piece {
+            *ungapped_hits = Vec::new();
+        }
     } else {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3706-3707,3826-3831
         // query->length is the concatenated length for both strands (2*len + 1). The tree is
@@ -1306,13 +1326,8 @@ pub(super) fn gapped_hsp_list(
             x_may_have_helpers,
             prelim_hits,
         };
-        let piece = if x_units.is_some() {
-            X_GAPPED_PIECE
-        } else {
-            usize::MAX
-        };
         let (calls, skipped, cut) =
-            gapped_list_in_pieces(gapped, ungapped_hits, piece, x_asks, state);
+            gapped_list_in_pieces(gapped, ungapped_hits, x_piece, x_asks, state);
         dbg_gapped_calls = calls;
         dbg_containment_skipped = skipped;
         if !cut && x_qgroup_batch && x_qgroup_par::any() && x_census.is_none() {

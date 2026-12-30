@@ -31,14 +31,14 @@
 //! Two forms of helpers. `with_helpers` runs one helper job per scratch, each held
 //! to the loop's end (`Ahead::work`: it waits in `x_idle` while nothing is offered,
 //! or, for a ring made by `x_new_leaving`, leaves once every index is claimed).
-//! A look-ahead board (`utils::xahead_board`) keeps one scratch per thread for all its
-//! loops, whose owners offer helpers when `announce` opens new indexes. BLASTX's
-//! composition redo runs helpers there that claim across every loop registered on it
+//! On a look-ahead board (`utils::xahead_board`) the loops' owners offer helpers when
+//! `announce` opens new indexes. BLASTX's composition redo keeps one scratch per thread
+//! there for all its loops and runs helpers that claim across every loop registered on it
 //! and return to the pool when none is open, and its owner evaluates another loop's
 //! index while it waits in `take_or`; blastn's loops on a pool with LOSAT_X_BNUNITS
 //! (`x_bnunits::x_ahead_loop`) take idle threads only, each of which stays on one loop
-//! (`Ahead::x_work_until`, the loop of `work`) until the loop ends or there is something
-//! to claim. Neither form changes a value.
+//! (`Ahead::x_work_until`, the loop of `work`), with a scratch of its own, until the loop
+//! ends or there is something to claim. Neither form changes a value.
 //!
 //! What the owner does at the loop's end, while helpers finish their last value, depends on the
 //! entry: `with_helpers` (BLASTX) ends a rayon scope, whose wait may run any other job of the pool;

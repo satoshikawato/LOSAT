@@ -39,14 +39,16 @@
 //! - An offer spawns a helper job only for an idle thread of the pool (`XPromise`: one token per
 //!   job, which the job takes up), and none while there is something to claim (`to_claim`: a
 //!   chunk or a subject, which is shared without loss; a value made ahead may be dropped).
-//! - The job stays on one loop (`Ahead::x_work_until`) with one count and one scratch: it claims
+//! - The job stays on one loop (`Ahead::x_work_until`) with one count and one scratch, which it
+//!   makes when it enters and frees when it leaves (the scratches alive at once are those of the
+//!   threads that help now, and none stays on the board): it claims
 //!   the ring's indexes without the board's lock and waits where none is open, until the loop ends
 //!   or there is something to claim. Then the job ends, and its thread is back in the loop it came
 //!   from, which claims or takes the next job of the pool; it is idle for another loop's offer only
 //!   when it finds neither.
 //! - The owner evaluates only its own loop's indexes while it waits.
 //!
-//! Both:
+//! BLASTX's scratches:
 //! - The scratch an evaluation needs is kept in thread-indexed slots on the board
 //!   (`x_seed_slot`, `x_take_slot`), one per pool thread, and is used by whichever loop that thread
 //!   evaluates next, so that the scratches grown by all concurrent loops number at most one per
@@ -265,7 +267,8 @@ impl<W: Send + 'static> Drop for XHelperHold<W> {
 }
 
 /// The board of the active look-ahead loops of one search, with one scratch slot (`W`) per thread
-/// of its pool.
+/// of its pool for the loops whose steps borrow one (`x_take_slot`, BLASTX; blastn's loops make
+/// theirs per stay, `x_run_loop`, and their board has `W = ()`).
 pub(crate) struct XAheadBoard<W> {
     sets: Mutex<Vec<Arc<XAheadSet>>>,
     thread_workers: OnceLock<Box<[PaddedSlot<W>]>>,
@@ -367,27 +370,6 @@ impl<W> XAheadBoard<W> {
         }
     }
 
-    /// Frees every scratch not borrowed now (the end of a query batch, `x_bnunits::XUnits`).
-    // (blastn's batch board is made only in a pool build)
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(crate) fn x_clear_slots(&self) {
-        for slot in self
-            .thread_workers
-            .get()
-            .into_iter()
-            .flat_map(|slots| slots.iter())
-        {
-            drop(slot.lock().take());
-        }
-        self.fallback_workers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-    }
-
     /// The list off the slots (tests).
     #[cfg(test)]
     pub(crate) fn x_off_slots(&self) -> std::sync::MutexGuard<'_, Vec<W>> {
@@ -478,9 +460,9 @@ impl<W: Send + 'static> XAheadBoard<W> {
     /// `body` is this loop, run in NCBI's order on the calling thread (`xahead.rs`); the board's
     /// helpers only evaluate its values ahead. EXPERIMENT (LOSAT_X_BNUNITS, blastn's loops,
     /// `x_bnunits::x_ahead_loop`): registers the loop `ahead` on the board for the length of `body`,
-    /// with a step that is a helper's whole stay on it: this thread's scratch (`make` builds one
-    /// where the thread's slot has none) and `Ahead::x_work_until`, until the loop ends or
-    /// `to_claim` says that there is something to claim. `body` gets the offer, which it calls when
+    /// with a step that is a helper's whole stay on it: a scratch of its own (`make`, freed when it
+    /// leaves) and `Ahead::x_work_until`, until the loop ends or `to_claim` says that there is
+    /// something to claim. `body` gets the offer, which it calls when
     /// it opened new indexes (`announce` returned `true`): helper jobs for the threads idle in
     /// `idle` (`x_offer`), none while there is something to claim; one load where no thread is
     /// idle. The calling thread counts busy meanwhile. The owner never waits for a helper to start
@@ -489,13 +471,13 @@ impl<W: Send + 'static> XAheadBoard<W> {
     /// helper's panic comes out of this call after `body` returns (the index it panicked on went
     /// back on offer, so the owner met it too unless the loop no longer needed it).
     #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-    pub(crate) fn x_run_loop<R: Send, T>(
+    pub(crate) fn x_run_loop<R: Send, S, T>(
         self: &Arc<Self>,
         ahead: &Ahead<R>,
         idle: &Arc<XIdle>,
         to_claim: &(impl Fn() -> bool + Sync),
-        make: &(impl Fn() -> W + Sync),
-        compute: &(impl Fn(usize, &mut W) -> R + Sync),
+        make: &(impl Fn() -> S + Sync),
+        compute: &(impl Fn(usize, &mut S) -> R + Sync),
         body: impl FnOnce(&dyn Fn()) -> T,
     ) -> T {
         let _owner = idle.busy();
@@ -503,8 +485,9 @@ impl<W: Send + 'static> XAheadBoard<W> {
             if to_claim() {
                 return false;
             }
-            let mut scratch = self.x_take_slot(|existing| existing.unwrap_or_else(make));
-            ahead.x_work_until(scratch.get_mut(), compute, to_claim)
+            // (dropped before the step ends, so before the owner's guard lets the loop end)
+            let mut scratch = make();
+            ahead.x_work_until(&mut scratch, compute, to_claim)
         };
         let guard = self.register(ahead, &stay);
         // (dropped before `guard`, also when `body` unwinds)

@@ -2233,8 +2233,9 @@ Rebuilding less:
   new hits it spawns a helper job only for a thread idle in the batch's count (`XIdle`, one token per job), and none
   while a source has an item to claim (`XUnits::to_claim`: a subject whose chunks are not all claimed, or the pass's
   window until its last item is claimed, off while a thread has found it full for `X_FULL_TURNS` looks and on again when
-  it moves). A helper stays on one loop: it evaluates the hits it claims there and waits while none is open, until the loop ends or until a source has an item (its job ends before the next hit, and its
-  thread goes back to its own work or to claim; another loop gets it by an offer of its own). The owner
+  it moves). A helper stays on one loop: it evaluates the hits it claims there and waits while
+  none is open, until the loop ends or until a source has an item (its job ends before the next hit, and its thread goes
+  back to its own work or to claim; another loop gets it by an offer of its own). The owner
   evaluates itself a hit nobody took, and while a helper produces the hit it needs, later hits of its own loop only.
   A helper makes its scratch when it enters a loop and frees it when it leaves, so the batch holds one per thread that
   helps at that moment. BLASTX's composition redo uses the same board with helpers that go from loop to loop per match

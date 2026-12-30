@@ -642,22 +642,18 @@ fn a_psiblast_round_refuses_a_sequence_whose_pssm_letters_two_scopes_take_apart(
     });
 }
 
-// TBLASTX's rows of a found query that ends inside a plus-strand HSP's subject row
-// (`query_bioseq::tblastx_rows_throw`, review rv2011b M1): the queries `gb|AAQ00001.1| one` and
+// TBLASTX writes a hit as the sequence that it is aligned to, also where NCBI's scope finds a query
+// by the sequence's Seq-align id (PD-LOSAT-NCBI-DEFECTS): the queries `gb|AAQ00001.1| one` and
 // `gb|AAQ00001.2| two` of 200 nucleotides and `lcl|pad` (unknown bases that end the first query
 // batch, which finds nothing), then `lcl|qh` (the database sequence's letters, a later batch),
-// against the one sequence `gb|AAQ00001|` of 360 nucleotides. Outfmt 5 alone keeps the run's scope,
-// whose weak find of `gb|AAQ00001|` is the better version, `.2` (`seqid::relation::better_handle`),
-// shorter than the HSP's subject row: its rows throw, NCBI BLAST+ 2.17.0 writes
-// `CAlnVec::TranslateNAToAA`'s error and leaves the query's iteration open without hits, and LOSAT
-// refuses the sequence (`refuse_rows_past_found_query_len`). Outfmt 6 alone keeps the reporting
-// batch's scope, which finds none, and writes NCBI's six rows of the sequence. Where `.2` itself
-// ends the first batch (10,202 nucleotides, no `lcl|pad`), outfmt 5 alone writes NCBI's hit of it
-// and outfmt 6 alone the same rows. A call of both, in either order, checks each format's rows in
-// the finds of its own scope (the call keeps the two scopes' finds apart, decision KB-65-PERFMT)
-// and writes or refuses each format as its command line alone (review rv2011d N1 of line RG-KB).
+// against the one sequence `gb|AAQ00001|` of 360 nucleotides. Outfmt 5 keeps the run's scope, whose
+// weak find of `gb|AAQ00001|` is the query `.2`: NCBI BLAST+ 2.17.0 writes that query as the hit
+// where it is long (10,202 nucleotides, no `lcl|pad`), and where it is short
+// `CAlnVec::TranslateNAToAA`'s error and an open iteration without hits. LOSAT writes
+// `gb|AAQ00001|` in both, as NCBI's outfmt 6 (the reporting batch's scope, which finds none), and a
+// call of both formats, in either order, writes each as its command line alone.
 #[test]
-fn tblastx_checks_each_formats_rows_in_the_finds_of_its_own_scope() {
+fn tblastx_writes_the_hit_itself_where_a_formats_scope_finds_a_query() {
     // NCBI BLAST+ 2.17.0's outfmt 6 of both inputs.
     const ROWS: &str = concat!(
         "qh\tAAQ00001\t100.000\t120\t0\t0\t1\t360\t1\t360\t2.99e-89\t308\n",
@@ -679,43 +675,26 @@ fn tblastx_checks_each_formats_rows_in_the_finds_of_its_own_scope() {
         letters
     };
     let qh = ("lcl|qh", codons(&drawn_protein(11, 120)));
-    // The queries, and whether outfmt 5 alone refuses.
     let inputs = [
-        (
-            vec![
-                ("gb|AAQ00001.1| one", short(41)),
-                ("gb|AAQ00001.2| two", short(42)),
-                ("lcl|pad", padded(Vec::new())),
-                qh.clone(),
-            ],
-            true,
-        ),
-        (
-            vec![
-                ("gb|AAQ00001.1| one", short(41)),
-                ("gb|AAQ00001.2| two", padded(short(42))),
-                qh,
-            ],
-            false,
-        ),
+        vec![
+            ("gb|AAQ00001.1| one", short(41)),
+            ("gb|AAQ00001.2| two", short(42)),
+            ("lcl|pad", padded(Vec::new())),
+            qh.clone(),
+        ],
+        vec![
+            ("gb|AAQ00001.1| one", short(41)),
+            ("gb|AAQ00001.2| two", padded(short(42))),
+            qh,
+        ],
     ];
-    for (records, throws) in inputs {
+    for records in inputs {
         search.judged_of_records("gb|AAQ00001|", &records, &["-parse_deflines"], |argv| {
             let (xml, sinks, _) = search_refusing(argv, &[("5", false)]);
-            assert_eq!(
-                xml.is_err(),
-                throws,
-                "outfmt 5 alone: the run's find `.2` ends inside the HSP where it is short"
-            );
-            if !throws {
-                let xml = String::from_utf8_lossy(&sinks[0]);
-                for line in [
-                    "<Hit_id>gb|AAQ00001.2|</Hit_id>",
-                    "<Hit_def>two</Hit_def>",
-                    "<Hit_len>10202</Hit_len>",
-                ] {
-                    assert!(xml.contains(line), "outfmt 5 alone: NCBI's hit, {line}");
-                }
+            assert_eq!(xml, Ok(()), "outfmt 5 alone");
+            let xml = String::from_utf8_lossy(&sinks[0]);
+            for line in ["<Hit_id>gb|AAQ00001|</Hit_id>", "<Hit_len>360</Hit_len>"] {
+                assert!(xml.contains(line), "outfmt 5 alone: the hit itself, {line}");
             }
             let (table, sinks, _) = search_refusing(argv, &[("6", false)]);
             assert_eq!(
@@ -728,7 +707,7 @@ fn tblastx_checks_each_formats_rows_in_the_finds_of_its_own_scope() {
                 ROWS,
                 "outfmt 6 alone: NCBI's rows"
             );
-            for formats in [[("5", throws), ("6", false)], [("6", false), ("5", throws)]] {
+            for formats in [[("5", false), ("6", false)], [("6", false), ("5", false)]] {
                 assert_formats_as_alone(argv, &formats);
             }
         });

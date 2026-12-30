@@ -6,7 +6,8 @@ import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { ENGINE } from './support/engine';
 import { REPOSITORY } from './support/harness-server';
-import { chooseRun, openParameters, openSearch, paste, program, result, submit, waitStatus } from './support/search';
+import { chooseRun, openParameters, openSearch, paste, program, result, storedOutputs, submit, waitStatus } from './support/search';
+import { open, said, save } from './support/session-file';
 import { test } from './support/test';
 
 test.skip(ENGINE === undefined, 'needs the engine: it reads the search strategy file');
@@ -14,10 +15,12 @@ test.skip(ENGINE === undefined, 'needs the engine: it reads the search strategy 
 const STRATEGIES = join(REPOSITORY, 'LOSAT/tests/fixtures/strategy/import/ss');
 const DATABASES = join(REPOSITORY, 'LOSAT/tests/db_search');
 
+const strategy = (name: string) => ({ name: 'my search.ss', mimeType: 'text/plain', buffer: readFileSync(join(STRATEGIES, `${name}.ss`)) });
+
 async function chooseStrategy(page: Page, name: string): Promise<void> {
   await openParameters(page);
   await page.getByTestId('param-extra').fill('-import_search_strategy saved.ss');
-  await page.getByTestId('param-strategy-file').setInputFiles({ name: 'my search.ss', mimeType: 'text/plain', buffer: readFileSync(join(STRATEGIES, `${name}.ss`)) });
+  await page.getByTestId('param-strategy-file').setInputFiles(strategy(name));
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
 }
 
@@ -52,6 +55,38 @@ test('a search strategy file is searched with its own query and subject, and Edi
   await expect(page.getByTestId('query-input')).toHaveValue('');
   await paste(page, 'query', '>own\nATGACCGCTGGTCGTGTTGAACTGGTTACCGGTCCGATG\n');
   await expect(query).toHaveText('The query given here is searched, not the 2 sequences of the search strategy file.');
+});
+
+test('a session file gives back a search of a search strategy file, and Edit Search asks for that file', async ({ page }) => {
+  // As in settings.spec.ts: a listener that stays, so that Firefox opens no dialog of its own.
+  page.on('filechooser', () => undefined);
+  await openSearch(page);
+  await program(page, 'blastn');
+  await chooseStrategy(page, 'blastn.sub');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  const before = await storedOutputs(page, 1);
+  const file = await save(page);
+  await said(page, 'with Run 1.');
+  // The page asks before it is left, as it holds results.
+  page.on('dialog', (dialog) => void dialog.accept());
+  await openSearch(page);
+  await open(page, file.name, file.bytes);
+  await said(page, `Opened Run 1 from ${file.name}.`);
+  await said(page, 'the file of Run 1 that searching again needs: -import_search_strategy my search.ss');
+  await chooseRun(page, 1);
+  expect(await storedOutputs(page, 1)).toEqual(before);
+
+  await page.getByTestId('results-edit-search').click();
+  await expect(page.getByTestId('settings-message')).toContainText('Loaded Run 1.');
+  await expect(page.getByTestId('settings-message')).toContainText('-import_search_strategy saved.ss (choose the file)');
+  await expect(page.getByTestId('query-source-0')).toHaveCount(0);
+  await expect(page.getByTestId('query-input')).toHaveValue('');
+  await page.getByTestId('param-strategy-file').setInputFiles(strategy('blastn.sub'));
+  await expect(page.getByTestId('query-strategy')).toHaveText(/^2 sequences from the search strategy file: /);
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  expect((await storedOutputs(page, 2)).outputs[6]).toEqual(before.outputs[6]);
 });
 
 test('a search strategy file that names a database searches the database of that name', async ({ page }) => {

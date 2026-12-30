@@ -14,6 +14,8 @@
 // in a file (`checkManifest`, `BlockChecks`): a rule is there only where a run that breaks it could not be shown, so that
 // what a session holds can be saved, and what is saved opens.
 import {
+  ARCHIVE_STREAM,
+  CUSTOM_OUTPUT,
   isMessagePlace,
   isOutputPlace,
   isPrintedKind,
@@ -25,6 +27,7 @@ import {
   type ProgramId,
   type RunFileOption,
   type RunOutput,
+  type StoredOutput,
 } from 'losat/domain';
 import { buildArgv } from './argv';
 import { isCountsMadeMeta, parseTaxid, type CountsOrigin } from './counts';
@@ -52,12 +55,12 @@ export type SessionStream = (typeof SESSION_STREAMS)[number];
 const REQUIRED_STREAMS: readonly SessionStream[] = ['out0', 'out6', 'out7', 'hits', 'scores', 'diagnostics'];
 const OPTIONAL_STREAMS: readonly SessionStream[] = ['outcustom', 'arch'];
 export type SessionBlocks = Readonly<Record<'out0' | 'out6' | 'out7' | 'hits' | 'scores' | 'diagnostics', number> & Partial<Record<'outcustom' | 'arch', number>>>;
-/** The block of each output of a run (`FailedOutput.output`). */
-const OUTPUT_STREAM: Readonly<Record<RunOutput, SessionStream>> = { 0: 'out0', 6: 'out6', 7: 'out7', 4: 'outcustom' };
+/** The block of each output that a run stores as a file; the Data worker names its own blocks so too. */
+export const OUTPUT_BLOCKS = Object.freeze({ 0: 'out0', 6: 'out6', 7: 'out7', [CUSTOM_OUTPUT]: 'outcustom', [ARCHIVE_STREAM]: 'arch' } as const satisfies Record<StoredOutput, SessionStream>);
 
 /**
- * What a session file may hold: what the browser or a search cannot have more of. How much an opened file takes of the page's
- * memory is asked before its first block (`openSession`), since it depends on the browser.
+ * What a session file may hold: what the browser or a search cannot have more of. What an opened file takes of the page's
+ * memory has no limit here: the browser gives it before the first block, or the file is refused (`SessionParts`).
  */
 export interface SessionLimits {
   /**
@@ -126,7 +129,7 @@ export interface SessionInput {
 }
 
 /** A database of a run: DatabaseSnapshot without the number of the run that made it, which the file does not hold. */
-export type SessionDatabase = Omit<DatabaseSnapshot, 'madeBy' | 'files'> & {
+export type SessionDatabase = Omit<DatabaseSnapshot, 'madeBy' | 'notHeld' | 'files'> & {
   /** The 1-based position of the list of its files in `databaseFiles`. */
   readonly files: number;
 };
@@ -531,7 +534,7 @@ function checkResult(f: Fields, value: unknown, where: string, blocks: SessionBl
     const output = f.oneOf<RunOutput>(item.output, `${w}.output`, [0, 4, 6, 7]);
     if (seen.has(output)) f.fail(`${w}.output`, `is ${output} a second time`);
     seen.add(output);
-    if (blocks[OUTPUT_STREAM[output]] !== 0) f.fail(`${w}.output`, `is ${output}, but the run has no empty block "${OUTPUT_STREAM[output]}"`);
+    if (blocks[OUTPUT_BLOCKS[output]] !== 0) f.fail(`${w}.output`, `is ${output}, but the run has no empty block "${OUTPUT_BLOCKS[output]}"`);
     return { output, error: f.place(item.error, `${w}.error`) };
   });
   const lost = f.optional(result, where, 'archiveLost', (v, w): NonNullable<SessionResult['archiveLost']> => {
@@ -820,6 +823,12 @@ export function runBlocks(run: SessionRun, position: number): readonly PlacedBlo
   ];
 }
 
+/** The blocks of a file after its manifest, in the file's order. */
+export const sessionBlocks = (manifest: SessionManifest): readonly PlacedBlock[] => [...sharedBlocks(manifest), ...manifest.runs.flatMap((run, k) => runBlocks(run, k + 1))];
+
+/** The bytes of these blocks: what a file holds before gzip, but for its manifest. */
+export const sessionBytes = (manifest: SessionManifest): number => sessionBlocks(manifest).reduce((sum, { length }) => sum + length, 0);
+
 /** The most bytes of a block that the writer asks for at once. */
 export const SESSION_READ_BYTES = 1024 * 1024;
 
@@ -843,7 +852,7 @@ export async function* writeSession(
   yield text.encode(`${SESSION_CONTAINER} ${SESSION_CONTAINER_VERSION}\n${MANIFEST_BLOCK} ${lists.length}\n`);
   yield lists;
   yield lineEnd;
-  for (const block of [...sharedBlocks(checked), ...checked.runs.flatMap((run, k) => runBlocks(run, k + 1))]) {
+  for (const block of sessionBlocks(checked)) {
     yield text.encode(`${block.name} ${block.length}\n`);
     for (let start = 0; start < block.length; start += SESSION_READ_BYTES) {
       const end = Math.min(block.length, start + SESSION_READ_BYTES);

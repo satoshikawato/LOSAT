@@ -3,20 +3,36 @@
 import { failureName, failureText, recordMismatch, type FastaReader, type InputRole, type RecordKeys } from 'losat/domain';
 import { readerOf, searchedTable, SessionFileError, type SessionManifest, type SessionStream } from './saved-session';
 import { BlockChecks } from './saved-session-blocks';
-import { memoryOf, readingKey, SessionParts, type RecordPlaces } from './saved-session-parts';
+import { readingKey, SessionParts, type RecordPlaces } from './saved-session-parts';
 import { SessionFileReader } from './saved-session-reader';
 
 /** Where the parts of a file go that the page does not keep, and who reads its texts. Each call is awaited before the next. */
 export interface SessionSink {
   /**
-   * The manifest came, and nothing is stored or allocated yet. `memory`: the bytes that the runs would keep in the page. A
-   * file of 10 MB can state more than the browser has: here the caller asks, and throws to refuse.
+   * The manifest came, and nothing is stored or allocated yet. What the page's memory cannot hold is refused right after it
+   * (`SessionParts`): nobody is asked.
    */
-  begin(manifest: SessionManifest, memory: number): Promise<void>;
+  begin(manifest: SessionManifest): Promise<void>;
   /** The next bytes of a stored output of the run at `run` (from 1); valid until the call ends. */
   store(run: number, stream: SessionStream, bytes: Uint8Array): Promise<void>;
   /** One reading of a text by the engine's reader (`DatasetStore.indexInput`); a text that the reader refuses is its EngineCallError. */
   scan(reader: FastaReader, text: Uint8Array<ArrayBuffer>): Promise<TextIndex>;
+  /** So many bytes more of the blocks are stored or kept, or of the texts are read: `sessionBytes` and `textBytesToRead` in all. */
+  did?(bytes: number): void;
+}
+
+/** The bytes of the texts that `openSession` has read (`scan`) once the file is stored: each once for each reader. */
+export function textBytesToRead(manifest: SessionManifest): number {
+  const readings = new Map<string, number>();
+  for (const run of manifest.runs) {
+    for (const role of ['query', 'subject'] satisfies InputRole[]) {
+      const { text } = run[role];
+      const { held, size } = manifest.inputs[text - 1]!;
+      const reader = readerOf(run, role);
+      if (held && reader !== undefined) readings.set(readingKey(text, reader), size);
+    }
+  }
+  return [...readings.values()].reduce((sum, size) => sum + size, 0);
 }
 
 type TextIndex = { readonly records: RecordKeys } & RecordPlaces;
@@ -33,7 +49,7 @@ export async function openSession(pieces: AsyncIterable<Uint8Array>, sink: Sessi
   for await (const bytes of ungzipped(pieces)) {
     for (const event of reader.push(bytes)) {
       if (event.type === 'manifest') {
-        await sink.begin(event.manifest, memoryOf(event.manifest));
+        await sink.begin(event.manifest);
         parts = new SessionParts(event.manifest);
         checks = new BlockChecks(event.manifest);
       } else if (event.type === 'block-end') checks!.end(event.block);
@@ -42,6 +58,7 @@ export async function openSession(pieces: AsyncIterable<Uint8Array>, sink: Sessi
         checks!.take(event.block, event.bytes);
         if (block.kind === 'stream') await sink.store(block.run, block.stream, event.bytes);
         else parts!.take(event.block, event.bytes);
+        sink.did?.(event.bytes.length);
       }
     }
   }
@@ -94,7 +111,9 @@ async function readTexts(parts: SessionParts, sink: SessionSink): Promise<void> 
       const known = parts.placesOf(input.text, reader);
       if (known?.table === table) continue;
       const key = readingKey(input.text, reader);
-      const index = known === undefined ? (others.get(key) ?? (await read(reader, text))) : { ...known, records: parts.keys(known.table) };
+      const other = others.get(key);
+      const index = known === undefined ? (other ?? (await read(reader, text))) : { ...known, records: parts.keys(known.table) };
+      if (known === undefined && other === undefined) sink.did?.(text.length);
       const why = typeof index === 'string' ? index : recordMismatch(parts.keys(table), index.records);
       if (why !== undefined) {
         parts.setMisread(run, role, why);

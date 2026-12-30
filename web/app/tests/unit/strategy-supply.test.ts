@@ -9,6 +9,8 @@ import { shallowRef } from 'vue';
 import { findReactors } from '../../build/reactors';
 import { SearchDraft, subjectForDatabase } from '../../src/application/draft';
 import { SearchSettingsFiles } from '../../src/application/search-settings';
+import { SessionFile } from '../../src/application/session-file';
+import { sessionFileWork } from '../../src/application/session-file-work';
 import { recordName } from '../../src/domain/dataset';
 import { inputFileLabel } from '../../src/domain/input-parts';
 import { htmlShownText } from '../../src/domain/outfmt0-html';
@@ -24,8 +26,10 @@ import { NO_MARKS } from '../../src/ui/subject-marks';
 import { strategyInputText } from '../../src/ui/strategy-input';
 import { Store } from '../../src/application/store';
 import { REPOSITORY } from '../e2e/support/harness-server';
+import { browserCompression } from '../../src/infra/browser/compression';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import type { EngineSession } from './support/extraction-check';
+import { memoryDownloader, type SavedFile } from './support/memory-downloader';
 import { engineSession } from './support/node-engine';
 import { renderHtml } from './support/ssr';
 import { until } from './support/wait';
@@ -53,6 +57,7 @@ class DiskFile extends File {
 const OWN = '>own form sequence\nATGACCGCTGGTCGTGTTGAACTGGTTACCGGTCCGATGTTTGCTGGTAAATCTACCTACCTGAAAAACATCTACCAG\n';
 
 const reactors = findReactors();
+let openedIds = 0;
 
 describe.skipIf(reactors === undefined)('the inputs of a search strategy file in the form', () => {
   let session: EngineSession;
@@ -139,6 +144,50 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     expect([state.query.sources, state.query.paste, state.subject.sources, state.strategies.blastn?.name]).toEqual([[], '', [], 'blastn.sub.ss']);
     expect(draft.supplied()).toEqual(['query', 'subject']);
     expect((await run()).rows).toEqual(rows);
+  }, 60_000);
+
+  it('has the searches of a session file again as they were, and Edit Search of one asks for the file', async () => {
+    // One with both inputs from the file, and one whose file is of another program than the form, with a subject of the form.
+    await form('blastn.sub');
+    const both = await run();
+    await form('blastx.sub', 'tblastx');
+    draft.setPaste('subject', '>p1\nMFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM\n');
+    await draft.idle();
+    const mixed = await run();
+    const saved: SavedFile[] = [];
+    const file = () => new SessionFile(() => Promise.resolve(sessionFileWork({ coordinator: session.coordinator, data: session.data, compression: browserCompression, downloader: memoryDownloader((one) => saved.push(one)), app: { version: '0.3.0', build: 'test' }, now: () => 1000, newId: () => `opened-${++openedIds}`, show: () => undefined })));
+    const before = session;
+    const saving = file();
+    await saving.save();
+    expect(saving.state.get().message?.text).toMatch(/^Saved /);
+    try {
+      session = engineSession(reactors!.serial.bytes);
+      const opening = file();
+      await opening.open(new File([saved[0]!.bytes as BlobPart], saved[0]!.name));
+      expect(opening.state.get().message?.lists.some(({ title }) => title.startsWith('In the file, but'))).toBe(false);
+      for (const { snapshot, rows } of [both, mixed]) {
+        const opened = runs().find((each) => each.snapshot.number === snapshot.number)!.snapshot;
+        expect(opened.supplied).toEqual(snapshot.supplied);
+        expect([text(opened.query), text(opened.subject), opened.argv]).toEqual([text(snapshot.query), text(snapshot.subject), snapshot.argv]);
+        expect((await session.coordinator.readOutput(opened.runId, 6)).trim().split('\n')).toEqual(rows);
+
+        const name = snapshot.program === 'blastn' ? 'blastn.sub' : 'blastx.sub';
+        await form('blastn.sub_range', snapshot.program, '');
+        await edit(opened);
+        const state = draft.state.get();
+        // The file is not in the session file: it is asked for, and the inputs that it supplies are not.
+        expect(settings.state.get().message).toMatchObject({ kind: 'partial', text: `Loaded Run ${snapshot.number}.`, notApplied: ['-import_search_strategy s.ss (choose the file)'] });
+        expect([state.strategies[snapshot.program], state.query.sources.length, state.subject.sources.length]).toEqual([undefined, 0, snapshot === both.snapshot ? 0 : 1]);
+        expect(draft.readiness()).toBeDefined();
+        draft.setStrategy(strategyFile(name));
+        await draft.idle();
+        const again = await run();
+        expect(again.snapshot.supplied).toEqual(snapshot.supplied);
+        expect(again.rows).toEqual(rows);
+      }
+    } finally {
+      session = before;
+    }
   }, 60_000);
 
   it('gives a sequence of the form the place of the file\'s, each on its own', async () => {
@@ -486,7 +535,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       // What the page does as the state changes needs a document: the state as it is now.
       const results = Object.assign(Object.create(opened) as object, { state: new Store(opened.state.get()) });
       const view = runs().at(-1)!;
-      const html = await renderHtml(ResultsPanel, { coordinator: session.coordinator, results, files: fastaFiles(session.files, shallowRef(session.files.state.get()), shallowRef(session.coordinator.state.get())), runs: runs(), marks: NO_MARKS, editBusy: false });
+      const html = await renderHtml(ResultsPanel, { coordinator: session.coordinator, results, session: new SessionFile(() => Promise.reject(new Error('not used'))), files: fastaFiles(session.files, shallowRef(session.files.state.get()), shallowRef(session.coordinator.state.get())), runs: runs(), marks: NO_MARKS, editBusy: false });
       expect(shownIn(html, 'results-run-options')).toBe('-outfmt 6 -import_search_strategy s.ss');
       expect(['query', 'subject'].map((role) => inputFileLabel(snapshot, role as 'query'))).toEqual([`${snapshot.query.name} (query)`, `${snapshot.subject.name} (subject)`]);
       expect(shownIn(await renderHtml(RunDetails, { run: view, loaded }), 'run-input-query')).toContain(`2 records, ${snapshot.query.bytes.length} bytes, letters ${from} to ${to} of each`);

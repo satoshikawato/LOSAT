@@ -331,8 +331,11 @@ pub fn strategy_import(words: &[&str]) -> Result<Supplied, String> {
             "the command line prints its {text} in place of a search: no search strategy file is read"
         ))
     };
-    if let Preparsed::Version(_) = losat::web_adapter::preparse(words.get(1..).unwrap_or(&[])) {
-        return prints("version");
+    // A name that is no program is refused below, before the word of a version counts (`start_json`).
+    if Program::parse(words.first().copied().unwrap_or("")).is_ok() {
+        if let Preparsed::Version(_) = losat::web_adapter::preparse(&words[1..]) {
+            return prints("version");
+        }
     }
     match parse_printing(words, None) {
         Ok(Parsed::Command(_, _, Some(supplied))) => Ok(supplied),
@@ -530,7 +533,7 @@ pub fn record_files(words: &[&str]) -> losat::web_adapter::RecordFiles {
 
 /// Makes the process's environment the one that the host gives at this call (WASI's
 /// `environ_get`), at the start of each call that takes an argv (`call_argv` in `lib.rs`: the
-/// `start`, `validate`, `register_inputs`, `run` and `tool` of a run): the host may change `TZ` and
+/// `start`, `validate`, `register_inputs`, `strategy`, `run` and `tool`): the host may change `TZ` and
 /// `BLASTDB` between runs, and a run reads them at its start, as a command line started then
 /// reads its environment (docs/web/abi_v2.md §3; line NP WW4b1 R2, finding 5, 2026-11-28; every
 /// call of the run, line WQA D35, 2026-11-30, so that `validate` finds the files along the run's

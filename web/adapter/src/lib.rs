@@ -80,8 +80,8 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The argv words of a call that takes an argv (`start`, `validate`, `register_inputs`, `run`,
-/// `tool`), read once the process's environment is the one that the host gives at this call
+/// The argv words of a call that takes an argv (`start`, `validate`, `register_inputs`, `strategy`,
+/// `run`, `tool`), read once the process's environment is the one that the host gives at this call
 /// (`run::read_host_environment`, docs/web/abi_v2.md §3): each call of a run finds the files
 /// along the search path of the run's `BLASTDB` and reads the run's `TZ`, not those of an earlier
 /// run of the instance, so `validate` refuses what the run refuses (line WQA D35, 2026-11-30). As

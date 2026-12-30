@@ -502,7 +502,7 @@ function registeredInput(input: InputResponse, frames: RecordFrames, fields: num
  * counts file that BLASTN cannot read has `stat_type` other than `obinary` and `binary`, or an
  * `error`, and the run that names it reports the CLI's own message; the start of `validate` and
  * `run` reads a registry file (kind 2) and reports it where the CLI does; the import of `validate`,
- * `register_inputs` and `run` reads a search strategy file (kind 3) as the CLI's import reads it.
+ * `register_inputs`, `strategy` and `run` reads a search strategy file (kind 3) as the CLI's import reads it.
  */
 export type FileInfo = CountsFileInfo | RegistryFileInfo | StrategyFileInfo;
 
@@ -728,7 +728,7 @@ export class ReactorAbi {
 
   /**
    * What the search strategy file of an argv supplies to its run (ABI v2 §4 `losat_web2_strategy`), or why it supplies nothing
-   * (`StrategyInputsResult`). Each frame of the sequences becomes a Blob as it comes, so that they are never whole in the memory of the worker.
+   * (`StrategyInputsResult`). Each frame of the sequences becomes a Blob as it comes, so that JavaScript never holds them whole (the engine does, during the call).
    */
   strategyInputs(argv: readonly string[]): StrategyInputsResult {
     const parts: [Blob[], Blob[]] = [[], []];

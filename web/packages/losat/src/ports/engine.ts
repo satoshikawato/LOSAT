@@ -438,8 +438,8 @@ export interface StrategyInputs {
 }
 
 /**
- * The answer of `strategyInputs`. `message` is the command line's error of the import (a file that it refuses, the error of
- * `validate`), or a sentence that says that the argv reads no such file: it prints its help or its version in place of a
+ * The answer of `strategyInputs`. `message` is the command line's error of the import (a file that it refuses; the error of
+ * `validate`, where that reads the file: not under `-dryrun`, and it passes `-outfmt 11`), or a sentence that says that the argv reads no such file: it prints its help or its version in place of a
  * search, the command line refuses it before the file is read (the refusal follows), or it has no `-import_search_strategy`.
  */
 export type StrategyInputsResult = { readonly ok: true; readonly inputs: StrategyInputs } | { readonly ok: false; readonly message: string };

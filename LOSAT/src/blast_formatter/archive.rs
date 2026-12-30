@@ -1287,6 +1287,9 @@ impl<'r, 'o> Run<'r, 'o> {
                     .map_err(stop_error)?;
                 own_hits(&inputs, request, &sets, &search.results.alignments())?;
             }
+            if database.is_none() {
+                super::own_record::check_listed(request, self.loaders.first_object())?;
+            }
             let name = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
                 &search,
@@ -1344,7 +1347,7 @@ impl<'r, 'o> Run<'r, 'o> {
             None => super::own_record::hit_ids(request, &alignments, self.loaders.first_object()),
         };
         if structured {
-            // The document keeps the queries of object 1 for the objects after it.
+            // The document can keep the queries of object 1 for the objects after it.
             let Request {
                 queries,
                 subject,
@@ -1387,6 +1390,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 hit_ids: &hit_ids,
             };
             let outcome = doc.object(&obj_args, &mut self.output, diag);
+            doc.keep_queries(queries, &service);
             self.structured = Some(doc);
             return outcome;
         }
@@ -1741,8 +1745,8 @@ fn unwritable(error: SerialError, format: SerialFormat) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-698
 /// `PruneSeqalign` of a Seq-align set to `number`, the hit list size (`m_HitlistSize`): the
 /// Seq-aligns of the first `number` subjects, a new subject where the subject's id (row 1) does
-/// not match the one before or names another record (`HitIds`); a `disc` Seq-align counts as one more and is kept without the
-/// check. NCBI writes the Seq-annot of a query with alignments also when nothing is left.
+/// not match the one before or names another record (`HitIds`); a `disc` Seq-align counts as one
+/// more and is kept without the check. NCBI writes the Seq-annot of a query with alignments also when nothing is left.
 pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(
     set: &[A],
     number: u32,

@@ -639,15 +639,10 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
     // The repeats of the first (2 and 4) find it, as it finds itself.
-    assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
-    assert_eq!(
-        [0, 2, 4].map(|q| scope.query_bioseq_of(id(q))),
-        [Some(0); 3],
-        "the repeats find the first"
-    );
+    let found = |q: usize| scope.queries_holding(id(q));
+    assert_eq!([0, 2, 4].map(found), [0; 3].map(|at| Some(Finds::One(at))));
     // The fourth has the second's id with other letters: the first added of the two.
-    assert_eq!(scope.queries_holding(id(1)), Some(Finds::One(1)));
-    assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
+    assert_eq!([1, 3].map(found), [1; 2].map(|at| Some(Finds::One(at))));
 }
 
 // Fix round 7 of item L2Q of line RG-F3 (2026-12-06): the prefetch reads each Seq-align's subject

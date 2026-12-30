@@ -86,6 +86,8 @@ impl Results {
     /// cut where the id of their first row changes; each query takes the next run when its id is
     /// the run's, else no alignment. NCBI's looser match of two ids (`CSeq_id::Compare`), which
     /// takes `gb|X|` and `gb|X.1|` for one, holds unless two queries have exactly these ids.
+    /// Refused where that does not tell each hit's query: two queries of one id, a hit whose id only
+    /// matches several queries, a run left over.
     /// (`GetResultSet` then gives one empty set when there is no query: `alignments.resize(1)`.)
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:405-468
     // (A null query id, `(*it)->Compare`, is dereferenced only while a run is left.)
@@ -95,9 +97,15 @@ impl Results {
             .map(|align| seq_align_id(*align, 0))
             .collect::<Result<_, _>>()?;
         let query_ids = QueryIds::new(queries.query_ids()?);
+        if query_ids.shared {
+            return Err(Stop::HitsOutOfOrder);
+        }
         let mut runs: Vec<(Range<usize>, &ParsedSeqId)> = Vec::new();
         for (at, &id) in ids.iter().enumerate() {
             let last = runs.last_mut();
+            if last.as_ref().is_none_or(|(_, run)| *run != id) && query_ids.several(id) {
+                return Err(Stop::HitsOutOfOrder);
+            }
             if last.is_some_and(|(_, run)| query_ids.goes_on(id, run)) {
                 runs.last_mut().expect("the run that goes on").0.end = at + 1;
             } else {
@@ -122,9 +130,8 @@ impl Results {
                 None => sets.push(alignments.len()..alignments.len()),
             }
         }
-        // Runs left are no query's, as in NCBI: but not where they come from telling apart ids that
-        // NCBI takes for one.
-        if runs.get(next).is_some_and(|(_, id)| query_ids.has_like(id)) {
+        // NCBI drops the runs left; they are hits of a query.
+        if next < runs.len() {
             return Err(Stop::HitsOutOfOrder);
         }
         Ok(sets)
@@ -293,17 +300,20 @@ struct QueryIds<'a> {
     ids: Vec<Option<&'a ParsedSeqId>>,
     /// The first query of each id.
     first: FxHashMap<&'a ParsedSeqId, usize>,
+    /// Whether two queries have one id.
+    shared: bool,
 }
 
 impl<'a> QueryIds<'a> {
     fn new(ids: Vec<Option<&'a ParsedSeqId>>) -> Self {
         let mut first = FxHashMap::default();
+        let mut shared = false;
         for (at, id) in ids.iter().enumerate() {
             if let Some(id) = *id {
-                first.entry(id).or_insert(at);
+                shared |= *first.entry(id).or_insert(at) != at;
             }
         }
-        QueryIds { ids, first }
+        QueryIds { ids, first, shared }
     }
 
     /// Whether `id` is of the query of `other`: equal, or a match of NCBI's where no query has
@@ -326,10 +336,14 @@ impl<'a> QueryIds<'a> {
         goes_on
     }
 
-    /// Whether a query has exactly `id` and another an id that is not equal but matches it.
-    fn has_like(&self, id: &ParsedSeqId) -> bool {
-        let mut others = self.first.keys().filter(|other| **other != id);
-        self.first.contains_key(id) && others.any(|other| compare(other, id) == Sic::Yes)
+    /// Whether `id` is no query's and matches the ids of several.
+    fn several(&self, id: &ParsedSeqId) -> bool {
+        let matches = || {
+            self.first
+                .keys()
+                .filter(|held| compare(held, id) == Sic::Yes)
+        };
+        !self.first.contains_key(id) && matches().nth(1).is_some()
     }
 
     /// The query of exactly `id`: the first from `from` on, else the first.

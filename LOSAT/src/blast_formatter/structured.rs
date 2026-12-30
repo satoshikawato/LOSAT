@@ -411,6 +411,8 @@ pub(super) struct Document {
     writer: DocWriter,
     head: DocHead,
     stale_queries: Vec<StaleQuery>,
+    /// The queries of object 1, whose records the later rounds show (`own_record::round_query`).
+    first_queries: Option<Queries>,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
     buf: Vec<u8>,
@@ -523,10 +525,10 @@ fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
     }
 }
 
-/// The XML query id and title (`xml_query_identity`) of the query `query`: of its Bioseq (a query Bioseq, the `-subject` Bioseq of a location), of
-/// the Bioseq that the database's loader makes for a location (the ids and title of its
-/// definition line, `ParsedSubject::bioseq_title`), or for a location of a local id that no place
-/// holds the id in FASTA form and no title (`GetSeqIdString` and `GenerateDefline` of the null
+/// The XML query id and title (`xml_query_identity`) of the query `query`: of its Bioseq (a query
+/// Bioseq, the `-subject` Bioseq of a location), of the Bioseq that the database's loader makes for
+/// a location (the ids and title of its definition line, `ParsedSubject::bioseq_title`), or for a
+/// location of a local id that no place holds the id in FASTA form and no title (`GetSeqIdString` and `GenerateDefline` of the null
 /// Bioseq handle are not reached: NCBI's report catches their throw; probe rows `l5_loc_lcl_c_*`
 /// of line RG-F3 item 5L).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
@@ -718,6 +720,7 @@ impl Document {
             writer,
             head,
             stale_queries: Vec::new(),
+            first_queries: None,
             held_iters: Vec::new(),
             buf,
             hit_data: HitData::default(),
@@ -730,6 +733,13 @@ impl Document {
             .database_key
             .as_ref()
             .map(|(name, protein)| (name.as_slice(), *protein))
+    }
+
+    /// Keeps the queries `queries` of object 1 where a later round's object can show their records.
+    pub(super) fn keep_queries(&mut self, queries: Queries, service: &[u8]) {
+        if self.writer.is_xml2() && service == b"psi" {
+            self.first_queries = Some(queries);
+        }
     }
 
     /// The proof of the hits of the object of `args` (`archive::own_hits`).
@@ -776,9 +786,8 @@ impl Document {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
-        // query Bioseqs are the request's. With them, whether a query can have located ids, which
-        // alone `load_names` walks: a `seq-loc-list`'s, or object 1's that a later object's query
-        // Bioseqs are (`QueryEntry::kept`).
+        // query Bioseqs are the request's, or object 1's (`own_record::round_query`). With them,
+        // whether a query can have located ids, which alone `load_names` walks: a `seq-loc-list`'s.
         let (queries, locations): (Vec<QueryEntry<'_>>, bool) = if inputs.seq_loc_list {
             let queries = object_queries(
                 &inputs,
@@ -789,7 +798,11 @@ impl Document {
             (queries, true)
         } else {
             let entries = (request_queries.bioseqs().into_iter())
-                .map(|bioseq| QueryEntry::new(bioseq, self.head.believe))
+                .map(|bioseq| {
+                    let first = self.first_queries.as_ref();
+                    let shown = super::own_record::round_query(first, request_queries, bioseq);
+                    QueryEntry::new(shown, self.head.believe)
+                })
                 .collect();
             (entries, false)
         };

@@ -197,3 +197,112 @@ fn a_location_whose_database_record_was_not_aligned_is_refused() {
     let (status, written, err) = run(&first, "6");
     assert_eq!((status, written), (1, 0), "{err}");
 }
+
+/// The archive `name` of the frozen rows, written by NCBI BLAST+ 2.17.0.
+fn archive(name: &str) -> String {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in/");
+    std::fs::read_to_string(format!("{folder}{name}.asn")).unwrap()
+}
+
+/// The exit status, the bytes written and the messages of `-outfmt format` of the archive `text`.
+fn formatted(text: &str, format: &str) -> (i32, usize, String) {
+    let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    (status, out.len(), String::from_utf8(err).unwrap())
+}
+
+const FORMATS: [&str; 6] = ["0", "5", "6 evalue", "15", "16", "18"];
+
+fn assert_refused(text: &str, formats: &[&str], message: &str) {
+    for format in formats {
+        let (status, written, err) = formatted(text, format);
+        assert_eq!((status, written), (1, 0), "{format}: {err}");
+        assert!(err.contains(message), "{format}: {err}");
+    }
+}
+
+fn assert_written(text: &str, formats: &[&str]) {
+    for format in formats {
+        let (status, written, err) = formatted(text, format);
+        assert!(status == 0 && written > 0, "{format}: {err}");
+    }
+}
+
+// blastp -parse_deflines of one query against two unlike records named gb|AAA00001.1|: the archive
+// holds the second record in both places, both counts are the first's.
+#[test]
+fn one_record_in_the_places_of_two_is_proved() {
+    let lost = "does not hold the sequence of gb|AAA00001.1| ";
+    assert_refused(&archive("own_h1"), &FORMATS, lost);
+}
+
+// blastp -parse_deflines of gb|AAA00001.1| and gb|AAA00003.1| (no hit) against the first query and
+// another protein named gb|AAA00003.1|, in whose place the archive holds the second query.
+#[test]
+fn a_query_without_hits_proves_no_record() {
+    let text = archive("own_h2");
+    let lost = "does not hold the sequence of gb|AAA00003.1| ";
+    assert_refused(&text, &FORMATS, lost);
+    // With the first query's own hit alone the second query has none, and its record is as long as
+    // its location; a longer location is of another sequence.
+    let (before, second) = text.split_at(text.rfind("num_ident").unwrap());
+    let second = second.replacen("value int 130", "value int 150", 1);
+    let own_hit = before.to_owned() + &second.replacen("AAA00003", "AAA00001", 1);
+    assert_written(&own_hit, &FORMATS);
+    assert_refused(&own_hit.replacen("to 199", "to 200", 1), &FORMATS, lost);
+}
+
+// blastp -parse_deflines. own_qdrop: the queries gi|2|gb|AAA00003|, gb|AAA00003| and lcl|3, of
+// which the archive holds the first in the places of the first two. own_qtwice: one query twice.
+#[test]
+fn hits_that_no_one_query_is_told_for_are_refused() {
+    let formats = [&FORMATS[..], &["11"]].concat();
+    for name in ["own_qdrop", "own_qtwice"] {
+        let untold = "does not tell which query each hit is of";
+        assert_refused(&archive(name), &formats, untold);
+    }
+}
+
+// The record of `pir|AB12|` is named `gb||AB12` in the archive: the name alone matches.
+#[test]
+fn an_id_that_only_the_name_of_a_record_matches_is_lost_in_every_format() {
+    let lost = "does not hold the sequence of pir|AB12| ";
+    assert_refused(&archive("kb12id_n_s1"), &FORMATS, lost);
+}
+
+// tblastx -subject -parse_deflines -db_gencode: NCBI's search read the subjects by the standard code.
+#[test]
+fn a_subject_read_by_the_standard_code_is_proved() {
+    assert_written(&archive("own_gencode"), &FORMATS);
+}
+
+// Two objects, the second with unlike -subject records of one id.
+#[test]
+fn unlike_records_of_one_id_in_a_later_object_are_not_written_as_an_archive() {
+    let (status, _, err) = formatted(&archive("own_later"), "11");
+    assert_eq!(status, 1, "{err}");
+    assert!(err.contains("does not hold the sequence of "), "{err}");
+}
+
+#[test]
+fn a_later_round_shows_the_record_of_the_users_query() {
+    let queries = |letters: &str| Queries::BioseqSet(set(&[(B, letters)]));
+    let pssm = |letters: &str| {
+        let text = format!(
+            "PssmWithParameters ::= {{ pssm {{ numRows 28, numColumns 4, query seq {{ id {{ {B} \
+             }}, inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"{letters}\" }} }} }} }}"
+        );
+        Queries::Pssm(read(&text, named::PSSMWITHPARAMETERS))
+    };
+    let (first, other) = (queries("MKOL"), queries("MKVL"));
+    let (round, set_round) = (pssm("MKXL"), queries("MKXL"));
+    let shown = |first: &Queries, round: &Queries| {
+        let bioseq = round.bioseqs()[0];
+        round_query(Some(first), round, bioseq).value().value == first.bioseqs()[0].value().value
+    };
+    assert!(shown(&first, &round));
+    // Another query of the id, and an object that is no later round.
+    assert!(!shown(&other, &round));
+    assert!(!shown(&first, &set_round));
+}

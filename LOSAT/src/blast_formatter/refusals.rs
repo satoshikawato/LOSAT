@@ -111,11 +111,10 @@ pub(crate) enum Refusal {
     /// null pointer or aborts (`report::archive::read::Stop`, the format guess's undecided
     /// answer): what NCBI meets.
     Undecided(&'static str),
-    /// A hit of an object without a database whose sequence the archive does not hold
-    /// (`own_record`): its Seq-id in FASTA form.
+    /// A Seq-id, in FASTA form, whose aligned sequence neither the archive nor its database holds
+    /// (`own_record`): a hit's of an object without a database, or a query's.
     LostSequence(String),
-    /// Hits that are not in the order of the queries, where the queries' Seq-ids match without
-    /// being equal (`Stop::HitsOutOfOrder`).
+    /// Hits whose query the archive does not tell (`Stop::HitsOutOfOrder`).
     HitsOutOfOrder,
     /// A form of a BLAST archive that LOSAT's reader does not read (its text).
     UnreadArchive(String),
@@ -195,9 +194,9 @@ impl Refusal {
                 "the archive does not hold the sequence of {id} that was aligned (another sequence, \
                  or none, is stored under that id); run the search again with the wanted -outfmt"
             ),
-            Refusal::HitsOutOfOrder => "the archive holds the hits of queries with like Seq-ids \
-                 (such as gb|X| and gb|X.1|) in another order than the queries; run the search \
-                 again with the wanted -outfmt"
+            Refusal::HitsOutOfOrder => "the archive does not tell which query each hit is of: \
+                 queries have one Seq-id or like ones (such as gb|X| and gb|X.1|), or the hits are \
+                 in another order than the queries; run the search again with the wanted -outfmt"
                 .to_string(),
             Refusal::UnreadArchive(text) => format!(
                 "a BLAST archive in a form that LOSAT does not read is not supported by LOSAT's \

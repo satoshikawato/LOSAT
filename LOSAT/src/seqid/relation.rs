@@ -497,6 +497,12 @@ pub(crate) fn weak_match_holds_with(
     weak_match_with(reported, query, blockers) == Some(true)
 }
 
+/// Whether NCBI's weak match takes `held` for `id`, or may: a `pir` or `prf` accession alone and a
+/// name, whichever handles block it.
+pub(crate) fn weak_match_may_hold(id: &ParsedSeqId, held: &ParsedSeqId) -> bool {
+    weak_match_with(id, held, NameBlockers::Unknown) != Some(false)
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1507
 /// NCBI's weak match of the pair of [`weak_match_holds_with`]: `Some(true)` where it surely takes
 /// `query`'s id, `Some(false)` where it surely does not, and `None` where only the name lookup of

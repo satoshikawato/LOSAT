@@ -864,9 +864,8 @@ fn acknowledged_text<'i>(
 /// `first_own` ([`OwnKeys::of`]), where that Bioseq is equal to it (`equal` of its position): a
 /// Bioseq added to the scope after an equal one of its ids. The scope takes one of the two for
 /// those ids (the one it resolved first, else the first added), whose names and letters are the
-/// same, so the later adds no ids to `index`. The one test of the `-subject` Bioseqs' adds
-/// (`scope_index`) and the query Bioseqs' (`ScopeBioseqs::add_query_bioseq`), each with the keys
-/// that its add makes. It asks the own keys alone (`ScopeIndex::finds_itself`), which is
+/// same, so the later adds no ids to `index`. The test of the query Bioseqs' adds
+/// (`ScopeBioseqs::add_query_bioseq`), with the keys that its add makes. It asks the own keys alone (`ScopeIndex::finds_itself`), which is
 /// `ScopeIndex::finds` wherever an equal Bioseq is found: an index holds a Bioseq only by the ids
 /// of its add, so an equal one holds the id itself under each of its own keys, and an id with no
 /// own key has no weak key (a text Seq-id with neither accession nor name, or none of a text
@@ -1293,17 +1292,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     ) -> Option<Option<Finds>> {
         let found = self.queries_holding_at(display, moment);
         (!or_later || found == self.queries_holding_at(display, None)).then_some(found)
-    }
-
-    /// The one query Bioseq of the request that NCBI's scope finds for `id` (`queries_holding`):
-    /// the first added of those that hold it, an earlier one equal to it where it repeats one
-    /// (`add_query_bioseq`); `None` where none or several (`ScopeIndex::finds_added`) do.
-    #[cfg(test)]
-    pub(super) fn query_bioseq_of(&self, id: &ParsedSeqId) -> Option<usize> {
-        match self.queries_holding(id)? {
-            Finds::One(at) => Some(at),
-            Finds::Several => None,
-        }
     }
 
     /// Whether the query `q` is a location.
@@ -5784,6 +5772,18 @@ pub(super) fn print_object(
             } else {
                 query_row
             };
+            // A subject whose lookup throws: NCBI's row has the ids of the hit before.
+            if rows.last_found().is_some()
+                && subjects.sources[s_idx].load_throws().is_some()
+                && spec.has_any(&SUBJECT_ID_FIELDS)
+            {
+                sink.write(&out)?;
+                sink.flush()?;
+                return Err(refused(
+                    "a hit whose Seq-id finds no sequence in the database, after another hit \
+                     whose ids NCBI BLAST+ writes for it",
+                ));
+            }
             // The texts of the row's lookups of the taxonomy database follow the rows before it.
             post_row_texts(sink, &mut out, names.as_ref(), &spec, &writer, &subject)?;
             // A row where NCBI has no result ends the run after the bytes before its stop
@@ -5845,6 +5845,17 @@ pub(super) fn print_object(
     }
     Ok(())
 }
+
+/// The fields that hold a row's subject ids.
+const SUBJECT_ID_FIELDS: [TabularField; 7] = [
+    TabularField::SubjectSeqId,
+    TabularField::SubjectAccession,
+    TabularField::SubjectAccessionVersion,
+    TabularField::SubjectGi,
+    TabularField::SubjectAllSeqIds,
+    TabularField::SubjectAllAccessions,
+    TabularField::SubjectAllGis,
+];
 
 /// The refusal of queries given as locations that NCBI BLAST+ asks its servers for.
 const LOCATED_ELSEWHERE: &str =

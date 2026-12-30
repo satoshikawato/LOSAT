@@ -1035,8 +1035,7 @@ fn the_queries_of_each_form_are_read() {
         &format!("Blast4-get-search-results-reply ::= {{ alignments {{ {align} }} }}"),
     ));
     assert_eq!(results.alignment_sets(&locs.queries), Ok(vec![0..1, 1..1]));
-    // Two versions of a record are two queries; an id that no query has exactly goes to the one
-    // that it matches.
+    // Two versions of a record are two queries.
     let gb = |version: &str| format!("genbank {{ accession \"ABC12345\"{version} }}");
     let versions = request(
         &format!(
@@ -1056,14 +1055,22 @@ fn the_queries_of_each_form_are_read() {
             aligns.join(", ")
         );
         let results = Results::from_value(value(named::BLAST4_GET_SEARCH_RESULTS_REPLY, &text));
-        results.alignment_sets(&versions.queries).unwrap()
+        results.alignment_sets(&versions.queries)
     };
     let (one, two) = (gb(", version 1"), gb(", version 2"));
-    assert_eq!(sets(&[one.clone(), one.clone(), two.clone()]), [0..2, 2..3]);
-    assert_eq!(sets(&[gb(""), one.clone(), two.clone()]), [0..2, 2..3]);
-    assert_eq!(sets(&[one.clone(), gb(""), one]), [0..3, 3..3]);
-    assert_eq!(sets(&[two]), [0..0, 0..1]);
-    assert_eq!(sets(&[gb(""), gb("")]), [0..2, 2..2]);
+    let both = [one.clone(), one.clone(), two.clone()];
+    assert_eq!(sets(&both), Ok(vec![0..2, 2..3]));
+    assert_eq!(sets(&[two.clone()]), Ok(vec![0..0, 0..1]));
+    // An id that matches both queries, a run in another order and a run of no query.
+    let untold = Err(Stop::HitsOutOfOrder);
+    assert_eq!(sets(&[gb("")]), untold);
+    assert_eq!(sets(&[one.clone(), gb(""), two.clone()]), untold);
+    assert_eq!(sets(&[two, one.clone()]), untold);
+    assert_eq!(sets(&[one, "local str \"r\"".to_string()]), untold);
+    // Two queries of one id: where the hits of the first end is not in the archive.
+    let twice = "seq-loc-list { whole local str \"q\", whole local str \"q\" }";
+    let twice = request(twice, "database \"db\"", "");
+    assert_eq!(results.alignment_sets(&twice.queries), untold);
     let null_first = request(
         "seq-loc-list { null NULL, int { from 0, to 9, id local str \"q\" } }",
         "database \"db\"",

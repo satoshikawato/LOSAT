@@ -255,6 +255,14 @@ impl Request {
             || (program == b"tblastn" && self.service == b"rpsblast")
     }
 
+    /// Whether the queries of the program are nucleotide sequences.
+    pub(crate) fn query_is_nucleotide(&self) -> bool {
+        match self.program.as_slice() {
+            b"blastn" | b"blastx" | b"tblastx" => true,
+            program => program == b"tblastn" && self.service == b"rpsblast",
+        }
+    }
+
     /// Whether the program translates the query (`Blast_QueryIsTranslated` of the program type that
     /// `NetworkProgram2BlastProgramType` gives the program and service), which decides the frames
     /// of the masks; NCBI aborts on the `rpsblast` service with a program other than `blastp`,

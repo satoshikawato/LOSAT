@@ -216,10 +216,8 @@ pub(super) fn print_object(
             let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
             match query_id {
                 None => {
-                    // The sequence that NCBI's scope gives for the Seq-aligns' query id: a
-                    // location's block's (the split of the results); for a query Bioseq's result
-                    // also an earlier query Bioseq that holds the id (archive `l5_l2_na` of line
-                    // RG-F3 item L2Q: `@SQ` and the records are that one's).
+                    // The query of the Seq-aligns (`ScopeBioseqs::row_query`): for a location its
+                    // block's (the split of the results).
                     let row = scope.row_query(q, id, &mut lookups, &scope_inputs, &mut subjects)?;
                     let block_sequence = lookups
                         .entry(&queries, row)

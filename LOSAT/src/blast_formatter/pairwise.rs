@@ -1889,9 +1889,8 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            // The sequence that NCBI's scope gives for the row's query id, for a query Bioseq's
-            // result too (a Seq-align id that an earlier query Bioseq holds as well reads that
-            // one's letters: archive `l5_l2_na` of line RG-F3 item L2Q). A located row's query id
+            // The query of the row: the result's own, or for a location with a database the
+            // sequence that NCBI's scope gives for the row's query id. A located row's query id
             // Matches its block's location id (the split of the results): an id that NCBI asks no
             // server for (local, or of the database SRA) only as itself, which finds the block's
             // own query; another id that no place holds goes to NCBI's servers, which

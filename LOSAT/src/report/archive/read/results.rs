@@ -123,9 +123,7 @@ impl Results {
         // Runs left are no query's, as in NCBI: but not where they come from telling apart ids that
         // NCBI takes for one.
         if runs.get(next).is_some_and(|(_, id)| query_ids.has_like(id)) {
-            return Err(Stop::Undefined(
-                "alignments of queries whose Seq-ids match, in another order than the queries",
-            ));
+            return Err(Stop::HitsOutOfOrder);
         }
         Ok(sets)
     }

@@ -1060,16 +1060,7 @@ impl<'r, 'o> Run<'r, 'o> {
             })
             .map_err(stop_error)?;
         let alignments = search.results.alignments();
-        let hit_ids = match database {
-            Some(_) => HitIds::default(),
-            None => own_hits(
-                request,
-                &sets,
-                &alignments,
-                search_options,
-                (self.formatter_options.as_ref(), &self.loaders),
-            )?,
-        };
+        let ids_tell = HitIds::default();
         let iteration = Self::iteration(self.psi_step, search_options.program);
         let args = super::structured::ObjectArgs {
             queries: &request.queries,
@@ -1087,7 +1078,12 @@ impl<'r, 'o> Run<'r, 'o> {
             iteration,
             subject_index: &self.subject_index,
             seq_ids: search.seq_ids,
+            hit_ids: &ids_tell,
+        };
+        let hit_ids = document.own_hits(&args, request)?;
+        let args = super::structured::ObjectArgs {
             hit_ids: &hit_ids,
+            ..args
         };
         document.object(&args, &mut self.output, diag)?;
         Ok(Formatted {
@@ -1260,16 +1256,36 @@ impl<'r, 'o> Run<'r, 'o> {
                 .expect("the options of the first search object")
                 .matrix_name = Some(matrix);
         }
+        let ids_tell = HitIds::default();
+        let iteration = Self::iteration(self.psi_step, search_options.program);
+        let inputs = super::tabular::ObjectInputs {
+            settings: self.settings,
+            options: search_options,
+            believe: self.options.parse_deflines,
+            choice: &formatting.choice,
+            formatter: self
+                .formatter_options
+                .as_ref()
+                .expect("the options of the first search object"),
+            matrix_name: matrix_name.as_deref(),
+            hitlist: self.hitlist as u32,
+            database: database.map(|database| (database.name.as_slice(), &database.db)),
+            taxdb: &self.taxdb,
+            loaders: &self.loaders,
+            iteration,
+            subject_index: &self.subject_index,
+            seq_ids: search.seq_ids,
+            seq_loc_list: matches!(request.queries, Queries::SeqLocList(_)),
+            hit_ids: &ids_tell,
+        };
         if formatting.choice.number == output_format::ARCHIVE_FORMAT {
             // The queries that are locations are looked up (`archive_out::located_endpoint`).
-            if database.is_none() && request.queries.seq_locs().next().is_some() {
+            if request.queries.seq_locs().next().is_some() {
                 let sets = search
                     .results
                     .alignment_sets(&request.queries)
                     .map_err(stop_error)?;
-                let alignments = search.results.alignments();
-                let of_run = (self.formatter_options.as_ref(), &self.loaders);
-                own_hits(request, &sets, &alignments, search_options, of_run)?;
+                own_hits(&inputs, request, &sets, &search.results.alignments())?;
             }
             let name = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
@@ -1323,17 +1339,10 @@ impl<'r, 'o> Run<'r, 'o> {
         }
         let alignments = search.results.alignments();
         let hit_ids = match database {
+            _ if structured || reported => own_hits(&inputs, request, &sets, &alignments)?,
             Some(_) => HitIds::default(),
-            None if structured || reported => own_hits(
-                request,
-                &sets,
-                &alignments,
-                search_options,
-                (self.formatter_options.as_ref(), &self.loaders),
-            )?,
             None => super::own_record::hit_ids(request, &alignments, self.loaders.first_object()),
         };
-        let iteration = Self::iteration(self.psi_step, search_options.program);
         if structured {
             // The document keeps the queries of object 1 for the objects after it.
             let Request {
@@ -1383,24 +1392,8 @@ impl<'r, 'o> Run<'r, 'o> {
         }
         if reported {
             let inputs = super::tabular::ObjectInputs {
-                settings: self.settings,
-                options: search_options,
-                believe: self.options.parse_deflines,
-                choice: &formatting.choice,
-                formatter: self
-                    .formatter_options
-                    .as_ref()
-                    .expect("the options of the first search object"),
-                matrix_name: matrix_name.as_deref(),
-                hitlist: self.hitlist as u32,
-                database: database.map(|database| (database.name.as_slice(), &database.db)),
-                taxdb: &self.taxdb,
-                loaders: &self.loaders,
-                iteration,
-                subject_index: &self.subject_index,
-                seq_ids: search.seq_ids,
-                seq_loc_list: matches!(request.queries, Queries::SeqLocList(_)),
                 hit_ids: &hit_ids,
+                ..inputs
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
             // The `@PG` line's command line, the run's (`OpenFiles::cmdline_args`): the process's
@@ -1759,22 +1752,20 @@ pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(
     Ok(set[..kept].to_vec())
 }
 
-/// `own_record::prove` of an object without a database.
-fn own_hits(
+/// The proof of the object's hits before its first byte (`own_record`), and which are of one hit.
+pub(super) fn own_hits(
+    inputs: &super::tabular::ObjectInputs<'_>,
     request: &Request,
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
-    options: &BuiltOptions,
-    (formatter, loaders): (Option<&FormatterOptions>, &super::tabular::LoaderRun),
 ) -> anyhow::Result<HitIds> {
-    let ungapped = formatter.is_some_and(|options| !options.gapped);
-    super::own_record::prove(
-        request,
-        sets,
-        alignments,
-        (ungapped, loaders.first_object()),
-        &super::tabular::genetic_codes(options),
-    )
+    if inputs.database.is_some() {
+        if inputs.seq_loc_list {
+            super::own_record::prove_located(inputs, request, sets, alignments)?;
+        }
+        return Ok(HitIds::default());
+    }
+    super::own_record::prove(inputs, request, sets, alignments)
 }
 
 /// `prune_seqalign` as the number of Seq-aligns it keeps (the first ones of `set`), each of which
@@ -2304,7 +2295,7 @@ fn read_error(error: ReadError) -> anyhow::Error {
 /// Where NCBI's code stops on the archive (`Stop`), as the run ends there: the serial exceptions
 /// of a CHOICE or an unset member are `invalid_archive` (the loop's `catch`); an exception is
 /// `exception_error`'s; a null pointer (an element stated as `NULL` in a list too), an `abort`
-/// and a read of memory the input does not decide are refused.
+/// and a read of memory the input does not decide are refused, and hits out of the queries' order.
 pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
     match stop {
         Stop::Exception(exception) => exception_error(&exception),
@@ -2313,6 +2304,7 @@ pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
             Refusal::Undecided(what).into()
         }
         Stop::NullElement => Refusal::Undecided("an element stated as NULL in a list").into(),
+        Stop::HitsOutOfOrder => Refusal::HitsOutOfOrder.into(),
     }
 }
 

@@ -490,7 +490,7 @@ fn a_weak_match_that_may_be_held_leaves_the_choice_open() {
     let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
     let choice = |ids: &[ParsedSeqId], holders: &[usize], sure: &[bool]| {
         let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
-        weak_match_choice_of(&held, |at| sure[at], |_| None)
+        weak_match_choice_of(&held, |at| sure[at])
     };
     let versions = ids(&["gb|LOCUSV.1|", "gb|LOCUSV.3|"]);
     assert_eq!(choice(&versions, &[0, 1], &[true, true]), Some(1));
@@ -2038,68 +2038,6 @@ fn only_packed_pir_or_prf_accessions_alone_ask_the_blockers_of_the_name_only_tre
         names.finds_with(&id("pir|AB12|"), NameBlockers::Known(&held, held.now())),
         Some(Finds::One(0))
     );
-}
-
-// The walk of [`weak_match_ends_of`] where the records' places are known, against the walks of
-// every order that those places allow: a record lies after each one made before its first place
-// (`RecordPlace::from`). The ends given hold those of all these walks, and no other where each
-// record has one place.
-#[test]
-fn known_places_leave_the_ends_of_the_orders_they_allow() {
-    let kinds = [0, 1]
-        .into_iter()
-        .flat_map(|tree| [None, Some(1), Some(2)].map(|version| (tree, version)));
-    let kinds: Vec<HandleRank> = kinds
-        .map(|(tree, version)| HandleRank {
-            tree,
-            version,
-            order: 7,
-        })
-        .collect();
-    let orders: Vec<[usize; 3]> = vec![
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
-    ];
-    for code in 0..kinds.len().pow(3) * 6 {
-        let (code, from) = (code / 6, [0, code % 2, code / 2 % 3]);
-        let held = [code, code / 6, code / 36].map(|at| kinds[at % 6]);
-        let mut walked: Vec<Option<usize>> = orders
-            .iter()
-            .filter(|order| {
-                let at = |handle: usize| order.iter().position(|&each| each == handle);
-                (0..3).all(|later| (0..from[later]).all(|made| at(made) < at(later)))
-            })
-            .map(|order| {
-                let mut taken: Option<usize> = None;
-                for &at in order {
-                    if !taken.is_some_and(|taken| better_handle(held[taken], held[at])) {
-                        taken = Some(at);
-                    }
-                }
-                taken
-            })
-            .collect();
-        walked.sort_unstable();
-        walked.dedup();
-        let place = |nth: usize| {
-            Some(RecordPlace {
-                nth,
-                from: from[nth],
-            })
-        };
-        let ends = weak_match_ends_of(&held, |_| true, place);
-        assert!(
-            walked.iter().all(|end| ends.contains(end)),
-            "{held:?} {from:?}"
-        );
-        if from == [0, 1, 2] {
-            assert_eq!(ends, walked, "{held:?}");
-        }
-    }
 }
 
 // Line DBID item s7v, review 18 B1 (row db.x7.s7.v.bn.lcn.f2; probes `R/ad158/s7v/rv18/p` and

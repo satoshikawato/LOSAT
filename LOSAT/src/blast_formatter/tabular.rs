@@ -1475,6 +1475,7 @@ type LoaderDatabase = (Vec<u8>, bool);
 
 /// The ids of a sequence loaded in the current archive object, held until [`LoaderRun::next_object`]
 /// builds the earlier-object lookup tables for a subsequent object.
+#[derive(Clone)]
 enum PendingLoad {
     Subject(Arc<ParsedSubject>),
     #[cfg(test)]
@@ -1533,7 +1534,7 @@ const MAP_HANDLES: usize = 1000;
 /// Interior state of [`LoaderRun`]. Current-object loads and handle lookups stay in flat deferred
 /// lists and are indexed into `earlier`, `handles` and `families` only when `next_object` begins a
 /// later archive object, so single-object archives and the final object pay no map-building cost.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct LoaderState {
     /// Distinct `(database name, is_protein)` loaders seen in this run, indexed by slot.
     databases: Vec<LoaderDatabase>,
@@ -1706,7 +1707,7 @@ impl LoaderState {
 /// data source's cache of 10 blobs. The families that the earlier loads met come first in an
 /// order that LOSAT does not decide (`decide_mixed_alternatives`). An object without a database
 /// adds nothing.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
     /// The archive objects begun so far (`next_object`; 0 before the first, as in a test).
@@ -4620,7 +4621,7 @@ fn molecule_protein(molecule: i64) -> bool {
 // NCBI reference (598d8ae6): c++/include/objects/seq/Seq_inst.hpp:97-100
 /// Whether `bioseq` is a protein (`CSeq_inst::IsAa`: its `inst.mol` is `aa`). A Bioseq of the
 /// molecule `other` or none is neither this nor a nucleotide sequence (`bioseq_protein`).
-fn bioseq_aa(bioseq: Bioseq<'_>) -> bool {
+pub(super) fn bioseq_aa(bioseq: Bioseq<'_>) -> bool {
     molecule_aa(bioseq.molecule())
 }
 
@@ -5928,13 +5929,12 @@ pub(super) enum Located<'r> {
 /// and title of its definition line that holds the Seq-id (`GetBioseq` with the Seq-id as its
 /// target), the whole sequence's length and letters, the database's residue type. Its load takes
 /// the scope's places as a subject's (`Subjects::load_query`) and the volume's lookups of its
-/// taxids as a subject's load (`query_load_texts`). The `-subject` Bioseq that the scope finds for
-/// the Seq-id (`id_scope::ScopeIndex::finds`) is the query itself. A Seq-id that neither holds is
+/// taxids as a subject's load (`query_load_texts`). The `-subject` Bioseq of exactly
+/// the Seq-id is the query itself. A Seq-id that neither holds is
 /// `Located::Elsewhere`. Refused in the formats `format`: a sequence with taxids where the
 /// taxonomy database's lookups throw (`TaxdbRun::load_throws`), with a title that the reader
-/// repairs, a database sequence without a parsed definition line, and a Seq-id that names several
-/// `-subject` Bioseqs. Where the order of the object's lookups decides which `-subject` Bioseq a
-/// Seq-id names, `replay` gives them, and takes the scope after them ([`SubjectScope`]).
+/// repairs, a database sequence without a parsed definition line, and a Seq-id under
+/// which the `-subject` records hold another sequence (`own_record::OwnRecords::located`).
 pub(super) fn located_queries<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],

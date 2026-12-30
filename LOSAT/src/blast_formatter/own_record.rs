@@ -12,13 +12,17 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::refusals::Refusal;
-use super::tabular::map_sequence;
+use super::tabular::{
+    bioseq_aa, genetic_codes, map_sequence, object_queries, prefetch_object, prefetches,
+    LetterCache, ObjectInputs, QueryLookups, ScopeBioseqs, SubjectSource, Subjects,
+};
+use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::{Bioseq, Request};
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::seqalign_read::{iter_set, ReadAlign};
-use crate::report::tabular_seqalign::{pair_denseg, GeneticCodes, RowLetters};
+use crate::report::serial::seqalign_read::{iter_set, PairDenseg, ReadAlign};
+use crate::report::tabular_seqalign::{pair_denseg, row_extent, GeneticCodes, RowLetters};
 use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::relation::{weak_match_holds_with, NameBlockers};
 use crate::seqid::ParsedSeqId;
@@ -256,12 +260,14 @@ fn lost(id: &ParsedSeqId) -> anyhow::Error {
 /// search replaces, or an ambiguous one, may count or not. A row whose id is not shared reads no
 /// letter; a Seq-align without a count, or that the formats cannot read, is left to them.
 pub(super) fn prove(
+    inputs: &ObjectInputs<'_>,
     request: &Request,
     sets: &[Range<usize>],
     alignments: &[V<'_>],
-    (ungapped, first_object): (bool, bool),
-    codes: &GeneticCodes,
 ) -> Result<HitIds> {
+    let first_object = inputs.loaders.first_object();
+    let (ungapped, codes) = (!inputs.formatter.gapped, genetic_codes(inputs.options));
+    let nucleotide_query = inputs.options.program.query_is_nucleotide();
     let subjects = request.subject.bioseqs();
     let mut queries: Vec<Option<Bioseq<'_>>> =
         request.queries.bioseqs().into_iter().map(Some).collect();
@@ -287,6 +293,10 @@ pub(super) fn prove(
             else {
                 continue;
             };
+            // A protein under a nucleotide query's id is another sequence too.
+            if nucleotide_query && bioseq_aa(query) {
+                return Err(lost(align.seq_id(0).unwrap_or(id)));
+            }
             if !records.shared(q, located, id, own) {
                 continue;
             }
@@ -300,7 +310,7 @@ pub(super) fn prove(
                 Own::Query(at) => records.queries[at].unwrap_or(query),
                 Own::Subject(at) => records.subjects[at],
             };
-            let range = identical(&align, [query, subject], &mut maps, codes);
+            let range = identical(&align, [query, subject], &mut maps, &codes);
             if !range.is_some_and(|(low, high)| (low..=high).contains(&count)) {
                 return Err(lost(id));
             }
@@ -314,6 +324,82 @@ pub(super) fn hit_ids(request: &Request, alignments: &[V<'_>], first_object: boo
     let queries = request.queries.bioseqs().into_iter().map(Some).collect();
     let records = OwnRecords::new(queries, request.subject.bioseqs(), first_object);
     HitIds::of(&records, alignments)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
+/// [`prove`] for the queries that are locations in an object with a database: NCBI's formatter
+/// takes the database's record of a location's id as the query, also where the query was another
+/// sequence. The lookups are the report's own, in its order, on a copy of the run's loaders (the
+/// report makes them again); where one fails, the report itself ends there.
+pub(super) fn prove_located(
+    inputs: &ObjectInputs<'_>,
+    request: &Request,
+    sets: &[Range<usize>],
+    alignments: &[V<'_>],
+) -> Result<()> {
+    let loaders = inputs.loaders.clone();
+    let inputs = &ObjectInputs {
+        loaders: &loaders,
+        ..*inputs
+    };
+    let format = inputs.formats();
+    let listed = request.subject.bioseqs();
+    let (Ok(queries), Ok(limit)) = (
+        object_queries(inputs, &request.queries, &listed, format),
+        crate::blastinput::app::prefetch_seqs_limit(),
+    ) else {
+        return Ok(());
+    };
+    let scope = ScopeBioseqs::of_object(inputs, &queries, &listed, sets, alignments);
+    let (mut subjects, mut lookups) = (Subjects::default(), QueryLookups::new());
+    if sets.len() > queries.len()
+        || (prefetches(limit, sets)
+            && prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None).is_err())
+    {
+        return Ok(());
+    }
+    let (of_scope, codes) = (inputs.scope(), genetic_codes(inputs.options));
+    let mut cache = LetterCache::new(format);
+    // The counts of rpsblast and rpstblastn leave out the letters that the search masked.
+    let masked = matches!(
+        inputs.options.program,
+        EProgram::RpsBlast | EProgram::RpsTblastn
+    );
+    let ungapped = !inputs.formatter.gapped;
+    for (q, set) in sets.iter().enumerate() {
+        subjects.begin_query();
+        if (lookups.block_query(&scope, q, &of_scope, &mut subjects)).is_err() {
+            return Ok(());
+        }
+        for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
+            let (Ok(query), Ok(id)) = (align.seq_id(0), align.seq_id(1)) else {
+                continue;
+            };
+            let count = align.scores().map_or(-1, |scores| scores.num_ident);
+            let row = scope.row_query(q, query, &mut lookups, &of_scope, &mut subjects);
+            let (Ok(at), Ok(subject)) = (row, subjects.index_of(inputs, &scope, id)) else {
+                return Ok(());
+            };
+            let (entry, source) = (lookups.entry(&queries, at), &subjects.sources[subject]);
+            if count < 0 || !entry.found() || matches!(source, SubjectSource::NoBioseq(_)) {
+                continue;
+            }
+            let protein =
+                source.found_protein(&listed, &queries, inputs.database.map(|(_, db)| db));
+            let nucleotide = [!entry.found_protein(), !protein];
+            let range = converted(&align, nucleotide).and_then(|pair| {
+                let codes = codes.display_for_widths(pair.widths);
+                let (range, plus) = (row_extent(&pair, 1), Some([true; 2]));
+                let row = (at, entry);
+                let letters = cache.letters(range, plus, codes, &scope, inputs, source, row);
+                letters_alike(&pair, nucleotide, &letters.ok()?)
+            });
+            if !range.is_some_and(|(low, high)| (masked || low <= count) && count <= high) {
+                return Err(lost(query));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The least and the most identical letters of the records `bioseqs` along `align`; `None` where
@@ -336,29 +422,40 @@ fn identical<'r>(
         return None;
     };
     let nucleotide = [!query.is_protein(), !subject.is_protein()];
-    let pair = align
-        .converted_dense_seg(nucleotide[0] && nucleotide[1])
-        .ok()?;
-    // A row of width 3 is a translated nucleotide record, the other row then a protein or another.
-    let translated = pair.widths.map(|width| width == 3);
-    let molecules_fit = match translated {
-        [false, false] => nucleotide[0] == nucleotide[1],
-        _ => nucleotide == translated,
-    };
-    if !molecules_fit {
-        return None;
-    }
-    let denseg = pair_denseg(&pair);
-    let mut buffers = MapBuffers::default();
-    let aln = AlnMap::new_in(&denseg, &mut buffers).ok()?;
+    let pair = converted(align, nucleotide)?;
     let letters = RowLetters {
         query: map_sequence(Some(query)),
         subject: map_sequence(Some(subject)),
         codes: codes.display_for_widths(pair.widths),
     };
+    letters_alike(&pair, nucleotide, &letters)
+}
+
+/// The Dense-seg of `align` between records of which `nucleotide` says whether each is one; `None`
+/// where it is not of such records.
+fn converted(align: &ReadAlign<'_>, nucleotide: [bool; 2]) -> Option<PairDenseg> {
+    let pair = align.converted_dense_seg(nucleotide == [true; 2]).ok()?;
+    // A row of width 3 is a translated nucleotide record, the other row then a protein or another.
+    let molecules_fit = match pair.widths.map(|width| width == 3) {
+        [false, false] => nucleotide[0] == nucleotide[1],
+        translated => nucleotide == translated,
+    };
+    molecules_fit.then_some(pair)
+}
+
+/// The least and the most identical letters of `letters` along `pair`; `None` where they do not
+/// read.
+fn letters_alike(
+    pair: &PairDenseg,
+    nucleotide: [bool; 2],
+    letters: &RowLetters<'_>,
+) -> Option<(i64, i64)> {
+    let denseg = pair_denseg(pair);
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).ok()?;
     let mut rows = [Vec::new(), Vec::new()];
     for (row, out) in rows.iter_mut().enumerate() {
-        aln.whole_aln_letters(row, &letters, out).ok()?;
+        aln.whole_aln_letters(row, letters, out).ok()?;
     }
     let [one, other] = rows;
     if one.len() != other.len() {

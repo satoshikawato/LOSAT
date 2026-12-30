@@ -151,3 +151,38 @@ fn ids_that_match_are_one_hit_where_they_name_one_record() {
     // With a database no record is held here: the ids tell.
     assert!(HitIds::default().same(ids[0], ids[1]));
 }
+
+// The located queries of an object with a database (`prove_located`): `e6_one_c`'s query
+// `gb|AB000011.1|` is the database's record of that id, as its counts of identities say. With
+// another count the database's record is not the sequence that was aligned, and nothing is written.
+#[test]
+fn a_location_whose_database_record_was_not_aligned_is_refused() {
+    let archive = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/e6_one_c.asn"
+    );
+    let db = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/db/s3gt"
+    );
+    let text = std::fs::read_to_string(archive).unwrap();
+    let text = text.replace("\"in/db/s3gt\"", &format!("\"{db}\""));
+    let run = |text: &str, format: &str| {
+        let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+        (status, out.len(), String::from_utf8(err).unwrap())
+    };
+    let other = text.replacen("value int 390", "value int 389", 1);
+    assert_ne!(text, other);
+    for format in ["0", "5", "6 qseqid", "11", "15", "17", "18"] {
+        let (status, written, err) = run(&text, format);
+        assert!(status == 0 && written > 0, "{format}: {err}");
+        let (status, written, err) = run(&other, format);
+        assert_eq!((status, written), (1, 0), "{format}: {err}");
+        assert!(
+            err.contains("does not hold the sequence of gb|AB000011.1|"),
+            "{format}: {err}"
+        );
+    }
+}

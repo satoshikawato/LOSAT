@@ -23,6 +23,7 @@ use super::archive::{
     psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
+use super::own_record::HitIds;
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
@@ -46,7 +47,7 @@ use crate::ncbi_app::Diag;
 use crate::report::archive::bioseq::SeqLocStrand;
 use crate::report::archive::read::options::{BuiltOptions, EProgram};
 use crate::report::archive::read::queries::RenderError;
-use crate::report::archive::read::request::{Bioseq, Queries, Subject};
+use crate::report::archive::read::request::{Bioseq, Queries, Request, Subject};
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
@@ -346,6 +347,27 @@ impl DocHead {
         }
     }
 
+    /// The inputs of the object of `args` in this document.
+    fn inputs<'a>(&'a self, args: &ObjectArgs<'a>) -> ObjectInputs<'a> {
+        ObjectInputs {
+            settings: args.settings,
+            options: args.options,
+            believe: self.believe,
+            choice: &self.choice,
+            formatter: &self.formatter,
+            matrix_name: self.matrix_name.as_deref().map(str::as_bytes),
+            hitlist: self.hitlist,
+            database: args.database.map(|db| (self.db_name.as_slice(), db)),
+            taxdb: args.taxdb,
+            loaders: args.loaders,
+            iteration: args.iteration,
+            subject_index: args.subject_index,
+            seq_ids: args.seq_ids,
+            seq_loc_list: matches!(args.queries, Queries::SeqLocList(_)),
+            hit_ids: args.hit_ids,
+        }
+    }
+
     fn update_matrix(&mut self, matrix: &[u8]) {
         let name = String::from_utf8_lossy(matrix).into_owned();
         if self.matrix_name.as_deref() == Some(name.as_str()) {
@@ -435,7 +457,7 @@ pub(super) struct ObjectArgs<'a> {
     /// What the reader saw of the object's Seq-ids (`tabular::ObjectInputs::seq_ids`).
     pub(super) seq_ids: SeqIdsRead,
     /// Which subject ids are of one hit (`tabular::ObjectInputs::hit_ids`).
-    pub(super) hit_ids: &'a super::own_record::HitIds,
+    pub(super) hit_ids: &'a HitIds,
 }
 
 /// Publication reference string by BLAST task (`s_GetBlastPublication`).
@@ -710,6 +732,12 @@ impl Document {
             .map(|(name, protein)| (name.as_slice(), *protein))
     }
 
+    /// The proof of the hits of the object of `args` (`archive::own_hits`).
+    pub(super) fn own_hits(&self, args: &ObjectArgs<'_>, request: &Request) -> Result<HitIds> {
+        let inputs = self.head.inputs(args);
+        super::archive::own_hits(&inputs, request, args.sets, args.alignments)
+    }
+
     /// Formats one search object inside the open document (`blast_formatter.cpp:453-489`).
     pub(super) fn object(
         &mut self,
@@ -744,23 +772,7 @@ impl Document {
             Some(_) => Vec::new(),
             None => args.subject.bioseqs(),
         };
-        let inputs = ObjectInputs {
-            settings: args.settings,
-            options: args.options,
-            believe: self.head.believe,
-            choice: &self.head.choice,
-            formatter: &self.head.formatter,
-            matrix_name: self.head.matrix_name.as_deref().map(str::as_bytes),
-            hitlist: self.head.hitlist,
-            database: args.database.map(|db| (self.head.db_name.as_slice(), db)),
-            taxdb: args.taxdb,
-            loaders: args.loaders,
-            iteration: args.iteration,
-            subject_index: args.subject_index,
-            seq_ids: args.seq_ids,
-            seq_loc_list: matches!(request_queries, Queries::SeqLocList(_)),
-            hit_ids: args.hit_ids,
-        };
+        let inputs = self.head.inputs(args);
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
@@ -1107,11 +1119,7 @@ impl Document {
         };
 
         for (q_idx, groups) in query_groups.iter().enumerate() {
-            // The masks of the result's own query (the result's masked regions), not those of
-            // the query that the report shows for it (`shown_of`): a query
-            // Bioseq whose best id is a later query's first id shows that later query and its
-            // own masks (probe `p5` of line RG-F3 item L2Q, fix round 1: NCBI BLAST+ 2.17.0's
-            // XML2 and JSON give result 1 the masks of query 1, whose shown query is query 2).
+            // The masks of the result's own query, which the report shows for it.
             let q_masks = convert_masks(masks.get(q_idx).map(Vec::as_slice).unwrap_or(&[]));
             let q_stale = &self.stale_queries[q_idx];
             // The result after the trim to the hitlist size that precedes the XML2 report.

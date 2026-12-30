@@ -622,31 +622,28 @@ impl HandleRank {
 /// (`GetMatchingHandles`, a set by `CSeq_id_Handle::operator<`) and takes each one that the one it
 /// took before is not better than ([`better_handle`]), so a handle better than every other wins in
 /// any order. That order is `mask_handle_order` of the packed values, then the memory address of
-/// the handles' records, which the ids alone do not tell ([`RecordPlaces`] does for a request's
-/// query Bioseqs): the handles of one packed value (every unpacked one) are walked
-/// in each of their orders, and `None` where two orders end at two holders (`gb|X.1|` and
+/// the handles' records, which the ids alone do not tell: the handles of one packed value (every
+/// unpacked one) are walked in each of their orders, and `None` where two orders end at two holders (`gb|X.1|` and
 /// `tpg|X.2|`, two trees). The one owner of this choice: the archive's listed record
-/// (`report::db_subject::archive_listed`), blast_formatter's `-subject` Bioseqs and loaded
+/// (`report::db_subject::archive_listed`), blast_formatter's loaded
 /// database sequences (line DBID item s7wk-a11), the query Bioseqs added one by one
 /// ([`AddedHandles::finds`], through [`weak_match_choice_of`]; decision KB-60-FOLD of line RG-KB),
 /// the Bioseqs makeblastdb's feature lookups find (`writedb::asn_defline`, through
 /// [`weak_match_ends`]; item wm-wdb of line RG-KB), and the database sequences that a run's scope
 /// loaded (`report::db_subject::IdMatch::best`, through [`weak_match_ends_of`]).
 pub(crate) fn weak_match_choice<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Option<T> {
-    weak_match_choice_of(held, |_| true, |_| None)
+    weak_match_choice_of(held, |_| true)
 }
 
 /// [`weak_match_choice`] where NCBI's set of matching handles surely holds the handle `held[at]`
 /// only where `sure(at)`: a handle that it may hold or not (a `pir` or `prf` name that
 /// `weak_match_with` leaves open) is walked where the set holds it, so a holder is given only where
-/// every such set ends the walk at it, and `None` also where a walk may take no handle. `place`:
-/// where the record of the handle `held[at]` lies among the others' ([`RecordPlaces`]).
+/// every such set ends the walk at it, and `None` also where a walk may take no handle.
 pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
     held: &[(&ParsedSeqId, T)],
     sure: impl Fn(usize) -> bool,
-    place: impl Fn(usize) -> Option<RecordPlace>,
 ) -> Option<T> {
-    let mut holders = weak_match_ends_of(&ranks(held), sure, place)
+    let mut holders = weak_match_ends_of(&ranks(held), sure)
         .into_iter()
         .map(|at| at.map(|at| held[at].1));
     let first = holders.next()??;
@@ -659,7 +656,7 @@ pub(crate) fn weak_match_choice_of<T: Copy + PartialEq>(
 /// tie rather than one holder.
 pub(crate) fn weak_match_ends<T: Copy + PartialEq>(held: &[(&ParsedSeqId, T)]) -> Vec<Option<T>> {
     let mut ends = Vec::new();
-    for at in weak_match_ends_of(&ranks(held), |_| true, |_| None) {
+    for at in weak_match_ends_of(&ranks(held), |_| true) {
         let holder = at.map(|at| held[at].1);
         if !ends.contains(&holder) {
             ends.push(holder);
@@ -673,42 +670,16 @@ fn ranks<T>(held: &[(&ParsedSeqId, T)]) -> Vec<HandleRank> {
 }
 
 /// The handles (positions in `held`, ascending) at which the walk of [`weak_match_choice_of`] may
-/// end, `None` first where it may take none. The handles of one packed value come in any order,
-/// but where the places that the record of each can have are known (`place`), in their order: those
-/// whose places overlap ([`RecordPlace`]) in any order among themselves.
+/// end, `None` first where it may take none. The handles of one packed value come in any order.
 pub(crate) fn weak_match_ends_of(
     held: &[HandleRank],
     sure: impl Fn(usize) -> bool,
-    place: impl Fn(usize) -> Option<RecordPlace>,
 ) -> Vec<Option<usize>> {
     let better = |a: usize, b: usize| better_handle(held[a], held[b]);
-    let mut order: Vec<(u64, Option<RecordPlace>, usize)> = held
-        .iter()
-        .enumerate()
-        .map(|(at, handle)| (handle.order, place(at), at))
+    let mut order: Vec<(u64, usize)> = (held.iter().enumerate())
+        .map(|(at, handle)| (handle.order, at))
         .collect();
     order.sort_unstable();
-    let mut groups = Vec::with_capacity(order.len());
-    for packed in order.chunk_by(|a, b| a.0 == b.0) {
-        let mut start = 0;
-        // A handle without a place comes first and lies anywhere.
-        if packed[0].1.is_some() {
-            // The first place that a handle from each one on can have.
-            let mut from: Vec<_> = (packed.iter())
-                .map(|handle| handle.1.map(|place| place.from))
-                .collect();
-            for at in (1..from.len()).rev() {
-                from[at - 1] = from[at - 1].min(from[at]);
-            }
-            for at in 1..packed.len() {
-                if packed[at - 1].1.map(|place| place.nth) < from[at] {
-                    groups.push(&packed[start..at]);
-                    start = at;
-                }
-            }
-        }
-        groups.push(&packed[start..]);
-    }
     // The handles that the walk may have taken after the groups so far (`None`: none yet). A
     // group's members come in any order, each one that the set may hold (`!sure`) there or not.
     // After a handle better than `m`, every handle that the walk holds in `m`'s tree is better
@@ -719,8 +690,8 @@ pub(crate) fn weak_match_ends_of(
     // the one before is not either (the members that `m` is better than come after it). It ends at
     // the one before where that one is better than every sure member.
     let mut taken: Vec<Option<usize>> = vec![None];
-    for group in groups {
-        let members = || group.iter().map(|&(.., at)| at);
+    for group in order.chunk_by(|a, b| a.0 == b.0) {
+        let members = || group.iter().map(|&(_, at)| at);
         let apart = |m: usize| members().any(|o| held[o].tree != held[m].tree);
         let topped = |m: usize| members().any(|o| sure(o) && better(o, m));
         let mut next = Vec::new();
@@ -740,16 +711,6 @@ pub(crate) fn weak_match_ends_of(
         taken = next;
     }
     taken
-}
-
-/// The places that the record of a text Seq-id's handle can have among those that a run made, first
-/// the one made first ([`RecordPlaces`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct RecordPlace {
-    /// Its place in the order made, the last that it can have.
-    nth: usize,
-    /// The first that it can have: `nth`, or an earlier one ([`outgrown_list`]).
-    from: usize,
 }
 
 /// Adds to `keys` the keys of `id` that `weak_keys` gives for the ids that find it.
@@ -810,8 +771,8 @@ pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
 
 /// What [`ScopeIndex`] finds for an id: one Bioseq (its number), or several, alike (NCBI takes
 /// the better weak match, `IsBetter`, else the later handle, or throws its conflict of TSEs:
-/// `blast_formatter`'s loaded database sequences and `-subject` Bioseqs take NCBI's choice among
-/// weak matches, [`weak_match_choice`], `QueryLookups::loaded_sequence` and `subject_finds`, as
+/// `blast_formatter`'s loaded database sequences take NCBI's choice among weak matches,
+/// [`weak_match_choice`], `QueryLookups::loaded_sequence`, as
 /// the query Bioseqs added one by one do, [`ScopeIndex::finds_added`]; the other callers refuse
 /// them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -855,12 +816,6 @@ pub(crate) struct ScopeIndex {
     only_name_trees: u32,
     /// The kinds of the accessions added: bit 0 without a version, bit 1 with one.
     version_kinds: u8,
-    /// Whether a PDB id with a release date was added.
-    pdb_dated: bool,
-    /// The kinds of release of the names added, which their keys keep apart (`NameRelease`): bit
-    /// 0 none, bit 1 none on a Swiss-Prot id, bits 2 and 3 the two of `SWISSPROT_RELEASES`, bit 4
-    /// another.
-    name_releases: u8,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -1088,19 +1043,8 @@ impl ScopeIndex {
         if let Some(text) = id.textseq().filter(|text| text.accession.is_some()) {
             self.version_kinds |= 1 << u8::from(text.version.is_some());
         }
-        self.pdb_dated |= matches!(id, ParsedSeqId::Pdb(pdb) if pdb.rel.is_some());
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
-        if name_kind != 0 {
-            let release = id.textseq().and_then(|text| text.release.as_deref());
-            let kind = match release {
-                None => u8::from(matches!(id, ParsedSeqId::Swissprot(_))),
-                Some(release) => (SWISSPROT_RELEASES.iter())
-                    .position(|&each| each == release)
-                    .map_or(4, |at| at as u8 + 2),
-            };
-            self.name_releases |= 1 << kind;
-        }
         if name_kind & 1 != 0 {
             if let Some(tree) = only_name_tree(id) {
                 self.only_name_trees |= 1 << tree;
@@ -1748,7 +1692,7 @@ impl AddedHandles {
             .map(|handle| (handle.id, handle.item))
             .collect();
         let sure = |at: usize| handles[at].sure;
-        Some(weak_match_choice_of(&held, sure, |_| None).map_or(Finds::Several, Finds::One))
+        Some(weak_match_choice_of(&held, sure).map_or(Finds::Several, Finds::One))
     }
 }
 

@@ -114,6 +114,9 @@ pub(crate) enum Refusal {
     /// A hit of an object without a database whose sequence the archive does not hold
     /// (`own_record`): its Seq-id in FASTA form.
     LostSequence(String),
+    /// Hits that are not in the order of the queries, where the queries' Seq-ids match without
+    /// being equal (`Stop::HitsOutOfOrder`).
+    HitsOutOfOrder,
     /// A form of a BLAST archive that LOSAT's reader does not read (its text).
     UnreadArchive(String),
     /// A stored message of the severity `Fatal`, whose post ends NCBI's program (`abort`).
@@ -192,6 +195,10 @@ impl Refusal {
                 "the archive does not hold the sequence of {id} that was aligned (another sequence \
                  is stored under that id); run the search again with the wanted -outfmt"
             ),
+            Refusal::HitsOutOfOrder => "the archive holds the hits of queries with like Seq-ids \
+                 (such as gb|X| and gb|X.1|) in another order than the queries; run the search \
+                 again with the wanted -outfmt"
+                .to_string(),
             Refusal::UnreadArchive(text) => format!(
                 "a BLAST archive in a form that LOSAT does not read is not supported by LOSAT's \
                  {} ({text})",
@@ -261,6 +268,7 @@ impl Refusal {
             Refusal::NotInDatabase { .. } => "does not hold".to_string(),
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::LostSequence(_) => "does not hold the sequence".to_string(),
+            Refusal::HitsOutOfOrder => "in another order than the queries".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
             Refusal::Prefetch(_) => "`PRE_FETCH_SEQS_LIMIT=2147483647`".to_string(),
@@ -319,6 +327,7 @@ pub(crate) fn documented() -> Vec<Refusal> {
         },
         Refusal::Undecided(""),
         Refusal::LostSequence(String::new()),
+        Refusal::HitsOutOfOrder,
         Refusal::UnreadArchive(String::new()),
         Refusal::FatalMessage,
         Refusal::Prefetch(0),

@@ -1914,7 +1914,7 @@ impl IdMatch {
                 ..id.rank
             })
             .collect();
-        let ends: Vec<Resolved> = weak_match_ends_of(&ranks, |at| ids[at].definite, |_| None)
+        let ends: Vec<Resolved> = weak_match_ends_of(&ranks, |at| ids[at].definite)
             .into_iter()
             .flatten()
             .map(|at| ids[at].resolved)

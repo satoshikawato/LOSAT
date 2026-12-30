@@ -888,6 +888,8 @@ thread_local! {
 /// the sequences of one item of a pass (a block of a database) says of them: whether they are
 /// several, so that the idle threads help one of them, the last one too, only once its scan has a
 /// segment behind it (`XHelpers::waits`). What the thread said before comes back when this drops.
+/// A sequence searched again at its hand-over is not in a block then and does not wait: the results
+/// after it wait for that search.
 pub(crate) struct XItemOfMany {
     outer: bool,
 }
@@ -1588,8 +1590,8 @@ impl<'a> XHelpers<'a> {
         self.waits.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// The chunk's scan has a segment behind it: it takes idle threads from here on, whatever its
-    /// thread has left (`waits`).
+    /// The chunk's scan has a segment behind it: it takes idle threads from here on, also in one of
+    /// several sequences of a block (`waits`).
     pub(crate) fn wait_over(&self) {
         if self.waits() {
             self.waits

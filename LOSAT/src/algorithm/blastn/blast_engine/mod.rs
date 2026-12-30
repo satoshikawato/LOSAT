@@ -31,6 +31,7 @@ pub use run::x_bn_read_print_summary;
 pub use run::x_bn_sort_print_summary;
 pub use run::x_bnunits_print_summary;
 pub use run::x_diag_lv_print_summary;
+pub use run::x_diag_spec_print_summary;
 pub use run::x_lut_drop_print_summary;
 pub use run::x_qgroup_par_print_summary;
 pub use run::x_query_drop_print_summary;

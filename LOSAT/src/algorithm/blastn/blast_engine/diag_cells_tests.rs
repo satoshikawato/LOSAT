@@ -255,8 +255,8 @@ fn the_partitions_take_their_buckets_out_and_back() {
 }
 
 // The masks of the 128-bit compares (`lanes_mask` on x86_64 and wasm32 with simd128) are the lane
-// by lane masks: lanes and values drawn from a few values around each other and the ends of `i32`
-// every lane equal, below and above.
+// by lane masks: lanes and values drawn from a few values around each other and the ends of `i32`,
+// then every lane equal.
 #[test]
 fn the_lane_masks_are_the_lane_by_lane_masks() {
     let mut rng = Rng(0x3A5C_0FF1);

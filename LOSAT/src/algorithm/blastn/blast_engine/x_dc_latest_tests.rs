@@ -3,10 +3,7 @@
 
 use super::super::super::x_diag_lv::LvSeeds;
 use super::super::super::{diag_hash_insert_window, DiagHashTable};
-use super::{
-    eq_mask, lt_mask, scalar_mask, take_over_live, DiagLatest, Found, Start, MIN_BITS, MISS, SLOTS,
-    STASH, STASHED,
-};
+use super::{take_over_live, DiagLatest, Found, Start, MIN_BITS, MISS, SLOTS, STASH, STASHED};
 use std::collections::HashMap;
 
 /// A xorshift generator (the tests' inputs only).

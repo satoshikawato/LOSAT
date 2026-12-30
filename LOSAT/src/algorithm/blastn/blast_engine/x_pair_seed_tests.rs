@@ -4,7 +4,7 @@
 ))]
 use super::super::{
     build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
-    diag_hash_insert_window, scan_subject_kmers_with_ranges, DIAGHASH_NUM_BUCKETS,
+    diag_hash_insert_window, scan_subject_kmers_with_ranges, DiagHashCell, DIAGHASH_NUM_BUCKETS,
 };
 #[cfg(all(
     feature = "parallel",

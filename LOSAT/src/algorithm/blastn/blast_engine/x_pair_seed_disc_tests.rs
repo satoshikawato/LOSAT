@@ -5,7 +5,7 @@
 use super::super::super::scan_subject_disc_words_with_ranges;
 use super::super::super::{
     build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
-    diag_hash_insert_window, QueryContext, QueryContextIndex,
+    diag_hash_insert_window, DiagHashCell, QueryContext, QueryContextIndex,
 };
 use super::*;
 use crate::algorithm::blastn::disc_lookup::DiscWordType;

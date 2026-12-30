@@ -1,5 +1,5 @@
 use super::super::super::{
-    advance_diag_table_offset, x_diag_lv::LvSeeds, QueryContext, UngappedData,
+    advance_diag_table_offset, x_diag_lv::LvSeeds, DiagHashCell, QueryContext, UngappedData,
 };
 use super::super::copy_hash;
 use super::*;
@@ -1883,6 +1883,7 @@ mod late {
             wait_for(|| units.idle().idle() == 0, "the claimant");
             let participant = |me: usize, _: bool, late: &dyn Fn(usize)| {
                 if me == 1 {
+                    assert_eq!(units.idle().idle(), 0, "nor in the stage it joined");
                     joined_ran.store(true, SeqCst);
                 }
                 loop {
@@ -1892,9 +1893,11 @@ mod late {
                     }
                     let left = N.saturating_sub(cursor.load(SeqCst));
                     if i == 0 {
+                        // (looked at before the stage asks: once its offer is taken the claimant can
+                        // do all that is left, chunk 1 too, and is idle then)
                         let turn = || {
-                            late(left);
                             assert_eq!(units.idle().idle(), 0, "a claimant is not idle");
+                            late(left);
                             helpers.joined() == 1
                         };
                         wait_for(turn, "an offer");

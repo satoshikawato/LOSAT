@@ -1,4 +1,4 @@
-use super::super::{advance_diag_table_offset, diag_hash_insert_window, DiagStruct};
+use super::super::{advance_diag_table_offset, diag_hash_insert_window, DiagHashCell, DiagStruct};
 use super::*;
 
 struct Lcg(u64);

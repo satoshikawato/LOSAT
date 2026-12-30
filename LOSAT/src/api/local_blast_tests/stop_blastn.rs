@@ -271,26 +271,20 @@ fn a_stop_between_the_chunks_of_a_database_sequence_ends_its_reads() {
             let folder = temp_path("blastn_stop_deferred");
             let genome = fixture_sequence("EDL933.fna");
             let query = part(&genome, 4_990_000, 6_000);
-            let long = [&genome[..], &genome[..], &genome[..4_000_000]].concat();
-            // Four chunks: at two threads the pool's tasks. Two, a long and a short one: there the
-            // owner searches them itself.
-            for (chunks, subject) in [(4, &long), (2, &genome)] {
-                let case = case(&[query], &[subject]).of_database(&folder.join(chunks.to_string()));
-                for threads in [1, 2] {
-                    let name = &format!("{chunks} chunks -num_threads {threads}");
-                    let search = &search(threads, &["-task", "megablast"]);
-                    let [whole, stopped] = times_until_a_stop(search, &case, "deferred bytes");
-                    assert_eq!(whole, chunks, "{name}");
-                    // (another thread may have asked before the stop)
-                    let most = threads.min(chunks - 1);
-                    assert!(stopped <= most, "{name}: {stopped} reads");
-                    let took = stop_everywhere(name, search, &case);
-                    assert_eq!(
-                        took.contains(&"chunks"),
-                        threads == 2 && chunks == 4,
-                        "{name}: {took:?}"
-                    );
-                }
+            // Five chunks: at two threads the first four are the pool's tasks, and the fifth, a
+            // batch of its own, is searched by the sequence's owner.
+            let subject = [&genome[..], &genome[..], &genome[..], &genome[..4_000_000]].concat();
+            let case = case(&[query], &[&subject]).of_database(&folder);
+            for threads in [1, 2] {
+                let name = &format!("-num_threads {threads}");
+                let search = &search(threads, &["-task", "megablast"]);
+                let [whole, stopped] = times_until_a_stop(search, &case, "deferred bytes");
+                // (each read is counted by the signal that its loop passes on)
+                assert_eq!(whole, 5, "{name}");
+                // (the other thread may have asked before the stop)
+                assert!(stopped <= threads, "{name}: {stopped} reads");
+                let took = stop_everywhere(name, search, &case);
+                assert_eq!(took.contains(&"chunks"), threads == 2, "{name}: {took:?}");
             }
             let _ = std::fs::remove_dir_all(&folder);
         },
@@ -298,15 +292,14 @@ fn a_stop_between_the_chunks_of_a_database_sequence_ends_its_reads() {
 }
 
 /// An `-ungapped` search of a database unpacks a sequence again for its HSPs: not once the caller
-/// asked to stop, though the HSPs of the letters before the stop are there.
+/// asked to stop, though the HSPs of the chunks before the stop are there.
 #[test]
 fn a_stop_before_the_ungapped_stage_of_a_database_sequence_skips_it() {
     watched("blastn a_stop_before_the_ungapped_stage", || {
         let folder = temp_path("blastn_stop_ungapped");
         let genome = fixture_sequence("EDL933.fna");
-        // The HSP lies in the first of the pieces that a scan looks between.
-        let case =
-            case(&[part(&genome, 1_000, 2_000)], &[part(&genome, 0, 400_000)]).of_database(&folder);
+        // Two chunks, the HSP in the first: a stop in the second leaves it in the sequence's list.
+        let case = case(&[part(&genome, 1_000, 2_000)], &[&genome]).of_database(&folder);
         // (one thread: the looks of each run are the same)
         let search = &search(1, &["-task", "megablast", "-ungapped"]);
         let counting = StopSignal::at_look(0);

@@ -835,6 +835,64 @@ pub(crate) struct RpsVolumeFiles {
     freq: Option<(FreqSource, u64)>,
 }
 
+/// The lowest score of a `.rps` file that is searched. The start of a gapped extension adds up 11
+/// scores before it compares the sum (`HSP_MAX_WINDOW`), and the extension adds one to a cell of
+/// half of `INT4_MIN`: from this score on no such sum overflows. A margin below it: 11 of them must
+/// meet. makeprofiledb writes such a score only from a scoremat that holds its scores at a scaling
+/// factor of more than 195,225,786 over the size of its lowest score at factor 1 (39 million for the
+/// -5 of unconserved positions, 24 million for -8), and a sum of at most `INT4_MAX` then leaves a
+/// profile of about 11 to 18 rows; from ratios it makes scores up to a scale of about 600.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
+pub(crate) const LOWEST_SCORE: i32 = i32::MIN / 11;
+
+/// A little-endian score of the `.rps` file.
+fn score_of(cell: &[u8]) -> i32 {
+    i32::from_le_bytes([cell[0], cell[1], cell[2], cell[3]])
+}
+
+/// The largest score of a row, or 0. Four lanes: fewer instructions than one maximum of all cells,
+/// which `RpsVolumeFiles::profile_score_bounds` spends on every row of the volume.
+fn row_maximum(row: &[u8]) -> i32 {
+    let mut lanes = [0i32; 4];
+    let mut groups = row.chunks_exact(16);
+    for group in &mut groups {
+        for (best, cell) in lanes.iter_mut().zip(group.chunks_exact(4)) {
+            *best = (*best).max(score_of(cell));
+        }
+    }
+    let rest = groups.remainder().chunks_exact(4).map(score_of);
+    lanes.into_iter().chain(rest).fold(0, i32::max)
+}
+
+/// The lowest value of each of the 32 places that a 16-bit half can have in a group of 16 scores.
+/// Not inlined: the caller reads only the upper halves, and a loop compiled for those alone takes four
+/// times the instructions.
+#[inline(never)]
+fn lowest_halves(groups: &[[u8; 64]]) -> [i16; 32] {
+    let mut lanes = [0i16; 32];
+    for group in groups {
+        for (low, &half) in lanes.iter_mut().zip(group.as_chunks::<2>().0) {
+            *low = (*low).min(i16::from_le_bytes(half));
+        }
+    }
+    lanes
+}
+
+/// The lowest of `scores` where it lies below `LOWEST_SCORE`. The upper halves of the scores are
+/// looked at first: only a half as low as the limit's asks for the scores themselves.
+fn score_below_limit(scores: &[u8]) -> Option<i32> {
+    let (groups, rest) = scores.as_chunks::<64>();
+    let halves = lowest_halves(groups);
+    let upper = halves.into_iter().skip(1).step_by(2).fold(0, i16::min);
+    let mut rest = rest.chunks_exact(4).map(score_of);
+    if i32::from(upper) > (LOWEST_SCORE - 1) >> 16 && rest.all(|score| score >= LOWEST_SCORE) {
+        return None;
+    }
+    let lowest = scores.chunks_exact(4).map(score_of).fold(0, i32::min);
+    (lowest < LOWEST_SCORE).then_some(lowest)
+}
+
 impl RpsVolumeFiles {
     /// rpsblast's `open_for_in_pool` with an `.aux` without a matrix name as a refusal (the tests'
     /// files).
@@ -1143,15 +1201,15 @@ impl RpsVolumeFiles {
     }
 
     /// The sum of the positive maxima of the rows of each profile, and the lowest score of all
-    /// (0 without one below), read from the `.rps` file through a small buffer (the mapping would
-    /// bring the whole file into the resident set). An alignment uses each row of its profile at
-    /// most once, so no alignment of the profile scores more than the sum; `None` where the file
-    /// cannot be read.
+    /// where one lies below `LOWEST_SCORE`, read from the `.rps` file through a small buffer (the
+    /// mapping would bring the whole file into the resident set). An alignment uses each row of its
+    /// profile at most once, so no alignment of the profile scores more than the sum; `None` where
+    /// the file cannot be read.
     ///
     /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h
     /// (`BlastGapAlignStruct::score` is an `Int4`, as the extensions' scores are: a sum above
     /// `INT4_MAX` overflows in C, which is undefined behavior).
-    pub(crate) fn profile_score_bounds(&self, base: &Path) -> Option<(Vec<i64>, i32)> {
+    pub(crate) fn profile_score_bounds(&self, base: &Path) -> Option<(Vec<i64>, Option<i32>)> {
         use std::io::{Read, Seek, SeekFrom};
         let mut path = base.as_os_str().to_os_string();
         path.push(".rps");
@@ -1163,26 +1221,22 @@ impl RpsVolumeFiles {
         let mut buffer = vec![0u8; row_bytes * ROWS_PER_READ];
         let num_rows = offsets[self.num_profiles] as usize;
         let mut bounds = vec![0i64; self.num_profiles];
-        let mut lowest = 0i32;
+        let mut too_low: Option<i32> = None;
         let (mut profile, mut row) = (0usize, 0usize);
         while row < num_rows {
             let rows = ROWS_PER_READ.min(num_rows - row);
-            file.read_exact(&mut buffer[..rows * row_bytes]).ok()?;
-            for chunk in buffer[..rows * row_bytes].chunks_exact(row_bytes) {
+            let scores = &mut buffer[..rows * row_bytes];
+            file.read_exact(scores).ok()?;
+            too_low = too_low.into_iter().chain(score_below_limit(scores)).min();
+            for chunk in scores.chunks_exact(row_bytes) {
                 while row >= offsets[profile + 1] as usize {
                     profile += 1;
                 }
-                let mut best = 0i32;
-                for cell in chunk.chunks_exact(4) {
-                    let score = i32::from_le_bytes([cell[0], cell[1], cell[2], cell[3]]);
-                    best = best.max(score);
-                    lowest = lowest.min(score);
-                }
-                bounds[profile] += i64::from(best);
+                bounds[profile] += i64::from(row_maximum(chunk));
                 row += 1;
             }
         }
-        Some((bounds, lowest))
+        Some((bounds, too_low))
     }
 
     /// The frequency ratios of the rows `start..start + count` (28 per row), read from the bytes

@@ -12,7 +12,7 @@ use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::common::database::LineCheck;
 use crate::seqdb::rps::{
     recorded_volume_path, FreqNamed, RpsAux, RpsOpenError, RpsVolumeFault, RpsVolumeFiles,
-    VolumeNamed,
+    VolumeNamed, LOWEST_SCORE,
 };
 
 /// NCBI's own errors of a volume's files, which its search of a query batch raises (`BLAST
@@ -1354,7 +1354,7 @@ impl RpsVolumeSetup {
         // The scores of an alignment of a profile add up to at most the sum of its rows' best
         // scores; above `INT4_MAX` NCBI's 32-bit scores overflow (undefined behavior). The
         // file is read through a small buffer, not the mapping.
-        let (bounds, lowest) = files.profile_score_bounds(volume.base()).ok_or_else(|| {
+        let (bounds, too_low) = files.profile_score_bounds(volume.base()).ok_or_else(|| {
             anyhow::anyhow!(
                 "a profile database whose .rps file cannot be read is not supported by LOSAT's {}",
                 self.program
@@ -1367,16 +1367,7 @@ impl RpsVolumeSetup {
                 self.program
             );
         }
-        // The start of a gapped extension adds up 11 scores before it compares the sum
-        // (`HSP_MAX_WINDOW`), and the extension adds one to a cell of half of `INT4_MIN`: from this
-        // score on no such sum overflows. A margin below it: 11 of them must meet. makeprofiledb
-        // writes such a score only from a scoremat that holds its scores at a scaling factor of more
-        // than 195,225,786 over the size of its lowest score at factor 1 (39 million for the -5 of
-        // unconserved positions, 24 million for -8), and a sum of at most `INT4_MAX` then leaves a
-        // profile of about 11 to 18 rows; from ratios it makes scores up to a scale of about 600.
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
-        const LOWEST_SCORE: i32 = i32::MIN / 11;
-        if lowest < LOWEST_SCORE {
+        if let Some(lowest) = too_low {
             bail!(
                 "a profile database with a score of {lowest} (below {LOWEST_SCORE}, where NCBI BLAST+'s 32-bit scores can overflow) is not supported by LOSAT's {}",
                 self.program

@@ -19,7 +19,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { fakeEngineOnly } from './support/fake-engine';
 import { REPOSITORY } from './support/harness-server';
 import { tabBack, tabForward } from './support/keyboard';
-import { focused, forget, listen, told } from './support/live';
+import { focused, forget, listen, madeTextTold, told } from './support/live';
 import { holdReads, reads } from './support/read-gate';
 import {
   checked,
@@ -1024,6 +1024,8 @@ test.describe('FakeEngine build', fakeEngineOnly("the FakeEngine's hits lie at k
 
     const descriptions = page.getByTestId('section-descriptions');
     const button = page.getByTestId('subject-download');
+    // The third subject's text, made from the run's archive, is told before the download starts, not in its midst.
+    await madeTextTold(page);
     await reads(page, 'hold');
     await forget(page);
     await button.click();

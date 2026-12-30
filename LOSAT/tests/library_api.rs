@@ -5359,7 +5359,8 @@ fn blastp_split_call_whose_lookup_throws() {
     // One search of every format, those above 4 first (`-num_descriptions 500`: each format's hit
     // list size is 500), of each program: against the lists of the rows above, and with the sums
     // that outfmt 0 refuses before the search (`db`: the protein list of the first rows). Outfmt 0
-    // and 6 alone fail alike on BLASTN's and BLASTX's list without the sums, which is no row.
+    // and 6 alone fail alike on BLASTN's and BLASTX's list without the sums, which is no row, and
+    // TBLASTX writes both there: it shows each hit's own record and looks none up.
     let sums_ld = format!("{sums} {sums} {db}");
     for (name, program, nucleotide_query, lists) in [
         ("blastp", Program::Blastp, false, &[&db, &sums_ld][..]),
@@ -5367,7 +5368,7 @@ fn blastp_split_call_whose_lookup_throws() {
         ("blastn", Program::Blastn, true, &[&sums_ldn][..]),
         ("blastx", Program::Blastx, true, &[&sums_ld][..]),
         ("tblastn", Program::Tblastn, false, &[&ldn, &sums_ldn][..]),
-        ("tblastx", Program::Tblastx, true, &[&ldn, &sums_ldn][..]),
+        ("tblastx", Program::Tblastx, true, &[&sums_ldn][..]),
     ] {
         let search = validate(program, &["-num_descriptions", "500"]).unwrap();
         let query = match nucleotide_query {
@@ -8203,7 +8204,9 @@ fn the_rows_of_an_empty_handle_that_the_sort_keeps_apart_are_its_own() {
 /// `gb|JHT00001|` of `ids/[np]sort_m1`, whose id NCBI finds as `gb|JHT00001.1|`. Each of the two
 /// has that row's values, those of NCBI BLAST+ 2.17.0 (rows `db.sortjoin.<program>.sh2.0` and
 /// `.m1.sh2.0` of tests/db_search_manifest), in the five programs, beside a table that reads
-/// nothing of the subject, an archive and a Seq-annot.
+/// nothing of the subject, an archive and a Seq-annot. TBLASTX has one row for the copies too, but
+/// shows the two records of `m1` as two hits, each with its own values (NCBI's table of the same
+/// search where the three records have ids that do not match).
 #[test]
 fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
     let sort = &["-sorthits", "2"];
@@ -8219,8 +8222,13 @@ fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
             let report = format!("fixtures/db_search/db.sortjoin.{program}{row}.sh2.0.out");
             let report = std::fs::read_to_string(engine_tests(&report)).unwrap();
             let mut expected = Vec::new();
-            for [name, cells @ ..] in table_rows(&report).concat() {
+            for [name, mut cells @ ..] in table_rows(&report).concat() {
                 if name == joined {
+                    if (program, db) == (Program::Tblastx, "m1") {
+                        // The Total Score of each of the two, whose HSPs score alike.
+                        assert_eq!(cells[1], "3082", "{context}");
+                        cells[1] = "1541".to_string();
+                    }
                     expected.push(cells.clone());
                 }
                 expected.push(cells);

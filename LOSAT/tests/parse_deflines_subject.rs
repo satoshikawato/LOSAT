@@ -190,17 +190,22 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
         assert!(stdout.contains("Query= q1"), "{program}");
         // NCBI's one hit: the two records' HSPs under one `>` heading in each program (probes of
         // review 3 of line DBID item s7v, `blastdb-ids-20261021/R/ad122/s7v/rv3b/work/probe/pds/`).
-        assert_eq!(
-            stdout.lines().filter(|line| line.starts_with('>')).count(),
-            1,
-            "{program}: {stdout}"
-        );
+        // TBLASTX: a hit for each record, under its own title.
+        let headings: Vec<&str> = (stdout.lines())
+            .filter(|line| line.starts_with('>'))
+            .collect();
+        if program == "tblastx" {
+            assert_eq!(headings, [">NP_000001 x", ">NP_000001.1 y"], "{stdout}");
+        } else {
+            assert_eq!(headings.len(), 1, "{program}: {stdout}");
+        }
     }
 }
 
 // The same pair with one record without a title: the reports that make a title for it may show one
 // record in the other's place in NCBI BLAST+, so LOSAT refuses the pair in them at the first query
-// (rows `db.x7.s7.v.*.map1.reject`); the table, which makes none, shows each record as itself.
+// (rows `db.x7.s7.v.*.map1.reject`); the table, which makes none, shows each record as itself, and
+// so does TBLASTX in every report.
 #[test]
 fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
     for (program, query_letters, subject_letters) in PROGRAMS {
@@ -217,15 +222,24 @@ fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
             (status, String::from_utf8(stdout).unwrap(), stderr)
         };
         let (status, stdout, stderr) = search("0");
-        assert_eq!(status, 1, "{program}: {stderr}");
-        assert!(!stdout.contains("Query= "), "{program}: {stdout}");
-        let refusal = format!(
-            "two subject records have the accession of ref|NP_000001.1| with and without a version \
-             under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and \
-             may then show one record in the other's place); this is not supported by LOSAT's {}",
-            program.to_uppercase()
-        );
-        assert!(stderr.contains(&refusal), "{program}: {stderr}");
+        if program == "tblastx" {
+            assert_eq!(status, 0, "{stderr}");
+            let headings: Vec<&str> = (stdout.lines())
+                .filter(|line| line.starts_with('>'))
+                .collect();
+            assert_eq!(headings, [">NP_000001 x", ">NP_000001.1 "], "{stdout}");
+        } else {
+            assert_eq!(status, 1, "{program}: {stderr}");
+            assert!(!stdout.contains("Query= "), "{program}: {stdout}");
+            let refusal = format!(
+                "two subject records have the accession of ref|NP_000001.1| with and without a \
+                 version under -parse_deflines, one of them without a title (NCBI BLAST+'s reports \
+                 make one and may then show one record in the other's place); this is not supported \
+                 by LOSAT's {}",
+                program.to_uppercase()
+            );
+            assert!(stderr.contains(&refusal), "{program}: {stderr}");
+        }
         let (status, stdout, stderr) = search("6");
         assert_eq!(status, 0, "{program}: {stderr}");
         let subjects: std::collections::BTreeSet<_> = stdout
@@ -1190,46 +1204,57 @@ fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
 // in six frames`, `Length=1229` for the protein of 125 letters; TBLASTX the query's title; probes
 // `bx.qid.f0`, `tx.qid.f0` of `x71/probe2` and `x71/fix2/of0`; rows `db.x7.bx.qid.f0.reject`,
 // `db.x7.tx.qid.f0.reject` and their `qgi` rows hold NCBI's bytes before the first query's report).
-// Both programs write their prolog before the search, as NCBI does, so the refusal follows it.
+// BLASTX writes its prolog before the search, as NCBI does, so its refusal follows it. TBLASTX writes
+// the report, whose hit is the database sequence itself: outfmt 0's section is that of NCBI's search
+// with `-parse_deflines` (rows `db.x7.pdf0.tx.*`), where the query's id is another.
 #[test]
-fn blastx_and_tblastx_query_anchored_refuse_a_database_sequence_named_as_a_query() {
-    for (program, prefix, version) in [
+fn blastx_query_anchored_refuses_and_tblastx_writes_a_database_sequence_named_as_a_query() {
+    for (db, refusal) in [
         (
-            "blastx",
-            "bx",
-            concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"),
+            "bxqid",
+            "database sequence 0 has the Seq-id lcl|Query_1, the id of a query (generated, or the \
+             PSSM's) in the query batch that reports it",
         ),
         (
-            "tblastx",
-            "tx",
-            concat!("TBLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"),
+            "bxqgi",
+            "database sequence 0 has the display id lcl|Query_1 (the id of its description line)",
         ),
     ] {
-        let query = format!("{prefix}q.fa");
-        for (db, refusal) in [
-            (
-                format!("{prefix}qid"),
-                "database sequence 0 has the Seq-id lcl|Query_1, the id of a query (generated, or \
-                 the PSSM's) in the query batch that reports it",
-            ),
-            (
-                format!("{prefix}qgi"),
-                "database sequence 0 has the display id lcl|Query_1 (the id of its description \
-                 line)",
-            ),
-        ] {
-            for outfmt in ["0", "1", "3"] {
-                let (status, stdout, stderr) =
-                    of1_run(&[program, "-query", &query, "-db", &db, "-outfmt", outfmt]);
-                assert_eq!(status, 1, "{program} {db} outfmt {outfmt}: {stderr}");
-                assert!(
-                    stderr.contains(refusal),
-                    "{program} {db} outfmt {outfmt}: {stderr}"
-                );
-                assert!(
-                    stdout.starts_with(version) && !stdout.contains("Query="),
-                    "{program} {db} outfmt {outfmt}: {stdout}"
-                );
+        for outfmt in ["0", "1", "3"] {
+            let (status, stdout, stderr) =
+                of1_run(&["blastx", "-query", "bxq.fa", "-db", db, "-outfmt", outfmt]);
+            assert_eq!(status, 1, "{db} outfmt {outfmt}: {stderr}");
+            assert!(stderr.contains(refusal), "{db} outfmt {outfmt}: {stderr}");
+            assert!(
+                stdout.starts_with(concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
+                    && !stdout.contains("Query="),
+                "{db} outfmt {outfmt}: {stdout}"
+            );
+        }
+    }
+    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search");
+    // The query's section of a report of outfmt 0, without the names of the database.
+    let section = |report: &str| {
+        let start = report.find("Query= ").expect("the query's section");
+        let end = report.find("\nLambda").expect("the end of the section");
+        report[start..end].to_string()
+    };
+    for (db, title) in [
+        ("txqid", "Query_1 nucleotide named as the query"),
+        ("txqgi", "Query_1 nucleotide with display id"),
+    ] {
+        for outfmt in ["0", "1", "3"] {
+            let (status, stdout, stderr) =
+                of1_run(&["tblastx", "-query", "txq.fa", "-db", db, "-outfmt", outfmt]);
+            assert_eq!(status, 0, "{db} outfmt {outfmt}: {stderr}");
+            assert!(
+                stdout.contains(&format!("\n{title} ")),
+                "{db} outfmt {outfmt}: {stdout}"
+            );
+            if outfmt == "0" {
+                let row = format!("db.x7.pdf0.tx.{}.out", &db[2..]);
+                let ncbi = std::fs::read_to_string(frozen.join(row)).unwrap();
+                assert_eq!(section(&stdout), section(&ncbi), "{db}");
             }
         }
     }

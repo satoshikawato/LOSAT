@@ -6,11 +6,14 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1428-1444,1456-1469
 //! (a word's presence test, then the walk of its first template's chain and of its second's)
 //!
-//! `words_in_blocks` tests the presence bit of every word the scan kernel gives and writes the word
-//! into a buffer without a branch (the bit moves the buffer's end). For every `BLOCK` words `block`
-//! runs three short loops: prefetch the words' cells; read the cells, drop the empty ones and
-//! prefetch their pairs; walk the pairs and append their seeds. So a cell and its first pairs are in
-//! the cache when they are read, and the scan makes one call per block instead of one per word.
+//! `words_in_blocks` gets the words in groups, those that end in one byte of the subject
+//! (`disc_scan_groups`), and makes one test per group: does any of its words have a presence bit? A
+//! group with one is written into a buffer without a further branch (each word's bit moves the
+//! buffer's end). For every `BLOCK` words `block` runs three short loops: prefetch the words' cells;
+//! read the cells, drop the empty ones and prefetch their pairs; walk the pairs and append their
+//! seeds. So on x86-64 a cell and its first pairs are on their way to the cache before they are read
+//! (`prefetch` does nothing on other targets), and the scan makes one call per block instead of one
+//! per word.
 //!
 //! Same seeds as the reference path (`=0`: a call of `seed_of_pair` per pair), in the same order:
 //! - The buffer keeps the scan's order: at each place the first template's word, then the second's
@@ -24,21 +27,19 @@
 //!   for few of the seeds.
 
 use super::super::{Cut, Inputs, Resume, Seed, SeedOut, SeedRun, StripJob};
-use crate::algorithm::blastn::disc_lookup::{
-    choose_disc_scan_subject, disc_word_scan_subject_until,
-};
+use crate::algorithm::blastn::disc_lookup::{disc_scan_groups, DiscTemplateType, DISC_GROUPS};
 use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
-use crate::algorithm::blastn::lookup::{DiscTemplates, XPvView};
+use crate::algorithm::blastn::lookup::DiscTemplates;
 
 /// No NCBI counterpart (scheduling only): how many words with hits go through `block` at once. A
 /// constant for every table and input: enough words to prefetch ahead of their use, few enough to
 /// keep the buffers on the stack and in the first cache.
 pub(super) const BLOCK: usize = 64;
 /// The buffers have twice `BLOCK` places, a power of two, so that the mask on an index drops its
-/// bounds check. A buffer holds at most `BLOCK + 1` words: a place adds two at most, and a buffer
-/// with `BLOCK` words goes to `block` before the next place.
+/// bounds check. A buffer holds at most `BLOCK + 7` words: a group of words adds eight at most (four
+/// places, two templates), and a buffer with `BLOCK` words goes to `block` before the next group.
 const MASK: usize = 2 * BLOCK - 1;
-const _: () = assert!(BLOCK.is_power_of_two());
+const _: () = assert!(BLOCK.is_power_of_two() && BLOCK >= 8);
 
 /// The second template's mark in a word's cell (a cell is below 4^12).
 const SECOND: u32 = 1 << 31;
@@ -323,7 +324,6 @@ fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     from: Resume,
     out: &mut O,
 ) -> Option<Resume> {
-    let pv = x.two_stage.x_pv_view();
     let word = x.two_stage.lut_word_length();
     assert_eq!(word, x.two_stage.word_length(), "a discontiguous word");
     let s_range = job.s_range as u32;
@@ -335,47 +335,91 @@ fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     let end = job.end as i32;
     debug_assert!(job.start > job.end || job.end + word <= job.s_range);
     let mut heads = [(0u32, 0u32, C::Head::default()); MASK + 1];
-    words_in_blocks(x, disc, pv, [from.s as i32, end], &mut |words| {
+    let range = [from.s as i32, end];
+    let (first, second) = (disc.template_type, disc.second_template_type);
+    let mut on_block = |words: &[(u32, u32)]| {
         block::<C, O, PIECE>(x, cells, words, &mut heads, s_range, &cut, out)
-    });
+    };
+    if disc.two_templates {
+        words_in_blocks(
+            x,
+            [first, second],
+            disc.template_length,
+            range,
+            &mut on_block,
+        );
+    } else {
+        words_in_blocks(x, [first], disc.template_length, range, &mut on_block);
+    }
     cut.stop.get()
 }
 
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1456-1469
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418,1456-1469
 /// The words of the scan of `range` whose presence bit is set, in the scan's order, in blocks to
-/// `on_block`, until it returns `false`. One instance for every table and list: `on_block` is a
-/// `dyn` call once per block.
+/// `on_block`, until it returns `false`. `templates`: the table's one or two. One instance for every
+/// table and list: `on_block` is a `dyn` call once per block.
+///
+/// The words come in groups, the four places (of each template) that end in one byte. One test asks
+/// whether any word of the group has its bit. If none has, which is nearly always so for a few short
+/// queries, the group costs one predicted branch, where NCBI's loop has one per word; else all its
+/// words are written and the bits move the buffer's end, so no branch depends on a single word.
 #[inline(never)]
-fn words_in_blocks(
+fn words_in_blocks<const T: usize>(
     x: &Inputs<'_>,
-    disc: &DiscTemplates,
-    pv: XPvView<'_>,
+    templates: [DiscTemplateType; T],
+    template_length: usize,
     range: [i32; 2],
     on_block: &mut dyn FnMut(&[(u32, u32)]) -> bool,
 ) {
+    let pv = x.two_stage.x_pv_view();
+    if pv.is_empty() {
+        return;
+    }
     let mut words = [(0u32, 0u32); MASK + 1];
+    let mut elements = [[[0u32; DISC_GROUPS]; 4]; T];
     let mut n = 0usize;
     let mut go = true;
-    disc_word_scan_subject_until(
-        choose_disc_scan_subject(disc.template_type, disc.two_templates),
+    disc_scan_groups(
         x.search_seq_packed,
-        disc.template_type,
-        disc.second_template_type,
-        disc.template_length as i32,
+        templates,
+        template_length as i32,
         range,
-        &mut |s_off, index, index2| {
-            words[n & MASK] = (s_off as u32, index);
-            n += usize::from(pv.has_hits(u64::from(index)));
-            if let Some(index2) = index2 {
-                words[n & MASK] = (s_off as u32, index2 | SECOND);
-                n += usize::from(pv.has_hits(u64::from(index2)));
+        &mut |first, groups, cells| {
+            for (elements, cells) in elements.iter_mut().flatten().zip(cells.iter().flatten()) {
+                pv.elements(cells, elements);
             }
-            if n < BLOCK {
-                return true;
+            for g in 0..groups.min(DISC_GROUPS) {
+                let mut hits = [[0u32; T]; 4];
+                let mut any = 0u32;
+                for (k, hits) in hits.iter_mut().enumerate() {
+                    for (t, hit) in hits.iter_mut().enumerate() {
+                        *hit = pv.hit(elements[t][k][g], cells[t][k][g]);
+                        any |= *hit;
+                    }
+                }
+                if any == 0 {
+                    continue;
+                }
+                let s = first + 4 * g as i32;
+                // the first and the last group can hold places outside the range
+                let across = s < range[0] || s + 3 > range[1];
+                for (k, hits) in hits.iter().enumerate() {
+                    let s = s + k as i32;
+                    let inside = !across || (range[0] <= s && s <= range[1]);
+                    for (t, &hit) in hits.iter().enumerate() {
+                        words[n & MASK] = (s as u32, cells[t][k][g] | (t as u32 * SECOND));
+                        n += if inside { hit as usize } else { 0 };
+                    }
+                }
+                if n >= BLOCK {
+                    go = on_block(&words[..n & MASK]);
+                    n = 0;
+                    if !go {
+                        return false;
+                    }
+                }
             }
-            go = on_block(&words[..n & MASK]);
-            n = 0;
-            go
+            true
         },
     );
     if go && n != 0 {

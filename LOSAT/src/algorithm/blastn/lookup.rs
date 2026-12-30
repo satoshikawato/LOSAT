@@ -812,6 +812,32 @@ impl XPvView<'_> {
     pub(crate) fn has_hits(self, lut_kmer: u64) -> bool {
         pv_test_shift(self.pv, lut_kmer as usize, self.bts)
     }
+
+    /// No NCBI counterpart (layout only): whether the vector has no element (and no word a hit).
+    #[inline(always)]
+    pub(crate) fn is_empty(self) -> bool {
+        self.pv.is_empty()
+    }
+
+    /// The first half of `has_hits` for the cells `cells`: the place in the vector of each one's
+    /// presence bit's element.
+    #[inline(always)]
+    pub(crate) fn elements<const N: usize>(self, cells: &[u32; N], elements: &mut [u32; N]) {
+        let bts = self.bts as u32;
+        for (element, cell) in elements.iter_mut().zip(cells) {
+            *element = cell >> bts;
+        }
+    }
+
+    /// The second half of `has_hits` for a cell of the table: 1 when the presence bit is set. No
+    /// branch: the length of the vector is a power of two (4^n cells, 2^`bts` to an element), so
+    /// the mask changes no place inside it.
+    #[inline(always)]
+    pub(crate) fn hit(self, element: u32, cell: u32) -> u32 {
+        debug_assert!(self.pv.len().is_power_of_two() && (element as usize) < self.pv.len());
+        let bits = self.pv[element as usize & (self.pv.len() - 1)];
+        (bits >> (cell as usize & PV_ARRAY_MASK)) & 1
+    }
 }
 
 /// No NCBI counterpart (scheduling only): the depth of `XHeadFifo`.

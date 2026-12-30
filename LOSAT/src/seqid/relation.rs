@@ -458,6 +458,12 @@ pub(crate) fn asks_name_blockers(id: &ParsedSeqId) -> bool {
     only_name_lookup(id).is_some_and(|(_, prefix)| prefix.is_some())
 }
 
+/// Whether `id` can find an id of another text, with which it shares no key of `CSeq_id::Match`: a
+/// `pir` or `prf` accession alone, which finds that name alone ([`only_name_match`]).
+pub(crate) fn finds_name(id: &ParsedSeqId) -> bool {
+    only_name_lookup(id).is_some()
+}
+
 /// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
 fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     if let Some((own, _)) = version_keys(id) {
@@ -1560,23 +1566,48 @@ pub(crate) fn has_handle(id: &ParsedSeqId, handle: &[u8]) -> bool {
     with_handle_key(id, |own| own == handle) == Some(true)
 }
 
-/// The keys of the accession and the name of the text id `text` in upper case, one class each,
-/// under which [`AddedHandles`] keeps the Bioseqs that an id of that accession or name can match
-/// weakly (`x_FindMatchByAcc`, `x_FindMatchByName`; a `pir` or `prf` accession alone matches a
-/// name of its text, `eOnlyName`, so the two share one class).
-fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
-    [&text.accession, &text.name]
-        .into_iter()
-        .flatten()
-        .map(|part| {
-            let mut hasher = DefaultHasher::new();
-            hasher.write(b"weak class");
-            hasher.write_usize(part.len());
-            for &letter in part {
-                hasher.write_u8(letter.to_ascii_uppercase());
-            }
-            hasher.finish()
-        })
+/// The key of the text ids that a weak match by `part`, an accession or a name in upper case,
+/// takes: with `version`, those of that version alone; `name_alone`, those without an accession.
+fn class_key(part: &[u8], version: Option<i32>, name_alone: bool) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(b"weak class");
+    hasher.write_usize(part.len());
+    for &letter in part {
+        hasher.write_u8(letter.to_ascii_uppercase());
+    }
+    (version, name_alone).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The classes that hold the text id `held` in [`AddedHandles`]: those of its accession, of its
+/// accession and version, of its name, and of its name where it has no accession.
+fn class_keys(held: &TextseqId) -> impl Iterator<Item = u64> + '_ {
+    let accession = held.accession.as_deref();
+    let name = held.name.as_deref();
+    [
+        accession.map(|part| class_key(part, None, false)),
+        (accession.zip(held.version)).map(|(part, version)| class_key(part, Some(version), false)),
+        name.map(|part| class_key(part, None, false)),
+        (name.filter(|_| accession.is_none())).map(|part| class_key(part, None, true)),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// The classes of the ids that the text id `id` can match weakly ([`weak_match_with`]): its
+/// accession, of its version where it has one (`x_FindMatchByAcc`); its name, where it has an
+/// accession only of the ids without one (`x_FindMatchByName`); and the ids that have the
+/// accession as their name alone (`eOnlyName`: [`weak_match_with`] takes them for a `pir` or `prf`
+/// accession alone).
+fn sought_class_keys(id: &TextseqId) -> impl Iterator<Item = u64> + '_ {
+    let accession = id.accession.as_deref();
+    [
+        accession.map(|part| class_key(part, id.version, false)),
+        (id.name.as_deref()).map(|part| class_key(part, None, accession.is_some())),
+        accession.map(|part| class_key(part, None, true)),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1390-1468
@@ -1599,7 +1630,7 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle, each slot the handle's key and the Bioseq.
     keys: HandleKeys<(u64, usize)>,
-    /// The Bioseqs with a text id of each accession or name (`class_keys`), in the order added.
+    /// The Bioseqs with a text id of each class (`class_keys`), in the order added.
     classes: FxHashMap<u64, Vec<usize>>,
 }
 
@@ -1641,14 +1672,19 @@ impl<S: Copy + Default> HandleKeys<S> {
     /// The first item of `key`, in the order added, for which `holds` is true. `holds` is asked of
     /// each item with the key's tag from the key's slot to the first empty one, items of other
     /// keys of the tag among them.
-    fn holder(&self, key: u64, mut holds: impl FnMut(S) -> bool) -> Option<S> {
+    fn holder(&self, key: u64, holds: impl FnMut(S) -> bool) -> Option<S> {
+        self.slot(key, holds).map(|at| self.slots[at])
+    }
+
+    /// The slot of [`HandleKeys::holder`].
+    fn slot(&self, key: u64, mut holds: impl FnMut(S) -> bool) -> Option<usize> {
         let mask = self.tags.len().checked_sub(1)?;
         let tag = key_tag(key);
         let mut at = key as usize & mask;
         loop {
             match self.tags[at] {
                 0 => return None,
-                full if full == tag && holds(self.slots[at]) => return Some(self.slots[at]),
+                full if full == tag && holds(self.slots[at]) => return Some(at),
                 _ => at = (at + 1) & mask,
             }
         }
@@ -1808,21 +1844,33 @@ impl AddedHandles {
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
         let mut handles = Self::default();
+        handles.extend(added, ids_of);
+        handles
+    }
+
+    /// Adds the handles of the ids `added` as [`AddedHandles::new`]; the Bioseqs may come in any
+    /// order: the lowest that holds a handle is its first.
+    pub(crate) fn extend<'i, 'j, I>(
+        &mut self,
+        added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+        ids_of: impl Fn(usize) -> I,
+    ) where
+        I: IntoIterator<Item = &'j ParsedSeqId>,
+    {
         for (item, id) in added {
             with_handle_key(id, |handle| {
-                handles.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
+                self.add_handle(hash_handle_bytes(handle), item, handle, &ids_of);
             });
             let Some(text) = id.textseq() else {
                 continue;
             };
             for key in class_keys(text) {
-                let items = handles.classes.entry(key).or_default();
+                let items = self.classes.entry(key).or_default();
                 if items.last() != Some(&item) {
                     items.push(item);
                 }
             }
         }
-        handles
     }
 
     /// [`Self::new`] with every Bioseq that holds a handle under it, not only the first: for a
@@ -1833,9 +1881,9 @@ impl AddedHandles {
         Self::new(added, |_| std::iter::empty())
     }
 
-    /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
-    /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where neither `item` nor a
-    /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it).
+    /// Adds the Bioseq `item` with the handle `handle` (its `mask_handle_key` bytes) under the key
+    /// `key` (`HandleKeys::add`) where no Bioseq whose ids hold the handle is under the key (the key
+    /// is new, or another handle has it); else the lower of the two Bioseqs keeps the handle.
     fn add_handle<'j, I>(
         &mut self,
         key: u64,
@@ -1845,12 +1893,16 @@ impl AddedHandles {
     ) where
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
-        let taken = self.keys.holder(key, |(other, at)| {
+        let taken = self.keys.slot(key, |(other, at)| {
             other == key
                 && (at == item || ids_of(at).into_iter().any(|held| has_handle(held, handle)))
         });
-        if taken.is_none() {
-            self.keys.add(key, (key, item), |(other, _)| other);
+        match taken {
+            None => self.keys.add(key, (key, item), |(other, _)| other),
+            Some(slot) => {
+                let first = &mut self.keys.slots[slot].1;
+                *first = item.min(*first);
+            }
         }
     }
 
@@ -1911,7 +1963,7 @@ impl AddedHandles {
         let Some(text) = id.textseq() else {
             return with_other_form_handle(id, holder)?.map(Finds::One);
         };
-        let mut items: Vec<usize> = class_keys(text)
+        let mut items: Vec<usize> = sought_class_keys(text)
             .filter_map(|key| self.classes.get(&key))
             .flatten()
             .copied()

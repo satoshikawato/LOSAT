@@ -3748,6 +3748,27 @@ fn a_named_querys_type_counts_where_dust_reads_its_letters() {
     }
 }
 
+// Hand case Z1 of line RG-XT item pp-names-distinct-bioseq: DUST asks for a named id without its name
+// once the batch is read, so that another id of the batch made the info before it.
+#[test]
+fn a_named_querys_type_comes_after_those_of_its_batch() {
+    use super::{QueryMasks, QueryScopeSpan, QueryScopes};
+    let (named, other): (&[u8], &[u8]) = (
+        b">gb|KCW91009.1|KCNB d\nMKVL\n",
+        b">dbj|KCW91010.1| e\nMKVL\n",
+    );
+    let joined = [named, other].concat();
+    let other_id = parsed_records(other)[0].believed().unwrap().best.clone();
+    for (batches, given) in [(&[&joined[..]][..], false), (&[named, other][..], true)] {
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_query_masks(QueryMasks::Reads {
+                then_repeats: false,
+            });
+        assert_eq!(read_batches(&mut scopes, batches), None);
+        assert_eq!(scopes.gives_other_type(&other_id), given);
+    }
+}
+
 // Fuzz h7 183 and d7 72: a query of one Seq-id that repeats an earlier one is written as that one, so
 // its type mixes no info where no report writes the queries' own Seq-ids (`with_queries_as_found`).
 #[test]

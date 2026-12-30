@@ -25,7 +25,7 @@ out11_lb2_11	-archive in/out11_lb2.asn -outfmt 11
 out11_db1_11	-archive in/out11_db1.asn -outfmt 11
 # That archive, then one with -subject Bioseqs of one id (d75_ttl): the database stays the subject of the second object, whose own subjects are not looked up (NCBI's bytes frozen 2026-12-30, twice the same).
 out11_dbsub_11	-archive in/out11_dbsub.asn -outfmt 11
-# NCBI's own output of of11_loc_db_lens read again: queries without sequence data (1,025 to 65,536 letters), which the loader of the archive's database finds (NCBI's output = the input, 2026-12-30, twice the same).
+# NCBI's own output of of11_loc_db_lens read again: its query lcl|len_1025 has no sequence data (NCBI leaves it out from 1,025 to 65,536 letters), and the loader of the archive's database finds it (NCBI's output = the input, 2026-12-30, twice the same).
 out11_nd_db_11	-archive in/out11_nd_db.asn -outfmt 11
 # Two queries pdb|1ABC|A, the first with a release date, and a database: each query is found by its own id (NCBI's bytes frozen 2026-12-30, twice the same).
 out11_pdbq_11	-archive in/out11_pdbq.asn -outfmt 11

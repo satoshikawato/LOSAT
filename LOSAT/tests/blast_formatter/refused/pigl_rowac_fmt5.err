@@ -1,1 +1,0 @@
-Error: the structured XML and JSON output formats (5, 13, 14, 15 and 16) of a BLAST archive with a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is are not supported by LOSAT's BLAST_FORMATTER

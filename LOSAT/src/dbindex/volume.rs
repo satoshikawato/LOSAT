@@ -22,6 +22,9 @@ use crate::utils::mapped_file::MappedFile;
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex.cpp:352-367
 const LEGACY_WS_HINT: u64 = 28;
 
+/// The largest word size hint that LOSAT searches with (`IndexVolume::read`).
+const MAX_WS_HINT: u64 = 1 << 20;
+
 /// The page size of the mapping of NCBI's reference platform (Linux x86-64).
 const PAGE_SIZE: usize = 4096;
 
@@ -210,6 +213,12 @@ impl IndexVolume {
         }
         if stride == 0 || stride >= MAX_STRIDE {
             return Err(format!("a stride of {stride}"));
+        }
+        // The search tries each Nmer's list with the pass of `(ws_hint - hkey_width + 1) / stride`,
+        // then with every smaller one (`search::OffsetIter`), as NCBI's: at a damaged hint near 2^31
+        // a query of 850 letters does not end in two minutes in NCBI's blastn either.
+        if ws_hint > MAX_WS_HINT {
+            return Err(format!("a word size hint of {ws_hint}"));
         }
         let total_words = bytes.len() / 4;
         let mut at = HEADER_SIZE / 4;

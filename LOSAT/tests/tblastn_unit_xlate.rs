@@ -173,7 +173,7 @@ fn unit_residues(length: usize) -> u64 {
     (0..3).map(|i| 2 * ((length - i) / 3 + 1) as u64).sum()
 }
 
-/// Every subject has hits in the report.
+/// The long, the middle and the whole-genome subject have hits in the report.
 fn assert_hits(report: &[u8]) {
     let report = String::from_utf8_lossy(report);
     for name in ["long", "middle", "genome"] {

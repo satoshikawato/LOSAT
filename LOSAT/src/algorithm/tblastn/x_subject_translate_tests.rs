@@ -1120,8 +1120,8 @@ fn x_lean_plans_are_the_plans_without_residues() {
 // residues has the 18 units of `x_packed_plan`, and each unit's residues, made with and
 // without the vector loop, are the frame's from the chunk's first residue to 4,096 past its
 // last: the first chunk of each frame; the second (whose margin passes the short third) and
-// the third end at the end sentinel. The plan of a search has no residues for such a subject
-// (`x_units_translate`, with the switch).
+// the third end at the end sentinel. A plan made for one use has no residues for such a
+// subject (`x_units_translate`, with the switch).
 #[test]
 fn x_units_of_a_frame_of_three_chunks_read_the_frames_residues() {
     use crate::sequence::packed_subject::PackedNucleotide;

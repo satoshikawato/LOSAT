@@ -34,13 +34,14 @@
 //!   (`x_block_grid`), since `SeqDb::next_block` starts a block at the sequence asked for and
 //!   threads that ask for different sequences would cut different blocks. The search of a short
 //!   subject makes what it needs from the bytes of its block, without a store
-//!   (`XDbStream::with_block`; not a TBLASTN subject whose units translate it, which is read
-//!   with `read_shared` after its length, `tblastn/x_db_stream.rs`): each thread keeps the last block it used, and a block that another
-//!   thread holds or reads is not read again. The threads that hand out the sequences one at a
-//!   time read each block about once, and the error of a failed read (the text of a damaged block
-//!   names the block's bytes) does not depend on the threads or their order. A thread that
-//!   searches a chunk of subjects (`x_plan_chunk`) lets its block go with the chunk; the threads
-//!   of the neighbouring chunks share the block that the chunk's end cuts across.
+//!   (`XDbStream::with_block`; not a TBLASTN subject whose units translate it, which is read with
+//!   `read_shared` after its length, `tblastn/x_db_stream.rs`): each thread keeps the last block it
+//!   used, and a block that another thread holds or reads is not read again. The threads that hand
+//!   out the sequences one at a time read each block about once, and the error of a failed read
+//!   (the text of a damaged block names the block's bytes) does not depend on the threads or their
+//!   order. A thread that searches a chunk of subjects (`x_plan_chunk`) lets its block go with the
+//!   chunk; the threads of the neighbouring chunks share the block that the chunk's end cuts
+//!   across.
 //! - A long sequence (a block of its own) is read once while anything holds it: the stages and
 //!   the query batches that run at the same time share it, and a thread that asks for it while
 //!   another reads it waits for that read (`XDbStream::read_shared`). With more than one thread

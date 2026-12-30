@@ -2898,3 +2898,7 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
     }
     assert!(stops.iter().all(|&n| n > 0), "stops {stops:?}");
 }
+
+// The block scan of LOSAT_X_DCEMITHOIST (`x_dc_emit.rs`) against `scan_strip_disc_ref`.
+#[path = "x_dc_emit_tests.rs"]
+mod emit_blocks;

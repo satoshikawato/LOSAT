@@ -13985,10 +13985,13 @@ struct CallShared<'a> {
     /// The contexts that the reports read (`psi_round::report_contexts`): made by the first of
     /// the search's results that asks, owned only where they differ from `contexts`.
     report_contexts: std::sync::OnceLock<Option<Vec<QueryContext>>>,
-    /// The labels of the reports (`report_prep::report_labels`) of the search's results, made by
-    /// the first that asks, with the number of the records that they were made of: the
-    /// results of a split `-subject` set show one record each, and the same labels.
-    report_labels: std::sync::OnceLock<(usize, Arc<report_prep::ReportLabels>)>,
+    /// The labels of the reports (`report_prep::report_labels`) of the search's results, each made
+    /// once for each number of the records that the reports show (the only thing of the set that
+    /// they read): the first result of a split `-subject` set shows the whole set, every other
+    /// one record (`CallShared::labels_of`).
+    report_labels: std::sync::Mutex<Vec<(usize, Arc<report_prep::ReportLabels>)>>,
+    /// Values that the results of the search hold alike (`CallShared::intern`).
+    interned: std::sync::Mutex<Vec<Arc<dyn std::any::Any + Send + Sync>>>,
     /// The empty hit lists of a split `-subject` set's results (`HitLists`); `None` for a call
     /// that is not one.
     empty_hits: Option<Arc<[Option<BlastpHitList>]>>,
@@ -14015,6 +14018,39 @@ impl CallShared<'_> {
             })
             .as_deref()
             .unwrap_or(&self.contexts)
+    }
+
+    /// `value`, or the equal value that an earlier result of the search gave: the small lists a
+    /// result's prefetch makes that are the same for the results of a query (the answers, the
+    /// reads, the formats' record sets, the queries' warning lines) are held once, not in a heap
+    /// piece of their own for each result.
+    fn intern<T: PartialEq + Send + Sync + 'static>(&self, value: Arc<T>) -> Arc<T> {
+        let mut held = (self.interned.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        for other in held.iter() {
+            if let Ok(other) = Arc::clone(other).downcast::<T>() {
+                if *other == *value {
+                    return other;
+                }
+            }
+        }
+        held.push(value.clone());
+        value
+    }
+
+    /// The labels of the reports of a result that shows `records` records, made by `make` for the
+    /// first result that shows that many.
+    fn labels_of(
+        &self,
+        records: usize,
+        make: impl FnOnce() -> report_prep::ReportLabels,
+    ) -> Arc<report_prep::ReportLabels> {
+        let mut made = (self.report_labels.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, labels)) = made.iter().find(|(count, _)| *count == records) {
+            return labels.clone();
+        }
+        let labels = Arc::new(make());
+        made.push((records, labels.clone()));
+        labels
     }
 
     /// The subjects of a call of this search: the set, or the result's one (`subject`).
@@ -14311,7 +14347,7 @@ struct CallPrefetch<'a> {
     labels: Arc<report_prep::ReportLabels>,
     pairwise_hits: Option<Arc<Vec<PairwiseHit>>>,
     output_format_start: Option<Instant>,
-    query_warning_lines: Vec<Vec<u8>>,
+    query_warning_lines: Arc<Vec<Vec<u8>>>,
     /// The queries' messages for the caller's observer (`report_prep::query_warning_lines`).
     observed_messages: crate::report::query_warnings::KeptMessages,
     results_written: bool,
@@ -14329,7 +14365,7 @@ struct CallPrefetch<'a> {
     /// answer's, `report_prep::ReportedPrefetch::record_sets`, or outfmt 5's of the run's scope,
     /// `report_prep::format_record_sets`), and the writes of the sets after the first
     /// (`SetWrites`; none with one set).
-    set_of_format: Vec<usize>,
+    set_of_format: Arc<Vec<usize>>,
     /// What is empty for most calls (`CallExtras`).
     extras: report_prep::Sparse<CallExtras>,
 }
@@ -15195,7 +15231,8 @@ fn search_head<'a>(
                 t_search,
                 final_traceback_start: None,
                 report_contexts: std::sync::OnceLock::new(),
-                report_labels: std::sync::OnceLock::new(),
+                report_labels: Default::default(),
+                interned: Default::default(),
                 empty_hits: None,
             }),
             subject: None,
@@ -15550,7 +15587,7 @@ fn call_record_sets(
 fn prefetch_call<'a>(
     searched: SearchedCall<'a>,
     query_records: &[FastaRecord],
-    subject_source: BlastpSubjectSource<'_>,
+    subject_source: BlastpSubjectSource<'a>,
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
     blastp_parallel_pool: &crate::utils::threading::SearchPool<'_>,
@@ -15748,16 +15785,9 @@ fn prefetch_call<'a>(
         &records_parsed,
     )?;
 
-    let labels = shared.report_labels.get_or_init(|| {
-        (
-            subject_records.len(),
-            Arc::new(report_prep::report_labels(&setup, subject_records)),
-        )
+    let labels = shared.labels_of(subject_records.len(), || {
+        report_prep::report_labels(&setup, subject_records)
     });
-    let labels = match labels {
-        (records, labels) if *records == subject_records.len() => labels.clone(),
-        _ => Arc::new(report_prep::report_labels(&setup, subject_records)),
-    };
 
     // The requested output formats; only the reporting depends on the format, the search above
     // does not.
@@ -16431,7 +16461,11 @@ fn prefetch_call<'a>(
                 // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search's ids made once for all
                 // blocks (`x_subject_meta`), `tabular_subject_ids` of the same records.
                 (None, Some(meta)) => meta.shown().into(),
-                (None, None) => tabular_subject_ids(subject_source.fasta_records()).into(),
+                // The set's ids are one table for all its results and queries (`CodedOnce`).
+                (None, None) => match subject_source.fasta() {
+                    Some(set) => set.tabular_ids(tabular_subject_ids).into(),
+                    None => Vec::new().into(),
+                },
             }
         } else {
             Vec::new().into()
@@ -16459,6 +16493,10 @@ fn prefetch_call<'a>(
         utf8,
         own_finds,
     };
+    // What equal results of the search have alike is held once for them (`CallShared::intern`).
+    let mut prefetched = prefetched;
+    prefetched.answers = searched.shared.intern(prefetched.answers.clone());
+    prefetched.subject_reads = searched.shared.intern(prefetched.subject_reads.clone());
     let prefetched = CallPrefetch {
         engine_counts,
         uncut: uncut.map(Box::new),
@@ -16468,7 +16506,7 @@ fn prefetch_call<'a>(
         labels,
         pairwise_hits,
         output_format_start,
-        query_warning_lines,
+        query_warning_lines: searched.shared.intern(Arc::new(query_warning_lines)),
         observed_messages,
         results_written,
         prefetched,
@@ -16476,7 +16514,7 @@ fn prefetch_call<'a>(
         subject_seen: subject_seen.map(Box::new),
         subject_ids,
         subject_kept,
-        set_of_format,
+        set_of_format: searched.shared.intern(Arc::new(set_of_format)),
         extras: report_prep::Sparse::of(CallExtras {
             psiblast_hits_found,
             kept,
@@ -16637,7 +16675,7 @@ fn report_call(
         labels,
         pairwise_hits,
         output_format_start,
-        mut query_warning_lines,
+        query_warning_lines,
         observed_messages,
         results_written,
         mut prefetched,
@@ -16657,6 +16695,8 @@ fn report_call(
         records_parsed,
         mut set_writes,
     } = extras.into_value();
+    // The warning lines are written below, which add the lines of a later record set's.
+    let mut query_warning_lines = Arc::unwrap_or_clone(query_warning_lines);
     let (uncut, psi_found_before, mut psiblast_pssms) = (
         uncut.map(|boxed| *boxed),
         psi_found_before.map(|boxed| *boxed),

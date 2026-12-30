@@ -247,6 +247,8 @@ pub(crate) struct CodedOnce {
     coded: OnceLock<CodedSubjects>,
     /// Whether the lower-case runs are kept (`-lcase_masking`).
     keep_case: bool,
+    /// The tabular ids of the records, made at the first use (`FastaSubjects::tabular_ids`).
+    ids: OnceLock<Vec<crate::algorithm::common::tabular::SubjectId>>,
 }
 
 impl CodedOnce {
@@ -255,6 +257,7 @@ impl CodedOnce {
         Self {
             coded: OnceLock::new(),
             keep_case,
+            ids: OnceLock::new(),
         }
     }
 
@@ -263,6 +266,7 @@ impl CodedOnce {
         Self {
             coded: OnceLock::from(coded),
             keep_case,
+            ids: OnceLock::new(),
         }
     }
 }
@@ -367,6 +371,16 @@ impl<'a> FastaSubjects<'a> {
 
     fn coded(self) -> &'a CodedSubjects {
         (self.coded.coded).get_or_init(|| CodedSubjects::of_records(self.set, self.coded.keep_case))
+    }
+
+    /// The tabular ids of the subjects (`make` of the whole set's records, made once for all that
+    /// read them: an id is a function of its record only).
+    pub(crate) fn tabular_ids(
+        self,
+        make: impl FnOnce(&'a [FastaRecord]) -> Vec<crate::algorithm::common::tabular::SubjectId>,
+    ) -> &'a [crate::algorithm::common::tabular::SubjectId] {
+        let ids = self.coded.ids.get_or_init(|| make(self.set));
+        &ids[self.first..self.first + self.count]
     }
 
     /// The residues that the search reads, by subject index.

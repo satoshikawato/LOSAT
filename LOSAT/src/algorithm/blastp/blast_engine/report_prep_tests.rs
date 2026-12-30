@@ -686,3 +686,13 @@ fn the_answers_records_and_reads_are_made_only_where_a_check_made_reads_or_answe
         (Some(0), None)
     );
 }
+
+// A call whose walks are all empty holds none of them (`Walks::Resting`), and reads them as the
+// empty walk, each answer's.
+#[test]
+fn resting_walks_hold_no_heap_piece() {
+    let walks = Walks::of(vec![Default::default(), Default::default()]);
+    assert!(matches!(walks, Walks::Resting(2)));
+    assert_eq!(walks.iter().count(), 2);
+    assert!(walks[1].is_resting());
+}

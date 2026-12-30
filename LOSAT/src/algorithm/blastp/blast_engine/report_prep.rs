@@ -1120,11 +1120,18 @@ impl<T: Resting> std::ops::DerefMut for Sparse<T> {
 /// something: the walk of a call whose reports read no subject's record (a `-subject` set's) is
 /// `HitLoads::default()`, 1.3 KB of empty tables, which a deltablast batch of 20 queries and
 /// 24,000 records would hold 480,000 times between its prefetch and its reports.
-pub(super) struct Walks(Vec<Option<Box<crate::report::db_subject::HitLoads>>>);
+pub(super) enum Walks {
+    /// Every answer's walk is the empty one: held as their number, with no heap piece.
+    Resting(usize),
+    Held(Vec<Option<Box<crate::report::db_subject::HitLoads>>>),
+}
 
 impl Walks {
     pub(super) fn of(walks: Vec<crate::report::db_subject::HitLoads>) -> Self {
-        Self(
+        if walks.iter().all(|walk| walk.is_resting()) {
+            return Self::Resting(walks.len());
+        }
+        Self::Held(
             walks
                 .into_iter()
                 .map(|walk| (!walk.is_resting()).then(|| Box::new(walk)))
@@ -1133,18 +1140,26 @@ impl Walks {
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &crate::report::db_subject::HitLoads> {
-        self.0.iter().map(|walk| Self::walk_of(walk))
+        let count = match self {
+            Self::Resting(count) => *count,
+            Self::Held(walks) => walks.len(),
+        };
+        (0..count).map(move |answer| &self[answer])
     }
 
     fn walk_of(
         walk: &Option<Box<crate::report::db_subject::HitLoads>>,
     ) -> &crate::report::db_subject::HitLoads {
-        static RESTING: std::sync::LazyLock<crate::report::db_subject::HitLoads> =
-            std::sync::LazyLock::new(Default::default);
         match walk {
             Some(walk) => walk,
-            None => &RESTING,
+            None => Self::resting_walk(),
         }
+    }
+
+    fn resting_walk() -> &'static crate::report::db_subject::HitLoads {
+        static RESTING: std::sync::LazyLock<crate::report::db_subject::HitLoads> =
+            std::sync::LazyLock::new(Default::default);
+        &RESTING
     }
 }
 
@@ -1152,7 +1167,13 @@ impl std::ops::Index<usize> for Walks {
     type Output = crate::report::db_subject::HitLoads;
 
     fn index(&self, answer: usize) -> &Self::Output {
-        Self::walk_of(&self.0[answer])
+        match self {
+            Self::Resting(count) => {
+                assert!(answer < *count, "a walk of an answer of the call");
+                Self::resting_walk()
+            }
+            Self::Held(walks) => Self::walk_of(&walks[answer]),
+        }
     }
 }
 
@@ -1160,7 +1181,7 @@ impl std::ops::Index<usize> for Walks {
 pub(super) struct ReportedPrefetch {
     /// The texts of the subjects that a query's report reads one by one where its batch's
     /// prefetch is off, where the first format places them (`ReportFormat::places_subject_reads`).
-    pub(super) subject_reads: SubjectReads,
+    pub(super) subject_reads: std::sync::Arc<SubjectReads>,
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
     /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
@@ -1188,7 +1209,7 @@ pub(super) struct ReportedPrefetch {
     pub(super) domain: Option<DomainRecords>,
     /// The call's throw answers (`call_answers`), whose checks of each answer's formats
     /// `refuse_unreportable` makes apart (`query_bioseq::per_answer`).
-    pub(super) answers: crate::report::db_subject::FormatAnswers,
+    pub(super) answers: std::sync::Arc<crate::report::db_subject::FormatAnswers>,
     /// With more than one throw answer, each answer's records (`shown_records` and
     /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
     /// answer none of whose formats stays; with one answer the records are the call's
@@ -2621,7 +2642,7 @@ pub(super) fn prefetch_reported_subjects(
     let pssm_messages = file_read_messages(prep, answered, &pssm_texts, refusals)?;
     std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
-        subject_reads,
+        subject_reads: std::sync::Arc::new(subject_reads),
         archive_prefetches: args.archive_prefetches(batch_prefetch.limit()),
         walks: Walks::of(walks),
         title_decodes,
@@ -2629,7 +2650,7 @@ pub(super) fn prefetch_reported_subjects(
         makes_first,
         held_reads,
         domain,
-        answers,
+        answers: std::sync::Arc::new(answers),
         lists: Sparse::of(ReportedLists {
             title_posts,
             posts: prefetch_posts,

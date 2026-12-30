@@ -219,9 +219,12 @@ describe('Save session and Open session', () => {
       let answer = (): void => undefined;
       owner[step] = async (...args) => {
         if (++calls !== at) return call(...args);
-        // The Data worker does the work, and its answer waits.
+        const wait = new Promise<void>((resolve) => (answer = resolve));
+        // The Data worker asks the browser for its room, and has the runs only then.
+        if (step === 'openSavedRuns') return wait.then(() => call(...args));
+        // It does the work, and its answer waits.
         const done = call(...args);
-        await new Promise<void>((resolve) => (answer = resolve));
+        await wait;
         return done;
       };
       const saving = step === 'savedRun' || step === 'readSavedStream';

@@ -8,7 +8,7 @@ Refusal reason codes used across this page:
 - `[undef]` — NCBI's result depends on memory contents, an uninitialised value, or the machine.
 - `[server]` — Needs NCBI's servers.
 - `[pending]` — Not implemented yet.
-- `[scope]` — Not part of v0.2.1.
+- `[scope]` — Not part of v0.3.0.
 
 A refusal occurs before the first output byte unless noted. With `-outfmt` `0` to `4`, every program writes the report header (program/version line, references, database lines) before reading the first query batch (with `-in_pssm`, after reading the PSSM), so refusals found in a query batch, search, or report follow that header. Refusals of `-in_pssm` values read only after the search strategy request follow what NCBI writes before that stage ([Rare and pathological inputs](refusals-edge-cases.md#psiblast)). Where noted, LOSAT writes NCBI's pre-failure output (with LOSAT's version line) before stopping.
 
@@ -47,7 +47,7 @@ One section covers the five core search programs (`blastn`, `blastp`, `blastx`, 
 
 ### At a glance: common CLI refusals
 
-| Option or feature | Programs affected | Status in v0.2.1 |
+| Option or feature | Programs affected | Status in v0.3.0 |
 | :--- | :--- | :--- |
 | `-remote`, `-entrez_query` | All search programs | Refused `[server]` |
 | `-import_search_strategy` | `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`; binary or XML strategies | Refused `[pending]` (text strategies run in `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`) |

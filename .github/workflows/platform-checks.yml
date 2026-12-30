@@ -254,8 +254,8 @@ jobs:
   # x64 (4 CPUs, 14 GB; 47.5 min), and both jobs hit the limit of 150 minutes. C5 built with the test
   # profile at -j 3 on the development host (Linux x64, 2026-12-10): the one build took 1,412 s
   # with its rustc processes at 15.1 GB at most together; `lib` takes 933 s and 13.6 GB, `rest`
-  # 847 s and 7.1 GB. 256 codegen units instead of 16 left the unit tests' rustc at 12.7 GB for
-  # 52 % more CPU time (9.3 GB of it are taken before code generation starts).
+  # 847 s and 7.1 GB. By 2026-12-30 `lib` took 18.3 GB; [profile.test] of LOSAT/Cargo.toml now
+  # brings it to 14.0 GB.
   tests:
     name: cargo test (${{ matrix.id }} ${{ matrix.part }})
     needs: [changes]
@@ -268,12 +268,6 @@ jobs:
     # The unit tests (`lib`) on macOS x64 took 137 minutes on 2026-12-27, 108 of them the build
     # (run 52180194253, limit 150).
     timeout-minutes: 240
-    env:
-      # Optimized test code; the test profile keeps the dev profile's debug assertions and
-      # overflow checks (as in ci.yml). Set for the job, so that rust-cache's key keeps the
-      # dependencies built at this level.
-      CARGO_PROFILE_TEST_OPT_LEVEL: '3'
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable

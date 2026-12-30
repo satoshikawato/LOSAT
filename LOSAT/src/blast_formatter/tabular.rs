@@ -28,7 +28,7 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
-use super::own_record::{HitIds, Own, OwnRecords};
+use super::own_record::{lost, HitIds, Own, OwnRecords};
 use super::refusals::{FormatsName, Refusal};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -3560,8 +3560,7 @@ impl<'db> Subjects<'db> {
             None => match scope.own().subject(id)? {
                 Some(Own::Query(query)) => SubjectSource::Query(query),
                 Some(Own::Subject(at)) => SubjectSource::Bioseq(at),
-                None => SubjectSource::no_bioseq(id)
-                    .ok_or_else(|| refused_in(inputs.formats(), UNHELD))?,
+                None => SubjectSource::no_bioseq(id).ok_or_else(|| lost(id))?,
             },
             Some((name, db)) => match scope.queries_holding(id) {
                 Some(Finds::One(query)) => SubjectSource::Query(query),
@@ -5846,9 +5845,6 @@ pub(super) fn print_object(
     }
     Ok(())
 }
-
-/// The refusal of a subject id without a database that finds no one Bioseq.
-const UNHELD: &str = "a subject id that names no -subject Bioseq of the request, or several";
 
 /// The refusal of queries given as locations that NCBI BLAST+ asks its servers for.
 const LOCATED_ELSEWHERE: &str =

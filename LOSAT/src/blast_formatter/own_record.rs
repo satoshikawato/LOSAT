@@ -247,7 +247,7 @@ impl HitIds {
 }
 
 /// The refusal of a hit of `id` whose sequence the archive does not hold.
-fn lost(id: &ParsedSeqId) -> anyhow::Error {
+pub(super) fn lost(id: &ParsedSeqId) -> anyhow::Error {
     let mut text = Vec::new();
     crate::seqid::label::fasta(id, &mut text);
     Refusal::LostSequence(String::from_utf8_lossy(&text).into_owned()).into()

@@ -192,8 +192,8 @@ impl Refusal {
                 super::PROGRAM
             ),
             Refusal::LostSequence(id) => format!(
-                "the archive does not hold the sequence of {id} that was aligned (another sequence \
-                 is stored under that id); run the search again with the wanted -outfmt"
+                "the archive does not hold the sequence of {id} that was aligned (another sequence, \
+                 or none, is stored under that id); run the search again with the wanted -outfmt"
             ),
             Refusal::HitsOutOfOrder => "the archive holds the hits of queries with like Seq-ids \
                  (such as gb|X| and gb|X.1|) in another order than the queries; run the search \

@@ -191,7 +191,8 @@ def failure(call: Callable[..., object], *inputs: object, **asked: object) -> tu
     with pytest.raises(LosatError) as raised:
         call(*inputs, **asked)
     error = raised.value
-    return type(error), error.message_bytes, error.diagnostics_bytes, error.output_bytes, error.reports
+    written = error.diagnostics_bytes, error.output_bytes, error.reports, error.query_messages
+    return type(error), error.message_bytes, *written
 
 
 def test_a_failing_call_leaves_the_session_open(small, tmp_path):

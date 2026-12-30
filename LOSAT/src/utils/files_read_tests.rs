@@ -50,8 +50,8 @@ fn a_file_changed_gone_or_new_is_a_change() {
     assert!(files.changed(), "the file is gone");
 }
 
-// A file replaced between two looks at it (its look-up and its opening, say), whose first file then comes back: what was
-// read is not what is there.
+// A file replaced between two looks at it (its look-up and its opening, say), whose first file then
+// comes back: what was read is not what is there.
 #[test]
 fn a_name_with_two_answers_stays_changed() {
     let dir = TempDir::unique("files-read-twice");

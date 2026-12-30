@@ -1338,8 +1338,8 @@ impl XSubjectUnits {
         if let XUnitOutputs::Compact(outputs) = self.outputs {
             scratch.outputs = outputs;
         }
-        x_mapped::x_keep_small(&mut scratch.frame_chunks.chunks);
-        x_mapped::x_keep_small(&mut scratch.units);
+        x_mapped::x_keep_small(&mut scratch.frame_chunks.chunks, x_kmerge::X_KEPT_BELOW);
+        x_mapped::x_keep_small(&mut scratch.units, x_kmerge::X_KEPT_BELOW);
     }
 
     // EXPERIMENT (LOSAT_X_TBXBOARD): the records the units returned (a bound on the HSPs the
@@ -1647,8 +1647,8 @@ unsafe impl<T: Send> Sync for XSlots<T> {}
 /// What a thread keeps between the units it runs: the offset pairs, the unit diagonal table (whose
 /// offset grows from unit to unit, `table`) and the lists of its last subject. A taker holds it
 /// (`XTaker`): a helper until it stops, a worker of the subject loop also from subject to subject
-/// (without its large buffers from a subject's merge on: `blast_engine/subject_prep.rs`,
-/// `x_give_back`), and never while the thread waits for units that others took. Units that run as
+/// (only the lists of the merge from a subject's merge on: `blast_engine/subject_prep.rs`), and
+/// never while the thread waits for units that others took. Units that run as
 /// jobs of the search pool find it with their thread (`XPoolScratch`).
 #[derive(Default)]
 struct XScratch {
@@ -1748,22 +1748,6 @@ impl XScratch {
         scratch.unmap = unmap;
         scratch
     }
-
-    // No NCBI counterpart: NCBI keeps both for the thread's subjects (`BlastExtendWordNew`,
-    // `BLAST_InitHitListNew`, blast_engine.c:1040-1043).
-    /// Frees the diagonal table and the records when they have 1 MiB or more: they go before the
-    /// thread's linking call, where a search's memory peaks, or before it waits.
-    fn x_give_back(&mut self) {
-        x_mapped::x_keep_small(&mut self.diag);
-        x_mapped::x_keep_small(&mut self.records);
-    }
-}
-
-/// Frees the large buffers of the scratch that `taker` keeps (`XScratch::x_give_back`).
-pub(super) fn x_give_back(taker: &mut XTaker) {
-    if let Some(scratch) = XScratch::kept(taker) {
-        scratch.x_give_back();
-    }
 }
 
 #[cfg(all(
@@ -1781,7 +1765,7 @@ thread_local! {
 // each made a table; they take it from their thread. A unit waits for nothing, so no other job runs
 // on the thread while one has the scratch.
 /// The scratch of a thread's jobs of the search pool, taken for one job and left for the next one
-/// without its large buffers.
+/// without a diagonal table or records of 1 MiB or more.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1811,7 +1795,8 @@ impl XPoolScratch {
 impl Drop for XPoolScratch {
     fn drop(&mut self) {
         if let Some(mut scratch) = self.0.take() {
-            scratch.x_give_back();
+            x_mapped::x_keep_small(&mut scratch.diag, x_mapped::X_MAPPED_FROM);
+            x_mapped::x_keep_small(&mut scratch.records, x_mapped::X_MAPPED_FROM);
             // A thread that ends has no scratch left to keep.
             let _ = X_POOL_SCRATCH.try_with(|kept| kept.set(Some(scratch)));
         }

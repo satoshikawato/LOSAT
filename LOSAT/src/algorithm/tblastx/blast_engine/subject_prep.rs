@@ -231,11 +231,12 @@ pub(super) fn run_unit_path<'a, S: TbxScore>(
             x_lap.lap(XStage::Units);
             let records = x_units.records();
             x_pipe_seed.units_done(records);
-            // No NCBI counterpart: the worker keeps the units' scratch for its next subject. A
-            // subject with init HSPs goes on to its merge, its linking call and its re-evaluation,
-            // where a search's memory peaks: a large diagonal table or record vector goes before them.
+            // No NCBI counterpart: the worker keeps the units' scratch for its next subject only
+            // where nothing comes between the two. A subject with init HSPs goes on to its merge,
+            // its linking call and its re-evaluation, where a search's memory peaks: the scratch goes
+            // before them (the merge leaves its small lists in a new one).
             if records > 0 {
-                x_pair_par::x_give_back(x_taker);
+                x_taker.scratch = None;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:616-617
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_diagnostics.c:102-115

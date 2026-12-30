@@ -64,12 +64,12 @@
 //! with HSPs. The first frame with HSPs is converted into the combined list itself, which is made
 //! once, at the length of all the subject's records. On the search's board (LOSAT_X_TBXBOARD) each
 //! frame has a list of its own.
-//! What a worker keeps is at most as large as its largest subject's, and less than 1 MiB a kind:
-//! units' lists that together have 1 MiB or more go as soon as their chunk is merged, and a frame
-//! list of that size when the subject's merge ends (`x_mapped::x_keep_small`). Lists of HSPs get
-//! glibc's mapped capacity from 1 MiB on (`x_frame_capacity`): they are made and freed by whichever
-//! thread merges the frame, and a block of 1 to 32 MiB freed in a thread's arena stays resident
-//! there.
+//! What a worker keeps stays through the subject's linking call, where a search's memory peaks, so
+//! it is less than 64 KiB a kind (`X_KEPT_BELOW`): units' lists that together have more go as soon as
+//! their chunk is merged, and a frame list of that size when the subject's merge ends. A subject
+//! with so many init HSPs makes a few allocations for much work. Lists of HSPs get glibc's mapped
+//! capacity from 1 MiB on (`x_frame_capacity`): they are made and freed by whichever thread merges
+//! the frame, and a block of 1 to 32 MiB freed in a thread's arena stays resident there.
 //!
 //! With `LOSAT_X_STATS` the counters of the items above are printed (`print_summary`) whenever the
 //! switch is on, with zeros where no unit path ran.
@@ -261,6 +261,10 @@ fn x_merge_pass<T: Copy>(
     }
 }
 
+/// No NCBI counterpart: the bytes from which a worker does not keep a merge's lists for its next
+/// subject (module documentation, "Memory").
+pub(super) const X_KEPT_BELOW: usize = 64 << 10;
+
 /// No NCBI counterpart: the capacity of a list of `n` HSPs, mapped by glibc from 1 MiB on so that
 /// its free returns it to the OS whichever thread made it (module documentation, "Memory";
 /// `utils/x_mapped.rs`). It chooses only the capacity; every list keeps its length and elements.
@@ -428,10 +432,8 @@ fn x_merge<R: XRecord + Send>(
     if counting() {
         INIT_HSPS.fetch_add(records as u64, AtomicOrdering::Relaxed);
     }
-    // No NCBI counterpart: lists of 1 MiB or more together are not kept (module documentation,
-    // "Memory").
     let kept: usize = lists.iter().map(Vec::capacity).sum();
-    let free = kept * std::mem::size_of::<R>() >= x_mapped::X_MAPPED_FROM;
+    let free = kept * std::mem::size_of::<R>() >= X_KEPT_BELOW;
     // EXPERIMENT (LOSAT_X_TBXBOARD): the frames on the search's board (tblastx/x_work_board.rs).
     // No NCBI counterpart: a frame's list depends on that frame's units only, and the frames are
     // put together below in frame order as in the loop after this, so the list is the same.
@@ -471,7 +473,7 @@ fn x_merge<R: XRecord + Send>(
             x_merge_frame(&mut combined_ungapped_hits, frame_hits);
         }
     }
-    x_mapped::x_keep_small(frame_hits);
+    x_mapped::x_keep_small(frame_hits, X_KEPT_BELOW);
     combined_ungapped_hits
 }
 

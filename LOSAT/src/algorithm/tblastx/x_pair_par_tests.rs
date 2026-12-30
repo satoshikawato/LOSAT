@@ -2152,7 +2152,7 @@ fn random_unit_records(
 // LOSAT_X_TBXKMERGE: subjects of every size, one after the other through the lists that one worker
 // keeps (`XSubjectUnits::keep_lists`), get the lists of fresh ones and of `merge_subject_listed`
 // (the switch off), also with the frames on a board. The merged list has the capacity of
-// x_kmerge.rs ("Memory"), and the worker keeps less than 1 MiB of each kind.
+// x_kmerge.rs ("Memory"), and the worker keeps less than `X_KEPT_BELOW` of each kind.
 #[test]
 fn kept_lists_merge_as_fresh_ones() {
     let mut rng = Rng(0x0ddb_a11c_afe5_0007);
@@ -2198,9 +2198,9 @@ fn kept_lists_merge_as_fresh_ones() {
         x_units.keep_lists(&mut kept);
         let scratch = XScratch::of(&mut kept, false);
         let lists_kept: usize = scratch.outputs.iter().map(Vec::capacity).sum();
-        assert!(lists_kept * std::mem::size_of::<XUnitHsp>() < x_mapped::X_MAPPED_FROM);
+        assert!(lists_kept * std::mem::size_of::<XUnitHsp>() < x_kmerge::X_KEPT_BELOW);
         let hits_kept = scratch.frame_hits.capacity() * std::mem::size_of::<UngappedHit>();
-        assert!(hits_kept < x_mapped::X_MAPPED_FROM);
+        assert!(hits_kept < x_kmerge::X_KEPT_BELOW);
         let n: usize = records.iter().map(Vec::len).sum();
         let hit = std::mem::size_of::<UngappedHit>();
         assert_eq!(got.capacity(), x_mapped::x_mapped_capacity(n, hit));
@@ -3207,9 +3207,8 @@ fn units_equal_the_masked_reference(
             assert_eq!(got.units.len(), fresh.units.len(), "case {case_no}");
             assert_eq!(got.records(), fresh.records(), "case {case_no}");
             lists_left = true;
-            // The subject loop frees the scratch's large buffers here, and a subject whose units
-            // other threads ran lost its scratch.
-            x_give_back(&mut kept);
+            // The subject loop drops the scratch here; every other case keeps it, so that the
+            // next subject also meets a used table.
             if case_no % 2 == 0 {
                 kept.scratch = None;
             }

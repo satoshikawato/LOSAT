@@ -7651,11 +7651,13 @@ fn search_query_batch<S: TbxScore>(
         // NCBI-style subject frame base offsets for sum-statistics linking
         // (`subject_link::subject_frame_bases`).
         let subject_frame_bases = subject_link::subject_frame_bases(s_frames_listed);
-        // Nothing after this reads the preliminary frames (the seed stage has ended); long ones are
-        // freed before the first linking call, where the heap peaks, others are kept for the
-        // frames made next.
+        // Nothing after this reads the preliminary frames (the seed stage has ended): those of a
+        // subject with HSPs are freed before the first linking call, where the heap peaks, others
+        // are kept for the worker's next subject.
         if let Some(frames) = s_frames_preliminary_owned {
-            x_keep_frames(&mut st.x_frames, frames);
+            if combined_ungapped_hits.is_empty() {
+                x_keep_frames(&mut st.x_frames, frames);
+            }
         }
 
         // What the two linking calls and the stages between and after them read

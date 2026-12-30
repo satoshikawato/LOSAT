@@ -75,9 +75,9 @@ pub(crate) fn x_mapped_capacity(elements: usize, size: usize) -> usize {
 }
 
 /// No NCBI counterpart: a buffer that its thread keeps for its next subject: freed here when it
-/// has `X_MAPPED_FROM` bytes or more, on every allocator, so that a thread keeps little.
-pub(crate) fn x_keep_small<T>(v: &mut Vec<T>) {
-    if v.capacity() * std::mem::size_of::<T>() >= X_MAPPED_FROM {
+/// has `below` bytes or more, on every allocator, so that a thread keeps little.
+pub(crate) fn x_keep_small<T>(v: &mut Vec<T>, below: usize) {
+    if v.capacity() * std::mem::size_of::<T>() >= below {
         *v = Vec::new();
     }
 }

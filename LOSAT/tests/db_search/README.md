@@ -5073,9 +5073,12 @@ of `g`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
     makeblastdb -in ../db_search/sh1_ids/t.faa -dbtype prot -parse_seqids -title t -out ../db_search/sh1_ids/t
 
-## `dlz/p24_*.faa`: deltablast reports held over neighbouring queries of one Seq-id (line RG-ID side item p24)
+## `dlz/p24_*.faa`: deltablast reports held over queries of one Seq-id (line RG-ID side item p24)
 
 Rows `db.p24.*` (`tests/db_search_manifest/deltablast.p24.tsv`): `p24_d2.faa` and `p24_r2.faa` (two queries `lcl|z1`),
 `p24_d3.faa` (three), `p24_n1.faa` (`5` and `lcl|5`), `p24_aab.faa` (`lcl|z1` twice, `lcl|z2`), searched against
-`dlz/pc` with the domain database `dlz/dm2` or `dlz/dm7`. The two `reject` rows are reports over two batches in which
-`-db` and the domain database answer `pdb|2xyz|B` and `pdb|2XYZ|B` by two sequences.
+`dlz/pc` with the domain database `dlz/dm2` or `dlz/dm7`. The `reject` rows are reports over two batches in which
+`-db` and the domain database answer `pdb|2xyz|B` and `pdb|2XYZ|B` by two sequences; `p24_over.faa` (`lcl|z1` twice, `lcl|y`;
+`dlz/pc` and `dlz/pz`) is one where NCBI makes the report before the later batch loads the second. Against `delta/dbs` with
+`delta/deltatest`: `p24_ord.faa` (two queries `lcl|z1`), `p24_aba.faa` (`z1 z2 z1`), `p24_v4.faa` and `p24_v6.faa` (one
+RefSeq accession without a version, `.1` and `.2`, and `lcl|y` before the last).

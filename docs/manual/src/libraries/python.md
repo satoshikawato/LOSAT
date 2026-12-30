@@ -77,6 +77,7 @@ outcome = search.run(query, pylosat.Database("core_nt"), outfmt="6")
 - **`outcome.reports`**: `Report` per requested format in order (`report.bytes`, `report.text`, `report.spans[hsp.index]` byte slice per HSP row or section).
 - **`outcome.hsps`**: `HspTable` in final hit-list order, zero-copy via Arrow PyCapsule (`polars.DataFrame(hsps)`, `pyarrow.table(hsps)`, `pandas.DataFrame.from_arrow(hsps)`); no Arrow dependency required.
 - **`outcome.query_stats[q]`**: query `q` stats—`eff_space` (effective search space), `hsp_len` (length adjustment), and Karlin-Altschul `lambda_`, `kappa` (K), `entropy` (H).
+- **`outcome.query_messages`**: the search messages of the queries, in query and round order, whichever formats the call asks for. Each is a `QueryMessage` with `q_idx`, `round` (`1` without rounds; `psiblast` gives a query's messages again in each round), `severity` (so far always `"Warning"`) and `text` (the warning's text without the query ID). `outcome.messages_of(q)` returns those of one `QueryHits`, or of one of its `rounds()`; a `Batch` has both too, with `q_idx` counted in the inputs. A message says [why a query was not searched](#no-hits-against-not-searched); a searched query can have one too (an `O` in a protein query replaced by `X`, a database that an ID list left empty). Warnings that belong to no query, such as the reader's, are in `diagnostics` only. `run_to_file` gives no messages as values.
 - **`outcome.diagnostics`** / **`outcome.diagnostics_bytes`**: CLI stderr text and bytes.
 
 Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `ToolOutput.text`, `ToolOutput.diagnostics`, `str(error)`, `qaccver`, `saccver`, `hsp.query_id`, `hsp.subject_id`) replace each maximal ill-formed UTF-8 subpart with `U+FFFD` (`bytes.decode("utf-8", "replace")`); raw ID bytes remain in `report.bytes[report.spans[hsp.index]]`.
@@ -131,11 +132,12 @@ The errors that LOSAT reports derive from `LosatError`: `error.message_bytes` ho
 - `InputError`: a FASTA input that does not open, or a subject record that the reader refuses. Format-specific `-parse_deflines` subject refusals (mixed versioned/unversioned accessions or names with/without accessions) raise `SearchError` during that format's search.
 - `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it. In rare cases, a format that fails or is refused on its own command line is still written and the call succeeds, or a format's report differs from what its command line writes; to be sure of a format, run it alone on the command line.
 
-Every exception also carries what the call wrote before it failed, as bytes, apart from the message (empty bytes when it wrote nothing, as for a search's refused option or an input that does not open):
+Every exception also carries what the call wrote before it failed, as bytes, apart from the error's message (empty bytes when it wrote nothing, as for a search's refused option or an input that does not open), and the queries' search messages given by then:
 
 - `error.diagnostics_bytes`: what the CLI writes to stderr before its error. An `InputError` comes before the search starts; the CLI, which reads its subjects before it opens its query, writes nothing before that error, unless its start or what it reads before that input writes something or fails first (a malformed `.ncbirc` line, a `-conffile` that does not load, a refused `-outfmt` value, a `-db` taxid or seqid list, the reader's warnings of the subject records, a subject record refused for the format under `-parse_deflines`; a `-logfile` file, which the CLI opens first and where tblastx writes the error): there the exception is not the CLI's. The CLI then writes a search's error: the message as it is when it is NCBI's (`diagnostics_bytes + message_bytes` is then its stderr; tblastx with `-logfile` writes the error to that file), `Error: `, the message and a newline for LOSAT's own refusals (one with causes in its `Caused by:` form), the message and its last newlines for the others. A tool writes its error there itself, a refused option too, so this is its whole stderr. `run` without reports gives the whole call's diagnostics, earlier batches included; a failing step of `batches` gives what its own batch wrote, the earlier batches having given theirs (the call's are `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`). For both, an error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`) comes without the run's warnings that the CLI writes before it.
 - `error.output_bytes`: a tool's stdout, such as the records that `blastdbcmd -entry_batch` found before it ends with status 1 on an ID it does not find; `b""` for searches.
 - `error.reports`: for `run` with reports, one `(outfmt, bytes)` per requested format in the requested order, holding for a format whose search ran the reports of the query batches before the failure, as the CLI's stdout holds them, and `b""` for one whose search did not start; `[]` otherwise (`run_to_file` leaves its report in the file).
+- `error.query_messages`: the `QueryMessage` values given before the failure: for `run`, those of earlier query batches too (with reports, the first search's); for a failing step of `batches`, those of its own batch. `[]` otherwise, as for `run_to_file` and the tools.
 
 A Ctrl-C between batches raises a plain `KeyboardInterrupt`, which carries none of these.
 
@@ -265,16 +267,18 @@ for hsp in outcome.hsps[:5]:
 
 ### "No hits" against "not searched"
 
-A query with no rows in `-outfmt 6` or `outcome.hsps` may have been searched with zero hits, or could not be searched at all (for example, an all-`N` nucleotide query). Check `q.stats is None` on `outcome.queries()` to tell them apart, and read `outcome.diagnostics` for the warning text (which includes a severity word and `Query_N` when `parse_deflines` is off):
+A query with no rows in `-outfmt 6` or `outcome.hsps` was searched without a hit, or was not searched at all (for example, a query of `N` only). `q.stats` is `None` for a query that was not searched, and its message says why, if there is one:
 
 ```python
-checked = search.run(query, subject, outfmt="7")
-for q in checked.queries():
-    state = "not searched" if q.stats is None else f"{len(q.hsps)} hits"
-    print(q.q_idx, state)
-if checked.diagnostics:
-    print(checked.diagnostics)
+for q in outcome.queries():
+    if q.stats is None:
+        why = " ".join(message.text for message in outcome.messages_of(q))
+        print(q.q_idx, "not searched:", why or "no message")
+    else:
+        print(q.q_idx, len(q.hsps), "hits")
 ```
+
+Two kinds of unsearched query have no message: a `blastx` or `tblastx` query with nothing left after translation and masking (all `N`, shorter than 3 letters, or masked whole) when another query of its batch was searched, and a query that ends two letters or more before `query_loc` starts. In a `phi_pattern` search, the hits of a query that follows records without letters stand under the first of those records, whose `stats` is `None`.
 
 Typed results omit the IDs of zero-hit queries; a report such as `-outfmt 7` or `0` keeps every query's ID. Reports tell the two cases apart only partly:
 
@@ -282,7 +286,7 @@ Typed results omit the IDs of zero-hit queries; a report such as `-outfmt 7` or 
 | :--- | :--- | :--- |
 | `7` | `# 0 hits found` | `# 0 hits found` if another query of its batch was searched; otherwise only the header lines up to `# Database:` |
 | `0` | the query's effective search space, Lambda, K and H | effective search space `0`; Lambda, K and H `-1.00` if no query of its batch was searched, otherwise none |
-| `5`, `13`–`16` | no warning text | the warning text in the query's message |
+| `5`, `13`–`16` | the query's messages, if it has any (such as an `O` replaced by `X`) | the message that says why, where there is one |
 | `6`, `10`, `20` | no rows | no rows |
 
 In multi-round `psiblast`, `# BLAST processed` counts each round that ran for each query.

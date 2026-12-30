@@ -1,14 +1,17 @@
 <script setup lang="ts">
 // NCBI's "Download" of hit sequences as FASTA: above the Descriptions for the marked subjects (SubjectTable) and in the
-// band of the shown subject in the Alignments (AlignmentsView). Its button opens the list of NCBI's files (FASTA_FILES),
-// and the file chosen is asked of fasta-files.ts, for every HSP of those subjects in the shown query and round (or in one
-// pattern occurrence of a PHI-BLAST round, whose table asks for its own). The buttons that the place has beside it ("Add to
-// candidates") are its slot, before the list, which opens under them. The parent shows the file's state (FastaFileStatus,
-// at the same `place`).
+// band of the shown subject in the Alignments (AlignmentsView). Its button opens the list of NCBI's files (FASTA_FILES)
+// and of the one with flanks (FLANKING_FILE), whose lengths stand beside it, and the file chosen is asked of
+// fasta-files.ts, for every HSP of those subjects in the shown query and round (or in one pattern occurrence of a
+// PHI-BLAST round, whose table asks for its own). The parent shows the file's state (FastaFileStatus, at the same
+// `place`).
 import { computed, ref, useId, watch } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
+import type { ExtractionRegion } from '../domain/extraction';
 import { exportPrefix } from '../domain/output-format';
-import { FASTA_FILES, type FastaFileItem, type FastaFiles } from './fasta-files';
+import { announce } from './announcer';
+import { FASTA_FILES, flankOf, FLANKING_FILE, flanksOf, type FastaFiles, type FlankTexts } from './fasta-files';
+import { refusedMark } from './refusal';
 import { useOpenList } from './useOpenList';
 
 const props = defineProps<{
@@ -24,9 +27,9 @@ const props = defineProps<{
   /** The button's test ID; the list's and its items' follow it. */
   testid: string;
   /**
-   * Where the open list goes, after what is there: AlignmentsView's box of its buttons, so that the list is under their
-   * row and not part of it (that row's width is its buttons', and the list takes it); none (undefined or null, as the
-   * box's template ref is before the box is in the page and after it left): the list follows the buttons.
+   * Where the open list goes, after what is there: AlignmentsView's band, so that the list is under the row of the
+   * buttons and not part of it; none (undefined or null, as the band's template ref is before the band is in the page and
+   * after it left): the list follows the button.
    */
   listIn?: HTMLElement | null | undefined;
 }>();
@@ -46,7 +49,28 @@ watch(
 );
 defineExpose({ focus: () => button.value?.focus() });
 
-function choose({ name, region }: FastaFileItem): void {
+const SIDES = [
+  { key: 'left', label: 'Left' },
+  { key: 'right', label: 'Right' },
+] as const;
+const texts = props.files.flanks;
+const errorId = `${id}-flank-error`;
+const unitId = `${id}-flank-unit`;
+const flanks = computed(() => flanksOf(texts.value));
+const flankError = computed(() => (typeof flanks.value === 'string' ? flanks.value : undefined));
+const flankMark = (side: keyof FlankTexts) =>
+  typeof flankOf(texts.value[side]) === 'string' ? refusedMark(true, `${unitId} ${errorId}`) : { 'aria-describedby': unitId };
+/** Another "Download" may have its list open with the same boxes: the one typed in tells what is wrong. */
+function setFlank(side: keyof FlankTexts, event: Event): void {
+  const before = flankError.value;
+  texts.value = { ...texts.value, [side]: (event.target as HTMLInputElement).value };
+  if (flankError.value !== undefined && flankError.value !== before) announce(flankError.value, 'alert');
+}
+function chooseFlanking(): void {
+  if (typeof flanks.value !== 'string') choose(FLANKING_FILE.name, { kind: 'flanked', flanks: flanks.value });
+}
+
+function choose(name: string, region: ExtractionRegion): void {
   open.value = false;
   // The chosen item leaves the page with the list; the focus stays on "Download".
   button.value?.focus();
@@ -55,31 +79,55 @@ function choose({ name, region }: FastaFileItem): void {
   props.files.extract(props.place, {
     sources: props.results.hitSources(props.results.hspIdsOfSubjects(props.sIdxs, props.occurrence)),
     region,
-    form: 'ncbi',
     fileName: `${exportPrefix(run.snapshot)}.${name}.fa`,
   });
 }
 </script>
 
 <template>
-  <span class="band-buttons">
-    <button
-      ref="button"
-      type="button"
-      :aria-expanded="open"
-      :aria-controls="id"
-      :aria-disabled="!downloadable || undefined"
-      :data-testid="testid"
-      @click="open = downloadable && !open"
-    >
-      Download
-    </button>
-    <slot />
-  </span>
+  <button
+    ref="button"
+    type="button"
+    :aria-expanded="open"
+    :aria-controls="id"
+    :aria-disabled="!downloadable || undefined"
+    :data-testid="testid"
+    @click="open = downloadable && !open"
+  >
+    Download
+  </button>
   <Teleport :to="listIn" :disabled="listIn == null">
     <ul v-if="open" :id="id" ref="list" class="download-list" :data-testid="`${testid}-menu`">
       <li v-for="file in FASTA_FILES" :key="file.item">
-        <button type="button" :data-testid="`${testid}-${file.item}`" @click="choose(file)">{{ file.label }}</button>
+        <button type="button" :data-testid="`${testid}-${file.item}`" @click="choose(file.name, file.region)">{{ file.label }}</button>
+      </li>
+      <li>
+        <form class="download-flanks" @submit.prevent="chooseFlanking">
+          <button
+            :id="`${id}-flanking`"
+            type="submit"
+            :aria-disabled="flankError !== undefined || undefined"
+            :aria-describedby="flankError === undefined ? undefined : errorId"
+            :data-testid="`${testid}-${FLANKING_FILE.item}`"
+          >
+            {{ FLANKING_FILE.label }}
+          </button>
+          <div class="flank-boxes" role="group" :aria-labelledby="`${id}-flanking`">
+            <label v-for="side in SIDES" :key="side.key">
+              {{ side.label }}
+              <input
+                type="text"
+                inputmode="numeric"
+                :value="texts[side.key]"
+                v-bind="flankMark(side.key)"
+                :data-testid="`${testid}-flank-${side.key}`"
+                @input="setFlank(side.key, $event)"
+              />
+            </label>
+            <span :id="unitId" class="muted">{{ state.loaded?.units.subject }}</span>
+          </div>
+          <p v-if="flankError" :id="errorId" class="error" :data-testid="`${testid}-flank-error`">{{ flankError }}</p>
+        </form>
       </li>
     </ul>
   </Teleport>

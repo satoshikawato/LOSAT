@@ -157,7 +157,7 @@ export type Strand = 'plus' | 'minus' | 'unknown';
  * mean something: the nucleotide sequences of every program but BLASTN (docs/web/results_columns.md
  * "Frames"). The engine's BLASTP records carry frame 1 for both sequences, which is not a frame.
  */
-export const translates = (program: ProgramId, kind: SequenceKind): boolean => kind === 'nucleotide' && program !== 'blastn';
+export const translates = (program: ProgramId | undefined, kind: SequenceKind): boolean => kind === 'nucleotide' && program !== 'blastn';
 
 /**
  * The strand of an HSP on a sequence: the coordinates tell it (start > end is the minus strand);

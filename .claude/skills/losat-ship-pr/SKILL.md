@@ -116,7 +116,7 @@ rules are in `LOSAT/tests/check_review_record.py`; it can be run from a branch:
   marking the PR ready starts the whole set on its head) when a changed path matches the `pattern` of
   its `changes` job (`web/**`, the engine's sources and build inputs, and the Web tests' inputs; its
   `adapter` job also on `LOSAT/tests/**`). `rust` takes 10-12 minutes (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
-  `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` 12-14, `fast output regressions`
+  `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` about 42 (2026-12-29/30), `fast output regressions`
   up to about 13 with all programs, the others less. To run the Web jobs on a draft or on a
   branch without a PR: `gh workflow run web.yml --ref <branch>` (the branch must
   contain dev of 2026-11-12 or later, whose web.yml has that trigger). A PR into

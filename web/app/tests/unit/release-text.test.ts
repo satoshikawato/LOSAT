@@ -6,7 +6,7 @@ import { LICENSE_LINKS } from '../../src/ui/licenses';
 import { offlineText, updateText } from '../../src/ui/release-text';
 
 const offered = { release: '0123456789abcdef', bytes: 1_200_000 };
-const idle = { busy: false, selfTest: false, workOpen: false, candidatesHeld: false };
+const idle = { busy: false, selfTest: false, workOpen: false };
 
 describe('the words of use without a network', () => {
   it('says nothing until something is known', () => {
@@ -43,9 +43,6 @@ describe('the words of an update', () => {
     );
     expect(ready({ selfTest: true, workOpen: true })).toBe(
       'The new version is ready. Reloading ends the self-test and clears the inputs, options and results of this tab.',
-    );
-    expect(ready({ workOpen: true, candidatesHeld: true })).toBe(
-      'The new version is ready. Reloading clears the inputs, options, results, candidates and notes of this tab.',
     );
     // A search asked for during the self-test waits for it.
     expect(ready({ selfTest: true, busy: true, workOpen: true })).toBe(

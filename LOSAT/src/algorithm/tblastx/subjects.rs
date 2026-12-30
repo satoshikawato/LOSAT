@@ -11,8 +11,8 @@ use anyhow::Result;
 use crate::algorithm::common::database::AmbiguityFetch;
 use crate::algorithm::common::x_db_stream::{XDbStream, XSequence};
 use crate::algorithm::tblastx::translation::{
-    x_each_on_pool, x_frame_par, x_frames_on_pool, x_generate_frames_in_windows, x_subject_frames,
-    OwnedFrame, XWindowLetters, X_FRAME_WINDOW,
+    x_each_on_pool, x_frame_par, x_frames_on_pool, x_generate_frames_in_windows, x_stored_frames,
+    x_subject_frames, OwnedFrame, XWindowLetters, X_FRAME_WINDOW,
 };
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::seqdb::SequenceBlock;
@@ -146,9 +146,9 @@ impl<'a> Subjects<'a> {
     // (`x_generate_frames_in_windows`) without the subject's letters, its bases or their reverse
     // complement in a buffer of the subject's length: a record's ambiguous letters are resolved
     // window by window in letter order from one `CRandom` seeded with the record's length, which
-    // draws what `preliminary_subject_bases` draws (`x_record_frames`); a stored sequence gives the
-    // bases of its 2-bit codes (`bases_into`). The windows run on the threads of `pool`, the run's
-    // search pool (`x_subject_frames`).
+    // draws what `preliminary_subject_bases` draws (`x_record_frames`); a stored sequence is
+    // translated from its 2-bit codes (`x_stored_frames`). The windows run on the threads of `pool`,
+    // the run's search pool (`x_subject_frames`).
     /// The number of bases of subject `oid`, the frames its preliminary stage translates, whether
     /// they are the frames of its letters as well (true when it has no ambiguous base), and what
     /// the search keeps for the frames of its letters (`x_letter_frames`); none (no frame made)
@@ -173,12 +173,7 @@ impl<'a> Subjects<'a> {
             }
             Self::Stored(stores) => {
                 let store = &stores[oid];
-                let frames = x_subject_frames(
-                    store.len(),
-                    &|from, out| store.bases_into(from, out),
-                    table,
-                    pool,
-                );
+                let frames = x_stored_frames(store.view(), table, pool);
                 Ok(Some((
                     store.len(),
                     frames,
@@ -205,12 +200,7 @@ impl<'a> Subjects<'a> {
                 // fetched for the re-evaluation, which meets the error (`x_letter_frames`).
                 let unread = stream.ambiguity_unread(oid);
                 let (frames, of_letters) = sequence.with_view(|view| {
-                    let frames = x_subject_frames(
-                        view.len(),
-                        &|from, out| view.bases_into(from, out),
-                        table,
-                        pool,
-                    );
+                    let frames = x_stored_frames(view, table, pool);
                     (frames, !hard && !unread && view.ambiguity_runs().is_empty())
                 });
                 Ok(Some((

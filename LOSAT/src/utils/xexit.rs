@@ -61,6 +61,7 @@ pub(crate) fn write() {
     crate::algorithm::tblastx::sum_stats_linking::x_hsp_inplace_print_summary();
     crate::algorithm::tblastx::sum_stats_linking::x_link_sort_print_summary();
     crate::algorithm::tblastx::sum_stats_linking::x_link_slices_print_summary();
+    crate::algorithm::tblastx::x_packed_translate::print_summary();
     crate::algorithm::tblastn::x_subject_translate_print_summary();
     crate::algorithm::tblastn::x_subject_store_print_summary();
     crate::algorithm::tblastn::x_scan_bf_print_summary();

@@ -348,6 +348,342 @@ fn a_subject_with_score_0_alone_posts_its_title_once_blastn() {
     .check("n3_x1bad", &[], x1_posts(1));
 }
 
+/// The codons that the BLASTX and RPSTBLASTN cases use for the letters of `protein`.
+fn codons(protein: &str) -> String {
+    let codon = |letter| match letter {
+        'A' => "GCA",
+        'C' => "TGC",
+        'D' => "GAC",
+        'E' => "GAA",
+        'G' => "GGA",
+        'H' => "CAC",
+        'I' => "ATA",
+        'K' => "AAA",
+        'L' => "CTA",
+        'N' => "AAC",
+        'S' => "TCA",
+        'V' => "GTA",
+        'W' => "TGG",
+        _ => panic!("no codon of {letter}"),
+    };
+    protein.chars().map(codon).collect()
+}
+
+// BLASTX: the one read of such a subject's id posts its title, and takes the slot of another
+// title: Q1 and Q3 align x257, whose title posts, at the Seq-align and at the prefetch's load
+// (once more in Q3's batch, where Q2's subject x1 has taken the slot).
+#[test]
+fn a_subject_with_score_0_alone_posts_its_title_once_blastx() {
+    let zero = codons("VLILLLLLLILLVL");
+    Case {
+        program: "blastx",
+        options: PROTEIN,
+        outfmt: "6",
+        environment: &[],
+        subjects: vec![(format!("x0 {ZERO}"), "LLLLLILLAY")],
+        queries: vec![zero.clone()],
+    }
+    .check("bx_p1", &[], (1, 20, "x0 zeroQ?QZP"));
+    let aligned = codons("HCDWNNHCWKDE");
+    Case {
+        program: "blastx",
+        options: &["-evalue", "1e4", "-seg", "no", "-strand", "plus"],
+        outfmt: "6",
+        environment: &[],
+        subjects: subjects("GG", (CLEAN, "LLLLLILLAY"), (POSTS, "HCDWNNHCWKDE")),
+        queries: vec![aligned.clone(), zero, aligned],
+    }
+    .check("bx2_ev", &["Q1 x257", "Q3 x257"], (3, 22, "x257 postQ?QZP"));
+}
+
+// NCBI's reader error at that read is the run's: "BLAST Database error", exit status 2.
+#[test]
+fn a_missing_header_file_ends_a_search_with_score_0_alone_blastx() {
+    let dir = std::env::temp_dir().join(format!("losat-score0-nophr-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let case = Case {
+        program: "blastx",
+        options: PROTEIN,
+        outfmt: "6",
+        environment: &[],
+        subjects: vec![("x0 zero".into(), "LLLLLILLAY")],
+        queries: vec![codons("VLILLLLLLILLVL")],
+    };
+    let (query, db) = case.write(&dir);
+    std::fs::remove_file(dir.join("s.phr")).unwrap();
+    let output = losat("blastx")
+        .args(PROTEIN)
+        .args(["-outfmt", "6", "-query"])
+        .arg(&query)
+        .arg("-db")
+        .arg(&db)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("s.phr) not found."), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
+/// The profile database `dir/v{volume}` of a profile for each letter of `kinds`, `x{n}` with the
+/// id `p{n}` from `first` on: `z` (whose title posts) and `y` meet the query [`PROFILE_ZERO`] with
+/// score 0 alone, `a` aligns [`PROFILE_ALIGNED`], `m` meets neither.
+fn make_profiles(dir: &Path, volume: usize, kinds: &str, first: usize) {
+    let mut list = String::new();
+    for (n, kind) in (first..).zip(kinds.chars()) {
+        let (title, letters) = match kind {
+            'z' => ("QZQZ a", "GGGGAGAGGGAGGGGAHK"),
+            'y' => ("f", "GGGGAGAGGGAGGGGAHK"),
+            'a' => ("f", PROFILE_ALIGNED),
+            _ => ("f", "MMMMMMMMMMMM"),
+        };
+        let fasta = dir.join(format!("p{n}.fa"));
+        std::fs::write(&fasta, format!(">x{n} {title}\n{letters}\n")).unwrap();
+        let matrix = dir.join(format!("p{n}.smp"));
+        let made = losat("psiblast")
+            .arg("-query")
+            .arg(&fasta)
+            .arg("-subject")
+            .arg(&fasta)
+            .args(["-num_iterations", "2", "-evalue", "10", "-seg", "no"])
+            .args(["-inclusion_ethresh", "10", "-comp_based_stats", "0"])
+            .arg("-out_pssm")
+            .arg(&matrix)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let text = std::fs::read_to_string(&matrix).unwrap();
+        assert!(text.contains("\"Query_1\""), "{text}");
+        let text = text.replace("\"Query_1\"", &format!("\"p{n}\""));
+        std::fs::write(&matrix, text).unwrap();
+        list.push_str(&format!("{}\n", matrix.display()));
+    }
+    let (input, db) = (dir.join("s.pn"), dir.join(format!("v{volume}")));
+    std::fs::write(&input, list).unwrap();
+    let made = losat("makeprofiledb")
+        .args(["-dbtype", "rps", "-title", "t"])
+        .args(["-threshold", "9.82", "-scale", "100"])
+        .arg("-in")
+        .arg(&input)
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let headers = db.with_extension("phr");
+    let mut bytes = std::fs::read(&headers).unwrap();
+    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
+        bytes[at + 1] = 0xe9;
+        std::fs::write(&headers, bytes).unwrap();
+    }
+}
+
+const PROFILE_ZERO: &str = "GGGDDGGGKGGSS";
+const PROFILE_ALIGNED: &str = "HCDWNNHCWKDEHC";
+
+/// A search of the profile volumes `volumes` ([`make_profiles`]), named by an alias file with the
+/// lines `ranges`.
+struct Profiles {
+    volumes: &'static [&'static str],
+    ranges: &'static str,
+    options: &'static [&'static str],
+    queries: &'static [&'static str],
+    /// The title that posts twice.
+    title: &'static str,
+    /// The rows of rpsblast and of rpstblastn (`None`: not run).
+    rows: [Option<&'static [&'static str]>; 2],
+}
+
+impl Profiles {
+    /// Checks NCBI's rows and posts; with `headers` false, its error of the first volume's title
+    /// file, which is not there.
+    fn check(&self, name: &str, headers: bool) {
+        let dir =
+            std::env::temp_dir().join(format!("losat-score0-rps-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut first, mut list) = (0, String::new());
+        for (volume, kinds) in self.volumes.iter().enumerate() {
+            make_profiles(&dir, volume, kinds, first);
+            first += kinds.len();
+            list.push_str(&format!(" v{volume}"));
+        }
+        let alias = format!("TITLE t\nDBLIST{list}\n{}\n", self.ranges);
+        std::fs::write(dir.join("s.pal"), alias).unwrap();
+        if !headers {
+            std::fs::remove_file(dir.join("v0.phr")).unwrap();
+        }
+        let db = dir.join("s");
+        for (program, rows) in ["rpsblast", "rpstblastn"].into_iter().zip(self.rows) {
+            let Some(rows) = rows else {
+                continue;
+            };
+            let translated = program == "rpstblastn";
+            let letters = |query: &&str| match translated {
+                true => codons(query),
+                false => query.to_string(),
+            };
+            let case = Case {
+                program,
+                options: self.options,
+                outfmt: "6",
+                environment: &[],
+                subjects: Vec::new(),
+                queries: self.queries.iter().map(letters).collect(),
+            };
+            let query = case.write_queries(&dir);
+            if headers {
+                let posts = (2, 17, self.title);
+                case.check_search(name, (&query, db.as_os_str()), rows, posts, None);
+                continue;
+            }
+            let output = case.search(&query, db.as_os_str());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{name}: {stderr}");
+            assert!(stderr.contains("v0.phr) not found."), "{name}: {stderr}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+const RPS: &[&str] = &["-evalue", "1e6", "-seg", "no"];
+
+// rpsblast and rpstblastn open the volumes anew for each batch, so the title posts in each batch
+// that meets it, and read the ids of each volume's subjects before the volumes are merged. NCBI's
+// counts, here and below (its 2.17.0 on 2026-12-30, on the databases of its makeprofiledb).
+#[test]
+fn a_profile_with_score_0_alone_posts_its_title_in_each_batch() {
+    Profiles {
+        volumes: &["mza"],
+        ranges: "",
+        options: RPS,
+        queries: &[PROFILE_ZERO, PROFILE_ZERO],
+        title: "x1 Q?QZ a",
+        rows: [Some(&[]), Some(&["Q1 p0", "Q2 p0"])],
+    }
+    .check("one", true);
+    Profiles {
+        volumes: &["mz", "ya"],
+        ranges: "",
+        options: RPS,
+        queries: &[PROFILE_ZERO, PROFILE_ALIGNED, PROFILE_ZERO],
+        title: "x1 Q?QZ a",
+        rows: [Some(&["Q2 p3"]), Some(&["Q1 p0", "Q2 p3", "Q3 p0"])],
+    }
+    .check("two", true);
+}
+
+// NCBI reads the header of such a profile also where the alias file's range leaves it out.
+// (rpstblastn is not run over the first: it aligns a profile out of the range there, where NCBI
+// crashes and LOSAT refuses.)
+#[test]
+fn a_profile_out_of_the_range_with_score_0_alone_posts_its_title() {
+    let first = Profiles {
+        volumes: &["mza"],
+        ranges: "FIRST_OID 3",
+        options: RPS,
+        queries: &[PROFILE_ZERO, PROFILE_ZERO],
+        title: "x1 Q?QZ a",
+        rows: [Some(&[]), None],
+    };
+    first.check("first", true);
+    first.check("first-nophr", false);
+    Profiles {
+        volumes: &["ya", "mz"],
+        ranges: "LAST_OID 3",
+        title: "x3 Q?QZ a",
+        rows: [Some(&[]), Some(&["Q1 p2", "Q2 p2"])],
+        ..first
+    }
+    .check("last", true);
+}
+
+// No report shows such a profile, so a query with its id does not stop the run.
+#[test]
+fn a_profile_with_score_0_alone_may_have_the_id_of_a_query() {
+    Profiles {
+        volumes: &["mz", "ya"],
+        ranges: "",
+        options: &[
+            "-evalue",
+            "1e6",
+            "-seg",
+            "no",
+            "-parse_deflines",
+            "-query_loc",
+            "1-13",
+        ],
+        queries: &[">lcl|p2\nGGGDDGGGKGGSS\n", ">lcl|p1\nGGGDDGGGKGGSS\n"],
+        title: "x1 Q?QZ a",
+        rows: [Some(&[]), None],
+    }
+    .check("ids", true);
+}
+
+// deltablast's PSSM takes the Seq-aligns of its domain search, so none of a domain (`CDD:197513`, OID 2
+// of 0 to 2) that meets the query with score 0 alone, whatever the range includes (cdd_pssm_input.cpp:335-376).
+// NCBI's rows (2.17.0 on 2026-12-30), the same with and without the range.
+#[test]
+fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
+    let dir = std::env::temp_dir().join(format!("losat-score0-delta-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let query = dir.join("q.fa");
+    std::fs::write(&query, ">q\nMYTTTMMTMTNTTTMWTTTQTTWSMMTETTETTTTPTATS\n").unwrap();
+    let domains = root.join("deltatest");
+    let text = format!("TITLE t\nDBLIST {}\nLAST_OID 2\n", domains.display());
+    std::fs::write(dir.join("range.pal"), text).unwrap();
+    let expected = [
+        "BDT63086.1 45 0.31",
+        "BDT63125.1 43 0.65",
+        "BDT61743.1 40 2.0",
+        "BDT63553.1 36 7.3",
+        "BDU62183.1 36 7.4",
+        "BDU62159.1 35 8.4",
+        "BDU62149.1 34 13",
+        "BDT63503.1 33 17",
+        "BDT63503.1 28 92",
+        "BDU62192.1 33 19",
+        "BDU62200.1 32 29",
+        "BDV50176.1 32 29",
+        "BDU62172.1 31 37",
+        "BDU62209.1 31 39",
+        "BDU62184.1 30 57",
+        "BDT63104.1 29 66",
+        "BDT63132.1 28 86",
+        "BDV50184.1 28 88",
+        "BDT61751.1 28 119",
+        "BDV50210.1 27 130",
+        "BDT63537.1 27 136",
+        "BDU62161.1 26 184",
+        "BDT63075.1 26 212",
+        "BDV50166.1 26 225",
+        "BDV50166.1 26 225",
+        "BDU62125.1 26 229",
+        "BDT63542.1 26 242",
+        "BDT61758.1 22 756",
+    ];
+    for domains in [domains, dir.join("range")] {
+        let output = losat("deltablast")
+            .arg("-query")
+            .arg(&query)
+            .arg("-db")
+            .arg(root.join("dbs"))
+            .arg("-rpsdb")
+            .arg(&domains)
+            .args(["-domain_inclusion_ethresh", "1e6", "-evalue", "1e3"])
+            .args(["-outfmt", "6 sseqid score evalue"])
+            .output()
+            .unwrap();
+        let what = domains.display();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{what}: {errors}");
+        let got = String::from_utf8_lossy(&output.stdout).replace('\t', " ");
+        assert_eq!(got.lines().collect::<Vec<_>>(), expected, "{what}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,
 /// and Q2 meets x1 again.
 fn two_batches(outfmt: &'static str, environment: &'static [(&'static str, &'static str)]) -> Case {

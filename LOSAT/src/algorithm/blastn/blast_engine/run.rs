@@ -13086,6 +13086,7 @@ fn write_reports_untimed(
     // titles, and their stored data where a report shows letters (outfmt 0, the hit records,
     // BLAST XML, the XML2 and JSON formats and the tabular fields of the alignment rows, such
     // as `sseq`; `database::reported_subjects`).
+    let msr_t = std::time::Instant::now();
     let reported = match subjects.source {
         SubjectSource::Prepared(_) => None,
         SubjectSource::Database(database) => {
@@ -13131,6 +13132,7 @@ fn write_reports_untimed(
             )?)
         }
     };
+    crate::utils::xtiming::msr(0, msr_t);
     // The library's records name a database's sequences through this event.
     if let (Some(reported), SubjectSource::Database(database), true, Some(observer)) = (
         &reported,

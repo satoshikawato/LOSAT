@@ -373,9 +373,11 @@ pub(crate) fn write_tabular(
     // a piece that starts after its query's first row does not have. So it writes those of a run in
     // which some subject's load throws, whose values are of the query that shows it.
     let warns = warnings.is_some();
+    let msr_t = std::time::Instant::now();
     let pooled = pool
         .filter(|_| probe.is_none())
         .and_then(|pool| Some((pool, SubjectRows::of(pool, tab, hit_lists, warns)?)));
+    crate::utils::xtiming::msr(1, msr_t);
     match pooled {
         Some((pool, subjects)) => {
             if !hit_lists.is_empty() {
@@ -1233,7 +1235,18 @@ fn write_lines_on_pool(
 ) -> anyhow::Result<()> {
     let version = report_version();
     let mut lines = TabularLines::new(tab, &version);
-    let budget = cut.window.saturating_mul(pool.threads().max(1));
+    static WIN: OnceLock<usize> = OnceLock::new();
+    let factor = *WIN.get_or_init(|| {
+        std::env::var("LOSAT_MSR_WIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1)
+    });
+    let msr_all = std::time::Instant::now();
+    let budget = cut
+        .window
+        .saturating_mul(factor)
+        .saturating_mul(pool.threads().max(1));
     let warns = warnings.is_some();
     let mut pieces = field_pieces(tab, &lines, subjects, hit_lists, cut.piece, warns);
     // A query's header lines are one write (`TabularLines::write_query_lines`).
@@ -1251,7 +1264,9 @@ fn write_lines_on_pool(
     // after it; made once for each query, before its first piece.
     let mut coverages: Vec<(usize, QueryCoverage)> = Vec::new();
     loop {
+        let msr_t = std::time::Instant::now();
         let window = pieces.window(budget);
+        crate::utils::xtiming::msr(2, msr_t);
         let Some(first) = window.first() else {
             break;
         };
@@ -1283,6 +1298,7 @@ fn write_lines_on_pool(
                 .collect();
         }
         let format = |lines: &mut TabularLines<'_, '_>, piece: &Piece| -> PieceLines {
+            let msr_t = std::time::Instant::now();
             let mut sink = PieceSink {
                 out: PieceLines::new(
                     piece.bytes,
@@ -1322,11 +1338,15 @@ fn write_lines_on_pool(
                     break;
                 }
             }
+            crate::utils::xtiming::msr(4, msr_t);
             sink.out
         };
         // The pieces of one job of the pool share a writer (`map_with`), whose buffers they reuse:
         // cleared, not dropped, between pieces (`TabularLines`).
+        let msr_t = std::time::Instant::now();
         let outs = map_with(pool, &window, &|| TabularLines::new(tab, &version), &format);
+        crate::utils::xtiming::msr(3, msr_t);
+        let msr_loop = std::time::Instant::now();
         for (piece, out) in window.iter().zip(outs) {
             let PieceLines {
                 buffer,
@@ -1337,6 +1357,7 @@ fn write_lines_on_pool(
             // The query of the piece's rows (its first, then that of each `Post::Query`), and
             // where the taxids of the next `Post::Lookups` start.
             let (mut q_idx, mut taxids) = (piece.q_idx, 0);
+            let msr_t = std::time::Instant::now();
             write_posted(
                 &buffer,
                 &posts,
@@ -1367,6 +1388,7 @@ fn write_lines_on_pool(
                     }
                 },
             )?;
+            crate::utils::xtiming::msr(5, msr_t);
             if let Some(end) = end {
                 let mut serial = SerialLines {
                     writer: &mut *writer,
@@ -1385,7 +1407,9 @@ fn write_lines_on_pool(
                 });
             }
         }
+        crate::utils::xtiming::msr(6, msr_loop);
     }
+    crate::utils::xtiming::msr(7, msr_all);
     lines.write_epilog(writer, warnings)
 }
 

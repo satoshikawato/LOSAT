@@ -165,6 +165,14 @@ fn line(since: Option<Duration>, search: Duration) -> String {
     s
 }
 
+/// MEASUREMENT ONLY (never for dev): named clocks of the report.
+pub static MSR: [(AtomicU64, AtomicU64); 10] =
+    [const { (AtomicU64::new(0), AtomicU64::new(0)) }; 10];
+pub fn msr(slot: usize, t0: Instant) {
+    MSR[slot].0.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    MSR[slot].1.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Prints the common line to stderr (only with `LOSAT_TIMING`); `main` calls it last.
 pub fn print() {
     if !on() {
@@ -173,6 +181,15 @@ pub fn print() {
     let since = START.get().map(|t| t.elapsed());
     let search = union(&mut SEARCH_SPANS.lock().unwrap_or_else(|e| e.into_inner()));
     crate::report::ostream::diag_line!("{}", line(since, search));
+    let names = ["reported_subjects", "subject_rows", "window_cut", "fmt_wall", "fmt_busy", "replay", "replay_and_drop", "lines_all", "write_tabular", "epilog"];
+    for (name, (ns, n)) in names.iter().zip(&MSR) {
+        crate::report::ostream::diag_line!(
+            "[OUT46] {} n={} s={:.4}",
+            name,
+            n.load(Ordering::Relaxed),
+            ns.load(Ordering::Relaxed) as f64 / 1e9
+        );
+    }
 }
 
 #[cfg(test)]

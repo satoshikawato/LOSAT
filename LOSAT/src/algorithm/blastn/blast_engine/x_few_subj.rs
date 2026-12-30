@@ -1,8 +1,8 @@
-//! EXPERIMENT (LOSAT_X_BNFEWSUBJ, a strict-set switch): a search (`-subject` or `-db`) whose
-//! longest 5 Mb work unit is a large part of its letters searches its subjects one at a time, and a
-//! subject's batch of chunks the same way its chunks one at a time, each on the whole pool with the
-//! subject scan in strips (`x_pair_seed.rs`, PAIRPAR, LOSAT_X_PAIRPARDISC and
-//! LOSAT_X_PAIRPARDISCARR).
+//! EXPERIMENT (LOSAT_X_BNFEWSUBJ, a strict-set switch): in a search (`-subject` or `-db`) a subject
+//! whose longest 5 Mb work unit is a large part of the letters of the subjects no longer than it is
+//! searched alone, and a subject's batch of chunks the same way its chunks one at a time, each on
+//! the whole pool with the subject scan in strips (`x_pair_seed.rs`, PAIRPAR, LOSAT_X_PAIRPARDISC
+//! and LOSAT_X_PAIRPARDISCARR). The other subjects are searched as tasks of the pool.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-484
@@ -22,45 +22,74 @@
 //! 134 G.
 //!
 //! With the switch on, a search whose strips would run (`x_pair_seed::takes_owner_chunks`, on a
-//! thread of the search pool) takes the shape of a one-subject search when the rule below says so
-//! (`serial_subjects`): the subjects in OID order on the calling thread (`use_parallel` false),
-//! each searched as a single one is (strips, LOSAT_X_QGROUPPAR, the speculative traceback). The
-//! traceback of a database keeps the pool's tasks, one per listed sequence
-//! (`SubjectPasses::traceback_pass`): it reads no diagonal table and has no strips.
-//! And in that shape, or with one subject, a batch of chunks for which the rule says so
+//! thread of the search pool) asks the rule below which subjects it searches alone
+//! (`ByLength::alone`). Its preliminary stage then runs in segments (`segments`), in ordinal order:
+//! the subjects before the first of these as tasks of the pool, that one alone on the calling
+//! thread, the subjects up to the next one as tasks, and so on. A segment ends, all its results
+//! handed over, before the next starts, so nothing else runs in the pool while a subject is searched
+//! alone. That subject is searched as the subject of a one-subject search is (strips,
+//! LOSAT_X_QGROUPPAR): on a copy of the batch whose `use_parallel` is false
+//! (`SubjectPasses::alone_batch`). When every subject is alone, the whole batch has `use_parallel`
+//! false: the one-thread loop over the subjects on the calling thread, with the shape of a
+//! one-subject search in the traceback too. When none is, the search is one segment of tasks, as
+//! without the switch. The traceback of a mixed search, and of every database, keeps the pool's
+//! tasks, one per listed subject (`SubjectPasses::traceback_pass`): it reads no diagonal table and
+//! has no strips.
+//! And of a subject searched by its owner, a batch of chunks for which the rule says so
 //! (`serial_chunks`) searches its chunks in order with `reuse_prelim_hits`, the statements of the
 //! one-chunk batch and of the one-thread loop.
 //!
 //! The lengths of a database are those of the sequences that the search includes (an id list, a
 //! taxid list or an alias file can leave some out; `-dbsize` changes none), read from its index
-//! alone (`BlastnDatabase::x_lengths`), and only where its longest sequence and its letters pass the
-//! rule (`BlastnDatabase::x_length_bound`), so at most `MAX_DBSEQ_LEN` x Ŝ(p) letters are walked,
+//! alone (`BlastnDatabase::x_alone`), and only where its longest sequence and its letters pass the
+//! rule's first step (`longest_is_alone`), so at most `MAX_DBSEQ_LEN` x Ŝ(p) letters are walked,
 //! once per search. An index that cannot be read leaves the tasks, whose reads give the error.
 //! Two database searches keep the pool's tasks whatever the lengths (`subject_env`): with a
 //! MegaBLAST database index, whose seeds take the place of the scan, and with `-db_hard_mask`,
 //! whose work units are the ranges between the masks, not the sequences.
 //!
-//! Why the reports do not change: both shapes are ones LOSAT already runs with the same bytes as
-//! one thread. The subjects one at a time on the calling thread are the one-thread loop: the
-//! subject loop of `search_subjects`, and of a database `database::search_blocks_of` without
-//! `parallel`, is the same code for any number of subjects and threads, it
-//! starts from one scratch (`new_state`) and searches the subjects in OID order, so every subject
-//! meets the scratch history it meets at one thread (the diagonal hash, kept across chunks with an
-//! advancing offset, included); only the stages inside a chunk use the pool, each with its own
-//! exactness argument. `sink` receives the subjects in OID order in both shapes (the
-//! parallel one hands them over in order: collected, or streamed with LOSAT_X_BNSTREAM or
-//! LOSAT_X_BNDBSTREAM). The
+//! Why the reports do not change: every shape is one LOSAT already runs with the same bytes as
+//! one thread.
+//! - All subjects alone: the subject loop of `search_subjects`, and of a database
+//!   `database::search_blocks_of` without `parallel`, is the one-thread loop for any number of
+//!   subjects and threads. It starts from one scratch (`new_state`) and searches the subjects in
+//!   OID order, so every subject meets the scratch history it meets at one thread (the diagonal
+//!   hash, kept across chunks with an advancing offset, included); only the stages inside a chunk
+//!   use the pool, each with its own exactness argument.
+//! - Segments: the one-hit diagonal hash is the only history of a subject's search that can change
+//!   a decision (`diag_spec.rs`; the diagonal array and two-hit tables need nothing, but for the
+//!   soft masks stored out of order named there). One hand-over in ordinal order
+//!   (`OrdinalOwner`) covers all segments and knows the one-thread table's chain lengths after
+//!   every subject handed over. A subject that is searched alone starts from the one-thread table
+//!   made from them (`DiagHashTable::begin_first`) and hands over the lengths after it, from which
+//!   the checks of the next segment go on. A task is checked as in a search without segments.
+//! - A database's blocks end at a segment's borders too (`database::BlockSpan`). Where they end
+//!   changes no sequence's search (`x_db_cut.rs`), and a failed read gives the error of the
+//!   one-thread order, for which the blocks of the whole search are read again.
+//!
+//! `sink` receives the subjects in OID order in every shape (the tasks hand them over in order:
+//! collected, or streamed with LOSAT_X_BNSTREAM or LOSAT_X_BNDBSTREAM). The
 //! chunks of a batch searched in order are the one-thread loop's statements (search with
 //! `reuse_prelim_hits`, merge, `-subject_besthit`, buffer back), and the parallel batch merges its
 //! chunks' lists in the same order. The parts that come on with the shape (strips, per-query
 //! gapped stages, speculative traceback) have their own exactness arguments and gates.
 //!
-//! The rule (scheduling only; no NCBI counterpart): the subject tasks take at least the time of
-//! their longest work unit (a 5 Mb chunk, `MAX_DBSEQ_LEN`, or a shorter subject: the chunks of a
-//! subject's batch are tasks of the pool too), and the one-subject shape about the time of all the
-//! letters over the strips' speed-up S(p) at p threads. The shape changes when the longest unit's
-//! letters times Ŝ(p) are more than all the letters (`serial`), and a batch of chunks the same way
-//! with its chunks. Ŝ(p) (`SPEEDUP_TENTHS`) is the lowest S(p) = one-thread wall / wall of the
+//! The rule (scheduling only; no NCBI counterpart): a subject searched alone takes about its
+//! letters over the strips' speed-up S(p) at p threads, and as a task at least the time of its
+//! longest work unit (a 5 Mb chunk, `MAX_DBSEQ_LEN`, or a shorter subject: the chunks of a
+//! subject's batch are tasks of the pool too). The longest subject is asked first, against all the
+//! letters: it is searched alone when its longest unit's letters times Ŝ(p) are more than those
+//! (`serial`). Then the next longest is asked against the letters that are left without it, and so
+//! on; the first that fails, and every shorter one, stay tasks. A batch of chunks is asked once, for
+//! all its chunks. In this model a step never loses: with L letters in the subject (at most one
+//! unit), T in it and the shorter ones, and time counted in letters of one thread, alone and then the
+//! rest as tasks take L / S + (T - L) / p at best, and the tasks at least L. Where
+//! L x S > T, (T - L) / p is below (L x S - L) / p, which is at most L - L / S as S <= p. So the first
+//! sum is below L. Asking every subject and not the search as a whole keeps the many short subjects
+//! beside a long one out of the strips, which wake the pool and make their partition tables again
+//! for every subject however short: 4 Mb and 10,000 sequences of 1 kb all one at a time took 0.95 s,
+//! and as tasks 0.07 s (`-task blastn`, 16 threads). Ŝ(p) (`SPEEDUP_TENTHS`) is the lowest S(p) =
+//! one-thread wall / wall of the
 //! shape that line G's probe measured for the kind of table, at the largest of 2, 4, 8 and 16
 //! threads not above p, floored to tenths (workstation, node 1, 2026-10-20: Sakai against MG1655 +
 //! pO157, EDL933, MG1655 + EDL933, and MG1655 in 3 and in 10 parts; dc-megablast 1.75 / 2.56 /
@@ -69,6 +98,8 @@
 //! where the subject tasks fill the pool (x1.01-1.48 slower in the new shape), and 2,000 16S genes
 //! (x5.2 slower) keep theirs.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::sync::OnceLock;
 
 use super::MAX_DBSEQ_LEN;
@@ -132,40 +163,94 @@ fn serial(longest: usize, letters: usize, threads: usize, kind: Kind) -> bool {
         > (letters as u64).saturating_mul(10)
 }
 
-/// No NCBI counterpart: what the rule reads of the lengths of a search's subjects: how many there
-/// are, the longest one and all their letters.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct SubjectLengths {
-    pub(super) subjects: usize,
-    pub(super) longest: usize,
-    pub(super) letters: usize,
+// No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
+/// One step of the rule on subjects: whether the longest of the subjects that are left, of
+/// `longest` letters, is searched alone on a pool of `threads` threads, where `letters` are those of
+/// all that are left, its own included (the caller has checked that the strips would run). Asked
+/// of the longest subject of a search and all its letters, it bounds the walk over the lengths:
+/// where it is false no subject is searched alone.
+pub(super) fn longest_is_alone(longest: usize, letters: usize, threads: usize, kind: Kind) -> bool {
+    serial(longest.min(MAX_DBSEQ_LEN), letters, threads, kind)
 }
 
-impl SubjectLengths {
+/// No NCBI counterpart (scheduling only): the subjects of a search (`-subject` or `-db`) by length,
+/// as the rule takes them.
+#[derive(Default)]
+pub(super) struct ByLength {
+    /// Each subject's length and ordinal id.
+    subjects: Vec<(usize, Reverse<usize>)>,
+    letters: usize,
+}
+
+impl ByLength {
     // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
-    /// One more subject, of `length` letters.
+    /// The next subject in ordinal order, of `length` letters.
     pub(super) fn add(&mut self, length: usize) {
-        self.subjects += 1;
-        self.longest = self.longest.max(length);
+        let ordinal = self.subjects.len();
+        self.subjects.push((length, Reverse(ordinal)));
         self.letters = self.letters.saturating_add(length);
     }
 
     // No NCBI counterpart: as `add`.
-    /// Of subjects of these lengths.
-    pub(super) fn of(lengths: impl Iterator<Item = usize>) -> Self {
-        let mut all = Self::default();
-        lengths.for_each(|length| all.add(length));
-        all
+    /// The ordinal ids of the subjects that are searched alone, ascending: from the longest on
+    /// (of equal ones the first), while `longest_is_alone` holds for the letters that are left. A
+    /// heap, since only the longest few are taken: each takes at least 1 / Ŝ(p) of the letters left.
+    pub(super) fn alone(self, threads: usize, kind: Kind) -> Vec<usize> {
+        let mut left = self.letters;
+        let mut by_length = BinaryHeap::from(self.subjects);
+        let mut alone = Vec::new();
+        while let Some((longest, Reverse(ordinal))) = by_length.pop() {
+            if !longest_is_alone(longest, left, threads, kind) {
+                break;
+            }
+            left -= longest;
+            alone.push(ordinal);
+        }
+        alone.sort_unstable();
+        alone
     }
 }
 
+/// No NCBI counterpart (scheduling only): the subjects `first..end` of a search, which its
+/// preliminary stage searches before the next segment starts: one subject by itself (`alone`), or
+/// subjects in the shape of the batch (`PrelimBatch::use_parallel`: tasks of the pool, or the
+/// one-thread loop).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Segment {
+    pub(super) first: usize,
+    pub(super) end: usize,
+    pub(super) alone: bool,
+}
+
 // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
-/// Whether a search of subjects of these lengths (`-subject` or `-db`) on `threads` threads searches
-/// them one at a time on the whole pool (the caller has checked that the strips would run): two
-/// subjects or more, and `serial` with the longest unit = the longest subject up to `MAX_DBSEQ_LEN`.
-pub(super) fn serial_subjects(lengths: SubjectLengths, threads: usize, kind: Kind) -> bool {
-    let longest = lengths.longest.min(MAX_DBSEQ_LEN);
-    lengths.subjects >= 2 && serial(longest, lengths.letters, threads, kind)
+/// The segments of a search of `subjects` subjects in ordinal order: each of `alone` (ascending)
+/// one of its own, and the subjects between them. Without `alone` the whole search is one.
+pub(super) fn segments(alone: &[usize], subjects: usize) -> Vec<Segment> {
+    let mut segments = Vec::with_capacity(2 * alone.len() + 1);
+    let mut first = 0;
+    for &ordinal in alone {
+        if first < ordinal {
+            segments.push(Segment {
+                first,
+                end: ordinal,
+                alone: false,
+            });
+        }
+        first = ordinal + 1;
+        segments.push(Segment {
+            first: ordinal,
+            end: first,
+            alone: true,
+        });
+    }
+    if first < subjects || alone.is_empty() {
+        segments.push(Segment {
+            first,
+            end: subjects,
+            alone: false,
+        });
+    }
+    segments
 }
 
 // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.

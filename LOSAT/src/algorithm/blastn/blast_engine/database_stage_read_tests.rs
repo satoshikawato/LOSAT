@@ -213,7 +213,11 @@ fn run_until(
     end: u32,
 ) -> std::result::Result<Vec<Seen>, String> {
     let bytes = BLOCK_BYTES;
-    let cut = BlockCut { bytes, end };
+    let cut = BlockCut {
+        bytes,
+        first: 0,
+        end,
+    };
     let seen = Mutex::new(Vec::new());
     let kernel = |_: &mut u32, ordinal: u32, subject: BlastnSubjectRef<'_>| {
         let bytes = match read {

@@ -115,9 +115,9 @@ use crate::utils::dust::MaskedInterval;
 #[path = "x_pair_seed.rs"]
 mod x_pair_seed;
 
-// EXPERIMENT (LOSAT_X_BNFEWSUBJ): a search whose longest 5 Mb unit is a large part of
-// its letters searches its subjects, and a batch of chunks the same way its chunks, one at a time
-// on the whole pool, so that the seed stage scans each chunk in strips (`x_pair_seed`).
+// EXPERIMENT (LOSAT_X_BNFEWSUBJ): a subject whose longest 5 Mb unit is a large part of the letters
+// is searched alone, and a batch of chunks the same way its chunks one at a time, on the whole
+// pool, so that the seed stage scans each chunk in strips (`x_pair_seed`).
 #[path = "x_few_subj.rs"]
 mod x_few_subj;
 
@@ -14656,9 +14656,11 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         )]
         x_kind,
         use_parallel,
+        x_alone,
         evalue_threshold,
         subject_besthit,
         x_qgroup_batch,
+        x_qgroup_alone,
         percent_identity,
         score_matrix,
         nucl_score_table,
@@ -14935,6 +14937,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         hitlist_size,
         db_hard_mask,
         fetched_utf8: &fetched_utf8,
+        x_alone: &x_alone,
+        x_qgroup_alone,
     };
 
     // The batch's results, read after its subjects are searched.

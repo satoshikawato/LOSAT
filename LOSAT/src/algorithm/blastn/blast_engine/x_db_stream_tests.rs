@@ -218,7 +218,11 @@ fn the_blocks_end_at_the_end_of_the_search() {
     let db = &database.db;
     for bytes in [1u64, 40, 100, 1 << 20] {
         for end in 0..=db.num_seqs() {
-            let cut = BlockCut { bytes, end };
+            let cut = BlockCut {
+                bytes,
+                first: 0,
+                end,
+            };
             let mut want = Vec::new();
             let mut next = 0u32;
             while let Some(range) = cut.next_block(db, next) {

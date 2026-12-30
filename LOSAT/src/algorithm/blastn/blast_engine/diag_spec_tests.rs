@@ -796,6 +796,76 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
     }
 }
 
+// A pass in segments (`x_few_subj.rs` `segments`): runs of sequences on two workers' tables, and
+// sequences that are searched alone, each on a table of its own. The first sequence of every
+// segment is searched on the one-thread table, made from the lengths handed over by then
+// (`begin_first`): its decisions are NCBI's, and so are the lengths and the offset after it, from
+// which the checks of the next segment go on.
+#[test]
+fn segments_go_on_from_the_lengths_handed_over() {
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let (mut alone, mut with_history, mut again, mut stand) = (0, 0, 0, 0);
+    for _pass in 0..20 {
+        let handed_over = Arc::new(HandedOver::new(0));
+        let new_table = || {
+            let mut table = DiagHashTable::new(0);
+            table.begin_worker(&handed_over);
+            table
+        };
+        let mut ncbi = DiagHashTable::new(0);
+        let mut ordinal = 0;
+        while ordinal < 40 {
+            if rng.below(6) == 0 {
+                ncbi.offset = i32::MAX / 4 - 5_000;
+                handed_over.check().lengths.offset = ncbi.offset;
+            }
+            let (is_alone, first) = (rng.below(3) == 0, ordinal);
+            let sequences = if is_alone { 1 } else { 1 + rng.below(6) };
+            let mut workers = [new_table(), new_table()];
+            let mut searched = Vec::new();
+            for _ in 0..sequences {
+                let chunks: Vec<Chunk> = (0..1 + rng.below(3))
+                    .map(|_| {
+                        let len = 1000 + rng.below(3000);
+                        (len, chunk_hits(&mut rng, len, false))
+                    })
+                    .collect();
+                let worker = &mut workers[ordinal % 2];
+                let known = ordinal == first && worker.begin_first();
+                assert_eq!(known, ordinal == first);
+                let got = search(worker, &chunks, &mut 0);
+                searched.push((chunks, got, worker.hand_over(known)));
+                ordinal += 1;
+            }
+            for (at, (chunks, got, found)) in (first..).zip(searched) {
+                with_history +=
+                    usize::from(at == first && lengths_of(&ncbi).iter().any(|&n| n > 1));
+                let want = search(&mut ncbi, &chunks, &mut 0);
+                if at == first {
+                    assert!(matches!(&found, HandOver::After(_)));
+                    assert_eq!(got, want, "the first sequence of a segment");
+                }
+                let check = &mut *handed_over.check();
+                match settle(check, found, &chunks, (&got, &want), &ncbi, &mut 0) {
+                    Settled::Again => again += 1,
+                    _ => stand += usize::from(at > first),
+                }
+                assert_eq!(lengths(&check.lengths), lengths_of(&ncbi));
+                assert_eq!(check.lengths.offset, ncbi.offset);
+                handed_over.done(at);
+            }
+            alone += usize::from(is_alone);
+        }
+    }
+    eprintln!(
+        "searched alone {alone}, first with a history {with_history}, searched again {again}, \
+         stand {stand}"
+    );
+    for reached in [alone, with_history, again, stand] {
+        assert!(reached > 0);
+    }
+}
+
 // A worker's long sequences, whose chunks other tables searched (`collect_subject_prelim`): when
 // every sequence before one has been handed over, its merge takes the history over and settles each
 // chunk by itself; else its chunks wait for its hand-over. Both give NCBI's decisions, lengths and

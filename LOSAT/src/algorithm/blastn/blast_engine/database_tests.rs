@@ -1563,7 +1563,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         program: "BLASTN",
         mt_threads: 1,
         overruns: Default::default(),
-        x_lengths: Default::default(),
+        x_alone: Default::default(),
     }
 }
 
@@ -1774,12 +1774,12 @@ fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
         &ApplicationSettings::default(),
     )
     .unwrap();
-    let search = |database: &BlastnDatabase, threads: usize, end: u32| {
+    let search_span = |database: &BlastnDatabase, threads: usize, span: BlockSpan| {
         let mut merged = Vec::new();
         let searched = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             Ok(search_blocks(
                 database,
-                end,
+                span,
                 pool,
                 threads > 1,
                 &|_| (),
@@ -1789,6 +1789,9 @@ fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
         })
         .unwrap();
         (searched.map_err(|error| format!("{error:#}")), merged)
+    };
+    let search = |database: &BlastnDatabase, threads: usize, end: u32| {
+        search_span(database, threads, BlockSpan::whole(end))
     };
     let whole = open("nucl_v4");
     let threads: &[usize] = if cfg!(feature = "parallel") {
@@ -1805,6 +1808,28 @@ fn a_read_error_past_the_end_of_the_search_is_not_its_error() {
         let first = search(&database, threads, u32::MAX).0;
         assert!(first.is_err(), "{threads}");
         assert_eq!(search(&database, threads, 9).0, first, "{threads}");
+        // A segment of the search holds its own sequences, and one that holds the damaged one
+        // gives the error of the whole search, whose blocks are not the segment's.
+        if cfg!(feature = "parallel") {
+            let part = |first, end| {
+                let search_end = u32::MAX;
+                BlockSpan {
+                    first,
+                    end,
+                    search_end,
+                }
+            };
+            for (from, end) in [(0, 3), (3, 4), (4, 8)] {
+                let within = (Ok(ScanEnd::default()), (from..end).collect::<Vec<_>>());
+                let span = part(from, end);
+                assert_eq!(search_span(&database, threads, span), within, "{threads}");
+                assert_eq!(search_span(&whole, threads, span), within, "{threads}");
+            }
+            for (from, end) in [(4, 9), (8, 9), (8, u32::MAX)] {
+                let span = part(from, end);
+                assert_eq!(search_span(&database, threads, span).0, first, "{threads}");
+            }
+        }
         assert_eq!(
             search(&whole, threads, u32::MAX).0,
             Ok(ScanEnd::default()),

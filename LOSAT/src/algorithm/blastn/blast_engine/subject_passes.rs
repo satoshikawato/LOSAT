@@ -28,11 +28,13 @@ use super::X_BNSTREAM_SUBJECTS_PER_THREAD;
 use super::{
     besthit, culling, database, diag_spec, listed_prelim_hits, prelim_hits_by_subject,
     ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
-    x_bnstream, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch,
-    LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits,
-    SubjectScratch, SubjectSource, XQuerySlots,
+    x_bnstream, x_few_subj, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord,
+    GapAlignScratch, LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx,
+    SubjectHits, SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
+use crate::algorithm::blastn::x_ungap_count::SeedBound;
+use crate::algorithm::common::database::ScanEnd;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -269,9 +271,37 @@ pub(super) struct SubjectPasses<'a> {
     /// where a VisibleString is expected (`QueryBatch::fetched_utf8`; the batch's one note, which
     /// `special_subject`'s copies share).
     pub(super) fetched_utf8: &'a crate::seqdb::Utf8Reads,
+    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): the subjects that the preliminary pass searches alone
+    /// (ascending ordinal ids, `x_few_subj.rs`), each a segment of its own between those of the
+    /// pool's tasks, and the query group tasks of their search (`alone_batch`). Empty where
+    /// the batch's subjects are one segment: the ordinary search.
+    pub(super) x_alone: &'a [usize],
+    pub(super) x_qgroup_alone: bool,
+}
+
+/// No NCBI counterpart (scheduling only): what every segment of a database's preliminary pass
+/// (`x_few_subj::segments`) shares: the database, the batch's lookup tables and the bound of its
+/// seeds, and where the search ends (`BlockCut::end`).
+struct DatabasePass<'a> {
+    database: &'a database::BlastnDatabase,
+    lookup_tables: &'a LookupTables,
+    seed_bound: Option<&'a SeedBound>,
+    ungapped: Option<&'a UngappedStage<'a>>,
+    end: u32,
 }
 
 impl SubjectPasses<'_> {
+    // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
+    /// The batch as the search of a subject alone reads it (LOSAT_X_BNFEWSUBJ, `x_alone`): that
+    /// of a one-subject search, whose owner has the whole pool.
+    fn alone_batch(&self) -> PrelimBatch<'_> {
+        PrelimBatch {
+            use_parallel: false,
+            x_qgroup_batch: self.x_qgroup_alone,
+            ..*self.prelim_batch
+        }
+    }
+
     /// The records of a subject set (none for a database). Their count is the number of subjects that
     /// `search_subjects` searches and the number of lists into which the subject set's traceback pass
     /// groups the kept HSPs (`prelim_hits_by_subject`); their titles name the subjects in LOSAT's debug
@@ -475,7 +505,8 @@ impl SubjectPasses<'_> {
     /// threads search all subjects of the batch and then hand them over, or, with
     /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones;
     /// the hand-over searches a subject again on the one-thread diagonal table when a worker's
-    /// search of it made other decisions (`OrdinalOwner::search_again`).
+    /// search of it made other decisions (`OrdinalOwner::search_again`). Of a preliminary pass
+    /// with subjects that are searched alone (`x_alone`) these are the segments between them.
     fn search_subjects<const UNGAPPED: bool>(
         &self,
         kept: Option<&[Vec<PrelimHit>]>,
@@ -484,8 +515,11 @@ impl SubjectPasses<'_> {
     ) {
         let use_parallel = self.prelim_batch.use_parallel;
         let new_state = || self.new_scratch();
-        let search_one = |state: &mut SubjectState, s_idx: usize| {
-            self.search_subject::<UNGAPPED>(
+        let search_one = |passes: &SubjectPasses<'_>,
+                          scan: Option<&ScanBatch<'_>>,
+                          state: &mut SubjectState,
+                          s_idx: usize| {
+            passes.search_subject::<UNGAPPED>(
                 s_idx,
                 self.subjects
                     .prepared()
@@ -521,13 +555,6 @@ impl SubjectPasses<'_> {
                     }
                     state
                 };
-                // A worker's subject with what its search hands over (no chunks on a table with the
-                // history). The first subject is searched on the one-thread table, which is new.
-                let search_worker = |state: &mut SubjectState, s_idx: usize| {
-                    let known = s_idx == 0 && state.1.diag_hash.begin_first();
-                    let found = search_one(state, s_idx);
-                    (found, state.1.diag_hash.hand_over(known))
-                };
                 // The hand-over in subject order: a subject whose chunks make other decisions than
                 // the one-thread table's is searched again on that table.
                 let mut hand_over = |s_idx: usize,
@@ -541,35 +568,67 @@ impl SubjectPasses<'_> {
                             chunks,
                             self.prelim_batch,
                             || self.new_scratch(),
-                            |state, _| Ok(search_one(state, s_idx)),
+                            |state, _| Ok(search_one(self, scan, state, s_idx)),
                         )
                         .expect("the search of a subject in memory reports no error")
                         .unwrap_or(found);
                     sink(s_idx, hits, prelim);
                 };
-                if x_bnstream() {
-                    crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", true);
-                    let threads = self.prelim_batch.parallel_pool.threads().max(1);
-                    let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
-                    self.prelim_batch.parallel_pool.install(|| {
-                        x_bnstream::search_in_order(
-                            num_subjects,
-                            window,
-                            false,
-                            &new_worker_state,
-                            &search_worker,
-                            &mut hand_over,
-                        )
-                    });
-                } else {
-                    let results: Vec<_> = self.prelim_batch.parallel_pool.install(|| {
-                        (0..num_subjects)
-                            .into_par_iter()
-                            .map_init(new_worker_state, search_worker)
-                            .collect()
-                    });
-                    for (s_idx, found) in results.into_iter().enumerate() {
-                        hand_over(s_idx, found);
+                // EXPERIMENT (LOSAT_X_BNFEWSUBJ): the subjects searched alone, on this thread with
+                // the whole pool for each, and the segments of tasks between them. (The traceback
+                // pass has no scan: its subjects are tasks.)
+                let alone_batch = self.alone_batch();
+                let alone_passes = SubjectPasses {
+                    prelim_batch: &alone_batch,
+                    ..*self
+                };
+                let alone_scan = scan.map(|scan| ScanBatch {
+                    batch: &alone_batch,
+                    ..*scan
+                });
+                let mut alone_state = None;
+                let alone = if scan.is_some() { self.x_alone } else { &[] };
+                for segment in x_few_subj::segments(alone, num_subjects) {
+                    let (first, subjects) = (segment.first, segment.end - segment.first);
+                    if segment.alone {
+                        let state = alone_state.get_or_insert_with(new_worker_state);
+                        let known = state.1.diag_hash.begin_first();
+                        let found = search_one(&alone_passes, alone_scan.as_ref(), state, first);
+                        hand_over(first, (found, state.1.diag_hash.hand_over(known)));
+                        continue;
+                    }
+                    // A worker's subject with what its search hands over (no chunks on a table with
+                    // the history). The segment's first subject is searched on the one-thread
+                    // table, which is known there.
+                    let search_worker = |state: &mut SubjectState, index: usize| {
+                        let known = index == 0 && state.1.diag_hash.begin_first();
+                        let found = search_one(self, scan, state, first + index);
+                        (found, state.1.diag_hash.hand_over(known))
+                    };
+                    if x_bnstream() {
+                        crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", true);
+                        let threads = self.prelim_batch.parallel_pool.threads().max(1);
+                        let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
+                        self.prelim_batch.parallel_pool.install(|| {
+                            x_bnstream::search_in_order(
+                                subjects,
+                                window,
+                                false,
+                                &new_worker_state,
+                                &search_worker,
+                                &mut |index, found| hand_over(first + index, found),
+                            )
+                        });
+                    } else {
+                        let results: Vec<_> = self.prelim_batch.parallel_pool.install(|| {
+                            (0..subjects)
+                                .into_par_iter()
+                                .map_init(new_worker_state, search_worker)
+                                .collect()
+                        });
+                        for (index, found) in results.into_iter().enumerate() {
+                            hand_over(first + index, found);
+                        }
                     }
                 }
             }
@@ -586,7 +645,7 @@ impl SubjectPasses<'_> {
             }
             let mut state = new_state();
             for s_idx in 0..num_subjects {
-                let (hits, prelim) = search_one(&mut state, s_idx);
+                let (hits, prelim) = search_one(self, scan, &mut state, s_idx);
                 sink(s_idx, hits, prelim);
             }
         }
@@ -778,7 +837,8 @@ impl SubjectPasses<'_> {
     /// `database::search_blocks` (one instance of it for each sink, each `UNGAPPED` and each kernel: the
     /// batch's statistics, or the statistics of each subject apart, `special_subject`, chosen once per
     /// call). The subject set's and the database's drivers are the same for the HSP collector and the
-    /// culling writer.
+    /// culling writer. A search with subjects that are searched alone (`x_alone`) runs its segments
+    /// (`x_few_subj::segments`) one after the other, with one hand-over in ordinal order for all.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1413 (the loop on the subjects,
     /// which `search_subjects` and `database::search_blocks` replace)
@@ -791,9 +851,9 @@ impl SubjectPasses<'_> {
         // `PrelimBatch`: its lookup tables (`ScanBatch`) and the bound of its seeds, built once for
         // the pass.
         let seed_bound = ScanBatch::seed_bound_of(self.prelim_batch, lookup_tables);
-        let scan = ScanBatch::new(self.prelim_batch, lookup_tables, seed_bound.as_ref());
         match self.subjects {
             SubjectSource::Prepared(_) => {
+                let scan = ScanBatch::new(self.prelim_batch, lookup_tables, seed_bound.as_ref());
                 self.search_subjects::<UNGAPPED>(None, Some(&scan), &mut |oid, _, mut prelim| {
                     if UNGAPPED {
                         self.x_ungapped_query_coverage(&mut prelim);
@@ -810,36 +870,6 @@ impl SubjectPasses<'_> {
                 if !self.any_valid_context {
                     return Ok(());
                 }
-                let (parallel_pool, use_parallel) = (
-                    self.prelim_batch.parallel_pool,
-                    self.prelim_batch.use_parallel,
-                );
-                // A worker of the parallel stage searches its sequences on a one-hit diagonal
-                // hash without the history of the one-thread table, and the hand-over in ordinal
-                // order makes each sequence's decisions that table's (`OrdinalOwner::hand_over`,
-                // `diag_spec.rs`); the one-thread loop keeps its table from one sequence to the
-                // next, as NCBI's does. The diagonal array (queries of at most 8,000 letters) and
-                // two-hit tables give the same hits whatever came before, two-hit tables except
-                // where stored soft masks are out of order (`diag_spec.rs`).
-                let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
-                let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
-                let handed_over = Arc::clone(&owner.handed_over);
-                let new_scratch = |used: database::ScratchUse| {
-                    let mut state = self.new_scratch();
-                    if unordered_hash && used == database::ScratchUse::Worker {
-                        state.1.diag_hash.begin_worker(&handed_over);
-                    }
-                    state
-                };
-                // The first sequence is searched on the one-thread table, which is new
-                // (`diag_spec.rs`), unless the database index leaves it out: no search of it runs.
-                let is_first = |ordinal: u32| {
-                    ordinal == 0
-                        && self
-                            .prelim_batch
-                            .mb_index
-                            .is_none_or(|index| index.has_seeds(ordinal))
-                };
                 // An ungapped search finishes each sequence's HSP list after its search, on the
                 // passes it was searched with (`x_ungapped_database_stage`, the default kernel's
                 // or `special_subject`'s).
@@ -854,167 +884,42 @@ impl SubjectPasses<'_> {
                     .prelim_batch
                     .mb_index
                     .map_or(u32::MAX, |index| index.end());
-                // The database's blocks with the kernel `$search` (a subject's search, given
-                // its ordinal, its sequence and the worker's scratch), written into the blocks'
-                // callback, so that the callback captures what the kernel reads and no closure
-                // of it (one load less per subject).
-                // The hand-over searches a sequence again with the same kernel
-                // (`OrdinalOwner::hand_over`).
-                macro_rules! database_prelim_blocks {
-                    (|$ordinal:ident, $subject:ident, $state:ident| $search:expr) => {
-                        database::search_blocks(
-                            database,
-                            end,
-                            parallel_pool,
-                            use_parallel,
-                            &new_scratch,
-                            &database::block_kernel(
-                                // (Always inline: it runs once per sequence.)
-                                #[inline(always)]
-                                |$state: &mut SubjectState,
-                                 $ordinal: u32,
-                                 $subject: BlastnSubjectRef<'_>| {
-                                    // A table without `begin_worker` (a one-thread search's, a
-                                    // two-hit one, the diagonal array) hands nothing over: this
-                                    // test is all its search pays here.
-                                    if !$state.1.diag_hash.is_worker() {
-                                        let (_, prelim_hits) = $search;
-                                        return DbSequence::of_ordinal(prelim_hits);
-                                    }
-                                    let known =
-                                        is_first($ordinal) && $state.1.diag_hash.begin_first();
-                                    let (_, prelim_hits) = $search;
-                                    DbSequence::of_worker(prelim_hits, &mut $state.1, known)
-                                },
-                            ),
-                            &mut |ordinal: u32, found: DbSequence| {
-                                let prelim_hits = owner.hand_over(
-                                    ordinal,
-                                    found,
-                                    database,
-                                    self.prelim_batch,
-                                    || self.new_scratch(),
-                                    |$state: &mut SubjectState,
-                                     $ordinal: u32,
-                                     $subject: BlastnSubjectRef<'_>| {
-                                        let (_, prelim_hits) = $search;
-                                        Some(prelim_hits)
-                                    },
-                                );
-                                if !prelim_hits.is_empty() {
-                                    sink(ordinal as usize, prelim_hits);
-                                }
-                            },
-                        )
-                    };
-                }
-                // The kernel, chosen once per call: the batch's statistics, the same with the
-                // finish of each list of an ungapped search, or the statistics of each subject
-                // apart (`special_subject`, which finishes on its copy of the batch). With a
-                // MegaBLAST database index, one kernel that searches only the sequences with
-                // seeds and chooses among those for each.
-                let searched = match (self.prelim_batch.mb_index, self.special, ungapped.as_ref()) {
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1420-1423
-                    // NCBI neither reads nor searches a sequence that has no seeds in the index.
-                    (Some(index), special, stage) => {
-                        database_prelim_blocks!(|ordinal, subject, state| {
-                            if !index.has_seeds(ordinal) {
-                                return None;
-                            }
-                            match (special, stage) {
-                                (None, None) => self.search_subject::<UNGAPPED>(
-                                    ordinal as usize,
-                                    subject,
-                                    state,
-                                    Some(&scan),
-                                    None,
-                                ),
-                                (None, Some(stage)) => {
-                                    let mut found = self.search_subject::<UNGAPPED>(
-                                        ordinal as usize,
-                                        subject,
-                                        state,
-                                        Some(&scan),
-                                        None,
-                                    );
-                                    self.x_ungapped_database_stage(
-                                        stage,
-                                        ordinal,
-                                        subject,
-                                        &mut state.1.db_masks,
-                                        &mut found.1,
-                                    );
-                                    found
-                                }
-                                (Some(special), stage) => crate::stats::setup::apart(|| {
-                                    self.special_subject::<UNGAPPED>(
-                                        ordinal as usize,
-                                        subject,
-                                        state,
-                                        Some(&scan),
-                                        None,
-                                        special,
-                                        stage,
-                                    )
-                                }),
-                            }
-                        })
-                    }
-                    (None, None, None) => {
-                        database_prelim_blocks!(|ordinal, subject, state| self
-                            .search_subject::<UNGAPPED>(
-                                ordinal as usize,
-                                subject,
-                                state,
-                                Some(&scan),
-                                None
-                            ))
-                    }
-                    (None, None, Some(stage)) => {
-                        database_prelim_blocks!(|ordinal, subject, state| {
-                            let mut found = self.search_subject::<UNGAPPED>(
-                                ordinal as usize,
-                                subject,
-                                state,
-                                Some(&scan),
-                                None,
-                            );
-                            self.x_ungapped_database_stage(
-                                stage,
-                                ordinal,
-                                subject,
-                                &mut state.1.db_masks,
-                                &mut found.1,
-                            );
-                            found
-                        })
-                    }
-                    (None, Some(special), stage) => {
-                        database_prelim_blocks!(|ordinal, subject, state| {
-                            crate::stats::setup::apart(|| {
-                                self.special_subject::<UNGAPPED>(
-                                    ordinal as usize,
-                                    subject,
-                                    state,
-                                    Some(&scan),
-                                    None,
-                                    special,
-                                    stage,
-                                )
-                            })
-                        })
-                    }
+                let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
+                let pass = DatabasePass {
+                    database,
+                    lookup_tables,
+                    seed_bound: seed_bound.as_ref(),
+                    ungapped: ungapped.as_ref(),
+                    end,
                 };
+                // EXPERIMENT (LOSAT_X_BNFEWSUBJ): the segments of the pass; the ordinary search is
+                // one. Each ends, its hand-overs done, before the next starts.
+                let subjects = database.num_subjects();
+                let mut scanned = ScanEnd::default();
+                for segment in x_few_subj::segments(self.x_alone, subjects) {
+                    let segment_end = if segment.alone {
+                        let alone_batch = self.alone_batch();
+                        let passes = SubjectPasses {
+                            prelim_batch: &alone_batch,
+                            ..*self
+                        };
+                        passes.database_segment::<UNGAPPED, _>(&pass, segment, &mut owner, sink)
+                    } else {
+                        self.database_segment::<UNGAPPED, _>(&pass, segment, &mut owner, sink)
+                    }?;
+                    // A sequence the hand-over could not read again (`OrdinalOwner::hand_over`),
+                    // after the blocks' errors.
+                    if let Some(error) = owner.error.take() {
+                        return Err(error);
+                    }
+                    if scanned.extend(segment_end) {
+                        break;
+                    }
+                }
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
                 // Where a negative length stopped the scan, only LOSAT's threads searched the
                 // sequences from `end` on (`ScanEnd`): nothing that their search noted counts, not
                 // a hit (`ScanEnd::counted`), a refusal, an error or a read.
-                let scanned = searched?;
-                // A sequence the hand-over could not read again (`OrdinalOwner::hand_over`), after the
-                // blocks' errors.
-                if let Some(error) = owner.error.take() {
-                    return Err(error);
-                }
                 let end = scanned.stopped_at;
                 self.prelim_batch
                     .good_init_extends
@@ -1051,6 +956,219 @@ impl SubjectPasses<'_> {
                     Some((ordinal, error)) if end.is_none_or(|end| ordinal < end) => Err(error),
                     _ => Ok(()),
                 }
+            }
+        }
+    }
+
+    /// One segment of the preliminary pass over a database's sequences (`prelim_into`), with
+    /// `self` the passes of its batch: the batch's, or `alone_batch`'s for a sequence that is searched
+    /// alone. Its results go to `owner`, which hands them on to `sink` in ordinal order. Returns
+    /// what `database::search_blocks` returns.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1413 (the loop on the subjects)
+    fn database_segment<const UNGAPPED: bool, M: FnMut(usize, Vec<PrelimHit>) + Send>(
+        &self,
+        pass: &DatabasePass<'_>,
+        segment: x_few_subj::Segment,
+        owner: &mut OrdinalOwner,
+        sink: &mut M,
+    ) -> Result<ScanEnd> {
+        let &DatabasePass {
+            database,
+            lookup_tables,
+            seed_bound,
+            ungapped,
+            end,
+        } = pass;
+        let scan = ScanBatch::new(self.prelim_batch, lookup_tables, seed_bound);
+        // The last segment ends where the search does.
+        let span = database::BlockSpan {
+            first: segment.first as u32,
+            end: if segment.end < database.num_subjects() {
+                end.min(segment.end as u32)
+            } else {
+                end
+            },
+            search_end: end,
+        };
+        let (parallel_pool, use_parallel) = (
+            self.prelim_batch.parallel_pool,
+            self.prelim_batch.use_parallel,
+        );
+        // A worker of the parallel stage searches its sequences on a one-hit diagonal
+        // hash without the history of the one-thread table, and the hand-over in ordinal
+        // order makes each sequence's decisions that table's (`OrdinalOwner::hand_over`,
+        // `diag_spec.rs`); the one-thread loop keeps its table from one sequence to the
+        // next, as NCBI's does. The diagonal array (queries of at most 8,000 letters) and
+        // two-hit tables give the same hits whatever came before, two-hit tables except
+        // where stored soft masks are out of order (`diag_spec.rs`). A sequence that is
+        // searched alone has a worker's table too: it goes on from the segments before it, and
+        // hands its history over to the ones after it.
+        let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
+        let handed_over = Arc::clone(&owner.handed_over);
+        let new_scratch = |used: database::ScratchUse| {
+            let mut state = self.new_scratch();
+            if unordered_hash && (used == database::ScratchUse::Worker || segment.alone) {
+                state.1.diag_hash.begin_worker(&handed_over);
+            }
+            state
+        };
+        // The segment's first sequence is searched on the one-thread table, which is known
+        // there (`DiagHashTable::begin_first`), unless the database index leaves it out: no search of it runs.
+        let is_first = |ordinal: u32| {
+            ordinal == span.first
+                && self
+                    .prelim_batch
+                    .mb_index
+                    .is_none_or(|index| index.has_seeds(ordinal))
+        };
+        // The database's blocks with the kernel `$search` (a subject's search, given
+        // its ordinal, its sequence and the worker's scratch), written into the blocks'
+        // callback, so that the callback captures what the kernel reads and no closure
+        // of it (one load less per subject).
+        // The hand-over searches a sequence again with the same kernel
+        // (`OrdinalOwner::hand_over`).
+        macro_rules! database_prelim_blocks {
+            (|$ordinal:ident, $subject:ident, $state:ident| $search:expr) => {
+                database::search_blocks(
+                    database,
+                    span,
+                    parallel_pool,
+                    use_parallel,
+                    &new_scratch,
+                    &database::block_kernel(
+                        // (Always inline: it runs once per sequence.)
+                        #[inline(always)]
+                        |$state: &mut SubjectState,
+                         $ordinal: u32,
+                         $subject: BlastnSubjectRef<'_>| {
+                            // A table without `begin_worker` (a one-thread search's, a
+                            // two-hit one, the diagonal array) hands nothing over: this
+                            // test is all its search pays here.
+                            if !$state.1.diag_hash.is_worker() {
+                                let (_, prelim_hits) = $search;
+                                return DbSequence::of_ordinal(prelim_hits);
+                            }
+                            let known = is_first($ordinal) && $state.1.diag_hash.begin_first();
+                            let (_, prelim_hits) = $search;
+                            DbSequence::of_worker(prelim_hits, &mut $state.1, known)
+                        },
+                    ),
+                    &mut |ordinal: u32, found: DbSequence| {
+                        let prelim_hits = owner.hand_over(
+                            ordinal,
+                            found,
+                            database,
+                            self.prelim_batch,
+                            || self.new_scratch(),
+                            |$state: &mut SubjectState,
+                             $ordinal: u32,
+                             $subject: BlastnSubjectRef<'_>| {
+                                let (_, prelim_hits) = $search;
+                                Some(prelim_hits)
+                            },
+                        );
+                        if !prelim_hits.is_empty() {
+                            sink(ordinal as usize, prelim_hits);
+                        }
+                    },
+                )
+            };
+        }
+        // The kernel, chosen once per call: the batch's statistics, the same with the
+        // finish of each list of an ungapped search, or the statistics of each subject
+        // apart (`special_subject`, which finishes on its copy of the batch). With a
+        // MegaBLAST database index, one kernel that searches only the sequences with
+        // seeds and chooses among those for each.
+        match (self.prelim_batch.mb_index, self.special, ungapped) {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1420-1423
+            // NCBI neither reads nor searches a sequence that has no seeds in the index.
+            (Some(index), special, stage) => {
+                database_prelim_blocks!(|ordinal, subject, state| {
+                    if !index.has_seeds(ordinal) {
+                        return None;
+                    }
+                    match (special, stage) {
+                        (None, None) => self.search_subject::<UNGAPPED>(
+                            ordinal as usize,
+                            subject,
+                            state,
+                            Some(&scan),
+                            None,
+                        ),
+                        (None, Some(stage)) => {
+                            let mut found = self.search_subject::<UNGAPPED>(
+                                ordinal as usize,
+                                subject,
+                                state,
+                                Some(&scan),
+                                None,
+                            );
+                            self.x_ungapped_database_stage(
+                                stage,
+                                ordinal,
+                                subject,
+                                &mut state.1.db_masks,
+                                &mut found.1,
+                            );
+                            found
+                        }
+                        (Some(special), stage) => crate::stats::setup::apart(|| {
+                            self.special_subject::<UNGAPPED>(
+                                ordinal as usize,
+                                subject,
+                                state,
+                                Some(&scan),
+                                None,
+                                special,
+                                stage,
+                            )
+                        }),
+                    }
+                })
+            }
+            (None, None, None) => {
+                database_prelim_blocks!(|ordinal, subject, state| self.search_subject::<UNGAPPED>(
+                    ordinal as usize,
+                    subject,
+                    state,
+                    Some(&scan),
+                    None
+                ))
+            }
+            (None, None, Some(stage)) => {
+                database_prelim_blocks!(|ordinal, subject, state| {
+                    let mut found = self.search_subject::<UNGAPPED>(
+                        ordinal as usize,
+                        subject,
+                        state,
+                        Some(&scan),
+                        None,
+                    );
+                    self.x_ungapped_database_stage(
+                        stage,
+                        ordinal,
+                        subject,
+                        &mut state.1.db_masks,
+                        &mut found.1,
+                    );
+                    found
+                })
+            }
+            (None, Some(special), stage) => {
+                database_prelim_blocks!(|ordinal, subject, state| {
+                    crate::stats::setup::apart(|| {
+                        self.special_subject::<UNGAPPED>(
+                            ordinal as usize,
+                            subject,
+                            state,
+                            Some(&scan),
+                            None,
+                            special,
+                            stage,
+                        )
+                    })
+                })
             }
         }
     }

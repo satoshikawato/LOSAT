@@ -1,11 +1,12 @@
-//! A search (`-subject` or `-db`) whose longest 5 Mb work unit is a large part of its letters, and
-//! a subject batch whose longest chunk is, searched one at a time on the whole pool
+//! A subject (`-subject` or `-db`) whose longest 5 Mb work unit is a large part of the letters of
+//! the subjects no longer than it, searched alone on the whole pool, and a subject batch whose
+//! longest chunk is, its chunks one at a time
 //! (`LOSAT_X_BNFEWSUBJ`, `src/algorithm/blastn/blast_engine/x_few_subj.rs`), on whole searches.
 //!
-//! The switch is in the strict set (on unless it is `0`). It chooses between two LOSAT shapes of
-//! the search with the same result: the subjects (or the chunks of a batch) one at a time, each
+//! The switch is in the strict set (on unless it is `0`). It chooses for each subject between two
+//! LOSAT shapes of its search with the same result: alone (or the chunks of a batch one at a time),
 //! with the subject scan in strips (PAIRPAR, `LOSAT_X_PAIRPARDISC`,
-//! `LOSAT_X_PAIRPARDISCARR`), or the subjects (the chunks) as tasks of the pool without strips. So
+//! `LOSAT_X_PAIRPARDISCARR`), or as a task of the pool (the chunks as tasks) without strips. So
 //! the property under test is that the report does not depend on it or on the thread count: the
 //! search with the switch at 2, 3 and 4 threads gives the bytes of the search at one thread and of
 //! the search without it. With `LOSAT_TIMING` the strips report how many chunks they took, which
@@ -20,8 +21,8 @@
 //! records), and one record of 5.2 Mb (LC738868, pseudo-random bases, LC738869, pseudo-random
 //! bases: two chunks of `MAX_DBSEQ_LEN`), written per call.
 //!
-//! The databases (`dominant_database`) hold one long sequence and three short ones, and are searched
-//! with the hit-dense queries of `tests/fixtures/diag_history/` too, on which a sequence searched
+//! The databases (`dominant_database`, `sequences_apart`) hold one or two long sequences and short
+//! ones, and are searched with the hit-dense queries of `tests/fixtures/diag_history/` too, on which a sequence searched
 //! by a worker of the pool makes other decisions than the one-thread table's and is searched again
 //! (`tests/blastn_diag_history.rs`): the searches without the switch take that path.
 
@@ -549,45 +550,69 @@ fn dominant_database(place: usize) -> (TempPath, PathBuf, PathBuf) {
 /// count the same report and no strips.
 fn check_database(query: &Path, db: &Path, args: &[&str], threads_and_chunks: &[(u32, u64)]) {
     let subjects = [OsStr::new("-db"), db.as_os_str()];
+    check_subjects(query, subjects, args, threads_and_chunks);
+}
+
+/// `check_database` of either source: `-db` with a name, or `-subject` with a file.
+fn check_subjects(
+    query: &Path,
+    subjects: [&OsStr; 2],
+    args: &[&str],
+    threads_and_chunks: &[(u32, u64)],
+) {
     let (expected, _) = blastn_against(query, subjects, args, 1, &[ONE_BATCH]);
-    assert!(!expected.is_empty(), "{args:?}: no hits");
+    assert!(!expected.is_empty(), "{subjects:?} {args:?}: no hits");
     let mut taken = Vec::new();
     for &(threads, _) in threads_and_chunks {
         let switches = [ONE_BATCH, TIMING];
         let (report, stderr) = blastn_against(query, subjects, args, threads, &switches);
         assert!(
             report == expected,
-            "{args:?} threads {threads}: the report differs from one thread's"
+            "{subjects:?} {args:?} threads {threads}: the report differs from one thread's"
         );
         taken.push((threads, strip_chunks(&stderr)));
     }
-    assert_eq!(taken, threads_and_chunks, "{args:?}: (threads, chunks)");
+    assert_eq!(
+        taken, threads_and_chunks,
+        "{subjects:?} {args:?}: (threads, chunks)"
+    );
     let most = threads_and_chunks.iter().map(|&(t, _)| t).max().unwrap();
     let switches = [ONE_BATCH, OFF, TIMING];
     let (report, stderr) = blastn_against(query, subjects, args, most, &switches);
     assert!(
         report == expected,
-        "{args:?} threads {most}: the report differs with {OFF:?}"
+        "{subjects:?} {args:?} threads {most}: the report differs with {OFF:?}"
     );
-    assert_eq!(strip_chunks(&stderr), 0, "{args:?} threads {most} {OFF:?}");
+    assert_eq!(
+        strip_chunks(&stderr),
+        0,
+        "{subjects:?} {args:?} threads {most} {OFF:?}"
+    );
 }
 
-// A database with one dominant sequence is searched one sequence at a time on the whole pool, from
-// two threads on, as a subject set is: the strips take every sequence's chunk.
+/// The searches that the databases with long sequences are checked with: every kind of table, the
+/// ungapped search and the stored masks.
+const SEARCHES: [&[&str]; 7] = [
+    &["-task", "megablast"],
+    &["-task", "blastn"],
+    &["-task", "dc-megablast"],
+    &["-task", "megablast", "-ungapped"],
+    &["-task", "blastn", "-ungapped"],
+    &["-task", "megablast", "-db_soft_mask", "11"],
+    &["-task", "blastn", "-db_soft_mask", "11"],
+];
+
+// The dominant sequence of a database (346 of 376 kb) is searched alone from two threads on, and the
+// strips take its chunk. Then the three equal ones of 10 kb are asked, against their 30 kb: they
+// stay tasks of the pool where the strips' speed-up is at most 3 (megablast's 2.7 at 16 threads,
+// blastn's 2.9 and dc-megablast's 2.5 at 4), and are searched alone too at 16 threads with blastn
+// (4.7) and dc-megablast (3.4).
 #[test]
 fn a_database_with_a_dominant_sequence_takes_the_shape() {
     let (_dir, query, db) = dominant_database(1);
-    let every = [(2, 4), (4, 4), (16, 4)];
-    for args in [
-        &["-task", "megablast"][..],
-        &["-task", "blastn"],
-        &["-task", "dc-megablast"],
-        &["-task", "megablast", "-ungapped"],
-        &["-task", "blastn", "-ungapped"],
-        &["-task", "megablast", "-db_soft_mask", "11"],
-        &["-task", "blastn", "-db_soft_mask", "11"],
-    ] {
-        check_database(&query, &db, args, &every);
+    for args in SEARCHES {
+        let all = if args.contains(&"megablast") { 1 } else { 4 };
+        check_database(&query, &db, args, &[(2, 1), (4, 1), (16, all)]);
     }
 }
 
@@ -596,7 +621,94 @@ fn a_database_with_a_dominant_sequence_takes_the_shape() {
 fn a_dominant_sequence_in_any_place_takes_the_shape() {
     for place in [0, 3] {
         let (_dir, query, db) = dominant_database(place);
-        check_database(&query, &db, &["-task", "megablast"], &[(2, 4), (4, 4)]);
+        check_database(&query, &db, &["-task", "megablast"], &[(2, 1), (4, 1)]);
+    }
+}
+
+/// Nine hit-dense sequences of 5 kb, three before, between and after two long ones that are
+/// hit-dense at their ends: 346 kb (`dominant_sequences`) and 110 kb.
+fn sequences_apart() -> Vec<String> {
+    let dense = dominant_sequences(0);
+    let pieces = dense[1..].concat();
+    let mut sequences: Vec<String> = (0..9)
+        .map(|i| pieces[i * 3_000..i * 3_000 + 5_000].to_string())
+        .collect();
+    let second = letters("LC738869.fasta")[..80_000].to_string() + &pieces;
+    assert_eq!((dense[0].len(), second.len()), (345_655, 110_000));
+    sequences.insert(6, second);
+    sequences.insert(3, dense[0].clone());
+    sequences
+}
+
+/// A FASTA file of `sequences` in `dir`, for `-subject`.
+fn subjects_of(dir: &Path, sequences: &[String]) -> PathBuf {
+    let text: String = (sequences.iter().enumerate())
+        .map(|(index, letters)| format!(">s{}\n{letters}\n", index + 1))
+        .collect();
+    let path = dir.join("subjects.fa");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+// Tasks, a sequence alone, tasks, a second one alone, tasks: the diagonal history of the hit-dense
+// sequences goes over every border. The rule by hand, at the lowest speed-up (megablast at two
+// threads, 1.5) and the highest (blastn at 16, 4.7): 346 kb of 501 kb, then 110 of 155 kb, are
+// alone at 1.5; then 5 of 45 kb is not at 4.7. A database and a subject set of the same records.
+#[test]
+fn long_sequences_apart_among_dense_short_ones_are_searched_alone() {
+    let dir = unique_dir("losat-blastn-few-subj-apart");
+    let query = dense_query(&dir);
+    let sequences = sequences_apart();
+    let two = [(2, 2), (4, 2), (16, 2)];
+    let db = make_database(&dir, "apart", &sequences);
+    for args in SEARCHES {
+        check_database(&query, &db, args, &two);
+    }
+    let file = subjects_of(&dir, &sequences);
+    for args in SEARCHES
+        .iter()
+        .filter(|args| !args.contains(&"-db_soft_mask"))
+    {
+        let subjects = [OsStr::new("-subject"), file.as_os_str()];
+        check_subjects(&query, subjects, args, &two);
+    }
+}
+
+// A read error of a mixed search is one thread's, whichever segment meets it: the sequence file cut
+// in the short sequences at the end, in the second long one, and in the first.
+#[test]
+fn a_read_error_of_a_mixed_search_is_one_threads() {
+    let dir = unique_dir("losat-blastn-few-subj-error");
+    let query = dense_query(&dir);
+    let db = make_database(&dir, "cut", &sequences_apart());
+    let file = dir.join("cut.nsq");
+    let whole = std::fs::read(&file).unwrap();
+    // The stored bytes, four letters each: 3,750 before the first long one, 86,414 of it, 3,750,
+    // 27,500 of the second and 3,750.
+    for kept in [whole.len() - 2_000, 100_000, 50_000] {
+        std::fs::write(&file, &whole[..kept]).unwrap();
+        let search = |threads: &str| {
+            let output = losat()
+                .args(["blastn", "-task", "megablast", "-outfmt", "6", "-query"])
+                .arg(&query)
+                .arg("-db")
+                .arg(&db)
+                .args(["-num_threads", threads])
+                .envs([ONE_BATCH])
+                .output()
+                .expect("run LOSAT");
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            (output.status.code(), output.stdout, stderr)
+        };
+        let expected = search("1");
+        assert!(expected.0 != Some(0), "{kept}: {expected:?}");
+        for threads in ["2", "16"] {
+            assert!(
+                search(threads) == expected,
+                "{kept} at {threads} threads: not {}",
+                expected.2
+            );
+        }
     }
 }
 
@@ -615,7 +727,7 @@ fn a_list_without_the_dominant_sequence_keeps_the_tasks() {
     std::fs::write(dir.join("short.nal"), alias).unwrap();
     let short = dir.join("short");
     check_database(&query, &short, &["-task", "blastn"], &[(4, 0)]);
-    // A list that keeps it: the two sequences one at a time.
+    // A list that keeps it: each of the two sequences alone.
     let kept = dir.join("kept.txt");
     std::fs::write(&kept, "s1\ns3\n").unwrap();
     let kept = ["-task", "blastn", "-seqidlist", kept.to_str().unwrap()];
@@ -642,7 +754,7 @@ fn a_hard_mask_and_an_index_keep_the_tasks() {
     check_database(&query, &dir.join("both"), &indexed, &[(4, 0)]);
 }
 
-// A database of the 5.2 Mb record (two chunks) and a short one: the sequences one at a time and the
+// A database of the 5.2 Mb record (two chunks) and a short one: each sequence alone and the
 // long one's chunks one at a time, whose stored bytes are read chunk by chunk; the long record alone
 // takes its chunks the same way.
 #[test]

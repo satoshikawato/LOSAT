@@ -104,10 +104,13 @@ pub(super) struct SubjectSearchEnv {
     pub(super) x_strips: bool,
     pub(super) x_kind: x_few_subj::Kind,
     pub(super) use_parallel: bool,
+    pub(super) x_alone: Vec<usize>,
     // The e-value threshold, `-subject_besthit` and LOSAT_X_QGROUPPAR.
     pub(super) evalue_threshold: f64,
     pub(super) subject_besthit: bool,
     pub(super) x_qgroup_batch: bool,
+    // `x_qgroup_batch` of a subject that is searched alone (`x_alone`).
+    pub(super) x_qgroup_alone: bool,
     // The hit-saving options, the score matrix and table, and the ungapped X-dropoff of each
     // context.
     pub(super) percent_identity: f64,
@@ -249,6 +252,7 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         x_strips,
         x_kind,
         use_parallel,
+        x_alone,
     } = subject_schedule(&ScheduleInputs {
         args,
         subjects,
@@ -270,8 +274,8 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
     // the pool (x_qgroup_par.rs). Not on the diagnostic paths, which print in the loop's order.
     // EXPERIMENT (LOSAT_X_BNQGANY): also while the pool searches subjects in parallel
     // (`use_parallel`), where the threads that are idle or wait in a join take the per-query jobs;
-    // with `LOSAT_X_BNQGANY=0` only a subject searched on this thread (one subject, or several one
-    // at a time under LOSAT_X_BNFEWSUBJ).
+    // with `LOSAT_X_BNQGANY=0` only a subject searched on this thread (one subject, or one that is
+    // searched alone under LOSAT_X_BNFEWSUBJ).
     let x_qgroup_base = !UNGAPPED
         && x_qgroup_par::on()
         && parallel_pool.enabled()
@@ -358,9 +362,11 @@ pub(super) fn subject_search_env<const UNGAPPED: bool>(
         x_strips,
         x_kind,
         use_parallel,
+        x_alone,
         evalue_threshold,
         subject_besthit,
         x_qgroup_batch,
+        x_qgroup_alone: x_qgroup_base,
         percent_identity,
         score_matrix,
         nucl_score_table,
@@ -387,32 +393,39 @@ struct ScheduleInputs<'a> {
 }
 
 /// How the batch searches its subjects on the pool: whether the seed stage scans in strips
-/// (`x_strips`) with the strips' kind of table (`x_kind`), and whether the subjects are tasks of
-/// the pool (`use_parallel`).
+/// (`x_strips`) with the strips' kind of table (`x_kind`), whether the subjects are tasks of
+/// the pool (`use_parallel`), and of those the ones that are searched alone instead (`x_alone`,
+/// ascending ordinal ids; empty in most searches, and where `use_parallel` is false).
 struct SubjectSchedule {
     x_strips: bool,
     x_kind: x_few_subj::Kind,
     use_parallel: bool,
+    x_alone: Vec<usize>,
 }
 
 // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
-/// LOSAT_X_BNFEWSUBJ's rule `serial` on the lengths of `subjects`: of a database first on what
-/// bounds them, and only where that passes on the lengths of the sequences the search includes.
-fn x_one_at_a_time(
+/// The subjects that LOSAT_X_BNFEWSUBJ's rule searches alone (`x_few_subj::ByLength::alone`), of
+/// either source: first the rule's bound on the longest subject and all the letters, and only where
+/// that passes the walk over the lengths (of a database once per search).
+fn x_alone_subjects(
     subjects: SubjectSource<'_>,
-    serial: impl Fn(x_few_subj::SubjectLengths) -> bool,
-) -> bool {
+    threads: usize,
+    kind: x_few_subj::Kind,
+) -> Vec<usize> {
     match subjects {
         SubjectSource::Prepared(prepared) => {
             let letters = prepared.letters();
-            serial(x_few_subj::SubjectLengths::of(
-                (0..prepared.records.len()).map(|index| letters.len(index)),
-            ))
+            let lengths = || (0..prepared.records.len()).map(|index| letters.len(index));
+            let longest = lengths().max().unwrap_or(0);
+            let total = lengths().fold(0usize, usize::saturating_add);
+            if !x_few_subj::longest_is_alone(longest, total, threads, kind) {
+                return Vec::new();
+            }
+            let mut by_length = x_few_subj::ByLength::default();
+            lengths().for_each(|length| by_length.add(length));
+            by_length.alone(threads, kind)
         }
-        SubjectSource::Database(database) => {
-            database.x_length_bound().is_some_and(&serial)
-                && database.x_lengths().is_some_and(&serial)
-        }
+        SubjectSource::Database(database) => database.x_alone(threads, kind).to_vec(),
     }
 }
 
@@ -439,8 +452,8 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
     } = inputs;
     // EXPERIMENT (LOSAT_X_BNFEWSUBJ, x_few_subj.rs): whether the seed stage's strips would take a
     // chunk (masked or not) of this search that one subject's owner searches on this thread's
-    // pool, and with it whether the search takes the shape of a one-subject search (`use_parallel`
-    // false: the subjects one at a time). A batch split into query chunks has no lookup table
+    // pool, and with it which subjects are searched alone, in the shape of a one-subject search
+    // (all of them: `use_parallel` false, the subjects one at a time). A batch split into query chunks has no lookup table
     // here (its traceback only), so it keeps its shape; each query chunk's call decides for itself.
     // Not a database searched with a MegaBLAST index, whose seeds take the place of the scan, nor
     // one with `-db_hard_mask`, whose chunks are the ranges between the masks: the lengths of its
@@ -463,16 +476,20 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
         two_stage_lookup_ref.is_some_and(|two_stage| two_stage.disc().is_some()),
         &args.task,
     );
-    let x_serial_subjects = subjects_parallel
-        && x_strips
-        && x_one_at_a_time(subjects, |lengths| {
-            x_few_subj::serial_subjects(lengths, num_threads, x_kind)
-        });
+    let mut x_alone = if subjects_parallel && x_strips {
+        x_alone_subjects(subjects, num_threads, x_kind)
+    } else {
+        Vec::new()
+    };
     if x_few_subj::on() && subjects_parallel {
-        crate::utils::xreach::x_reach!("LOSAT_X_BNFEWSUBJ", x_serial_subjects);
+        crate::utils::xreach::x_reach!("LOSAT_X_BNFEWSUBJ", !x_alone.is_empty());
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
-    let use_parallel = subjects_parallel && !x_serial_subjects;
+    // With every subject alone the search is the one-thread loop over them.
+    let use_parallel = subjects_parallel && x_alone.len() < subjects.num_subjects();
+    if !use_parallel {
+        x_alone.clear();
+    }
     crate::utils::threading::report_stage(
         "blastn",
         "subjects",
@@ -483,6 +500,7 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
         x_strips,
         x_kind,
         use_parallel,
+        x_alone,
     }
 }
 

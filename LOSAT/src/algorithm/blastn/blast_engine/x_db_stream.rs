@@ -186,7 +186,7 @@ where
     M: FnMut(u32, R) + Send,
 {
     let mut end = ScanEnd::default();
-    let mut next_ordinal = 0u32;
+    let mut next_ordinal = cut.first;
     loop {
         let blocks = blocks_of(&database.db, next_ordinal, cut, segment.max(1));
         let Some(last) = blocks.last() else {

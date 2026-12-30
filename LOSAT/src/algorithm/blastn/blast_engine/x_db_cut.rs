@@ -86,7 +86,7 @@ use crate::utils::threading::SearchPool;
 
 use super::{
     block_subject, search_blocks_of, search_read_error, x_done_kept_block, x_read_block,
-    BlastnDatabase, BlastnSubjectRef, BlockCut, ScratchUse, BLOCK_BYTES,
+    BlastnDatabase, BlastnSubjectRef, BlockCut, BlockSpan, ScratchUse, BLOCK_BYTES,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BNDBCUT switch once; it does not change any value NCBI
@@ -191,6 +191,7 @@ pub(super) fn x_one_thread_error(
     let (db, program) = (&database.db, database.program);
     let cut = BlockCut {
         bytes: BLOCK_BYTES,
+        first: 0,
         end,
     };
     let mut next_ordinal = 0u32;
@@ -233,11 +234,12 @@ pub(super) fn x_one_thread_error(
 /// only moves where blocks end, the merge in ordinal order makes each sequence's decisions those
 /// of the one-thread loop whatever the worker's scratch searched before it (`diag_spec.rs`; not
 /// with two hits where stored soft masks are out of order), and the results are merged in ordinal
-/// order (module header). No floating-point operation changes order.
+/// order (module header). No floating-point operation changes order. The size is the whole
+/// database's for a segment of the search too (`BlockSpan`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn x_search_blocks_cut<T, R, I, K, M>(
     database: &BlastnDatabase,
-    end: u32,
+    span: BlockSpan,
     pool: &SearchPool<'_>,
     parallel: bool,
     blocks_per_thread: usize,
@@ -255,10 +257,10 @@ where
     let block_bytes = x_db_cut_block_bytes(db, pool, parallel);
     crate::utils::xreach::x_reach!("LOSAT_X_BNDBCUT", block_bytes != BLOCK_BYTES);
     let one_thread_error = |error| {
-        if block_bytes == BLOCK_BYTES {
+        if block_bytes == BLOCK_BYTES && !span.is_part() {
             error
         } else {
-            x_one_thread_error(database, end, error)
+            x_one_thread_error(database, span.search_end, error)
         }
     };
     search_blocks_of(
@@ -267,7 +269,8 @@ where
         parallel,
         BlockCut {
             bytes: block_bytes,
-            end,
+            first: span.first,
+            end: span.end,
         },
         blocks_per_thread,
         new_scratch,

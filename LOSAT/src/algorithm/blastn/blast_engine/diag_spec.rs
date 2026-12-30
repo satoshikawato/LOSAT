@@ -119,8 +119,12 @@
 //!
 //! The first sequence of a pass is searched on the one-thread table itself (`begin_first`): that
 //! table is new there, so its history is known, and nothing is checked. Without this it would be
-//! the sequence most often searched twice, as every length is 0 and any reach is too large. For the
-//! same reason the first chunk of a long subject's chunk batch is searched on the history of the
+//! the sequence most often searched twice, as every length is 0 and any reach is too large. The
+//! same holds for the first sequence of every segment of a pass (`x_few_subj.rs` `segments`): a
+//! segment starts when every sequence before it has been handed over, so the lengths there are
+//! known. A sequence that is searched alone is a segment of its own, so it is always searched on the
+//! one-thread table, as the strips folds of its seed stage need it, and the next segment's checks go
+//! on from the lengths after it. For the same reason the first chunk of a long subject's chunk batch is searched on the history of the
 //! subject's own table, when that table has it. Both hand over the lengths after them
 //! (`HandOver::After`).
 //!
@@ -157,9 +161,9 @@
 //! stays recorded.
 //!
 //! Where it is used: the sequences of a database and the subjects of a subject set that the pool's
-//! workers search (`subject_passes.rs`, `OrdinalOwner`; not those of a search that takes its
-//! subjects one at a time on the whole pool, LOSAT_X_BNFEWSUBJ's rule for a dominant subject,
-//! `x_few_subj.rs`: they are searched on the one-thread table), and the chunk batches of a long
+//! workers search (`subject_passes.rs`, `OrdinalOwner`; one that LOSAT_X_BNFEWSUBJ's rule,
+//! `x_few_subj.rs`, searches alone is handed over with them, from the one-thread table; a search
+//! whose subjects are all alone is the one-thread loop and hands nothing over), and the chunk batches of a long
 //! subject (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
 //! batches' chunks over with its own (`append_spec_chunks`) when it did not take the history over
 //! (`take_over`). A second scan and a search again run on the thread that hands over, chunk after
@@ -1116,14 +1120,19 @@ impl DiagHashTable {
         }
     }
 
-    /// The start of the first sequence of a pass on a table searched without the history: the
-    /// one-thread table, which is new (module doc). Returns whether it is one; any other table
-    /// stays as it is.
+    /// The start of the first sequence of a segment on a table searched without the history: the
+    /// one-thread table, which is known there (module doc): new at the start of a pass, else with
+    /// the lengths after every sequence before the segment, all of which have been handed over.
+    /// Returns whether it is one; any other table stays as it is.
     #[inline(never)]
     pub(super) fn begin_first(&mut self) -> bool {
         let first = self.spec.is_some();
         if first {
-            self.begin_exact(&ChainLengths::new(self.window));
+            let lengths = self.handed_over.as_ref().map_or_else(
+                || ChainLengths::new(self.window),
+                |handed_over| handed_over.check().lengths.clone(),
+            );
+            self.begin_exact(&lengths);
         }
         first
     }

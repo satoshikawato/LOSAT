@@ -57,7 +57,7 @@ use crate::seqdb::{
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
 
-use super::x_few_subj::SubjectLengths;
+use super::x_few_subj::{longest_is_alone, ByLength, Kind};
 use super::{BlastnSubjectRef, SubjectPacked};
 
 /// Bytes of the sequence file that one block of the preliminary stage holds at most
@@ -74,6 +74,8 @@ const BLOCK_BYTES: u64 = 1 << 20;
 struct BlockCut {
     /// The bytes of a block at most (`SeqDb::next_block`).
     bytes: u64,
+    /// The ordinal id of the first sequence.
+    first: u32,
     /// The ordinal id at which NCBI's search ends with an exception
     /// (`mb_index_seeds::IndexSeeds::end`): it searches no sequence from there on, so none is read
     /// here and none of their read errors is the search's. `u32::MAX` without one.
@@ -84,8 +86,11 @@ impl BlockCut {
     /// Every sequence, in blocks of at most `bytes`.
     #[cfg(test)]
     const fn all(bytes: u64) -> Self {
-        let end = u32::MAX;
-        BlockCut { bytes, end }
+        BlockCut {
+            bytes,
+            first: 0,
+            end: u32::MAX,
+        }
     }
 
     /// The block of `db` that starts at the ordinal id `first_ordinal`; `None` at the end.
@@ -107,6 +112,34 @@ impl BlockCut {
             }
         }
         blocks
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the sequences that one call of `search_blocks` searches:
+/// those from the ordinal id `first` on before `end`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BlockSpan {
+    pub(super) first: u32,
+    pub(super) end: u32,
+    /// The `end` of the whole search (`BlockCut::end`), of which the span can be a part
+    /// (`is_part`).
+    pub(super) search_end: u32,
+}
+
+impl BlockSpan {
+    /// Every sequence of a search that ends at `end`.
+    pub(super) const fn whole(end: u32) -> Self {
+        BlockSpan {
+            first: 0,
+            end,
+            search_end: end,
+        }
+    }
+
+    /// Whether the search has other sequences than these: a segment of a search with sequences
+    /// that are searched alone (`x_few_subj::segments`).
+    pub(super) const fn is_part(self) -> bool {
+        self.first > 0 || self.end < self.search_end
     }
 }
 
@@ -679,8 +712,8 @@ pub(crate) struct BlastnDatabase {
     /// rebuild of the whole sequence reads past (`traceback_listed`), for the reports' reads of
     /// them (`reported_subjects`); empty on an undamaged database.
     pub(super) overruns: Overruns,
-    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): `x_lengths`, read at the first batch that asks for it.
-    x_lengths: std::sync::OnceLock<Option<SubjectLengths>>,
+    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): `x_alone`, made at the first batch that asks for it.
+    x_alone: std::sync::OnceLock<Vec<usize>>,
 }
 
 /// The BLASTN database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened
@@ -710,7 +743,7 @@ impl SearchDatabase for BlastnDatabase {
 
     /// `program` is the opening's; `written_batch` (the batch the loop writes next), `overruns`
     /// (the subjects that the search traced past their ambiguity data, which its reports read),
-    /// `mt_threads` (each search's `with_mt_mode`) and `x_lengths` are made again.
+    /// `mt_threads` (each search's `with_mt_mode`) and `x_alone` are made again.
     fn begin_own_fields(&mut self) {
         let Self {
             db: _,
@@ -721,12 +754,12 @@ impl SearchDatabase for BlastnDatabase {
             written_batch,
             mt_threads,
             overruns,
-            x_lengths,
+            x_alone,
         } = self;
         *written_batch = Default::default();
         *mt_threads = 1;
         *overruns = Default::default();
-        *x_lengths = Default::default();
+        *x_alone = Default::default();
     }
 }
 
@@ -1121,7 +1154,7 @@ impl BlastnDatabase {
             program: app.name(),
             mt_threads: 1,
             overruns: Default::default(),
-            x_lengths: Default::default(),
+            x_alone: Default::default(),
         })
     }
 
@@ -1615,32 +1648,28 @@ impl BlastnDatabase {
     }
 
     // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
-    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): what bounds `x_lengths` without a walk over the sequences:
-    /// the letters of the included ones (`SeqDb::included_length`) and the longest sequence of the
-    /// volumes' headers, which an id list can leave out. `None` where the index does not give them.
-    pub(super) fn x_length_bound(&self) -> Option<SubjectLengths> {
+    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): the ordinal ids of the sequences that a search on `threads`
+    /// threads with strips of `kind` searches alone (`ByLength::alone`), made once per search (both
+    /// are the same for all its batches that ask). First the rule's bound: the longest sequence of
+    /// the volumes' headers, which an id list can leave out, and the letters of the included ones
+    /// (`SeqDb::included_length`). Only where that passes, the lengths of the included sequences,
+    /// from the index alone (`SeqDb::x_approx_lengths`, a few letters off). None where the index does
+    /// not give one of them: the search's own reads report the error.
+    pub(super) fn x_alone(&self, threads: usize, kind: Kind) -> &[usize] {
         let letters = |length: u64| usize::try_from(length).unwrap_or(usize::MAX);
-        Some(SubjectLengths {
-            subjects: self.num_subjects(),
-            longest: letters(self.db.max_length().ok()?),
-            letters: letters(self.db.included_length().ok()?),
-        })
-    }
-
-    // No NCBI counterpart: as `x_length_bound`.
-    /// EXPERIMENT (LOSAT_X_BNFEWSUBJ): the lengths of the sequences the search includes, from the
-    /// index alone (`SeqDb::x_approx_lengths`, a few letters off), walked once per search. `None`
-    /// where the index does not give one: the search's own reads report the error.
-    pub(super) fn x_lengths(&self) -> Option<SubjectLengths> {
-        *self.x_lengths.get_or_init(|| {
-            let mut lengths = SubjectLengths::default();
+        let alone = || {
+            let longest = letters(self.db.max_length().ok()?);
+            let included = letters(self.db.included_length().ok()?);
+            if !longest_is_alone(longest, included, threads, kind) {
+                return None;
+            }
+            let mut by_length = ByLength::default();
             self.db
-                .x_approx_lengths(|length| {
-                    lengths.add(usize::try_from(length).unwrap_or(usize::MAX));
-                })
+                .x_approx_lengths(|length| by_length.add(letters(length)))
                 .ok()?;
-            Some(lengths)
-        })
+            Some(by_length.alone(threads, kind))
+        };
+        self.x_alone.get_or_init(|| alone().unwrap_or_default())
     }
 
     /// Whether NCBI's traceback sorts the results by e-value at its end
@@ -1996,7 +2025,11 @@ fn search_block<T, R>(
 /// order while the others search the next blocks, at most a window of blocks ahead
 /// (`x_db_stream.rs`, exactness argument in its header).
 ///
-/// The sequences before the ordinal id `end` are searched (`BlockCut::end`).
+/// The sequences of `span` are searched: all of them before the search's end (`BlockCut::end`), or
+/// a segment of them (`BlockSpan::is_part`), whose blocks start and end at its borders. The caller
+/// searches the segments in ordinal order and goes on only after one without an error, so a failed
+/// segment holds the search's first error, and what is returned is the one-thread order's
+/// (`x_db_cut::x_one_thread_error`), which reads the blocks of the whole search.
 ///
 /// Returns where a negative length stopped the scan, and the initial hits of the blocks up to there
 /// (`ScanEnd`). With `parallel` the threads can have searched later blocks by then: nothing of them
@@ -2005,7 +2038,7 @@ fn search_block<T, R>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
-    end: u32,
+    span: BlockSpan,
     pool: &SearchPool<'_>,
     parallel: bool,
     new_scratch: &I,
@@ -2043,7 +2076,7 @@ where
     if x_db_cut::x_bn_db_cut() {
         return x_db_cut::x_search_blocks_cut(
             database,
-            end,
+            span,
             pool,
             parallel,
             blocks_per_thread,
@@ -2052,19 +2085,33 @@ where
             merge,
         );
     }
-    search_blocks_of(
+    let searched = search_blocks_of(
         database,
         pool,
         parallel,
         BlockCut {
             bytes: BLOCK_BYTES,
-            end,
+            first: span.first,
+            end: span.end,
         },
         blocks_per_thread,
         new_scratch,
         search,
         merge,
-    )
+    );
+    // The blocks of a segment are not those of the one-thread order.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    let searched = searched.map_err(|error| {
+        if span.is_part() {
+            x_db_cut::x_one_thread_error(database, span.search_end, error)
+        } else {
+            error
+        }
+    });
+    searched
 }
 
 /// No NCBI counterpart (where LOSAT keeps a result until the hand-over): `KeptResult::end_of_block`
@@ -2115,7 +2162,7 @@ where
     let db = &database.db;
     let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
     let mut end = ScanEnd::default();
-    let mut next_ordinal = 0u32;
+    let mut next_ordinal = cut.first;
     loop {
         let mut round: Vec<BlockRange> = Vec::with_capacity(round_blocks);
         while round.len() < round_blocks {
@@ -2234,7 +2281,7 @@ where
     // The block buffer, kept from one block to the next (`x_read_block`).
     let mut bytes = Vec::new();
     let mut end = ScanEnd::default();
-    let mut next_ordinal = 0u32;
+    let mut next_ordinal = cut.first;
     while let Some(range) = cut.next_block(db, next_ordinal) {
         let block_end = search_block(database, range, &mut bytes, &mut scratch, search, merge)?;
         if end.extend(block_end) {

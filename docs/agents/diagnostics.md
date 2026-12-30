@@ -337,8 +337,8 @@ their variables mean
   more threads, several subjects); `BPDIAG` batches only with AVX2 and POPCNT, or with `BPCELL128` on wasm32 simd128 and with SSSE3, SSE4.1 and
   POPCNT (else the per-hit loop); `BPDEFER` acts only
   in `BPDIAG`'s AVX2 batch; `BPGAP` runs the
-  vector alignment only with AVX2, BMI1 and LZCNT, or with `BPGAP128` on wasm32 simd128 and with SSSE3 and
-  SSE4.1 (else the reference function); `BPGAP16` acts only
+  vector alignment only with AVX2, BMI1 and LZCNT, or with `BPGAP128` on wasm32 simd128, on aarch64
+  and with SSSE3 and SSE4.1 (else the reference function); `BPGAP16` acts only
   in `BPGAP`'s vector alignment, where its costs fit 16 bits; `BPGAP128` only where the AVX2 rows do not run
   (`=2`: in their place) and `BPGAP16` is on; `BPQBLOCK` takes the block path only for one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or 16, or a
   `run_local` call with several outputs, the hit records or an observer, with more than one block, and blastp's search of all queries
@@ -7965,7 +7965,7 @@ Scheduling (each value computed by one thread with the original function; order 
   prefix maximum. 32-bit values as in the reference, the matrix rows read from 16-bit tables built
   from the reference's score function. Without AVX2 the reference function runs (the scalar loops
   on the same arrays were slower than it), except where `LOSAT_X_BPGAP128` runs the sixteen-bit
-  rows in 128 bits (Wasm simd128, x86-64 with SSSE3 and SSE4.1); aarch64 runs it. A letter
+  rows in 128 bits (Wasm simd128, aarch64, x86-64 with SSSE3 and SSE4.1). A letter
   code of 28 or more, a negative gap cost, a gap cost above 65,536 or an X-drop above 2^28 leaves
   the call to the reference function. In the strict set since 2026-10-14 (`=0` turns it off). With
   `LOSAT_X_STATS=1` a `[X_STATS] BPGAP fast= not_taken=` line on stderr at the end.
@@ -7979,8 +7979,8 @@ Scheduling (each value computed by one thread with the original function; order 
   matrix and gap cost pair blastp supports); a row starts in 16 bits only while the best score is at
   most 32,767 - largest entry - 16 x `gap_extend` - 1 (32,739 for BLOSUM62 with 11/1), and past that
   the 32-bit rows compute the alignment again from row 0. x86_64 with AVX2, BMI1 and LZCNT; since
-  `LOSAT_X_BPGAP128` also WebAssembly simd128 and x86-64 without AVX2 (eight cells per step, see
-  its entry); aarch64 keeps the reference function (no AVX-512 on the default path).
+  `LOSAT_X_BPGAP128` also WebAssembly simd128, aarch64 and x86-64 without AVX2 (eight cells per
+  step, see its entry); no AVX-512 on the default path.
   Measured 2026-10-23 on the workstation (node 1, CPU 40 for one thread and CPUs 40-47 for eight,
   their HT siblings idle, warmed 3 s before every run, arm order reversed every other round, medians
   of the per-round ratios against dev 7cfec941, the binary before the switch; every report identical
@@ -8000,9 +8000,9 @@ Scheduling (each value computed by one thread with the original function; order 
   `blastp/x_restricted_gap.rs`; one driver, `restricted_rows16`, runs both kernels of the
   sixteen-bit rows) the sixteen-bit rows of the restricted gapped alignment
   (`LOSAT_X_BPGAP16`) in 128 bits, eight cells per step, for the targets without the AVX2 rows: the
-  WebAssembly build (simd128) and x86-64 with SSSE3 and SSE4.1 but not AVX2, BMI1 and LZCNT, which
-  ran the reference function before. A step does for its eight cells what a block of the AVX2
-  rows does for sixteen, with the same lane operations and saturation; the exactness argument of
+  WebAssembly build (simd128), aarch64 (since perf/spd-arm-bpgap128, 2026-12-30) and x86-64 with
+  SSSE3 and SSE4.1 but not AVX2, BMI1 and LZCNT, which ran the reference function before. A step
+  does for its eight cells what a block of the AVX2 rows does for sixteen, with the same lane operations and saturation; the exactness argument of
   the module comment ("Sixteen-bit rows") does not depend on the cells per step, and the row gap's
   lanes add at most 8 x `gap_extend`. Written differently, with the same values: the letters are
   looked up sixteen at a time for two steps; the steps whose lanes are all cells take no lane mask
@@ -8013,9 +8013,9 @@ Scheduling (each value computed by one thread with the original function; order 
   lane above the best before it (the first lane holding the step's maximum); the vector constants
   are made once per alignment from values the compiler cannot see (`black_box`), since a wasm
   engine builds a constant again at each use in a loop. The operations come from the 128-bit layer
-  of the X-drop kernel (`utils/xdrop_simd.rs` `arch`, one source for x86-64 SSE and wasm32 simd128,
-  which gained `subs16`, `up16_1`, `up16_2`, `up16_4` and `lut32k`; not the aarch64 layer: the rows
-  do not run there). They are the only rows of that build: where they do not take an alignment
+  of the X-drop kernel (`utils/xdrop_simd.rs` `arch`, one source for x86-64 SSE, wasm32 simd128
+  and aarch64 NEON, which gained `subs16`, `up16_1`, `up16_2`, `up16_4` and `lut32k`; the
+  aarch64 layer also `blend8`). They are the only rows of that build: where they do not take an alignment
   (costs past `fits16`, which no matrix and gap cost pair blastp supports is, or a best score past
   `limit16`, about 32,700) the reference function runs, as before the switch, and so it does with
   `LOSAT_X_BPGAP16=0`. The rows return why they stopped (`XStop`): only where they reached the
@@ -8030,9 +8030,10 @@ Scheduling (each value computed by one thread with the original function; order 
   phase, X-drop 0 to 4,096, gap costs from 0, ties, long related pairs; the result of the
   reference and of the AVX2 sixteen-bit rows), `x_bpgap128_layer_operations_match_their_definitions`,
   `x_bpgap16_*` with both sixteen-bit rows, and every restricted-alignment test of `check()` with the
-  128-bit rows (their x86-64 SSSE3 / SSE4.1 build); `tests/blastp_restricted_gapped.rs` compares
+  128-bit rows (on x86-64 their SSSE3 / SSE4.1 build); `tests/blastp_restricted_gapped.rs` compares
   NCBI BLAST+ 2.17.0's rows with `=0` and `=2` and counts the 128-bit rows' alignments with `=2`
-  (`[X_STATS] BPGAP fast=`); web.yml runs the lib tests of `x_restricted_gap` on wasm32-wasip1.
+  (`[X_STATS] BPGAP fast=`); web.yml runs the lib tests of `x_restricted_gap` on wasm32-wasip1,
+  platform-checks.yml all of these on arm64.
   Measured (ws node 0, one core, 5 rounds; dev b59c21dc4 against 9be1d1d0e, the branch with that
   dev merged; serial WASI command in one Node 26.8.2 process; blastp of the first 1,000 human
   proteins against the 6,600 yeast proteins as `-subject`, `-evalue 0.001`, the same output): Wasm

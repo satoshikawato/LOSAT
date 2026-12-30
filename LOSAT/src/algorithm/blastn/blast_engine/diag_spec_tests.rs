@@ -735,6 +735,10 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
                         Some(HandOver::Later) | None => {
                             assert_eq!(found.is_some(), has_hsp);
                             later += usize::from(has_hsp);
+                            #[cfg(all(
+                                feature = "parallel",
+                                any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                            ))]
                             assert!(worker.take_over(ordinal + 1).is_none(), "not the next one");
                         }
                         Some(HandOver::Searched(found)) => {
@@ -796,6 +800,10 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
 // every sequence before one has been handed over, its merge takes the history over and settles each
 // chunk by itself; else its chunks wait for its hand-over. Both give NCBI's decisions, lengths and
 // offset.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 #[test]
 fn long_sequences_that_take_the_history_over_give_one_thread_decisions() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);

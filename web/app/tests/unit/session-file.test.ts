@@ -183,6 +183,17 @@ describe('Save session and Open session', () => {
     expect(notInFileText(1, { what: 'sequences', role: 'query', name: 'q', size: 1, why: 'x' })).toBe('the sequences of the query q of Run 1, as this LOSAT Web does not read them as the run did: x');
   });
 
+  it('open a run whose sequences are read otherwise here, without them, and say why', async () => {
+    const { file1 } = await savedOne();
+    const two = session();
+    const index = two.data.indexInput.bind(two.data);
+    two.data.indexInput = (reader) => index(reader, new Blob(['>other\nACG\n']));
+    await two.file.open(file1);
+    expect(message(two)?.without).toHaveLength(4);
+    expect(message(two)?.without[0]).toMatch(/^the sequences of the query losat-run1\S* of Run 1, as this LOSAT Web does not read them as the run did: ./);
+    await expect(two.coordinator.exportInput(two.runs()[0]!.snapshot.runId, 'query')).rejects.toThrow(/does not read the sequences of its query as the run did/);
+  });
+
   it('do nothing after Cancel, whenever it comes', async () => {
     const { file1 } = await savedOne();
     const counted = session();
@@ -197,12 +208,16 @@ describe('Save session and Open session', () => {
       const stored = two.store.usage();
       const call = two.data[step].bind(two.data) as (...args: unknown[]) => Promise<unknown>;
       let calls = 0;
+      let taken = 0;
+      const take = two.data.takeSavedRuns.bind(two.data);
+      two.data.takeSavedRuns = (runIds) => (taken++, take(runIds));
       (two.data as unknown as Record<string, unknown>)[step] = (...args: unknown[]) => {
         if (++calls === at) two.file.cancel();
         return call(...args);
       };
       await (step === 'readSavedStream' ? two.file.save() : two.file.open(file1));
       expect(calls, step).toBe(at);
+      expect(taken, step).toBe(0);
       expect(two.file.state.get(), step).toEqual({});
       expect(two.saved).toEqual([]);
       expect(numbers(two)).toEqual([1]);

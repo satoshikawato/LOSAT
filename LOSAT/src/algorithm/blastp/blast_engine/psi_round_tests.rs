@@ -1145,20 +1145,29 @@ fn an_archive_stops_where_its_own_run_makes_another_pssm() {
     assert_eq!(archives_stopped(&mut reads, &own, &[], true), [1, 2, 3]);
 }
 
+// Deltablast's round 1 of a `-subject` set holds one result for each query and subject until its
+// batch's reports (`search_delta_batch`: `held`, then `prefetched`), so the size of a result is
+// the run's memory by pairs (7.4 GB of 20 queries x 23,879 records at 4.4 KB + 6.1 KB a pair
+// before the query's state was shared): what is the query's is held once (`CallShared`,
+// `PsiRoundIo`'s request, letters, `DeltaCall::query_input`), and the parts that only a database's
+// or a PHI-BLAST call has are boxed.
 #[test]
-fn tmp_print_sizes() {
-    use super::super::report_prep::{HeldLetters, ReportedPrefetch, UncutLists};
-    use super::super::{CallPrefetch, CallShared, SearchedCall, SetWrites};
-    use crate::algorithm::psiblast::pssm::PssmFiles;
-    use crate::blastinput::query_batch::SubjectFinds;
+fn a_subject_result_holds_no_more_than_what_is_its_own() {
+    use super::super::SearchedCall;
     use std::mem::size_of;
-    macro_rules! sz {
-        ($($t:ty),*) => { $( eprintln!("SIZE {} {}", stringify!($t), size_of::<$t>()); )* };
-    }
-    sz!(SearchedCall<'_>, CallShared<'_>, DeltaCall<'_>, PsiRoundIo, CallPrefetch<'_>, ReportedPrefetch, SetWrites, PssmFiles, SubjectFinds, RoundOutcome);
-    sz!(crate::algorithm::blastp::seqalign::EngineCounts, UncutLists, HeldLetters, FoundBefore, crate::report::pairwise::PairwiseDatabase, crate::report::ReportContext);
-    sz!(seq_range::KeptSearched, seq_range::QueryInput, seq_range::Placements, IterationState, crate::algorithm::psiblast::pssm::PssmRequest);
-    sz!(super::super::phi_hooks::PhiCall, super::super::database::ListedSubjects, super::super::database::HeldTitles, crate::algorithm::common::database::CallUtf8);
-    sz!(crate::algorithm::psiblast::pssm::PssmAncillary, crate::report::query_bioseq::FoundShown, super::super::empty_alignments::SubjectStartException, BlastpSubjectSource<'_>);
-    sz!(crate::algorithm::blastp::hsp::BlastpHitList, super::super::DeltaResult<'_>);
+    assert!(
+        size_of::<SearchedCall<'_>>() <= 160,
+        "{}",
+        size_of::<SearchedCall<'_>>()
+    );
+    assert!(
+        size_of::<PsiRoundIo>() <= 448,
+        "{}",
+        size_of::<PsiRoundIo>()
+    );
+    assert!(
+        size_of::<DeltaCall<'_>>() <= 512,
+        "{}",
+        size_of::<DeltaCall<'_>>()
+    );
 }

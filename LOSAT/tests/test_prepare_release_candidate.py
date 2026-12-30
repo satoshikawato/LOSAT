@@ -271,6 +271,8 @@ class ContractTests(unittest.TestCase):
         self.assertTrue(toolchain["locked"])
         self.assertEqual(set(toolchain["output_affecting_environment"]), set(release.OUTPUT_ENV_KEYS))
         self.assertTrue(all(v == "" for v in toolchain["output_affecting_environment"].values()))
+        # rustup must not add the components of rust-toolchain.toml in the middle of a build.
+        self.assertIn(f"\n  RUSTUP_TOOLCHAIN: {toolchain['rust']}\n", WORKFLOW_PATH.read_text(encoding="utf-8"))
 
     def test_linux_archives_are_built_for_glibc_2_17(self) -> None:
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")

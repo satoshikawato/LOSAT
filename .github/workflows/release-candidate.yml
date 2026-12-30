@@ -54,6 +54,11 @@ defaults:
 env:
   CARGO_TERM_COLOR: always
   CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+  # The toolchain that every job installs. Without it, the first cargo call had rustup add the clippy,
+  # rustfmt and Wasm targets of the root rust-toolchain.toml, which can fail on ubuntu-24.04-arm
+  # ("detected conflict: 'bin/cargo-clippy'"; python-wheels.yml has the same line). The Wasm jobs
+  # install their own target.
+  RUSTUP_TOOLCHAIN: 1.92.0
 
 jobs:
   quality:

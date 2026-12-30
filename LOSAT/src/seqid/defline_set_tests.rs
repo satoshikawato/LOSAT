@@ -663,13 +663,10 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
             assert_eq!(found, scan, "{probe:?} (a condition)");
         }
     }
-    // An entry that looks its own id up as it is added (`add_first`), and a lookup that adds
-    // the id where it finds none (`first_or_add`, over the ids twice): a scan's answers.
+    // A lookup that adds the id where it finds none (`first_or_add`, over the ids twice): a scan's answers.
     let mut index = MatchIndex::default();
     for (added, id) in ids.iter().enumerate() {
-        let scan = ids[..=added].iter().position(|each| same(each, id));
-        let found = index.add_first(id, added, |at| at == added || same(&ids[at], id));
-        assert_eq!(found, scan, "{id:?} (add_first)");
+        index.add(id, added);
         for probe in &ids {
             let scan = ids[..=added].iter().position(|each| same(each, probe));
             assert_eq!(

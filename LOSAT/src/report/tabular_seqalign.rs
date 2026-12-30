@@ -235,14 +235,6 @@ fn coverage_caught(stop: &ReadStop) -> bool {
     )
 }
 
-/// Whether a row of `align` whose query the scope gives ends at the query block's `catch`
-/// (`RowPlan::leaves`), its coverage throwing ([`row_plan`]).
-pub(crate) fn query_coverage_catches(align: &ReadAlign<'_>) -> bool {
-    matches!(align.variant(), "std" | "disc")
-        && align.named_real("hsp_percent_coverage").is_none()
-        && align.row_range(0).is_err_and(|stop| coverage_caught(&stop))
-}
-
 /// What a row reads of its Seq-align after its scores and ids and before its letters
 /// (`row_plan`): the query's coverage and, where the counts' block opens, the Dense-seg.
 #[derive(Debug)]

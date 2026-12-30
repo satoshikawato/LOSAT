@@ -1055,13 +1055,28 @@ impl<'r, 'o> Run<'r, 'o> {
             .results
             .alignment_sets(&request.queries)
             .map_err(stop_error)?;
+        let query_ids = request.queries.query_ids().map_err(stop_error)?;
         let masks = search
             .results
-            .masks(request.queries.num_queries(), || {
+            .masks(request.queries.num_queries(), query_ids, || {
                 request.query_is_translated()
             })
             .map_err(stop_error)?;
         let alignments = search.results.alignments();
+        if database.is_none() {
+            super::own_record::prove(
+                request,
+                &sets,
+                &search.results.alignments(),
+                (
+                    self.formatter_options
+                        .as_ref()
+                        .is_some_and(|options| !options.gapped),
+                    self.loaders.first_object(),
+                ),
+                &super::tabular::genetic_codes(search_options),
+            )?;
+        }
         let iteration = Self::iteration(self.psi_step, search_options.program);
         let args = super::structured::ObjectArgs {
             queries: &request.queries,
@@ -1079,7 +1094,7 @@ impl<'r, 'o> Run<'r, 'o> {
             subject_index: &self.subject_index,
             seq_ids: search.seq_ids,
         };
-        document.object(&args, None, &mut self.output, diag)?;
+        document.object(&args, &mut self.output, diag)?;
         Ok(Formatted {
             queries: QueryKind::of(&request.queries),
             outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
@@ -1270,9 +1285,10 @@ impl<'r, 'o> Run<'r, 'o> {
             .results
             .alignment_sets(&request.queries)
             .map_err(stop_error)?;
+        let query_ids = request.queries.query_ids().map_err(stop_error)?;
         let masks = search
             .results
-            .masks(request.queries.num_queries(), || {
+            .masks(request.queries.num_queries(), query_ids, || {
                 request.query_is_translated()
             })
             .map_err(stop_error)?;
@@ -1298,6 +1314,20 @@ impl<'r, 'o> Run<'r, 'o> {
         let structured = super::structured::is_structured(formatting.choice.number);
         if !structured && !reported && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch(formatting.choice.number).into());
+        }
+        if (structured || reported) && database.is_none() {
+            super::own_record::prove(
+                request,
+                &sets,
+                &search.results.alignments(),
+                (
+                    self.formatter_options
+                        .as_ref()
+                        .is_some_and(|options| !options.gapped),
+                    self.loaders.first_object(),
+                ),
+                &super::tabular::genetic_codes(search_options),
+            )?;
         }
         let iteration = Self::iteration(self.psi_step, search_options.program);
         if structured {
@@ -1326,8 +1356,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 subjects,
                 side_file_sink: self.output.files.side_file_sink(out_path),
             };
-            let (mut doc, obj1) =
-                super::structured::Document::open(open_args, &mut self.output, diag)?;
+            let mut doc = super::structured::Document::open(open_args, &mut self.output, diag)?;
             let alignments = search.results.alignments();
             let obj_args = super::structured::ObjectArgs {
                 queries: &queries,
@@ -1345,7 +1374,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 subject_index: &self.subject_index,
                 seq_ids: search.seq_ids,
             };
-            let outcome = doc.object(&obj_args, obj1, &mut self.output, diag);
+            let outcome = doc.object(&obj_args, &mut self.output, diag);
             doc.remember_obj1_queries(queries);
             self.structured = Some(doc);
             return outcome;

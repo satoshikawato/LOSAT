@@ -267,7 +267,7 @@ pub(super) fn print_object(
     let mut lookups = QueryLookups::new();
     let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
     'queries: for (q, set) in sets.iter().enumerate() {
-        let (block, found) = lookups.block_query_found(&scope, q, &scope_inputs, &mut subjects)?;
+        let block = lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?;
         blocks.push(block);
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
         // A location of a local or SRA Seq-id that no place holds: NCBI's report reads the
@@ -275,20 +275,6 @@ pub(super) fn print_object(
         // run's addresses), as outfmt 7's header (`tabular::LOCAL_ELSEWHERE`).
         if !lookups.entry(&queries, block).found() {
             return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
-        // The query's id in the results is the best of its Bioseq's (`FindBestChoice`), by
-        // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope (the
-        // block's: the first query Bioseq that holds it, `block_query_found`, whose one lookup
-        // tells whether the scope found it); a location's is its own Seq-id, whose sequence is
-        // the block's. A best id that several query Bioseqs hold finds the first of them (item
-        // L2Q of line RG-F3, rows `l2q_sev_18`, `l2q_lc1_18`): only a query Bioseq without a
-        // best id, or whose best id that lookup does not resolve, is refused.
-        if !found {
-            return Err(refused(
-                "a query Bioseq whose best id resolves to no query Bioseq of the request, or \
-                 that has none",
-            ));
         }
         let mut hsps: Vec<TaxHsp> = Vec::new();
         let mut distinct: BTreeSet<(&ParsedSeqId, usize)> = BTreeSet::new();

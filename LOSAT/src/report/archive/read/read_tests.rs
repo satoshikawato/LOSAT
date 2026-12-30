@@ -907,9 +907,11 @@ fn the_psiblast_archives_are_read() {
         bioseqs[0].seq_data().map(|data| data.choice().0),
         Some("ncbistdaa")
     );
-    let masks = search.results.masks(queries.num_queries(), || {
-        search.request.query_is_translated()
-    });
+    let masks = search
+        .results
+        .masks(queries.num_queries(), queries.query_ids().unwrap(), || {
+            search.request.query_is_translated()
+        });
     assert_eq!(masks.map(|masks| ranges(&masks)), Ok(vec![vec![]]));
     assert_eq!(
         search.results.karlin_blocks().gapped,
@@ -1033,6 +1035,33 @@ fn the_queries_of_each_form_are_read() {
         &format!("Blast4-get-search-results-reply ::= {{ alignments {{ {align} }} }}"),
     ));
     assert_eq!(results.alignment_sets(&locs.queries), Ok(vec![0..1, 1..1]));
+    // Two versions of a record are two queries; an id that no query has exactly goes to the one
+    // that it matches.
+    let gb = |version: &str| format!("genbank {{ accession \"ABC12345\"{version} }}");
+    let versions = request(
+        &format!(
+            "seq-loc-list {{ whole {}, whole {} }}",
+            gb(", version 1"),
+            gb(", version 2")
+        ),
+        "database \"db\"",
+        "",
+    );
+    let sets = |ids: &[String]| {
+        let aligns: Vec<String> = (ids.iter())
+            .map(|id| align.replace("local str \"q\"", id))
+            .collect();
+        let text = format!(
+            "Blast4-get-search-results-reply ::= {{ alignments {{ {} }} }}",
+            aligns.join(", ")
+        );
+        let results = Results::from_value(value(named::BLAST4_GET_SEARCH_RESULTS_REPLY, &text));
+        results.alignment_sets(&versions.queries).unwrap()
+    };
+    let (one, two) = (gb(", version 1"), gb(", version 2"));
+    assert_eq!(sets(&[one.clone(), one, two.clone()]), [0..2, 2..3]);
+    assert_eq!(sets(&[two]), [0..0, 0..1]);
+    assert_eq!(sets(&[gb(""), gb("")]), [0..2, 2..2]);
     let null_first = request(
         "seq-loc-list { null NULL, int { from 0, to 9, id local str \"q\" } }",
         "database \"db\"",
@@ -1166,28 +1195,30 @@ fn the_masks_are_taken_per_query() {
     let search = search_of(&archives[0]);
     let masks = search
         .results
-        .masks(search.request.queries.num_queries(), || {
-            search.request.query_is_translated()
-        })
+        .masks(
+            search.request.queries.num_queries(),
+            search.request.queries.query_ids().unwrap(),
+            || search.request.query_is_translated(),
+        )
         .expect("masks");
     let q = |id: &str, from: i64, to: i64, frame: i32| (format!("lcl|{id}"), from, to, frame);
     assert_eq!(
         ranges(&masks),
         vec![
             vec![q("Query_1", 10, 24, 0), q("Query_1", 588, 596, 0)],
+            vec![],
             vec![
                 q("Query_3", 10, 24, 0),
                 q("Query_3", 92, 98, 0),
                 q("Query_3", 288, 296, 0)
             ],
-            vec![],
         ]
     );
     let archives = read_fixture("blastx_strand_plus.asn");
     let search = search_of(&archives[0]);
     let masks = search
         .results
-        .masks(1, || search.request.query_is_translated())
+        .masks(1, Vec::new(), || search.request.query_is_translated())
         .expect("masks");
     let masks = ranges(&masks);
     assert_eq!(masks.len(), 1);
@@ -1209,7 +1240,9 @@ fn the_masks_are_taken_per_query() {
     );
     let archives = read_fixture("rpsblast_mixnh.asn");
     let search = search_of(&archives[0]);
-    let masks = search.results.masks(2, || panic!("asked without masks"));
+    let masks = search
+        .results
+        .masks(2, Vec::new(), || panic!("asked without masks"));
     assert_eq!(masks.map(|masks| ranges(&masks)), Ok(vec![vec![], vec![]]));
 
     // Synthetic replies.
@@ -1223,11 +1256,13 @@ fn the_masks_are_taken_per_query() {
     let one = |id: &str, frame: i32| vec![(format!("lcl|{id}"), 1_i64, 2_i64, frame)];
     let abc = reply(&[mask("a", "plus1"), mask("b", "plus1"), mask("a", "plus1")]);
     assert_eq!(
-        abc.masks(3, || Ok(false)).map(|masks| ranges(&masks)),
+        abc.masks(3, Vec::new(), || Ok(false))
+            .map(|masks| ranges(&masks)),
         Ok(vec![one("a", 0), one("b", 0), one("a", 0)])
     );
     assert_eq!(
-        abc.masks(2, || Ok(false)).map(|masks| ranges(&masks)),
+        abc.masks(2, Vec::new(), || Ok(false))
+            .map(|masks| ranges(&masks)),
         Err(Stop::Undefined("a mask of a query after the last query"))
     );
     let minus = reply(&[
@@ -1236,23 +1271,29 @@ fn the_masks_are_taken_per_query() {
         mask("a", "minus3"),
     ]);
     assert_eq!(
-        minus.masks(1, || Ok(true)).map(|masks| ranges(&masks)),
+        minus
+            .masks(1, Vec::new(), || Ok(true))
+            .map(|masks| ranges(&masks)),
         Ok(vec![[one("a", -1), one("a", -2), one("a", -3)].concat()])
     );
     let notset = reply(&[mask("a", "notset")]);
     assert_eq!(
-        notset.masks(1, || Ok(false)).map(|masks| ranges(&masks)),
+        notset
+            .masks(1, Vec::new(), || Ok(false))
+            .map(|masks| ranges(&masks)),
         Ok(vec![one("a", 0)])
     );
     assert_eq!(
-        notset.masks(1, || Ok(true)).map(|masks| ranges(&masks)),
+        notset
+            .masks(1, Vec::new(), || Ok(true))
+            .map(|masks| ranges(&masks)),
         Err(Stop::Abort(
             "a mask frame other than plus1-minus3 of a translated query"
         ))
     );
     assert_eq!(
         notset
-            .masks(1, || Err(Stop::Abort("x")))
+            .masks(1, Vec::new(), || Err(Stop::Abort("x")))
             .map(|masks| ranges(&masks)),
         Err(Stop::Abort("x"))
     );
@@ -1260,7 +1301,8 @@ fn the_masks_are_taken_per_query() {
         "masks { { locations { int { from 1, to 2, id local str \"a\" } }, frame plus1 } }",
     );
     assert_eq!(
-        int.masks(1, || Ok(false)).map(|masks| ranges(&masks)),
+        int.masks(1, Vec::new(), || Ok(false))
+            .map(|masks| ranges(&masks)),
         Err(Stop::InvalidSelection {
             module: "NCBI-Seqloc",
             type_name: "Seq-loc",
@@ -1270,19 +1312,22 @@ fn the_masks_are_taken_per_query() {
     );
     let empty = results("masks { { locations { }, frame plus1 } }");
     assert_eq!(
-        empty.masks(1, || Ok(false)).map(|masks| ranges(&masks)),
+        empty
+            .masks(1, Vec::new(), || Ok(false))
+            .map(|masks| ranges(&masks)),
         Err(Stop::Undefined(
             "the first location of a mask without locations"
         ))
     );
     let null = results("masks { { locations { null NULL }, frame plus1 } }");
     assert_eq!(
-        null.masks(1, || Ok(false)).map(|masks| ranges(&masks)),
+        null.masks(1, Vec::new(), || Ok(false))
+            .map(|masks| ranges(&masks)),
         Err(Stop::NullPointer("a mask whose first location has no id"))
     );
     let none = results("masks { }");
     assert_eq!(
-        none.masks(1, || panic!("asked without masks"))
+        none.masks(1, Vec::new(), || panic!("asked without masks"))
             .map(|masks| ranges(&masks)),
         Ok(vec![vec![]])
     );

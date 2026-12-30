@@ -27,9 +27,9 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, DeflinesField,
-    LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
-    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects,
+    object_queries, prefetch_object, prefetches, row_keys, BioseqKey, DeflinesField, LetterCache,
+    LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryLookups, ScopeBioseqs, ScopeInputs,
+    SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -89,24 +89,6 @@ pub(super) fn is_structured(outfmt: i32) -> bool {
 /// Refusal helper for forms not yet covered by structured formats.
 fn refused(what: &str) -> anyhow::Error {
     super::tabular::refused_in(STRUCTURED_FORMATS, what)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
-/// The query that the report shows for each result (`tabular::shown_of`), refused where no
-/// query's Seq-id matches a result's (a query Bioseq whose best id is not its first id and is no
-/// query's first id, as ids `lcl|x` and `gb|AB000011.1|`): NCBI's report takes no query there and
-/// NCBI BLAST+ 2.17.0 exits 139 (SIGSEGV), or with a `-db` archive exits 255 at 13 and 14 and at
-/// 15 and 16 writes an error and the other results only, so the report has no result to copy
-/// (PD-LOSAT-NCBI-DEFECTS #1958, rule 3; rows `l2q_p5n_*`). Asked for object 1 before the prolog
-/// (`Document::open`) and for each object before its first byte (`Document::object`).
-fn shown_or_refused(shown: Vec<Option<usize>>) -> Result<Vec<usize>> {
-    shown
-        .into_iter()
-        .map(|s| {
-            s.ok_or_else(|| refused("a query Bioseq whose best Seq-id is no query's first Seq-id"))
-        })
-        .collect()
 }
 
 /// The Bioseq of a query that is a subject (`SubjectSource::Query`): NCBI's scope finds a query
@@ -455,17 +437,6 @@ pub(super) struct Document {
     hit_data: HitData,
 }
 
-/// What `Document::open` asked of object 1's query Bioseqs (a request's Bioseqs; none for the
-/// queries of a `seq-loc-list`, whose sequences each object finds), for object 1's
-/// `Document::object` (the same request Bioseqs at the same places: no earlier object's scope
-/// resolves them): each one's ids (`QueryEntry::request_bioseq_ids`), which its scope finds
-/// (`ScopeBioseqs::with_query_ids`), and the query that the report shows for each result
-/// (`shown_or_refused`, before the prolog).
-pub(super) struct Obj1Queries<'q> {
-    ids: Vec<QueryIds<'q>>,
-    shown: Vec<usize>,
-}
-
 /// Inputs to open a structured document at object 1.
 pub(super) struct OpenArgs<'a> {
     pub(super) options: &'a BuiltOptions,
@@ -642,7 +613,7 @@ impl Document {
         args: OpenArgs<'q>,
         output: &mut Output<'_>,
         diag: &mut Diag,
-    ) -> Result<(Self, Option<Obj1Queries<'q>>)> {
+    ) -> Result<Self> {
         let program = args.options.program;
         // The programs of the pairwise formats.
         if !covered_program(program) {
@@ -654,21 +625,6 @@ impl Document {
         // refused).
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:397-432
         check_queries(args.queries)?;
-        // A result of object 1 that shows no query (`shown_or_refused`), before the prolog: its
-        // queries are the request's Bioseqs (no earlier object's scope resolves them), kept for
-        // object 1's `object`.
-        let obj1 = if matches!(args.queries, Queries::SeqLocList(_)) {
-            None
-        } else {
-            let ids: Vec<QueryIds<'q>> = args
-                .queries
-                .bioseqs()
-                .into_iter()
-                .map(QueryEntry::request_bioseq_ids)
-                .collect();
-            let shown = shown_or_refused(shown_of(&ids))?;
-            Some(Obj1Queries { ids, shown })
-        };
         // Check `PRE_FETCH_SEQS_LIMIT=INT_MAX` before writing any prolog byte; non-numeric values
         // are checked after `PrintProlog` (D14).
         if matches!(prefetch_seqs_limit(), Ok(Some(i32::MAX))) {
@@ -789,19 +745,16 @@ impl Document {
         flush_prolog(&buf, output, diag)?;
         buf.clear();
 
-        Ok((
-            Document {
-                writer,
-                head,
-                stale_queries: Vec::new(),
-                obj1_queries: None,
-                scope_ids: ScopeIds::default(),
-                held_iters: Vec::new(),
-                buf,
-                hit_data: HitData::default(),
-            },
-            obj1,
-        ))
+        Ok(Document {
+            writer,
+            head,
+            stale_queries: Vec::new(),
+            obj1_queries: None,
+            scope_ids: ScopeIds::default(),
+            held_iters: Vec::new(),
+            buf,
+            hit_data: HitData::default(),
+        })
     }
 
     /// Retains object 1's query Bioseqs for XML2/JSON cumulative `CScope::AddScope` resolution
@@ -827,7 +780,6 @@ impl Document {
     pub(super) fn object(
         &mut self,
         args: &ObjectArgs<'_>,
-        obj1: Option<Obj1Queries<'_>>,
         output: &mut Output<'_>,
         diag: &mut Diag,
     ) -> Result<()> {
@@ -897,71 +849,14 @@ impl Document {
             )?;
             (queries, true)
         } else {
-            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
-            // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
-            // XML2/JSON objects 2..N: the whole sequence of a query Bioseq's first Seq-id, which
-            // the scope finds where it found it before: a Seq-id that one of object 1's query
-            // locations resolved is that sequence (`ScopeIds::obj1_located`, the location's
-            // lookup again): the first of object 1's queries whose scope found it
-            // (`QueryEntry::found`) and whose location `compare` finds the same.
-            let mut obj1_entries: Option<(Vec<QueryEntry<'_>>, MatchIndex)> = None;
-            let bioseqs = request_queries.bioseqs();
-            let mut entries = Vec::with_capacity(bioseqs.len());
-            for bioseq in bioseqs {
-                let kept_id = bioseq
-                    .ids()
-                    .next()
-                    .filter(|id| query_scope.located_in_obj1(id));
-                if let (Some(id), Some(obj1)) = (kept_id, self.obj1_queries.as_ref()) {
-                    let (located, index) = match &mut obj1_entries {
-                        Some(located) => located,
-                        None => {
-                            let located = object_queries(
-                                &inputs,
-                                obj1,
-                                &subject_bioseqs,
-                                STRUCTURED_FORMATS,
-                            )?;
-                            // The locations of the queries whose scope found them alone.
-                            let mut index = MatchIndex::with_capacity(located.len());
-                            for (at, entry) in located.iter().enumerate() {
-                                if let Some(loc) = entry.location().filter(|_| entry.found()) {
-                                    index.add(loc, at);
-                                }
-                            }
-                            obj1_entries.insert((located, index))
-                        }
-                    };
-                    if let Some(at) = index.first(id, |at| {
-                        located[at]
-                            .location()
-                            .is_some_and(|loc| compare(loc, id) == Sic::Yes)
-                    }) {
-                        entries.push(located[at].kept());
-                        continue;
-                    }
-                }
-                // Priority-1 Bioseq from object 1 beats later priority-9 `AddScope` Bioseqs
-                // in XML2/JSON (`blast_formatter.cpp:486`).
-                let resolved = if is_xml2 && !query_scope.obj1.is_empty() {
-                    bioseq
-                        .best_id()
-                        .and_then(|id| find_bioseq_by_id(&query_scope, id))
-                        .unwrap_or(bioseq)
-                } else {
-                    bioseq
-                };
-                entries.push(QueryEntry::new(resolved, self.head.believe));
-            }
-            (entries, obj1_entries.is_some())
+            let entries = (request_queries.bioseqs().into_iter())
+                .map(|bioseq| QueryEntry::new(bioseq, self.head.believe))
+                .collect();
+            (entries, false)
         };
         if sets.len() > queries.len() {
             return Err(refused("a result set without its query Bioseq"));
         }
-        // The scope of the queries and the query that the report shows for each result, refused
-        // before the object's first byte where none (`shown_or_refused`), of one ask of each
-        // query's ids (`QueryEntry::seq_ids`): object 1's query Bioseqs' as `open` asked them
-        // (`Obj1Queries`), else as the scope asks them here.
         let load_names = super::tabular::load_names(
             inputs.database.is_some(),
             if locations { queries.as_slice() } else { &[] },
@@ -969,33 +864,13 @@ impl Document {
             alignments,
             inputs.seq_ids,
         );
-        let (scope, shown_by_result) = match obj1 {
-            Some(Obj1Queries { ids, shown }) => (
-                ScopeBioseqs::with_query_ids(
-                    &queries,
-                    &subject_bioseqs,
-                    inputs.loaders,
-                    load_names,
-                    |at| ids[at],
-                ),
-                shown,
-            ),
-            None => {
-                let mut asked = Vec::with_capacity(queries.len());
-                let scope = ScopeBioseqs::with_query_ids(
-                    &queries,
-                    &subject_bioseqs,
-                    inputs.loaders,
-                    load_names,
-                    |at| {
-                        let ids = queries[at].seq_ids();
-                        asked.push(ids);
-                        ids
-                    },
-                );
-                (scope, shown_or_refused(shown_of(&asked))?)
-            }
-        };
+        let scope = ScopeBioseqs::new(
+            &queries,
+            &subject_bioseqs,
+            inputs.loaders,
+            inputs.database.is_some(),
+            load_names,
+        );
 
         let mut subjects = Subjects::default();
         // The sequence maps that NCBI's scope has made where a `Hit` reads its subject's length
@@ -1030,12 +905,7 @@ impl Document {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
         // Each block's query is the sequence that NCBI's scope gives, at its result set's turn
         // (`QueryLookups::block_query`, after the loads before it), for the location of the query
-        // that the report shows for it (`shown_of`): the result set's own
-        // Seq-id is not looked up where another query is shown. Each Seq-align's query is the
-        // one it gives for the Seq-align's query id (`ScopeBioseqs::row_query`), as in the
-        // pairwise and tabular formats, for a query Bioseq's result too: a Seq-align id that an
-        // earlier query Bioseq holds as well reads that one's letters (archive `l5_l2_na` of
-        // line RG-F3 item L2Q).
+        // of the result (`ScopeBioseqs::row_query`).
         let ungapped = !self.head.formatter.gapped;
         let scope_inputs = ScopeInputs {
             format: STRUCTURED_FORMATS,
@@ -1049,9 +919,8 @@ impl Document {
         let mut unscoped: Vec<(Vec<u8>, Option<crate::ncbi_exception::NcbiException>)> = Vec::new();
         let mut unscoped_at: rustc_hash::FxHashMap<Vec<u8>, usize> =
             rustc_hash::FxHashMap::default();
-        let formats = inputs.formats();
         let unheld = |id: &ParsedSeqId| -> Result<bool> {
-            Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
+            Ok(inputs.database.is_none() && scope.holds_none(id)?)
         };
         let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
             matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
@@ -1062,8 +931,7 @@ impl Document {
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         for (q, set) in sets.iter().enumerate() {
             if inputs.seq_loc_list {
-                let shown = shown_by_result[q];
-                blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
+                blocks.push(lookups.block_query(&scope, q, &scope_inputs, &mut subjects)?);
             }
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
             subject_ids.clear();
@@ -1081,7 +949,8 @@ impl Document {
                     return Err(refused("a discontinuous (disc) Seq-align"));
                 };
                 let query_id = align.seq_id(0).map_err(stop_error)?;
-                let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
+                let row =
+                    scope.row_query(q, query_id, &mut lookups, &scope_inputs, &mut subjects)?;
                 // Where the hit so far is the Seq-align before alone, the pruning compared the two
                 // ids already (`prev_id` is that Seq-align's subject id).
                 let same = if groups.last().is_none_or(|group| group.aligns.len() == 1) {
@@ -1259,22 +1128,10 @@ impl Document {
         let mut stale = Vec::with_capacity(queries.len());
         let locs: Vec<_> = request_queries.seq_locs().collect();
         for (q, query) in queries.iter().enumerate() {
-            // The report shows the first query whose Seq-id matches the result's
-            // (`shown_of`; a query Bioseq's first id matches a later one's best
-            // id, as gb `AB000011` and `AB000011.1`): its identity and length, of the
-            // sequence of the block of `q` (the shown query's location looked up at `q`'s turn,
-            // `block_query`; a query without a result set the block of its shown query, else its
-            // own; a query Bioseq the one that the scope finds for the shown one's first id,
-            // `ScopeBioseqs::shown_bioseq`: an earlier query Bioseq that holds it too).
-            let shown = shown_by_result[q];
-            let block = blocks
-                .get(q)
-                .or_else(|| blocks.get(shown))
-                .map_or(&queries[scope.shown_bioseq(shown)], |&at| {
-                    lookups.entry(&queries, at)
-                });
+            // The query of the result, whose location's sequence is that of its block.
+            let block = (blocks.get(q)).map_or(query, |&at| lookups.entry(&queries, at));
             let identity = located_identity(block, query_protein)?;
-            let len = match locs.get(shown) {
+            let len = match locs.get(q) {
                 Some(&loc) => location_length(loc, block),
                 None => block.length as i32,
             };

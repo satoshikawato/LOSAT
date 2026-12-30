@@ -382,9 +382,10 @@ pub(super) fn write_archive(
         .results
         .alignment_sets(&search.request.queries)
         .map_err(stop_error)?;
+    let query_ids = search.request.queries.query_ids().map_err(stop_error)?;
     let raw_masks = search
         .results
-        .masks(search.request.queries.num_queries(), || {
+        .masks(search.request.queries.num_queries(), query_ids, || {
             search.request.query_is_translated()
         })
         .map_err(stop_error)?;
@@ -609,7 +610,7 @@ fn located_endpoint<'a>(
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
-    let entries = match located_queries(located, &subjects, queries, None)? {
+    let entries = match located_queries(located, &subjects, queries)? {
         tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }

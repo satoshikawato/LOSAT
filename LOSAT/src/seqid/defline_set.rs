@@ -1118,52 +1118,6 @@ impl MatchIndex {
         }
     }
 
-    /// [`MatchIndex::add`] of the entry `entry` under `id`, then [`MatchIndex::first`] of `id`
-    /// while `entry` is the last entry, where `matches` holds for `entry` (a list whose entry
-    /// looks its own Seq-id up, which `compare` finds the same as itself): the least entry before
-    /// `entry` for which `matches` holds, else `entry` where `id` has a key, else `None` (an id
-    /// without a key, which `compare` finds the same as no id). One pass over `id`'s keys: their
-    /// values are hashed once for both; a key without entries takes `entry` as its first, with
-    /// none to test; a key with entries has its first tested and keeps `entry` after it, where a
-    /// key with fields that the lookup reads and the entry takes is probed once (its entries
-    /// tested, then `entry` added: the order of the keys does not change the least entry, and
-    /// `entry` matches).
-    pub(crate) fn add_first(
-        &mut self,
-        id: &ParsedSeqId,
-        entry: usize,
-        mut matches: impl FnMut(usize) -> bool,
-    ) -> Option<usize> {
-        let MatchIndex { firsts, others } = self;
-        let mut least: Option<usize> = None;
-        let mut keyed = false;
-        let small = Self::small(entry);
-        Self::parts(id, |base, fields| {
-            keyed = true;
-            let Some(first) = Self::take_first(firsts, base, small) else {
-                return;
-            };
-            if least.is_none_or(|least| first < least) && matches(first) {
-                least = Some(first);
-            }
-            let words = FieldWords::of(fields);
-            let (lookup, own) = (
-                PartKeys::of(base, words, true),
-                PartKeys::of(base, words, false),
-            );
-            for &key in lookup.keys() {
-                if !own.keys().contains(&key) {
-                    others.walk(key, &mut least, &mut matches);
-                }
-            }
-            for &key in own.keys() {
-                let walk = lookup.keys().contains(&key);
-                others.walk_then_insert(key, small, walk, &mut least, &mut matches);
-            }
-        });
-        least.or(keyed.then_some(entry))
-    }
-
     /// [`MatchIndex::first`] of `id`, and where it finds none, [`MatchIndex::add`] of the entry
     /// `entry` (above every entry added) under `id`: one pass over `id`'s keys, whose values are
     /// hashed once for both.

@@ -13,6 +13,7 @@ mod formatter_options;
 mod formatting;
 mod loader_bioseq;
 mod organism;
+mod own_record;
 mod pairwise;
 #[cfg(test)]
 pub(crate) use pairwise::check_bioseq_record_title;
@@ -20,7 +21,6 @@ pub(crate) mod refusals;
 mod sam_archive;
 mod search_program;
 mod structured;
-mod subject_scope;
 mod tabular;
 
 use std::ffi::{OsStr, OsString};

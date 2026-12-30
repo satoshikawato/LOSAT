@@ -1664,7 +1664,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     let (nucl_value, nucl_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", false)]);
     let nucl_queries = query_entries_of(&nucl_value, nucl_count);
-    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default(), false);
+    let nucl_scope = ScopeBioseqs::new(&nucl_queries, &[], &LoaderRun::default(), true, false);
     let mut nucl_subject = kcd8_gi_subject();
     described_by_query(&mut nucl_subject, &nucl_scope, None).unwrap();
     assert!(nucl_subject.described_by_other());
@@ -1676,7 +1676,7 @@ fn blastn_described_punctuation_query_title_stops_at_end_without_refusal() {
 
     let (prot_value, prot_count) = parse_query_bioseqs(&[query_seq("kcd8", ", ,", true)]);
     let prot_queries = query_entries_of(&prot_value, prot_count);
-    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default(), false);
+    let prot_scope = ScopeBioseqs::new(&prot_queries, &[], &LoaderRun::default(), true, false);
     let mut prot_subject = kcd8_gi_subject();
     described_by_query(&mut prot_subject, &prot_scope, None).unwrap();
     let err = check_pairwise_parsed(&prot_subject, HitLoad::Loaded, true, false, oid, PROGRAM)
@@ -1701,7 +1701,7 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
         query_seq("KCD8", "second", true),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let mut subject = kcd8_gi_subject();
     described_by_query(&mut subject, &scope, None).unwrap();
     assert!(subject.described_by_other());
@@ -1780,7 +1780,7 @@ fn described_by_query_takes_the_title_of_the_whole_query_bioseq() {
         );
         let (value, count) = parse_query_bioseqs(&[seq]);
         let queries = query_entries_of(&value, count);
-        let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+        let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
         let mut subject = kcd8_gi_subject();
         described_by_query(&mut subject, &scope, None).unwrap();
         assert_eq!(subject.description_protein(!protein), protein);
@@ -1833,7 +1833,7 @@ fn a_subject_title_is_judged_only_where_the_report_shows_the_subject() {
     assert!(posts.is_empty(), "{posts:?}");
     let value = value.expect("a Bioseq");
     let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false, false);
     let mut sources = [SubjectSource::Bioseq(0)];
     let lines = LinesRead {
         heading: true,
@@ -1913,7 +1913,7 @@ fn a_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect::<Vec<_>>();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false, false);
     let mut sources = [SubjectSource::Bioseq(0), SubjectSource::Bioseq(1)];
     // The report of `-num_descriptions 0` reads the lines for the heading alone.
     let lines = LinesRead {
@@ -2012,7 +2012,7 @@ fn the_heading_of_own_lines_is_that_of_the_line_where_it_is_written() {
         assert!(posts.is_empty(), "{posts:?}");
         let value = value.expect("a Bioseq");
         let subjects = [Bioseq::of(V::new(named::BIOSEQ, &value))];
-        let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
+        let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false, false);
         let mut sources = [SubjectSource::Bioseq(0)];
         let lines = LinesRead {
             heading: true,
@@ -3017,7 +3017,7 @@ fn display_end_is_none_where_every_row_reads() {
     let (value, count) =
         parse_query_bioseqs(&[nucleotide("whole", 240, 240), nucleotide("cut", 1500, 400)]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let pair = PairDenseg::new(&[100, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
     let denseg = Denseg::pair(
@@ -3106,7 +3106,7 @@ fn display_end_is_the_block_of_an_insertion_whose_read_throws() {
         raw("c2300", 3200, 2300),
     ]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let pair = PairDenseg::new(
         &[0, 0, -1, 100, 100, 2000],
@@ -3187,7 +3187,7 @@ fn a_read_past_a_packed_seq_data_is_refused_where_the_display_makes_it() {
         crate::blast_formatter::tabular::read_bioseq_map(bioseq(1), "a query Bioseq"),
         Err(LetterEnd::Refusal(_))
     ));
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let end = |starts: &[i64], lens: &[u32], codes: GeneticCodes| {
         let pair = PairDenseg::new(
@@ -3381,7 +3381,7 @@ fn a_skipped_seq_align_reads_its_local_subject_s_definition_lines_only_from_its_
          seq-data iupacaa \"ACDE\" } }"
         .to_string()]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true, false);
     let sources = [SubjectSource::Query(0)];
     let shown = [SourceShown {
         title: Arc::from(&b""[..]),

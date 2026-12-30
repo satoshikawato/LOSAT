@@ -8,6 +8,8 @@
 
 use std::ops::Range;
 
+use rustc_hash::FxHashMap;
+
 use super::request::Queries;
 use super::{seq_align_id, seq_loc_id, Stop};
 use crate::report::serial::asn_types::table::{member, named};
@@ -81,31 +83,34 @@ impl Results {
 
     /// `GetSeqAlignSets()`: for each query of `queries` in order (its id: `Queries::query_ids`),
     /// the alignments of that query, as a range of [`Results::alignments`]. The alignments are
-    /// cut where the id of their first row changes (`CSeq_id::Compare` other than `e_YES`); each
-    /// query takes the next run when its id is the run's, else no alignment. (`GetResultSet` then
-    /// gives one empty set when there is no query: `alignments.resize(1)`.)
+    /// cut where the id of their first row changes; each query takes the next run when its id is
+    /// the run's, else no alignment. NCBI's looser match of two ids (`CSeq_id::Compare`), which
+    /// takes `gb|X|` and `gb|X.1|` for one, holds only for an id that no query has exactly.
+    /// (`GetResultSet` then gives one empty set when there is no query: `alignments.resize(1)`.)
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:405-468
     // (A null query id, `(*it)->Compare`, is dereferenced only while a run is left.)
     pub(crate) fn alignment_sets(&self, queries: &Queries) -> Result<Vec<Range<usize>>, Stop> {
         let alignments = self.alignments();
+        let ids: Vec<&ParsedSeqId> = (alignments.iter())
+            .map(|align| seq_align_id(*align, 0))
+            .collect::<Result<_, _>>()?;
+        let query_ids = QueryIds::new(queries.query_ids()?);
         let mut runs: Vec<(Range<usize>, &ParsedSeqId)> = Vec::new();
-        for (at, align) in alignments.iter().enumerate() {
-            let id = seq_align_id(*align, 0)?;
+        for (at, &id) in ids.iter().enumerate() {
             match runs.last_mut() {
-                Some((run, current)) if compare(id, current) == Sic::Yes => run.end = at + 1,
+                Some((run, current)) if query_ids.same(id, current) => run.end = at + 1,
                 _ => runs.push((at..at + 1, id)),
             }
         }
-        let query_ids = queries.query_ids()?;
-        let mut sets = Vec::with_capacity(query_ids.len());
+        let mut sets = Vec::with_capacity(query_ids.ids.len());
         let mut next = 0;
-        for query in query_ids {
+        for query in &query_ids.ids {
             match runs.get(next) {
                 Some((run, first)) => {
                     let query = query.ok_or(Stop::NullPointer(
                         "a null query id where NCBI groups the alignments by query",
                     ))?;
-                    if compare(query, first) == Sic::Yes {
+                    if query_ids.same(first, query) {
                         sets.push(run.clone());
                         next += 1;
                     } else {
@@ -119,11 +124,11 @@ impl Results {
     }
 
     /// `GetMasks()`: the masked ranges of each of the `num_queries` queries
-    /// (`Queries::num_queries`). The masks are taken in order: a mask whose first location's id
-    /// is not the previous mask's (`CSeq_id::Compare` other than `e_YES`) belongs to the next
-    /// query; each interval of that location (a `packed-int`) is a range, its frame the mask's
-    /// for a program that translates the query (`query_translated`, asked only when there are
-    /// masks), else none.
+    /// (`Queries::num_queries`) of the ids `query_ids` (`Queries::query_ids`). The masks are taken in
+    /// order: a mask whose first location's id is not the previous mask's belongs to the next query
+    /// of exactly that id, or where no query has it, as NCBI's, to the next query; each interval of
+    /// that location (a `packed-int`) is a range, its frame the mask's for a program that translates
+    /// the query (`query_translated`, asked only when there are masks), else none.
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:489-546
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1990-2017
     // (`_ASSERT`s are not in NCBI's release build. A mask without locations (`front()` of an
@@ -132,6 +137,7 @@ impl Results {
     pub(crate) fn masks(
         &self,
         num_queries: usize,
+        query_ids: Vec<Option<&ParsedSeqId>>,
         query_translated: impl FnOnce() -> Result<bool, Stop>,
     ) -> Result<Vec<Vec<MaskRange<'_>>>, Stop> {
         let mut out: Vec<Vec<MaskRange<'_>>> = vec![Vec::new(); num_queries];
@@ -143,6 +149,7 @@ impl Results {
             return Ok(out);
         };
         let translated = query_translated()?;
+        let query_ids = QueryIds::new(query_ids);
         let mut previous: Option<&ParsedSeqId> = None;
         let mut index = 0;
         for mask in masks.items() {
@@ -153,13 +160,11 @@ impl Results {
                         "the first location of a mask without locations",
                     ))?;
             let current = seq_loc_id(first);
-            if previous.is_none() {
-                previous = current;
-            }
-            let null = Stop::NullPointer("a mask whose first location has no id");
-            let (current, last) = (current.ok_or(null.clone())?, previous.ok_or(null)?);
-            if compare(current, last) != Sic::Yes {
-                index += 1;
+            let current =
+                current.ok_or(Stop::NullPointer("a mask whose first location has no id"))?;
+            if previous.is_none_or(|last| !query_ids.same(current, last)) {
+                let next = previous.map_or(0, |_| index + 1);
+                index = query_ids.next(current, next).unwrap_or(next);
                 previous = Some(current);
             }
             let ranges = out
@@ -270,6 +275,38 @@ impl Results {
             }
         }
         out
+    }
+}
+
+/// The ids of the queries, by which their results and masks find them.
+struct QueryIds<'a> {
+    ids: Vec<Option<&'a ParsedSeqId>>,
+    /// The first query of each id.
+    first: FxHashMap<&'a ParsedSeqId, usize>,
+}
+
+impl<'a> QueryIds<'a> {
+    fn new(ids: Vec<Option<&'a ParsedSeqId>>) -> Self {
+        let mut first = FxHashMap::default();
+        for (at, id) in ids.iter().enumerate() {
+            if let Some(id) = *id {
+                first.entry(id).or_insert(at);
+            }
+        }
+        QueryIds { ids, first }
+    }
+
+    /// Whether `id` is of the query of `other`: equal, or a match of NCBI's where no query has
+    /// exactly `id`.
+    fn same(&self, id: &ParsedSeqId, other: &ParsedSeqId) -> bool {
+        id == other || (!self.first.contains_key(id) && compare(id, other) == Sic::Yes)
+    }
+
+    /// The query of exactly `id`: the first from `from` on, else the first.
+    fn next(&self, id: &ParsedSeqId, from: usize) -> Option<usize> {
+        let first = *self.first.get(id)?;
+        let later = (self.ids.iter().skip(from)).position(|held| *held == Some(id));
+        Some(later.map_or(first, |at| from + at))
     }
 }
 

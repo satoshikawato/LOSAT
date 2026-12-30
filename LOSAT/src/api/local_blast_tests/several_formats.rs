@@ -289,6 +289,9 @@ fn make_protein_database(path: &std::path::Path, taxid: &str, records: &[(&str, 
 /// - for the third query's sequence, the one of X, whose second line holds that sequence's id and
 ///   which the data loader keeps from the second batch (the run's record of loads,
 ///   `blastx::database::ReportedSubjects::note_loaded`; as row `db.hr2.bx.L1e.b1.6y`).
+///
+/// It holds what the call writes, not those two rules: here both formats also run alone after the
+/// shared search, so the call writes the same without either.
 #[test]
 fn a_blastx_table_loads_by_an_id_that_an_earlier_batch_generated() {
     let test = "a_blastx_table_loads_by_an_id_that_an_earlier_batch_generated";

@@ -1,0 +1,306 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              genbank {
+                name "AB12"
+              }
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">gb||AB12 query gb name AB12"
+                  }
+                }
+              },
+              title "query gb name AB12"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 105,
+              seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQD
+NLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+            }
+          },
+          seq {
+            id {
+              prf {
+                name "AB12"
+              }
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">prf||AB12 query prf name AB12"
+                  }
+                }
+              },
+              title "query prf name AB12"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 105,
+              seq-data ncbieaa "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQW
+NLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+            }
+          },
+          seq {
+            id {
+              local str "lq9"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lq9 local query nine"
+                  }
+                }
+              },
+              title "local query nine"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 78,
+              seq-data ncbieaa "PGPGPGWHWHWHCMCMCMNQNQNQDEDEDEKRKRKRSTSTSTAVAV
+AVILILILFYFYFYGPGPGPHWHWHWMCMCMC"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            prf {
+              name "AB12"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">prf||AB12 query prf name AB12"
+                }
+              }
+            },
+            title "query prf name AB12"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNL
+SGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 8836
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 519
+          },
+          {
+            id str "blast_score",
+            value int 519
+          },
+          {
+            id str "e_value",
+            value real { 334949016056841, 10, -89 }
+          },
+          {
+            id str "bit_score",
+            value real { 20452681218115, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 99
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 102
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              name "AB12"
+            },
+            pir {
+              accession "AB12"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            105
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 514
+          },
+          {
+            id str "blast_score",
+            value int 514
+          },
+          {
+            id str "e_value",
+            value real { 175755806973201, 10, -88 }
+          },
+          {
+            id str "bit_score",
+            value real { 202600814301564, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 99
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 103
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            prf {
+              name "AB12"
+            },
+            pir {
+              accession "AB12"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            105
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 318502819642459, 10, -15 },
+        k { 131398175256078, 10, -15 },
+        h { 397344612658889, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 8836",
+      "Effective search space used: 8836",
+      "Length adjustment: 11"
+    }
+  }
+}

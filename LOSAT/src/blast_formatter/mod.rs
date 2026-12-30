@@ -20,6 +20,7 @@ pub(crate) mod refusals;
 mod sam_archive;
 mod search_program;
 mod structured;
+mod subject_scope;
 mod tabular;
 
 use std::ffi::{OsStr, OsString};

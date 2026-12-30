@@ -148,20 +148,10 @@ impl ReportSequences for AnchoredSequences<'_> {
 /// Seq-aligns' identities `seqalign_identities`, `-sorthits` and `-sorthsps` `sort`): a
 /// description line that shows what LOSAT does not write as NCBI
 /// (`common::database::refuse_described_lines`, line RG-KB item 12 review 1; of the `-subject`
-/// records whose ids `-parse_deflines` read, `records`, `refuse_described_records`, review 2),
-/// and with `-db` a reported sequence whose display id NCBI's scope finds as a query of its batch
-/// (`common::database::refuse_display_ids_of_queries`, as BLASTN's, TBLASTN's and BLASTX's;
-/// line RG item X7-1; the Seq-align ids are checked per batch, `report::query_bioseq::check`):
-/// NCBI shows the query's title in its description line; the pairwise formats write the record of
-/// the query that the scope finds or describes in that sequence's place (`found`, line RG item
-/// X7-3, `report::pairwise::FoundRecords`), so only its other sequences are asked (`common::database::pairwise_unshown_ranks`;
-/// one whose record is a holder's, `report::pairwise::ReportedFinds::holds_other`, stays refused,
-/// line DBID hr2dl D-6). With the stream of `report_stream` a call is one query batch (NCBI's
-/// scope is the batch's), so the refusal of a generated id comes after the
-/// reports of the batches before, and so does that of a description line that LOSAT refuses and,
-/// under `-parse_deflines`, of a database sequence with the id of a query of the run
-/// (`common::database::refuse_reported_ids_of_queries`, in the batch loop), as outfmt 0's (line RG
-/// series D, D-SO-5).
+/// records whose ids `-parse_deflines` read, `records`, `refuse_described_records`, review 2). A
+/// title is the reported sequence's own, whatever query NCBI's scope finds by its display id
+/// (`ParsedSubject::as_own`). With the stream of `report_stream` a call is one query batch, so the
+/// refusal comes after the reports of the batches before (line RG series D, D-SO-5).
 ///
 /// A query whose own record is one of its `-subject` records (`-parse_deflines`) has no refusal
 /// here: its section is NCBI's (`query_anchored::aln_mix`), also where NCBI's merge throws, which
@@ -246,28 +236,6 @@ pub(crate) fn refuse_pairwise_reports(
         |_| crate::report::db_subject::HitLoads::default().load(0),
         oid_of,
         false,
-        program,
-    )?;
-    let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::new(
-        run.queries,
-        run.archive_spans.to_vec(),
-    );
-    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
-        0..run.queries.len(),
-        reported_ranks,
-        |q_idx| {
-            crate::algorithm::common::database::pairwise_unshown_ranks(
-                described(q_idx)?,
-                |_| false,
-                |_| None::<&crate::report::db_subject::ParsedSubject>,
-                (false, false),
-                oid_of,
-                program,
-            )
-        },
-        &reported.parsed,
-        oid_of,
-        (run.query_scopes, &scopes),
         program,
     )
 }

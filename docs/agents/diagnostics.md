@@ -6902,7 +6902,7 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.985, x0.982 in the same order.
   The vector forms on aarch64 (2026-12-31): Linux arm64 runners, one core, wall against the tree before them (c025eab275:
   the plain loops for sparse tables), reports equal (Neoverse-N2; V3 in brackets where it ran): one yeast protein x the fly
-  genome `-db` x0.81-0.82, 4 proteins x0.85 (max RSS x0.91), 16 proteins x0.86-0.87 (x0.82), one E. coli protein x EDL933
+  genome `-db` x0.81-0.82, 4 proteins x0.85, 16 proteins x0.86-0.87 (x0.82), one E. coli protein x EDL933
   x0.91-0.94. With `LOSAT_X_COPYHOLD=0` x0.82-0.83, x0.86, x0.87 (x0.83) and x0.93-0.94 in the same order.
   Probe: line F P3 (V2) and P3b (arm 7, `exp/f2-tbn-scan`).
 - TBNHITBF (graduated 2026-10-26, in the set since the pull request that added it, 2026-10-19; no

@@ -4,16 +4,16 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 //! The switch is in the strict set (on unless it is `0`) and acts in the vector forms of the scan,
-//! on x86-64 CPUs with AVX2 and POPCNT and on little-endian aarch64 (tblastn's units, tblastx's
-//! group tables of the full backbone, blastx's direct seed loop). Its copy gives the pairs, the
+//! on x86-64 CPUs with AVX2 and POPCNT and on little-endian aarch64 (tblastn's units, blastx's
+//! direct seed loop, and on x86-64 only tblastx's group tables of the full backbone). Its copy gives the pairs, the
 //! return value and `s_range` of `=0` on every call (the lib tests
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit` and
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`), so the property under test is that the
 //! report and the messages do not depend on it: tblastn, tblastx (the standard code and gencode 4)
 //! and blastx (a short query, which the direct loop scans by default, and a long one with
 //! `LOSAT_X_BXDIAG=0`, which makes the direct loop scan every subject), at 1 and 2 threads. Where
-//! the CPU has the vector forms, the blastx and tblastx runs must have scanned on presence bytes
-//! (`LOSAT_X_REACH`), so the held copy ran; tblastn takes the scan on presence bytes for every
+//! the CPU has the vector forms, the blastx runs and on x86-64 the tblastx runs must have scanned on
+//! presence bytes (`LOSAT_X_REACH`), so the held copy ran (on aarch64 the tblastx runs must not); tblastn takes the scan on presence bytes for every
 //! table there (`tests/tblastn_scan_byte.rs` `the_held_copy_changes_no_report` counts its calls).
 //! On other CPUs both arms run the copy before. That reports equal NCBI's is the business of the
 //! programs' fixtures. A build without the `parallel` feature runs the one-thread cases only.

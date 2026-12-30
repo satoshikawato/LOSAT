@@ -83,13 +83,12 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
         let (mut compact, _) = build_ncbi_lookup(&queries, threshold, &karlin, true);
         let rank = x_compact(&mut compact);
         assert!(compact.backbone.len() < lookup.backbone.len());
-        // LOSAT_X_TBXSCANBYTE: the scan on presence bytes, on any table that `fits`, in the vector
-        // forms where the CPU has them (aarch64 too, where the switch leaves them out).
+        // LOSAT_X_TBXSCANBYTE: the scan on presence bytes, on any table that `fits`, in the forms
+        // `x_tbx_scan_byte` asks for: on aarch64 the plain loops (`x_scan_byte_tests.rs` runs the
+        // vector forms there).
         let mode = match x_tbx_scan_byte() {
             crate::algorithm::tblastx::x_scan_byte::XScanByte::Sparse => {
-                crate::algorithm::tblastx::x_scan_byte::XScanByte::On {
-                    vector: crate::algorithm::tblastx::x_scan_byte::vector_detected(),
-                }
+                crate::algorithm::tblastx::x_scan_byte::XScanByte::On { vector: false }
             }
             mode => mode,
         };

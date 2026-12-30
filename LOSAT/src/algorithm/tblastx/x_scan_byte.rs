@@ -304,7 +304,7 @@ pub(crate) fn x_scan_byte() -> XScanByte {
 // computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE, LOSAT_X_TBXSCANBYTE): the scan that the
 /// strict-set switch `name` (one of these three) asks for on this CPU, read now (the callers keep
-/// it): `x_scan_byte`'s values.
+/// it): `x_scan_byte`'s values (tblastx leaves out the vector forms on aarch64, `x_tbx_scan_byte`).
 pub(crate) fn x_mode(name: &str) -> XScanByte {
     let value = crate::utils::xswitch::value(name, 1..=3, 1);
     let vector = !matches!(value, Some(2 | 3)) && vector_detected();

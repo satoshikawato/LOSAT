@@ -7,7 +7,7 @@
 | Same results as `losat`? | [Yes](#same-program-same-results). Same search code, same report. |
 | Do my sequences leave my computer? | [No](#your-sequences-stay-on-your-computer). The search runs in your tab. |
 | Can I search a large database? | [Yes](#searching-large-databases). LOSAT reads it from disk in pieces. |
-| How long will I wait? | [No browser comparison yet](#how-long-a-search-takes); tests of the browser version outside a browser give a guide. |
+| How long will I wait? | [Search times in a browser](#how-long-a-search-takes) have not yet been compared with `losat` or BLAST+; the times below, measured outside a browser, are a guide. |
 | What is missing? | [Some programs and NCBI server searches](#what-losat-web-cannot-do). |
 | Which browser? | [Minimum versions and tested browsers](#browser-requirements). |
 
@@ -15,11 +15,11 @@
 
 A browser cannot run a command-line program such as `losat` directly. Instead, LOSAT Web uses WebAssembly, a format that lets browsers run a full program in a tab. LOSAT Web runs the same search code as the `losat` command and checks your options the same way; it is not a second program rewritten for the web.
 
-<img src="images/browser-one-engine.svg" alt="LOSAT's search code is written once, built as both the losat command and LOSAT Web in a browser tab. Given the same sequences and options, the same version writes the same report; tests compare 22 searches at 1 to 32 threads in Chromium, Firefox, and Playwright's WebKit." width="100%">
+<img src="images/browser-one-engine.svg" alt="LOSAT's search code is written once, built as both the losat command and LOSAT Web in a browser tab. For the same version, sequences, and options, both write the same report; tests compare their reports on 22 searches at 1 to 32 threads in Chromium, Firefox, and Playwright's WebKit." width="100%">
 
 **One search code, two ways to run it.** Give the same version of `losat` and LOSAT Web the same sequences and options, and they write the same report.
 
-Automated tests run 22 searches (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`) from 1 to 32 threads (parallel tasks across processor cores). In Chromium (which Chrome and Edge are built on), Firefox, and Playwright's WebKit (not Safari), their pairwise and tabular reports (`-outfmt` 0, 6, 7) match the same version of `losat`. Eighteen of the 22 searches also match NCBI BLAST+ 2.17.0 in the formats with stored BLAST+ output, apart from LOSAT's version line and the words of its messages. For `psiblast`, browser tests compare some outputs of small runs against `losat`.
+Automated tests run 22 searches (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`) from 1 to 32 threads (parallel tasks across processor cores). In Chromium, Firefox, and Playwright's WebKit, LOSAT Web writes the same pairwise and tabular reports (`-outfmt` 0, 6, 7) as the `losat` command of the same version. Chrome and Edge are built on Chromium; Playwright's WebKit is a test browser, not Safari. Eighteen of the 22 searches also match NCBI BLAST+ 2.17.0 in the formats with stored BLAST+ output, apart from LOSAT's version line and the words of its messages. For `psiblast`, browser tests compare some outputs of small runs against `losat`.
 
 ## Your sequences stay on your computer
 
@@ -29,7 +29,7 @@ NCBI's Web BLAST uploads your query to NCBI's servers and searches there. LOSAT 
 
 **What stays in your tab and what uses the network.** Across the tab's edge, orange arrows go out and grey arrows come in.
 
-LOSAT Web contacts an external sequence site only when you ask: to fetch a sequence by accession (from NCBI, EBI, UniProt, or CNCB, without cookies), load an example set, or download NCBI's WindowMasker counts. Of what you give LOSAT Web, only the accession, taxonomy ID, or public file address goes out, in normal web requests (including your IP address).
+LOSAT Web contacts an external sequence site only when you ask: to fetch a sequence by accession (from NCBI, EBI, UniProt, or CNCB, without cookies), load an example set, or download NCBI's WindowMasker counts. Of what you give LOSAT Web, only the accession, taxonomy ID, or public file address goes out; the site it contacts also sees your IP address, as with any web page.
 
 losat.app counts visits with Google Analytics. Google receives the page's address and title, the page you came from, the type of browser, operating system and device, the language, the screen size, and a random number that stands for your browser. Google is also told of events, such as how long the page was in use or when you click a link. From your IP address, Google works out an approximate place, such as the city ([details](https://github.com/satoshikawato/LOSAT/blob/main/docs/web/analytics.md)). None of your sequences, sequence names, file names, options, or results are sent to Google, and blocking Google Analytics does not affect searches.
 
@@ -39,19 +39,19 @@ Results stay on your disk in private browser storage (or in tab memory, up to 51
 
 Keep your BLAST database on your computer and pick it with **Choose folder…** or **Choose files…**. A browser tab allows at most 4 GiB of memory for a search, yet many databases are larger. LOSAT Web does not load the whole database into memory: your files stay on disk, and LOSAT reads pieces of up to 1 MiB (or one longer sequence whole), just as the `losat` command does.
 
-<img src="images/browser-database-pieces.svg" alt="Left, command-line BLAST+ searching a 27-GB database: the operating system keeps database files in memory as they are read, peaking at 25 GiB, well above the 4 GiB a browser tab allows. Right, LOSAT v0.2.0's browser version, run outside a browser, in Node.js: the 27-GB database stays on disk, pieces of up to 1 MiB or one longer sequence are read in, and memory peaks at 568 MiB, inside the 4-GiB tab limit." width="100%">
+<img src="images/browser-database-pieces.svg" alt="Left, command-line BLAST+ searching a 27-GB database: the operating system keeps database files in memory as they are read, peaking at 25 GiB, well above the 4 GiB a browser tab allows. Right, LOSAT v0.2.0 built for WebAssembly, run outside a browser, in Node.js: the 27-GB database stays on disk, pieces of up to 1 MiB or one longer sequence are read in, and memory peaks at 568 MiB, inside the 4-GiB tab limit." width="100%">
 
-**A 27-GB database and a tab's 4-GiB limit.** Both show a 16-thread `megablast` search of NCBI's `ref_prok_rep_genomes` (right: LOSAT v0.2.0's browser version, run outside a browser). BLAST+ lets the operating system keep database files in memory as they are read (25 GiB peak)—memory the system can take back when needed, though a tab cannot open files that way.
+**A 27-GB database and a tab's 4-GiB limit.** Both sides show a 16-thread `megablast` search of NCBI's `ref_prok_rep_genomes` (right: LOSAT v0.2.0 built for WebAssembly, run outside a browser). BLAST+ lets the operating system keep database files in memory as they are read (25 GiB peak)—memory the system can take back when needed, though a tab cannot open files that way.
 
-The 568 MiB peak is for LOSAT v0.2.0's browser version (not the `losat` command), measured outside a browser, in Node.js. Our browser tests use small databases, and a database over 4 GiB has not been tried in a browser yet.
+The 568 MiB peak is for LOSAT v0.2.0 built for WebAssembly, run outside a browser, in Node.js—neither the `losat` command nor LOSAT Web. Our browser tests use small databases, and a database over 4 GiB has not been tried in a browser yet.
 
 Queries, alignments, and FASTA subject files must still fit inside a tab's 4 GiB. FASTA files are loaded whole (up to 2.1 GB of text); for a larger subject file, **Make database** builds a BLAST database in your browser so LOSAT can read it in pieces.
 
 ## How long a search takes
 
-No comparison of search times in a browser with the `losat` command or BLAST+ is published yet. As a rough guide, we timed nine standard searches with LOSAT v0.2.0's browser version outside a browser, in Node.js, against the `losat` command and command-line NCBI BLAST+ 2.17.0 ([full table](performance.md#webassembly)).
+No comparison of search times in a browser with the `losat` command or BLAST+ is published yet. As a rough guide, we timed nine standard searches with LOSAT v0.2.0 built for WebAssembly (the format LOSAT Web uses), run outside a browser, in Node.js ([full table](performance.md#webassembly)). That program uses LOSAT's search code but is neither the `losat` command nor LOSAT Web.
 
-| LOSAT v0.2.0's browser version (outside a browser, in Node.js) | 1 thread | 16 threads |
+| LOSAT v0.2.0 in WebAssembly (Node.js) | 1 thread | 16 threads |
 | --- | --- | --- |
 | Its time when the `losat` command takes 1 min | about 1.4 to 1.7 min (`megablast`: about 3.3 min) | about 1.3 to 3.5 min (`tblastx`: about 10 min) |
 | Faster than command-line BLAST+ 2.17.0 | 7 of 9 searches | 6 of 9 searches |

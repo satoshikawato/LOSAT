@@ -1209,3 +1209,43 @@ fn the_copy_letters_end_after_their_zero_byte() {
     assert_eq!(window.at(5), 0);
     assert!(read_past.get());
 }
+
+// The list of a repetitive subject is as long as its HSPs are many: freeing and cloning it take the
+// same stack for one alignment as for 200,000 (a WebKit Worker on macOS has 512 kB in all).
+#[test]
+fn a_long_alignment_list_is_cloned_and_freed_on_a_small_stack() {
+    let run = || {
+        let mut list: Option<Box<BlastCompoAlignment>> = None;
+        for score in 0..200_000 {
+            let mut align = blast_compo_alignment_new(
+                score,
+                EMatrixAdjustRule::DontAdjustMatrix,
+                0,
+                1,
+                0,
+                0,
+                1,
+                0,
+                Some(PreliminaryHspIndex(score as usize)),
+            );
+            align.next = list;
+            list = Some(align);
+        }
+        let copy = list.clone();
+        drop(list);
+        let mut current = copy.as_deref();
+        for score in (0..200_000).rev() {
+            let align = current.expect("an alignment of the copy");
+            assert_eq!(align.score, score);
+            assert_eq!(align.context, Some(PreliminaryHspIndex(score as usize)));
+            current = align.next.as_deref();
+        }
+        assert!(current.is_none());
+    };
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(run)
+        .expect("a thread of 256 kB")
+        .join()
+        .expect("the list was cloned and freed");
+}

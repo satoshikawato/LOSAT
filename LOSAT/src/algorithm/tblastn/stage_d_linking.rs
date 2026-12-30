@@ -376,6 +376,7 @@ pub(super) fn link_even_gap_translated(
         &|context| contexts[context],
         subject_nt_length,
         params,
+        &mut Default::default(),
         &mut |l| {
             let (context, hsp) = input[l.index];
             linked.push(LinkedHsp {

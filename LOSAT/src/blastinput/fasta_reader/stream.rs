@@ -722,7 +722,6 @@ impl<R: Read, G: Growth> LineReader<R, G> {
         self.line = line;
     }
 
-    /// `FastaStream::bulk`.
     /// `FastaStream::record_room` before the letters of a line of `more` bytes, for `ToTheEnd`.
     pub(crate) fn record_room(&mut self, letters: &mut Vec<u8>, more: usize) {
         if G::TO_THE_END {
@@ -730,6 +729,7 @@ impl<R: Read, G: Growth> LineReader<R, G> {
         }
     }
 
+    /// `FastaStream::bulk`.
     pub(crate) fn bulk(&self) -> bool {
         self.stream.bulk
     }

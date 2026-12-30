@@ -342,7 +342,8 @@ const CHECK_CLASSES: [CheckClass; 256] = {
 };
 
 /// Records shorter than this give a copy of the residue buffer, which is kept for the
-/// next record; longer ones take the buffer.
+/// next record; longer ones take the buffer (`LettersTo::Held`: it is freed before the next
+/// record).
 pub(super) const SEQ_DATA_KEPT: usize = 1 << 20;
 
 /// NCBI's `CFastaReader` state of the record being read (`ReadOneSeq` resets it).
@@ -395,6 +396,17 @@ pub(crate) struct FastaReader<R: Read, G = Doubled> {
     x_pack: bool,
     /// The packed letters of the record assembled last, until the caller takes them.
     x_packed: Option<crate::sequence::packed_letters::PackedLetters>,
+}
+
+/// How a record read gives its letters.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LettersTo {
+    /// In its `sequence`, the masked ones in lower case.
+    Record,
+    /// In its `sequence` in upper case, the mask as intervals with `keep_masks`.
+    Upper { keep_masks: bool },
+    /// As `Record`, but left in the reader's buffer (`held_letters`), the `sequence` empty.
+    Held,
 }
 
 /// Where a reader message goes: a warning posted with `LOG_POST_X` (subcode 1) with no listener.
@@ -503,8 +515,24 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
     /// `UngetLine` on that path) and the local-ID counter has not moved, so a further call
     /// reads from the next line (oracle BI net2, net5).
     pub(crate) fn read_one_seq(&mut self, warn: Warn<'_>) -> Result<FastaRecord, ReadError> {
-        self.read_one_seq_inner(None, warn)
+        self.read_one_seq_inner(LettersTo::Record, warn)
             .map(|(record, _)| record)
+    }
+
+    /// `read_one_seq`, the letters left in the reader's buffer (`held_letters`) and the record's
+    /// `sequence` empty: for a caller that keeps another form of them, which then needs no copy.
+    pub(crate) fn read_one_seq_held(&mut self, warn: Warn<'_>) -> Result<FastaRecord, ReadError> {
+        if self.seq_data.len() >= SEQ_DATA_KEPT {
+            self.seq_data = Vec::new();
+        }
+        self.read_one_seq_inner(LettersTo::Held, warn)
+            .map(|(record, _)| record)
+    }
+
+    /// The letters of the record that `read_one_seq_held` has just read, as `read_one_seq` gives
+    /// them in its `sequence`.
+    pub(crate) fn held_letters(&self) -> &[u8] {
+        &self.seq_data
     }
 
     /// Reads one record (`read_one_seq`) keeping `sequence` in upper case and returning the
@@ -516,12 +544,12 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
         keep_masks: bool,
         warn: Warn<'_>,
     ) -> Result<UpperRecord, ReadError> {
-        self.read_one_seq_inner(Some(keep_masks), warn)
+        self.read_one_seq_inner(LettersTo::Upper { keep_masks }, warn)
     }
 
     fn read_one_seq_inner(
         &mut self,
-        upper: Option<bool>,
+        letters_to: LettersTo,
         warn: Warn<'_>,
     ) -> Result<UpperRecord, ReadError> {
         if self.config.data_loaders {
@@ -532,7 +560,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
             }
             self.lines.unget_line();
         }
-        self.read_fasta_seq(upper, warn)
+        self.read_fasta_seq(letters_to, warn)
     }
 
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:312-440
@@ -540,7 +568,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
     /// comes only with `fValidate`, which is not set.
     fn read_fasta_seq(
         &mut self,
-        upper: Option<bool>,
+        letters_to: LettersTo,
         warn: Warn<'_>,
     ) -> Result<UpperRecord, ReadError> {
         self.seq_data.clear();
@@ -637,7 +665,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
                 ),
             ));
         }
-        self.assemble_seq(upper, warn)
+        self.assemble_seq(letters_to, warn)
     }
 
     /// The title of a defline (`ParseDefLine` with `fNoParseID`), and the generated local
@@ -941,10 +969,10 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
     /// are the same code and any non-IUPACna byte read under a protein Seq-id maps to `N`
     /// (`CIupacnaTo4na::scm_Table`, `sequtil_tables.cpp:392-457`), so LOSAT stores `U` as `T`.
     /// The residues in the lowercase mask are returned in lower case (LOSAT's representation of
-    /// the mask), or as mask intervals when `upper_masks` is `Some`.
+    /// the mask), or as mask intervals with `LettersTo::Upper`.
     fn assemble_seq(
         &mut self,
-        upper_masks: Option<bool>,
+        letters_to: LettersTo,
         warn: Warn<'_>,
     ) -> Result<UpperRecord, ReadError> {
         // CloseMask at the end of the record: the interval ends at the last position.
@@ -996,6 +1024,8 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
                 new_data.extend_from_slice(&self.seq_data[pos..]);
             }
             new_data
+        } else if letters_to == LettersTo::Held {
+            std::mem::take(&mut self.seq_data)
         } else if self.seq_data.len() < SEQ_DATA_KEPT {
             // The buffer stays for the next record (LOSAT's speed: no regrowth per record).
             let sequence = self.seq_data.clone();
@@ -1015,9 +1045,9 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
             }
         }
         // A packed record's mask is in its intervals; callers asking for upper-case letters with
-        // mask intervals (`upper_masks`) take them straight from `self.mask`.
-        let masks = match upper_masks {
-            Some(keep_masks) => {
+        // mask intervals (`LettersTo::Upper`) take them straight from `self.mask`.
+        let masks = match letters_to {
+            LettersTo::Upper { keep_masks } => {
                 if keep_masks && !self.mask.is_empty() {
                     // `check_length` enforces `<= i32::MAX`.
                     self.mask
@@ -1028,7 +1058,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
                     Vec::new()
                 }
             }
-            None => {
+            LettersTo::Record | LettersTo::Held => {
                 if self.x_packed.is_none() {
                     for &(from, to) in &self.mask {
                         for residue in &mut sequence[from as usize..=to as usize] {
@@ -1039,6 +1069,9 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
                 Vec::new()
             }
         };
+        if letters_to == LettersTo::Held {
+            self.seq_data = std::mem::take(&mut sequence);
+        }
         Ok((
             FastaRecord {
                 local_id: self.local_id.take().unwrap_or_default(),

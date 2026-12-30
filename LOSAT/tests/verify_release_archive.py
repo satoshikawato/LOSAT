@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Verify one downloaded LOSAT v0.2.0 release-candidate archive on a fresh runner.
+"""Verify one downloaded LOSAT release-candidate archive on a fresh runner.
 
 Checks the archive's sha256 against its `.sha256` sidecar, extracts it with the assembler's
-path-safe extractor, runs `losat --version` (must be `losat 0.2.0`) and the contract's five
-smoke searches from the extracted binary, and prints the smoke table.  The source crate has no
-binary: its hash and archive layout are checked.  Any failure exits 1 with a clear message.
-Contract, extraction, version and smoke rules are those of `prepare_release_candidate_v020.py`.
+path-safe extractor, runs `losat --version` (must be `losat <version>`) and the contract's five
+smoke searches from the extracted binary, and prints the smoke table.  With `--frozen-outputs DIR`
+a native binary is then compared with the frozen outputs of this checkout, as
+`check_published_binary.py` does with the published file (the logs go to DIR).  The source crate has no binary: its hash and archive layout are checked.  Any failure exits 1
+with a clear message.
+Contract, extraction, version and smoke rules are those of `prepare_release_candidate.py`.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import tarfile
 import tempfile
@@ -20,7 +23,8 @@ from typing import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import prepare_release_candidate_v020 as rc  # noqa: E402
+import check_published_binary as published  # noqa: E402
+import prepare_release_candidate as rc  # noqa: E402
 
 
 def read_checksum_sidecar(archive: Path) -> str:
@@ -60,8 +64,24 @@ def check_metadata(archive: Path, archive_sha256: str, binary_sha256: str | None
             )
 
 
+def compare_frozen_outputs(repo_root: Path, binary: Path, out: Path) -> str:
+    """The comparison that `published-binaries.yml` makes after the release, here before the tag."""
+    out.mkdir(parents=True, exist_ok=True)
+    runner = published.run_ci_regressions if sys.platform.startswith("linux") else published.run_fixtures
+    counts, failures = runner(repo_root, binary, out, os.cpu_count() or 4)
+    if failures:
+        shown = "\n  ".join(failures[:20])
+        raise rc.ReleaseFailure(f"{len(failures)} differences from the frozen outputs ({counts}):\n  {shown}")
+    return counts
+
+
 def verify(
-    repo_root: Path, archive: Path, target: str, node: str, runner: Path | None
+    repo_root: Path,
+    archives: Path,
+    target: str,
+    node: str,
+    runner: Path | None,
+    frozen_outputs: Path | None = None,
 ) -> dict[str, object]:
     contract = rc.load_contract(repo_root)
     specs = [item for item in contract["artifacts"] if item["target"] == target]
@@ -69,10 +89,9 @@ def verify(
         raise rc.ReleaseFailure(f"target {target} is not one artifact of the RC contract")
     spec = specs[0]
     kind = str(spec["kind"])
-    if archive.name != spec["filename"]:
-        raise rc.ReleaseFailure(
-            f"archive name {archive.name} differs from the contract's {spec['filename']}"
-        )
+    if frozen_outputs is not None and kind != "native":
+        raise rc.ReleaseFailure("--frozen-outputs is for a native archive")
+    archive = archives / str(spec["filename"])
     if not archive.is_file():
         raise rc.ReleaseFailure(f"archive is missing: {archive}")
 
@@ -85,7 +104,7 @@ def verify(
 
     filename = str(spec["filename"])
     root_name = filename.removesuffix(".tar.gz").removesuffix(".zip").removesuffix(".crate")
-    result: dict[str, object] = {"target": target, "archive_sha256": observed}
+    result: dict[str, object] = {"archive": archive.name, "target": target, "archive_sha256": observed}
     with tempfile.TemporaryDirectory(prefix="losat-rc-verify-") as temp_dir:
         try:
             extracted_root = rc.extract_archive(archive, Path(temp_dir), root_name)
@@ -113,6 +132,8 @@ def verify(
         binary_sha256 = rc.sha256_path(binary)
         result["binary_sha256"] = binary_sha256
         check_metadata(archive, observed, binary_sha256)
+        if frozen_outputs is not None:
+            result["frozen_outputs"] = compare_frozen_outputs(repo_root, binary, frozen_outputs)
     result["status"] = "PASS"
     return result
 
@@ -120,10 +141,13 @@ def verify(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, required=True)
-    parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--archives", type=Path, required=True, help="the folder with the archive and its sidecars")
     parser.add_argument("--target", required=True)
     parser.add_argument("--node", default="node")
     parser.add_argument("--runner", type=Path, default=None)
+    parser.add_argument(
+        "--frozen-outputs", type=Path, metavar="DIR", help="compare a native binary with the frozen outputs, logs in DIR"
+    )
     return parser
 
 
@@ -132,15 +156,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         result = verify(
             args.repo_root.resolve(),
-            args.archive.resolve(),
+            args.archives.resolve(),
             args.target,
             args.node,
             args.runner,
+            args.frozen_outputs.resolve() if args.frozen_outputs else None,
         )
     except (OSError, rc.ReleaseFailure, rc.subprocess.SubprocessError) as error:
         print(f"RC_ARCHIVE_VERIFY_FAILED: {error}", file=sys.stderr)
         return 1
-    print(f"archive  {args.archive.name}")
+    print(f"archive  {result['archive']}")
     print(f"sha256   {result['archive_sha256']} (matches sidecar)")
     if "version" in result:
         print(f"version  {result['version']}")
@@ -151,7 +176,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{case['program']:<9} {case['case_id']:<26} "
                 f"{case['output_sha256']} {case['status']}"
             )
-    print(f"RC_ARCHIVE_VERIFIED {args.archive.name}")
+    if "frozen_outputs" in result:
+        print(f"frozen   {result['frozen_outputs']}")
+    print(f"RC_ARCHIVE_VERIFIED {result['archive']}")
     return 0
 
 

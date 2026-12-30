@@ -1,0 +1,508 @@
+{
+  "schema_version": 3,
+  "release": "v0.2.1",
+  "package_name": "losat",
+  "package_version": "0.2.1",
+  "cert_toolchain": {
+    "rust": "1.92.0",
+    "cargo": "1.92.0",
+    "node": "24.21.0",
+    "profile": "release",
+    "locked": true,
+    "output_affecting_environment": {
+      "CARGO_BUILD_RUSTFLAGS": "",
+      "CARGO_ENCODED_RUSTFLAGS": "",
+      "CC": "",
+      "CFLAGS": "",
+      "CPPFLAGS": "",
+      "LDFLAGS": "",
+      "RUSTC_LINKER": "",
+      "RUSTFLAGS": ""
+    }
+  },
+  "binary_hash_policy": {
+    "candidate_artifact_hashes": "generated and verified for the exact RC workflow outputs",
+    "cross_runner_binary_equality_required": false
+  },
+  "certification_lineage": {
+    "candidate_sha": "",
+    "candidate_sha_note": "C, the tested commit of dev (docs/release/v0.2.1_certification_plan.md). Each set names the commit it ran on: C, or an ancestor of C from which nothing that the set reads has changed up to C.",
+    "runtime_input_paths": [
+      "LOSAT/src",
+      "LOSAT/Cargo.toml",
+      "LOSAT/Cargo.lock",
+      "LOSAT/build.rs",
+      "LOSAT/build",
+      "LOSAT/.cargo",
+      "LOSAT/tests",
+      "docs/product_decisions"
+    ],
+    "runtime_input_excludes": [
+      "LOSAT/tests/prepare_release_candidate.py",
+      "LOSAT/tests/test_prepare_release_candidate.py",
+      "LOSAT/tests/verify_release_archive.py",
+      "LOSAT/tests/test_verify_release_archive.py"
+    ],
+    "unread": [
+      {
+        "paths": [
+          "LOSAT/tests/**/*.rs",
+          "LOSAT/tests/**/*.md",
+          "docs/product_decisions/**"
+        ],
+        "sets": [
+          "A",
+          "B",
+          "D",
+          "E",
+          "F",
+          "G"
+        ],
+        "why": "Rust test code and texts: these sets build the programs without the tests, and their scripts read neither"
+      },
+      {
+        "paths": [
+          "LOSAT/tests/test_*.py"
+        ],
+        "sets": [
+          "A",
+          "B",
+          "D",
+          "E",
+          "F"
+        ],
+        "why": "the scripts' own unit tests"
+      },
+      {
+        "paths": [
+          "LOSAT/tests/db_search_manifest/**",
+          "LOSAT/tests/fixtures/db_search/**"
+        ],
+        "sets": [
+          "A",
+          "B",
+          "D"
+        ],
+        "why": "the -db rows and their frozen outputs: these sets run -subject rows"
+      },
+      {
+        "paths": [
+          "LOSAT/tests/**",
+          "docs/product_decisions/**"
+        ],
+        "sets": [
+          "J"
+        ],
+        "why": "memory and speed of the program alone, on inputs outside the repository"
+      }
+    ],
+    "reused_ncbi_records": [
+      "LOSAT/tests/ncbi_platform_variance_v011.json",
+      "LOSAT/tests/outfmt0_manifest.tsv",
+      "LOSAT/tests/db_search_manifest",
+      "LOSAT/tests/blastn_parity_manifest.tsv",
+      "LOSAT/tests/blastp_v010_parity_manifest.tsv",
+      "LOSAT/tests/tblastx_v010_parity_manifest.tsv",
+      "LOSAT/tests/fixtures/outfmt0",
+      "LOSAT/tests/fixtures/db_search",
+      "LOSAT/tests/fixtures/blastn_regression",
+      "LOSAT/tests/fixtures/tblastx_regression",
+      "LOSAT/tests/fixtures/range_regression",
+      "LOSAT/tests/fixtures/fasta_input",
+      "LOSAT/tests/fasta_input_fixtures",
+      "LOSAT/tests/dropin_corpus_manifest.tsv",
+      "LOSAT/tests/fixtures/dropin_corpus",
+      "LOSAT/tests/fixtures/db_search_long"
+    ],
+    "runs": {
+      "B": {
+        "workflow": "platform-native-certification.yml",
+        "name": "platform_native_certification",
+        "commit": null,
+        "run_id": null,
+        "conclusion": null
+      },
+      "C": {
+        "workflow": "platform-checks.yml",
+        "name": "platform_checks",
+        "commit": null,
+        "run_id": null,
+        "conclusion": null
+      },
+      "F": {
+        "workflow": "nightly.yml",
+        "name": "nightly",
+        "commit": null,
+        "run_id": null,
+        "conclusion": null
+      },
+      "G": {
+        "workflow": "wasm-threading.yml",
+        "name": "wasm_threading",
+        "commit": null,
+        "run_id": null,
+        "conclusion": null
+      },
+      "H": {
+        "workflow": "ci.yml",
+        "name": "promotion_pr_rust_job",
+        "commit": null,
+        "run_id": null,
+        "conclusion": null
+      },
+      "I": {
+        "workflow": "release-candidate.yml",
+        "name": "release_candidate",
+        "commit": null,
+        "run_id": null,
+        "conclusion": null
+      }
+    },
+    "local_evidence": {
+      "A": {
+        "name": "integrated_runtime",
+        "tool": "LOSAT/tests/certify_integrated_runtime_v010.py",
+        "commit": null,
+        "evidence_sha256": null,
+        "evidence_manifest": "docs/evidence/release_v021/A/MANIFEST.tsv"
+      },
+      "D": {
+        "name": "oracle_rerun_subject",
+        "tool": "docs/evidence/losat_web_e2a/run_oracle.py + check_losat.py",
+        "commit": null,
+        "evidence_sha256": null,
+        "evidence_manifest": "docs/evidence/release_v021/D/MANIFEST.tsv"
+      },
+      "E": {
+        "name": "oracle_rerun_db",
+        "tool": "LOSAT/tests/db_search_fixtures.py freeze + check",
+        "commit": null,
+        "evidence_sha256": null,
+        "evidence_manifest": "docs/evidence/release_v021/E/MANIFEST.tsv"
+      }
+    },
+    "ws_evidence": {
+      "J": {
+        "commit": null,
+        "records": {
+          "memory_against_ncbi": null,
+          "time_and_memory_against_v0.2.0": null
+        }
+      }
+    }
+  },
+  "platform_claims": [
+    {
+      "platform": "Linux x86_64",
+      "artifact_index": 1,
+      "evidence_sets": [
+        "A",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "J"
+      ],
+      "claim": "certified",
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (every search program, task and tool that the set runs)"
+    },
+    {
+      "platform": "Linux aarch64",
+      "artifact_index": 2,
+      "evidence_sets": [
+        "B",
+        "C"
+      ],
+      "claim": "certified",
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (43 cases compared with NCBI on the platform; every other case gives the same bytes as Linux x64)"
+    },
+    {
+      "platform": "Windows x86_64",
+      "artifact_index": 3,
+      "evidence_sets": [
+        "B",
+        "C"
+      ],
+      "claim": "certified",
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (43 cases compared with NCBI on the platform; every other case gives the same bytes as Linux x64)"
+    },
+    {
+      "platform": "macOS arm64",
+      "artifact_index": 4,
+      "evidence_sets": [
+        "B",
+        "C"
+      ],
+      "claim": "certified",
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (43 cases compared with NCBI on the platform; every other case gives the same bytes as Linux x64)"
+    },
+    {
+      "platform": "macOS x86_64",
+      "artifact_index": 5,
+      "evidence_sets": [
+        "B",
+        "C"
+      ],
+      "claim": "certified",
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (43 cases compared with NCBI on the platform; every other case gives the same bytes as Linux x64)"
+    },
+    {
+      "platform": "WASI serial (wasm32-wasip1)",
+      "artifact_index": 6,
+      "evidence_sets": [
+        "A",
+        "G"
+      ],
+      "claim": "certified",
+      "wording": "Supported: matches NCBI BLAST+ 2.17.0 on the release test set (same bytes as the Linux x64 native binary on the Gate A set and the threading-regression set)"
+    },
+    {
+      "platform": "WASI threads (wasm32-wasip1-threads)",
+      "artifact_index": 7,
+      "evidence_sets": [
+        "G"
+      ],
+      "claim": "supported",
+      "wording": "Supported: tested in CI, outside the release's NCBI parity claim"
+    },
+    {
+      "platform": "Web GUI (browser, reactor)",
+      "artifact_index": null,
+      "evidence_sets": [
+        "web.yml E2E and V-ABI quick"
+      ],
+      "claim": "preview",
+      "wording": "Preview: outside the release's NCBI parity claim (PD-LOSAT-WEB-APP-BOUNDARY)"
+    }
+  ],
+  "smoke": [
+    {
+      "program": "blastn",
+      "case_id": "sa.multi.megablast.8",
+      "source": "LOSAT/tests/outfmt0_manifest.tsv row sa.multi.megablast.8",
+      "query": "LOSAT/tests/fasta/outfmt0/multi_query.fasta",
+      "subject": "LOSAT/tests/fasta/outfmt0/multi_subject.fasta",
+      "expected_output_sha256": "7bad86c07d34e9fa4da8c56b2b6bc839013821024705ec563574530e8a227943",
+      "expected_output_origin": "LOSAT/tests/outfmt0_manifest.tsv stdout_sha256 (NCBI BLAST+ 2.17.0 frozen bytes, outfmt 8; path-free output)",
+      "arguments": [
+        "blastn",
+        "-query",
+        "{query}",
+        "-subject",
+        "{subject}",
+        "-outfmt",
+        "8",
+        "-num_threads",
+        "1",
+        "-out",
+        "{output}"
+      ],
+      "verified": true
+    },
+    {
+      "program": "blastp",
+      "case_id": "pairwise_default_serial",
+      "source": "LOSAT/tests/blastp_v010_parity_manifest.tsv row pairwise_default_serial",
+      "query": "LOSAT/tests/fasta/SicyWSV.faa",
+      "subject": "LOSAT/tests/fasta/PajaWSV.faa",
+      "expected_output_sha256": "fd4b010800e32ce6c823cb38b42a10b7845f3342edae892acccc8f554f9edf34",
+      "expected_output_origin": "LOSAT/tests/platform_native_v011_canonical.tsv losat_sha256",
+      "arguments": [
+        "blastp",
+        "-task",
+        "blastp",
+        "-query",
+        "{query}",
+        "-subject",
+        "{subject}",
+        "-max_hsps",
+        "1",
+        "-outfmt",
+        "6",
+        "-num_threads",
+        "1",
+        "-out",
+        "{output}"
+      ],
+      "verified": true
+    },
+    {
+      "program": "blastx",
+      "case_id": "sa.blastx.multi.8",
+      "source": "LOSAT/tests/outfmt0_manifest.tsv row sa.blastx.multi.8",
+      "query": "LOSAT/tests/fasta/outfmt0/e2e_tblastn_subject.fna",
+      "subject": "LOSAT/tests/fasta/outfmt0/e2d_t_qp2.faa",
+      "expected_output_sha256": "976955db459348dbc3e53c6f5521c8c707ddda8683d9949a806026a5a5985657",
+      "expected_output_origin": "LOSAT/tests/outfmt0_manifest.tsv stdout_sha256 (NCBI BLAST+ 2.17.0 frozen bytes, outfmt 8)",
+      "arguments": [
+        "blastx",
+        "-query",
+        "{query}",
+        "-subject",
+        "{subject}",
+        "-outfmt",
+        "8",
+        "-num_threads",
+        "1",
+        "-out",
+        "{output}"
+      ],
+      "verified": true,
+      "verification_note": "blastx has no outfmt 6/7 row without extra options; outfmt 0 row best_hsp.blastx was rejected because its Database line prints the subject path. The outfmt 8 output (Seq-annot ASN.1 text) contains no input path."
+    },
+    {
+      "program": "tblastn",
+      "case_id": "e2e.tblastn.query_split",
+      "source": "LOSAT/tests/outfmt0_manifest.tsv row e2e.tblastn.query_split",
+      "query": "LOSAT/tests/fasta/outfmt0/e2e_split_query.faa",
+      "subject": "LOSAT/tests/fasta/outfmt0/e2e_split_subject.fna",
+      "expected_output_sha256": "a56467e6a82df343f85ff784ca869bf65e8c55582bf4c0cb68f082ef79971116",
+      "expected_output_origin": "LOSAT/tests/outfmt0_manifest.tsv stdout_sha256 (NCBI BLAST+ 2.17.0 frozen bytes, outfmt 6)",
+      "arguments": [
+        "tblastn",
+        "-query",
+        "{query}",
+        "-subject",
+        "{subject}",
+        "-outfmt",
+        "6",
+        "-num_threads",
+        "1",
+        "-out",
+        "{output}"
+      ],
+      "verified": true
+    },
+    {
+      "program": "tblastx",
+      "case_id": "p03_mela_pemojnva",
+      "source": "LOSAT/tests/tblastx_v010_parity_manifest.tsv row p03_mela_pemojnva",
+      "query": "LOSAT/tests/fasta/MelaMJNV.fasta",
+      "subject": "LOSAT/tests/fasta/PemoMJNVA.fasta",
+      "expected_output_sha256": "bbef153094025db89dd4a69b2a3c4246b0b8853396fe740bc7e1bd654db105b6",
+      "expected_output_origin": "LOSAT/tests/platform_native_v011_canonical.tsv losat_sha256",
+      "arguments": [
+        "tblastx",
+        "-query",
+        "{query}",
+        "-subject",
+        "{subject}",
+        "-query_gencode",
+        "1",
+        "-db_gencode",
+        "1",
+        "-outfmt",
+        "6",
+        "-num_threads",
+        "1",
+        "-out",
+        "{output}"
+      ],
+      "verified": true
+    }
+  ],
+  "artifacts": [
+    {
+      "kind": "native",
+      "target": "x86_64-unknown-linux-gnu",
+      "runner": "ubuntu-24.04",
+      "binary_name": "losat",
+      "archive_format": "tar.gz",
+      "filename": "LOSAT-0.2.1-x86_64-unknown-linux-gnu.tar.gz",
+      "features": "default",
+      "build_command": "CARGO_PROFILE_RELEASE_STRIP=none cargo zigbuild --release --bin losat --locked --target x86_64-unknown-linux-gnu.2.17",
+      "build_tools": {
+        "ziglang": "0.17.1",
+        "cargo-zigbuild": "0.25.1"
+      },
+      "glibc": "2.17"
+    },
+    {
+      "kind": "native",
+      "target": "aarch64-unknown-linux-gnu",
+      "runner": "ubuntu-24.04-arm",
+      "binary_name": "losat",
+      "archive_format": "tar.gz",
+      "filename": "LOSAT-0.2.1-aarch64-unknown-linux-gnu.tar.gz",
+      "features": "default",
+      "build_command": "CARGO_PROFILE_RELEASE_STRIP=none cargo zigbuild --release --bin losat --locked --target aarch64-unknown-linux-gnu.2.17",
+      "build_tools": {
+        "ziglang": "0.17.1",
+        "cargo-zigbuild": "0.25.1"
+      },
+      "glibc": "2.17"
+    },
+    {
+      "kind": "native",
+      "target": "x86_64-pc-windows-msvc",
+      "runner": "windows-2025",
+      "binary_name": "losat.exe",
+      "archive_format": "zip",
+      "filename": "LOSAT-0.2.1-x86_64-pc-windows-msvc.zip",
+      "features": "default",
+      "build_command": "cargo build --release --bin losat --locked"
+    },
+    {
+      "kind": "native",
+      "target": "aarch64-apple-darwin",
+      "runner": "macos-15",
+      "binary_name": "losat",
+      "archive_format": "tar.gz",
+      "filename": "LOSAT-0.2.1-aarch64-apple-darwin.tar.gz",
+      "features": "default",
+      "build_command": "cargo build --release --bin losat --locked"
+    },
+    {
+      "kind": "native",
+      "target": "x86_64-apple-darwin",
+      "runner": "macos-15-intel",
+      "binary_name": "losat",
+      "archive_format": "tar.gz",
+      "filename": "LOSAT-0.2.1-x86_64-apple-darwin.tar.gz",
+      "features": "default",
+      "build_command": "cargo build --release --bin losat --locked"
+    },
+    {
+      "kind": "wasm",
+      "target": "wasm32-wasip1",
+      "runner": "ubuntu-24.04",
+      "binary_name": "losat.wasm",
+      "archive_format": "tar.gz",
+      "filename": "LOSAT-0.2.1-wasm32-wasip1.tar.gz",
+      "features": "no-default-features,no-web-abi-v1",
+      "build_command": "cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 --locked",
+      "runner_script": "LOSAT/tests/run_losat_wasi.js"
+    },
+    {
+      "kind": "wasm",
+      "target": "wasm32-wasip1-threads",
+      "runner": "ubuntu-24.04",
+      "binary_name": "losat.wasm",
+      "archive_format": "tar.gz",
+      "filename": "LOSAT-0.2.1-wasm32-wasip1-threads.tar.gz",
+      "features": "wasm-threads,no-web-abi-v1",
+      "build_command": "cargo build --release --bin losat --target wasm32-wasip1-threads --features wasm-threads,no-web-abi-v1 --locked",
+      "runner_script": "LOSAT/tests/run_losat_wasi_threads.js"
+    },
+    {
+      "kind": "source",
+      "target": "source",
+      "runner": "ubuntu-24.04",
+      "binary_name": null,
+      "archive_format": "crate",
+      "filename": "losat-0.2.1.crate",
+      "features": "default",
+      "build_command": "cargo package --locked"
+    }
+  ],
+  "publication": {
+    "tag_created": false,
+    "github_release_created": false,
+    "registry_upload_performed": false,
+    "bioconda_submission_performed": false,
+    "signing_performed": false,
+    "notarization_performed": false
+  }
+}

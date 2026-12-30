@@ -1,9 +1,10 @@
 # Release Procedure
 
-> **The next release (v0.2.1 on) starts at the [release checklist](#release-checklist).** The scope,
-> platforms and order of v0.2.0 are in [docs/release/v0.2.0.md](docs/release/v0.2.0.md) and the
-> [v0.2.0 release test plan](docs/release/v0.2.0_certification_plan.md). The v0.1.0 gate and tag
-> instructions below are a historical reference only.
+> **The next release (v0.2.1 on) starts at the [release checklist](#release-checklist)**; its
+> tests are in the [v0.2.1 release test plan](docs/release/v0.2.1_certification_plan.md). The
+> scope, platforms and order of v0.2.0 are in [docs/release/v0.2.0.md](docs/release/v0.2.0.md) and
+> the [v0.2.0 release test plan](docs/release/v0.2.0_certification_plan.md). The v0.1.0 gate and
+> tag instructions below are a historical reference only.
 
 This file is the short entry point for publishing LOSAT releases. Historical v0.1.0 gate references:
 
@@ -29,8 +30,10 @@ For every release from v0.2.1 on. The release's own test plan says which checks 
 these are the steps around them.
 
 1. In `dev`, before the promotion: the new version in the files that carry it (the table's rows
-   "step 1"). `LOSAT/Cargo.toml` and `LOSAT/Cargo.lock` are runtime inputs, which stay as they are
-   from the promotion to the tag.
+   "step 1"), with the release's contract `docs/release/vX.Y.Z_rc_contract.json` (a copy of the
+   last one with an empty lineage; `LOSAT/tests/test_prepare_release_candidate.py` fails without
+   it). `LOSAT/Cargo.toml` and `LOSAT/Cargo.lock` are runtime inputs, which stay as they are from
+   the promotion to the tag.
 2. Promote `dev` to `main` (`CONTRIBUTING.md`, "Branches and auto-merge") and keep `main` frozen until
    the tag ("Publish" below).
 3. Before the tag, in `dev` before step 2 or after it by a pull request into `main` that changes
@@ -92,7 +95,7 @@ Dates are the maintainer's, in Japan time.
 
 ## v0.2.0
 
-The [v0.2.0 release record](docs/release/v0.2.0.md) holds the scope, the platform status and the items still open. The [release test plan](docs/release/v0.2.0_certification_plan.md) lists the runs on the candidate commit and their order (section 7); v0.2.0 has its own contract (`docs/release/v0.2.0_rc_contract.json`), assembler (`LOSAT/tests/prepare_release_candidate_v020.py`) and workflow (`.github/workflows/release-readiness-v020.yml`). The v0.1.0 workflow and exact-SHA contract below are historical and must not be presented as a v0.2.0 artifact handoff.
+The [v0.2.0 release record](docs/release/v0.2.0.md) holds the scope, the platform status and the items still open. The [release test plan](docs/release/v0.2.0_certification_plan.md) lists the runs on the candidate commit and their order (section 7); v0.2.0 has its own contract (`docs/release/v0.2.0_rc_contract.json`), assembler (`LOSAT/tests/prepare_release_candidate_v020.py`) and workflow (`.github/workflows/release-readiness-v020.yml`); the last two are at the tag `v0.2.0`, and version-neutral ones took their place for v0.2.1. The v0.1.0 workflow and exact-SHA contract below are historical and must not be presented as a v0.2.0 artifact handoff.
 
 ## v0.1.0 Release Candidate Gate
 
@@ -214,16 +217,20 @@ git push origin "$source:refs/heads/release-source/v<version>"
    `rust lint` of `ci.yml`, the unit tests that scan sources, `cargo fmt --check` (a removed comment
    leaves an empty line) and `check_pure_rust_runtime_boundary.py` (it knows `LOSAT/build.rs` by its
    hash). The last two fail on a release source.
-2. The release-candidate workflow of v0.2.1 is still to be written; `release-readiness-v020.yml`
-   refuses a release source. It must run on the branch `release-source/v<version>`, whose head is its
-   candidate: first `python3 scripts/release_source.py verify HEAD`, then its source checks, the
-   certification lineage and `cargo test` on `HEAD^`, and it must build every artifact, the crate
-   included, from the candidate.
-   Each native and Wasm artifact loses its table of function names last
-   (`scripts/strip_release_binary.py`, which `prepare_release_candidate_v020.py` runs when it packs a
-   file). The checks that read the names run before that, on the built file
-   (`LOSAT/tests/check_fp_contract.py`), and the certification's hash is the built file's
-   (`binary.names_removed.input_sha256` in the archive's sidecar).
+2. `.github/workflows/release-candidate.yml` builds the release's files. Dispatch it on the branch
+   `release-source/v<version>`, whose head is its candidate:
+
+   ```bash
+   gh workflow run release-candidate.yml --ref "release-source/v<version>" -f candidate_sha="$source"
+   ```
+
+   It first checks that the candidate is a release source, that its parent changes no runtime input after the
+   tested commit, and that every set of tests in the contract still holds
+   (`LOSAT/tests/prepare_release_candidate.py`). Then it builds the five native archives, the two Wasm archives and the
+   crate from the candidate, and compares the native archives with every frozen output.
+   Each native and Wasm file loses its table of function names last (`scripts/strip_release_binary.py`, which the
+   assembler runs when it packs a file). The check that reads the names runs before that, on the built file
+   (`LOSAT/tests/check_fp_contract.py`).
 3. The tag goes on that head as in "Release checklist", step 4. After that the branch can be deleted.
 
 The commit's id depends only on its parent and on the script as it is there, so anyone can make it
@@ -251,8 +258,7 @@ with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names
 so it passes only on that commit; a run started on the tag packages that commit whatever merges into
 `main` later. `main` is frozen from the promotion's merge until the tag: nothing merges into `main`
 then but pull requests that change no runtime input (the paths the release's contract lists as
-runtime inputs; for v0.2.0, rule 3 of the
-[release test plan](docs/release/v0.2.0_certification_plan.md)), such as pull requests for the
+runtime inputs; the release's test plan, "Commits"), such as pull requests for the
 release documents or figures, so that the release-candidate workflow builds the release source of
 `main`'s head after the last of them and the tag goes on that release source, with the certified
 runtime inputs unchanged.

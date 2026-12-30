@@ -81,7 +81,7 @@ jobs:
     # time, so this job stays off pull requests: a failed fetch or a new advisory does not stop
     # unrelated work. Vulnerable, unmaintained, unsound and yanked crates all fail, as cargo audit
     # --deny warnings did here before. Not --locked, as in ci.yml. The other checks of deny.toml run
-    # on every pull request (ci.yml, `rust lint`). release-readiness-v020.yml (job `security`) runs
+    # on every pull request (ci.yml, `rust lint`). release-candidate.yml (job `security`) runs
     # the same script on the release candidate.
     runs-on: ubuntu-24.04
     timeout-minutes: 20

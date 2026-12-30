@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused tests for the v0.2.0 exact-SHA release-candidate handoff."""
+"""Focused tests for the exact-SHA release-candidate handoff (v0.2.1 on)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -22,25 +23,26 @@ from pathlib import Path
 from unittest import mock
 
 
-MODULE_PATH = Path(__file__).with_name("prepare_release_candidate_v020.py")
-SPEC = importlib.util.spec_from_file_location("prepare_release_candidate_v020", MODULE_PATH)
+MODULE_PATH = Path(__file__).with_name("prepare_release_candidate.py")
+SPEC = importlib.util.spec_from_file_location("prepare_release_candidate", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = REPO_ROOT / ".github/workflows/release-readiness-v020.yml"
-CONTRACT_REL = release.CONTRACT_PATH
+WORKFLOW_PATH = REPO_ROOT / ".github/workflows/release-candidate.yml"
+VERSION = release.package_version(REPO_ROOT)
+CONTRACT_REL = release.contract_path(VERSION)
 
 TARGETS = {
-    ("native", "x86_64-unknown-linux-gnu", "LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz"),
-    ("native", "aarch64-unknown-linux-gnu", "LOSAT-0.2.0-aarch64-unknown-linux-gnu.tar.gz"),
-    ("native", "x86_64-pc-windows-msvc", "LOSAT-0.2.0-x86_64-pc-windows-msvc.zip"),
-    ("native", "aarch64-apple-darwin", "LOSAT-0.2.0-aarch64-apple-darwin.tar.gz"),
-    ("native", "x86_64-apple-darwin", "LOSAT-0.2.0-x86_64-apple-darwin.tar.gz"),
-    ("wasm", "wasm32-wasip1", "LOSAT-0.2.0-wasm32-wasip1.tar.gz"),
-    ("wasm", "wasm32-wasip1-threads", "LOSAT-0.2.0-wasm32-wasip1-threads.tar.gz"),
-    ("source", "source", "losat-0.2.0.crate"),
+    ("native", "x86_64-unknown-linux-gnu", f"LOSAT-{VERSION}-x86_64-unknown-linux-gnu.tar.gz"),
+    ("native", "aarch64-unknown-linux-gnu", f"LOSAT-{VERSION}-aarch64-unknown-linux-gnu.tar.gz"),
+    ("native", "x86_64-pc-windows-msvc", f"LOSAT-{VERSION}-x86_64-pc-windows-msvc.zip"),
+    ("native", "aarch64-apple-darwin", f"LOSAT-{VERSION}-aarch64-apple-darwin.tar.gz"),
+    ("native", "x86_64-apple-darwin", f"LOSAT-{VERSION}-x86_64-apple-darwin.tar.gz"),
+    ("wasm", "wasm32-wasip1", f"LOSAT-{VERSION}-wasm32-wasip1.tar.gz"),
+    ("wasm", "wasm32-wasip1-threads", f"LOSAT-{VERSION}-wasm32-wasip1-threads.tar.gz"),
+    ("source", "source", f"losat-{VERSION}.crate"),
 }
 
 
@@ -56,13 +58,12 @@ def unfilled_contract() -> dict:
     contract = raw_contract()
     lineage = contract["certification_lineage"]
     lineage["candidate_sha"] = ""
-    for label, run in lineage["runs"].items():
-        for item in run["runs"] if label == "G" else [run]:
-            item.update(run_id=None, conclusion=None)
+    for run in lineage["runs"].values():
+        run.update(commit=None, run_id=None, conclusion=None)
     for item in lineage["local_evidence"].values():
-        item["evidence_sha256"] = None
-    for item in lineage["ws_evidence"]["J"].values():
-        item["record"] = None
+        item.update(commit=None, evidence_sha256=None)
+    evidence = lineage["ws_evidence"]["J"]
+    evidence.update(commit=None, records=dict.fromkeys(evidence["records"]))
     return contract
 
 
@@ -71,18 +72,38 @@ def filled_contract(candidate_sha: str) -> dict:
     contract = raw_contract()
     lineage = contract["certification_lineage"]
     lineage["candidate_sha"] = candidate_sha
-    for label in ("B", "C", "F", "H"):
-        lineage["runs"][label].update(run_id=1000 + ord(label), conclusion="success")
-    for index, run in enumerate(lineage["runs"]["G"]["runs"]):
-        run.update(run_id=2000 + index, conclusion="success")
+    for label in release.TESTED_RUN_KEYS:
+        lineage["runs"][label].update(commit=candidate_sha, run_id=1000 + ord(label), conclusion="success")
     for label, item in lineage["local_evidence"].items():
-        item["evidence_sha256"] = hashlib.sha256(label.encode()).hexdigest()
-    for item in lineage["ws_evidence"]["J"].values():
-        item["record"] = "docs/evidence/release_v020/ws/record.md"
+        item.update(commit=candidate_sha, evidence_sha256=hashlib.sha256(label.encode()).hexdigest())
+    evidence = lineage["ws_evidence"]["J"]
+    evidence.update(commit=candidate_sha, records=dict.fromkeys(evidence["records"], "docs/evidence/record.md"))
     return contract
 
 
+def imported(scripts) -> set[Path]:
+    """The scripts and every script of LOSAT/tests, scripts/ or their own folder that they import or load by name."""
+    found: set[Path] = set()
+    pending = [path.resolve() for path in scripts]
+    while pending:
+        path = pending.pop()
+        if path in found:
+            continue
+        found.add(path)
+        names = set(re.findall(r"^\s*(?:import|from)\s+(\w+)", path.read_text(encoding="utf-8"), re.M))
+        names |= set(re.findall(r"[\"'/](\w+)\.py[\"']", path.read_text(encoding="utf-8")))
+        for folder in (path.parent, REPO_ROOT / "LOSAT/tests", REPO_ROOT / "scripts"):
+            pending += [folder / f"{name}.py" for name in names if (folder / f"{name}.py").is_file()]
+    return found
+
+
+def write_version(root: Path, version: str) -> None:
+    (root / "LOSAT").mkdir(exist_ok=True)
+    (root / "LOSAT/Cargo.toml").write_text(f'[package]\nname = "losat"\nversion = "{version}"\n', encoding="utf-8")
+
+
 def write_contract(root: Path, contract: dict) -> None:
+    write_version(root, VERSION)
     path = root / CONTRACT_REL
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(contract), encoding="utf-8")
@@ -112,18 +133,20 @@ def commit_file(root: Path, relative: str, text: str) -> str:
 
 
 class TempRepo:
-    """A throw-away git repository with the runtime-input layout of the contract."""
+    """A throw-away git repository with the runtime-input layout of the contract; its branch is `main`."""
 
     def __init__(self) -> None:
         self._temp = tempfile.TemporaryDirectory()
         self.root = Path(self._temp.name)
-        git(self.root, "init", "-q")
+        git(self.root, "init", "-q", "-b", "main")
         commit_file(
             self.root,
             "LOSAT/Cargo.toml",
-            '[package]\nname = "losat"\nversion = "0.2.0"\n',
+            f'[package]\nname = "losat"\nversion = "{VERSION}"\n',
         )
-        commit_file(self.root, "LOSAT/src/lib.rs", "// runtime\n")
+        commit_file(self.root, "LOSAT/src/lib.rs", "// a comment\nfn runtime() {}\n")
+        for script in ("release_source.py", "strip_release_binary.py"):
+            commit_file(self.root, f"scripts/{script}", (REPO_ROOT / "scripts" / script).read_text(encoding="utf-8"))
         commit_file(self.root, "LOSAT/tests/fixture.txt", "fixture\n")
         commit_file(self.root, "README.md", "readme\n")
         self.base = git(self.root, "rev-parse", "HEAD")
@@ -131,12 +154,14 @@ class TempRepo:
     def close(self) -> None:
         self._temp.cleanup()
 
-    def contract(self, candidate_sha: str) -> dict:
-        contract = filled_contract(candidate_sha)
-        for key in contract["certification_lineage"]["v010_ancestors"]:
-            if key != "note":
-                contract["certification_lineage"]["v010_ancestors"][key] = self.base
-        return contract
+    def release_source(self) -> str:
+        """The release source of `main`'s head, checked out as the workflow does."""
+        result = subprocess.run(
+            [sys.executable, "-I", "scripts/release_source.py", "commit", "main"],
+            cwd=self.root, capture_output=True, text=True, check=True,
+        )
+        git(self.root, "checkout", "-q", "--detach", result.stdout.strip())
+        return result.stdout.strip()
 
     def head(self) -> str:
         return git(self.root, "rev-parse", "HEAD")
@@ -166,9 +191,6 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(binary_names["wasm32-wasip1-threads"], "losat.wasm")
         self.assertEqual(binary_names["aarch64-apple-darwin"], "losat")
         for item in contract["artifacts"]:
-            historical = item["historical_certification_binary_sha256"]
-            if historical is not None:
-                self.assertRegex(historical, r"^[0-9a-f]{64}$")
             if item["kind"] == "wasm":
                 self.assertTrue((REPO_ROOT / item["runner_script"]).is_file())
 
@@ -214,21 +236,8 @@ class ContractTests(unittest.TestCase):
             # outfmt 6 or 8 only: outfmt 0 and 7 print the -subject path.
             self.assertIn(arguments[arguments.index("-outfmt") + 1], {"6", "8"})
 
-    def test_contract_lists_rejected_tasks_and_toolchain(self) -> None:
+    def test_contract_toolchain(self) -> None:
         contract = release.load_contract(REPO_ROOT)
-        # rmblastn runs since line RG X6 (matrix-only scoring, 2026-11-20).
-        self.assertEqual(contract["public_cli"]["rejected_tasks"], [])
-        self.assertEqual(
-            contract["public_cli"]["blastn_tasks"],
-            ["megablast", "blastn", "dc-megablast", "blastn-short", "rmblastn"],
-        )
-        self.assertEqual(
-            contract["public_cli"]["blastp_tasks"], ["blastp", "blastp-fast", "blastp-short"]
-        )
-        self.assertEqual(contract["public_cli"]["blastx_tasks"], ["blastx", "blastx-fast"])
-        self.assertEqual(contract["public_cli"]["tblastn_tasks"], ["tblastn", "tblastn-fast"])
-        for case in contract["smoke"]:
-            self.assertNotIn("rmblastn", case["arguments"])
         toolchain = contract["cert_toolchain"]
         self.assertEqual(toolchain["rust"], "1.92.0")
         self.assertEqual(toolchain["cargo"], "1.92.0")
@@ -238,22 +247,56 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(set(toolchain["output_affecting_environment"]), set(release.OUTPUT_ENV_KEYS))
         self.assertTrue(all(v == "" for v in toolchain["output_affecting_environment"].values()))
 
-    def test_lineage_shape_is_fixed_in_the_repository(self) -> None:
-        # Unfilled on dev before a cut; filled on main from step 5 and on dev after the sync (plan 7).
+    def test_linux_archives_are_built_for_glibc_2_17(self) -> None:
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        for item in release.load_contract(REPO_ROOT)["artifacts"]:
+            if not item["target"].endswith("-linux-gnu"):
+                self.assertNotIn("zigbuild", item["build_command"])
+                continue
+            self.assertEqual(
+                item["build_command"],
+                "CARGO_PROFILE_RELEASE_STRIP=none cargo zigbuild --release --bin losat --locked "
+                f"--target {item['target']}.{item['glibc']}",
+            )
+            self.assertIn(f'cargo zigbuild --release --bin losat --locked --target "$TARGET_TRIPLE.{item["glibc"]}"', workflow)
+            for tool, version in item["build_tools"].items():
+                self.assertIn(f"{tool}=={version}", workflow)
+
+    def test_lineage_in_the_repository(self) -> None:
+        # Unfilled on dev before a cut; filled on main and on dev after the sync (plan, "Order").
         lineage = release.load_contract(REPO_ROOT)["certification_lineage"]
-        self.assertEqual(sorted(lineage["runs"]), ["B", "C", "F", "G", "H", "I"])
-        self.assertEqual(lineage["runs"]["G"]["required_consecutive_green"], 3)
-        self.assertEqual(len(lineage["runs"]["G"]["runs"]), 3)
-        self.assertEqual(sorted(lineage["local_evidence"]), ["A", "D", "E"])
         self.assertRegex(lineage["candidate_sha"], r"^(|[0-9a-f]{40})$")
-        self.assertTrue(lineage["rerun_required"])
-        for name, sha in lineage["v010_ancestors"].items():
-            if name != "note":
-                self.assertRegex(sha, r"^[0-9a-f]{40}$")
         self.assertIn("LOSAT/src", lineage["runtime_input_paths"])
-        self.assertIn(
-            "LOSAT/tests/prepare_release_candidate_v020.py", lineage["runtime_input_excludes"]
-        )
+        for path in (*lineage["runtime_input_paths"], *lineage["runtime_input_excludes"]):
+            self.assertTrue((REPO_ROOT / path).exists(), path)
+        for item in lineage["unread"]:
+            for path in item["paths"]:
+                self.assertTrue(next(REPO_ROOT.glob(path), None), path)
+
+    def test_no_set_reads_what_the_contract_calls_unread(self) -> None:
+        """The scripts of a set, with what they import, are none of its unread files and name none of them."""
+        tools = {
+            "A": ["LOSAT/tests/certify_integrated_runtime_v010.py"],
+            "B": ["LOSAT/tests/certify_platform_native_v010.py"],
+            "D": ["docs/evidence/losat_web_e2a/run_oracle.py", "docs/evidence/losat_web_e2a/check_losat.py"],
+            "E": ["LOSAT/tests/db_search_fixtures.py"],
+            "F": ["LOSAT/tests/ci_fast_regressions.py"],
+            "G": [
+                "LOSAT/tests/build_wasi_artifacts.py", "LOSAT/tests/check_wasm_threading.py",
+                "LOSAT/tests/check_wasm_threading_regressions.py", "LOSAT/tests/check_tblastx_thread_thresholds.py",
+            ],
+        }
+        unread = release.load_contract(REPO_ROOT)["certification_lineage"]["unread"]
+        # J measures the program on inputs outside the repository: it has no script here.
+        self.assertEqual({label for item in unread for label in item["sets"]}, {*tools, "J"})
+        for label, roots in tools.items():
+            read = imported(REPO_ROOT / root for root in roots)
+            for item in unread:
+                if label not in item["sets"]:
+                    continue
+                for pattern in item["paths"]:
+                    files = {path.resolve() for path in REPO_ROOT.glob(pattern)}
+                    self.assertFalse(files & read, f"set {label}: {pattern}")
 
     def test_platform_claims_reference_contract_artifacts(self) -> None:
         contract = release.load_contract(REPO_ROOT)
@@ -306,9 +349,6 @@ class ContractTests(unittest.TestCase):
         def swap_target(c: dict) -> None:
             c["artifacts"][1]["target"] = "x86_64-unknown-linux-gnu"
 
-        def bad_historical(c: dict) -> None:
-            c["artifacts"][0]["historical_certification_binary_sha256"] = "abc"
-
         def missing_runner(c: dict) -> None:
             del c["artifacts"][5]["runner_script"]
 
@@ -332,17 +372,19 @@ class ContractTests(unittest.TestCase):
         def published(c: dict) -> None:
             c["publication"]["tag_created"] = True
 
-        def two_g_runs(c: dict) -> None:
-            c["certification_lineage"]["runs"]["G"]["runs"].pop()
+        def no_g_run(c: dict) -> None:
+            c["certification_lineage"]["runs"].pop("G")
+
+        def unknown_set(c: dict) -> None:
+            c["certification_lineage"]["unread"][0]["sets"].append("K")
 
         cases = {
-            "release": (mutate_release, "release/version"),
-            "version": (mutate_version, "release/version"),
+            "release": (mutate_release, "is not of version"),
+            "version": (mutate_version, "is not of version"),
             "schema": (mutate_schema, "unsupported RC contract schema"),
-            "count": (drop_artifact, "exactly eight artifacts"),
+            "count": (drop_artifact, "exactly 8 artifacts"),
             "filename": (duplicate_filename, "unique and non-empty"),
             "target": (swap_target, "one per release target"),
-            "historical": (bad_historical, "historical certification hash"),
             "runner": (missing_runner, "runner_script"),
             "equality": (equality_required, "cross-runner equality"),
             "smoke-count": (drop_smoke, "five smoke cases"),
@@ -350,7 +392,8 @@ class ContractTests(unittest.TestCase):
             "placeholder": (missing_placeholder, r"\{output\}"),
             "threads": (many_threads, "-num_threads 1"),
             "publication": (published, "publication flags"),
-            "g-runs": (two_g_runs, "three consecutive green"),
+            "g-run": (no_g_run, "runs must be B, C, F, G, H, I"),
+            "unread": (unknown_set, "unread paths"),
         }
         for name, (mutate, message) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as temp_dir:
@@ -360,160 +403,154 @@ class ContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(release.ReleaseFailure, message):
                     release.load_contract(Path(temp_dir))
 
-    def test_load_contract_accepts_null_historical_hash(self) -> None:
+    def test_a_filename_of_another_version_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             contract = raw_contract()
-            contract["artifacts"][0]["historical_certification_binary_sha256"] = None
+            contract["artifacts"][0]["filename"] = "LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
             write_contract(Path(temp_dir), contract)
-            release.load_contract(Path(temp_dir))
+            with self.assertRaisesRegex(release.ReleaseFailure, "must name version"):
+                release.load_contract(Path(temp_dir))
 
 
 class LineageTests(unittest.TestCase):
+    """C, then documents (R), then the release source of R (S), which is what `validate` checks."""
+
     def setUp(self) -> None:
         self.repo = TempRepo()
         self.addCleanup(self.repo.close)
-        self.certified = self.repo.head()
+        self.tested = self.repo.head()
+
+    def commit(self, relative: str, text: str) -> str:
+        git(self.repo.root, "checkout", "-q", "main")
+        return commit_file(self.repo.root, relative, text)
 
     def validate(self, contract: dict, **kwargs: object) -> bool:
-        return release.validate_candidate(
-            self.repo.root, self.repo.head(), contract, **kwargs
-        )
+        return release.validate_candidate(self.repo.root, self.repo.release_source(), contract, **kwargs)
 
-    def test_accepts_filled_lineage_with_candidate_equal_to_head(self) -> None:
-        self.assertTrue(self.validate(self.repo.contract(self.certified)))
+    def refuses(self, message: str, contract: dict) -> None:
+        with self.assertRaisesRegex(release.ReleaseFailure, message):
+            self.validate(contract)
 
-    def test_accepts_ancestor_candidate_with_only_document_changes(self) -> None:
-        contract = self.repo.contract(self.certified)
-        commit_file(self.repo.root, "README.md", "new readme\n")
-        commit_file(self.repo.root, "docs/release/v0.2.0.md", "go record\n")
-        commit_file(
-            self.repo.root,
-            "LOSAT/tests/prepare_release_candidate_v020.py",
-            "# tooling only\n",
-        )
-        commit_file(
-            self.repo.root,
-            "LOSAT/tests/test_prepare_release_candidate_v020.py",
-            "# tooling only\n",
-        )
-        self.assertTrue(self.validate(contract))
+    def test_accepts_the_release_source_of_the_tested_commit(self) -> None:
+        self.assertTrue(self.validate(filled_contract(self.tested)))
 
-    def test_rejects_runtime_input_diff(self) -> None:
-        contract = self.repo.contract(self.certified)
-        for relative in ("LOSAT/src/lib.rs", "LOSAT/tests/fixture.txt"):
+    def test_accepts_document_and_tool_changes_after_the_tested_commit(self) -> None:
+        self.commit("README.md", "new readme\n")
+        self.commit("docs/release/v0.2.1.md", "record\n")
+        for name in raw_contract()["certification_lineage"]["runtime_input_excludes"]:
+            self.commit(name, "# tooling only\n")
+        self.assertTrue(self.validate(filled_contract(self.tested)))
+
+    def test_refuses_a_commit_that_is_no_release_source(self) -> None:
+        head = self.commit("README.md", "new readme\n")
+        with self.assertRaisesRegex(release.ReleaseFailure, "not a release source"):
+            release.validate_candidate(self.repo.root, head, filled_contract(self.tested))
+
+    def test_refuses_a_runtime_input_changed_after_the_tested_commit(self) -> None:
+        for relative in ("LOSAT/src/lib.rs", "LOSAT/tests/fixture.txt", "LOSAT/tests/notes.md"):
             with self.subTest(relative):
-                commit_file(self.repo.root, relative, f"changed after {relative}\n")
-                with self.assertRaisesRegex(release.ReleaseFailure, "certification reuse is invalid"):
-                    self.validate(contract)
-                git(self.repo.root, "reset", "-q", "--hard", self.certified)
+                self.commit(relative, "// changed\n")
+                self.refuses(f"changes runtime inputs after the tested commit: {relative}", filled_contract(self.tested))
+                git(self.repo.root, "checkout", "-q", "main")
+                git(self.repo.root, "reset", "-q", "--hard", self.tested)
 
-    def test_rejects_unfilled_candidate_sha(self) -> None:
+    def test_refuses_an_unfilled_tested_commit(self) -> None:
         for value in ("", "abc", "A" * 40, None):
             with self.subTest(value=value):
-                contract = self.repo.contract(self.certified)
+                contract = filled_contract(self.tested)
                 contract["certification_lineage"]["candidate_sha"] = value
-                with self.assertRaisesRegex(release.ReleaseFailure, "contract not filled"):
-                    self.validate(contract)
+                self.refuses("contract not filled", contract)
 
-    def test_rejects_lineage_candidate_that_is_not_an_ancestor(self) -> None:
-        contract = self.repo.contract(self.certified)
-        git(self.repo.root, "checkout", "-q", "-b", "other", self.certified)
+    def test_refuses_a_tested_commit_that_is_no_ancestor(self) -> None:
+        git(self.repo.root, "checkout", "-q", "-b", "other")
         other = commit_file(self.repo.root, "README.md", "other branch\n")
-        git(self.repo.root, "checkout", "-q", "-")
-        git(self.repo.root, "reset", "-q", "--hard", self.certified)
-        commit_file(self.repo.root, "README.md", "main branch\n")
-        contract["certification_lineage"]["candidate_sha"] = other
-        with self.assertRaisesRegex(release.ReleaseFailure, "does not descend"):
-            self.validate(contract)
+        self.commit("README.md", "main branch\n")
+        self.refuses("does not descend", filled_contract(other))
 
-    def test_rejects_head_mismatch_and_version_mismatch(self) -> None:
-        contract = self.repo.contract(self.certified)
+    def test_refuses_another_head_or_version(self) -> None:
+        contract = filled_contract(self.tested)
         with self.assertRaisesRegex(release.ReleaseFailure, "candidate SHA mismatch"):
             release.validate_candidate(self.repo.root, "a" * 40, contract)
-        commit_file(
-            self.repo.root, "LOSAT/Cargo.toml", '[package]\nname = "losat"\nversion = "0.1.0"\n'
-        )
-        with self.assertRaisesRegex(release.ReleaseFailure, "package version"):
-            self.validate(contract)
+        self.commit("LOSAT/Cargo.toml", '[package]\nname = "losat"\nversion = "0.1.0"\n')
+        self.refuses("package version", contract)
 
-    def test_rejects_missing_v010_ancestor(self) -> None:
-        contract = self.repo.contract(self.certified)
-        contract["certification_lineage"]["v010_ancestors"]["integrated_runtime"] = "b" * 40
-        with self.assertRaises(release.ReleaseFailure):
-            self.validate(contract)
+    def test_a_set_stays_valid_while_what_it_reads_is_unchanged(self) -> None:
+        """A fix makes a new tested commit: only the sets that read the changed files run again (the rest keep theirs)."""
+        def kept(relative: str) -> set[str]:
+            after = self.commit(relative, "changed\n")
+            source = self.repo.release_source()
+            valid = set()
+            for label in release.SET_KEYS:
+                contract = filled_contract(after)
+                lineage = contract["certification_lineage"]
+                sets = {**lineage["runs"], **lineage["local_evidence"], **lineage["ws_evidence"]}
+                sets[label]["commit"] = self.tested
+                try:
+                    with mock.patch.object(release, "released_commit", return_value=after):
+                        release.validate_candidate(self.repo.root, source, contract)
+                    valid.add(label)
+                except release.ReleaseFailure as error:
+                    self.assertRegex(str(error), f"set {label} must run again.*{re.escape(relative)}")
+            git(self.repo.root, "checkout", "-q", "main")
+            git(self.repo.root, "reset", "-q", "--hard", self.tested)
+            return valid
 
-    def test_rejects_missing_or_failed_run_ids(self) -> None:
-        def clear(label: str):
-            def change(lineage: dict) -> None:
-                lineage["runs"][label]["run_id"] = None
-            return change
+        for relative, expected in (
+            ("LOSAT/src/lib.rs", ""),
+            ("LOSAT/Cargo.lock", ""),
+            ("LOSAT/tests/fasta/q.fa", "J"),
+            ("LOSAT/tests/new_suite.rs", "ABDEFGJ"),
+            ("LOSAT/tests/suites/cases.rs", "ABDEFGJ"),
+            ("LOSAT/tests/test_tool.py", "ABDEFJ"),
+            ("LOSAT/tests/db_search_manifest/psiblast.tsv", "ABDJ"),
+            ("LOSAT/tests/db_search_fixtures.py", "J"),
+            ("docs/release/v0.2.1.md", "ABCDEFGHJ"),
+        ):
+            with self.subTest(relative):
+                self.assertEqual("".join(sorted(kept(relative))), expected)
 
-        def fail(label: str):
-            def change(lineage: dict) -> None:
-                lineage["runs"][label]["conclusion"] = "failure"
-            return change
+    def test_refuses_a_set_without_a_commit_of_the_lineage(self) -> None:
+        git(self.repo.root, "checkout", "-q", "-b", "other")
+        other = commit_file(self.repo.root, "README.md", "other branch\n")
+        git(self.repo.root, "checkout", "-q", "main")
+        for commit, message in ((None, "set F names no commit"), (other, "which is no ancestor of")):
+            contract = filled_contract(self.tested)
+            contract["certification_lineage"]["runs"]["F"]["commit"] = commit
+            self.refuses(message, contract)
 
-        def zero(lineage: dict) -> None:
-            lineage["runs"]["B"]["run_id"] = 0
-
-        def boolean(lineage: dict) -> None:
-            lineage["runs"]["C"]["run_id"] = True
-
-        def g_missing(lineage: dict) -> None:
-            lineage["runs"]["G"]["runs"][2]["run_id"] = None
-
-        def g_failed(lineage: dict) -> None:
-            lineage["runs"]["G"]["runs"][1]["conclusion"] = "cancelled"
-
-        changes = {
-            "B missing": clear("B"),
-            "C missing": clear("C"),
-            "F missing": clear("F"),
-            "H missing": clear("H"),
-            "F failed": fail("F"),
-            "zero": zero,
-            "bool": boolean,
-            "G missing": g_missing,
-            "G failed": g_failed,
-        }
-        for name, change in changes.items():
-            with self.subTest(name):
-                contract = self.repo.contract(self.certified)
-                change(contract["certification_lineage"])
-                with self.assertRaisesRegex(release.ReleaseFailure, "run "):
-                    self.validate(contract)
+    def test_refuses_missing_or_failed_runs(self) -> None:
+        cases = [(label, {"run_id": None}) for label in release.TESTED_RUN_KEYS]
+        cases += [("F", {"conclusion": "failure"}), ("G", {"conclusion": "cancelled"}), ("B", {"run_id": 0}), ("C", {"run_id": True})]
+        for label, change in cases:
+            with self.subTest(label=label, change=change):
+                contract = filled_contract(self.tested)
+                contract["certification_lineage"]["runs"][label].update(change)
+                self.refuses("run ", contract)
 
     def test_run_i_may_be_unrecorded(self) -> None:
-        contract = self.repo.contract(self.certified)
-        contract["certification_lineage"]["runs"]["I"].update(run_id=None, conclusion=None)
+        contract = filled_contract(self.tested)
+        contract["certification_lineage"]["runs"]["I"].update(commit=None, run_id=None, conclusion=None)
         self.assertTrue(self.validate(contract))
 
-    def test_rejects_missing_evidence(self) -> None:
-        contract = self.repo.contract(self.certified)
+    def test_refuses_missing_evidence(self) -> None:
+        contract = filled_contract(self.tested)
         contract["certification_lineage"]["local_evidence"]["D"]["evidence_sha256"] = None
-        with self.assertRaisesRegex(release.ReleaseFailure, "local evidence D"):
-            self.validate(contract)
-        contract = self.repo.contract(self.certified)
-        contract["certification_lineage"]["ws_evidence"]["J"]["speed_grid"]["record"] = None
-        with self.assertRaisesRegex(release.ReleaseFailure, "ws evidence J speed_grid"):
-            self.validate(contract)
+        self.refuses("local evidence D", contract)
+        contract = filled_contract(self.tested)
+        contract["certification_lineage"]["ws_evidence"]["J"]["records"]["memory_against_ncbi"] = None
+        self.refuses("ws evidence J memory_against_ncbi", contract)
 
     def test_unfilled_lineage_flag_skips_lineage_and_warns(self) -> None:
-        contract = unfilled_contract()
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("GITHUB_ACTIONS", None)
             with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
-                checked = self.validate(contract, allow_unfilled_lineage=True)
-        self.assertFalse(checked)
-        self.assertIn("NOT checked", stderr.getvalue())
-
-    def test_unfilled_lineage_flag_still_checks_head_and_version(self) -> None:
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("GITHUB_ACTIONS", None)
-            with self.assertRaisesRegex(release.ReleaseFailure, "candidate SHA mismatch"):
-                release.validate_candidate(
-                    self.repo.root, "c" * 40, unfilled_contract(), allow_unfilled_lineage=True
+                checked = release.validate_candidate(
+                    self.repo.root, self.tested, unfilled_contract(), allow_unfilled_lineage=True
                 )
+            self.assertFalse(checked)
+            self.assertIn("NOT checked", stderr.getvalue())
+            with self.assertRaisesRegex(release.ReleaseFailure, "candidate SHA mismatch"):
+                release.validate_candidate(self.repo.root, "c" * 40, unfilled_contract(), allow_unfilled_lineage=True)
 
     def test_unfilled_lineage_flag_is_refused_under_github_actions(self) -> None:
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
@@ -521,15 +558,14 @@ class LineageTests(unittest.TestCase):
                 self.validate(unfilled_contract(), allow_unfilled_lineage=True)
 
     def test_unfilled_contract_fails_without_the_flag(self) -> None:
-        with self.assertRaisesRegex(release.ReleaseFailure, "contract not filled"):
-            self.validate(unfilled_contract())
+        self.refuses("contract not filled", unfilled_contract())
 
 
 class ArchiveTests(unittest.TestCase):
     def test_tar_and_zip_assembly_are_deterministic(self) -> None:
         entries = [
-            ("LOSAT-0.2.0-test/losat", b"binary\0bytes", 0o755),
-            ("LOSAT-0.2.0-test/README.md", b"readme\n", 0o644),
+            (f"LOSAT-{VERSION}-test/losat", b"binary\0bytes", 0o755),
+            (f"LOSAT-{VERSION}-test/README.md", b"readme\n", 0o644),
         ]
         self.assertEqual(
             hashlib.sha256(release.tar_bytes(entries)).digest(),
@@ -545,12 +581,12 @@ class ArchiveTests(unittest.TestCase):
             root = Path(temp_dir)
             archive = root / "unsafe.tar.gz"
             with tarfile.open(archive, "w:gz") as handle:
-                info = tarfile.TarInfo("LOSAT-0.2.0-test/../outside")
+                info = tarfile.TarInfo(f"LOSAT-{VERSION}-test/../outside")
                 data = b"unsafe"
                 info.size = len(data)
                 handle.addfile(info, io.BytesIO(data))
             with self.assertRaisesRegex(release.ReleaseFailure, "unsafe archive member"):
-                release.extract_archive(archive, root / "extract", "LOSAT-0.2.0-test")
+                release.extract_archive(archive, root / "extract", f"LOSAT-{VERSION}-test")
 
     def test_binary_architecture_recognizes_supported_headers(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -597,13 +633,13 @@ class ArchiveTests(unittest.TestCase):
 
     def test_source_crate_rejects_generated_content(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
-            crate = Path(temp_dir) / "losat-0.2.0.crate"
+            crate = Path(temp_dir) / f"losat-{VERSION}.crate"
             with tarfile.open(crate, "w:gz") as handle:
                 for name in (
-                    "losat-0.2.0/Cargo.toml",
-                    "losat-0.2.0/Cargo.lock",
-                    "losat-0.2.0/README.md",
-                    "losat-0.2.0/target/debug/losat",
+                    f"losat-{VERSION}/Cargo.toml",
+                    f"losat-{VERSION}/Cargo.lock",
+                    f"losat-{VERSION}/README.md",
+                    f"losat-{VERSION}/target/debug/losat",
                 ):
                     data = (
                         b'[package]\nname = "losat"\nversion = "0.2.0"\nlicense = "MIT"\n'
@@ -615,7 +651,7 @@ class ArchiveTests(unittest.TestCase):
                     info.mode = 0o644
                     handle.addfile(info, io.BytesIO(data))
             with self.assertRaisesRegex(release.ReleaseFailure, "generated/scratch"):
-                release.crate_members(crate, "losat-0.2.0")
+                release.crate_members(crate, f"losat-{VERSION}")
 
 
 class SmokeTests(unittest.TestCase):
@@ -726,22 +762,22 @@ class SmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseFailure, "fixture is missing"):
             release.run_smoke(["losat"], REPO_ROOT, contract)
 
-    def test_version_output_must_be_exactly_losat_0_2_0(self) -> None:
+    def test_version_output_must_be_exactly_the_release(self) -> None:
         contract = release.load_contract(REPO_ROOT)
         for stdout, stderr, ok in (
-            ("losat 0.2.0\n", "", True),
-            ("losat 0.2.0\r\n", "", True),
+            (f"losat {VERSION}\n", "", True),
+            (f"losat {VERSION}\r\n", "", True),
             ("losat 0.1.0\n", "", False),
-            ("LOSAT 0.2.0\n", "", False),
-            ("losat 0.2.0 extra\n", "", False),
-            ("losat 0.2.0\n", "warn\n", False),
+            (f"LOSAT {VERSION}\n", "", False),
+            (f"losat {VERSION} extra\n", "", False),
+            (f"losat {VERSION}\n", "warn\n", False),
         ):
             with self.subTest(stdout=stdout, stderr=stderr):
                 result = subprocess.CompletedProcess([], 0, stdout, stderr)
                 with mock.patch.object(release, "run_capture", return_value=result):
                     if ok:
                         self.assertEqual(
-                            release.version_output(["losat"], REPO_ROOT, contract), "losat 0.2.0"
+                            release.version_output(["losat"], REPO_ROOT, contract), f"losat {VERSION}"
                         )
                     else:
                         with self.assertRaises(release.ReleaseFailure):
@@ -866,13 +902,10 @@ class StripTests(unittest.TestCase):
 
 
 class AssemblyTests(unittest.TestCase):
-    def assemble(
-        self, lineage_checked: bool, *, kind: str = "native", certified: str = "f" * 64
-    ) -> tuple[dict, Path]:
+    def assemble(self, lineage_checked: bool, *, kind: str = "native") -> tuple[dict, Path]:
         contract = deepcopy(release.load_contract(REPO_ROOT))
         target = "x86_64-unknown-linux-gnu"
         spec = release.artifact_spec(contract, "native", target)
-        spec["historical_certification_binary_sha256"] = certified
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -892,7 +925,7 @@ class AssemblyTests(unittest.TestCase):
             mock.patch.object(release, "load_contract", return_value=contract),
             mock.patch.object(release, "validate_candidate", return_value=lineage_checked),
             mock.patch.object(release, "capture_toolchain", return_value={}),
-            mock.patch.object(release, "version_output", return_value="losat 0.2.0"),
+            mock.patch.object(release, "version_output", return_value=f"losat {VERSION}"),
             mock.patch.object(release, "run_smoke", return_value=smoke),
         ):
             release.assemble_binary(args, kind)
@@ -905,10 +938,8 @@ class AssemblyTests(unittest.TestCase):
         sidecar, archive = self.assemble(True)
         self.assertTrue(sidecar["lineage_checked"])
         self.assertEqual(sidecar["candidate_sha"], "a" * 40)
-        self.assertEqual(sidecar["release"], "v0.2.0")
+        self.assertEqual(sidecar["release"], f"v{VERSION}")
         self.assertEqual(sidecar["binary"]["architecture"], "x86_64")
-        self.assertFalse(sidecar["certification_binary_reference"]["same_bytes_in_this_build"])
-        self.assertEqual(sidecar["certification_binary_reference"]["sha256"], "f" * 64)
         self.assertEqual(sidecar["artifact_sha256"], release.sha256_path(archive))
         with tarfile.open(archive) as handle:
             names = sorted(handle.getnames())
@@ -933,11 +964,6 @@ class AssemblyTests(unittest.TestCase):
         self.assertEqual(
             sidecar["binary"]["names_removed"]["input_sha256"], hashlib.sha256(elf_with_names()).hexdigest()
         )
-
-    def test_the_certified_hash_is_the_built_files(self) -> None:
-        built = hashlib.sha256(elf_with_names()).hexdigest()
-        reference = self.assemble(True, certified=built)[0]["certification_binary_reference"]
-        self.assertTrue(reference["same_bytes_in_this_build"])
 
     def test_dry_run_assembly_is_marked_unchecked(self) -> None:
         sidecar, _ = self.assemble(False)
@@ -1066,13 +1092,13 @@ class AggregateTests(unittest.TestCase):
             self.assertEqual(len(handoff["artifacts"]), 8)
             self.assertEqual(len((outputs / "SHA256SUMS").read_text().splitlines()), 8)
             text = (outputs / "RC-HANDOFF.md").read_text(encoding="utf-8")
-            self.assertTrue(text.startswith("# LOSAT v0.2.0 release-candidate handoff"))
+            self.assertTrue(text.startswith(f"# LOSAT v{VERSION} release-candidate handoff"))
             self.assertIn(self.candidate_sha, text)
             self.assertIn("d" * 40, text)
             self.assertIn("123456", text)
             self.assertIn("Rust `1.92.0`", text)
             self.assertIn("Node `24.21.0`", text)
-            self.assertIn("2001, 2002", text.replace("`", ""))
+            self.assertIn(f"G `wasm-threading.yml` on `{'d' * 40}`: `{1000 + ord('G')}`", text)
             self.assertIn("No tag / release / upload performed", text)
             for claim in contract["platform_claims"]:
                 self.assertIn(claim["platform"], text)
@@ -1113,14 +1139,14 @@ class AggregateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             self.populate(root / "inputs", contract)
-            (root / "inputs" / "LOSAT-0.2.0-extra.tar.gz").write_bytes(b"extra")
-            with self.assertRaisesRegex(release.ReleaseFailure, "differs from the eight"):
+            (root / "inputs" / f"LOSAT-{VERSION}-extra.tar.gz").write_bytes(b"extra")
+            with self.assertRaisesRegex(release.ReleaseFailure, "differs from the contract"):
                 self.run_aggregate(contract, root / "inputs", root / "outputs")
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             self.populate(root / "inputs", contract)
             (root / "inputs" / contract["artifacts"][6]["filename"]).unlink()
-            with self.assertRaisesRegex(release.ReleaseFailure, "differs from the eight"):
+            with self.assertRaisesRegex(release.ReleaseFailure, "differs from the contract"):
                 self.run_aggregate(contract, root / "inputs", root / "outputs")
 
     def test_aggregate_rejects_a_threaded_sidecar_without_the_guard(self) -> None:
@@ -1215,7 +1241,7 @@ class ThreadedGuardTests(unittest.TestCase):
         with (
             mock.patch.object(release, "validate_candidate", return_value=False),
             mock.patch.object(release, "capture_toolchain", return_value={}),
-            mock.patch.object(release, "version_output", return_value="losat 0.2.0"),
+            mock.patch.object(release, "version_output", return_value=f"losat {VERSION}"),
             mock.patch.object(release, "run_smoke", return_value={"status": "PASS", "cases": []}),
             mock.patch.object(release.subprocess, "run", side_effect=run),
         ):
@@ -1312,7 +1338,6 @@ class ThreadedGuardTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    @unittest.skipUnless(WORKFLOW_PATH.exists(), "PR 3 adds the workflow")
     def test_release_workflow_is_manual_non_publishing_and_only_handoff_attests(self) -> None:
         workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", workflow)
@@ -1328,12 +1353,12 @@ class WorkflowTests(unittest.TestCase):
         # file without `serialNumber`, and SOURCE_DATE_EPOCH leaves the SBOM without one (run 50636758252).
         sbom_step = handoff.split("- name: SBOM attestation of every file in SHA256SUMS\n", 1)[1].split("\n      - ", 1)[0]
         self.assertIn("actions/attest@", sbom_step)
-        self.assertIn("subject-checksums: .tmp/release-readiness/handoff/SHA256SUMS", sbom_step)
+        self.assertIn("subject-checksums: .tmp/release-candidate/handoff/SHA256SUMS", sbom_step)
         self.assertIn("predicate-type: https://cyclonedx.org/bom", sbom_step)
-        self.assertIn("predicate-path: .tmp/release-readiness/handoff/LOSAT-0.2.0.cdx.json", sbom_step)
+        self.assertIn("predicate-path: .tmp/release-candidate/sbom.cdx.json", sbom_step)
         self.assertNotIn("sbom-path:", handoff)
         self.assertIn('SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$CANDIDATE_SHA")"', handoff)
-        # The provenance names GITHUB_SHA as the source, so a run whose head is not R must stop.
+        # The provenance names GITHUB_SHA as the source, so a run whose head is not S must stop.
         self.assertIn('if [[ "$GITHUB_SHA" != "$CANDIDATE_SHA" ]]; then', before_handoff)
         self.assertNotIn("actions/create-release", workflow)
         self.assertNotIn("softprops/action-gh-release", workflow)
@@ -1350,10 +1375,10 @@ class WorkflowTests(unittest.TestCase):
             "wasm32-wasip1-threads",
         ):
             self.assertIn(target, workflow)
-        self.assertIn("prepare_release_candidate_v020.py", workflow)
+        self.assertIn("prepare_release_candidate.py", workflow)
         # The threaded artifact is assembled from the guarded module.
         self.assertIn("node LOSAT/tests/wasi_shared_memory.js guard", workflow)
-        self.assertIn("--binary .tmp/release-readiness/threaded-guarded/losat.wasm", workflow)
+        self.assertIn("--binary .tmp/release-candidate/threaded-guarded/losat.wasm", workflow)
         self.assertIn("--unguarded-binary LOSAT/target/wasm32-wasip1-threads/release/losat.wasm", workflow)
 
 
@@ -1368,7 +1393,7 @@ class WorkflowTests(unittest.TestCase):
             )
         message = "::error::candidate_sha is checked, not checked out: dispatch on the branch whose head is the candidate"
         for name in (
-            "release-readiness-v020.yml",
+            "release-candidate.yml",
             "release-readiness.yml",
             "platform-native-certification.yml",
             "wasm-threading.yml",

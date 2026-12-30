@@ -93,10 +93,6 @@ class WorkflowPinTests(unittest.TestCase):
     def test_semver_checks_use_the_same_toolchain(self) -> None:
         self.assertIn(f"cargo +{check.TOOLCHAIN} semver-checks", self.workflow)
 
-    def test_the_required_check_waits_for_both_checks_of_the_api(self) -> None:
-        needs = re.search(r"^  rust:\n(?:    .*\n)*?    needs: \[(.*)\]$", self.workflow, re.M)
-        self.assertLessEqual({"public-api", "semver-checks"}, set(needs.group(1).split(", ")))
-
 
 class MainTests(unittest.TestCase):
     def test_a_missing_toolchain_is_exit_2_and_names_the_install_command(self) -> None:

@@ -3295,7 +3295,8 @@ impl UngappedHit {
 /// ungapped hits of a subject as the seed stages push them, `x_push_ungapped`, and the scratch of
 /// their stable sort by score (LOSAT_X_BNSORTINPLACE at `0`), outside the per-query groups of
 /// `LOSAT_X_QGROUPPAR` and the merge of the
-/// folded strips, `x_pair_seed_part.rs`) are kept in buffers that glibc maps
+/// folded strips, `x_pair_seed_part.rs`, and the destinations of the hits' grouping by query,
+/// `x_qgroup_par::group_in_place`) are kept in buffers that glibc maps
 /// from 1 MiB on, so that they are returned when they are dropped instead of staying in the
 /// arena of the worker thread that freed them; the database's buffers and the sort's scratch go
 /// to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so that the next

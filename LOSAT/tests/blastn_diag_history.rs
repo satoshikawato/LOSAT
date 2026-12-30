@@ -383,7 +383,8 @@ fn megablast_long_sequence_after_a_tiny_one_matches_one_thread() {
 /// chunk (at a multiple of 512, 17, 18 and 26 letters, as in `long_sequence`): by then the threads
 /// that searched the short chunks are idle and take strips of the long chunk's seed stage, on a
 /// table without the one-thread history. The second sequence's decisions depend on the cells that the
-/// first one leaves.
+/// first one leaves. The count asserted is that of all stages in strips: a sequence searched again on
+/// a table with the history runs some too, so it does not show by itself that one ran without.
 #[test]
 fn megablast_strips_without_the_history_match_one_thread() {
     let dir = unique_dir("losat-diag-history-strips");

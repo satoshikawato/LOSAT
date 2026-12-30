@@ -1947,7 +1947,8 @@ Rebuilding less:
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
   `x_blastna` and `x_blastna_whole`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`)
-  and as the merge of the folded strips fills them (`x_pair_seed_part.rs`, also with `LOSAT_X_BNUNITS=0`), and the
+  and as the merge of the folded strips fills them (`x_pair_seed_part.rs`, also with `LOSAT_X_BNUNITS=0`), the
+  destinations of their grouping by query (`x_qgroup_par.rs` `group_in_place`, 4 bytes per hit), and the
   scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`; only with `LOSAT_X_BNSORTINPLACE=0`: by
   default the hits are sorted in place, with no scratch). Such a buffer gets a capacity above glibc's
   largest dynamic mmap threshold (32 MiB and one page) once it needs 1 MiB, so glibc maps it; its pages beyond its
@@ -2231,8 +2232,8 @@ Rebuilding less:
   each loop registers while it runs. Look-ahead is for threads that have nothing to claim: when the loop's owner opens
   new hits it spawns a helper job only for a thread idle in the batch's count (`XIdle`, one token per job), and none
   while a source has an item to claim (`XUnits::to_claim`: a subject whose chunks are not all claimed, or the pass's
-  window until it is done or a thread has found it full for `X_FULL_TURNS` looks). A helper stays on one loop: it evaluates the hits it claims there and
-  waits while none is open, until the loop ends or until a source has an item (its job ends before the next hit, and its
+  window until its last item is claimed, off while a thread has found it full for `X_FULL_TURNS` looks and on again when
+  it moves). A helper stays on one loop: it evaluates the hits it claims there and waits while none is open, until the loop ends or until a source has an item (its job ends before the next hit, and its
   thread goes back to its own work or to claim; another loop gets it by an offer of its own). The owner
   evaluates itself a hit nobody took, and while a helper produces the hit it needs, later hits of its own loop only.
   A helper makes its scratch when it enters a loop and frees it when it leaves, so the batch holds one per thread that

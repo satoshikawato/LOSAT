@@ -48,8 +48,9 @@
 //! 1 ms; `Window::wake` wakes it too) in place of `Window::sleep`; the owner and the helpers of
 //! LOSAT_X_BNHANDANY=0 run pending jobs where they find no item to claim, whatever `assist` says.
 //! The window is one of the registry's sources of items to claim (`Window::source`, stage D2d): on
-//! until it is done or a thread has found it full for `X_FULL_TURNS` looks, so that the look-ahead helpers (`x_bnunits::x_ahead_loop`),
-//! pending jobs that run in `Window::participant`'s wait, leave their loop when the window moves,
+//! until its last item is claimed, but off while a thread has found it full for `X_FULL_TURNS`
+//! looks (the first look with LOSAT_X_BNHANDANY=0) and on again when it moves, so that the
+//! look-ahead helpers (`x_bnunits::x_ahead_loop`), pending jobs that run in `Window::participant`'s wait, leave their loop when the window moves,
 //! and their thread claims.
 
 use std::sync::atomic::{fence, AtomicBool, AtomicUsize, Ordering};

@@ -703,8 +703,8 @@ fn run_loop_helper_panic_is_evaluated_by_the_owner() {
 
 // No NCBI counterpart (scheduling only): the scratches alive are those of the threads that help
 // now: two loops at once on a pool of 4 hold at most 3 (an owner is on the fourth; `threads - 1`
-// helpers per loop, or scratches kept for the next loop, would hold more), none is left after them,
-// and each owner's result is the serial one.
+// helpers per loop would hold more), none is left after them (scratches kept for the next loop
+// would be), and each owner's result is the serial one.
 #[test]
 fn run_loop_two_loops_hold_one_scratch_per_helping_thread() {
     within_a_minute(|| {

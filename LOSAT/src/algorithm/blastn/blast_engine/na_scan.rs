@@ -614,16 +614,20 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:985-992
     match (table, scan.two_hits) {
-        (ARRAY, false) => scan_words::<false, _>(x, state, word_hits::<ARRAY, false, false>),
-        (ARRAY, true) => scan_words::<false, _>(x, state, word_hits::<ARRAY, true, false>),
-        (HASH, false) => scan_words::<false, _>(x, state, word_hits::<HASH, false, false>),
-        (HASH, true) => scan_words::<false, _>(x, state, word_hits::<HASH, true, false>),
-        _ => scan_words::<false, _>(x, state, word_hits::<HASH_SPEC, false, false>),
+        (ARRAY, false) => scan_words::<ARRAY, false, false>(x, state, NOT_HANDED_OVER),
+        (ARRAY, true) => scan_words::<ARRAY, true, false>(x, state, NOT_HANDED_OVER),
+        (HASH, false) => scan_words::<HASH, false, false>(x, state, NOT_HANDED_OVER),
+        (HASH, true) => scan_words::<HASH, true, false>(x, state, NOT_HANDED_OVER),
+        _ => scan_words::<HASH_SPEC, false, false>(x, state, NOT_HANDED_OVER),
     }
 }
 
 /// `word_hits` in one of its forms.
 type WordHits = for<'s> fn(&NaScanInputs<'_>, &mut NaScanState<'s>, usize, u64, &[u32]);
+
+/// The `form` of a scan without diagnostics, whose constants name its form of `word_hits`: never
+/// called.
+const NOT_HANDED_OVER: WordHits = |_, _, _, _, _| unreachable!("a scan without diagnostics");
 
 /// `scan_na_lookup` of a run with diagnostics on the table `table`.
 #[cold]
@@ -638,7 +642,8 @@ fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, tabl
         (HASH, true) => word_hits::<HASH, true, true>,
         _ => word_hits::<HASH_SPEC, false, true>,
     };
-    scan_words::<true, WordHits>(x, state, word_hits);
+    // One scan for all the forms: with `DIAGNOSTICS` it reads neither of the other two constants.
+    scan_words::<ARRAY, false, true>(x, state, word_hits);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
     if let (Some(scan_start), Some(timing)) = (scan_start, scan.timing_ref) {
         let elapsed_ns = scan_start.elapsed().as_nanos() as u64;
@@ -654,14 +659,15 @@ fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, tabl
     }
 }
 
-/// The words of the chunk in scan order, each with its lookup hits given to `word_hits`.
-fn scan_words<const DIAGNOSTICS: bool, F>(
+/// The words of the chunk in scan order, each with its lookup hits given to `word_hits`: with
+/// `DIAGNOSTICS` to `form`, a call per word, without them to the form for `TABLE` and `TWO_HITS`,
+/// named here. That form handed over as a value of a generic `Fn` type gave the same steps with
+/// 3 to 5 % more instructions in two searches in two-hit mode.
+fn scan_words<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,
-    word_hits: F,
-) where
-    F: Fn(&NaScanInputs<'_>, &mut NaScanState<'_>, usize, u64, &[u32]),
-{
+    form: WordHits,
+) {
     let scan = x.scan;
     let safe_k = scan.safe_k;
     let use_direct_lookup = scan.use_direct_lookup;
@@ -688,7 +694,17 @@ fn scan_words<const DIAGNOSTICS: bool, F>(
                 na_lookup_ref.map_or(&[], |table| table.get_hits_checked(current_kmer))
             };
             if !matches.is_empty() {
-                word_hits(x, state, kmer_start, current_kmer, matches);
+                if DIAGNOSTICS {
+                    form(x, state, kmer_start, current_kmer, matches);
+                } else {
+                    word_hits::<TABLE, TWO_HITS, false>(
+                        x,
+                        state,
+                        kmer_start,
+                        current_kmer,
+                        matches,
+                    );
+                }
             }
         },
     );

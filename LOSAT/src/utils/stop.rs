@@ -238,8 +238,8 @@ impl<'a> Stop<'a> {
 }
 
 /// The rows (HSPs, Seq-aligns) that one thread of a report stage makes between two looks: a few
-/// milliseconds' work.
-pub(crate) const LOOK_ROWS: usize = 4096;
+/// milliseconds' work. The tests' few rows take several looks too.
+pub(crate) const LOOK_ROWS: usize = if cfg!(test) { 4 } else { 4096 };
 
 /// The error of a search that its caller stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,8 +268,8 @@ thread_local! {
 /// `utils::threading::with_search_pool` reads it once for each search, and the engine's code gets
 /// it from its pool (`SearchPool::stop`). The reads of a database and the other steps that follow a
 /// search, without its pool, read it once each, on a thread that has it
-/// (`common::database::HeaderReader`, blastp's `x_read_shown`, `check`). A thread that the engine starts itself and that opens a pool enters its
-/// parent's first.
+/// (`common::database::HeaderReader`, blastp's `x_read_shown`, `check`). A thread that the engine
+/// starts itself and that opens a pool enters its parent's first.
 pub(crate) fn current() -> Option<StopSignal> {
     CURRENT.with(|current| current.borrow().clone())
 }
@@ -279,6 +279,12 @@ pub(crate) fn current() -> Option<StopSignal> {
 /// its own loop early (its doc says so) is followed by one before anything reads what it gave.
 pub(crate) fn check() -> anyhow::Result<()> {
     Stop::of(&current()).check()
+}
+
+/// `Stop::note` of the call that this thread runs.
+#[cfg(test)]
+pub(crate) fn note(path: &'static str) {
+    Stop::of(&current()).note(path);
 }
 
 /// This thread runs a call with `signal` until the guard is dropped, which gives the thread back
@@ -319,6 +325,59 @@ impl<W: std::io::Write> std::io::Write for StoppingWriter<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.signal.check_write()?;
         self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+// No NCBI counterpart: NCBI's applications give the search no callback.
+/// The diagnostics of a call with a signal: what is written once the caller asked to stop is
+/// dropped, but for the rest of a line that was begun before. So they hold lines of the whole call
+/// alone, whatever the code after the stop makes of it. It asks without a look (`Signal::look`),
+/// as nothing ends here.
+pub(crate) struct StoppingLines<'a> {
+    inner: &'a mut (dyn std::io::Write + Send),
+    signal: StopSignal,
+    /// Whether the last byte written is not a line's last.
+    in_line: bool,
+}
+
+impl<'a> StoppingLines<'a> {
+    pub(crate) fn new(inner: &'a mut (dyn std::io::Write + Send), signal: StopSignal) -> Self {
+        StoppingLines {
+            inner,
+            signal,
+            in_line: false,
+        }
+    }
+}
+
+impl std::io::Write for StoppingLines<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let kept = if !self.signal.is_stopped() {
+            buf
+        } else if self.in_line {
+            buf.split_inclusive(|&byte| byte == b'\n')
+                .next()
+                .unwrap_or_default()
+        } else {
+            &[]
+        };
+        if kept.is_empty() {
+            return Ok(buf.len());
+        }
+        let written = self.inner.write(kept)?;
+        if let Some(last) = kept[..written].last() {
+            self.in_line = *last != b'\n';
+        }
+        // The rest of `buf` after a whole `kept` is dropped.
+        Ok(if written == kept.len() {
+            buf.len()
+        } else {
+            written
+        })
     }
 
     fn flush(&mut self) -> std::io::Result<()> {

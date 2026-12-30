@@ -1,0 +1,435 @@
+//! A stop between the search and the end of the call: what the six programs do there for each
+//! reported subject, row and piece of a report ends at the unit after the one that the stop
+//! meets (`Stop::note` counts the units).
+//!
+//! No NCBI counterpart: NCBI does not look at the callback after its traceback.
+
+use std::path::Path;
+
+use super::stop_support::{part, search, step, watched, Case};
+use super::support::{fixture_letters, fixture_sequence, read_records, temp_path};
+use crate::api::{run, run_batches, run_collect, run_to_file, Error, Program, StopSignal};
+
+/// The six programs of the library, each with the options of its searches here.
+const PROGRAMS: [(Program, &[&str]); 6] = [
+    (Program::Blastn, &["-task", "blastn"]),
+    (Program::Blastp, &[]),
+    (Program::Blastx, &[]),
+    (Program::Tblastn, &[]),
+    (Program::Tblastx, &[]),
+    (Program::Psiblast, &["-num_iterations", "2"]),
+];
+
+/// Two queries of one batch and twelve subjects or more that both queries find.
+fn case(program: Program) -> Case {
+    let proteins = |name: &str| -> Vec<Vec<u8>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fasta")
+            .join(name);
+        read_records(&path)
+            .iter()
+            .map(|record| record.seq().to_vec())
+            .collect()
+    };
+    let slices = |sequences: &[Vec<u8>]| -> Case {
+        let subjects: Vec<&[u8]> = sequences[2..].iter().map(Vec::as_slice).collect();
+        Case::new(program, &[&sequences[0], &sequences[1]], &subjects)
+    };
+    match program {
+        Program::Blastn | Program::Tblastx => {
+            let a = fixture_sequence("LC738884.fasta");
+            let subjects: Vec<&[u8]> = (0..12).map(|at| part(&a, at * 200, 3_000)).collect();
+            Case::new(
+                program,
+                &[part(&a, 2_000, 1_500), part(&a, 2_200, 1_500)],
+                &subjects,
+            )
+        }
+        Program::Tblastn => {
+            let letters = fixture_letters("tests/fasta/PemoMJNVA.faa");
+            let genome = fixture_sequence("PemoMJNVA.fasta");
+            let subjects: Vec<&[u8]> = (0..12).map(|at| part(&genome, at * 100, 9_000)).collect();
+            Case::new(
+                program,
+                &[part(&letters, 0, 1_500), part(&letters, 500, 1_500)],
+                &subjects,
+            )
+        }
+        Program::Blastx => {
+            let genome = fixture_sequence("AvCLPV.fasta");
+            let mut sequences = vec![
+                part(&genome, 0, 9_000).to_vec(),
+                part(&genome, 500, 9_000).to_vec(),
+            ];
+            // Pieces of the proteins of these letters, in several subjects each.
+            for protein in proteins("AvCLPV.faa").iter().take(20) {
+                sequences.push(protein.clone());
+                sequences.push(part(protein, 5, 400).to_vec());
+            }
+            slices(&sequences)
+        }
+        _ => {
+            // Relatives of the two queries, each a piece of one protein.
+            let protein = proteins("PemoMJNVA.faa")
+                .into_iter()
+                .max_by_key(Vec::len)
+                .expect("a protein");
+            let mut sequences = vec![
+                part(&protein, 0, 300).to_vec(),
+                part(&protein, 20, 300).to_vec(),
+            ];
+            sequences.extend((0..14).map(|at| part(&protein, at * 5, 250).to_vec()));
+            slices(&sequences)
+        }
+    }
+}
+
+/// Adds to `wrong` each of `paths` that a whole `call` (at `threads` threads) does not take, or that
+/// it takes no oftener than one stopped where it first does: at most once for each thread then.
+fn ends_at(
+    wrong: &mut Vec<String>,
+    name: &str,
+    threads: usize,
+    paths: &[&'static str],
+    call: &dyn Fn(&StopSignal) -> Result<(), Error>,
+) {
+    let name = format!("{name} -num_threads {threads}");
+    let counting = StopSignal::at_look(0);
+    assert_eq!(call(&counting), Ok(()), "{name}: the whole call");
+    step();
+    for path in paths {
+        let whole = counting.times(path);
+        if whole == 0 {
+            wrong.push(format!("{name}: no {path}, but {:?}", counting.took()));
+            continue;
+        }
+        let signal = StopSignal::at_path(path);
+        assert_eq!(call(&signal), Err(Error::Stopped), "{name}: {path}");
+        step();
+        let stopped = signal.times(path);
+        if stopped > threads || stopped >= whole {
+            wrong.push(format!("{name}: {stopped} of {whole} {path}"));
+        }
+    }
+}
+
+/// The units of the report stage that `program` takes through `run_collect`, `-db` or `-subject`.
+fn paths(program: Program, database: bool) -> Vec<&'static str> {
+    let mut paths = vec!["rows", "writes"];
+    if database {
+        paths.extend([
+            "walked reports",
+            "prefetched subjects",
+            "mapped subjects",
+            "library subjects",
+        ]);
+        paths.extend(match program {
+            Program::Tblastx | Program::Tblastn => &["reported subjects", "reported sequences"][..],
+            Program::Blastn | Program::Blastx => &["reported subjects"],
+            _ => &["shown subjects"],
+        });
+    }
+    paths
+}
+
+/// Each program, `-db` and `-subject`, at 1 and 4 threads.
+#[test]
+fn a_stop_after_the_search_ends_each_step_of_the_reports() {
+    watched("a_stop_after_the_search_ends_each_step", || {
+        let folder = temp_path("stop_report_db");
+        let mut wrong = Vec::new();
+        for (program, options) in PROGRAMS {
+            for database in [false, true] {
+                let mut case = case(program);
+                if database {
+                    case = case.of_database(&folder.join(program.name()));
+                } else if program == Program::Psiblast {
+                    // (NCBI has no archive of a PSSM's search of `-subject`)
+                    case.formats = &["0", "5", "6"];
+                }
+                for threads in [1, 4] {
+                    let search = search(program, options, threads);
+                    let name = format!("{} -db {database}", program.name());
+                    ends_at(
+                        &mut wrong,
+                        &name,
+                        threads,
+                        &paths(program, database),
+                        &|signal| {
+                            run_collect(&search, case.inputs().stop(signal), case.formats).map(drop)
+                        },
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// The `-out` file of `run_to_file`, whose writes go to its stream and not through the sink's
+/// writer: the file keeps what was written before the stop.
+#[test]
+fn a_stopped_file_ends_at_its_next_write() {
+    watched("a_stopped_file_ends_at_its_next_write", || {
+        let path = temp_path("stop_report.out");
+        let mut wrong = Vec::new();
+        for (program, options) in PROGRAMS {
+            let case = case(program);
+            let search = search(program, options, 1);
+            for outfmt in ["0", "5", "6", "7", "11", "15"] {
+                // (NCBI has no archive of a PSSM's search of `-subject`)
+                if program == Program::Psiblast && outfmt == "11" {
+                    continue;
+                }
+                let name = &format!("{} -outfmt {outfmt}", program.name());
+                let write = |signal: &StopSignal| {
+                    let inputs = case.inputs().stop(signal);
+                    let result = run_to_file(&search, inputs, outfmt, &path, &mut Vec::new());
+                    step();
+                    result
+                };
+                let counting = StopSignal::at_look(0);
+                assert_eq!(write(&counting), Ok(()), "{name}");
+                let whole = std::fs::read(&path).expect("the -out file");
+                let signal = StopSignal::at_path("writes");
+                let result = write(&signal);
+                let cut = std::fs::read(&path).expect("the -out file");
+                let writes = [counting.times("writes"), signal.times("writes")];
+                if writes[0] < 2 || writes[1] != 1 || result != Err(Error::Stopped) {
+                    wrong.push(format!("{name}: {writes:?} writes, {result:?}"));
+                } else if cut.len() == whole.len() || !whole.starts_with(&cut) {
+                    let (cut, whole) = (cut.len(), whole.len());
+                    wrong.push(format!("{name}: {cut} of {whole} bytes"));
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// Outfmt 14 and 13 write a file for each query: a stop at the first leaves the others unmade.
+#[test]
+fn a_stopped_call_makes_no_later_side_file() {
+    watched("a_stopped_call_makes_no_later_side_file", || {
+        for (program, options) in PROGRAMS {
+            // (one query's rounds are one document)
+            if program == Program::Psiblast {
+                continue;
+            }
+            for outfmt in ["13", "14"] {
+                let folder = temp_path("stop_report_side");
+                std::fs::create_dir_all(&folder).expect("folder");
+                let case = case(program);
+                let search = search(program, options, 1);
+                let made = |signal: &StopSignal, name: &str| {
+                    let path = folder.join(name);
+                    let inputs = case.inputs().stop(signal);
+                    let result = run_to_file(&search, inputs, outfmt, &path, &mut Vec::new());
+                    step();
+                    let files = std::fs::read_dir(&folder).expect("folder").filter(|file| {
+                        let file = file.as_ref().expect("file").file_name();
+                        file.to_string_lossy().starts_with(&format!("{name}_"))
+                    });
+                    (result, files.count())
+                };
+                let name = format!("{} -outfmt {outfmt}", program.name());
+                assert_eq!(
+                    made(&StopSignal::at_look(0), "whole"),
+                    (Ok(()), 2),
+                    "{name}"
+                );
+                let signal = StopSignal::at_path("side files");
+                let stopped = made(&signal, "stopped");
+                assert_eq!(stopped, (Err(Error::Stopped), 1), "{name}");
+                let _ = std::fs::remove_dir_all(&folder);
+            }
+        }
+    });
+}
+
+/// A batch of `run_batches`, which writes no report.
+#[test]
+fn a_stop_after_the_search_of_a_batch_ends_its_records() {
+    watched("a_stop_after_the_search_of_a_batch", || {
+        let folder = temp_path("stop_report_batches");
+        let mut wrong = Vec::new();
+        for (program, options) in PROGRAMS {
+            let case = case(program).of_database(&folder.join(program.name()));
+            for threads in [1, 4] {
+                let search = search(program, options, threads);
+                let name = format!("run_batches of {}", program.name());
+                let paths = ["rows", "library subjects"];
+                ends_at(&mut wrong, &name, threads, &paths, &|signal| {
+                    let mut batches =
+                        run_batches(&search, case.inputs().stop(signal)).expect("start");
+                    let first = batches.next().expect("a batch");
+                    assert_eq!(batches.next(), None, "{name}");
+                    first.map(drop)
+                });
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// A writer that asks to stop at its first write, where it has a signal.
+struct StopsAt<'a>(Option<&'a StopSignal>, Vec<u8>);
+
+impl std::io::Write for StopsAt<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if let Some(signal) = self.0 {
+            signal.stop();
+        }
+        self.1.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A call of two formats, one of them the archive, stopped by the writer of one: the report before
+/// it is whole, the one after it has nothing.
+#[test]
+fn a_stop_in_one_report_leaves_the_next_unwritten() {
+    watched("a_stop_in_one_report_leaves_the_next_unwritten", || {
+        for (program, options) in PROGRAMS {
+            // (NCBI has no archive of a PSSM's search of `-subject`)
+            if program == Program::Psiblast {
+                continue;
+            }
+            let case = case(program);
+            let search = search(program, options, 1);
+            for formats in [["6", "11"], ["11", "6"]] {
+                let write = |stopping: Option<usize>| {
+                    let signal = StopSignal::new();
+                    let mut writers = [0, 1]
+                        .map(|at| StopsAt((stopping == Some(at)).then_some(&signal), Vec::new()));
+                    let [first, second] = &mut writers;
+                    let result = run(
+                        &search,
+                        case.inputs().stop(&signal),
+                        &mut [(formats[0], first), (formats[1], second)],
+                        &mut Vec::new(),
+                    );
+                    step();
+                    (result, writers.map(|writer| writer.1))
+                };
+                let (result, whole) = write(None);
+                assert_eq!(result, Ok(()));
+                for stopping in [0, 1] {
+                    let name = format!("{} {formats:?}, {stopping} stops", program.name());
+                    let (result, cut) = write(Some(stopping));
+                    assert_eq!(result, Err(Error::Stopped), "{name}");
+                    assert!(!cut[stopping].is_empty(), "{name}");
+                    assert!(cut[stopping].len() < whole[stopping].len(), "{name}");
+                    assert!(whole[stopping].starts_with(&cut[stopping]), "{name}");
+                    let other = 1 - stopping;
+                    let expected: &[u8] = if other < stopping { &whole[other] } else { b"" };
+                    assert!(cut[other] == expected, "{name}: the other report");
+                }
+            }
+        }
+    });
+}
+
+/// The diagnostics of a call stopped at the batch's prefetch, where the programs write what NCBI
+/// wrote before an error there: nothing is written once the caller asked.
+#[test]
+fn a_stopped_call_writes_no_diagnostics_after_the_stop() {
+    struct Late<'a>(&'a StopSignal, Vec<u8>, usize);
+    impl std::io::Write for Late<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.2 += usize::from(self.0.is_stopped());
+            self.1.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    watched(
+        "a_stopped_call_writes_no_diagnostics_after_the_stop",
+        || {
+            let folder = temp_path("stop_report_diagnostics");
+            for (program, options) in PROGRAMS {
+                // A query without letters: the reader's warning of it is the batch's.
+                let case = case(program)
+                    .and_empty_query()
+                    .of_database(&folder.join(program.name()));
+                let search = search(program, options, 1);
+                for outfmt in ["0", "5", "6", "7", "11", "15"] {
+                    let write = |signal: &StopSignal| {
+                        let mut diagnostics = Late(signal, Vec::new(), 0);
+                        let result = run(
+                            &search,
+                            case.inputs().stop(signal),
+                            &mut [(outfmt, &mut Vec::new())],
+                            &mut diagnostics,
+                        );
+                        step();
+                        (result, diagnostics.1, diagnostics.2)
+                    };
+                    let name = format!("{} -outfmt {outfmt}", program.name());
+                    let (result, whole, _) = write(&StopSignal::at_look(0));
+                    assert_eq!(result, Ok(()), "{name}");
+                    assert!(!whole.is_empty(), "{name}: a warning");
+                    for path in ["prefetched subjects", "writes"] {
+                        let (result, cut, late) = write(&StopSignal::at_path(path));
+                        assert_eq!(late, 0, "{name} at {path}: {result:?}");
+                        assert!(whole.starts_with(&cut), "{name} at {path}");
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&folder);
+        },
+    );
+}
+
+/// The end of an archive's run with an error of NCBI's writes the error archive into the `-out`
+/// file, which it makes; that of a stopped call writes none and makes no file.
+#[test]
+fn a_stopped_run_makes_no_file_for_an_error_archive() {
+    use crate::api::local_blast::{OutFile, OutputSink, ReportOutputs};
+    use crate::report::archive::{ArchiveEncoding, ArchiveHandle, ArchiveRequest, OptionsHandle};
+    use crate::utils::stop::{enter, Stopped};
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "tblastx",
+            application: "tblastx",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: None,
+            subjects: None,
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    for stopped in [false, true] {
+        let path = temp_path("stop_report_error_archive.out");
+        let signal = StopSignal::new();
+        let _signal = enter(Some(signal.clone()));
+        if stopped {
+            signal.stop();
+        }
+        let mut file = OutFile::new(&path, "tblastx", "11");
+        let mut diagnostics = Vec::new();
+        let mut outputs = ReportOutputs::single("11", OutputSink::Out(&mut file), &mut diagnostics);
+        let error = crate::cli::NativeError {
+            exit: 255,
+            message: b"Error: an error before the output is made\n".to_vec(),
+        };
+        let ended = outputs.finish_archive(&handle, false, Err(error.into()));
+        assert_eq!(ended.unwrap_err().is::<Stopped>(), stopped);
+        drop(outputs);
+        drop(file);
+        assert_eq!(path.exists(), !stopped);
+        let _ = std::fs::remove_file(&path);
+    }
+}

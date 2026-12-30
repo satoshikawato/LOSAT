@@ -109,6 +109,8 @@ impl FsSideFiles {
     /// No file is made once the caller of a library call asked to stop.
     fn open_side_file(&self, n: u32) -> anyhow::Result<std::fs::File> {
         crate::utils::stop::check()?;
+        #[cfg(test)]
+        crate::utils::stop::note("side files");
         std::fs::File::create(self.path(n)).map_err(|_| super::framing::side_file_open_error())
     }
 }

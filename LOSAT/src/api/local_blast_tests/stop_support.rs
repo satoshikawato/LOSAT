@@ -90,6 +90,13 @@ impl Case {
         }
     }
 
+    /// The case with one more query, which has no letters.
+    pub(super) fn and_empty_query(mut self) -> Self {
+        self.query
+            .extend(records(self.program, Role::Query, &[b""]));
+        self
+    }
+
     /// The case with a database of its subjects, made in `folder`.
     pub(super) fn of_database(self, folder: &std::path::Path) -> Self {
         std::fs::create_dir_all(folder).expect("database folder");
@@ -303,16 +310,20 @@ pub(super) fn stop_while_written(
             );
             step();
             assert!(!diagnostics.windows(11).any(|text| text == b"interrupted"));
-            (result, report)
+            (result, report, diagnostics)
         };
         let counting = StopSignal::at_look(0);
-        let (result, whole) = written(&counting);
+        let (result, whole, posts) = written(&counting);
         assert_eq!(result, Ok(()));
         let n = counting.looks();
         for at in [1, n / 3, n / 2, 2 * n / 3, n] {
             let signal = StopSignal::at_look(at);
-            let (result, cut) = written(&signal);
+            let (result, cut, cut_posts) = written(&signal);
             assert_eq!(result.is_err(), signal.is_stopped());
+            assert!(
+                posts.starts_with(&cut_posts),
+                "outfmt {outfmt} at look {at}"
+            );
             assert!(whole.starts_with(&cut), "outfmt {outfmt} at look {at}");
 
             let signal = StopSignal::at_look(at);

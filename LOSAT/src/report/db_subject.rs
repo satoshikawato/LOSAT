@@ -2766,6 +2766,8 @@ impl ScopeRecord {
             if stop.asked() {
                 return;
             }
+            #[cfg(test)]
+            stop.note("recorded subjects");
             let answer = if let Some(handle) = subject.id_handle() {
                 let answer = if !walk_answers.is_empty() {
                     if needs_scope {
@@ -4870,7 +4872,7 @@ impl ScopeWalk {
                     answers.insert(key, Self::answer(subject, resolved));
                 }
             } else {
-                self.bulk_ties(group, &mut answers);
+                self.bulk_ties(group, &mut answers, stop);
             }
             at = end;
         }
@@ -5269,11 +5271,14 @@ impl ScopeWalk {
     /// unmodified walk; where another's blob registers its handle with another answer, the order
     /// decides (`ShownBy::Order`); a handle that two of their blobs register is not sure
     /// afterwards. Runs in O(total handles in `group`) time and O(`group.len()`) space with no
-    /// per-item clones of the walk state.
+    /// per-item clones of the walk state. A group can be the whole batch ([`pass_places`]): once the
+    /// caller of a library call asked to stop (`stop`), its subjects are `Loaded`, as those that
+    /// [`ScopeWalk::bulk`] leaves, and the walk stays as it was.
     fn bulk_ties(
         &mut self,
         group: &[BulkEntry<'_>],
         answers: &mut std::collections::HashMap<usize, HitLoad>,
+        stop: crate::utils::stop::Stop<'_>,
     ) {
         // Target handles that are not yet cached in this scope: only uses touching one of these
         // can move another tie item's answer.
@@ -5298,6 +5303,12 @@ impl ScopeWalk {
             Default::default();
 
         for (index, &(_, handle, _, subject)) in group.iter().enumerate() {
+            if stop.asked() {
+                answers.extend(group.iter().map(|&(_, _, key, _)| (key, HitLoad::Loaded)));
+                return;
+            }
+            #[cfg(test)]
+            stop.note("tied subjects");
             let alone = self.resolve_alone_bulk(subject, handle);
             let definite_req = alone
                 .requested_use
@@ -13114,6 +13125,8 @@ impl HitLoads {
             if stop.asked() {
                 return loads;
             }
+            #[cfg(test)]
+            stop.note("walked reports");
             // The reads after the report before (psiblast's PSSM), in its batch's scope.
             if let Some(before) = report.checked_sub(1) {
                 loads.load_after(before, call, (ended, &mut *walk), &parsed);

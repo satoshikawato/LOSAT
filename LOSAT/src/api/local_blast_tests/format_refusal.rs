@@ -52,6 +52,20 @@ fn the_refusals_of_the_check_keep_their_errors_in_order() {
     assert!(first.take_refusal().is_none() && !first.refused());
 }
 
+// Once the caller of a library call asked to stop, the error of a format that fails alone (a write
+// that the stop failed) ends the call, and the format is not refused: no other format is written.
+#[test]
+fn an_error_after_a_stop_ends_the_call_and_refuses_no_format() {
+    use crate::utils::stop::{enter, StopSignal, Stopped};
+    let signal = StopSignal::new();
+    let _signal = enter(Some(signal.clone()));
+    let mut format = FormatRefusal::FailsAlone;
+    signal.stop();
+    let error = format.check(Err(Stop.into())).unwrap_err();
+    assert!(error.is::<Stopped>() && !format.refused());
+    assert!(format.check(Ok(())).unwrap());
+}
+
 // A refusal that the caller builds before the call (`Refused` of its error) gives that error back,
 // as the first of the call's refusals; a format that fails the call gives its error to the call.
 #[test]

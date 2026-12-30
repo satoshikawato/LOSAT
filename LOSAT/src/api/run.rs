@@ -928,9 +928,11 @@ pub(super) fn run_local(
     let pssm_streams = own_pssm_streams(&command);
     // A signal that is set by the time the engine has returned makes the call a stopped one,
     // whatever the engine returned: a unit that was skipped never passes as a whole result.
-    let result = stop
-        .check()
-        .and_then(|()| run_local_entry(command, inputs, outputs, start));
+    let result = stop.check().and_then(|()| {
+        outputs.with_stopping_diagnostics(signal.as_ref(), |outputs| {
+            run_local_entry(command, inputs, outputs, start)
+        })
+    });
     let result = stop.check().and(result);
     // The `-out` file of `run_to_file` ends as the command line's run ends its `-out` stream
     // (`ReportOutputs::end_out`), before the run's error is written as `CATCH_ALL` writes it.

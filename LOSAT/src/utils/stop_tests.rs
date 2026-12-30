@@ -91,6 +91,59 @@ fn a_stopping_writer_fails_once_asked_and_not_as_interrupted() {
 }
 
 #[test]
+fn stopping_lines_end_at_the_line_that_the_stop_met() {
+    let signal = StopSignal::new();
+    let mut bytes = Vec::new();
+    let mut lines = StoppingLines::new(&mut bytes, signal.clone());
+    lines.write_all(b"one\ntw").unwrap();
+    signal.stop();
+    lines.write_all(b"").unwrap();
+    lines.write_all(b"o").unwrap();
+    lines.write_all(b" and\nthree\n").unwrap();
+    lines.write_all(b"four\n").unwrap();
+    assert_eq!(bytes, b"one\ntwo and\n");
+
+    let signal = StopSignal::new();
+    let mut bytes = Vec::new();
+    let mut lines = StoppingLines::new(&mut bytes, signal.clone());
+    lines.write_all(b"one\n").unwrap();
+    signal.stop();
+    lines.write_all(b"two\n").unwrap();
+    assert_eq!(bytes, b"one\n");
+}
+
+#[test]
+fn parts_give_what_one_piece_gives_until_the_stop() {
+    let items: Vec<usize> = (0..10).collect();
+    let numbered = |from: usize, items: &[usize]| -> Vec<(usize, usize)> {
+        items
+            .iter()
+            .enumerate()
+            .map(|(at, &item)| (from + at, item))
+            .collect()
+    };
+    let whole = Stop::NONE.parts(&items, 4, numbered);
+    assert_eq!(whole, numbered(0, &items));
+    assert_eq!(
+        Stop::NONE
+            .owned_parts(items.clone(), 4, |items| Ok(items))
+            .unwrap(),
+        items
+    );
+    for (look, made) in [(0, 10), (3, 8), (1, 0)] {
+        let signal = Some(StopSignal::at_look(look));
+        let parts = Stop::of(&signal).parts(&items, 4, numbered);
+        assert_eq!(parts, whole[..made], "look {look}");
+        let signal = Some(StopSignal::at_look(look));
+        let parts = Stop::of(&signal).owned_parts(items.clone(), 4, |items| Ok(items));
+        match look {
+            0 => assert_eq!(parts.unwrap(), items),
+            _ => assert!(parts.unwrap_err().is::<Stopped>(), "look {look}"),
+        }
+    }
+}
+
+#[test]
 fn the_message_is_ncbis_and_losats_words_leave_it() {
     let text = "BLAST search interrupted at user's request";
     assert_eq!(Stopped.to_string(), text);

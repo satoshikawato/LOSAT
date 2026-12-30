@@ -1174,8 +1174,9 @@ impl<'a> Inputs<'a> {
     /// The same inputs, whose search ends with [`Error::Stopped`] once
     /// `signal` is set, from any thread ([`StopSignal::stop`](super::StopSignal::stop)). The
     /// engine looks at the signal between its units of work (a subject, a part of a long subject, a
-    /// group of HSPs) and where it writes a report; how long it takes to see it depends on the
-    /// search, and no time is promised.
+    /// group of HSPs), between the subjects and between groups of the rows that it reports, and
+    /// where it writes a report; how long it takes to see it depends on the search, and no time is
+    /// promised.
     ///
     /// A stopped call gives no result: [`run_collect`](super::run_collect) returns the error alone,
     /// and [`run_batches`](super::run_batches) the error in place of the batch it was searching,

@@ -6789,6 +6789,33 @@ fn bulk_ties_resolves_unpacked_group_without_quadratic_clones_and_prunes_batches
     assert!(!walk.blobs.contains_key(&0));
 }
 
+// A group of ids whose order LOSAT does not know can be the whole batch: a stop in it (a library
+// call's caller) resolves no more of them, answers each, and leaves the walk as it was.
+#[test]
+fn a_stop_in_a_group_of_ties_resolves_no_more_of_them() {
+    use crate::utils::stop::{enter, StopSignal};
+    let subjects: Vec<ParsedSubject> = (0..20u32)
+        .map(|i| {
+            let id = ParsedSeqId::Pdb(crate::seqid::model::PdbSeqId {
+                mol: format!("{i:04X}").into_bytes(),
+                chain: None,
+                rel: None,
+                chain_id: Some(b"A".to_vec()),
+            });
+            sequence(vec![id], i)
+        })
+        .collect();
+    let resolved = |signal: &StopSignal| {
+        let _signal = enter(Some(signal.clone()));
+        let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+        let answers = walk.bulk(subjects.iter().enumerate());
+        assert_eq!(answers.len(), subjects.len());
+        (signal.times("tied subjects"), walk.holds_no_handle())
+    };
+    assert_eq!(resolved(&StopSignal::at_look(0)), (20, false));
+    assert_eq!(resolved(&StopSignal::at_path("tied subjects")), (1, true));
+}
+
 // Line RG D1c-1c-b PR 2b (NCBI BLAST+ 2.17.0 probes `D/logs/d1c1cb/probe`, rows db.il.*.x1.*,
 // db.il.bp.xw.*): a definition line without a Seq-id beside lines with them. Each format's walk of
 // the lines takes the line's best id, null there, and its `catch` decides what is written.

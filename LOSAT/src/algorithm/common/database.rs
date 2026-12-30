@@ -15923,6 +15923,8 @@ fn batch_map(db: &SeqDb, subjects: &[PrefetchSubject<'_>]) -> Option<&'static st
         if stop.asked() {
             break;
         }
+        #[cfg(test)]
+        stop.note("mapped subjects");
         keys.extend(
             subjects
                 .iter()

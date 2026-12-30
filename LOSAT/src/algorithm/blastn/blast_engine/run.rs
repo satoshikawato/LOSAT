@@ -104,6 +104,7 @@ use crate::report::pairwise::{
     BlastnPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseHit,
 };
 use crate::report::query_warnings::{query_warning, QueryReads};
+use crate::report::subject_titles::SubjectTitles;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::stats::KarlinParams;
 use crate::utils::dust::MaskedInterval;
@@ -423,17 +424,6 @@ pub fn x_query_drop_print_summary() {
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/ncbi_math.h:160-161
 const NCBIMATH_LN2: f64 = std::f64::consts::LN_2; // the same f64 as NCBI's literal
-
-/// The text of a query's outfmt 0 `Query=` line and outfmt 7 `# Query:` line: the record's
-/// title bytes (the local ID is not shown without `-parse_deflines`; the writers apply
-/// `TruncateSpaces`).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:732-734
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:633-635
-#[inline]
-fn record_title(record: &FastaRecord) -> Arc<[u8]> {
-    Arc::from(record.title.as_slice())
-}
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/gapinfo.h:43-61
 fn format_gap_edit_ops_for_trace(ops: &[GapEditOp]) -> String {
@@ -6339,19 +6329,7 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
     // The outfmt 0 descriptions and headings are made from the subjects' title bytes
     // (`report::defline::generate_defline`), by subject index.
-    // EXPERIMENT (LOSAT_X_RPTSTREAM): the same titles, made once for every batch.
-    let subject_titles: std::borrow::Cow<'_, [Arc<[u8]>]> =
-        if output_formats.iter().any(|format| format.is_pairwise()) {
-            match report
-                .subject_cache
-                .and_then(|cache| cache.titles.as_deref())
-            {
-                Some(titles) => std::borrow::Cow::Borrowed(titles),
-                None => report.subjects.records().iter().map(record_title).collect(),
-            }
-        } else {
-            std::borrow::Cow::Owned(Vec::new())
-        };
+    let subject_titles = SubjectTitles::Records(report.subjects.records());
     // The records that the pairwise report and the query-anchored formats (outfmt 0 to 4) write
     // in the places of the reported sequences whose Bioseq NCBI's scope finds as a query (line
     // RG item X7-3, `report_write::found_records`).
@@ -6369,7 +6347,7 @@ fn post_process_hits_and_write(
         report,
         &hit_lists,
         pairwise_hits.as_deref().map(Vec::as_slice),
-        &subject_titles,
+        subject_titles,
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
         (rows.as_ref(), found_records),
@@ -6544,7 +6522,7 @@ fn post_process_hits_and_write(
                         &config,
                         queries,
                         range,
-                        &subject_titles,
+                        subject_titles,
                         pairwise_report,
                         probe.as_mut(),
                         format_warnings.as_mut(),

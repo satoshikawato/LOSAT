@@ -169,7 +169,8 @@ LOSAT_X_NEWTONEXACT_PROF
   `search_sum` adds those intervals up, and `outside_search = since_start - search` is the run's fixed cost.
   The other fields add up the intervals the program's driver marks (on several threads at once their wall
   times add up): reading the FASTA query and subject files, encoding, translating the query (BLASTX,
-  TBLASTX), the query's SEG (DUST for BLASTN), building the lookup tables, writing the reports. Work done
+  TBLASTX), the query's SEG (DUST for BLASTN), building the lookup tables, writing the reports. The command
+  line codes a `-subject` set of blastp, psiblast and deltablast as it reads it: that is in `read_fasta`. Work done
   inside the search on its threads (per-subject translation, the lookup tables of BLASTX's parallel chunks and
   of TBLASTN's subject side) is in `search`; BLASTX's `read_fasta` is the `input` of its `blastx_run` line
   (`loop - search - render`), and BLASTN's streamed reports (`LOSAT_X_RPTSTREAM`) are in `search` too.
@@ -2204,8 +2205,8 @@ Rebuilding less:
   the listed subjects (every subject of the preliminary hit lists, `ListedSubjects`) from their stored residues and hold
   the titles of the reported subjects only (`blastp/blast_engine/database/x_listed_lean.rs`). Without it
   `ListedSubjects::read_titles` makes one record per listed subject, with its letters in ASCII and its title (empty for a
-  subject in no final hit list), and outfmt 0 and the `stitle` field each copy every title into an `Arc`. With it the
-  same titles are read in the same order with the same errors into one `Arc` per reported subject (the others share one
+  subject in no final hit list), and the `stitle` field copies every title into an `Arc` (outfmt 0 did so too
+  until #2553). With it the same titles are read in the same order with the same errors into one `Arc` per reported subject (the others share one
   empty title), outfmt 0 and `stitle` borrow them, and the two readers of letters (the recount of the HSPs with
   pyrrolysine, `recount_pyrrolysine_identities`, and the O of rendered rows, `restore_displayed_o`) read a stored residue
   as `ncbistdaa_to_ascii` gives it, which is how the records' letters are made (`blast_engine.rs` `ShownSubjects`), so
@@ -3579,8 +3580,9 @@ Rebuilding less:
   records; the title and name checks of every kind of report among the outputs run before the first block, the
   records are handed over once after the last block (each `q_idx` moved by the block's first query), the observer's
   HSP indices are moved past the blocks before, and a run that fails in a later block hands over no records. A
-  `-subject` search takes the block path only when no subject's tabular ID fails; the IDs and titles are then made
-  once for all blocks (`blast_engine/x_subject_meta.rs`, about 80 B per subject, freed when the block search ends).
+  `-subject` search takes the block path only when no subject's tabular ID fails; the IDs are then made
+  once for all blocks (`blast_engine/x_subject_meta.rs`, freed when the block search ends); the titles are read in the
+  records (`report/subject_titles.rs`).
   Evidence of the block search against the search of all queries (every report identical; ws, 2026-10-19 to
   2026-10-23, medians; the outfmt 15 / 16 and 11 rows local, WSL): sp4 3000 x Species6 (`-subject`) outfmt 0 at 16 threads 4.43 against 6.55 s, peak 36-58
   against 217-350 MiB; the yeast proteome against its own `-db` outfmt 0 24.63 against 34.40 s, peak 36-58 against
@@ -3600,8 +3602,8 @@ Rebuilding less:
   `LOSAT_X_BPFFILL=0`, the count of the query batches' words that closes the blocks of the compressed table
   runs on the pool before the first block (groups of consecutive batches, one counter per group; when it fails
   nothing has been written and the search of all queries runs; with `LOSAT_X_BPCLUT` and `LOSAT_X_BPFFILL` on,
-  each block's build closes it, so no count runs before); the subjects are
-  encoded once for all blocks (attached to the pool, `x_query_blocks::XBlockSubjects`); and with the
+  each block's build closes it, so no count runs before); the subject
+  set is coded once for all blocks (`blastinput/coded_subjects.rs`); and with the
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's
   block reads only its own letters, `x_context_karlin`).
@@ -6427,7 +6429,7 @@ Scheduling (each value computed by one thread with the original function; order 
   loop writes them (without the switch after none). Any other input that LOSAT does not refuse gives the
   same bytes either way; outfmt 17 writes its document only at the end, so a refused run writes none in
   both. ABI v1 callers, which are streamed, get the reports of the batches before a refusal, then the
-  error. With two or more batches a subject set's tabular ids (where LOSAT refuses none), outfmt 0 titles
+  error. With two or more batches a subject set's tabular ids (where LOSAT refuses none)
   and `-lcase_masking` masks are made once; with one batch (the first batch takes every query record) nothing is checked or made
   ahead. Otherwise the reports stay after the loop, and `off=` names why: `outputs` (hit records, a format
   observer, a file sink, or two or more formats, which the library API allows on one stream and the batch

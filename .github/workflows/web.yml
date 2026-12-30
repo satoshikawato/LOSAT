@@ -652,7 +652,7 @@ jobs:
       group: pr-limit-web-browser-engine-${{ matrix.project }}-${{ matrix.shard }}-${{ needs.changes.outputs.slot || github.run_id }}
       queue: max
     runs-on: ubuntu-24.04
-    # Nearly twice the median of the longest shard when there were seven (18 min expected with ten).
+    # 1.6 times the longest of the ten shards (22 min; one run by hand, 2026-12-30).
     timeout-minutes: 35
     # Playwright's image, as in the `app` job (see there).
     container: *playwright-container

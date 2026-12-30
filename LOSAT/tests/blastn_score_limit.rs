@@ -7,8 +7,6 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output};
 
-#[path = "temp_support/mod.rs"]
-#[allow(dead_code)]
 mod temp_support;
 
 const REWARD: usize = 32_766;

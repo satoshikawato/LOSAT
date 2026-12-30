@@ -1195,7 +1195,7 @@ impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
                 hit_list,
                 0,
                 &subjects,
-                (call.call_placements(), &done.subject_kept),
+                (call.call_placements(), &done.extras.subject_kept),
                 &done.engine_counts,
                 queries.placements.offset(0) as i32,
                 &mut subject_records,

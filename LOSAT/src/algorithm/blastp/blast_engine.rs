@@ -14334,8 +14334,6 @@ struct CallPrefetch<'a> {
     psiblast_hits_found: Option<report_prep::Blanks<usize>>,
     output_format_start: Option<Instant>,
     query_warning_lines: report_prep::Blanks<Vec<u8>>,
-    /// The queries' messages for the caller's observer (`report_prep::query_warning_lines`).
-    observed_messages: crate::report::query_warnings::KeptMessages,
     results_written: bool,
     prefetched: report_prep::ReportedPrefetch,
     subject_start_exception: Option<Box<empty_alignments::SubjectStartException>>,
@@ -14344,9 +14342,6 @@ struct CallPrefetch<'a> {
     /// in an ordinary run.
     subject_seen: Option<Box<(crate::report::query_bioseq::FoundShown, usize)>>,
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
-    /// The call's pairs that `-subject_loc`'s remap keeps at the searched coordinates
-    /// (`BlastpRanges::subject_kept`).
-    subject_kept: seq_range::KeptSearched,
     /// The record set of each format of the call (0: the call's own fields above; its throw
     /// answer's, `report_prep::ReportedPrefetch::record_sets`, or outfmt 5's of the run's scope,
     /// `report_prep::format_record_sets`), and the writes of the sets after the first
@@ -14360,6 +14355,11 @@ struct CallPrefetch<'a> {
 /// among them), held only where one is not (`report_prep::Sparse`): fields of `CallPrefetch`.
 #[derive(Default)]
 struct CallExtras {
+    /// The queries' messages for the caller's observer (`report_prep::query_warning_lines`).
+    observed_messages: crate::report::query_warnings::KeptMessages,
+    /// The call's pairs that `-subject_loc`'s remap keeps at the searched coordinates
+    /// (`BlastpRanges::subject_kept`).
+    subject_kept: seq_range::KeptSearched,
     kept: Option<Vec<Vec<u8>>>,
     phi_messages: Option<Vec<Vec<String>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
@@ -14371,6 +14371,8 @@ struct CallExtras {
 impl report_prep::Resting for CallExtras {
     fn is_resting(&self) -> bool {
         let CallExtras {
+            observed_messages,
+            subject_kept,
             kept,
             phi_messages,
             phi_result_warnings,
@@ -14378,7 +14380,9 @@ impl report_prep::Resting for CallExtras {
             records_parsed,
             set_writes,
         } = self;
-        kept.is_none()
+        observed_messages.is_empty()
+            && subject_kept.is_empty()
+            && kept.is_none()
             && phi_messages.is_none()
             && phi_result_warnings.is_none()
             && subject_accessions.is_empty()
@@ -16486,15 +16490,15 @@ fn prefetch_call<'a>(
         psiblast_hits_found: psiblast_hits_found.map(report_prep::Blanks::of),
         output_format_start,
         query_warning_lines: report_prep::Blanks::of(query_warning_lines),
-        observed_messages,
         results_written,
         prefetched,
         subject_start_exception: subject_start_exception.map(Box::new),
         subject_seen: subject_seen.map(Box::new),
         subject_ids,
-        subject_kept,
         set_of_format: report_prep::Blanks::of(set_of_format),
         extras: report_prep::Sparse::of(CallExtras {
+            observed_messages,
+            subject_kept,
             kept,
             phi_messages,
             phi_result_warnings,
@@ -16655,18 +16659,18 @@ fn report_call(
         psiblast_hits_found,
         output_format_start,
         query_warning_lines,
-        observed_messages,
         results_written,
         mut prefetched,
         subject_start_exception,
         subject_seen,
         subject_ids,
-        subject_kept,
         set_of_format,
         extras,
     } = prefetched;
     let psiblast_hits_found = psiblast_hits_found.map(report_prep::Blanks::into_vec);
     let CallExtras {
+        observed_messages,
+        subject_kept,
         kept,
         phi_messages,
         phi_result_warnings,

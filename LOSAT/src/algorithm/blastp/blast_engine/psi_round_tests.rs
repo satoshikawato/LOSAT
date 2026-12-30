@@ -1155,7 +1155,7 @@ fn an_archive_stops_where_its_own_run_makes_another_pssm() {
 // query's is held once (`CallShared`, `DeltaQuery`, `PsiRoundShared`, `ReportLabels`), and what
 // only a database's or a PHI-BLAST call has, or most results have none of, is boxed or held
 // only where it is not empty (`Sparse`, `HitLists`). The three parts of a result together stay
-// under 700 bytes.
+// under 640 bytes.
 #[test]
 fn a_subject_result_holds_no_more_than_what_is_its_own() {
     use super::super::{CallPrefetch, SearchedCall};
@@ -1169,8 +1169,8 @@ fn a_subject_result_holds_no_more_than_what_is_its_own() {
     assert!(searched <= 144, "SearchedCall {searched}");
     assert!(io <= 96, "PsiRoundIo {io}");
     assert!(call <= 120, "DeltaCall {call}");
-    assert!(done <= 456, "CallPrefetch {done}");
-    assert!(searched + call + done <= 700, "{}", searched + call + done);
+    assert!(done <= 384, "CallPrefetch {done}");
+    assert!(searched + call + done <= 640, "{}", searched + call + done);
 }
 
 // A result of a split `-subject` set with no HSP list holds the search's empty hit lists, not

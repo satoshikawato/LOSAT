@@ -1121,7 +1121,7 @@ impl<T: Resting> std::ops::DerefMut for Sparse<T> {
 /// query or format, none of them with anything in it.
 pub(super) enum Blanks<T> {
     Blank(usize),
-    Held(Vec<T>),
+    Held(Box<Vec<T>>),
 }
 
 impl<T: Default + Clone + PartialEq> Blanks<T> {
@@ -1129,14 +1129,14 @@ impl<T: Default + Clone + PartialEq> Blanks<T> {
         let blank = T::default();
         match list.iter().all(|entry| *entry == blank) {
             true => Self::Blank(list.len()),
-            false => Self::Held(list),
+            false => Self::Held(Box::new(list)),
         }
     }
 
     pub(super) fn into_vec(self) -> Vec<T> {
         match self {
             Self::Blank(len) => vec![T::default(); len],
-            Self::Held(list) => list,
+            Self::Held(list) => *list,
         }
     }
 }

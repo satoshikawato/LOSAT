@@ -11293,12 +11293,16 @@ pub struct FormatAnswers(Answers);
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Answers {
     One(FormatAnswer),
-    Many {
-        /// The distinct answers, in the order of their first format; two or more.
-        answers: Vec<FormatAnswer>,
-        /// Each format's answer (an index of `answers`), by its position in the call's format list.
-        of_format: Vec<usize>,
-    },
+    Many(Box<ManyAnswers>),
+}
+
+/// The answers of a call of two or more (`Answers::Many`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ManyAnswers {
+    /// The distinct answers, in the order of their first format; two or more.
+    answers: Vec<FormatAnswer>,
+    /// Each format's answer (an index of `answers`), by its position in the call's format list.
+    of_format: Vec<usize>,
 }
 
 impl FormatAnswers {
@@ -11330,7 +11334,7 @@ impl FormatAnswers {
         match answers.len() {
             0 => Self::one(FormatThrow::Unread),
             1 => Self::one(answers[0].throw),
-            _ => FormatAnswers(Answers::Many { answers, of_format }),
+            _ => FormatAnswers(Answers::Many(Box::new(ManyAnswers { answers, of_format }))),
         }
     }
 
@@ -11338,7 +11342,7 @@ impl FormatAnswers {
     pub fn answers(&self) -> &[FormatAnswer] {
         match &self.0 {
             Answers::One(answer) => std::slice::from_ref(answer),
-            Answers::Many { answers, .. } => answers,
+            Answers::Many(many) => &many.answers,
         }
     }
 
@@ -11354,7 +11358,7 @@ impl FormatAnswers {
     pub fn answer_of(&self, format: usize) -> usize {
         match &self.0 {
             Answers::One(_) => Self::FIRST,
-            Answers::Many { of_format, .. } => of_format[format],
+            Answers::Many(many) => many.of_format[format],
         }
     }
 }

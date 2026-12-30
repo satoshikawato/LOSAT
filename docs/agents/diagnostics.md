@@ -1950,7 +1950,7 @@ Rebuilding less:
   subjects or blocks of even size). `x_reach!` marks the driver at 2 or more threads (its side) and
   the paths of both callers that run no driver (the reference: one thread, one subject or a database
   of one sequence, and with `LOSAT_X_BNUNITS=0` `LOSAT_X_BNFEWSUBJ`'s serial subjects). Evidence of the gain: the pull
-  request's A/B against dev (pending). Evidence that the reports do not change: unit tests that run
+  request's A/B against dev (#2601). Evidence that the reports do not change: unit tests that run
   both paths in one process (`x_bnstream_tests.rs`: every test of the driver with and without the
   switch; the `hand_any_*` tests of order and values under random delays and of the first error
   against the owner's loop, and those of the window and its bytes, panics, nested parallel calls
@@ -2298,7 +2298,7 @@ Rebuilding less:
   claimants or idle threads, that a stage took after its start, `XHelpers::late`) and the claimants' offers that a
   stage took up over the run (`offers=`, at its start, at a split or late, so an offer taken up late counts in both);
   the line is printed when any of the counts before `joined=` is above zero.
-  Evidence of the gain and of the unchanged reports: the pull request's p4ab and timed tables (pending).
+  Evidence of the gain and of the unchanged reports: the p4ab and timed tables of #2601.
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume

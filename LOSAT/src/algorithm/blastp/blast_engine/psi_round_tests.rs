@@ -1178,18 +1178,23 @@ fn a_subject_result_holds_no_more_than_what_is_its_own() {
 #[test]
 fn a_result_without_hits_shares_the_searchs_empty_lists() {
     use super::super::HitLists;
-    let empty: Arc<[Option<BlastpHitList>]> =
-        Arc::from(vec![Some(BlastpHitList::new(500)), None]);
+    let empty: Arc<[Option<BlastpHitList>]> = Arc::from(vec![Some(BlastpHitList::new(500)), None]);
     let same = || vec![Some(BlastpHitList::new(500)), None];
     let shared = HitLists::of(same(), Some(&empty));
     assert!(matches!(&shared, HitLists::Empty(lists) if Arc::ptr_eq(lists, &empty)));
     assert_eq!(shared.len(), 2);
     let mut other = same();
     other[0].as_mut().expect("a list").num_hits = 1;
-    assert!(matches!(HitLists::of(other, Some(&empty)), HitLists::Own(_)));
+    assert!(matches!(
+        HitLists::of(other, Some(&empty)),
+        HitLists::Own(_)
+    ));
     let mut sized = same();
     sized[0] = Some(BlastpHitList::new(250));
-    assert!(matches!(HitLists::of(sized, Some(&empty)), HitLists::Own(_)));
+    assert!(matches!(
+        HitLists::of(sized, Some(&empty)),
+        HitLists::Own(_)
+    ));
     assert!(matches!(HitLists::of(same(), None), HitLists::Own(_)));
     assert!(matches!(
         HitLists::of(vec![Some(BlastpHitList::new(500))], Some(&empty)),

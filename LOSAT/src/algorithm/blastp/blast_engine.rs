@@ -13248,7 +13248,8 @@ fn write_posts_as_made(
     prefetched: &mut report_prep::ReportedPrefetch,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
-    if posts_as_made(args) {
+    // A `-subject` set's results hold none (`Sparse`: taking from it would hold a piece each).
+    if posts_as_made(args) && !(prefetched.title_posts.is_empty() && prefetched.posts.is_empty()) {
         let title_posts = std::mem::take(&mut prefetched.title_posts);
         for (_, posts) in title_posts
             .into_iter()
@@ -14025,7 +14026,8 @@ impl CallShared<'_> {
         records: usize,
         make: impl FnOnce() -> report_prep::ReportLabels,
     ) -> Arc<report_prep::ReportLabels> {
-        let mut made = (self.report_labels.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut made =
+            (self.report_labels.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((_, labels)) = made.iter().find(|(count, _)| *count == records) {
             return labels.clone();
         }
@@ -14327,6 +14329,9 @@ struct CallPrefetch<'a> {
     /// (`CallShared::report_labels`).
     labels: Arc<report_prep::ReportLabels>,
     pairwise_hits: Option<Arc<Vec<PairwiseHit>>>,
+    /// The queries' counts of the hits found (psiblast's and rpsblast's calls, `None` for the
+    /// others): all 0 for the most results of a `-subject` set, held as their number.
+    psiblast_hits_found: Option<report_prep::Blanks<usize>>,
     output_format_start: Option<Instant>,
     query_warning_lines: report_prep::Blanks<Vec<u8>>,
     /// The queries' messages for the caller's observer (`report_prep::query_warning_lines`).
@@ -14355,7 +14360,6 @@ struct CallPrefetch<'a> {
 /// among them), held only where one is not (`report_prep::Sparse`): fields of `CallPrefetch`.
 #[derive(Default)]
 struct CallExtras {
-    psiblast_hits_found: Option<Vec<usize>>,
     kept: Option<Vec<Vec<u8>>>,
     phi_messages: Option<Vec<Vec<String>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
@@ -14367,7 +14371,6 @@ struct CallExtras {
 impl report_prep::Resting for CallExtras {
     fn is_resting(&self) -> bool {
         let CallExtras {
-            psiblast_hits_found,
             kept,
             phi_messages,
             phi_result_warnings,
@@ -14375,8 +14378,7 @@ impl report_prep::Resting for CallExtras {
             records_parsed,
             set_writes,
         } = self;
-        psiblast_hits_found.is_none()
-            && kept.is_none()
+        kept.is_none()
             && phi_messages.is_none()
             && phi_result_warnings.is_none()
             && subject_accessions.is_empty()
@@ -16481,6 +16483,7 @@ fn prefetch_call<'a>(
         psiblast_pssms: psiblast_pssms.map(Box::new),
         labels,
         pairwise_hits,
+        psiblast_hits_found: psiblast_hits_found.map(report_prep::Blanks::of),
         output_format_start,
         query_warning_lines: report_prep::Blanks::of(query_warning_lines),
         observed_messages,
@@ -16492,7 +16495,6 @@ fn prefetch_call<'a>(
         subject_kept,
         set_of_format: report_prep::Blanks::of(set_of_format),
         extras: report_prep::Sparse::of(CallExtras {
-            psiblast_hits_found,
             kept,
             phi_messages,
             phi_result_warnings,
@@ -16650,6 +16652,7 @@ fn report_call(
         psiblast_pssms,
         labels,
         pairwise_hits,
+        psiblast_hits_found,
         output_format_start,
         query_warning_lines,
         observed_messages,
@@ -16662,8 +16665,8 @@ fn report_call(
         set_of_format,
         extras,
     } = prefetched;
+    let psiblast_hits_found = psiblast_hits_found.map(report_prep::Blanks::into_vec);
     let CallExtras {
-        psiblast_hits_found,
         kept,
         phi_messages,
         phi_result_warnings,

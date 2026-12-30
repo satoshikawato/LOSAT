@@ -696,3 +696,30 @@ fn resting_walks_hold_no_heap_piece() {
     assert_eq!(walks.iter().count(), 2);
     assert!(walks[1].is_resting());
 }
+
+// Lists whose entries are all the resting value are held as their length (`Blanks`) and read back
+// as they were; any other entry holds the list.
+#[test]
+fn blank_lists_hold_their_length_only() {
+    let blank = Blanks::of(vec![Vec::<u8>::new(); 3]);
+    assert!(matches!(blank, Blanks::Blank(3)));
+    assert_eq!(blank.into_vec(), vec![Vec::<u8>::new(); 3]);
+    let held = Blanks::of(vec![0usize, 2, 0]);
+    assert!(matches!(held, Blanks::Held(_)));
+    assert_eq!(held.into_vec(), vec![0, 2, 0]);
+    assert!(matches!(Blanks::<usize>::of(Vec::new()), Blanks::Blank(0)));
+}
+
+// A call of one throw answer holds it in place (`FormatAnswers`), whichever it is.
+#[test]
+fn one_throw_answer_is_held_in_place() {
+    use crate::report::db_subject::{FormatAnswer, FormatAnswers, FormatThrow};
+    let one = FormatAnswers::one(FormatThrow::Unread);
+    assert_eq!(one.answers().len(), 1);
+    assert_eq!(one.answer_of(5), FormatAnswers::FIRST);
+    assert_eq!(one.run_throw(), FormatThrow::Unread);
+    assert_eq!(
+        one,
+        FormatAnswers::of_formats([FormatAnswer::from(FormatThrow::Unread)])
+    );
+}

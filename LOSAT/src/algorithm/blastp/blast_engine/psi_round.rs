@@ -2577,7 +2577,8 @@ fn search_delta_batch(
     // set's Seq-aligns, `DomainPrefetch`); with rounds the domain sections are formatted with no
     // prefetch, before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
-    let mut prefetched: Vec<(DeltaCall<'_>, _, _)> = Vec::with_capacity(held.len());
+    let mut prefetched: Vec<(DeltaCall<'_>, _, _)> =
+        Vec::with_capacity(held.len() * results.max(1));
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
     // The round's prefetch is one of the batch's results, all of its queries' and subjects', whose

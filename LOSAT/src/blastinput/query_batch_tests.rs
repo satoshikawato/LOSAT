@@ -3015,11 +3015,14 @@ fn a_repeat_is_counted_by_its_earlier_records_letters_at_its_ordinal() {
 /// A query without letters whose ids find one earlier record is a repeat as one with letters is
 /// (NCBI BLAST+ 2.17.0, rows `db.w14.*.empty.0`): its batch, without another repeat, is searched,
 /// and the query has that record's title and length, which the reader counts. Where its ids find
-/// two earlier records the batch stays refused.
+/// two earlier records the batch stays refused. An interval without letters (`-query_loc` starting
+/// one letter past the query's end) is one too.
 #[test]
 fn a_repeat_without_letters_is_shown_and_counted_as_its_earlier_record() {
-    use super::{repeat_counted_input, repeat_views};
-    use crate::blastinput::seq_range::QueryInput;
+    use super::{
+        add_repeat_views, repeat_counted_input, repeat_views, QueryScopeSpan, QueryScopes,
+    };
+    use crate::blastinput::seq_range::{cut_queries, QueryInput, SequenceRange};
     let fasta: &[u8] = b">q1 a\nMKV\n>Q1 b\n\n>q2 c\nMKV\n";
     for program in ["BLASTP", "BLASTN", "TBLASTX", "RPSBLAST", "DELTABLAST"] {
         assert_eq!(
@@ -3042,6 +3045,30 @@ fn a_repeat_without_letters_is_shown_and_counted_as_its_earlier_record() {
     assert_eq!(counted.input_lengths, [3, 3, 3]);
     let two: &[u8] = b">gb|A00001.1| a\nMKV\n>gi|5| b\nMKV\n>gi|5|gb|A00001.1| c\n\n";
     assert!(batch_refusal("BLASTP", &[two]).is_some());
+    let range = SequenceRange { from: 3, to: 9 };
+    let records = parsed_records(b">q1 a\nMKVLA\n>Q1 b\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_query_range(Some(range));
+    scopes.add_batch(&records, &[false; 2], 0).unwrap();
+    assert_eq!(
+        QueryScopes::repeats_in(Some(&scopes), 0..2),
+        [repeat_of(1, None, 0, 5)]
+    );
+    let searched = cut_queries(&records, &range).records;
+    let mut views = None;
+    add_repeat_views(
+        &mut views,
+        Some(&scopes),
+        (&records, &searched),
+        |query| query,
+        Some(&range),
+        (0..2, false),
+    );
+    let views = views.unwrap();
+    assert_eq!(
+        (&views[0].title[..], views[0].seq()),
+        (&b"a"[..], &b"LA"[..])
+    );
+    assert_eq!((&views[1].title[..], views[1].seq()), (&b"a"[..], &b""[..]));
 }
 
 /// NCBI's set-up of a repeat: the title of the earlier record, and the letters of the interval in

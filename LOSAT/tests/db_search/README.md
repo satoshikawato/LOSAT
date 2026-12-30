@@ -5075,7 +5075,7 @@ of `g`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
 ## `w14/`: a query whose id finds an earlier query of its batch (line RG-ID item W14)
 
-Inputs of the rows `db.w14.*` of `../db_search_manifest/<program>.w14.tsv`, frozen from NCBI BLAST+ 2.17.0 on 2026-12-29,
+Inputs of the rows `db.w14.*` of `../db_search_manifest/<program>.w14.tsv`, frozen from NCBI BLAST+ 2.17.0 on 2026-12-30,
 with `-parse_deflines` (but `db.w14.bp.nopd.0`). NCBI's scope finds the earlier query's Bioseq for a later query whose id
 matches, so title and length are the earlier query's; the id of a warning is the one in the later query's own Seq-loc
 (`blast_setup_cxx.cpp:532-545`, `blast_objmgr_tools.cpp:285-295`, `346-379`). The letters are those of `../q1c/pf1_<stem>`,

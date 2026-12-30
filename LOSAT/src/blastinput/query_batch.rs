@@ -2799,9 +2799,11 @@ pub(crate) fn repeat_counted_input(
 /// Whether NCBI's search of `program` goes on past the repeats `repeats` of a batch whose set-up
 /// keeps a valid context (`QueryScopes::add_batch_records`), so that LOSAT searches the batch as
 /// NCBI does (`RepeatQuery`). PSIBLAST's batches hold one query each, so its repeats are of an
-/// earlier batch and only a scope that spans the run (`-subject`, outfmt 5) meets them: NCBI BLAST+
-/// 2.17.0 searches a query read within its earlier record's letters there, and crashes (SIGSEGV)
-/// where one reads past their end (probe 4 of line RG-KB item 7d), whose batch stays refused.
+/// earlier batch and only a scope that spans the run (`-subject`, outfmt 5) meets them; but with
+/// `-phi_pattern` and one round (`PsiblastPhi::Local`) a batch holds the queries without letters
+/// before its query too, which may repeat each other. NCBI BLAST+ 2.17.0 searches a query read
+/// within its earlier record's letters, and crashes (SIGSEGV; exit 3 with `-phi_pattern`) where
+/// one reads past their end (probe 4 of line RG-KB item 7d), whose batch stays refused.
 /// DELTABLAST goes on to its PSSM engine, which fails a batch at its first query read past its
 /// earlier record's end (`read_deltablast_query_batches`).
 fn follows_repeats(program: &str, repeats: &[(usize, RepeatQuery)]) -> bool {

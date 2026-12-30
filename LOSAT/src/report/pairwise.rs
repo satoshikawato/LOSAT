@@ -4349,12 +4349,13 @@ struct BlastpSections<'a> {
 /// query's own Bioseq. An HSP of a subject whose Bioseq NCBI's scope does not get (`parsed`, by
 /// subject index: `ParsedSubject::empty_handle`) is left out, its hit counted among the first
 /// `num_alignments`. Each HSP is in the row of its own subject's Bioseq (`CAlnMix` tells its
-/// sequences apart by Bioseq handle; `HitRows`): the subjects shown in one hit (`joins`) share the hit's row where they are copies of one record (one
-/// Bioseq for NCBI's scope), but a `-subject` record is its own (`db_subject::joins_in_hit`), and
-/// so is a database sequence whose record or loads give a Bioseq of its own (a Seq-align id of
-/// its own handle, `db_subject::rank_own_bioseq_in_hit`, `loads`); a subject whose
-/// load gives the Bioseq that another subject loads as its own (`HitLoads::anchored_row`) puts
-/// its HSPs in that subject's row. `found`: the records that the report of the section's query
+/// sequences apart by Bioseq handle; `HitRows`): the subjects shown in one hit (`joins`) share the
+/// hit's row where they are copies of one record (one Bioseq for NCBI's scope), but a `-subject`
+/// record is its own (`db_subject::joins_in_hit`), and so is a database sequence whose record or
+/// loads give a Bioseq of its own (a Seq-align id of its own handle,
+/// `db_subject::rank_own_bioseq_in_hit`, `loads`); a subject whose load gives the Bioseq that
+/// another subject loads as its own (`HitLoads::anchored_row`) puts its HSPs in that subject's row.
+/// `found`: the records that the report of the section's query
 /// writes in its subjects' places (`FoundRecords`, as `section_hsps_of` reads them): a subject
 /// whose own record finds no Bioseq but whose Seq-align id the scope of the query finds as a query
 /// is that query's Bioseq there, and is not left out.

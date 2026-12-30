@@ -8219,14 +8219,15 @@ impl ListedTitles<'_> {
         Ok(shown_records)
     }
 
-    /// The parsed subject that the report of the call's query `query` writes for the subject of rank `rank`, which tells
-    /// whether its Bioseq handle is empty and the copies of one record: in a call that holds its
-    /// reports the subject's own record, which the walk of the held reports takes
-    /// (`db_subject::held_hits`), else the record of its holder or domain sequence (`shown`, as
-    /// `check_parsed_reports` keeps them) that every batch's reports write (`ShownRecords::call`,
-    /// ascending by rank, which `show_holders` puts in the subject's place) or those of the
-    /// query's batch (`ShownRecords::scoped`), else its own (`None` for a subject without parsed
-    /// Seq-ids). The one reading of the check of the joined hits (`check_joined_hits`).
+    /// The parsed subject that the report of the call's query `query` writes for the subject of
+    /// rank `rank`, which tells whether its Bioseq handle is empty and the copies of one record: in
+    /// a call that holds its reports the subject's own record, which the walk of the held reports
+    /// takes (`db_subject::held_hits`), else the record of its holder or domain sequence (`shown`,
+    /// as `check_parsed_reports` keeps them) that every batch's reports write
+    /// (`ShownRecords::call`, ascending by rank, which `show_holders` puts in the subject's place)
+    /// or those of the query's batch (`ShownRecords::scoped`), else its own (`None` for a subject
+    /// without parsed Seq-ids). The one reading of the check of the joined hits
+    /// (`check_joined_hits`).
     pub(super) fn written_subject<'s>(
         &'s self,
         (shown, loads): (&'s ShownRecords, &HitLoads),

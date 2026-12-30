@@ -13586,17 +13586,8 @@ impl HitLoads {
                 let own_throws =
                     |key: usize| parsed(key).is_some_and(|other| other.lookup_throws().is_some());
                 if found(first) {
-                    let keys: Vec<usize> = keys.collect();
-                    let load = |joined: &ParsedSubject| walk.load(joined);
-                    let (joined, _) = loads.load_joined(
-                        (first, &keys),
-                        load,
-                        (&parsed, row_reads),
-                        (&loaded, true),
-                        run,
-                    );
-                    loaded.extend(joined.iter().copied());
-                    for key in keys.into_iter().filter(|key| !joined.contains(key)) {
+                    let reads = (&parsed, row_reads);
+                    for key in loads.load_hsps((first, keys), walk, reads, &mut loaded, run) {
                         if first_unit(key) || found(key) {
                             found_keys.insert(key);
                         } else if own_throws(key) {
@@ -13614,18 +13605,9 @@ impl HitLoads {
                 if !loads_it {
                     // No row of the first's record reads it: no load, so nothing is held or
                     // thrown for it; its joined subjects whose rows read them load.
-                    let keys: Vec<usize> = keys.collect();
-                    let load = |joined: &ParsedSubject| walk.load(joined);
-                    let (joined, _) = loads.load_joined(
-                        (first, &keys),
-                        load,
-                        (&parsed, row_reads),
-                        (&loaded, true),
-                        run,
-                    );
-                    loaded.extend(joined.iter().copied());
                     let first_throws = subject.lookup_throws().is_some();
-                    for key in keys.into_iter().filter(|key| !joined.contains(key)) {
+                    let reads = (&parsed, row_reads);
+                    for key in loads.load_hsps((first, keys), walk, reads, &mut loaded, run) {
                         let throws = if first_unit(key) {
                             first_throws
                         } else {
@@ -13681,21 +13663,10 @@ impl HitLoads {
                         loads.note_own(first, answer, subject);
                     }
                     // The `Hit`'s HSPs load its joined subjects (`HitLoads::load_joined`).
-                    let keys: Vec<usize> = keys.collect();
-                    let load = |joined: &ParsedSubject| walk.load(joined);
-                    let (joined, _) = loads.load_joined(
-                        (first, &keys),
-                        load,
-                        (&parsed, row_reads),
-                        (&loaded, true),
-                        run,
-                    );
+                    let reads = (&parsed, row_reads);
+                    let others = loads.load_hsps((first, keys), walk, reads, &mut loaded, run);
                     loaded.insert(first);
-                    loaded.extend(joined.iter().copied());
-                    for key in keys
-                        .into_iter()
-                        .filter(|&key| key != first && !joined.contains(&key))
-                    {
+                    for key in others.into_iter().filter(|&key| key != first) {
                         if found(key) {
                             found_keys.insert(key);
                         } else if !first_unit(key) && own_throws(key) {
@@ -13722,24 +13693,13 @@ impl HitLoads {
                     ended.set(true);
                 }
                 // A `Hit` that its `catch` writes goes on to its HSPs (`HitLoads::load_joined`).
-                let keys: Vec<usize> = keys.collect();
-                let (joined, _) = if thrown {
-                    (Vec::new(), Vec::new())
+                let others = if thrown {
+                    keys.collect()
                 } else {
-                    let load = |joined: &ParsedSubject| walk.load(joined);
-                    loads.load_joined(
-                        (first, &keys),
-                        load,
-                        (&parsed, row_reads),
-                        (&loaded, true),
-                        run,
-                    )
+                    let reads = (&parsed, row_reads);
+                    loads.load_hsps((first, keys), walk, reads, &mut loaded, run)
                 };
-                loaded.extend(joined.iter().copied());
-                for key in keys
-                    .into_iter()
-                    .filter(|&key| key != first && !joined.contains(&key))
-                {
+                for key in others.into_iter().filter(|&key| key != first) {
                     if found(key) {
                         found_keys.insert(key);
                     } else {
@@ -14079,6 +14039,27 @@ impl HitLoads {
             }
             _ => {}
         }
+    }
+
+    /// [`HitLoads::load_joined`] of a `Hit` of a report's own walk: adds what its HSPs read to
+    /// `loaded` and returns the other subjects of `keys`.
+    fn load_hsps<'p>(
+        &mut self,
+        (first, keys): (usize, impl Iterator<Item = usize>),
+        walk: &mut ScopeWalk,
+        reads: (
+            &impl Fn(usize) -> Option<&'p ParsedSubject>,
+            impl Fn(usize) -> bool,
+        ),
+        loaded: &mut rustc_hash::FxHashSet<usize>,
+        run: RunThrow,
+    ) -> Vec<usize> {
+        let mut keys: Vec<usize> = keys.collect();
+        let load = |joined: &ParsedSubject| walk.load(joined);
+        let (joined, _) = self.load_joined((first, &keys), load, reads, (&*loaded, true), run);
+        keys.retain(|key| !joined.contains(key));
+        loaded.extend(joined);
+        keys
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153, 270-285

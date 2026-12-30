@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT } from 'losat/domain';
-import { DIAGNOSTICS_STREAM, HITS_STREAM, type OutputStream } from 'losat/ports';
+import { DIAGNOSTICS_STREAM, HITS_STREAM, SUBJECT_SCORES_STREAM, type OutputStream } from 'losat/ports';
 import { hspRecordBounds, type HspRecordBounds } from '../../src/domain/saved-hsp-records';
 import { SESSION_STREAMS, writeSession, type SessionBlocks, type SessionManifest, type SessionRun, type SessionStream } from '../../src/domain/saved-session';
 import { SessionFileReader } from '../../src/domain/saved-session-reader';
@@ -17,7 +17,7 @@ import { BLOCKS, bytesOf, hsp, lines, MANIFEST, readBlock, RUN_1, RUN_2 } from '
 import { NodeInflater } from './support/node-inflater';
 
 const STREAMS: Readonly<Record<SessionStream, OutputStream>> = {
-  out0: 0, out6: 6, out7: 7, outcustom: CUSTOM_OUTPUT, arch: ARCHIVE_STREAM, hits: HITS_STREAM, diagnostics: DIAGNOSTICS_STREAM,
+  out0: 0, out6: 6, out7: 7, outcustom: CUSTOM_OUTPUT, arch: ARCHIVE_STREAM, hits: HITS_STREAM, scores: SUBJECT_SCORES_STREAM, diagnostics: DIAGNOSTICS_STREAM,
 };
 const textOf = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 const MiB = 1024 * 1024;
@@ -73,9 +73,9 @@ async function load(data: DataService, file: Blob, prefix = 'loaded'): Promise<r
           await data.openSavedRuns(manifest.runs.map((run, k) => ({ runId: ids[k]!, blocks: run.blocks })));
           runIds = ids;
         } else if (event.type === 'data' && event.block.block.kind === 'stream') {
-          await data.appendSavedRun(runIds[event.block.run - 1]!, event.block.block.stream, event.bytes.slice());
+          await data.appendSavedRun(runIds[event.block.block.run - 1]!, event.block.block.stream, event.bytes.slice());
         } else if (event.type === 'run-end') {
-          const problem = await data.checkSavedRun(runIds[event.run - 1]!, hspRecordBounds(manifest!.runs[event.run - 1]!));
+          const problem = await data.checkSavedRun(runIds[event.run - 1]!, hspRecordBounds(manifest!, manifest!.runs[event.run - 1]!));
           if (problem !== undefined) throw new Error(`run ${event.run}: ${problem}`);
         }
       }
@@ -95,7 +95,7 @@ async function fileOf(parts: AsyncIterable<Uint8Array>): Promise<Blob> {
 }
 
 /** A run of `hits` alone (its other streams are empty), and its bounds. */
-const hitsOnly = (hits: string): SessionBlocks => ({ out0: 0, out6: 0, out7: 0, hits: bytesOf(hits).length, diagnostics: 0 });
+const hitsOnly = (hits: string): SessionBlocks => ({ out0: 0, out6: 0, out7: 0, hits: bytesOf(hits).length, scores: 0, diagnostics: 0 });
 const record = (over: Readonly<Record<string, unknown>> = {}) => hsp({ out6: null, out0: null, ...over });
 const bounds = (count: number, over: Partial<HspRecordBounds> = {}): HspRecordBounds => ({ count, queries: 1, subjects: 1, out0: 0, out6: 0, ...over });
 const READS = (data: DataService, runId: string): readonly (() => Promise<unknown>)[] => [
@@ -103,7 +103,6 @@ const READS = (data: DataService, runId: string): readonly (() => Promise<unknow
   () => data.readOutputRange(runId, 0, 0, 0),
   () => data.getOutputFile(runId, 0, 'x', 'text/plain'),
   () => data.readHits(runId),
-  () => data.readHspRecords(runId, []),
   () => data.readHitTable(runId),
   () => data.readDiagnostics(runId),
   () => data.savedStreams(runId),
@@ -142,8 +141,8 @@ describe('loading the runs of a session file', () => {
     await search(saving, 'two', textsOf(RUN_2, 2));
     const ids = ['one', 'two'];
     const file = await fileOf(
-      writeSession(MANIFEST, [], (block, start, end) =>
-        block.block.kind === 'stream' ? saving.readSavedStream(ids[block.run - 1]!, block.block.stream, start, end) : readBlock(block, start, end),
+      writeSession(MANIFEST, (block, start, end) =>
+        block.block.kind === 'stream' ? saving.readSavedStream(ids[block.block.run - 1]!, block.block.stream, start, end) : readBlock(block, start, end),
       ),
     );
     // Reads of 64 bytes, so that the lines of the HSP records lie across them.
@@ -161,7 +160,7 @@ describe('loading the runs of a session file', () => {
       expect(await data.readHitTable(loaded)).toEqual(await saving.readHitTable(saved));
       expect(await data.readDiagnostics(loaded)).toBe(await saving.readDiagnostics(saved));
     }
-    expect((await data.readHspRecords(one!, [2, 0])).map((hit) => [hit.index, hit.q_idx])).toEqual([[2, 1], [0, 0]]);
+    expect((await data.readHits(one!)).map((hit) => [hit.index, hit.q_idx])).toEqual([[0, 0], [1, 0], [2, 1]]);
     // An output of no bytes is one that the run has.
     expect(await data.readOutput(one!, CUSTOM_OUTPUT)).toEqual(new Uint8Array(0));
     expect(await (await data.getOutputFile(one!, ARCHIVE_STREAM, 'a.asn', 'text/plain')).text()).toBe('Blast4-archive');
@@ -261,11 +260,11 @@ describe('loading the runs of a session file', () => {
     const data = service(store);
     await search(data, 'searched', textsOf(RUN_2, 2));
     const before = store.usage();
-    const three: SessionManifest = { ...MANIFEST, candidates: false, runs: [RUN_1, RUN_2, { ...RUN_2, number: 6 }] };
+    const three: SessionManifest = { ...MANIFEST, runs: [RUN_1, RUN_2, { ...RUN_2, number: 6 }] };
     const file = (third: string) =>
       fileOf(
-        writeSession(three, undefined, (block, start, end) => {
-          if (block.run < 3) return readBlock(block, start, end);
+        writeSession(three, (block, start, end) => {
+          if (!block.name.startsWith('run3')) return readBlock(block, start, end);
           const name = block.name.replace('run3', 'run2');
           return Promise.resolve(bytesOf(name === 'run2.hits' ? third : BLOCKS[name]!).subarray(start, end));
         }),
@@ -307,7 +306,7 @@ describe('loading the runs of a session file', () => {
   ])('refuses %s, and keeps nothing of the run', async (_, sent, message) => {
     const store = new MemoryBlockStore();
     const data = service(store);
-    await data.openSavedRuns([{ runId: 'r', blocks: { out0: 3, out6: 2, out7: 0, hits: 0, diagnostics: 0 } }]);
+    await data.openSavedRuns([{ runId: 'r', blocks: { out0: 3, out6: 2, out7: 0, hits: 0, scores: 0, diagnostics: 0 } }]);
     const calls = sent.map(([stream, text]) => () => data.appendSavedRun('r', stream, bytesOf(text)));
     for (const call of calls.slice(0, -1)) await call();
     await expect(calls.at(-1)!()).rejects.toThrow(message);
@@ -322,7 +321,7 @@ describe('loading the runs of a session file', () => {
   ])('refuses a run with %s', async (_, sent, message) => {
     const store = new MemoryBlockStore();
     const data = service(store);
-    await data.openSavedRuns([{ runId: 'r', blocks: { out0: 3, out6: 0, out7: 0, hits: 0, diagnostics: 2 } }]);
+    await data.openSavedRuns([{ runId: 'r', blocks: { out0: 3, out6: 0, out7: 0, hits: 0, scores: 0, diagnostics: 2 } }]);
     for (const [stream, text] of sent) await data.appendSavedRun('r', stream, bytesOf(text));
     await expect(data.checkSavedRun('r', bounds(0))).rejects.toThrow(message);
     expect(store.usage()).toBe(0);

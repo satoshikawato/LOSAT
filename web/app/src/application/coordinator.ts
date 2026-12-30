@@ -13,7 +13,9 @@
 // included records with their IDs and lengths, which the engine checks at `register`.
 import {
   ARCHIVE_STREAM,
+  countsEnds,
   failureText,
+  recordKeys,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
   type DirectoryFile,
@@ -32,6 +34,7 @@ import {
   RunCancelledError,
   runFilesOf,
   runOutputFailedOf,
+  type EngineDownloadProgress,
   type EngineGateway,
   type EngineInput,
   type EnginePhase,
@@ -39,10 +42,13 @@ import {
   type ProgramDescription,
   type StartResult,
   type ToolEngine,
+  type ToolInputShare,
+  type ToolRunOptions,
   type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
-import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv } from '../domain/argv';
+import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv, type CommandInputs } from '../domain/argv';
+import { changedFileMessage } from '../domain/chosen-file';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
 import {
   archiveFileName,
@@ -61,10 +67,12 @@ import {
 } from '../domain/output-format';
 import {
   isTerminal,
-  type ConffileSnapshot,
+  type CountsSnapshot,
   type DatabaseSnapshot,
   type InputPart,
   type InputSnapshot,
+  type NamedFileSnapshot,
+  type OptionFileSnapshot,
   type QueryFileSnapshot,
   type RunRecord,
   type RunSnapshot,
@@ -73,20 +81,52 @@ import {
   type ToolOutputEntry,
   type ToolRunRecord,
   type ToolRunSnapshot,
+  searchedProgram,
 } from '../domain/run';
-import { primaryBlastDb } from '../domain/blast-db';
+import { databaseFilesHaveIds, primaryBlastDb } from '../domain/blast-db';
+import {
+  DATABASE_INFO_BYTES,
+  databaseAliasPrefix,
+  databaseArgv,
+  databaseFiles,
+  databaseOutputLimit,
+  infoArgv,
+  infoVolumes,
+  volumeStartArgv,
+  volumeStartFiles,
+  volumeStarts,
+  type DatabaseRun,
+  type DatabaseSequences,
+  type MadeFile,
+} from '../domain/database-letters';
+import { programOfReport } from '../domain/programs';
 import { tarArchive } from '../domain/tar';
-import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
+import { negativeList } from '../domain/made-seqids';
+import {
+  alignmentsFormatterArgv,
+  handedOverRunFiles,
+  isCountsOutputFile,
+  madeFormatterArgv,
+  maskDataName,
+  runFileNames,
+  seqIdsFormatterArgv,
+  toolFileOptionLabel,
+  toolInputNames,
+} from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
-import { registryName, unreadableConffile } from './conffile';
-import { archiveOf, isToolRun, keptOutputOf } from './run-kept';
+import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyName, unreadableFile } from './conffile';
+import { BlastdbcmdRefusal, BlastdbcmdTooLarge, readDatabaseRuns, type DatabaseOutput } from './database-reading';
+import { archiveOf, formatSourceOf, isToolRun, keptOutputOf, type ArchiveProblem, type RunArchive } from './run-kept';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
+
+/** Files made for a blastdbcmd (`databaseFiles`, `volumeStartFiles`), as files of its directory. */
+const madeFiles = (made: readonly MadeFile[]): DirectoryFile[] => made.map(({ name, bytes }) => ({ name, file: new Blob([bytes]) }));
 
 /**
  * One input of a search: dataset revisions of the data layer (the search form's sources,
@@ -99,6 +139,8 @@ export type SequenceInput =
       readonly dataset: {
         /** The user's file name, for the user's file as given (no `from`); a made input has none: the coordinator names it. */
         readonly name?: string;
+        /** The name that a compressed file has when it is decompressed (`InputSnapshot.plainName`). */
+        readonly plainName?: string;
         readonly revisionIds: readonly string[];
         /** What a file that LOSAT makes (pasted text, several files, a file with records left out) is made of. */
         readonly from?: readonly InputPart[];
@@ -113,6 +155,8 @@ export interface SearchRequest {
   readonly query?: SequenceInput;
   /** File-based query metadata (`-in_pssm` or `-in_msa`); when present, `query` is omitted and `files` mounts the query file. */
   readonly queryFile?: QueryFileSnapshot;
+  /** Metadata of the files of the program's own options (`-phi_pattern`), which `files` mounts. */
+  readonly optionFiles?: readonly OptionFileSnapshot[];
   /** FASTA subject input (`-subject`); omitted when searching a local BLAST database (`database`). */
   readonly subject?: SequenceInput;
   /** Local BLAST database metadata (`-db`); when present, `subject` is omitted and `files` mounts the database folder. */
@@ -141,6 +185,8 @@ export interface SearchRequest {
    * the name that the engine's start reads of the argv. Not used by an argv without `-conffile`.
    */
   readonly conffile?: File;
+  /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
+  readonly strategy?: File;
 }
 
 export interface ToolDirectoryFile {
@@ -154,6 +200,11 @@ export interface ToolRequest {
   readonly stage: ToolStage;
   readonly argv: readonly string[];
   readonly directory: readonly ToolDirectoryFile[];
+  /**
+   * The `BLASTDB` of the run's command (`ToolRunSnapshot.blastdb`): for Format Archive on the archive of a search of this
+   * session, the search's (`Coordinator.archiveReadsOf`), as a format made from that archive has it.
+   */
+  readonly blastdb?: string;
   readonly prints?: PrintedKind;
   /** A masking run's `-outfmt` default from `-xmlhelp` (`maskOutfmtDefault`); the run keeps it for its mask data. */
   readonly outfmtDefault?: string;
@@ -165,6 +216,8 @@ export interface SearchRunView {
   readonly snapshot: RunSnapshot;
   readonly status: RunStatus;
   readonly record: RunRecord;
+  /** How much came of the engine's files that the run waits for; none once it has them. */
+  readonly engineDownload?: EngineDownloadProgress | undefined;
   readonly result?: ResultSetRef;
 }
 
@@ -172,6 +225,10 @@ export interface ToolRunView {
   readonly snapshot: ToolRunSnapshot;
   readonly status: RunStatus;
   readonly record: ToolRunRecord;
+  /** The share of the bytes of its input that the run has read, in whole percent; none for a run that has no true one (`toolInputNames`). */
+  readonly inputRead?: number;
+  /** As a search's (`SearchRunView.engineDownload`). */
+  readonly engineDownload?: EngineDownloadProgress | undefined;
   readonly result?: undefined;
 }
 
@@ -223,18 +280,43 @@ export interface MaskDataHandover {
 export interface SessionArchiveEntry {
   readonly runId: string;
   readonly runNumber: number;
-  readonly program: ProgramId;
+  /** The program that searched (`searchedProgram`); undefined where nothing tells it. */
+  readonly program: ProgramId | undefined;
   readonly name: string;
 }
 
-/** The archive of `run` as Format Archive's archive: a completed search whose archive is stored (`archiveOf`). */
+/**
+ * What the engine says of the -outfmt of the program that searched in `run` (`searchedProgram`), once it is read. While nothing
+ * tells that program, or for a run that named none, the argv's program stands for it.
+ */
+export function outfmtsOfRun(outfmts: AppState['outfmts'], run: RunView): ProgramOutfmts | undefined {
+  return outfmts?.[searchedProgram(run) ?? run.snapshot.program];
+}
+
+/** The bytes of a report in which `programOfReport` looks for the program: past the head of a page of -html. */
+const REPORT_START_BYTES = 1024;
+
+/**
+ * What blast_formatter is given beside the archive of a search (WUX-3 design §5.2), under the names that the search gave
+ * them: the files given to the search that it keeps for its archive (its database, filter lists, -filtering_db, a PSSM or
+ * MSA query) and its registry file under its -conffile name, and the search's `BLASTDB` (`Coordinator.archiveReadsOf`).
+ * The Download's blastdbcmd reads the search's database with them too (`Coordinator.lettersTurn`).
+ */
+export interface ArchiveReads {
+  readonly files: readonly DirectoryFile[];
+  readonly blastdb?: string;
+  /** The name of the registry file among `files`: the search's -conffile, which a blastdbcmd on them names as the search did. */
+  readonly conffile?: string;
+}
+
+/** The archive of `run` as Format Archive's archive: a completed search whose archive blast_formatter can read (`archiveOf`). */
 export function sessionArchiveOf(run: AnyRunView): SessionArchiveEntry | undefined {
   if (isToolRun(run)) return undefined;
   const archive = archiveOf(run);
-  // A lost archive is not offered, as a failed output is not (WUX-3 design §5.3).
-  if (archive === undefined || 'lost' in archive) return undefined;
-  const { runId, number, program } = run.snapshot;
-  return { runId, runNumber: number, program, name: archiveFileName(run.snapshot) };
+  // A lost archive is not offered, as a failed output is not (WUX-3 design §5.3), nor one that blast_formatter cannot read.
+  if (archive === undefined || !('output' in archive)) return undefined;
+  const { runId, number } = run.snapshot;
+  return { runId, runNumber: number, program: searchedProgram(run), name: archiveFileName(run.snapshot) };
 }
 
 /**
@@ -254,11 +336,22 @@ export interface MadeOutput {
   readonly stdoutSize: number;
   /** The files that blast_formatter wrote: for 13 and 14 (`-out results`), the one ZIP file of them that the engine gives, `results.zip`. */
   readonly files: readonly StoredToolFile[];
+  /**
+   * Of the outfmt 0 text of every subject (`Coordinator.alignments`) of a run with a negative list: blast_formatter's rows
+   * of each HSP's subject Seq-ids from the same archive (`seqIdsFormatterArgv`, domain/made-seqids.ts), the tool run that
+   * holds them and the size of its standard output. Absent without a list, or where blast_formatter refused them.
+   */
+  readonly seqIds?: { readonly id: string; readonly stdoutSize: number };
 }
 
 /** The `BLASTDB=<folders>` of a run's commands (`commandWords`, `madeCommandWords`), where its database has one. */
 export function runCommandEnv(snapshot: RunSnapshot): CommandEnv | undefined {
   return snapshot.database?.blastdbEnv ? { blastdb: snapshot.database.blastdbEnv } : undefined;
+}
+
+/** A run's inputs as its commands know them (`CommandInputs`): what each holds, and a compressed one's name decompressed. */
+export function runCommandInputs(snapshot: RunSnapshot): CommandInputs {
+  return { query: snapshot.query, subject: snapshot.subject };
 }
 
 /**
@@ -268,7 +361,7 @@ export function runCommandEnv(snapshot: RunSnapshot): CommandEnv | undefined {
  * blast_formatter's). Run details shows the run's own command alone (`ownRunOutput`).
  */
 export function formatCommand(snapshot: RunSnapshot, served: FormatServed): readonly (readonly string[])[] {
-  return served.kind === 'made' ? served.command : [commandWords(snapshot.argv, served.output, runCommandEnv(snapshot))];
+  return served.kind === 'made' ? served.command : [commandWords(snapshot.argv, served.output, runCommandEnv(snapshot), runCommandInputs(snapshot))];
 }
 
 /**
@@ -283,7 +376,42 @@ export function madeFormat(
 ): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
   const archiveName = archiveFileName(snapshot);
   const argv = madeFormatterArgv(snapshot.argv, archiveName, value, description, snapshot.conffile?.name);
-  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot)) };
+  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot), runCommandInputs(snapshot)) };
+}
+
+/**
+ * blast_formatter's argv that makes the outfmt 0 text of every subject of a run from its archive, from which the results
+ * screen reads the headings and alignments that the run's stored outfmt 0 does not hold (`Coordinator.alignments`,
+ * `alignmentsFormatterArgv`: `-num_alignments alignments`), and the steps of its command, as `madeFormat`.
+ */
+export function madeAlignments(
+  snapshot: RunSnapshot,
+  alignments: number,
+  description: ToolDescription,
+): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
+  const archiveName = archiveFileName(snapshot);
+  const argv = alignmentsFormatterArgv(snapshot.argv, archiveName, alignments, description, snapshot.conffile?.name);
+  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot), runCommandInputs(snapshot)) };
+}
+
+/**
+ * Why nothing is made from a run's archive (`Coordinator.format`, `Coordinator.alignments`): the run has no outputs, keeps
+ * no archive or lost it, or blast_formatter refused (its words on standard error). It is the run's answer: asking again
+ * gives it again, and runs no tool. A cancel or a failure of the page's side is none: a later request makes it again.
+ */
+export class NotMadeError extends Error {}
+
+/** The stored archive of a run (`of`: `archiveOf`, or `formatSourceOf` a value), or why it cannot be read (`NotMadeError`): the one check of `getArchiveFile`, `format` and `alignments`. */
+function storedArchive(
+  view: SearchRunView | undefined,
+  of: (run: SearchRunView) => RunArchive | undefined = archiveOf,
+): Exclude<RunArchive, ArchiveProblem> | NotMadeError {
+  if (view?.result === undefined) return new NotMadeError('run has no outputs');
+  const archive = of(view);
+  if (archive === undefined) return new NotMadeError(`run ${view.snapshot.number} keeps no archive`);
+  if ('lost' in archive) return new NotMadeError(`the archive of run ${view.snapshot.number} is not stored`);
+  if ('unreadable' in archive) return new NotMadeError(archive.unreadable);
+  return archive;
 }
 
 /**
@@ -296,6 +424,40 @@ export interface FormatJobView {
   readonly runNumber: number;
   readonly value: string;
   readonly startedAt?: number;
+  /**
+   * The outfmt 0 text from which the results screen reads the headings and alignments of the subjects that the run's
+   * stored outfmt 0 does not hold (`Coordinator.alignments`): none of the run's outputs, so the Outputs and "Download
+   * All" leave it out; a run that waits for it says so (`Waiting for the alignments of run N`).
+   */
+  readonly alignments?: true;
+}
+
+/**
+ * Which job of `AppState.formats` a cancel ends (`Coordinator.cancelFormat`): an output of the run (its -outfmt value), or
+ * the results screen's outfmt 0 text of the run (`alignments`), as `FormatJobView` shows it.
+ */
+export type FormatJobKey = Pick<FormatJobView, 'runId' | 'value' | 'alignments'>;
+
+/**
+ * A turn of the engine for the letters of runs' databases (`Coordinator.lettersTurn`), waiting for the engine or having
+ * it: the run whose database is read, and when it got the engine (`startedAt`).
+ */
+export interface LettersJobView {
+  readonly runId: string;
+  readonly runNumber: number;
+  readonly startedAt?: number;
+}
+
+/** The engine, kept for the letters of runs' databases (`Coordinator.lettersTurn`). */
+export interface LettersTurn {
+  /**
+   * Reads the sequences of `runs` (domain/database-letters.ts, of one database) from the database of the completed `-db` run
+   * `runId`, which may be another one each time, by blastdbcmd (application/database-reading.ts, `readDatabaseRuns`): for each
+   * run in turn, the letters of its `wanted` and its sequences' titles. One reading at a time.
+   */
+  read(runId: string, runs: readonly DatabaseRun[]): AsyncIterable<DatabaseSequences>;
+  /** Gives the engine back to the queue, once a blastdbcmd that runs is stopped. */
+  end(): void;
 }
 
 /** What `Coordinator.formatted` knows of -outfmt `value` of a run without making it: served, refused, or not made yet. */
@@ -307,6 +469,10 @@ export interface AppState {
   readonly storage?: StorageInfo;
   /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
   readonly formats?: readonly FormatJobView[];
+  /** The self-test has the engine (`withEngine`), and a run waits for it meanwhile. `running` as for a run: the engine has started a search of it. */
+  readonly selfTest?: Extract<RunStatus, 'preparing' | 'running'> | undefined;
+  /** The turns of the engine for letters from runs' databases (`lettersTurn`), in the order they were asked; none when nothing is read. */
+  readonly letters?: readonly LettersJobView[];
   /**
    * What the engine's *describe* of each program says of its -outfmt (`ProgramOutfmts`: its numbers, its columns, whether
    * it reads `delim=`), once read: recorded from the describe that queueing a run asks (`taskOfArgv`) or that the Outputs
@@ -320,7 +486,7 @@ export interface AppState {
 export interface CoordinatorDeps {
   readonly engine: EngineGateway & Partial<ToolEngine>;
   readonly data: DataGateway;
-  readonly downloader: Downloader;
+  readonly downloader: Pick<Downloader, 'save' | 'saveBlob'>;
   readonly now: () => number;
   readonly newRunId: () => string;
   /** The lower-case hex SHA-256 of bytes (the package's `sha256Hex`), for the registry file of a snapshot. */
@@ -342,11 +508,14 @@ export interface CoordinatorDeps {
 /**
  * Whether a request was queued, or why not: `'argv'` for an invalid or unstartable request (the engine's
  * validation or start, or missing/unreadable inputs), `'counts'` for a transient saved-counts lock or
- * replaced-file refusal (`holdCounts`, not a property of the draft's argv).
+ * replaced-file refusal (`holdCounts`, not a property of the draft's argv), `'unavailable'` when a part of LOSAT could
+ * not be loaded or stopped, so that nothing was found out about the request.
  */
 type Queued =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: 'argv' | 'counts'; readonly message: string };
+  | { readonly ok: false; readonly reason: 'argv' | 'counts'; readonly message: string }
+  /** `problem`: what is unavailable, without the remedy that `message` gives. */
+  | { readonly ok: false; readonly reason: 'unavailable'; readonly message: string; readonly problem: string };
 export type EnqueueResult = Queued & { readonly runId?: string };
 export type EnqueueAllResult = Queued & { readonly runIds?: readonly string[] };
 
@@ -363,7 +532,7 @@ export class Coordinator {
   private readonly queue: string[] = [];
   private readonly cancelRequested = new Set<string>();
   /**
-   * Run inputs of dataset revisions, by the revisions (snapshotInput). An entry outlives the
+   * Run inputs of dataset revisions, by the revisions (runInput). An entry outlives the
    * sources of its revisions and shares its bytes with the snapshots that use it; an operation
    * that removes runs must remove the entries that no run uses.
    */
@@ -371,20 +540,26 @@ export class Coordinator {
   /**
    * The bytes of the registry file of each queued or running run whose argv has `-conffile` (read at
    * enqueue, shared by a group), by run: the run's input until it ends, and kept with a completed run that keeps its
-   * archive for the outputs made from it (`format`; WUX-3 design §5.2), as its directory is (`runDirectories`); its snapshot keeps the
+   * archive for the outputs made from it (`format`; WUX-3 design §5.2), and with every completed `-db` run for the letters
+   * of its subjects (`lettersTurn`, `archiveReads`), as its directory is (`runDirectories`); its snapshot keeps the
    * name, the size and the SHA-256.
    */
   private readonly conffiles = new Map<string, Blob>();
+  /** The bytes of the search strategy file of each queued or running run whose argv has `-import_search_strategy`, by run. */
+  private readonly strategies = new Map<string, Blob>();
   /**
    * Read-only directory files of search runs (`-db`, filter lists, `-filtering_db`): held while a run is queued or running,
    * and kept with a completed run that keeps its archive for the outputs made from it (`format`; WUX-3 design §5.2),
-   * which read the database. They are `File` references, not copies; any other run lets them go when it ends.
+   * which read the database, and with every completed `-db` run for the letters of its subjects (`lettersTurn`). They
+   * are `File` references, not copies; any other run lets them go when it ends.
    */
   private readonly runDirectories = new Map<string, readonly DirectoryFile[]>();
   /** The outputs made or being made from runs' archives (`format`), by run and -outfmt value (`madeKey`). */
   private readonly made = new Map<string, MadeJob>();
   /** The jobs of `made` in the queue or running, by their id in the queue (`queue`, `active`). */
   private readonly formatJobs = new Map<string, MadeJob>();
+  /** The turns for letters from runs' databases (`lettersTurn`) in the queue or having the engine, by their id in the queue. */
+  private readonly lettersJobs = new Map<string, LettersJob>();
   /** blast_formatter's description, once read (`formatterDescription`): its options' order and defaults. */
   private formatterDescribed: Promise<ToolDescription> | undefined;
   /** The engine's describes of programs being asked for their -outfmt (`programOutfmts`), by program, until each settles. */
@@ -396,6 +571,8 @@ export class Coordinator {
   /** The releases of the saved-counts locks that each queued or running run holds (holdCounts), by run. */
   private readonly countsHolds = new Map<string, () => void>();
   private active: string | undefined;
+  /** The job that the engine started last: the active one, once the engine is loaded for it. */
+  private started: string | undefined;
   /**
    * Ends the active run's wait for the staging of its outputs, for its search or for the commit of its results with an
    * error: a cancel while it is preparing or its results are organized (cancel), or the end of the Data worker
@@ -432,26 +609,63 @@ export class Coordinator {
     return turn;
   }
 
-  /** Validates and queues one tool run in the shared queue. */
-  async enqueueTool(request: ToolRequest): Promise<EnqueueResult> {
-    const result = await this.enqueueToolAll([request]);
+  /** Validates and queues one tool run in the shared queue (`onQueued`: as in enqueueToolAll). */
+  async enqueueTool(request: ToolRequest, onQueued?: (runId: string) => void): Promise<EnqueueResult> {
+    const result = await this.enqueueToolAll([request], onQueued === undefined ? undefined : (runIds) => onQueued(runIds[0]!));
     return result.ok ? { ok: true, runId: result.runIds![0]! } : result;
   }
 
-  /** Validates every tool request and queues them together in the single queue shared with searches. */
-  async enqueueToolAll(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
+  /**
+   * Validates every tool request and queues them together in the single queue shared with searches. `onQueued` gets the runs'
+   * ids in the step that puts them into the state, before the first can start, so that the caller follows its runs from their
+   * first state (Make database, which must not take its own run for one that it waits for); the result comes later.
+   */
+  async enqueueToolAll(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to run.' };
-    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests));
+    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests, onQueued));
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
 
-  /** Whether a search or tool run is currently executing on the Engine worker. */
+  /** Whether a search, a tool run or the self-test (`withEngine`) has the engine. */
   isBusy(): boolean {
     return this.active !== undefined;
   }
 
-  private async enqueueToolInTurn(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
+  /** Whether the engine has started that job, which shows that LOSAT works: until then its engine file may still not download. */
+  hasStarted(): boolean {
+    return this.active !== undefined && this.active === this.started;
+  }
+
+  /**
+   * Runs `task` with the engine to itself: the self-test (application/self-test.ts), which is no run, so that `AppState`
+   * says only that it runs (`selfTest`). It has the engine as a run has it (`active`): what is asked meanwhile waits in the queue, and starts
+   * when it ends. `task` calls `onStart` when the engine has started a search of it. False, and nothing runs, while anything
+   * has the engine or waits for it: whatever its kind, a job waits only behind an active one (`pump`). The end of the Data
+   * worker aborts `stop`, as it ends a run (`dataWorkerEnded`).
+   */
+  async withEngine(stop: AbortController, task: (onStart: () => void) => Promise<void>): Promise<boolean> {
+    if (this.isBusy()) return false;
+    const id = (this.active = this.deps.newRunId());
+    const show = (selfTest: AppState['selfTest']): void => this.state.set({ ...this.state.get(), selfTest });
+    this.stopActive = (error) => stop.abort(error);
+    show('preparing');
+    try {
+      await task(() => {
+        if (this.active !== id || this.started === id) return;
+        this.started = id;
+        show('running');
+      });
+    } finally {
+      this.stopActive = undefined;
+      this.active = undefined;
+      show(undefined);
+      this.pump();
+    }
+    return true;
+  }
+
+  private async enqueueToolInTurn(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (this.deps.engine.validateTool === undefined || this.deps.engine.runTool === undefined) {
       return { ok: false, reason: 'argv', message: 'This engine does not support running tools.' };
     }
@@ -467,7 +681,7 @@ export class Coordinator {
         try {
           verdict = await this.deps.engine.validateTool(request.argv, { directory });
         } catch (error) {
-          return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+          return uncheckedOptions(error);
         }
         if (!verdict.ok) return { ok: false, reason: 'argv', message: verdict.message };
       }
@@ -490,6 +704,7 @@ export class Coordinator {
         ),
         ...(request.prints === undefined ? {} : { prints: request.prints }),
         ...(request.outfmtDefault === undefined ? {} : { outfmtDefault: request.outfmtDefault }),
+        ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
         queuedAt,
         ...(groupId === undefined ? {} : { group: Object.freeze({ groupId, position: index + 1, size: requests.length }) }),
       }),
@@ -513,8 +728,14 @@ export class Coordinator {
       this.toolDirectories.set(snapshot.runId, directories[index]!);
       this.queue.push(snapshot.runId);
     }
-    this.pump();
-    return { ok: true, runIds: snapshots.map((snapshot) => snapshot.runId) };
+    const runIds = snapshots.map((snapshot) => snapshot.runId);
+    // The runs are in the queue now: they start even if the caller's code throws (the enqueue then rejects).
+    try {
+      onQueued?.(runIds);
+    } finally {
+      this.pump();
+    }
+    return { ok: true, runIds };
   }
 
   private async enqueueInTurn(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {
@@ -522,7 +743,7 @@ export class Coordinator {
     const queuedAt = this.deps.now();
     // The engine's description of a program, asked once for the requests of this press (a group has one program).
     const descriptions = new Map<ProgramId, Promise<ProgramDescription | undefined>>();
-    // Each registry file read once, with its SHA-256, for the requests of a group that share it.
+    // Each registry or search strategy file read once, with its SHA-256, for the requests of a group that share it.
     const reads = new Map<File, Promise<{ readonly file: Blob; readonly sha256: string }>>();
     for (const [index, request] of requests.entries()) {
       // The number that the run will have (numbers are given on success only, so that a request that fails leaves no gap) and its time.
@@ -543,8 +764,10 @@ export class Coordinator {
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
-        task = await this.taskOfArgv(request.program, probe, descriptions);
-        const run = { number, program: request.program, ...(task === undefined ? {} : { task }), queuedAt };
+        // A search strategy file gives the search its task: the argv's does not count, and the run has none to say.
+        task = strategyName(probe) === undefined ? await this.taskOfArgv(request.program, probe, descriptions) : undefined;
+        const strategy = strategyName(probe);
+        const run = { number, program: request.program, ...(task === undefined ? {} : { task }), ...(strategy === undefined ? {} : { strategy }), queuedAt };
         if (request.queryFile !== undefined) {
           queryName = request.queryFile.name;
         } else {
@@ -575,29 +798,35 @@ export class Coordinator {
       try {
         start = await this.deps.engine.start(argv);
       } catch (error) {
-        return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+        return uncheckedOptions(error);
       }
       if (!start.ok) return { ok: false, reason: 'argv', message: start.message };
-      let conffile: Prepared['conffile'];
+      let conffile: NamedFile | undefined;
+      let strategy: NamedFile | undefined;
       const { dryRun, prints } = start.start;
       // The file chosen for the argv's -conffile, under its name (`registryName`: none for `-conffile=`).
-      const conffileName = registryName(start.start);
-      if (conffileName !== undefined && request.conffile !== undefined) {
-        const chosen = request.conffile;
-        let read = reads.get(chosen);
-        if (read === undefined) reads.set(chosen, (read = this.readConffile(chosen)));
+      const read = async (flag: string, name: string | undefined, chosen: File | undefined): Promise<NamedFile | undefined> => {
+        if (name === undefined || chosen === undefined) return undefined;
+        let bytes = reads.get(chosen);
+        if (bytes === undefined) reads.set(chosen, (bytes = this.readNamedFile(chosen)));
         try {
-          const { file, sha256 } = await read;
-          conffile = { snapshot: Object.freeze({ name: conffileName, fileName: chosen.name, size: file.size, sha256 }), file };
+          const { file, sha256 } = await bytes;
+          return { snapshot: Object.freeze({ name, fileName: chosen.name, size: file.size, sha256 }), file };
         } catch (error) {
-          return { ok: false, reason: 'argv', message: unreadableConffile(conffileName, chosen.name, error) };
+          throw new Error(unreadableFile(flag, name, chosen.name, error));
         }
+      };
+      try {
+        conffile = await read(CONFFILE_FLAG, registryName(start.start), request.conffile);
+        strategy = await read(STRATEGY_FLAG, strategyName(argv), request.strategy);
+      } catch (error) {
+        return { ok: false, reason: 'argv', message: failureText(error).message };
       }
       let validation: ValidationResult;
       try {
-        validation = await this.deps.engine.validate(argv, conffile === undefined ? undefined : { name: conffile.snapshot.name, file: conffile.file });
+        validation = await this.deps.engine.validate(argv, givenFile(conffile), givenFile(strategy));
       } catch (error) {
-        return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
+        return uncheckedOptions(error);
       }
       if (!validation.ok) return { ok: false, reason: 'argv', message: validation.message };
       prepared.push({
@@ -609,6 +838,7 @@ export class Coordinator {
         queryName,
         subjectName,
         conffile,
+        strategy,
         dryRun,
         prints,
         dataLoaders: validation.dataLoaders,
@@ -631,10 +861,8 @@ export class Coordinator {
 
   private async freeze(prepared: readonly Prepared[], made: Made): Promise<EnqueueAllResult> {
     const snapshots: RunSnapshot[] = [];
-    /** The bytes of the registry file of each snapshot, in their order. */
-    const conffiles: Array<Blob | undefined> = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
-    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
+    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, strategy, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
       let query: InputSnapshot;
       let subject: InputSnapshot;
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
@@ -652,22 +880,11 @@ export class Coordinator {
             ? await this.noInput(subjectName)
             : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
       } catch (error) {
-        return { ok: false, reason: 'argv', message: failureSentence(error) };
+        return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: failureText(error).message };
       }
       const title = request.title?.trim();
-      // The run reads the file under the name that its argv gives the option.
-      const taxid = parseTaxid(optionValue(argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
-      const name = optionValue(argv, WINDOW_MASKER_FLAG) ?? (taxid === undefined ? undefined : countsName(taxid));
-      const windowMasker =
-        request.windowMasker === undefined || name === undefined
-          ? undefined
-          : Object.freeze({
-              name,
-              file: request.windowMasker,
-              size: request.windowMasker.size,
-              lastModified: request.windowMasker.lastModified,
-              ...(taxid === undefined || request.windowMaskerOrigin?.taxid !== taxid ? {} : { origin: request.windowMaskerOrigin }),
-            });
+      const windowMasker = await this.countsSnapshot(request, argv);
+      if (windowMasker !== undefined && 'refused' in windowMasker) return windowMasker.refused;
       snapshots.push(
         Object.freeze({
           runId: this.deps.newRunId(),
@@ -678,19 +895,20 @@ export class Coordinator {
           argv,
           query,
           ...(request.queryFile === undefined ? {} : { queryFile: request.queryFile }),
+          ...(request.optionFiles === undefined ? {} : { optionFiles: request.optionFiles }),
           subject,
           ...(request.database === undefined ? {} : { database: request.database }),
           ...(request.filteringDb === undefined ? {} : { filteringDb: request.filteringDb }),
           requestedThreads: request.requestedThreads,
           ...(windowMasker === undefined ? {} : { windowMasker }),
           ...(conffile === undefined ? {} : { conffile: conffile.snapshot }),
+          ...(strategy === undefined ? {} : { strategy: strategy.snapshot }),
           ...(dryRun ? { dryRun: true as const } : {}),
           ...(prints === null ? {} : { prints }),
           queuedAt,
           ...(groupId === undefined ? {} : { group: Object.freeze({ groupId, position: index + 1, size: prepared.length }) }),
         }),
       );
-      conffiles.push(conffile?.file);
     }
     const refused = await this.holdCounts(
       snapshots.flatMap((snapshot, index) => {
@@ -708,14 +926,46 @@ export class Coordinator {
       ...numbered.map((snapshot): RunView => ({ snapshot, status: 'queued', record: {} })),
     ]);
     for (const [index, snapshot] of numbered.entries()) {
-      const file = conffiles[index];
-      if (file !== undefined) this.conffiles.set(snapshot.runId, file);
+      const { conffile, strategy } = prepared[index]!;
+      if (conffile !== undefined) this.conffiles.set(snapshot.runId, conffile.file);
+      if (strategy !== undefined) this.strategies.set(snapshot.runId, strategy.file);
       const directory = prepared[index]!.request.files;
       if (directory !== undefined && directory.length > 0) this.runDirectories.set(snapshot.runId, directory);
       this.queue.push(snapshot.runId);
     }
     this.pump();
     return { ok: true, runIds: numbered.map((snapshot) => snapshot.runId) };
+  }
+
+  /** The WindowMasker counts of a run, with their ends as they are now, or why it cannot be queued: the browser reads the file no more. */
+  private async countsSnapshot(
+    { windowMasker: file, windowMaskerOrigin: from }: SearchRequest,
+    argv: readonly string[],
+  ): Promise<CountsSnapshot | { readonly refused: EnqueueAllResult } | undefined> {
+    // The run reads the file under the name that its argv gives the option.
+    const taxid = parseTaxid(optionValue(argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
+    const name = optionValue(argv, WINDOW_MASKER_FLAG) ?? (taxid === undefined ? undefined : countsName(taxid));
+    if (file === undefined || name === undefined) return undefined;
+    const origin = taxid === undefined || from?.taxid !== taxid ? undefined : from;
+    let ends: Uint8Array;
+    try {
+      ends = await countsEnds(file);
+    } catch {
+      return {
+        refused:
+          origin === undefined
+            ? { ok: false, reason: 'argv', message: changedFileMessage(file.name) }
+            : { ok: false, reason: 'counts', message: replacedCounts(origin.taxid) },
+      };
+    }
+    return Object.freeze({
+      name,
+      file,
+      size: file.size,
+      lastModified: file.lastModified,
+      ends: await this.deps.digest(ends),
+      ...(origin === undefined ? {} : { origin }),
+    });
   }
 
   /**
@@ -737,6 +987,7 @@ export class Coordinator {
     if (queuedIndex >= 0) {
       this.queue.splice(queuedIndex, 1);
       this.conffiles.delete(runId);
+      this.strategies.delete(runId);
       this.runDirectories.delete(runId);
       this.toolDirectories.delete(runId);
       this.deps.sessionFiles?.release(`run:${runId}`);
@@ -806,7 +1057,7 @@ export class Coordinator {
   /** The input of a run that reads none (one that prints the command line's help or version): no bytes, no records. */
   private async noInput(name: string): Promise<InputSnapshot> {
     const bytes = new Uint8Array(0);
-    return Object.freeze({ name, bytes, sha256: await this.deps.digest(bytes), revisionIds: Object.freeze([]), records: Object.freeze([]) });
+    return Object.freeze({ name, bytes, sha256: await this.deps.digest(bytes), revisionIds: Object.freeze([]), records: Object.freeze(recordKeys([])) });
   }
 
   /**
@@ -945,14 +1196,12 @@ export class Coordinator {
 
   /**
    * Reads the archive of a completed search as a `File` named `fileName`, for `blast_formatter`: from the output that
-   * `archiveOf` says holds it (stream 13, or the output of an own -outfmt 11). Rejects for a run whose archive is lost.
+   * `archiveOf` says holds it (stream 13, or the output of an own -outfmt 11). Rejects for a run whose archive is lost,
+   * or cannot be read by blast_formatter.
    */
   async getArchiveFile(runId: string, fileName: string): Promise<File> {
-    const view = this.findSearch(runId);
-    if (view?.result === undefined) throw new Error('run has no outputs');
-    const archive = archiveOf(view);
-    if (archive === undefined) throw new Error(`run ${view.snapshot.number} keeps no archive`);
-    if ('lost' in archive) throw new Error(`the archive of run ${view.snapshot.number} is not stored`);
+    const archive = storedArchive(this.findSearch(runId));
+    if (archive instanceof Error) throw archive;
     // The store's file, not a copy of the archive's bytes on the page (PR-2 review round 1, L5).
     return this.deps.data.getOutputFile(runId, archive.output, fileName, archiveMediaType());
   }
@@ -963,12 +1212,13 @@ export class Coordinator {
    * one tool path of Tools (`runStagedTool`), in the queue of the runs. A value already made, or being made, is served
    * by that one (the same value twice joins the first request); a refusal of blast_formatter rejects with its words, and
    * stays the value's answer. The archive and the made outputs are read only through `archiveOf`: a run whose archive is
-   * lost rejects, and runs no tool. Served or made is decided once the engine's describe of the run's program is read (or
+   * lost, or that blast_formatter cannot read, rejects, and runs no tool. Served or made is decided once the engine's describe of the run's program is read (or
    * could not be read; `programOutfmts`, read already for a run queued in this page): the words of a value are read with
    * its columns (`servedNow`), so a value that is served once they are read is never made (PR #2072 review round 4, R4-1).
    */
   async format(runId: string, value: string): Promise<FormatServed> {
-    const program = this.findSearch(runId)?.snapshot.program;
+    const asked = this.findSearch(runId);
+    const program = asked === undefined ? undefined : (searchedProgram(asked) ?? asked.snapshot.program);
     if (program !== undefined) await this.programOutfmts(program);
     const now = this.servedNow(runId, value);
     if (now instanceof Error) throw now;
@@ -976,7 +1226,34 @@ export class Coordinator {
     const key = madeKey(runId, value);
     let job = this.made.get(key);
     if (job === undefined) {
-      job = madeJob(this.deps.newRunId(), runId, value);
+      job = madeJob(this.deps.newRunId(), runId, value, undefined);
+      this.made.set(key, job);
+      this.formatJobs.set(job.id, job);
+      this.queue.push(job.id);
+      this.publishFormats();
+      this.pump();
+    }
+    return job.done;
+  }
+
+  /**
+   * blast_formatter's outfmt 0 text of every subject of a completed search (`madeAlignments`: the run's formatting options,
+   * `-num_descriptions 0 -num_alignments alignments`, the largest hit list of one query or round of its records), from
+   * which the results screen reads the headings and alignments that the run's stored outfmt 0 does not hold
+   * (line WPUB's DECISIONS 66, Owner 2026-12-22). Made once per run, as `format` makes an output: in the queue of the
+   * runs, through the one tool path (`runStagedTool`), kept with the run (`openToolRun`'s `madeFrom`: deleted with it);
+   * two requests join the first. It is none of the run's outputs: `format` and `formatted` do not serve it, and
+   * `AppState.formats` marks it (`alignments`). Rejects with the run's answer (`NotMadeError`: no archive, a lost or unreadable one,
+   * blast_formatter's refusal in its words), or with a cancel or a failure of the page's side, which a later request
+   * tries again.
+   */
+  alignments(runId: string, alignments: number): Promise<MadeOutput> {
+    const archive = storedArchive(this.findSearch(runId));
+    if (archive instanceof Error) return Promise.reject(archive);
+    const key = alignmentsKey(runId);
+    let job = this.made.get(key);
+    if (job === undefined) {
+      job = madeJob(this.deps.newRunId(), runId, '0', alignments);
       this.made.set(key, job);
       this.formatJobs.set(job.id, job);
       this.queue.push(job.id);
@@ -988,7 +1265,7 @@ export class Coordinator {
 
   /**
    * What is known of -outfmt `value` of a run without making it (`format`): the stored output or the archive, the output
-   * made, why it is not served (a lost archive, blast_formatter's refusal), or undefined while it is not made (or being
+   * made, why it is not served (a lost or unreadable archive, blast_formatter's refusal), or undefined while it is not made (or being
    * made). The Outputs show the preview of what is served, and make the rest on Download.
    */
   formatted(runId: string, value: string): FormatKnown | undefined {
@@ -1003,18 +1280,17 @@ export class Coordinator {
   /**
    * -outfmt `value` of a run where it is served without blast_formatter (`keptOutputOf`: a kept output, the words read with
    * the program's columns once its describe is read, `AppState.outfmts`; 11: the archive), an Error where it cannot be
-   * served (no outputs, no archive, a lost archive: no tool runs), or undefined for a value made from the archive. The one
+   * served (no outputs, no archive, a lost or unreadable archive: no tool runs), or undefined for a value made from the archive. The one
    * rule of `format` and `formatted`.
    */
   private servedNow(runId: string, value: string): FormatServed | Error | undefined {
     const view = this.findSearch(runId);
-    if (view?.result === undefined) return new Error('run has no outputs');
-    const fields = this.state.get().outfmts?.[view.snapshot.program]?.fields;
+    if (view?.result === undefined) return new NotMadeError('run has no outputs');
+    const fields = outfmtsOfRun(this.state.get().outfmts, view)?.fields;
     const kept = keptOutputOf(view, value, fields);
     if (kept !== undefined) return { kind: 'stored', output: kept };
-    const archive = archiveOf(view);
-    if (archive === undefined) return new Error(`run ${view.snapshot.number} keeps no archive`);
-    if ('lost' in archive) return new Error(`the archive of run ${view.snapshot.number} is not stored`);
+    const archive = storedArchive(view, (run) => formatSourceOf(run, value, fields));
+    if (archive instanceof Error) return archive;
     // 11 is the archive; a value that the run stores but did not keep is made, as the others are.
     if (storedOutputOf(view.snapshot.argv, value, fields) === ARCHIVE_STREAM) return { kind: 'stored', output: archive.output };
     return undefined;
@@ -1058,16 +1334,21 @@ export class Coordinator {
     return outfmts;
   }
 
-  /** Cancels the making of -outfmt `value` of a run (`format`), queued or running; its request rejects, and a later one makes it again. */
-  cancelFormat(runId: string, value: string): void {
-    const job = this.made.get(madeKey(runId, value));
+  /**
+   * Cancels a job of `AppState.formats`, queued or running: the making of an output of a run (`format`; FormatProgress's
+   * Cancel), or of the results screen's outfmt 0 text of a run (`alignments`; the Cancel of the results' notice and
+   * Alignments, review MAIN N2). Its request rejects (`RunCancelledError`), a later one makes it again, and the queue goes on.
+   */
+  cancelFormat(target: FormatJobKey): void {
+    const key = keyOf(target);
+    const job = this.made.get(key);
     if (job === undefined || !this.formatJobs.has(job.id)) return;
     const error = new RunCancelledError(job.id);
     const queued = this.queue.indexOf(job.id);
     if (queued >= 0) {
       this.queue.splice(queued, 1);
       this.formatJobs.delete(job.id);
-      this.made.delete(madeKey(runId, value));
+      this.made.delete(key);
       job.reject(error);
       this.publishFormats();
       return;
@@ -1075,6 +1356,61 @@ export class Coordinator {
     this.cancelRequested.add(job.id);
     this.toolAbort?.abort();
     this.stopActive?.(error);
+  }
+
+  /**
+   * Takes the engine for the letters of the subjects of completed `-db` runs, for the extraction of sequences
+   * (application/residues.ts): resolves when it has the engine, and keeps it over any number of readings, until its `end`.
+   * It stands in the queue of the runs, before the runs and formats that wait in it, since a file is being written from
+   * what it reads; one turn serves the whole file, so that the file does not wait again for a run between two readings.
+   * `signal`, the run's database (`runId`, which the screen shows until the first reading) and the engine are all it needs:
+   * neither the run's stored results nor its archive. An abort of `signal` ends the turn, in the queue or with the engine:
+   * the wait or the reading rejects with the signal's reason.
+   */
+  lettersTurn(runId: string, signal?: AbortSignal): Promise<LettersTurn> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const id = this.deps.newRunId();
+    return new Promise((resolve, reject) => {
+      let over!: () => void;
+      const ended = new Promise<void>((done) => (over = done));
+      let open = true;
+      const end = (): void => {
+        if (!open) return;
+        open = false;
+        signal?.removeEventListener('abort', end);
+        const queued = this.queue.indexOf(id);
+        if (queued >= 0) {
+          this.queue.splice(queued, 1);
+          this.lettersJobs.delete(id);
+          this.publishLetters();
+          reject(signal?.reason);
+          return;
+        }
+        this.toolAbort?.abort();
+        this.stopActive?.(new RunCancelledError(id));
+        over();
+      };
+      const job: LettersJob = {
+        id,
+        runId,
+        startedAt: undefined,
+        reading: undefined,
+        starts: new Map(),
+        ended,
+        start: () => {
+          const checkOpen = (): void => {
+            if (!open) throw signal?.aborted ? signal.reason : new Error('the turn of the engine has ended');
+          };
+          resolve({ read: (from, runs) => this.readLetters(job, from, runs, checkOpen, signal), end });
+        },
+      };
+      this.lettersJobs.set(id, job);
+      signal?.addEventListener('abort', end);
+      const waiting = this.queue.findIndex((other) => !this.lettersJobs.has(other));
+      this.queue.splice(waiting < 0 ? this.queue.length : waiting, 0, id);
+      this.publishLetters();
+      this.pump();
+    });
   }
 
   /**
@@ -1089,7 +1425,8 @@ export class Coordinator {
     if (served.kind === 'stored') {
       if (served.output !== ARCHIVE_STREAM) return this.exportOutput(runId, served.output);
       const name = archiveFileName(view.snapshot);
-      return this.saveFile(name, await this.getArchiveFile(runId, name));
+      // Its file as written, also where blast_formatter cannot read it (`getArchiveFile` reads blast_formatter's input).
+      return this.saveFile(name, await this.deps.data.getOutputFile(runId, served.output, name, archiveMediaType()));
     }
     const name = formatFileName(view.snapshot, value);
     if (served.files.length > 1) throw new Error(`blast_formatter wrote ${served.files.length} files for outfmt ${value}, not one`);
@@ -1108,10 +1445,10 @@ export class Coordinator {
   }
 
   /**
-   * Reads the file chosen for `-conffile` once: its bytes as a Blob (a copy that the file's later
+   * Reads the file chosen for `-conffile` or `-import_search_strategy` once: its bytes as a Blob (a copy that the file's later
    * changes do not reach), the run's input, and their SHA-256.
    */
-  private async readConffile(chosen: File): Promise<{ readonly file: Blob; readonly sha256: string }> {
+  private async readNamedFile(chosen: File): Promise<{ readonly file: Blob; readonly sha256: string }> {
     const bytes = new Uint8Array(await chosen.arrayBuffer());
     return { file: new Blob([bytes]), sha256: await this.deps.digest(bytes) };
   }
@@ -1137,6 +1474,20 @@ export class Coordinator {
     // Without the engine's default task the name has none; the file is still saved.
     const description = await asked;
     return runTask(argv, description?.parameters ?? []);
+  }
+
+  /**
+   * The program that a run with a search strategy file ran (`RunRecord.program`): the one that its report names, outfmt 7's
+   * first line, else outfmt 0's, where the run wrote them. Undefined for any other run, and where neither names one (a dry run).
+   */
+  private async programOfRun(snapshot: RunSnapshot, result: ResultSetRef | undefined): Promise<ProgramId | undefined> {
+    if (snapshot.strategy === undefined || result === undefined) return undefined;
+    for (const output of [7, 0] as const) {
+      const start = await this.deps.data.readOutputRange(snapshot.runId, output, 0, Math.min(REPORT_START_BYTES, result.byteLengths[output])).catch(() => undefined);
+      const program = start === undefined ? undefined : programOfReport(new TextDecoder().decode(start));
+      if (program !== undefined) return program;
+    }
+    return undefined;
   }
 
   /** Opens one output of a run that kept its outputs without reading it (a binary one, which is not shown): rejects as `readOutput` when it cannot be read. */
@@ -1176,6 +1527,15 @@ export class Coordinator {
   }
 
   /**
+   * The run input that a search of these dataset revisions takes: the one that a run of the session took already, else one
+   * built from their sources as they are now. The two can differ: a browser may read a file that changed on the disk after it
+   * was opened as it is now (Firefox).
+   */
+  runInput(revisionIds: readonly string[]): Promise<RunInput> {
+    return this.runInputs.get(runInputKey(revisionIds)) ?? this.deps.data.buildRunInput(revisionIds);
+  }
+
+  /**
    * Freezes the run input of an input. Dataset inputs use the revisions as they are; text
    * and files first become a source with a record table, which `made` lists to be dropped. The
    * run input of the same dataset revisions is built once and shared by the snapshots that
@@ -1192,35 +1552,40 @@ export class Coordinator {
     try {
       let runInput: Promise<RunInput>;
       let revisionIds: readonly string[];
+      let plainName: string | undefined;
       if ('dataset' in input) {
+        plainName = input.dataset.plainName;
         revisionIds = Object.freeze([...input.dataset.revisionIds]);
-        const key = JSON.stringify(revisionIds);
-        const cached = this.runInputs.get(key);
-        if (cached === undefined) {
-          runInput = this.deps.data.buildRunInput(revisionIds);
+        const key = runInputKey(revisionIds);
+        runInput = this.runInput(revisionIds);
+        if (!this.runInputs.has(key)) {
           this.runInputs.set(key, runInput);
           made.runInputs.push(key);
           runInput.catch(() => this.runInputs.delete(key));
-        } else {
-          runInput = cached;
         }
       } else {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });
         const source = await this.deps.data.addSource(file);
         made.sources.push(source.sourceId);
+        // The data layer decompresses a compressed file and gives the name without the suffix.
+        if (source.inflatedFrom !== undefined) plainName = source.name;
         const revision = await this.deps.data.indexSource(source.sourceId, reader);
         revisionIds = Object.freeze([revision.revisionId]);
         runInput = this.deps.data.buildRunInput(revisionIds);
       }
-      const { bytes, sha256, records, assembled } = await runInput;
+      const { bytes, sha256, records, recordStarts, recordEnds, assembled } = await runInput;
       // Pasted text is a file that LOSAT made, named by the run (`inputName`): the page offers it with the run (line WQA's D22, DECISIONS 44).
-      const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.length, leftOut: [], leftOutCount: 0 }] : undefined;
+      const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.count, leftOut: [], leftOutCount: 0 }] : undefined;
       return Object.freeze({
         name,
+        ...(plainName === undefined ? {} : { plainName }),
         bytes,
         sha256,
         revisionIds,
         records,
+        recordStarts,
+        recordEnds,
+        reader,
         ...(assembled === true ? { assembled: true as const } : {}),
         ...(from === undefined ? {} : { from: Object.freeze(from) }),
       });
@@ -1250,7 +1615,7 @@ export class Coordinator {
       const release = await locks.holdShared(taxid);
       if (release === undefined) return refuse(`The saved counts for ${taxid} are being written or removed. Run again when that ends.`);
       taken.push({ runId, release });
-      if (!(await readable(file))) return refuse(`The saved counts for ${taxid} were replaced or removed after they were chosen. Run again.`);
+      if (!(await readable(file))) return refuse(replacedCounts(taxid));
     }
     for (const { runId, release } of taken) {
       const before = this.countsHolds.get(runId);
@@ -1288,6 +1653,11 @@ export class Coordinator {
       await this.executeFormat(job);
       return;
     }
+    const letters = this.lettersJobs.get(runId);
+    if (letters !== undefined) {
+      await this.executeLetters(letters);
+      return;
+    }
     const view = this.find(runId);
     if (view === undefined) throw new Error(`missing run ${runId}`);
     if (isToolRun(view)) {
@@ -1296,6 +1666,7 @@ export class Coordinator {
     }
     const { snapshot } = view;
     const conffile = this.conffiles.get(runId);
+    const strategy = this.strategies.get(runId);
     const files = this.runDirectories.get(runId);
     let staged = false;
     const startedAt = this.deps.now();
@@ -1332,9 +1703,11 @@ export class Coordinator {
           requestedThreads: snapshot.requestedThreads,
           ...(snapshot.windowMasker === undefined ? {} : { windowMasker: snapshot.windowMasker }),
           ...(snapshot.conffile === undefined || conffile === undefined ? {} : { conffile: { name: snapshot.conffile.name, file: conffile } }),
+          ...(snapshot.strategy === undefined || strategy === undefined ? {} : { strategy: { name: snapshot.strategy.name, file: strategy } }),
         },
         output,
         (phase) => this.onPhase(runId, phase),
+        (progress) => this.update(runId, { engineDownload: progress }),
       ).catch((error: unknown) => {
         runFiles = runFilesOf(error);
         outputFailed = runOutputFailedOf(error);
@@ -1344,10 +1717,11 @@ export class Coordinator {
       runFiles = runtime.runFiles;
       if (stop !== undefined) throw stop;
       this.update(runId, { status: 'finalizing' });
-      const commit = this.deps.data.commitRun(runId);
-      const result = await Promise.race([commit, stopped]).catch((error: unknown) => {
-        // Results that the commit makes after the run ended are deleted.
-        void commit.then(() => this.deps.data.deleteRun(runId)).catch(() => undefined);
+      const commit = this.deps.data.commitRun(runId).then(async (result) => ({ result, program: await this.programOfRun(snapshot, result) }));
+      const { result, program } = await Promise.race([commit, stopped]).catch((error: unknown) => {
+        // Results that the commit makes after the run ended are deleted, also where its answer was lost on the way.
+        const drop = () => this.deps.data.deleteRun(runId);
+        void commit.then(drop, drop).catch(() => undefined);
         throw error;
       });
       this.update(runId, {
@@ -1357,6 +1731,7 @@ export class Coordinator {
           endedAt: this.deps.now(),
           runtimePath: runtime.path,
           threads: runtime.threads,
+          ...(program === undefined ? {} : { program }),
           engineBuild: runtime.engineBuild,
           ...(runtime.fallbackReason === undefined ? {} : { fallbackReason: runtime.fallbackReason }),
           ...(runtime.runtimeGeneration === undefined ? {} : { runtimeGeneration: runtime.runtimeGeneration }),
@@ -1370,6 +1745,7 @@ export class Coordinator {
           ...(runFiles === undefined ? {} : { runFiles }),
           ...(runtime.printed === undefined ? {} : { printed: runtime.printed }),
           ...(runtime.readRecords === undefined ? {} : { readRecords: runtime.readRecords }),
+          ...(runtime.databaseListApplied === undefined ? {} : { databaseListApplied: runtime.databaseListApplied }),
         },
       });
     } catch (error) {
@@ -1383,7 +1759,8 @@ export class Coordinator {
       if (staged && outputFailed && !cancelled && stop === undefined) {
         const keeping = this.deps.data.keepFailedRun(runId);
         kept = await Promise.race([keeping, stopped]).catch(() => {
-          void keeping.then((late) => (late === undefined ? undefined : this.deps.data.deleteRun(runId))).catch(() => undefined);
+          const drop = () => this.deps.data.deleteRun(runId);
+          void keeping.then((late) => (late === undefined ? undefined : drop()), drop).catch(() => undefined);
           return undefined;
         });
       } else if (staged) void this.deps.data.discardRun(runId).catch(() => undefined);
@@ -1402,10 +1779,13 @@ export class Coordinator {
       // A completed run that keeps its archive keeps its registry file and its directory for the outputs made from the
       // archive (`format`; WUX-3 design §5.2), whose blast_formatter reads the registry as the search did; any other run
       // lets them go: one that does not complete, and one from which nothing is made (`archiveOf`: no archive, as a dry
-      // run, or a lost one). The snapshot keeps the registry's name, size and SHA-256.
+      // run, a lost one, or one that blast_formatter cannot read). The snapshot keeps the registry's name, size and SHA-256.
+      // A completed search of a database keeps both whatever its archive, for the letters of its subjects (`lettersTurn`),
+      // which blastdbcmd reads with them (`archiveReads`).
+      this.strategies.delete(runId);
       const ended = this.findSearch(runId);
       const archive = ended === undefined ? undefined : archiveOf(ended);
-      if (archive === undefined || 'lost' in archive) {
+      if ((archive === undefined || !('output' in archive)) && (ended?.status !== 'completed' || ended.snapshot.database === undefined)) {
         this.conffiles.delete(runId);
         this.runDirectories.delete(runId);
       }
@@ -1424,7 +1804,11 @@ export class Coordinator {
     try {
       this.updateTool(runId, { status: 'preparing', record: { startedAt, phaseTimes: { preparing: startedAt } } });
       let runningAt = startedAt;
-      const { status, summary } = await this.runStagedTool(runId, snapshot.argv, directory, undefined, (phase) => {
+      const input: ToolInputShare = {
+        names: toolInputNames(snapshot.argv, runFileNames(directory)),
+        onRead: (percent) => this.updateTool(runId, { inputRead: percent }),
+      };
+      const onPhase = (phase: 'running' | 'finalizing') => {
         const at = this.deps.now();
         if (phase === 'running') {
           runningAt = at;
@@ -1435,6 +1819,11 @@ export class Coordinator {
             record: { phaseTimes: { preparing: startedAt, running: runningAt, finalizing: at } },
           });
         }
+      };
+      const { status, summary } = await this.runStagedTool(runId, runId, snapshot.argv, directory, undefined, onPhase, {
+        input,
+        onDownload: (progress) => this.updateTool(runId, { engineDownload: progress }),
+        ...(snapshot.blastdb === undefined ? {} : { blastdb: snapshot.blastdb }),
       });
       const stdout: ToolOutputEntry = Object.freeze({
         key: 'stdout',
@@ -1493,7 +1882,7 @@ export class Coordinator {
    * through the tool path of Tools (`runStagedTool`), its outputs kept with the run (`openToolRun`'s `madeFrom`).
    */
   private async executeFormat(job: MadeJob): Promise<void> {
-    const key = madeKey(job.runId, job.value);
+    const key = keyOf(job);
     try {
       const view = this.findSearch(job.runId);
       if (view === undefined) throw new Error('run has no outputs');
@@ -1502,22 +1891,24 @@ export class Coordinator {
       const archiveName = archiveFileName(view.snapshot);
       const archive = await this.getArchiveFile(job.runId, archiveName);
       // blast_formatter's options and their defaults: without them the run's formatting options could not be given.
-      const { argv, command } = madeFormat(view.snapshot, job.value, await this.formatterDescription());
+      const description = await this.formatterDescription();
+      const { argv, command } =
+        job.alignments === undefined ? madeFormat(view.snapshot, job.value, description) : madeAlignments(view.snapshot, job.alignments, description);
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
-      // The archive, and the run's registry file under the name that its -conffile gives (`madeFormat` passes it).
-      const conffile = view.snapshot.conffile === undefined ? undefined : this.conffiles.get(job.runId);
-      const own: DirectoryFile[] = [{ name: archiveName, file: archive }, ...(conffile === undefined ? [] : [{ name: view.snapshot.conffile!.name, file: conffile }])];
-      const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => !own.some((mine) => mine.name === file.name)), ...own];
-      // The search's BLASTDB, which the Command: line shows before blast_formatter (`runCommandEnv`; line WUX's W5-c).
-      const blastdb = runCommandEnv(view.snapshot)?.blastdb;
-      const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined, blastdb);
+      // The archive, beside the files and the BLASTDB that it is formatted with (`archiveReads`: the Command: line's BLASTDB,
+      // line WUX's W5-c; the registry file under its -conffile name, which `madeFormat` passes).
+      const own: DirectoryFile[] = [{ name: archiveName, file: archive }];
+      const { files, blastdb } = this.archiveReads(view);
+      const directory = [...notNamedIn(files, own), ...own];
+      const { status, summary } = await this.runStagedTool(job.id, job.id, argv, directory, job.runId, () => undefined, blastdb === undefined ? {} : { blastdb });
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(job.id, 'stderr', 0, summary.stderrSize)).trim();
-        job.reject(new Error(words === '' ? `Exit status ${status}` : words));
+        job.reject(new NotMadeError(words === '' ? `Exit status ${status}` : words));
         return;
       }
-      job.resolve({ kind: 'made', id: job.id, command, stdoutSize: summary.stdoutSize, files: summary.files });
+      const seqIds = job.alignments === undefined ? undefined : await this.madeSeqIds(job, view.snapshot, archiveName, description, directory, blastdb);
+      job.resolve({ kind: 'made', id: job.id, command, stdoutSize: summary.stdoutSize, files: summary.files, ...(seqIds === undefined ? {} : { seqIds }) });
     } catch (error) {
       // A cancel or a failure of the page's side leaves no answer: a later request makes the value again. A cancel
       // rejects as one (`RunCancelledError`), whatever the tool's run threw as it stopped: its save says nothing.
@@ -1531,6 +1922,192 @@ export class Coordinator {
       void this.refreshStorage();
       this.pump();
     }
+  }
+
+  /** The reading of a turn (`LettersTurn.read`): each step's blastdbcmds are the turn's `reading` while they run. */
+  private async *readLetters(
+    job: LettersJob,
+    from: string,
+    runs: readonly DatabaseRun[],
+    checkOpen: () => void,
+    signal: AbortSignal | undefined,
+  ): AsyncGenerator<DatabaseSequences, void, void> {
+    checkOpen();
+    const search = this.findSearch(from);
+    // A run saved before the engine said whether its list applied reads as one without a list.
+    const listed = search?.record.databaseListApplied === true;
+    const database = search?.snapshot.database;
+    const ownIds = search !== undefined && database !== undefined && databaseFilesHaveIds(this.archiveReads(search).files.map(({ name }) => name), database.kind);
+    const reading = readDatabaseRuns(runs, this.databaseOutput(job, from), checkOpen, listed, ownIds);
+    try {
+      for (;;) {
+        const step = reading.next();
+        job.reading = step;
+        const { done, value } = await step.catch((error: unknown) => {
+          throw signal?.aborted ? signal.reason : error;
+        });
+        signal?.throwIfAborted();
+        if (done === true) return;
+        yield value;
+      }
+    } finally {
+      void reading.return(undefined).catch(() => undefined);
+    }
+  }
+
+  /** Gives a turn (`lettersTurn`) the engine, until it ends and its last blastdbcmd has stopped. */
+  private async executeLetters(job: LettersJob): Promise<void> {
+    job.startedAt = this.deps.now();
+    this.publishLetters();
+    job.start();
+    await job.ended;
+    // Its stop is this turn's (`stopActive`), not that of the run that comes next.
+    await job.reading?.catch(() => undefined);
+    this.lettersJobs.delete(job.id);
+    this.active = undefined;
+    this.publishLetters();
+    void this.refreshStorage();
+    this.pump();
+  }
+
+  /**
+   * Runs the blastdbcmds of a turn on what blast_formatter reads the run's database with (`archiveReads`: the files given to
+   * the search, its registry file, its BLASTDB) and the alias files of the sequences asked for, or the file of their IDs, as
+   * `form` needs them (`databaseFiles`): each gives what `form` says of them (`databaseArgv`). The first OIDs of the database's
+   * volumes, which the alias files need, are asked for once a turn (`databaseStarts`, `LettersJob.starts`), and again after a
+   * failure.
+   */
+  private databaseOutput(job: LettersJob, runId: string): DatabaseOutput {
+    return async (run, form) => {
+      const view = this.findSearch(runId);
+      const database = view?.snapshot.database;
+      if (view === undefined || database === undefined || !this.runDirectories.has(runId)) throw new Error('the files of the database that the run searched are not kept');
+      if (job.runId !== runId) {
+        job.runId = runId;
+        this.publishLetters();
+      }
+      const reads = this.archiveReads(view);
+      const prefix = databaseAliasPrefix(reads.files);
+      let volumes: readonly number[] = [0];
+      if (form !== 'titlesByIds') {
+        let starts = job.starts.get(runId);
+        if (starts === undefined) {
+          starts = this.databaseStarts(job.id, database, reads, prefix);
+          job.starts.set(runId, starts);
+          void starts.catch(() => job.starts.delete(runId));
+        }
+        volumes = await starts;
+      }
+      const made = madeFiles(databaseFiles(database, run, prefix, form, volumes));
+      return this.blastdbcmdOutput(job.id, databaseArgv(database, run, prefix, form, volumes), reads, made, databaseOutputLimit(run, form));
+    };
+  }
+
+  /**
+   * The first OID of each volume of a run's database: the volumes that blastdbcmd names (-info), of the database and of the
+   * alias files that it names below it, each once, and where there are several, the first OID of each, from an alias file over
+   * them (`volumeStartFiles`).
+   */
+  private async databaseStarts(job: string, database: DatabaseSnapshot, reads: ArchiveReads, prefix: string): Promise<readonly number[]> {
+    const volumes = new Set<string>();
+    const asked = new Set<string>();
+    for (let names: readonly string[] = [database.name]; names.length > 0; ) {
+      const listed = infoVolumes(await this.blastdbcmdOutput(job, infoArgv(database, names), reads, [], DATABASE_INFO_BYTES), database);
+      for (const volume of listed.volumes) volumes.add(volume);
+      names = listed.aliases.filter((alias) => !asked.has(alias));
+      for (const alias of names) asked.add(alias);
+    }
+    if (volumes.size === 1) return [0];
+    const made = madeFiles(volumeStartFiles(database, [...volumes], prefix));
+    return volumeStarts(await this.blastdbcmdOutput(job, volumeStartArgv(database, prefix), reads, made, volumes.size * 24), volumes.size);
+  }
+
+  /**
+   * The standard output of a blastdbcmd, run through the tool path of Tools (`runStagedTool`) on what blast_formatter reads
+   * the search's database with (`reads`, `archiveReads`), its registry file named by -conffile as the search named it, and
+   * the files `made` for it, as part of the turn `job`; more than `most` bytes are refused. Its outputs are a tool run of their own, not among the search
+   * run's, whose results may be gone: they are read once and deleted.
+   */
+  private async blastdbcmdOutput(job: string, argv: readonly string[], reads: ArchiveReads, made: readonly DirectoryFile[], most: number): Promise<Uint8Array> {
+    const id = this.deps.newRunId();
+    const registry = reads.conffile === undefined ? [] : ['-conffile', reads.conffile];
+    const { status, summary } = await this.runStagedTool(job, id, [...argv, ...registry], [...reads.files, ...made], undefined, () => undefined, reads.blastdb === undefined ? {} : { blastdb: reads.blastdb });
+    try {
+      if (status !== 0) {
+        const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(id, 'stderr', 0, summary.stderrSize)).trim();
+        throw new BlastdbcmdRefusal(words === '' ? `blastdbcmd ended with exit status ${status}` : words);
+      }
+      if (summary.stdoutSize > most) throw new BlastdbcmdTooLarge(`blastdbcmd gave ${summary.stdoutSize} bytes for these sequences, more than the ${most} that are read at once: choose fewer sequences`);
+      return await this.deps.data.readToolOutputRange(id, 'stdout', 0, summary.stdoutSize);
+    } finally {
+      void this.deps.data.deleteRun(id).catch(() => undefined);
+    }
+  }
+
+  /** Shows the turns of `lettersTurn` (`AppState.letters`): those of `lettersJobs`, the one that has the engine with its start. */
+  private publishLetters(): void {
+    const letters = [...this.lettersJobs.values()].map((job): LettersJobView => ({
+      runId: job.runId,
+      runNumber: this.findSearch(job.runId)?.snapshot.number ?? 0,
+      ...(job.startedAt === undefined ? {} : { startedAt: job.startedAt }),
+    }));
+    this.state.set({ ...this.state.get(), letters: Object.freeze(letters) });
+  }
+
+  /**
+   * Each HSP's subject Seq-ids (`MadeOutput.seqIds`), which the alignments job of a run with a negative list asks after
+   * its outfmt 0 text (`executeFormat`): blast_formatter on the same archive and directory (`seqIdsFormatterArgv`),
+   * through the same tool path, kept with the run. None without a list (`negativeList`), and none where blast_formatter
+   * refuses: the results then withhold every made heading of several definition lines. A cancel or a failure of the page's
+   * side deletes the text made before them, which nobody holds yet, and rejects the job as for the text.
+   */
+  private async madeSeqIds(
+    job: MadeJob,
+    snapshot: RunSnapshot,
+    archiveName: string,
+    description: ToolDescription,
+    directory: readonly DirectoryFile[],
+    blastdb: string | undefined,
+  ): Promise<MadeOutput['seqIds']> {
+    if (negativeList(snapshot.argv) === undefined) return undefined;
+    const id = this.deps.newRunId();
+    try {
+      if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
+      const argv = seqIdsFormatterArgv(archiveName, description, snapshot.conffile?.name);
+      const { status, summary } = await this.runStagedTool(job.id, id, argv, directory, job.runId, () => undefined, blastdb === undefined ? {} : { blastdb });
+      if (status === 0) return { id, stdoutSize: summary.stdoutSize };
+      void this.deps.data.deleteRun(id).catch(() => undefined);
+      return undefined;
+    } catch (error) {
+      void this.deps.data.deleteRun(job.id).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /**
+   * What blast_formatter is given beside the archive of search `runId` (`ArchiveReads`), or undefined for a run that is
+   * not a search of this session: Format Archive's form builds its run directory with these files (`BlastFormatterDraft`).
+   */
+  archiveReadsOf(runId: string): ArchiveReads | undefined {
+    const view = this.findSearch(runId);
+    return view === undefined ? undefined : this.archiveReads(view);
+  }
+
+  /**
+   * What blast_formatter is given beside the archive of search `view` (`ArchiveReads`): the files given to the search that
+   * the run keeps for its archive (`runDirectories`) and its registry file under its -conffile name (`conffiles`), and the
+   * search's BLASTDB (`runCommandEnv`). The one source of what a tool run on a search's files gets: every blast_formatter run
+   * on a run's archive, a format made from it and the alignments job's text and Seq-ids (`executeFormat`, `madeSeqIds`) and
+   * Format Archive's archive of this session (`archiveReadsOf`), and the blastdbcmds of the Download of a database's subjects
+   * (`databaseOutput`), which name the registry with -conffile (`ArchiveReads.conffile`).
+   */
+  private archiveReads(view: SearchRunView): ArchiveReads {
+    const { snapshot } = view;
+    const conffile = snapshot.conffile === undefined ? undefined : this.conffiles.get(snapshot.runId);
+    const registry: DirectoryFile[] = conffile === undefined ? [] : [{ name: snapshot.conffile!.name, file: conffile }];
+    const files = [...notNamedIn(this.runDirectories.get(snapshot.runId) ?? [], registry), ...registry];
+    const blastdb = runCommandEnv(snapshot)?.blastdb;
+    return { files, ...(blastdb === undefined ? {} : { blastdb }), ...(conffile === undefined ? {} : { conffile: snapshot.conffile!.name }) };
   }
 
   /** Asks the engine for blast_formatter's description (`formatterDescription`); a failure is forgotten, so that it is asked again. */
@@ -1551,6 +2128,7 @@ export class Coordinator {
       runNumber: this.findSearch(job.runId)?.snapshot.number ?? 0,
       value: job.value,
       ...(job.startedAt === undefined ? {} : { startedAt: job.startedAt }),
+      ...(job.alignments === undefined ? {} : { alignments: true as const }),
     }));
     this.state.set({ ...this.state.get(), formats: Object.freeze(formats) });
   }
@@ -1559,16 +2137,19 @@ export class Coordinator {
    * Runs a tool on the engine with its outputs staged in the data layer as tool run `id` (`openToolRun`, among the outputs
    * of a search run with `madeFrom`): the one path of the runs of Tools and of the outputs made from a run's archive
    * (`format`). Stage, run, commit; a stop (Cancel, the end of the Data worker) ends each wait at once, and what was staged
-   * is deleted. `phase` says when the tool starts and when its outputs are sealed; `blastdb` is the `BLASTDB` of the tool's
-   * command (that of the search whose archive a made output reads).
+   * is deleted. `job` is the job that has the engine (`active`), which the tool's start shows as started (`hasStarted`):
+   * `id` itself, but for the Seq-ids that an alignments job asks after its text (`madeSeqIds`). `phase` says when the tool
+   * starts and when its outputs are sealed; `options` are the engine's: the `BLASTDB` of the tool's command (that of the
+   * search whose archive a made output reads), and who is told of its input read.
    */
   private async runStagedTool(
+    job: string,
     id: string,
     argv: readonly string[],
     directory: readonly DirectoryFile[],
     madeFrom: string | undefined,
     phase: (phase: 'running' | 'finalizing') => void,
-    blastdb?: string,
+    options: Pick<ToolRunOptions, 'blastdb' | 'input' | 'onDownload'> = {},
   ): Promise<{ readonly status: number; readonly summary: ToolOutputsSummary }> {
     let stop: Error | undefined;
     const stopped = new Promise<never>((_, reject) => {
@@ -1589,12 +2170,15 @@ export class Coordinator {
       staged = true;
       if (stop !== undefined) throw stop;
       sink = new ToolStorageSink((command) => this.deps.data.toolOutput(id, command));
-      phase('running');
       const runTool = this.deps.engine.runTool;
       if (runTool === undefined) throw new Error('This engine does not support running tools.');
       const runPromise = runTool.call(this.deps.engine, argv, {
         directory,
-        ...(blastdb === undefined ? {} : { blastdb }),
+        ...options,
+        onStart: () => {
+          this.started = job;
+          phase('running');
+        },
         sinks: sink.sinks,
         signal: controller.signal,
       });
@@ -1605,13 +2189,14 @@ export class Coordinator {
       const commit = sink.commit();
       const summary = await Promise.race([commit, stopped]).catch((error: unknown) => {
         // Outputs sealed after the run ended are deleted (same order as search's commitRun).
-        void commit.then(() => this.deps.data.deleteRun(id)).catch(() => undefined);
+        const drop = () => this.deps.data.deleteRun(id);
+        void commit.then(drop, drop).catch(() => undefined);
         throw error;
       });
       return { status: result.status, summary };
     } catch (error) {
       if (!committing) sink?.fail(error);
-      // When committing is in progress, leave the port open so commit settles and its .then(deleteRun) removes the run.
+      // When committing is in progress, leave the port open so commit settles and its `drop` removes the run.
       if (staged && !committing) void this.deps.data.deleteRun(id).catch(() => undefined);
       throw error;
     } finally {
@@ -1625,6 +2210,7 @@ export class Coordinator {
     if (this.active !== runId || this.cancelRequested.has(runId)) return;
     const view = this.find(runId);
     if (view === undefined || isTerminal(view.status) || view.status === 'finalizing') return;
+    if (phase === 'running') this.started = runId;
     const phaseTimes = { ...view.record.phaseTimes, [phase]: this.deps.now() };
     this.update(runId, { status: PHASE_STATUS[phase], record: { phaseTimes } });
   }
@@ -1681,12 +2267,32 @@ export class Coordinator {
   }
 }
 
+/** A turn of the engine for letters of runs' databases (`Coordinator.lettersTurn`). */
+interface LettersJob {
+  /** Its id in the queue. */
+  readonly id: string;
+  /** The run whose database is read; until the first reading, the run that the turn was asked for. */
+  runId: string;
+  /** Gives the turn to the file that waits for it. */
+  readonly start: () => void;
+  /** Settles when the file, or its signal, has ended the turn. */
+  readonly ended: Promise<void>;
+  /** The turn's last blastdbcmd, which runs or has ended. */
+  reading: Promise<unknown> | undefined;
+  /** When it got the engine; undefined while it is queued. */
+  startedAt: number | undefined;
+  /** The first OIDs of the volumes of the database of each run that the turn reads (`databaseStarts`), by run, asked for once. */
+  readonly starts: Map<string, Promise<readonly number[]>>;
+}
+
 /** An output being made, or made, from a run's archive (`Coordinator.format`): its request, which later ones join. */
 interface MadeJob {
   /** Its id in the queue and in the data layer (the tool run of its outputs). */
   readonly id: string;
   readonly runId: string;
   readonly value: string;
+  /** The -num_alignments of the results screen's outfmt 0 text (`Coordinator.alignments`); undefined for an output (`format`). */
+  readonly alignments: number | undefined;
   readonly done: Promise<MadeOutput>;
   readonly resolve: (made: MadeOutput) => void;
   readonly reject: (error: unknown) => void;
@@ -1696,7 +2302,7 @@ interface MadeJob {
   startedAt: number | undefined;
 }
 
-function madeJob(id: string, runId: string, value: string): MadeJob {
+function madeJob(id: string, runId: string, value: string, alignments: number | undefined): MadeJob {
   let ok!: (made: MadeOutput) => void;
   let fail!: (error: unknown) => void;
   const done = new Promise<MadeOutput>((resolve, reject) => {
@@ -1710,6 +2316,7 @@ function madeJob(id: string, runId: string, value: string): MadeJob {
     id,
     runId,
     value,
+    alignments,
     done,
     resolve: (made) => {
       settled ??= { made };
@@ -1731,6 +2338,27 @@ function madeKey(runId: string, value: string): string {
   return `${runId}\n${value}`;
 }
 
+/** A file that an option of the argv names, read from the file chosen for it: what the snapshot keeps of it, and its bytes. */
+interface NamedFile {
+  readonly snapshot: NamedFileSnapshot;
+  readonly file: Blob;
+}
+
+/** The file as the engine takes it, under the argv's name. */
+function givenFile(named: NamedFile | undefined): { readonly name: string; readonly file: Blob } | undefined {
+  return named === undefined ? undefined : { name: named.snapshot.name, file: named.file };
+}
+
+/** The key of the results screen's outfmt 0 text of a run (`Coordinator.alignments`): its id, which has no line break, as every `madeKey` has. */
+function alignmentsKey(runId: string): string {
+  return runId;
+}
+
+/** The key in `Coordinator.made` of a job (`MadeJob`), or of the job that a view of it names (`FormatJobKey`). */
+function keyOf(job: { readonly runId: string; readonly value: string; readonly alignments?: number | true | undefined }): string {
+  return job.alignments === undefined ? madeKey(job.runId, job.value) : alignmentsKey(job.runId);
+}
+
 /** A request that the engine validated, with its argv, the names of its inputs, and what the engine's start read of it. */
 interface Prepared {
   readonly request: SearchRequest;
@@ -1742,8 +2370,10 @@ interface Prepared {
   readonly argv: readonly string[];
   readonly queryName: string;
   readonly subjectName: string;
-  /** The registry file of the argv's `-conffile`, read from the chosen file: what the snapshot keeps of it, and its bytes. */
-  readonly conffile: { readonly snapshot: ConffileSnapshot; readonly file: Blob } | undefined;
+  /** The registry file of the argv's `-conffile`. */
+  readonly conffile: NamedFile | undefined;
+  /** The search strategy file of the argv's `-import_search_strategy`, in the same way. */
+  readonly strategy: NamedFile | undefined;
   readonly dryRun: boolean;
   /** What the run prints in place of a search, as the engine's start says; null for a search. */
   readonly prints: PrintedKind | null;
@@ -1751,6 +2381,11 @@ interface Prepared {
   readonly dataLoaders: boolean;
   /** Whether the run parses Seq-ids from deflines (the validation's verdict: `-parse_deflines`). */
   readonly parseDeflines: boolean;
+}
+
+/** The key of a run input that is kept (`Coordinator.runInputs`): its dataset revisions, in order. */
+function runInputKey(revisionIds: readonly string[]): string {
+  return JSON.stringify(revisionIds);
 }
 
 /** What one enqueueAll made: sources of text and files, and the cached run inputs of dataset revisions. */
@@ -1787,19 +2422,32 @@ function engineInput(input: InputSnapshot): EngineInput {
  * The sink of a run's staged outputs (`openRun`, `openToolRun`), unless the run is stopped first (`stopped`: a Cancel, the
  * end of the Data worker). A stop ends the wait at once: the Data worker may answer seconds later, behind the index scan
  * of an input, or never, and the run stayed "Preparing" until then with a Cancel that did nothing (line WQA's D30,
- * 2026-11-27). A run staged after the stop is dropped (`drop`), which the Data worker can do only once it has staged it; a
- * refusal that comes after it is ignored.
+ * 2026-11-27). A run staged after the stop is dropped (`drop`), which the Data worker can do only once it has staged it; so
+ * is one whose answer was lost on the way. A refusal that comes after the stop is ignored: there is then nothing to drop.
  */
 function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => Promise<void>): Promise<T> {
   return Promise.race([open, stopped]).catch((error: unknown) => {
-    void open.then(drop).catch(() => undefined);
+    void open.then(drop, drop).catch(() => undefined);
     throw error;
   });
 }
 
-/** Why the engine could not check the options of a request: a part of LOSAT that is unavailable is said as the page says it. */
-function uncheckedOptions(error: unknown): string {
-  return isUnavailable(error) ? failureSentence(error) : `The options could not be checked: ${failureText(error).message}`;
+type Refusal = Extract<Queued, { readonly ok: false }>;
+
+/** Why the engine could not check the options of a request. */
+function uncheckedOptions(error: unknown): Refusal {
+  return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: `The options could not be checked: ${failureText(error).message}` };
+}
+
+/** The refusal of a request for a part of LOSAT that is unavailable, said as the page says it; undefined for another failure. */
+function unavailableRefusal(error: unknown): Refusal | undefined {
+  if (!isUnavailable(error)) return undefined;
+  return { ok: false, reason: 'unavailable', message: failureSentence(error), problem: failureText(error).message };
+}
+
+/** Why a run cannot read the saved counts that it was given for a taxonomy ID. */
+function replacedCounts(taxid: number): string {
+  return `The saved counts for ${taxid} were replaced or removed after they were chosen. Run again.`;
 }
 
 /**
@@ -1819,4 +2467,9 @@ async function readable(file: Blob): Promise<boolean> {
 /** The last part of a path (`db.nin` of `sub/dir/db.nin`), a File's name. */
 function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** The files of `files` that no file of `own` has the name of: a run's own file of a name is the one that its directory holds. */
+function notNamedIn<T extends { readonly name: string }>(files: readonly T[], own: readonly { readonly name: string }[]): T[] {
+  return files.filter((file) => !own.some((mine) => mine.name === file.name));
 }

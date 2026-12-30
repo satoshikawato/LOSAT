@@ -1,0 +1,5 @@
+Warning: [blastx] Overriding database/subject in saved strategy
+Warning: [blastx] Overriding query in saved strategy
+Warning: [blastx] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output
+Warning: [blastx] Examining 5 or more matches is recommended
+Command line argument error: Argument "subject". File is not accessible:  `nosuch_s.fa'

@@ -25,28 +25,45 @@ pub enum MaskLetter {
     Lower,
 }
 
+/// A segment of an HSP's Dense-seg in the order of the rows' columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Segment {
+    /// Its first and last column (`GetAlnStart`, `GetAlnStop`).
+    pub start: usize,
+    pub stop: usize,
+    /// Whether the query row has letters there (its start of row 0 is no gap value).
+    pub query: bool,
+}
+
 /// The query row of an HSP with its masked regions replaced by the mask letter
 /// (`s_MaskQuerySeq`, blastfmtutil.cpp:446-521), literally.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:446-521
+/// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+/// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
 /// `GetAlnPosFromSeqPos` of row 0 and `position` is -1 for a position outside the HSP's query
 /// range, so a mask that starts before the HSP is dropped whole, and a mask that ends after it is
 /// cut at the last column.
 ///
-/// `row` is the unmasked query row, `segments` the Dense-seg segments as inclusive column
-/// ranges (`GetAlnStart` / `GetAlnStop`), `masks` the query's masked regions in record
-/// coordinates. `first` and `step` place the row's residues in the record: residue `j` (the
-/// `j`-th letter of the row that is not a gap) lies at `first + j` for `step` 1 (a protein or
+/// `row` is the unmasked query row, `segments` the Dense-seg segments over its columns, `masks`
+/// the query's masked regions in record coordinates. `first` and `step` place the row's residues
+/// in the record: residue `j` (the `j`-th column of the segments where the query row has letters,
+/// also where it shows one as `-`: a PSSM query's gap residue, a `-` of a library caller's
+/// record, a position past the letters read) lies at `first + j` for `step` 1 (a protein or
 /// plus-strand nucleotide row); at the nucleotides `first + 3j ..= first + 3j + 2` for `step`
 /// 3 (a translated query, plus frame); at `first - 3j - 2 ..= first - 3j` for `step` -3 (minus
 /// frame, the row runs from the high end: `first` is the highest nucleotide). A position
 /// maps to the column of the residue that holds it
 /// (the delta is `seq_pos` less `start`, divided by `GetWidth` of the row, alnmap.cpp:593-595), and
-/// to -1 outside the row's residues. The masked row is written to `out`; `columns` is scratch.
+/// to -1 outside the row's residues. `step` 0: the row's range is empty (`GetSeqStart` past
+/// `GetSeqStop` as NCBI's `TSignedSeqPos`, alnmap.cpp:410-412 and 433-435: a query row that ends
+/// at 2^31 or past it, or a row of a hand-made archive whose segments run against its strand or
+/// whose one segment with letters has length 0), so every position maps to -1 and the row is
+/// written as it is. The masked row is written to `out`; `columns` is scratch.
 #[allow(clippy::too_many_arguments)]
 pub fn mask_query_row(
     row: &[u8],
-    segments: &[(usize, usize)],
+    segments: &[Segment],
     first: i32,
     step: i32,
     masks: &[QueryMask],
@@ -57,17 +74,13 @@ pub fn mask_query_row(
 ) {
     out.clear();
     out.extend_from_slice(row);
-    if !masks.iter().any(|mask| mask.frame == query_frame) {
+    if !masks.iter().any(|mask| mask.frame == query_frame) || step == 0 {
         return;
     }
     // The column of each query residue of the row, in row order.
     columns.clear();
-    columns.extend(
-        row.iter()
-            .enumerate()
-            .filter(|&(_, &letter)| letter != b'-')
-            .map(|(column, _)| column),
-    );
+    let lettered = segments.iter().filter(|segment| segment.query);
+    columns.extend(lettered.flat_map(|segment| segment.start..=segment.stop));
     let width = i64::from(step.abs().max(1));
     let aln_pos = |position: i32| -> i32 {
         let distance = if step < 0 {
@@ -101,11 +114,11 @@ pub fn mask_query_row(
     // masks of a query are merged first, so no two start together).
     ranges.sort_by_key(|&(start, _)| start);
     let mut mask_index = 0;
-    for &(seg_start, seg_stop) in segments {
+    for segment in segments {
         if mask_index >= ranges.len() {
             break;
         }
-        let (seg_start, seg_stop) = (seg_start as i32, seg_stop as i32);
+        let (seg_start, seg_stop) = (segment.start as i32, segment.stop as i32);
         if seg_start > seg_stop {
             continue;
         }

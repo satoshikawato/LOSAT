@@ -18,20 +18,20 @@
     "check": "npm run check -w losat && npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "dependencies": {
-    "losat": "0.2.0",
-    "vue": "3.5.46"
+    "losat": "0.3.0",
+    "vue": "3.5.48"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
-    "@types/node": "26.6.11",
-    "@vitejs/plugin-vue": "6.0.11",
+    "@types/node": "26.6.12",
+    "@vitejs/plugin-vue": "6.1.2",
     "axe-core": "4.14.1",
-    "eslint": "10.16.0",
-    "eslint-plugin-vue": "10.12.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-vue": "10.13.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0",
-    "vite": "8.4.0",
+    "typescript-eslint": "8.76.0",
+    "vite": "8.4.4",
     "vitest": "5.1.2",
-    "vue-tsc": "3.3.14"
+    "vue-tsc": "3.4.4"
   }
 }

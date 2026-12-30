@@ -8,6 +8,7 @@
 // - Mask: Counts (-ustat) picker (session-made counts or Choose file…).
 import { computed, ref } from 'vue';
 import type { SessionCountsEntry } from '../application/coordinator';
+import type { CountsListRead } from '../application/counts';
 import type { ToolDraft, ToolDraftState } from '../application/tool-draft';
 import { stageBlockParameter, toToolParameterField } from '../domain/tools';
 import type { SavedCountsEntry } from '../ports/counts';
@@ -21,8 +22,12 @@ const props = defineProps<{
   state: ToolDraftState;
   sessionCounts: readonly SessionCountsEntry[];
   savedCounts: readonly SavedCountsEntry[];
+  savedCountsRead: CountsListRead;
   model: FormModel;
 }>();
+
+/** "Try again" in a counts picker after a failed read of the saved counts. */
+const emit = defineEmits<{ 'read-saved-counts': [] }>();
 
 const dragging = ref(false);
 
@@ -57,11 +62,13 @@ function onDrop(event: DragEvent): void {
           :source="state.convertSource"
           :session-counts="sessionCounts"
           :saved-counts="savedCounts"
+          :saved-counts-read="savedCountsRead"
           file-aria-label="Choose counts file to convert"
           @select-session="(e) => draft.setConvertSession(e.runId, e.runNumber, e.key, e.name, e.size)"
           @select-saved="(e) => draft.setConvertSaved(e.taxid, e.size)"
           @choose-file="(file) => draft.setConvertFile(file)"
           @clear="draft.clearConvert()"
+          @read-again="emit('read-saved-counts')"
         />
       </div>
     </template>
@@ -82,11 +89,13 @@ function onDrop(event: DragEvent): void {
         :source="state.ustatSource"
         :session-counts="sessionCounts"
         :saved-counts="savedCounts"
+        :saved-counts-read="savedCountsRead"
         file-aria-label="Choose counts file for -ustat"
         @select-session="(e) => draft.setUstatSession(e.runId, e.runNumber, e.key, e.name, e.size)"
         @select-saved="(e) => draft.setUstatSaved(e.taxid, e.size)"
         @choose-file="(file) => draft.setUstatFile(file)"
         @clear="draft.clearUstat()"
+        @read-again="emit('read-saved-counts')"
       />
     </div>
   </fieldset>

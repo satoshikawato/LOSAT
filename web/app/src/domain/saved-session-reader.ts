@@ -1,25 +1,20 @@
 // Reads the container of a session file (the bytes after gzip; docs/web/session_file.md) incrementally: the blocks of the
-// runs pass through in pieces and are never held here; only the manifest and the candidates are collected, within the limits.
+// inputs, the record tables and the runs pass through in pieces and are never held here; only the manifest is collected.
 import { failureText } from 'losat/domain';
 import {
-  CANDIDATES_BLOCK,
-  candidatesSteps,
+  checkManifest,
   MANIFEST_BLOCK,
-  manifestSteps,
   quoted,
   runBlocks,
-  runSteps,
-  runStepsPaced,
   SESSION_CONTAINER,
   SESSION_CONTAINER_VERSION,
   SESSION_END,
   SESSION_LIMITS,
+  sharedBlocks,
   SessionFileError,
   type PlacedBlock,
-  type SessionCandidate,
   type SessionLimits,
   type SessionManifest,
-  type Steps,
 } from './saved-session';
 
 const NOT_SESSION = 'This is not a LOSAT Web session file';
@@ -29,21 +24,20 @@ const INCOMPLETE = 'The session file is incomplete';
 /** What the reader found, in the file's order. */
 export type SessionEvent =
   | { readonly type: 'manifest'; readonly manifest: SessionManifest }
-  /** Bytes of a run's block, in order: a view of the bytes given to `push`, valid until the next `push`. */
+  /** Bytes of a block, in order: a view of the bytes given to `push`, valid until the next `push`. */
   | { readonly type: 'data'; readonly block: PlacedBlock; readonly bytes: Uint8Array }
+  /** The last block of the inputs and of the record tables ended: those of the runs come next. */
+  | { readonly type: 'inputs-end' }
   /** The last block of the run at this position ended. */
   | { readonly type: 'run-end'; readonly run: number }
-  | { readonly type: 'candidates'; readonly candidates: readonly SessionCandidate[] }
   | { readonly type: 'end' };
 
 interface Expected {
   readonly name: string;
-  /** The block of a run, whose length its header must state. */
+  /** The block as the manifest gives it, whose length its header must state; absent for the manifest itself. */
   readonly placed?: PlacedBlock;
-  /** The run whose last block this is. */
-  readonly ends?: number;
-  /** The largest length its header may state, for the manifest and the candidates. */
-  readonly max?: number;
+  /** What ends with this block. */
+  readonly ends?: SessionEvent;
 }
 
 const LF = 0x0a;
@@ -60,33 +54,16 @@ export class SessionFileReader {
   private readonly expected: Expected[];
   private next = 0;
   private block: { readonly expected: Expected; readonly length: number; remaining: number; readonly parts: Uint8Array[] } | undefined;
-  private manifest: SessionManifest | undefined;
   private started = false;
 
   constructor(private readonly limits: SessionLimits = SESSION_LIMITS) {
-    this.expected = [{ name: MANIFEST_BLOCK, max: limits.manifestBytes }];
+    this.expected = [{ name: MANIFEST_BLOCK }];
   }
 
   push(bytes: Uint8Array): SessionEvent[] {
     const events: SessionEvent[] = [];
     try {
-      runSteps(this.read(bytes, events));
-    } catch (error) {
-      this.state = 'failed';
-      throw error;
-    }
-    return events;
-  }
-
-  /**
-   * `push` with `pause` between the steps of reading the manifest (its parse, then the steps of
-   * `manifestSteps`), so that the page draws while a large manifest is read. Call it again
-   * only once it has settled.
-   */
-  async pushPaced(bytes: Uint8Array, pause: () => Promise<void>): Promise<SessionEvent[]> {
-    const events: SessionEvent[] = [];
-    try {
-      await runStepsPaced(this.read(bytes, events), pause);
+      this.read(bytes, events);
     } catch (error) {
       this.state = 'failed';
       throw error;
@@ -124,7 +101,7 @@ export class SessionFileReader {
     }
   }
 
-  private *read(bytes: Uint8Array, events: SessionEvent[]): Steps<void> {
+  private read(bytes: Uint8Array, events: SessionEvent[]): void {
     if (this.state === 'failed') throw new SessionFileError(`${DAMAGED}.`);
     let at = 0;
     if (bytes.length > 0) this.started = true;
@@ -162,7 +139,7 @@ export class SessionFileReader {
             throw new SessionFileError(`${DAMAGED}: block "${block.expected.name}" is longer than the ${block.length} bytes that its header states.`);
           }
           at++;
-          yield* this.endBlock(events);
+          this.endBlock(events);
           break;
         }
         case 'done':
@@ -209,39 +186,27 @@ export class SessionFileReader {
     if (wanted.placed !== undefined && length !== wanted.placed.length) {
       throw new SessionFileError(`${DAMAGED}: block "${name}" has ${length} bytes, but the manifest gives ${wanted.placed.length}.`);
     }
-    if (wanted.max !== undefined && length > wanted.max) {
-      throw new SessionFileError(`The session file's block "${name}" has ${length} bytes, more than the ${wanted.max} that LOSAT Web reads.`);
+    if (wanted.placed === undefined && length > this.limits.manifestBytes) {
+      throw new SessionFileError(`The session file's block "${name}" has ${length} bytes, more than the ${this.limits.manifestBytes} that LOSAT Web reads.`);
     }
     this.next++;
     this.block = { expected: wanted, length, remaining: length, parts: [] };
     this.state = length === 0 ? 'body-end' : 'body';
   }
 
-  private *endBlock(events: SessionEvent[]): Steps<void> {
+  private endBlock(events: SessionEvent[]): void {
     const { expected, parts } = this.block!;
     this.block = undefined;
     this.state = 'header';
-    if (expected.placed !== undefined) {
-      if (expected.ends !== undefined) events.push({ type: 'run-end', run: expected.ends });
-      return;
-    }
-    const json = parseJson(parts, expected.name);
-    if (expected.name === MANIFEST_BLOCK) {
-      yield;
-      const manifest = yield* manifestSteps(json, this.limits);
-      this.manifest = manifest;
-      manifest.runs.forEach((run, k) => {
-        const blocks = runBlocks(run, k + 1);
-        blocks.forEach((placed, i) => {
-          this.expected.push({ name: placed.name, placed, ...(i === blocks.length - 1 ? { ends: k + 1 } : {}) });
-        });
-      });
-      if (manifest.candidates) this.expected.push({ name: CANDIDATES_BLOCK, max: this.limits.candidatesBytes });
+    if (expected.placed === undefined) {
+      const manifest = checkManifest(parseJson(parts, expected.name), this.limits);
+      const expect = (blocks: readonly PlacedBlock[], ends: SessionEvent) =>
+        blocks.forEach((placed, i) => this.expected.push({ name: placed.name, placed, ...(i === blocks.length - 1 ? { ends } : {}) }));
+      // Every run names a record table and has its outputs, so that neither list is empty.
+      expect(sharedBlocks(manifest), { type: 'inputs-end' });
+      manifest.runs.forEach((run, k) => expect(runBlocks(run, k + 1), { type: 'run-end', run: k + 1 }));
       events.push({ type: 'manifest', manifest });
-    } else {
-      yield;
-      events.push({ type: 'candidates', candidates: yield* candidatesSteps(json, this.manifest!, this.limits) });
-    }
+    } else if (expected.ends !== undefined) events.push(expected.ends);
   }
 }
 

@@ -1,13 +1,13 @@
 // Engine port: the application's only view of the search engine. The Wasm implementation
 // (src/infra/engine-worker/gateway.ts) follows docs/web/abi_v2.md; LOSAT Web's development
 // build has a FakeEngine of its own (web/app/src/infra/fake/fake-engine.ts).
-import type { RecordKey, ShownIds } from '../domain/dataset.js';
+import type { RecordKeys, ShownIds } from '../domain/dataset.js';
 import { failureText } from '../domain/failure.js';
 import type { OutputFormat } from '../domain/output-format.js';
 import type { ResolvedDefault } from '../domain/parameters.js';
 import type { ProgramId } from '../domain/programs.js';
 import type { CountsFile, CountsUse } from '../domain/counts.js';
-import type { DirectoryFile, MessagePlace, PrintedKind, RegistryFile, RunFile } from '../domain/run-files.js';
+import type { DirectoryFile, MessagePlace, PrintedKind, RegistryFile, RunFile, StrategyFile } from '../domain/run-files.js';
 import type { ToolDescription } from '../domain/tool-description.js';
 import type { RunOutputSink } from './run-output.js';
 
@@ -151,6 +151,59 @@ export interface HspRecord {
   readonly out0_subject: readonly [number, number] | null;
   /** 1-based PSI-BLAST iteration round number, present for multi-round `psiblast` searches. */
   readonly round?: number;
+  /** psiblast's PHI-BLAST round (`-phi_pattern`): the 1-based pattern occurrence whose result holds the HSP. */
+  readonly occurrence?: number;
+  /** With `occurrence`: the 1-based query positions of every occurrence of the pattern, as outfmt 0 writes them. */
+  readonly occurrences?: readonly number[];
+}
+
+/**
+ * The values of one subject of a query in NCBI's description table (Max Score, Total Score, Query Cover, E value,
+ * Per. Ident; docs/web/abi_v2.md §8, stream 15, since version 21): one for each query, subject and round of the HSP
+ * records (and pattern occurrence of psiblast's PHI-BLAST round), in the order of their first records. The numbers are for sorting; `text` holds what NCBI writes. All of them are
+ * null for a subject for which NCBI's table has no row.
+ */
+export interface SubjectScores {
+  /** The numbers of the HSP records of the subject (`HspRecord`). */
+  readonly q_idx: number;
+  readonly s_idx: number;
+  readonly round?: number;
+  /**
+   * psiblast's PHI-BLAST round (`-phi_pattern`): the 1-based pattern occurrence whose description table the row is in
+   * (outfmt 0 has a table per occurrence); the values are those of the subject's HSPs in that occurrence.
+   */
+  readonly occurrence?: number;
+  /** The highest bit score of the subject's HSPs. */
+  readonly max_score: number | null;
+  /** The sum of their bit scores. */
+  readonly total_score: number | null;
+  /**
+   * The part of the query that they cover together, in percent. Also null, alone, for a query without letters (psiblast's
+   * PHI-BLAST results under a record of length 0): `text` has `N/A`, as NCBI's tabular writes its qcovs without `-query_loc`.
+   */
+  readonly query_cover: number | null;
+  /** The E value and the identity, in percent and not rounded, of the HSP of the highest bit score. */
+  readonly e_value: number | null;
+  readonly percent_identity: number | null;
+  readonly text: SubjectScoresText | null;
+}
+
+/** The values of `SubjectScores` as NCBI writes them: `99.90%` for the identity, `100%` for the cover (`N/A` for a query without letters). */
+export interface SubjectScoresText {
+  readonly max_score: string;
+  readonly total_score: string;
+  readonly query_cover: string;
+  readonly e_value: string;
+  readonly percent_identity: string;
+}
+
+/** How much came of the engine files that a run waits for, in the bytes of the download (they come compressed). */
+export interface EngineDownloadProgress {
+  readonly bytes: number;
+  /** All the bytes of the files; none where the server does not say it, or has not answered yet. */
+  readonly total?: number;
+  /** The download stopped, was asked again, and has brought nothing since. */
+  readonly askedAgain?: true;
 }
 
 export type EnginePhase = 'preparing' | 'running' | 'finalizing';
@@ -202,14 +255,22 @@ export interface RuntimeInfo {
    */
   readonly printed?: Uint8Array;
   /**
-   * The records that the engine read at `register` for an assembled input (`EngineInput.assembled`)
-   * when they differ from the request's per-file record table (`EngineInput.records`; line WQA's D17).
+   * The records that the engine read at `register` for an assembled input (`EngineInput.assembled`), or for an input of a
+   * run with a search strategy file (`EngineRunRequest.strategy`), when they differ from the request's per-file record table (`EngineInput.records`; line WQA's D17).
    * Absent when the engine read the same records as the table.
    */
   readonly readRecords?: {
-    readonly query?: readonly RecordKey[];
-    readonly subject?: readonly RecordKey[];
+    readonly query?: RecordKeys;
+    readonly subject?: RecordKeys;
   };
+  /**
+   * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
+   * applied it says (ABI v2 §9 *database*). It decides which definition line of a database sequence gives the title that
+   * the run's outputs show: under a list, the first line that the list keeps; without one, the record's first line. False
+   * without a list and for a list that gave no ID (a list file of comments only; `-taxids` without the taxonomy file and
+   * without `-no_taxid_expansion`). Absent for a run of `-subject` and where the engine sent no answer.
+   */
+  readonly databaseListApplied?: boolean;
 }
 
 /** One input of a run: the exact FASTA bytes of the run snapshot and their record table. */
@@ -223,9 +284,10 @@ export interface EngineInput {
    * ID and length of each record in `bytes`, from the data layer's index scan. After
    * `register`, the engine compares the records its own parser read with these and fails
    * the run with InputMismatchError, before searching, if they differ (plan §5.4), unless
-   * `assembled` is true.
+   * `assembled` is true or the run has a search strategy file, whose program reads the inputs:
+   * it can be another one than the argv's, for which the index scan read them.
    */
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Because NCBI's line reader keeps line-end state across parts,
@@ -262,6 +324,8 @@ export interface EngineRunRequest {
   readonly windowMasker?: CountsFile;
   /** The registry file of `-conffile`, under the name that the engine's start reads of the argv (`StartInfo.conffile`). */
   readonly conffile?: RegistryFile;
+  /** The search strategy file of `-import_search_strategy`, under the name that the argv gives. */
+  readonly strategy?: StrategyFile;
 }
 
 /** Thrown (as a rejection) by `run` when `register` read other records than the record table. */
@@ -277,7 +341,7 @@ export class InputMismatchError extends Error {
 
 /**
  * Thrown (as a rejection) by `validate` or `run` when the file given with it (the registry file of
- * `-conffile`, a WindowMasker counts file) could not be read, as a browser refuses a file chosen from the
+ * `-conffile`, the strategy of `-import_search_strategy`, a WindowMasker counts file) could not be read, as a browser refuses a file chosen from the
  * disk that changed after it was chosen: the message is the browser's. An error that crosses a worker
  * keeps its name only (`isFileReadError`).
  */
@@ -362,9 +426,10 @@ export interface EngineGateway {
   /**
    * Checks an argv as the command line does. `registry` is the file of the argv's `-conffile`
    * (`StartInfo.conffile`), which the check reads; it is given to the engine for this check only.
-   * Without it, an argv with `-conffile` gets the CLI's error for a file that is not there.
+   * Without it, an argv with `-conffile` gets the CLI's error for a file that is not there. `strategy` is the
+   * file of the argv's `-import_search_strategy`, given in the same way.
    */
-  validate(argv: readonly string[], registry?: RegistryFile): Promise<ValidationResult>;
+  validate(argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult>;
   /**
    * Runs one search and sends its outputs to `output` (ports/run-output.ts): the chunks of
    * every stream, then `end`, all posted before the promise resolves. `output` comes from
@@ -374,8 +439,15 @@ export interface EngineGateway {
    * after it began to write sends `fail` in place of `end` before it rejects, and its rejection says
    * so (`runOutputFailedOf`): the data layer reads the warnings that it wrote before its error from
    * what arrived, then discards it.
+   * `onDownload` is told how much came of the engine files while the run waits for their download, and `undefined` once it
+   * has them; it is told nothing of files that the browser holds.
    */
-  run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo>;
+  run(
+    request: EngineRunRequest,
+    output: RunOutputSink,
+    onPhase: (phase: EnginePhase) => void,
+    onDownload?: (progress: EngineDownloadProgress | undefined) => void,
+  ): Promise<RuntimeInfo>;
   /** Stops the run as soon as possible. Unknown or finished runs are ignored. */
   cancel(runId: string): void;
   /**
@@ -421,7 +493,7 @@ export interface ToolFileSink {
    * the sink's own from the call on, as in `ToolSinks.onStdout`: the sink may move its buffer, so a caller reads the
    * chunk's length before the call.
    */
-  write(chunk: Uint8Array, offset: number): void | Promise<void>;
+  write(chunk: Uint8Array<ArrayBuffer>, offset: number): void | Promise<void>;
   /**
    * The file's length becomes `length`: the file is cut, or, when it is shorter, zero bytes are added. The run asks it
    * when it opens a file again for writing, which empties it (`length` 0).
@@ -433,6 +505,24 @@ export interface ToolFileSink {
    * The file was left open because the run failed, was cancelled or a sink failed: its bytes are not all there. Optional;
    * a sink that holds a resource (a writable stream of a file) releases it here.
    */
+  abort?(reason: unknown): void | Promise<void>;
+}
+
+/**
+ * Where the bytes of one file go that a tool run writes in its directory (`ToolSinks.onDirectoryFile`), as in `ToolFileSink`:
+ * the bytes of a file that the run makes and that passes 1 MiB come while the run writes it, those of the others when the run has ended. The file's name is
+ * known only then (`makeblastdb` renames the files of a database of one volume at its end), so it comes with `close`.
+ */
+export interface ToolDirectoryFileSink {
+  /** As `ToolFileSink.write`. A write may come before the end of what was written (the seek back to a table of offsets). */
+  write(chunk: Uint8Array<ArrayBuffer>, offset: number): void | Promise<void>;
+  /** As `ToolFileSink.truncate`. */
+  truncate(length: number): void | Promise<void>;
+  /** The run has ended and left the file under `name`, its path in the directory: all its bytes were written. */
+  close(name: string): void | Promise<void>;
+  /** The run removed the file: it is no output, and nothing more of it comes. */
+  drop(): void | Promise<void>;
+  /** As `ToolFileSink.abort`. */
   abort?(reason: unknown): void | Promise<void>;
 }
 
@@ -465,14 +555,42 @@ export interface ToolSinks {
    * files that the run made or changed and that are there when it ends: a file that it removed or renamed away is not
    * offered, and a file of `directory` that it did not change is not offered either. The name is the file's path in the
    * directory (`db.pin`; `sub/dir/db.pin` for `-out sub/dir/db`, whose folders the run makes as the command line does).
+   * Until then the host keeps them as Blobs: `onDirectoryFile` takes them as the run writes them.
    */
   readonly onFile?: (name: string) => ToolFileSink | undefined | Promise<ToolFileSink | undefined>;
+  /**
+   * The run has bytes of a new file of its directory: returns the sink that takes them. Called once for each file: while the
+   * run goes on for one that it makes and that passes 1 MiB, and when it has ended for the others that it leaves (those up to
+   * 1 MiB, those that it opens for reading while it writes them, and those of `directory` that it changed). Each file ends
+   * with `close` and its name, in the byte order of the names, or with `drop`. With it, no file of the directory comes to
+   * `onFile` or `ToolRunResult.files`; the files that the run sends under a name from the start still do (`-out` of the other
+   * tools, and `makeblastdb`'s database outside the directory, `-out ../db`). So a database larger than the browser's memory for
+   * a page can go straight into storage.
+   */
+  readonly onDirectoryFile?: () => ToolDirectoryFileSink | Promise<ToolDirectoryFileSink>;
 }
 
 /** A file that a tool run wrote and the host collected: its name as the argv wrote it, and its bytes as a Blob. */
 export interface ToolFile {
   readonly name: string;
   readonly file: Blob;
+}
+
+/** The share of a tool run's input that the run has read (`ToolRunOptions.input`). */
+export interface ToolInputShare {
+  /**
+   * The names of the files of `directory` that are the input. The share says how far the run is for files that the tool
+   * works through once, from the start to the end (the `-in` of `makeblastdb` for FASTA, which looks at the start of each
+   * file before that; bytes read again count once): name none that it reads in parts (a BLAST database) or works through
+   * several times (`windowmasker -mk_counts`), whose share would stand still or be whole after the first time.
+   */
+  readonly names: readonly string[];
+  /**
+   * Called when the whole percent of the bytes read, of all these files together, changes: first with the percent of the
+   * first read, then with a greater one each time (not with every number), and with 100 once every byte has been read, which
+   * is before the run ends. A compressed file counts in its own bytes.
+   */
+  readonly onRead: (percent: number) => void;
 }
 
 export interface ToolRunOptions {
@@ -482,8 +600,9 @@ export interface ToolRunOptions {
    * `-gi_mask` files, `-taxid_map`, a BLAST database of `-input_type blastdb`, `.ncbirc`), as `EngineRunRequest.files` gives
    * them to a search: the engine reads each in place, never copied whole. A `ToolFile` of an earlier run may be given here.
    * A tool's run may make, change, rename and remove files in this directory as on Linux (a `makeblastdb` that replaces a
-   * database given here): what it writes is kept in the Engine worker's memory until the run ends, and the given Blobs are
-   * never changed.
+   * database given here), and the given Blobs are never changed. The Engine worker's memory holds, of what it writes, the
+   * files up to 1 MiB, those that it opens for reading while it writes them, those given here that it changes, those outside
+   * the directory (`-out ../db`), and of every other the first 1 MiB, with up to 1 MiB more while the run has it open.
    */
   readonly directory?: readonly DirectoryFile[];
   /**
@@ -494,6 +613,12 @@ export interface ToolRunOptions {
    */
   readonly blastdb?: string;
   readonly sinks?: ToolSinks;
+  /** Tells how much of the run's input the tool has read. */
+  readonly input?: ToolInputShare;
+  /** Told of the download of the engine files that the run waits for, as the `onDownload` of `EngineGateway.run`. */
+  readonly onDownload?: (progress: EngineDownloadProgress | undefined) => void;
+  /** Told once the engine is loaded and starts the tool; never for a run whose engine could not be loaded. */
+  readonly onStart?: () => void;
   /** Aborting it cancels the run: the promise rejects with a RunCancelledError. */
   readonly signal?: AbortSignal;
 }
@@ -507,9 +632,9 @@ export interface ToolRunResult {
   /** What the tool wrote to its standard error; empty when `ToolSinks.onStderr` took it. */
   readonly stderr: Blob;
   /**
-   * The files that the run wrote: those it sent as it wrote them (`-out`, `-logfile` of `windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`) in the order it
+   * The files that the run wrote: those it sent as it wrote them (`-out`, `-logfile` of every tool but `makeblastdb`) in the order it
    * opened them, then those it made or changed in its directory (`makeblastdb`'s) in the byte order of their names; those
-   * that `ToolSinks.onFile` took are not here.
+   * that `ToolSinks.onFile` or `ToolSinks.onDirectoryFile` took are not here.
    */
   readonly files: readonly ToolFile[];
 }
@@ -522,7 +647,7 @@ export interface ToolValidateOptions {
   readonly directory?: readonly DirectoryFile[];
 }
 
-/** What an engine offers for the command line's tools besides the searches (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`). */
+/** What an engine offers for the command line's tools besides the searches (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`, `blastdbcmd`). */
 export interface ToolEngine {
   /**
    * Reads a tool's options, defaults, value lists, ranges and exclusions by running `<tool> -xmlhelp`
@@ -531,7 +656,7 @@ export interface ToolEngine {
   describeTool(tool: string): Promise<ToolDescription>;
   /**
    * Runs a tool as the command line runs it in the run's directory (`argv[0]` is the tool's name, `windowmasker`,
-   * `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker` or `convert2blastmask`, then the command line's words), with its standard input empty. Streams the tool's standard output, standard error and files to
+   * `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask` or `blastdbcmd`, then the command line's words), with its standard input empty. Streams the tool's standard output, standard error and files to
    * `options.sinks` as they are written (a file's bytes in frames of up to 1 MiB: a small file may arrive only when the run
    * ends), then resolves with the exit status (the command line's, for every status, a refusal
    * of an argument included: its text is on stderr). Rejects for a name that is not a tool that the engine runs, for a
@@ -540,7 +665,7 @@ export interface ToolEngine {
   runTool(argv: readonly string[], options?: ToolRunOptions): Promise<ToolRunResult>;
   /**
    * Checks the words of a tool as the command line checks them, up to where the tool reads an input past its start
-   * (abi_v2.md §4): a masking tool's run up to its opening of `-out`, which opens `-in` and reads its start, makeblastdb's
+   * (abi_v2.md §4): a masking tool's run up to its opening of `-out`, which opens `-in` and reads its start, blastdbcmd's up to its opening of `-out`, which comes before its database, makeblastdb's
    * up to the log's opening of `-logfile`, which reads the title of an input database, with the run's error. It reads the run's registry
    * files (`-conffile`, `.ncbirc`, `windowmasker.ini`) as the command line does, so give it the same `directory` as
    * `runTool`: it opens them on the instance that the Engine worker has loaded (a threaded runtime that the searches use

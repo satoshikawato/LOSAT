@@ -86,7 +86,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
     let mut subjects = Subjects::default();
     subjects.sources.push(database_subject());
     subjects.facts.push((true, (1 << 32) + 5));
-    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default(), false);
     let id = ParsedSeqId::Local(ObjectId::Str(b"big".to_vec()));
     let query_id = ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()));
     let dense_seg = PairDenseg::new(&[0, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
@@ -137,4 +137,24 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
         text_default.contains("\nbig\t0\tQuery_1\t1\t255\t100H120M4294967081H\t"),
         "{text_default}"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+/// Whether the default mode's sort keeps the Seq-aligns' order: by the start of the query row, then
+/// the e-value (`print_object`, the lookups of an id that throws; rows `pigl_sam_*`).
+#[test]
+fn the_sort_of_the_default_mode_keeps_seq_aligns_in_the_order_of_their_starts() {
+    let at = |start| PairDenseg::new(&[start, 0], [10], [Strand::Plus, Strand::Plus], [1, 1]);
+    let (first, second) = (at(0), at(78));
+    let align = |dense_seg, evalue| SamAlign {
+        subject: 0,
+        dense_seg,
+        scores: SamScores::default(),
+        sort_evalue: Some(evalue),
+    };
+    let in_order = |a, b| in_start_order(&[a, b]);
+    assert!(in_order(align(&first, 1.0), align(&second, 0.0)));
+    assert!(!in_order(align(&second, 0.0), align(&first, 1.0)));
+    assert!(in_order(align(&first, 1.0), align(&first, 1.0)));
+    assert!(!in_order(align(&first, 1.0), align(&first, 0.0)));
 }

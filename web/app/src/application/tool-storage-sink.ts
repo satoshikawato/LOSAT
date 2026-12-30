@@ -5,7 +5,7 @@
 // (infra/data-worker/rpc.ts), as it did over the MessagePort that the Data worker made and moved
 // to the page before #1899: LOSAT Web moves no MessagePort (losat: infra/engine-worker/signals.ts).
 import { toError } from 'losat/domain';
-import type { ToolFileSink, ToolSinks } from 'losat/ports';
+import type { ToolDirectoryFileSink, ToolFileSink, ToolSinks } from 'losat/ports';
 import type { ToolOutputCommand, ToolOutputReply, ToolOutputsSummary } from '../ports/data';
 
 interface Pending {
@@ -32,23 +32,43 @@ export class ToolStorageSink {
       await this.send(make(chunk));
     };
 
+    const open = async (name?: string): Promise<string> => {
+      const key = `file:${this.nextFile++}`;
+      await this.send({ id: 0, op: 'open', key, ...(name === undefined ? {} : { name }) });
+      return key;
+    };
+    /** The writes of the file `key`. */
+    const writes = (key: string): Pick<ToolFileSink, 'write' | 'truncate'> => ({
+      write: (chunk, offset) => sendBytes(chunk, (bytes) => ({ id: 0, op: 'write', key, offset, bytes })),
+      truncate: async (length) => {
+        await this.send({ id: 0, op: 'truncate', key, length });
+      },
+    });
+
     this.sinks = {
       onStdout: (chunk) => sendBytes(chunk, (bytes) => ({ id: 0, op: 'stdout', bytes })),
       onStderr: (chunk) => sendBytes(chunk, (bytes) => ({ id: 0, op: 'stderr', bytes })),
-      onFile: async (name) => {
-        const key = `file:${this.nextFile++}`;
-        await this.send({ id: 0, op: 'open', key, name });
-        const fileSink: ToolFileSink = {
-          write: (chunk, offset) => sendBytes(chunk, (bytes) => ({ id: 0, op: 'write', key, offset, bytes })),
-          truncate: async (length) => {
-            await this.send({ id: 0, op: 'truncate', key, length });
-          },
+      onFile: async (name): Promise<ToolFileSink> => {
+        const key = await open(name);
+        return {
+          ...writes(key),
           close: async () => {
             await this.send({ id: 0, op: 'close', key });
           },
-          abort: () => undefined,
         };
-        return fileSink;
+      },
+      // makeblastdb's database: its bytes go into the storage while the run writes them.
+      onDirectoryFile: async (): Promise<ToolDirectoryFileSink> => {
+        const key = await open();
+        return {
+          ...writes(key),
+          close: async (name) => {
+            await this.send({ id: 0, op: 'close', key, name });
+          },
+          drop: async () => {
+            await this.send({ id: 0, op: 'drop', key });
+          },
+        };
       },
     };
   }

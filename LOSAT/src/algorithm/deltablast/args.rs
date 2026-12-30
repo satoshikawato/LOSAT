@@ -268,6 +268,7 @@ impl DeltablastArgs {
             show_gis: self.show_gis,
             parse_deflines: self.parse_deflines,
             id_scope: None,
+            taxdb_setting: None,
             searchsp: self.searchsp,
             sum_stats: self.sum_stats,
             evalue: self.evalue,

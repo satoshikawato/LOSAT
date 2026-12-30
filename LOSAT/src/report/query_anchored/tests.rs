@@ -1459,6 +1459,39 @@ fn per_hsp_and_per_row_entries_keep_dev_sizes() {
     assert_eq!(std::mem::size_of::<super::aln_vec::RowString>(), 120);
 }
 
+// A row of one residue maps every mask position that meets it to its one column on either strand
+// (`LocRow::of_ends`'s doc): as the row of the list and as the other row of a matching Seq-id. The
+// minus strand is set by hand, as equal ends cannot say it (NCBI's `IsPositiveStrand` is false for
+// the minus-strand row of an HSP of one residue; line RG-KB item bf-minus-loc, review round 2 LOW-B).
+#[test]
+fn a_one_residue_row_holds_the_same_masks_on_either_strand() {
+    let residue = |_: usize| true;
+    let row = |position: u64, plus: bool| LocRow {
+        letters: &b"A"[..],
+        residue,
+        seq_range: (position, position),
+        plus,
+        width: 1,
+    };
+    let mut masks = HspMasks::default();
+    for plus in [true, false] {
+        for (from, to, held) in [
+            (59, 59, true),
+            (55, 70, true),
+            (58, 58, false),
+            (60, 60, false),
+        ] {
+            let want = held.then(|| vec![(0, 0, 0)]);
+            masks.set_row(1, 0, row(59, plus), Some(row(10, true)), [(from, to, 0)]);
+            let own = masks.row(1).map(|(list, _)| list.to_vec());
+            assert_eq!(own, want, "plus {plus}, own row, {from}..={to}");
+            masks.set_row(0, 0, row(10, true), Some(row(59, plus)), [(from, to, 0)]);
+            let other = masks.row(0).map(|(list, _)| list.to_vec());
+            assert_eq!(other, want, "plus {plus}, other row, {from}..={to}");
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4302-4329
 // `x_FillLocList`'s row for a mask (`HspMasks::set_row`): the first row, 0 then 1, whose id
 // matches the mask's (the other row is given where the two rows' ids match) and whose range meets
@@ -1675,8 +1708,10 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
         title: b"q",
         length: 8,
         letters: b"ACGTACGT",
+        source: None,
     };
-    let bioseq = crate::report::shown_bioseq::FoundBioseq::of_generated(record, false);
+    let bioseq =
+        crate::report::shown_bioseq::FoundBioseq::of_generated(record, false).expect("titles made");
     assert!(subject_is_query_record(
         apart,
         subject,
@@ -1708,6 +1743,7 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
             title: b"t",
             length: 8,
             letters: b"ACGTACGT",
+            source: None,
         })
     };
     let mut own_ids = FoundShown::default();
@@ -2239,4 +2275,212 @@ fn push_dense_seg_reads_each_segment_from_the_stored_cells() {
             .collect();
         assert_eq!(read, expected, "{query_offset} {subject_offset}");
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:428-438
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2013-2035
+/// A BLASTX query row of neither strand (`blastx_section_hsps` of `strandless`) is grouped under
+/// the minus frame of its first segment's stop (`HspStrands::strandless_query` of
+/// `seqalign::first_segment_stop`), `GetStop` of the first Std-seg's query interval in
+/// `s_GetStdsegMasterFrame`. A row that runs from its high end (query 12 to 11, Sub 27 / Del 2 /
+/// Sub 3: high end 92) starts with that end, and past the Bioseq's end its group is the `int`
+/// remainder's: +1 (group 0) in a Bioseq of 90 nucleotides, none in 91, -1 in 89, and -1, -2,
+/// -3 in 92, 93, 94; the hit's start 12 would give -1 in 90. A row that runs up with three
+/// segments (query 3 to 92, Sub 10 / Ins 1 / Sub 19) stops its first at 32: -2 in 60 and -3 in
+/// 61 (its high end 92 would give +1 and none), -1 in 62 and -2 in 120 as its high end.
+#[test]
+fn a_strandless_query_row_is_grouped_by_its_first_segments_stop() {
+    use crate::common::GapEditOp::{Del, Ins, Sub};
+    let group_of = |query, subject, ops, length| blastx_group(query, subject, ops, length, &[0]);
+    let high_end_first =
+        |length| group_of((12, 11), (759, 790), vec![Sub(27), Del(2), Sub(3)], length);
+    assert_eq!(high_end_first(90), Some("+1"));
+    assert_eq!(high_end_first(91), None);
+    assert_eq!(high_end_first(89), Some("-1"));
+    assert_eq!(high_end_first(92), Some("-1"));
+    assert_eq!(high_end_first(93), Some("-2"));
+    assert_eq!(high_end_first(94), Some("-3"));
+    let up = |length| group_of((3, 92), (1, 29), vec![Sub(10), Ins(1), Sub(19)], length);
+    assert_eq!(up(60), Some("-2"));
+    assert_eq!(up(61), Some("-3"));
+    assert_eq!(up(62), Some("-1"));
+    assert_eq!(up(120), Some("-2"));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:428-438
+/// A BLASTX query row of strand plus is grouped under the plus frame of its first Std-seg's
+/// start (`GetStart` in `s_GetStdsegMasterFrame`), the hit's frame +3, in every record. A row
+/// that runs from its high end (query 12 to 11, Sub 27 / Del 2 / Sub 3: 12 to its high end 92,
+/// then 3 to 11) is under +3 in a Bioseq of 120 or 92 nucleotides, which holds it, and of 90, 91
+/// and 89, past whose end the minus frame of its high end is +1, none and -1 (NCBI BLAST+ 2.17.0
+/// merges such a row in a record of 61 residues and stops, rows 6i_bsh_bxp61_*); a row that runs
+/// up (query 3 to 92, Sub 10 / Ins 1 / Sub 19) is under +3 inside the Bioseq and past its end.
+#[test]
+fn a_plus_query_row_is_grouped_by_its_starts_plus_frame() {
+    use crate::common::GapEditOp::{Del, Ins, Sub};
+    for length in [120, 92, 90, 91, 89] {
+        let ops = vec![Sub(27), Del(2), Sub(3)];
+        let group = blastx_group((12, 11), (759, 790), ops, length, &[]);
+        assert_eq!(group, Some("+3"), "from the high end, {length}");
+    }
+    for length in [120, 62, 61, 60] {
+        let ops = vec![Sub(10), Ins(1), Sub(19)];
+        let group = blastx_group((3, 92), (1, 29), ops, length, &[]);
+        assert_eq!(group, Some("+3"), "up, {length}");
+    }
+}
+
+/// The query-anchored group (`K_FRAME_CONVERSION`; `None`: no group) of the one HSP of a BLASTX
+/// hit in frame +3 whose query and subject rows run from and to `(q_start, q_end)` and `(s_start,
+/// s_end)` with the edit script `ops`, of a query of `length` nucleotides (`blastx_section_hsps`):
+/// a query row of neither strand where `strandless` lists the HSP (`&[0]`), else of strand plus.
+fn blastx_group(
+    (q_start, q_end): (usize, usize),
+    (s_start, s_end): (usize, usize),
+    ops: Vec<crate::common::GapEditOp>,
+    length: usize,
+    strandless: &[u32],
+) -> Option<&'static str> {
+    let mut hit = crate::report::pairwise::PairwiseHit::from(crate::common::Hit {
+        identity: 0.0,
+        length: 32,
+        mismatch: 0,
+        gapopen: 1,
+        q_start,
+        q_end,
+        s_start,
+        s_end,
+        e_value: 0.07,
+        bit_score: 22.7,
+        num_ident: 0,
+        query_frame: 0,
+        query_length: length,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 47,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(ops),
+        num_positives: 0,
+    });
+    hit.query_frame = Some(3);
+    let titles: Vec<std::sync::Arc<[u8]>> = vec![std::sync::Arc::from(&b"t"[..])];
+    let group = crate::report::x_pairwise_par::QueryGroup::new(
+        &[(0, &hit)],
+        crate::report::subject_titles::SubjectTitles::Shared(&titles),
+        |_, _| false,
+    )
+    .unwrap();
+    let parsed = (
+        &[][..],
+        crate::report::pairwise::FoundRecords::default(),
+        None,
+    );
+    let hsps =
+        crate::report::pairwise::blastx_section_hsps(1, &group, parsed, |_| false, strandless);
+    let groups = hsps.groups();
+    let found: Vec<usize> = (0..K_NUM_FRAME)
+        .filter(|&g| groups[g].contains(&0))
+        .collect();
+    assert!(found.len() <= 1, "{found:?}");
+    found.first().map(|&g| K_FRAME_CONVERSION[g])
+}
+
+// The query's row where the query repeats the Seq-id of an earlier, longer record: the query's
+// record holds its own interval of that record's Bioseq, and the positions past it (of the subject
+// that is the same Bioseq, `Hsps::set_query_bioseq`) are read from the Bioseq that the scope finds
+// for that subject. Without such a subject the row ends with the query's letters.
+#[test]
+fn the_querys_row_reads_its_own_bioseq_past_the_querys_interval() {
+    struct Repeat;
+    impl ReportSequences for Repeat {
+        fn subject_is_query(&self, _q_idx: usize, s_idx: u32) -> bool {
+            s_idx == 1
+        }
+        fn query_letters(&self, _q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
+            out.extend(b"MKV".iter().take(to as usize + 1).skip(from as usize));
+        }
+        fn subject_letters(&self, _: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
+            assert_eq!(s_idx, 1);
+            out.extend(b"MKVLA".iter().take(to as usize + 1).skip(from as usize));
+        }
+        fn query_label(&self, _q_idx: usize, _out: &mut Vec<u8>) {}
+        fn subject_label(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<u8>) {}
+        fn query_masks(&self, _q_idx: usize, _out: &mut Vec<Mask>) {}
+        fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
+        fn query_seq_id(&self, _q_idx: usize) -> crate::report::seqid::SeqId<'_> {
+            unreachable!("no label is read")
+        }
+        fn subject_seq_id(&self, _s_idx: u32) -> crate::report::seqid::SeqId<'_> {
+            unreachable!("no label is read")
+        }
+    }
+    let row = |own: Option<u32>, from: u64, to: u64| {
+        let mut hsps = Hsps::default();
+        if let Some(own) = own {
+            hsps.set_query_bioseq(own);
+        }
+        let mut of_query = OfQuery::new(&Repeat, 0);
+        of_query.set_query_bioseq(&hsps);
+        let mut out = b"row ".to_vec();
+        of_query.letters(SeqKey::Query, from, to, &mut out);
+        String::from_utf8(out).unwrap()
+    };
+    assert_eq!(row(Some(1), 0, 2), "row MKV");
+    assert_eq!(row(Some(1), 1, 4), "row KVLA");
+    assert_eq!(row(Some(1), 3, 4), "row LA");
+    assert_eq!(row(None, 1, 4), "row KV");
+}
+
+// Rows db.x7.s7.v.bn.lcs.lc.f2 and .lcr.loc.f1: the one row of the subjects that are the query's own
+// Bioseq has the query's Seq-id. It takes the masks of the subject with that Seq-align id (the
+// copy), whichever subject the row is, and none where only a record of another id is aligned; a
+// row of another subject keeps its own.
+#[test]
+fn the_row_of_the_querys_subjects_takes_the_masks_of_the_querys_seq_id() {
+    use crate::report::seqid::SeqId;
+    struct Copies;
+    impl ReportSequences for Copies {
+        fn subject_is_query(&self, _q_idx: usize, s_idx: u32) -> bool {
+            s_idx < 2
+        }
+        fn query_letters(&self, _q_idx: usize, _from: u64, _to: u64, _out: &mut Vec<u8>) {}
+        fn subject_letters(&self, _: usize, _: u32, _: u64, _: u64, _out: &mut Vec<u8>) {}
+        fn query_label(&self, _q_idx: usize, _out: &mut Vec<u8>) {}
+        fn subject_label(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<u8>) {}
+        fn query_masks(&self, _q_idx: usize, _out: &mut Vec<Mask>) {}
+        fn subject_masks(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<Mask>) {
+            out.push((s_idx, s_idx, 0));
+        }
+        fn query_seq_id(&self, _q_idx: usize) -> SeqId<'_> {
+            SeqId::Local("1")
+        }
+        fn subject_seq_id(&self, s_idx: u32) -> SeqId<'_> {
+            SeqId::Local(["0", "1", "2"][s_idx as usize])
+        }
+    }
+    // The masks of the row `row`, and whether it has the query's Seq-id, where the subjects `own`
+    // are the query's Bioseq with the row `own_row`.
+    let shown = |own: &[u32], own_row: u32, row: u32| {
+        let mut hsps = Hsps::default();
+        hsps.set_query_bioseq(own_row);
+        for &subject in own {
+            hsps.add_query_subject(subject);
+        }
+        let mut of_query = OfQuery::new(&Copies, 0);
+        of_query.set_query_bioseq(&hsps);
+        let mut masks = Vec::new();
+        of_query.masks(SeqKey::Subject(row), &mut masks);
+        (
+            masks,
+            of_query.rows_match(SeqKey::Query, SeqKey::Subject(row)),
+        )
+    };
+    assert_eq!(shown(&[0, 1], 0, 0), (vec![(1, 1, 0)], true));
+    assert_eq!(shown(&[1, 0], 1, 1), (vec![(1, 1, 0)], true));
+    assert_eq!(shown(&[0], 0, 0), (vec![], true));
+    assert_eq!(shown(&[0, 1], 0, 2), (vec![(2, 2, 0)], false));
 }

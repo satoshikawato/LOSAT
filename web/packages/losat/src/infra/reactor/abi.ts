@@ -1,22 +1,29 @@
 // The ABI v2 binding (docs/web/abi_v2.md) over one reactor instance: memory for the
-// arguments (§6), the error text of a failed call (§4), and the `losat_host.emit` stream
-// receiver (§5). The Engine worker (searches) and the Data worker (index scan, input check,
-// describe, validate, and one instance for each inflation) both use it.
+// arguments (§6), the error text of a failed call (§4), the `losat_host.emit` stream receiver (§5)
+// and `losat_host.input_read`, through which the engine reads an input (§3). The Engine worker (searches),
+// the Data worker (describe, validate and the name rule of compressed files on a shared instance, and one instance for each
+// index scan and each inflation) and the workers of the checks of inputs (each one instance for one check after another) use it.
 //
 // Pointers and lengths are unsigned 32-bit values (ABI v2 §6). JavaScript receives a Wasm
 // i32 as a signed number, so a pointer of 2 GiB or more arrives negative: every pointer
 // and length is converted with `>>> 0` before it is used as an offset into the memory.
-import type { FastaReader, FoundSubject, RecordKey, ShownIds } from '../../domain/dataset.js';
+import { recordIds, type FastaReader, type FoundSubject, type RecordColumns, type RecordIds, type RecordKeys, type ShownIds } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { isPrintedKind } from '../../domain/run-files.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import { FileReadError, type StartResult, type ToolValidation, type ValidationResult } from '../../ports/engine.js';
 import type { Compression } from '../../ports/inflate.js';
+import type { InputSource } from '../../ports/input-check.js';
 import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
+import type { ReaderStop, ScanResponse } from '../../ports/scan.js';
+import { PieceSource } from './input-source.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
-export const ABI_VERSION = 19;
-/** Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end. */
+export const ABI_VERSION = 24;
+/**
+ * Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end; the
+ * records of register, register_inputs and scan_end go on stream 16.
+ */
 export const RESPONSE_STREAM = 2;
 /** Stream 5: the inflated bytes of inflate_chunk and inflate_end. */
 export const INFLATED_STREAM = 5;
@@ -48,6 +55,25 @@ export const PRINTED_STREAM = 11;
  * each as it is written: every `emit` is one frame (domain/tool-frames.ts, `parseToolFrame`).
  */
 export const TOOL_FILES_STREAM = 12;
+/** Stream 14: the letters of letters_chunk and letters_end, each `emit` a record's number (u32 LE), then letters of it (ABI v2 §5, version 20). */
+export const LETTERS_STREAM = 14;
+/**
+ * Stream 16: the records of scan_end, register and register_inputs as columns (ABI v2 §5, version 23). Each `emit` is one frame:
+ * its field (input * 16 + column, u32 LE), then the next values of that field (`RecordFrames`).
+ */
+export const RECORD_COLUMNS_STREAM = 16;
+/** The fields of an input's columns on stream 16: input 0 (the input of scan_end or register, the query of register_inputs) and input 1 (the subject of register_inputs). */
+const FIELDS_OF_INPUT = 16;
+const SUBJECT_FIELDS = FIELDS_OF_INPUT;
+const IDS = 0;
+const LENGTHS = 1;
+const HEADER_OFFSETS = 2;
+const SEQUENCE_OFFSETS = 3;
+const END_OFFSETS = 4;
+const COUNT_ENDS = 5;
+const COUNT_LETTERS = 6;
+const COUNT_VALUES = 7;
+const SHOWN_IDS = 8;
 /** The place "nowhere" in the signals of streams 9 and 10 (ABI v2 §5): TBLASTX's `-logfile ""` or `-logfile /dev/null`. */
 export const PLACE_NOWHERE = 0xffff_ffff;
 /**
@@ -121,6 +147,9 @@ export interface AbiExports {
   readonly losat_web2_scan_begin: Export;
   readonly losat_web2_scan_chunk: Export;
   readonly losat_web2_scan_end: Export;
+  readonly losat_web2_letters_begin: Export;
+  readonly losat_web2_letters_chunk: Export;
+  readonly losat_web2_letters_end: Export;
   readonly losat_web2_inflate_begin: Export;
   readonly losat_web2_inflate_chunk: Export;
   readonly losat_web2_inflate_end: Export;
@@ -148,20 +177,33 @@ export interface ToolSink {
 
 /** An export returned -1; the message is the engine's error text (ABI v2 §4). */
 export class EngineCallError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = 'EngineCallError';
   }
 }
 
 /**
- * The host could not place an input in the instance's memory (`losat_web2_alloc` returned
- * 0). The engine did not read the input, so this is not the engine's verdict on it.
+ * The host could not place an argument in the instance's memory (`losat_web2_alloc` returned
+ * 0), or could not hold the engine's answer about it (`response`). This is not the engine's verdict on the input.
  */
 export class EngineAllocationError extends EngineCallError {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = 'EngineAllocationError';
+  }
+}
+
+/**
+ * The engine's answer does not fit ABI v2 (§5, §9): its columns do not match its JSON, or a frame is malformed. Only an engine and
+ * a host that disagree make it (the version check pins them to each other), so it is LOSAT's failure, never the engine's verdict
+ * on an input: unlike an EngineCallError, the input check does not read it as a refusal of the input (line WPUB-DB-READ, item
+ * WPUB-DBREAD-COLS, 2026-12-22, review round 1 finding 4).
+ */
+export class EngineAnswerError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'EngineAnswerError';
   }
 }
 
@@ -171,15 +213,28 @@ export class EngineAllocationError extends EngineCallError {
  * again.
  */
 export class EngineStoppedError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
+  /** The instance stopped because it could not get the memory that it asked for (`stopMessage` says so too). */
+  readonly outOfMemory: boolean;
+
+  constructor(message: string, options?: { cause?: unknown; outOfMemory?: boolean }) {
     super(message, options);
     this.name = 'EngineStoppedError';
+    this.outOfMemory = options?.outOfMemory === true;
   }
+}
+
+/**
+ * Whether a call of an instance failed for want of memory: the engine's 32-bit memory was full (or the browser had no more to
+ * give it), or the browser could not hold what the engine answered. On an instance of its own a call fails so for its own
+ * input, not for another's.
+ */
+export function isOutOfMemory(error: unknown): boolean {
+  return isInstanceOf(error, EngineAllocationError) || (isInstanceOf(error, EngineStoppedError) && error.outOfMemory);
 }
 
 export interface RegisteredInput {
   readonly handle: number;
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
   /**
    * The reader's error that ends a query's records (*register* `reader_error`, the CLI's text): a run
    * of the handle reads the records before it and ends with it in its query batch (line WQA's D10,
@@ -200,22 +255,237 @@ export interface RegisteredInputs {
   readonly shownIds: ShownIds;
 }
 
-type RecordsResponse = {
+/** What the last response of a search says (ABI v2 §9 *found* and *database*; `ReactorAbi.run`). */
+export interface RunResponse {
+  /** The subject records that the run found as queries (*found*), none for a run of `-db`. */
+  readonly found: readonly FoundSubject[];
+  /** A run of `-db`: whether its list restricted the database (*database* `list_applied`); absent without that response. */
+  readonly databaseListApplied?: boolean;
+}
+
+const NO_FOUND_SUBJECTS: readonly FoundSubject[] = Object.freeze([]);
+const NO_RUN_RESPONSE: RunResponse = Object.freeze({ found: NO_FOUND_SUBJECTS });
+
+/** An input of the *register* and *inputs* responses (ABI v2 §9, version 23): its records are on stream 16. */
+type InputResponse = {
   handle: number;
-  records: Array<{ id: string; length: number; shown_id?: string | null }>;
+  record_count: unknown;
   reader_error?: string;
 };
+
+const LF = 0x0a;
+/** Whether this host keeps a Float64Array's values in little-endian bytes, as the engine writes them (every browser's does). */
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
+/**
+ * The float64 values of little-endian bytes. A copy that starts at a multiple of 8 bytes (a new buffer) is viewed as it is; else,
+ * or on a big-endian host, each value is read.
+ */
+export function float64Values(bytes: Uint8Array, littleEndian = LITTLE_ENDIAN): Float64Array {
+  const count = bytes.length / 8;
+  if (littleEndian && bytes.byteOffset % 8 === 0) return new Float64Array(bytes.buffer, bytes.byteOffset, count);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const values = new Float64Array(count);
+  for (let i = 0; i < count; i++) values[i] = view.getFloat64(8 * i, true);
+  return values;
+}
+
+/** The frames of a field as one run of bytes: the frame itself where there is one, else a new buffer. */
+function joinFrames(frames: readonly Uint8Array[]): Uint8Array {
+  if (frames.length === 1) return frames[0]!;
+  const bytes = new Uint8Array(frames.reduce((sum, frame) => sum + frame.length, 0));
+  let at = 0;
+  for (const frame of frames) {
+    bytes.set(frame, at);
+    at += frame.length;
+  }
+  return bytes;
+}
+
+/**
+ * The frames of stream 16 of one call (ABI v2 §5, version 23), copied as they come and kept by field. `keep` never throws, as it
+ * runs within the engine's call; a copy that the browser could not make, or a frame without its field, fails the answer when a
+ * field is taken. Taking a field checks its frames and forgets them; `checkTaken` refuses the fields that the answer has no use for.
+ */
+class RecordFrames {
+  private readonly fields = new Map<number, Uint8Array[]>();
+  /** Bytes of every frame, for the message of an answer that the browser could not hold. */
+  bytes = 0;
+  private unheld: { readonly cause: unknown } | undefined;
+  private short: number | undefined;
+
+  keep(frame: Uint8Array): void {
+    this.bytes += frame.length;
+    if (this.unheld !== undefined || this.short !== undefined) return;
+    if (frame.length < 4) {
+      this.short = frame.length;
+      return;
+    }
+    try {
+      const field = (frame[0]! | (frame[1]! << 8) | (frame[2]! << 16) | (frame[3]! << 24)) >>> 0;
+      // A new buffer: the values of a numeric frame start aligned for a Float64Array.
+      const values = frame.slice(4);
+      const frames = this.fields.get(field);
+      if (frames === undefined) this.fields.set(field, [values]);
+      else frames.push(values);
+    } catch (error) {
+      this.fields.clear();
+      this.unheld = { cause: error };
+    }
+  }
+
+  /** Throws why the frames are not all here: a copy that the browser could not make, or a frame without its field. */
+  private held(): void {
+    if (this.unheld !== undefined) {
+      throw new EngineAllocationError(`the browser could not hold the engine's answer of ${this.bytes} bytes of records`, { cause: this.unheld.cause });
+    }
+    if (this.short !== undefined) throw new EngineAnswerError(`the engine's answer has a frame of records of ${this.short} bytes, without its field`);
+  }
+
+  private take(field: number): Uint8Array[] {
+    this.held();
+    const frames = this.fields.get(field) ?? [];
+    this.fields.delete(field);
+    return frames;
+  }
+
+  /** The bytes of a field's values, its frames joined (a new buffer), and that each frame holds whole values of `size` bytes. */
+  private joined(field: number, size: number): Uint8Array {
+    const frames = this.take(field);
+    for (const frame of frames) {
+      if (frame.length % size !== 0) throw new EngineAnswerError(`the engine's answer has a frame of field ${field} of ${frame.length} bytes, not whole values of ${size}`);
+    }
+    return joinFrames(frames);
+  }
+
+  /** The float64 values of a field; there must be `count` of them. */
+  numbers(field: number, count: number): Float64Array {
+    const values = float64Values(this.joined(field, 8));
+    if (values.length !== count) throw new EngineAnswerError(`the engine's answer has ${values.length} values of field ${field} for ${count} records`);
+    return values;
+  }
+
+  /** The bytes of a field; there must be `count` of them. */
+  letters(field: number, count: number): Uint8Array {
+    const bytes = this.joined(field, 1);
+    if (bytes.length !== count) throw new EngineAnswerError(`the engine's answer has ${bytes.length} values of field ${field}, not ${count}`);
+    return bytes;
+  }
+
+  /**
+   * The IDs of a field as `RecordKeys` holds them: their bytes as the frames give them, each ID followed by LF, and where each
+   * LF is. There must be `count` IDs, or at most `count` where `upTo`.
+   */
+  ids(field: number, count: number, upTo = false): Pick<RecordKeys, 'idBytes' | 'idEnds'> {
+    const frames = this.take(field);
+    // A frame holds whole IDs, so it ends with LF.
+    for (const frame of frames) {
+      if (frame[frame.length - 1] !== LF) throw new EngineAnswerError(`the engine's answer has a frame of IDs of field ${field} that does not end with LF`);
+    }
+    const idBytes = joinFrames(frames);
+    const idEnds = new Float64Array(count);
+    let found = 0;
+    for (let at = idBytes.indexOf(LF); at >= 0; at = idBytes.indexOf(LF, at + 1)) {
+      if (found < count) idEnds[found] = at;
+      found++;
+    }
+    if (upTo ? found > count : found !== count) {
+      throw new EngineAnswerError(`the engine's answer has ${found} IDs of field ${field} for ${count} records`);
+    }
+    return { idBytes, idEnds: found < count ? idEnds.slice(0, found) : idEnds };
+  }
+
+  /** Refuses the fields that are left: the answer has no records for them. */
+  checkTaken(): void {
+    this.held();
+    for (const field of this.fields.keys()) throw new EngineAnswerError(`the engine's answer has values of field ${field}, which has no records`);
+  }
+}
+
+/** The number of records of an input of an answer (`record_count`). */
+function recordCount(input: { readonly record_count?: unknown }): number {
+  const count = input.record_count;
+  if (!isCount(count)) throw new EngineAnswerError(`the engine's answer gives ${JSON.stringify(count)} as its number of records`);
+  return count;
+}
+
+/** The *scan* response (ABI v2 §9, version 23): its small JSON and the columns of input 0. */
+function scanResponse(json: { record_count?: unknown; reader_error?: ReaderStop }, frames: RecordFrames): ScanResponse {
+  const count = recordCount(json);
+  const { idBytes, idEnds } = frames.ids(IDS, count);
+  const lengths = frames.numbers(LENGTHS, count);
+  const headerOffsets = frames.numbers(HEADER_OFFSETS, count);
+  const sequenceOffsets = frames.numbers(SEQUENCE_OFFSETS, count);
+  const endOffsets = frames.numbers(END_OFFSETS, count);
+  const countEnds = frames.numbers(COUNT_ENDS, count);
+  let previous = 0;
+  for (const end of countEnds) {
+    if (!(Number.isSafeInteger(end) && end >= previous)) throw new EngineAnswerError(`the engine's answer has letter counts that end at ${end} after ${previous}`);
+    previous = end;
+  }
+  const countLetters = frames.letters(COUNT_LETTERS, previous);
+  const countValues = frames.numbers(COUNT_VALUES, previous);
+  frames.checkTaken();
+  const records: RecordColumns = { count, idBytes, idEnds, lengths, headerOffsets, sequenceOffsets, endOffsets, countEnds, countLetters, countValues };
+  return json.reader_error === undefined ? { records } : { records, reader_error: json.reader_error };
+}
+
+/** The IDs of `ids`, which are those of the first records of `records`, then the IDs of the records after them. */
+function withIdsAfter(ids: Pick<RecordIds, 'idBytes' | 'idEnds'>, records: RecordIds): RecordIds {
+  const { count } = records;
+  const first = ids.idEnds.length;
+  if (first === count) return { count, idBytes: ids.idBytes, idEnds: ids.idEnds };
+  const from = first === 0 ? 0 : records.idEnds[first - 1]! + 1;
+  const shift = ids.idBytes.length - from;
+  const idEnds = new Float64Array(count);
+  idEnds.set(ids.idEnds);
+  for (let i = first; i < count; i++) idEnds[i] = records.idEnds[i]! + shift;
+  return { count, idBytes: joinFrames([ids.idBytes, records.idBytes.subarray(from)]), idEnds };
+}
+
+/** The records of an input of a *register* or *inputs* response (ABI v2 §9, version 23), from its IDs and its lengths. */
+function recordKeys(input: InputResponse, frames: RecordFrames, fields: number): RecordKeys {
+  const count = recordCount(input);
+  const { idBytes, idEnds } = frames.ids(fields + IDS, count);
+  const lengths = frames.numbers(fields + LENGTHS, count);
+  return Object.freeze({ count, idBytes, idEnds, lengths });
+}
+
+/**
+ * Decodes an answer's columns. A failure of the browser's memory (an array or a string it could not make) is EngineAllocationError,
+ * as for the JSON (`response`); a refusal of the columns stays EngineAnswerError.
+ */
+function holding<T>(frames: RecordFrames, body: () => T): T {
+  try {
+    return body();
+  } catch (error) {
+    if (isInstanceOf(error, EngineCallError) || isInstanceOf(error, EngineAnswerError)) throw error;
+    throw new EngineAllocationError(`the browser could not hold the engine's answer of ${frames.bytes} bytes of records`, { cause: error });
+  }
+}
+
+/** The arguments of `scan_begin` and of `letters_begin` that name the reader of an input. */
+function readerArguments(reader: FastaReader): [Uint8Array, number, number, number] {
+  return [encoder.encode(reader.program), reader.role === 'query' ? ROLE_QUERY : ROLE_SUBJECT, reader.dataLoaders ? 1 : 0, reader.parseDeflines ? 1 : 0];
+}
 
 /** Whether a value of an engine's JSON is an index or a count: an integer of 0 or more. */
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-/** A registered input of a *register* or *inputs* response. */
-function registeredInput(input: RecordsResponse): RegisteredInput {
+/** Refuses a size that the engine cannot be given: its sizes are 32-bit unsigned numbers, and a larger one would wrap. `what` has it. */
+function checkSize(what: string, size: number): void {
+  if (!Number.isSafeInteger(size) || size < 0 || size > 0xffff_ffff) {
+    throw new EngineCallError(`${what} (${size} bytes) is larger than the engine can hold`);
+  }
+}
+
+/** A registered input of a *register* or *inputs* response, with its records of `fields` on stream 16. */
+function registeredInput(input: InputResponse, frames: RecordFrames, fields: number): RegisteredInput {
   return {
     handle: input.handle,
-    records: Object.freeze(input.records.map(({ id, length }) => ({ id, length }))),
+    records: recordKeys(input, frames, fields),
     ...(typeof input.reader_error === 'string' ? { readerError: input.reader_error } : {}),
   };
 }
@@ -279,17 +549,25 @@ function encodeArgv(argv: readonly string[]): Uint8Array {
   return encoder.encode(argv.map((word) => `${word}\0`).join(''));
 }
 
-/** Bytes copied into engine memory that the caller holds (`ChunkBuffer`). */
+/** Engine memory at `ptr` that the caller holds (a `ChunkBuffer`), into which `bytes` are copied. */
 interface Placed {
   readonly ptr: number;
-  readonly len: number;
   readonly bytes: Uint8Array;
 }
 
+const sourceOf = (input: Uint8Array | InputSource): InputSource => (input instanceof Uint8Array ? new PieceSource([input]) : input);
+
 export class ReactorAbi {
   private sink: StreamSink | undefined;
+  /** The parts of the response of the last call, its size, and why a part could not be kept, if one could not. */
   private responses: Uint8Array[] = [];
+  private responseBytes = 0;
+  private unheld: { readonly cause: unknown } | undefined;
+  /** The frames of records of the last call (stream 16). */
+  private frames = new RecordFrames();
   private stopped: EngineStoppedError | undefined;
+  /** The call that reads inputs (`readingInputs`): the inputs, by the numbers that the engine asks for them with, and the error of a read that failed. */
+  private reading: { readonly inputs: readonly InputSource[]; failure?: { readonly error: unknown } } | undefined;
 
   /**
    * `exports.memory` is read again at every access: the buffer of a memory changes when
@@ -304,9 +582,49 @@ export class ReactorAbi {
   /** The `losat_host.emit` import of the instance. */
   readonly emit = (stream: number, ptr: number, len: number): void => {
     const view = new Uint8Array(this.exports.memory.buffer, ptr >>> 0, len >>> 0);
-    if (stream === RESPONSE_STREAM) this.responses.push(view.slice());
+    if (stream === RESPONSE_STREAM) this.keepResponse(view);
+    else if (stream === RECORD_COLUMNS_STREAM) this.frames.keep(view);
     else this.sink?.(stream, view);
   };
+
+  /**
+   * The `losat_host.input_read` import of the instance: copies `len` bytes of input `input`, from `offset` on, to `ptr`; 0, or
+   * 1 when they could not be read. It is called from within the engine's call, so it never throws (`readingInputs` throws the error).
+   */
+  readonly inputRead = (input: number, offset: number, ptr: number, len: number): number => {
+    const { reading } = this;
+    if (reading === undefined) return 1;
+    try {
+      const source = reading.inputs[input >>> 0];
+      if (source === undefined) throw new Error(`the engine asked for input ${input >>> 0}, which its call does not have`);
+      // The memory view is taken for each read: the buffer of a memory changes when it grows.
+      source.read(offset >>> 0, new Uint8Array(this.exports.memory.buffer, ptr >>> 0, len >>> 0));
+      return 0;
+    } catch (error) {
+      reading.failure ??= { error };
+      return 1;
+    }
+  };
+
+  /** Copies a part of a response. It is called from within the engine's call, so it never throws (that would stop the instance). */
+  private keepResponse(part: Uint8Array): void {
+    this.responseBytes += part.length;
+    if (this.unheld !== undefined) return;
+    try {
+      this.responses.push(part.slice());
+    } catch (error) {
+      this.responses = [];
+      this.unheld = { cause: error };
+    }
+  }
+
+  /** Forgets the response of the last call and its frames of records. */
+  private dropResponse(): void {
+    this.responses = [];
+    this.responseBytes = 0;
+    this.unheld = undefined;
+    this.frames = new RecordFrames();
+  }
 
   /** The error that stopped the instance, if it stopped. */
   get stoppedBy(): EngineStoppedError | undefined {
@@ -383,7 +701,7 @@ export class ReactorAbi {
     // The *validation* comes before the option checks, so a refused argv may have it too (line WQA's D13 round 3, L1):
     // it is read before the error, whose call drops the responses.
     const known =
-      status < 0 && this.responses.length === 0
+      status < 0 && this.responseBytes === 0
         ? undefined
         : (this.response() as { data_loaders: boolean; parse_deflines?: boolean });
     if (status < 0) {
@@ -410,13 +728,24 @@ export class ReactorAbi {
     return status < 0 ? { ok: false, message: this.lastError() } : { ok: true };
   }
 
-  /** Reads `bytes` with the engine's reader of `program`'s input of `role`, NCBI's data loaders and `-parse_deflines` on or off (ABI v2 §4, version 15). */
-  register(program: string, role: number, dataLoaders: boolean, parseDeflines: boolean, bytes: Uint8Array): RegisteredInput {
-    const handle = this.check(
-      this.call(this.exports.losat_web2_register, [encoder.encode(program), role, dataLoaders ? 1 : 0, parseDeflines ? 1 : 0, bytes]),
+  /**
+   * Reads `input` with the engine's reader of `program`'s input of `role`, NCBI's data loaders and `-parse_deflines` on or off
+   * (ABI v2 §4, version 24). The engine reads its bytes during the call; an error of the source ends it as it was thrown, and the
+   * instance goes on.
+   */
+  register(program: string, role: number, dataLoaders: boolean, parseDeflines: boolean, input: Uint8Array | InputSource): RegisteredInput {
+    const source = sourceOf(input);
+    const handle = this.readingInputs([source], () =>
+      this.call(this.exports.losat_web2_register, [encoder.encode(program), role, dataLoaders ? 1 : 0, parseDeflines ? 1 : 0, source.size]),
     );
     try {
-      return { ...registeredInput(this.response() as RecordsResponse), handle };
+      const { json, frames } = this.answer();
+      const registered = holding(frames, () => {
+        const read = registeredInput((json ?? {}) as InputResponse, frames, 0);
+        frames.checkTaken();
+        return read;
+      });
+      return { ...registered, handle };
     } catch (error) {
       // A handle whose response cannot be read is not used: give its copy of the input back.
       if (this.stopped === undefined) this.release(handle);
@@ -429,38 +758,63 @@ export class ReactorAbi {
    * `-subject` for that argv (ABI v2 §4 `losat_web2_register_inputs`): the inputs of a run whose
    * *start* JSON says `register_inputs` (`-parse_deflines`, line WQA's sweep, D7, 2026-11-19). Only
    * the run of `argv` takes the two handles; the error is the CLI's message for these inputs. A run of
-   * `-db` takes no subject: its `subject` is empty, and the query is read alone (line WQA D12a).
+   * `-db` takes no subject: its `subject` is empty, and the query is read alone (line WQA D12a). The engine reads the bytes
+   * of both during the call, as `register` does.
    */
-  registerInputs(argv: readonly string[], query: Uint8Array, subject: Uint8Array): RegisteredInputs {
-    this.check(this.call(this.exports.losat_web2_register_inputs, [encodeArgv(argv), query, subject]));
-    const response = this.response() as { query: RecordsResponse | null; subject: RecordsResponse | null };
-    const handles = [response?.query?.handle, response?.subject?.handle].filter((handle) => typeof handle === 'number');
+  registerInputs(argv: readonly string[], query: Uint8Array | InputSource, subject: Uint8Array | InputSource): RegisteredInputs {
+    const sources = [sourceOf(query), sourceOf(subject)] as const;
+    this.readingInputs(sources, () => this.call(this.exports.losat_web2_register_inputs, [encodeArgv(argv), sources[0].size, sources[1].size]));
+    const { json, frames } = this.answer();
+    const response = (json ?? {}) as { query?: InputResponse | null; subject?: InputResponse | null };
+    const handles = [response.query?.handle, response.subject?.handle].filter((handle) => typeof handle === 'number');
     try {
-      // A record past the reader's error that ends the query's records has no shown ID (`null`): no
-      // run reads it, and its name is its ID (line WQA's D10, 2026-11-19).
-      const shown = (input: RecordsResponse) =>
-        Object.freeze(
-          input.records.map(({ id, shown_id }) => {
-            if (shown_id === null && input.reader_error !== undefined) return id;
-            if (typeof shown_id !== 'string') throw new Error('a record of register_inputs has no shown_id');
-            return shown_id;
-          }),
-        );
-      const queries = response.query;
-      const subjects = response.subject;
-      return {
-        query: queries === null ? undefined : registeredInput(queries),
-        subject: subjects === null ? undefined : registeredInput(subjects),
-        shownIds: Object.freeze({
-          query: queries === null ? Object.freeze([]) : shown(queries),
-          subject: subjects === null ? Object.freeze([]) : shown(subjects),
-        }),
-      };
+      return holding(frames, () => {
+        const read = (input: InputResponse | null | undefined, fields: number) => {
+          if (input === undefined) throw new EngineAnswerError(`the engine's answer has no ${fields === 0 ? 'query' : 'subject'}`);
+          if (input === null) return { registered: undefined, shown: Object.freeze(recordIds([])) };
+          const registered = registeredInput(input, frames, fields);
+          const { records } = registered;
+          const shownIds = frames.ids(fields + SHOWN_IDS, records.count, true);
+          // The shown IDs are those of the first records. A record past the reader's error that ends the query's records has
+          // none: no run reads it, and its name is its ID (line WQA's D10, 2026-11-19).
+          const count = shownIds.idEnds.length;
+          if (count < records.count && input.reader_error === undefined) {
+            throw new EngineAnswerError(`the engine's answer has no shown ID of record ${count + 1}`);
+          }
+          return { registered, shown: Object.freeze(withIdsAfter(shownIds, records)) };
+        };
+        const queries = read(response.query, 0);
+        const subjects = read(response.subject, SUBJECT_FIELDS);
+        frames.checkTaken();
+        return {
+          query: queries.registered,
+          subject: subjects.registered,
+          shownIds: Object.freeze({ query: queries.shown, subject: subjects.shown }),
+        };
+      });
     } catch (error) {
       // Handles whose response cannot be read are not used: give their copies of the inputs back.
       if (this.stopped === undefined) for (const handle of handles) this.release(handle);
       throw error;
     }
+  }
+
+  /**
+   * The answer of `call`, one call of the engine that reads `inputs`: input 0 is the first (`inputRead`). The error of a read
+   * that failed is thrown in place of the engine's.
+   */
+  private readingInputs(inputs: readonly InputSource[], call: () => number): number {
+    for (const { size } of inputs) checkSize('the input', size);
+    const reading: NonNullable<typeof this.reading> = { inputs };
+    this.reading = reading;
+    let status: number;
+    try {
+      status = call();
+    } finally {
+      this.reading = undefined;
+    }
+    if (reading.failure !== undefined) throw reading.failure.error;
+    return this.check(status);
   }
 
   release(handle: number): void {
@@ -469,32 +823,52 @@ export class ReactorAbi {
 
   /** Starts an index scan with the engine's reader `reader` (ABI v2 §4, version 15). */
   scanBegin(reader: FastaReader): number {
-    return this.check(
-      this.call(this.exports.losat_web2_scan_begin, [
-        encoder.encode(reader.program),
-        reader.role === 'query' ? ROLE_QUERY : ROLE_SUBJECT,
-        reader.dataLoaders ? 1 : 0,
-        reader.parseDeflines ? 1 : 0,
-      ]),
-    );
+    return this.check(this.call(this.exports.losat_web2_scan_begin, readerArguments(reader)));
   }
 
   scanChunk(scanner: number, bytes: Uint8Array): void {
     this.check(this.call(this.exports.losat_web2_scan_chunk, [scanner, bytes]));
   }
 
-  /** Ends a scan and returns its *scan* JSON; rejects with the parser's error. */
-  scanEnd(scanner: number): unknown {
+  /** Ends a scan and returns its *scan* response, its records from their columns; rejects with the parser's error. */
+  scanEnd(scanner: number): ScanResponse {
     this.check(this.call(this.exports.losat_web2_scan_end, [scanner]));
-    return this.response();
+    const { json, frames } = this.answer();
+    return holding(frames, () => scanResponse((json ?? {}) as { record_count?: unknown; reader_error?: ReaderStop }, frames));
+  }
+
+  /**
+   * Starts the reading of the letters of the records `records` (numbers from 0, rising) of the bytes given next, with the
+   * engine's reader `reader` (ABI v2 §4, version 20).
+   */
+  lettersBegin(reader: FastaReader, records: readonly number[]): number {
+    const numbers = new DataView(new ArrayBuffer(4 * records.length));
+    for (const [at, record] of records.entries()) {
+      // The engine's record number is a 32-bit unsigned number: another one would wrap.
+      if (!isCount(record) || record > 0xffff_ffff) throw new EngineCallError(`there is no record ${record}`);
+      numbers.setUint32(4 * at, record, true);
+    }
+    return this.check(this.call(this.exports.losat_web2_letters_begin, [...readerArguments(reader), new Uint8Array(numbers.buffer)]));
+  }
+
+  /** Reads the next bytes; the letters go to `sink` during the call. Returns whether the last record has ended: no more bytes are needed. */
+  lettersChunk(reading: number, bytes: Uint8Array, sink: (record: number, letters: Uint8Array) => void): boolean {
+    return this.receivingLetters(sink, this.exports.losat_web2_letters_chunk, [reading, bytes]) === 1;
+  }
+
+  /** Ends the bytes: the letters that are left go to `sink`; throws in the reader's words, or where the bytes lack a record. */
+  lettersEnd(reading: number, sink: (record: number, letters: Uint8Array) => void): void {
+    this.receivingLetters(sink, this.exports.losat_web2_letters_end, [reading]);
+  }
+
+  private receivingLetters(sink: (record: number, letters: Uint8Array) => void, letters: Export, args: readonly (number | Uint8Array)[]): number {
+    const frame = (bytes: Uint8Array) => sink(new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true), bytes.subarray(4));
+    return this.receiving(LETTERS_STREAM, frame, () => this.check(this.call(letters, args)));
   }
 
   /** Starts a named input file of `size` bytes; returns its handle. `name` is the value the argv gives its option. */
   fileBegin(kind: number, name: string, size: number): number {
-    // The engine's size is a 32-bit unsigned number: a larger one would wrap.
-    if (!Number.isSafeInteger(size) || size < 0 || size > 0xffff_ffff) {
-      throw new EngineCallError(`the file ${name} (${size} bytes) is larger than the engine can hold`);
-    }
+    checkSize(`the file ${name}`, size);
     return this.check(this.call(this.exports.losat_web2_file_begin, [kind, encoder.encode(name), size]));
   }
 
@@ -514,19 +888,30 @@ export class ReactorAbi {
 
   /** Calls the engine outside `call`: a trap stops the instance, as one in `call` does. */
   private trapped<T>(body: () => T): T {
-    if (this.stopped !== undefined) throw this.stopped;
+    this.ready();
     try {
       return body();
     } catch (error) {
-      this.stopped = new EngineStoppedError(stopMessage(error, this.output()), { cause: error });
-      throw this.stopped;
+      throw this.stop(error);
     }
+  }
+
+  /** Refuses a call to a stopped instance. */
+  private ready(): void {
+    if (this.stopped !== undefined) throw this.stopped;
+  }
+
+  /** Notes that `error` stopped the instance: nothing is called on it again. */
+  private stop(error: unknown): EngineStoppedError {
+    const output = this.output();
+    this.stopped = new EngineStoppedError(stopMessage(error, output), { cause: error, outOfMemory: ranOutOfMemory(output) });
+    return this.stopped;
   }
 
   /** The next bytes of a file, in order, at most `buffer.capacity` of them. */
   fileChunk(file: number, bytes: Uint8Array, buffer: ChunkBuffer): void {
     if (bytes.length > buffer.capacity) throw new Error(`a chunk of ${bytes.length} bytes does not fit the chunk buffer of ${buffer.capacity}`);
-    this.check(this.call(this.exports.losat_web2_file_chunk, [file, { ptr: buffer.ptr, len: bytes.length, bytes }]));
+    this.check(this.call(this.exports.losat_web2_file_chunk, [file, { ptr: buffer.ptr, bytes }]));
   }
 
   /** Ends a file; returns its *file* JSON. A short file fails with the engine's message. */
@@ -565,39 +950,47 @@ export class ReactorAbi {
 
   /** Inflates the next bytes of a file; the inflated bytes go to `sink` during the call. */
   inflateChunk(inflation: number, bytes: Uint8Array, sink: (bytes: Uint8Array) => void): void {
-    this.inflating(sink, () => this.check(this.call(this.exports.losat_web2_inflate_chunk, [inflation, bytes])));
+    this.receiving(INFLATED_STREAM, sink, () => this.check(this.call(this.exports.losat_web2_inflate_chunk, [inflation, bytes])));
   }
 
   /** Ends a file: the rest of its inflated bytes go to `sink`; throws the engine's sentence for data cut short. */
   inflateEnd(inflation: number, sink: (bytes: Uint8Array) => void): void {
-    this.inflating(sink, () => this.check(this.call(this.exports.losat_web2_inflate_end, [inflation])));
+    this.receiving(INFLATED_STREAM, sink, () => this.check(this.call(this.exports.losat_web2_inflate_end, [inflation])));
   }
 
   /**
    * Runs one search (ABI v2 §4); the output streams go to `sink` during the call. A run whose start `prints` reads no
-   * input: its handles are 0. Returns the subject records that the run found as queries, with the ID and the letters
-   * that its outputs show for each (the *found* response, ABI v2 §9; decisions D-53-1 and D-53-2), none where the engine
-   * sent no response.
+   * input: its handles are 0. Returns what the run's last response says (ABI v2 §9): the subject records that the run
+   * found as queries, with the ID and the letters that its outputs show for each (*found*; decisions D-53-1 and D-53-2),
+   * or, for a run of `-db`, whether its list (`-seqidlist`, `-taxids`, ...) restricted the database (*database*); no
+   * found subject and no answer on the list where the engine sent no response.
    */
-  run(argv: readonly string[], query: number, subject: number, sink: StreamSink): readonly FoundSubject[] {
+  run(argv: readonly string[], query: number, subject: number, sink: StreamSink): RunResponse {
     this.sink = sink;
     try {
       this.check(this.call(this.exports.losat_web2_run, [encodeArgv(argv), query, subject]));
     } finally {
       this.sink = undefined;
     }
-    if (this.responses.length === 0) return [];
-    const { subjects } = (this.response() ?? {}) as { subjects?: unknown };
+    if (this.responseBytes === 0) return NO_RUN_RESPONSE;
+    const response = (this.response() ?? {}) as { subjects?: unknown; list_applied?: unknown };
+    if ('list_applied' in response) {
+      if (typeof response.list_applied !== 'boolean') throw new EngineCallError('the engine sent a database response without list_applied');
+      return Object.freeze({ found: NO_FOUND_SUBJECTS, databaseListApplied: response.list_applied });
+    }
+    const { subjects } = response;
     if (!Array.isArray(subjects)) throw new EngineCallError('the engine sent a found response without subjects');
-    return Object.freeze(
-      subjects.map((found: unknown) => {
-        const { index, shown_id, length } = (found ?? {}) as { index?: unknown; shown_id?: unknown; length?: unknown };
-        if (!isCount(index) || typeof shown_id !== 'string' || !isCount(length)) {
-          throw new EngineCallError('the engine sent a found subject without its index, ID or length');
-        }
-        return Object.freeze({ index, shownId: shown_id, length });
-      }),
-    );
+    return Object.freeze({
+      found: Object.freeze(
+        subjects.map((found: unknown) => {
+          const { index, shown_id, length } = (found ?? {}) as { index?: unknown; shown_id?: unknown; length?: unknown };
+          if (!isCount(index) || typeof shown_id !== 'string' || !isCount(length)) {
+            throw new EngineCallError('the engine sent a found subject without its index, ID or length');
+          }
+          return Object.freeze({ index, shownId: shown_id, length });
+        }),
+      ),
+    });
   }
 
   /**
@@ -622,12 +1015,13 @@ export class ReactorAbi {
     return status;
   }
 
-  private inflating(sink: (bytes: Uint8Array) => void, body: () => void): void {
-    this.sink = (stream, bytes) => {
-      if (stream === INFLATED_STREAM) sink(bytes);
+  /** Runs `body`, one call of the engine, with `sink` taking what it sends on `stream`. */
+  private receiving<T>(stream: number, sink: (bytes: Uint8Array) => void, body: () => T): T {
+    this.sink = (from, bytes) => {
+      if (from === stream) sink(bytes);
     };
     try {
-      body();
+      return body();
     } finally {
       this.sink = undefined;
     }
@@ -640,20 +1034,37 @@ export class ReactorAbi {
 
   /**
    * The stream 2 response of the last call. The adapter sends every stream in chunks of
-   * at most 1 MiB (ABI v2 §5), so a large response (the scan of thousands of records)
-   * arrives in several `emit` calls.
+   * at most 1 MiB (ABI v2 §5), so a response longer than that arrives in several `emit` calls, joined here; the records of an
+   * input come on stream 16, not here. A response that the browser cannot hold is an EngineAllocationError. So is one longer
+   * than a string of the browser may be (Chromium: 536,870,888 characters; Firefox: about 2^30): Chromium's decoder gives an
+   * empty text for it, Firefox's throws.
    */
   private response(): unknown {
-    const chunks = this.responses;
-    this.responses = [];
-    if (chunks.length === 0) throw new EngineCallError('the engine sent no response');
-    const bytes = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
+    const { responses, responseBytes: size, unheld } = this;
+    this.dropResponse();
+    if (size === 0) throw new EngineCallError('the engine sent no response');
+    try {
+      if (unheld !== undefined) throw unheld.cause;
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const part of responses) {
+        bytes.set(part, offset);
+        offset += part.length;
+      }
+      const text = new TextDecoder().decode(bytes);
+      if (text === '') throw new Error('the decoder gave an empty text');
+      return JSON.parse(text) as unknown;
+    } catch (error) {
+      // An answer that is no JSON is a fault of the engine; anything else is the browser's memory.
+      if (isInstanceOf(error, SyntaxError)) throw error;
+      throw new EngineAllocationError(`the browser could not hold the engine's answer of ${size} bytes`, { cause: error });
     }
-    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+  }
+
+  /** The stream 2 response of the last call (`response`) and its frames of records (stream 16). */
+  private answer(): { readonly json: unknown; readonly frames: RecordFrames } {
+    const frames = this.frames;
+    return { json: this.response(), frames };
   }
 
   private lastError(): string {
@@ -664,13 +1075,13 @@ export class ReactorAbi {
   }
 
   /**
-   * Calls an export; each byte array becomes a (ptr, len) pair in engine memory, and a `Placed`
-   * argument (bytes copied into memory the caller holds) a (ptr, len) pair as it is.
+   * Calls an export; each byte array becomes a (ptr, len) pair in engine memory, and a `Placed` argument (memory the caller
+   * holds) a (ptr, len) pair as it is.
    */
   private call(fn: Export, args: ReadonlyArray<number | Uint8Array | Placed>): number {
-    if (this.stopped !== undefined) throw this.stopped;
+    this.ready();
     // A response belongs to the call that sends it.
-    this.responses = [];
+    this.dropResponse();
     const allocations: Array<readonly [number, number]> = [];
     try {
       const flat: number[] = [];
@@ -679,17 +1090,16 @@ export class ReactorAbi {
           flat.push(arg);
           continue;
         }
-        if (!(arg instanceof Uint8Array)) {
-          // The memory view is taken again here: the buffer of a memory changes when it grows.
-          new Uint8Array(this.exports.memory.buffer, arg.ptr, arg.len).set(arg.bytes);
-          flat.push(arg.ptr, arg.len);
-          continue;
-        }
-        const ptr = this.exports.losat_web2_alloc(arg.length) >>> 0;
-        if (ptr === 0) throw new EngineAllocationError(`the engine could not allocate ${arg.length} bytes for an input`);
-        allocations.push([ptr, arg.length]);
-        new Uint8Array(this.exports.memory.buffer, ptr, arg.length).set(arg);
-        flat.push(ptr, arg.length);
+        let placed: { readonly ptr: number; readonly bytes: Uint8Array };
+        if (arg instanceof Uint8Array) {
+          const ptr = this.exports.losat_web2_alloc(arg.length) >>> 0;
+          if (ptr === 0) throw new EngineAllocationError(`the engine could not allocate ${arg.length} bytes for an input`);
+          allocations.push([ptr, arg.length]);
+          placed = { ptr, bytes: arg };
+        } else placed = arg;
+        // The memory view is taken here: the buffer of a memory changes when it grows.
+        new Uint8Array(this.exports.memory.buffer, placed.ptr, placed.bytes.length).set(placed.bytes);
+        flat.push(placed.ptr, placed.bytes.length);
       }
       const result = fn(...flat);
       for (const [ptr, len] of allocations.splice(0)) this.exports.losat_web2_dealloc(ptr, len);
@@ -699,8 +1109,7 @@ export class ReactorAbi {
         for (const [ptr, len] of allocations) this.exports.losat_web2_dealloc(ptr, len);
         throw error;
       }
-      this.stopped = new EngineStoppedError(stopMessage(error, this.output()), { cause: error });
-      throw this.stopped;
+      throw this.stop(error);
     }
   }
 }
@@ -765,6 +1174,14 @@ export async function loadFile(
 }
 
 /**
+ * Whether the engine's standard error says that it could not get memory: Rust's words for an allocation that failed, and for
+ * one that a 32-bit memory cannot hold at all.
+ */
+function ranOutOfMemory(output: string): boolean {
+  return /memory allocation of \d+ bytes failed|\bcapacity overflow\b/.test(output);
+}
+
+/**
  * The message of an instance that stopped: the trap and the last line the engine wrote. Never throws: a trap whose
  * message cannot be read gives failureText's fixed words, so a thread's fault is always reported (thread-worker.ts).
  */
@@ -772,6 +1189,6 @@ export function stopMessage(error: unknown, output: string): string {
   const trap = failureText(error).message;
   const lines = output.split('\n').map((line) => line.trim()).filter((line) => line !== '');
   const last = lines[lines.length - 1];
-  const memory = /memory allocation of \d+ bytes failed/.test(output) ? ' (it ran out of memory)' : '';
+  const memory = ranOutOfMemory(output) ? ' (it ran out of memory)' : '';
   return `The engine stopped${memory}: ${last === undefined ? trap : `${last} (${trap})`}`;
 }

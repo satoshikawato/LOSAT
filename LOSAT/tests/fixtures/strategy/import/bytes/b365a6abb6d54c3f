@@ -1,0 +1,3 @@
+Warning: [tblastn] Overriding database/subject in saved strategy
+Warning: [tblastn] Overriding query in saved strategy
+Command line argument error: Argument "subject". File is not accessible:  `nosuch_s.fa'

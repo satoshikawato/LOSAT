@@ -1,0 +1,77 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: dbsm1.fa
+Masked using: 'dust', options: 'window=64; level=20; linker=1'
+           1 sequences; 960 total letters
+
+
+
+Query= NM_912002.1 q dbsm
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NM_912002.1 q dbsm                                                    665     0.0  
+
+
+>NM_912002.1 q dbsm
+Length=360
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 18/360 (5%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  1    CGTGGTATCACCTCTCCGTGCTCTCCGCTGCCGTACTACCaaaaaaaaaaaaaaaaaaaa  60
+            ||||||    |        | |      |        ||          | ||||  |  
+Sbjct  301  CGTGGTCAGGCTATGAAACGTTACGAAGTTGGTGTTGACATGTTCCTGCACAAAATGATC  360
+
+Query  61   aaaaaaaaaaaaaaaaaaaagtacaccatcaacaccgacaaaaaaaaaaaaaaaaaaaaa  120
+                                                                        
+Sbjct  361  ------------------------------------------------------------  420
+
+Query  121  aaaaaaaaaaaaaaaaaaaaCTGGCGTGAAGACATGCACAAATGGACCAACAAAGACACC  180
+                                                                        
+Sbjct  421  ------------------------------------------------------------  480
+
+Query  181  CACGAATGCACCTCTaaaaaaaTGCTGTGCGGTCGTCGTCAGACCAAAGGTGACATGCGT  240
+                                                                        
+Sbjct  481  ------------------------------------------------------------  540
+
+Query  241  TTCGCTTGGCCGCTGTGCCGTTTCTTCACCGAAGACTGCGCTGGTCGTCTGATGTGCCAG  300
+                                                                        
+Sbjct  541  ------------------------------------------------------------  600
+
+Query  301  CGTGGTCAGGCTATGAAACGTTACGAAGTTGGTGTTGACATGTTCCTGCACAAAATGATC  360
+                                                                        
+Sbjct  601  ------------------------------------------------------------  660
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 331201
+
+
+  Database: dbsm1.fa
+  Masked using: 'dust', options: 'window=64; level=20; linker=1'
+    Posted date:  Dec 22, 2026  2:20 PM
+  Number of letters in database: 960
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

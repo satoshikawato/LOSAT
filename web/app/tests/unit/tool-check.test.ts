@@ -7,6 +7,8 @@ import type { DirectoryFile } from 'losat/domain';
 import type { ToolValidation } from 'losat/ports';
 import { ToolDraft } from '../../src/application/tool-draft';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
+import type { DataGateway } from '../../src/ports/data';
+import { settle } from './support/wait';
 
 interface Asked {
   readonly argv: readonly string[];
@@ -15,7 +17,7 @@ interface Asked {
 }
 
 /** A WindowMasker form whose engine answers each check only when the test says so. */
-function heldDraft() {
+function heldDraft(inflateToSessionFile: DataGateway['inflateToSessionFile'] = () => Promise.reject(new Error('not used'))) {
   const fake = new FakeEngine();
   const asked: Asked[] = [];
   const draft = new ToolDraft({
@@ -26,7 +28,7 @@ function heldDraft() {
         new Promise<ToolValidation>((resolve) => asked.push({ argv, names: (options.directory ?? []).map((entry) => entry.name), answer: resolve })),
     },
     data: {
-      inflateToSessionFile: () => Promise.reject(new Error('not used')),
+      inflateToSessionFile,
       dropSessionFile: () => Promise.resolve(),
       getToolOutputFile: () => Promise.reject(new Error('not used')),
     },
@@ -99,5 +101,20 @@ describe('the check of a tool tab whose engine answers late', () => {
     expect(asked[1]!.argv).toEqual(LAST);
     asked[1]!.answer({ ok: false, message: 'Error: refused' });
     expect(await submitted).toEqual({ ok: false, message: 'Error: refused' });
+  });
+});
+
+describe('A compressed file of a tool form', () => {
+  it('stops being read once it is removed, and the others go on', async () => {
+    const read = new Map<string, AbortSignal>();
+    const { draft } = heldDraft((file, signal) => {
+      read.set(file.name, signal!);
+      return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason as Error)));
+    });
+    draft.addFastaFiles(['a.fa.gz', 'b.fa.gz'].map((name) => new File([name], name)));
+    draft.removeFastaFile(draft.state.get().fastaFiles[0]!.key);
+    await settle();
+    expect([...read].map(([name, signal]) => [name, signal.aborted])).toEqual([['a.fa.gz', true], ['b.fa.gz', false]]);
+    expect(draft.state.get().fastaFiles).toMatchObject([{ name: 'b.fa.gz', status: 'inflating' }]);
   });
 });

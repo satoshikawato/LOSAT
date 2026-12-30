@@ -3,6 +3,7 @@
 // that cannot be rebuilt from the Data worker (design D01). This module is the worker's
 // composition root.
 import { failureText } from '../../domain/failure.js';
+import { isUnread } from '../../domain/unread.js';
 import { InputMismatchError, runFilesOf, runOutputFailedOf } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage, RunOutputSink } from '../../ports/run-output.js';
 import { EngineStoppedError } from '../reactor/abi.js';
@@ -29,6 +30,7 @@ import { toolPosts } from './tool-posts.js';
 
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent<EngineCommand>) => void) | null;
+  onmessageerror: (() => void) | null;
   postMessage(message: EngineEvent, transfer?: Transferable[]): void;
 };
 
@@ -63,6 +65,18 @@ const NO_THREADED_MODULE = 'the Engine worker was not given the threaded module'
 
 async function moduleOf(source: ModuleSource) {
   return 'module' in source ? source : loadReactor(source.asset);
+}
+
+/** Gives the module of `source`, loaded once; after a load that failed, the next call loads it again. */
+function keptModule(source: ModuleSource): () => ReturnType<typeof moduleOf> {
+  let kept: ReturnType<typeof moduleOf> | undefined;
+  return () => {
+    if (kept !== undefined) return kept;
+    const loading = moduleOf(source);
+    kept = loading;
+    loading.catch(() => (kept = undefined));
+    return loading;
+  };
 }
 
 // Test builds: a page arms the next search of this worker to stop its instance at its first
@@ -118,13 +132,13 @@ function init(command: EngineInit): void {
   // synchronous call into the engine before the lock was granted, so the Gateway did not wait for the lock during that
   // search, and a worker ended then left it "Searching" for good (line WQA's sweep, D2; its review, H1, 2026-11-19).
   previous = holdLife(webLocks(), command.lifeLock).then((held) => scope.postMessage({ type: 'life', generation: command.generation, held }));
-  let serial: ReturnType<typeof moduleOf> | undefined;
-  let threads: ReturnType<typeof moduleOf> | undefined;
+  const serial = keptModule(command.serial);
+  let threads: ReturnType<typeof keptModule> | undefined;
   const use = command.use === undefined ? undefined : new InstanceUse(command.use);
   runtime = new EngineRuntime({
-    serial: async () => (await (serial ??= moduleOf(command.serial))).module,
+    serial: async () => (await serial()).module,
     // The Gateway posts the threaded module before any command that needs it; without it the runtime runs serially and says why.
-    threads: () => (threadsSource === undefined ? Promise.reject(new Error(NO_THREADED_MODULE)) : (threads ??= moduleOf(threadsSource))),
+    threads: () => (threadsSource === undefined ? Promise.reject(new Error(NO_THREADED_MODULE)) : (threads ??= keptModule(threadsSource))()),
     builds: command.builds,
     use,
     ...(__LOSAT_TEST_HOOKS__ ? { beforeOutput: stopIfArmed, onUse: () => holdIfArmed(use) } : {}),
@@ -192,14 +206,19 @@ async function run(command: WorkerRun): Promise<void> {
 
 /**
  * A tool run: its standard output, standard error and file frames are posted to the main thread as the engine emits them,
- * each buffer transferred (D-WW3-6: nothing is held here), and the exit status last. Runs in its turn, as a search does.
+ * each buffer transferred (D-WW3-6: nothing of them is held here), with the frames of the files that it writes in its
+ * directory (run-directory.ts says what of those is held), and the exit status last. Runs in its turn, as a search does.
  */
 async function tool(command: WorkerTool): Promise<void> {
   const { runId } = command;
   try {
     if (runtime === undefined) throw new Error('the Engine worker was not initialized');
     // Each post counts its bytes in the run's credit and waits while the page has not taken enough (tool-credit.ts).
-    const result = await runtime.tool(command, toolPosts(command, generation, (event, transfer) => scope.postMessage(event, transfer)));
+    const result = await runtime.tool(
+      command,
+      toolPosts(command, generation, (event, transfer) => scope.postMessage(event, transfer)),
+      (phase) => scope.postMessage({ type: 'phase', generation, runId, phase }),
+    );
     scope.postMessage({ type: 'tool-done', generation, runId, result });
   } catch (error) {
     scope.postMessage({ type: 'done', generation, runId, ok: false, error: toWorkerError(error) });
@@ -247,9 +266,14 @@ function test(command: WorkerTestCommand): void {
   }
 }
 
+// A command that this worker cannot read (no memory for its copy, for one) is never answered: the Gateway ends the generation.
+const unread = (): void => scope.postMessage({ type: 'unread' });
+scope.onmessageerror = unread;
+
 scope.onmessage = (event) => {
   const command = event.data;
-  if (command.type === 'init') init(command);
+  if (isUnread(command)) unread();
+  else if (command.type === 'init') init(command);
   else if (command.type === 'threads') threadsSource ??= command.module;
   else if (command.type === 'run') {
     pending = undefined;

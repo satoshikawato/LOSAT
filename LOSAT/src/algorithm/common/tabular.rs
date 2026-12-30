@@ -69,7 +69,8 @@ pub(crate) enum TabularSubjects<'a> {
     /// read (empty without the option).
     Records {
         ids: &'a [SubjectId],
-        length: &'a dyn Fn(usize) -> usize,
+        /// `Sync`, so that the subjects are shared by the threads of a parallel writer.
+        length: &'a (dyn Fn(usize) -> usize + Sync),
         parsed: &'a [Option<Arc<ParsedSubject>>],
         /// The records, by subject index: the Seq-align id (`FastaRecord::local_id`) of one whose
         /// lookup fails (`None` in `ids`) and the first word of the title that `sall*` print.
@@ -144,7 +145,7 @@ impl<'a> FailedValues<'a> {
     /// The failure of a `-subject` record or a database sequence with parsed Seq-ids whose
     /// `SetSubjectId` throws where `subject_id` (`ParsedSubject::tabular_ids` gave none) and whose
     /// `x_SetSubjectIds` throws where `all_ids` (`AllTabularIds::failed`), `None` where neither.
-    /// A database sequence whose Bioseq the scope does not get (`ParsedSubject::scope_finds_none`)
+    /// A database sequence whose Bioseq the scope does not get (`ParsedSubject::empty_handle`)
     /// fails on its empty handle instead (`FailedLookup::empty_handle`): `SetSubjectId` throws,
     /// and `GetBioseqLength` before `x_SetSubjectIds`.
     pub(crate) fn of_parsed(
@@ -152,7 +153,7 @@ impl<'a> FailedValues<'a> {
         subject_id: bool,
         all_ids: bool,
     ) -> Option<Self> {
-        let empty_handle = subject.scope_finds_none();
+        let empty_handle = subject.empty_handle();
         (subject_id || all_ids || empty_handle).then(|| {
             let [full, accession] = subject.alignment_tabular_ids();
             FailedValues {
@@ -166,21 +167,22 @@ impl<'a> FailedValues<'a> {
     }
 
     /// The failure of a database sequence with parsed Seq-ids whose load throws with `exception`
-    /// where the query's batch has its prefetch off (`report::db_subject::HitLoads::thrown`).
+    /// where the query's batch has its prefetch off (`report::db_subject::HitLoads::thrown`), where
+    /// `bioseq_only` only the build of its Bioseq throws while `sequence::GetLength` succeeds
+    /// (`report::tabular::ThrownLookup::bioseq_only`: `ParsedSubject::throw_keeps_length` of its own
+    /// load; a deltablast domain section's subject whose `-db` load throws,
+    /// `HitLoads::section_thrown`, whose length the domain loader reads).
     pub(crate) fn thrown(
         subject: &ParsedSubject,
         exception: &'a crate::ncbi_exception::NcbiException,
+        bioseq_only: bool,
     ) -> Self {
         let [full, accession] = subject.alignment_tabular_ids();
         FailedValues {
             align_id: [Cow::Owned(full), Cow::Owned(accession)],
             subject_id: false,
             all_ids: false,
-            thrown: Some((
-                subject.alignment_gi(),
-                exception,
-                subject.bioseq_load_throws(),
-            )),
+            thrown: Some((subject.alignment_gi(), exception, bioseq_only)),
             empty_handle: false,
         }
     }
@@ -234,9 +236,14 @@ impl<'a> SubjectValues<'a> {
             gi: 0,
             all_ids: Vec::new(),
             titles: None,
-            length: subject.thrown_length(length),
+            // No domain database in these programs' scopes.
+            length: subject.thrown_length(length, None),
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
-            failed: Some(FailedValues::thrown(subject, exception)),
+            failed: Some(FailedValues::thrown(
+                subject,
+                exception,
+                subject.throw_keeps_length(),
+            )),
             index,
         }
     }
@@ -303,6 +310,17 @@ impl<'a> SubjectValues<'a> {
     pub(crate) fn with_all_ids_of(mut self, other: SubjectValues<'a>) -> Self {
         self.all_ids = other.all_ids;
         self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,853-860
+    /// Gives these values of a request Bioseq that carries definition lines of its own (an
+    /// `ASN1_BlastDefLine` user object) the `sall` ids, titles and taxonomy of `other`, the
+    /// values of those lines as a database sequence's (`x_SetSubjectIds`, `stitle`, `x_SetTaxInfo`
+    /// read them there); the subject id, accession and length stay the Bioseq's own.
+    pub(crate) fn take_deflines_of(&mut self, other: SubjectValues<'a>) {
+        self.all_ids = other.all_ids;
+        self.titles = other.titles;
+        self.taxonomy = other.taxonomy;
     }
 
     /// The values of the database sequence `oid` without parsed Seq-ids (subject index `index`)
@@ -418,7 +436,7 @@ impl<'a> SubjectValues<'a> {
             },
             titles: None,
             length: bioseq.length(),
-            taxonomy: Cow::Owned(bioseq.taxonomy()),
+            taxonomy: Cow::Borrowed(bioseq.taxonomy()),
             failed: None,
             index,
         }
@@ -468,12 +486,26 @@ impl SubjectValues<'_> {
         }
     }
 
+    /// The taxonomy of the subject (`TabularSubject::taxonomy`), whose taxids its rows look up.
+    pub(crate) fn taxonomy(&self) -> &TabularTaxonomy {
+        &self.taxonomy
+    }
+
     /// The lookup of the subject (`TabularSubject::lookup`).
     pub(crate) fn lookup(&self) -> crate::report::tabular::SubjectLookup<'_> {
         match &self.failed {
             Some(failed) => failed.lookup(&self.all_ids),
             None => crate::report::tabular::SubjectLookup::Found,
         }
+    }
+
+    /// Whether every lookup of the subject's rows finds what it asks, whatever the fields: its
+    /// lookup is `SubjectLookup::Found` (no load throws, no id fails) and none of its definition
+    /// lines lacks a Seq-id (where `sallacc` stops a row, `RowRefusal::LinelessAccession`). Its
+    /// rows then neither stop nor read the subject of an earlier row (`TabularRows::last_found`).
+    pub(crate) fn finds_every_lookup(&self) -> bool {
+        matches!(self.lookup(), crate::report::tabular::SubjectLookup::Found)
+            && !self.all_ids.iter().any(|ids| ids.lineless)
     }
 }
 
@@ -601,6 +633,15 @@ impl<'a> TabularSubjects<'a> {
         seen.of(q_idx, ordinal)
     }
 
+    /// Whether the load of some subject throws (`HitLoads::any_throws`): the values of such a
+    /// subject are of the query whose report shows it (`values`).
+    pub(crate) fn any_throws(&self) -> bool {
+        match self {
+            TabularSubjects::Records { .. } => false,
+            TabularSubjects::Database { loads, .. } => loads.any_throws(),
+        }
+    }
+
     /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
     /// query Bioseq that NCBI's scope finds for it there (`seen_at`,
     /// `SubjectValues::of_query_bioseq`), else its own.
@@ -611,20 +652,36 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         program: &str,
     ) -> Result<SubjectValues<'a>> {
-        match self.seen_at(q_idx, s_idx) {
+        self.values_seen(self.seen_at(q_idx, s_idx), q_idx, s_idx, spec, program)
+    }
+
+    /// [`values_for`](Self::values_for) of subject `s_idx` whose `seen_at` in the query's report
+    /// is `seen`: a writer that reads `seen` for its rows' letters too looks it up once.
+    pub(crate) fn values_seen(
+        &self,
+        seen: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
+        q_idx: usize,
+        s_idx: usize,
+        spec: &TabularSpec,
+        program: &str,
+    ) -> Result<SubjectValues<'a>> {
+        match seen {
             Some(bioseq) => Ok(SubjectValues::of_query_bioseq(
                 bioseq,
                 spec.needs().all_deflines,
                 s_idx,
             )),
-            None => self.values(s_idx, spec, program),
+            None => self.values(q_idx, s_idx, spec, program),
         }
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show; `program` names the program
+    /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
+    /// query `q_idx` (a load that throws there, `HitLoads::thrown_in`: none where that query's
+    /// scope finds the subject as a query, by a generated id too); `program` names the program
     /// in LOSAT's refusal of a sequence with parsed Seq-ids whose ids it does not write as NCBI.
     pub(crate) fn values(
         &self,
+        q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
         program: &str,
@@ -717,7 +774,7 @@ impl<'a> TabularSubjects<'a> {
                 seen: _,
             } => {
                 if let (Some(exception), Some(subject)) = (
-                    loads.thrown(s_idx),
+                    loads.thrown_in(q_idx, s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
                     let length = lengths.get(s_idx).copied().unwrap_or_default();
@@ -871,6 +928,7 @@ pub(crate) fn write_tax_report(
         html,
         Some(&seen),
         &[],
+        None,
     )?;
     write_report(writer, warnings, queries, &report)?;
     Ok(())

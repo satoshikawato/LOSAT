@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
 use crate::common::{evalue_comp, GapEditOp, Hit};
-use crate::report::outfmt6::write_hit_fields_bytes;
+use crate::report::outfmt6::{write_hit_row, HitFields};
 use crate::report::OutputConfig;
 
 use super::tracing as blastn_trace;
@@ -1313,31 +1313,22 @@ pub(crate) fn write_hsp_rows<W: Write>(
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
         // One printed row is one HSP; the probe marks it without changing it.
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.begin(*hsp_index);
-        }
-        write_hit_fields_bytes(
-            writer,
+        let marks = probe.as_deref_mut().map(|probe| (probe, *hsp_index));
+        write_hit_row(writer, marks, config, || HitFields {
             query_id,
             subject_id,
-            hsp.identity,
-            hsp.num_ident,
-            hsp.length,
-            hsp.mismatch as i64,
-            hsp.gapopen,
-            hsp.q_start,
-            hsp.q_end,
-            hsp.s_start,
-            hsp.s_end,
-            hsp.e_value,
-            hsp.bit_score,
-            config,
-        )?;
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.end(*hsp_index);
-        }
+            identity: hsp.identity,
+            num_ident: hsp.num_ident,
+            length: hsp.length,
+            mismatch: hsp.mismatch as i64,
+            gapopen: hsp.gapopen,
+            q_start: hsp.q_start,
+            q_end: hsp.q_end,
+            s_start: hsp.s_start,
+            s_end: hsp.s_end,
+            e_value: hsp.e_value,
+            bit_score: hsp.bit_score,
+        })?;
         *hsp_index += 1;
     }
     Ok(())

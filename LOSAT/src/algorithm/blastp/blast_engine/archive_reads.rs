@@ -7,7 +7,7 @@
 //! search's PSSM is made of the reads that the first format's reports leave; the archive's own
 //! run would make it of its own reads. Where they cannot differ the archive goes on in the
 //! shared search; where they may, the round driver stops it (`ArchiveDiverged`) and the caller
-//! runs it alone (`api::archive_rerun`), or, for an archive that fails the call
+//! runs it alone (`api::alone`), or, for an archive that fails the call
 //! (`FormatRefusal::FailsCall`), the call fails there.
 //!
 //! The check is conservative: "same" only where it is proven, so a wrong "same" (bytes that
@@ -20,9 +20,14 @@
 //!   that an earlier or this boundary read holds a Seq-id that NCBI's places give for it: a line
 //!   of T with S's handle, or T's loaded line with a scope key or a weak key of S's Seq-align id
 //!   (`common::database::held_keys`, `asked_keys`);
-//! - (c) the read of the walk whose PSSM it is gave S's own letters (`PssmReads::is_held` of
-//!   that walk is false: the call's lead walk's, or an apart answer's for the PSSM of a line
-//!   apart, `SubjectKeys::held`);
+//! - (c) the read of the call's lead walk, whose PSSM it is, gave S's own letters
+//!   (`PssmReads::is_held` is false), or the letters of the query whose Bioseq NCBI's scope finds for
+//!   S's Seq-align id (`SubjectKeys::found_letters`, `PssmReads::found`, line RG-XT item X7-2d):
+//!   such a read loads nothing in either run and takes that query's letters in both, as the
+//!   archive's own run notes every find that the shared walk notes (the shared notes are those of
+//!   the walk of the formats that stay, the archive among them, and `FoundWriters::shows_shown` is
+//!   the AND over those writers under the one program rule), and a find that the archive alone
+//!   would note and the shared walk does not is refused by that walk, so no shared PSSM reads it;
 //! - (d) no load posts a text, so no post depends on which loads came before
 //!   (`BlastpDatabase::loads_may_post`, and a UTF8String header at the lookup).
 //!
@@ -30,8 +35,12 @@
 //! shared run's first format makes the same (psiblast's at `PRE_FETCH_SEQS_LIMIT` `INT_MAX`, which
 //! prefetches every batch for every format: `PrefetchFormat::reads_at`), the archive's own run
 //! loads only members of R (the subjects read so far), so where none of them holds a key of S and
-//! the lookup gives S, its read of S gives S; (c) says the shared run's read gave S as well, so the
-//! PSSMs and their messages are the same.
+//! the lookup gives S, its read of S gives S; (c) says the shared run's read gave S as well (or,
+//! for a found S, the found query's letters in both runs), so the PSSMs are the same.
+//!
+//! That is said of an archive whose own run reads what the lead walk reads. One whose own run
+//! reads other letters (`RoundOutcome::apart`) stops at the boundary whatever the check says of the
+//! lead walk (`psi_round::archives_at_boundary`): the lead PSSM's messages and files are not its own.
 //!
 //! No NCBI counterpart: NCBI's psiblast writes one format per run.
 
@@ -49,8 +58,8 @@ pub(crate) struct ReadKeys {
     pub(crate) own: bool,
     /// (b): the lookup of its Seq-align id gives it, and no call before may hold the id.
     pub(crate) lookup_gives_self: bool,
-    /// (c): the read of the walk whose PSSM it is gave another sequence's letters or none
-    /// (`PssmReads::is_held` of that walk).
+    /// (c): the read gave another sequence's letters or none (`PssmReads::is_held`). A read that a found query's Bioseq answers is not
+    /// held: it takes that query's letters in the archive's own run too (module doc, (c)).
     pub(crate) held: bool,
     /// (d): a load of this run can post a text, or the lookup reads a UTF8String header.
     pub(crate) load_posts: bool,
@@ -67,7 +76,7 @@ pub(crate) struct ReadKeys {
 
 impl ReadKeys {
     /// The facts of the read of the database's sequence `oid`, whose parsed Seq-ids are `subject`
-    /// (`None`: it has none). `held`: `PssmReads::is_held` of the PSSM's walk; `loads_may_post`:
+    /// (`None`: it has none). `held`: `PssmReads::is_held`; `loads_may_post`:
     /// `BlastpDatabase::loads_may_post`.
     pub(crate) fn of(
         oid: u32,
@@ -116,9 +125,8 @@ impl Holder {
 
 /// What the call has read of its subjects over the rounds so far (R above), kept in
 /// `run_queries` for a call whose search shares its lists with an archive (`PsiRoundIo::
-/// archive_keys`), one for each line of a query's rounds (`psi_round::ArchiveLines`: a line apart
-/// starts from the reads of the line it leaves, the first line or a line apart, before the
-/// boundary that made its PSSM). One owner of the verdict at a boundary.
+/// archive_keys`), over the first lines of its queries' rounds, which alone hold live archives
+/// (`psi_round::archives_at_boundary`). One owner of the verdict at a boundary.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ArchiveReads {
     /// By the key of a handle, the sequences of R with a line holding it (`Lines::Every`).
@@ -137,13 +145,6 @@ fn note<K: std::hash::Hash + Eq>(map: &mut HashMap<K, Holder>, key: K, oid: u32)
             first: oid,
             others: false,
         });
-}
-
-/// Notes in `map` that the holders `holder` of another line's reads hold `key`.
-fn join_holder<K: std::hash::Hash + Eq>(map: &mut HashMap<K, Holder>, key: K, holder: Holder) {
-    map.entry(key)
-        .and_modify(|known| known.others |= holder.others || holder.first != known.first)
-        .or_insert(holder);
 }
 
 impl ArchiveReads {
@@ -168,20 +169,6 @@ impl ArchiveReads {
         let same = !self.differs && reads.iter().all(|read| self.same(read));
         self.differs |= !same;
         same
-    }
-
-    /// Joins the reads of another line of a query's rounds (`other`, a line apart that has ended)
-    /// to these, the first line's, which the run's later queries go on with: their R holds every
-    /// subject that the run of any archive of theirs has read so far (an archive of a line apart
-    /// read its line's), so "same" stays proven only. Its verdict stays these reads' own: an
-    /// archive of that line that may differ stopped there.
-    pub(crate) fn join(&mut self, other: Self) {
-        for (key, holder) in other.handles {
-            join_holder(&mut self.handles, key, holder);
-        }
-        for (key, holder) in other.loaded {
-            join_holder(&mut self.loaded, key, holder);
-        }
     }
 
     /// Whether the archive's own run reads what this read gives.

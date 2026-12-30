@@ -89,6 +89,10 @@ cargo test --all-features
 cargo build --release
 ```
 
+`--all-features` also turns on `blastx-worker-probe`, a diagnostic that writes a line to the file that
+`LOSAT_BLASTX_WORKER_LOG` names for each start and end of a search thread and of a subject of a BLASTX
+search. The tests do not need the variable; without it nothing is recorded.
+
 For manual and documentation changes:
 
 ```bash
@@ -122,6 +126,14 @@ rustup toolchain install --no-self-update --profile minimal nightly-2026-05-24
 cargo install --locked cargo-public-api@0.52.0
 python3 LOSAT/tests/check_public_api.py update
 ```
+
+A line of the listing that changes or goes, and that the version published on crates.io has (the listing
+at its tag, `git show v<version>:LOSAT/tests/public_api.txt`), is a break unless you show that callers
+still compile: keep the published item beside the new one. So is a removed Cargo feature, which the
+listing does not show, and a new variant of an enum without `#[non_exhaustive]`, which it shows as an
+added line only. A break needs the next 0.x version, which the maintainer decides. The CI job
+`semver checks (report)` (cargo-semver-checks) lists the breaks it sees against the pull request's base
+commit, and fails nothing.
 
 ---
 
@@ -157,6 +169,8 @@ Before opening a PR, please check:
 - [ ] No runtime, build, or fallback code invokes external NCBI binaries or libraries.
 - [ ] `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings` pass. The lint levels of every target are in the `[lints]` table of `LOSAT/Cargo.toml`. New code allows a lint there only with a reason, or with `#[expect(lint, reason = "...")]` on a single item that keeps a lint's shape on purpose; older item-level `#[allow]` attributes remain. No file may silence every warning with `#![allow(warnings ...)]` (`LOSAT/tests/check_lint_allow_ratchet.py` in `rust lint`).
 - [ ] A program under `LOSAT/src/algorithm/` uses only the programs below it in the layering `common < blastn < tblastx < blastp < tblastn < blastx` (`common` uses none), and every reference between two programs has a row in `LOSAT/tests/program_edges.tsv`. Rows are added only by review, for an edge down the layering; remove a row when its edge goes (fewer edges are welcome) (`LOSAT/tests/check_program_edges.py` in `rust lint`).
+- [ ] No top-level module of `LOSAT/src/` starts to name another that `dev` has, in code or in tests (a module that `lib.rs` declares under `#[cfg(test)]`, such as `lib_child_support`, or `#[cfg(losat_fuzz)]` may name any, and tests may name it): `LOSAT/tests/module_edges.tsv` lists the edges there are. Delete a row when its edge goes. A row may be added only for a module that the same pull request adds (so list all of its edges there, not in a later pull request) or that takes over a module it removes (`LOSAT/tests/check_module_edges.py` in `rust lint`).
+- [ ] No function of `LOSAT/src` is over 1,000 lines or its cap (`LOSAT/tests/function_size_limit.rs`), and the pull request lengthens none to less than 20 lines below that bound and adds none there (one that is moved or renamed may stay as long as it is: a function that is new in its file passes when `LOSAT/src` has no more functions of its length or longer that are less than 20 lines below their bounds than before, both counted with the caps of the pull request; one that takes the name of a shorter function that goes away in its file is compared with that one): pull requests are not tested together before they merge, so each leaves room for the others. A cap that is raised, lowered or added is set 20 lines above the function's length. `python3 -I LOSAT/tests/check_function_size.py --root . --base "$(git merge-base HEAD origin/dev)"` checks both in seconds (`rust lint` runs it on pull requests into `dev`). Move code into a function of its own to pass it.
 - [ ] Parity comparison tests confirm bit-identical output with NCBI BLAST+ on affected profiles.
 
 ---
@@ -164,17 +178,49 @@ Before opening a PR, please check:
 ## Branches and auto-merge
 
 - `dev` is the integration branch. Work branches start from `origin/dev` and their pull requests target `dev`.
-- `dev` goes to `main` once a week, in one pull request from a branch `promote/<date>` at a `dev` commit (a promotion with no change of its own). From the promotion of v0.2.0 on, a session of the engineering-quality line (or, when none runs, the release line) opens it on Tuesday (JST):
-  1. Pick the newest `dev` commit whose `ci.yml` run passed: the run that Dev head (`.github/workflows/dev-head.yml`) started, or a push run. Do not promote a commit whose run failed or is still running.
+- `dev` goes to `main` once a week, in one pull request from a branch `promote/<date>` at a `dev` commit (a promotion with no change of its own). From the promotion of v0.2.0 on, a session of the release line opens it on Tuesday (JST):
+  1. Pick the newest `dev` commit that has every change of `main` (`python3 scripts/check_main_in_dev.py --dev <sha> --max-hours 0`) and whose `ci.yml` run passed: the run that Dev head (`.github/workflows/dev-head.yml`) started, or a push run. Do not promote a commit whose run failed or is still running. The release `web-engine` must hold the web engine of that commit before the merge, or https://losat.app is not published; if it is missing, start its build on `promote/<date>` after step 2 ([web/deploy/README.md](web/deploy/README.md), "Before a merge into `main`").
   2. `git push origin <sha>:refs/heads/promote/<YYYY-MM-DD>` and `gh pr create --draft --base main --head promote/<YYYY-MM-DD>`. The body lists the pull requests merged into `dev` since the last promotion (`git log --first-parent --merges <last promotion>..<sha>`).
   3. The repository owner marks it ready. `platform checks result` runs the pull-request set (every `outputs (<id>)` job, the compare job and every `cargo test (<id>)` job), and auto-merge merges the pull request when it and the other required checks pass, unless the pull request changes `.github/` or has 3,000 or more changed files, in which case a maintainer merges it or dispatches Auto-merge on `main`.
   4. The push to `main` runs the full set of platform checks (five platforms) when the engine, the Cargo files or the workflow changed, as they do in a promotion. With the weekly run (Sunday 19:23 UTC) these are the two full-set runs that the switch lifetime rule counts (`AGENTS.md`, "Lifetime").
+- Between promotions a change reaches `main` only as described in "Changes that go to `main` first" below.
 - After the promotion is merged, the same session checks which switches graduate (on `dev` for 7 days and in two passing full-set runs after reaching `main`) and opens one pull request per graduation, into `dev`.
 - Pull requests of this repository get auto-merge (merge commit) when they are opened as ready or marked ready for review (`.github/workflows/auto-merge.yml`), except Dependabot's pull requests into `main` (its security updates), which the repository owner merges or closes (Owner, 2026-12-05), and pull requests that change `.github/` or have 3,000 or more changed files (a maintainer merges them or dispatches Auto-merge on `main`). A pull request opened or marked ready with a merge conflict starts no run of that workflow: once the conflict is resolved, turn auto-merge on with `gh pr merge --auto --merge <number>`.
 - A pull request into `dev` merges when `rust`, `fast output regressions` and `web result` pass. The pull request into `main` merges when those and `platform checks result` pass (the rulesets are set by the repository owner).
-- `rust` (`.github/workflows/ci.yml`) passes when its jobs do: `rust lint` (the Python checks, `cargo deny` with `deny.toml` for licences, sources and bans, `cargo fmt --check`, `cargo clippy`), `public api` (above), `cargo test (build lib)` and `cargo test (build rest)`, which build the test binaries in two parts on two runners (`cargo nextest archive`: the unit tests; the integration tests with `losat` and the examples) and run the doc tests, and `cargo test (lib 1/2)` to `cargo test (rest 4/4)`, which run `cargo test --all-features` from those archives in six shards on six runners (`--partition count:k/n`). CI builds the test profile at opt-level 3 with line tables only (`CARGO_PROFILE_TEST_*`); debug assertions and overflow checks stay on.
+- `rust` (`.github/workflows/ci.yml`) passes when its jobs do: `rust lint` (the Python checks, `cargo deny` with `deny.toml` for licences, sources and bans, `cargo fmt --check`, `cargo clippy`), `public api` (above), `cargo test (build lib)` and `cargo test (build rest)`, which build the test binaries in two parts on two runners (`cargo nextest archive`: the unit tests; the integration tests with `losat` and the examples) and run the doc tests, and `cargo test (lib 1/2)` to `cargo test (rest 4/4)`, which run `cargo test --all-features` from those archives in six shards on six runners (`--partition count:k/n`). On a pull request that changes `.github/` it also needs `review record` (below) and the CodeQL scan of the workflows. A run started by hand on a branch other than `dev` and `main` reports `rust (workflow_dispatch)`, which the rulesets do not take: the pull request's own run decides. CI builds the test profile at opt-level 3 with line tables only (`CARGO_PROFILE_TEST_*`); debug assertions and overflow checks stay on.
+- On a pull request, unless it goes into `main`, the long jobs of `ci.yml` and `web.yml` can stand as `pending` (waiting for another job): at most five of each long job run at once for pull requests (the comment above `jobs` in `.github/workflows/ci.yml`). They start by themselves; a new push gives up the place.
+- On a pull request, the job `scope` leaves out what the changed files cannot affect (`LOSAT/tests/ci_scope.py`): documents (`*.md`, `docs/` other than `docs/evidence/`, `changelog.d/`) and `web/` need no cargo job, except that the unit tests (`lib`) run for the files they read (`docs/manual/src/refusals.md`, `docs/agents/diagnostics.md`, `web/app/src/`, `web/packages/`, `web/adapter/src/`), and `cargo clippy`, `cargo deny` and `public api` for `web/adapter/`. The Python checks of `rust lint` always run. Any other file, one that the script does not list included, runs every job, as does every run on `dev` and `main`. A new Rust test that reads a file under `docs/` or `web/` may need a line there; `test_ci_scope.py` says so.
 - `rust` runs the tests with the performance switches as they are by default (`LOSAT/src/utils/xswitch.rs`); a switch's own tests compare it with `LOSAT_X_<NAME>=0`. `fast output regressions` (`.github/workflows/ci.yml`) records which side each conditional switch took (`LOSAT_X_REACH`), and `LOSAT/tests/switch_reach_check.py` fails the pull request when a side that `LOSAT/tests/switch_reach_expected.tsv` requires was not reached.
 - On a pull request into `main`, `platform checks result` (`.github/workflows/platform-checks.yml`) covers the outputs of the platform-check cases (the list is `LOSAT/tests/platform_check_cases.json`) at 1 and 4 threads on Linux x64, Linux arm64, Windows x64 and macOS arm64, and `cargo test --all-features` on Linux arm64 and Windows x64. Its platform jobs run only when the engine (`LOSAT/src/**`), the Cargo files, `LOSAT/build.rs`, `LOSAT/build/**`, `LOSAT/.cargo/**`, `rust-toolchain.toml` or the workflow's own files changed, and not on a draft or on a pull request into `dev` (a draft runs them when it is marked ready for review). macOS x64 and the macOS `cargo test` jobs run on each push to `main` (one run at a time) and weekly.
 - Once the pull request into `main` is ready and its checks run, push to it only to resolve a merge conflict or to fix a failed check: each push cancels its Platform checks run and queues it again behind the other pull requests. Neither `dev` nor `main` requires the branch to be up to date, so merging the base into a branch without conflicts is not needed.
+- A pull request that changes `.github/` needs the record of its review in its description, a line of this form (Owner, 2026-12-26):
+
+  ```text
+  Review record: <full SHA of the reviewed commit>, 0 open findings
+  ```
+
+  Write it after a review by someone other than the author of the change (another person, or an agent that did not write it) has no finding left open; the last such line counts. Without it, or with open findings, the job `review record` fails, and with it `rust`, also on a draft (`LOSAT/tests/check_review_record.py`). The description is read when the job runs: once the run has ended, `gh run rerun <run> --failed` repeats that job and `rust` without the tests that passed. Pushes that leave the pull request's change of `.github/` as it was reviewed keep the record, merges of the base branch included, as long as the reviewed commit stays in the branch (a rebase takes it out); another change of `.github/` needs a review of the new commit and a new line. Dependabot's pull requests with only its own commits need no record, and a promotion needs one only for files under `.github/` that differ from those of `dev`. The job shows that a review was recorded, not how good it was.
 - Draft pull requests are not merged; mark one ready to turn auto-merge on, except for a pull request that changes `.github/` or has 3,000 or more changed files (a maintainer merges it or dispatches Auto-merge on `main`).
 - Turn it off for one pull request with "Disable auto-merge" on its page.
+- A push that changes the pull request's files under `.github/` after auto-merge was turned on turns it off (`.github/workflows/auto-merge-recheck.yml`; Owner, 2026-12-21): a maintainer reviews the change and turns it on again. Other pushes leave it on, also on a pull request that changes `.github/`.
+
+### Changes that go to `main` first
+
+`dev` is to have every change of `main`, apart from the last day's, in its history, so that a promotion has nothing to resolve.
+
+- These changes go to `main` before the promotion, each in one pull request; everything else waits for it:
+  - a change that the repository owner names for `main`;
+  - the texts and figures of a release, and after its tag a fix that changes `.github/` only (`RELEASE.md`, "Release checklist" and "Publish");
+  - a security update by Dependabot.
+- The branch starts from `origin/main`, with `--base main`:
+  - a change that `dev` does not have gets no second pull request into `dev`;
+  - a change that `dev` already has is carried over with `(port of #<n>)` in the title. Open it as a draft as soon as the change is meant for `main`: the open pull request is the reminder. While `main` is frozen for a release (`RELEASE.md`, "Publish"), no port is merged.
+- Whoever made the pull request marks it ready, and auto-merge merges it; one that changes `.github/` waits for a maintainer, as does Dependabot's.
+- Within a day of the merge, whoever made the pull request merges `main` into `dev` (for Dependabot's, or when its maker works no longer, the release line does): a branch from `origin/dev`, `git merge --no-ff --no-commit origin/main`, the commit, and a pull request into `dev`. One such merge covers every change that `main` got until then.
+  - For a port, `dev`'s side is the right one, also in files that merge without a conflict: read `git diff origin/dev` before the commit.
+  - A change that `dev` must not have is merged all the same and undone in that merge.
+  - A decision fragment that came with a pull request into `main` keeps its name and content (`LOSAT/tests/check_decision_fragments.py --main`).
+  - When the merge changes `.github/`, a maintainer merges it, so mark it ready the same day.
+  - A cherry-pick or a squash does not do: the histories stay apart and the next merge meets the same conflicts again.
+- A promotion of a commit that has every change of `main` needs no such merge: its commit on `main` has the files of that `dev` commit.
+- `.github/workflows/main-release-state.yml` runs `scripts/check_main_in_dev.py` every day, which fails while `main` holds a change for more than 24 hours that `dev` does not have, and names its pull request.

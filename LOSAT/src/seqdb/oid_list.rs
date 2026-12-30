@@ -6,26 +6,34 @@
 //! volume it is (`alias::alias_oids`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::file::{mapped_length, DbFile};
 use super::{SeqDbAssert, SeqDbError};
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5748-5756
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5735-5756
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:699-722
 // `CMemoryFileMap` throws this text for a path that is not an existing file (a directory has the
 // length -1, ncbifile.cpp:5886-5890), and `CSeqDBFileMemMap::Init` makes it the message of a
-// `CSeqDBException` of the code `eMemoryMappingFailure` (`SeqDbError::MemoryMap`).
+// `CSeqDBException` of the code `eMemoryMappingFailure` (`SeqDbError::MemoryMap`). On Windows its
+// constructor first writes every `\` of the name as `/` (5735-5738), so the message has no `\`
+// there (NCBI's win64 BLAST+ 2.17.0, 2026-12-27:
+// `'C:/.../db_search/taxfilter//losat-oidlist-fixture-missing/none.msk'`).
 /// The message of NCBI's error for a file it maps that is not a file: an OID list file, or the
 /// GI-mask data file of a volume that is not found, which NCBI maps by the empty name
 /// (`gi_mask::GiMaskFiles::open`).
 pub(super) fn not_a_file(path: &[u8]) -> Vec<u8> {
-    [
-        b"To be memory mapped the file must exist: '".as_slice(),
-        path,
-        b"'",
-    ]
-    .concat()
+    #[cfg(windows)]
+    let path: &[u8] = &path
+        .iter()
+        .map(|&byte| if byte == b'\\' { b'/' } else { byte })
+        .collect::<Vec<u8>>();
+    [NOT_A_FILE_PREFIX.as_bytes(), path, b"'"].concat()
 }
+
+/// The start of [`not_a_file`]'s message, before the path (also the key of its place in
+/// `seqdb::DATABASE_ERROR_SITES`).
+pub(super) const NOT_A_FILE_PREFIX: &str = "To be memory mapped the file must exist: '";
 
 /// Why NCBI's OID list of the alias files cannot be built: the error of an OID list file, or
 /// LOSAT's refusal where NCBI crashes.
@@ -237,3 +245,63 @@ impl OidListFile {
 #[cfg(test)]
 #[path = "oid_list_tests.rs"]
 mod tests;
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:793-803
+/// NCBI's `m_OidListSetup` of one database, with what built the list: LOSAT also builds it for
+/// lookups that NCBI's search does not make there, so the writer of a failed search asks for
+/// NCBI's own builds (`is_searched`). A read of a header that fails marks its volume instead
+/// (`Volume::failed_header_read`), and `SeqDb` asks both (`SeqDb::take_cerr`).
+#[derive(Debug, Default)]
+pub(super) struct OidListMark(AtomicU8);
+
+impl OidListMark {
+    /// The list was built, by any reader.
+    const BUILT: u8 = 1;
+    /// NCBI's search built it: its constructor's scan, its first request of OIDs, a failed read
+    /// of a header that its RPS batch took (`SeqDb::take_failed_header_read`).
+    const SEARCH: u8 = 2;
+
+    fn has(&self, bit: u8) -> bool {
+        self.0.load(Ordering::Relaxed) & bit != 0
+    }
+
+    /// Sets `bits`; a list that is set up again writes nothing.
+    fn set(&self, bits: u8) {
+        if self.0.load(Ordering::Relaxed) & bits != bits {
+            self.0.fetch_or(bits, Ordering::Relaxed);
+        }
+    }
+
+    /// The mark as it is, which `restore` gives back (`SeqDb::reads_mark`, `SeqDb::search_state`).
+    pub(super) fn bits(&self) -> u8 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Gives the mark the value `bits` of an earlier `bits()` (`SeqDb::restore_reads`,
+    /// `SeqDb::begin_search`).
+    pub(super) fn restore(&self, bits: u8) {
+        self.0.store(bits, Ordering::Relaxed);
+    }
+
+    /// Whether any reader built the list.
+    pub(super) fn is_built(&self) -> bool {
+        self.has(Self::BUILT)
+    }
+
+    /// Whether NCBI's search built the list.
+    pub(super) fn is_searched(&self) -> bool {
+        self.has(Self::SEARCH)
+    }
+
+    /// A reader builds the list.
+    pub(super) fn build(&self) {
+        self.set(Self::BUILT);
+    }
+
+    /// NCBI's search, or its constructor, builds the list.
+    pub(super) fn search(&self) {
+        self.set(Self::BUILT | Self::SEARCH);
+    }
+}

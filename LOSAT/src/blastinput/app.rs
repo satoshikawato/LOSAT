@@ -143,9 +143,9 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// (`tblastn::tblastn_app::batch_failure`), BLASTX's (`blastx::native`), BLASTN's
 /// (`blastn::blast_engine::run::run_in_pool`: its titles and prefetch, and its set-up failures
 /// and database search errors, `context_statistics::setup_failure` and `database_search_error`),
-/// and BLASTP's, psiblast's and rpsblast's (`blastp::blast_engine::search`, which searches all
-/// batches together and then the batches before the failing one again alone, so it needs
-/// `query`). Any other refusal of a batch's search comes before the run's first byte. A
+/// and BLASTP's, psiblast's and rpsblast's (`blastp::blast_engine::search_after_formatter`, which
+/// searches all batches together and then the batches before the failing one again alone, so it
+/// needs `query`). Any other refusal of a batch's search comes before the run's first byte. A
 /// tabular row at which NCBI stops (`report::tabular::FailedLookupRefusal`, or NCBI's alignment
 /// exception, `report::tabular::RowStopKind::UnresolvedRow`) does not use this type: every
 /// program's tabular writer meets the stop while writing that batch's report, after the reports
@@ -156,8 +156,8 @@ pub(crate) struct ErrorAfterBatchReports {
     pub(crate) error: anyhow::Error,
     /// The first query of the failing batch (in the numbering of the search call that raised
     /// it), where the raising step knows it: a driver that searches all batches together
-    /// (BLASTP's `search`) reads it; a loop that searches one batch at a time has the batch in
-    /// hand (`None` there).
+    /// (BLASTP's `search_after_formatter`) reads it; a loop that searches one batch at a time has
+    /// the batch in hand (`None` there).
     pub(crate) query: Option<usize>,
     /// The first UTF8String that the batch's reads before the failure (in NCBI's order), or the
     /// failed read itself before its failure, took for a VisibleString
@@ -175,6 +175,10 @@ pub(crate) struct ErrorAfterBatchReports {
     /// reports, `run_call`; line RG item X7-1r), written after the posts of `title_reads`;
     /// empty elsewhere.
     pub(crate) prefetch_posts: crate::report::diag_log::Posts,
+    /// deltablast's walk of `-db` that the failing call made before it failed, where it makes the
+    /// report that a domain section formatted before the failure made
+    /// (`blastp::MadeFirstWalk`, `with_made_first_walk`); `None` elsewhere.
+    pub(crate) made_first_walk: Option<crate::algorithm::blastp::MadeFirstWalk>,
 }
 
 impl ErrorAfterBatchReports {
@@ -187,6 +191,7 @@ impl ErrorAfterBatchReports {
             utf8: None,
             title_reads: Vec::new(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         }
     }
 
@@ -199,12 +204,26 @@ impl ErrorAfterBatchReports {
             utf8: None,
             title_reads: Vec::new(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         }
+    }
+
+    /// The failure of a search call whose first query is the run's query `start` (BLASTP's block
+    /// search, `blastp::blast_engine::x_search_block_again`), in the run's numbering: the first
+    /// query of the failing batch (`query`) and that of the batch of its UTF8String read (`utf8`),
+    /// so that a step of the run asks both against the run's queries.
+    #[cold]
+    pub(crate) fn in_run_from(mut self, start: usize) -> Self {
+        self.query = self.query.map(|query| start + query);
+        if let Some(read) = self.utf8.as_mut() {
+            read.query += start;
+        }
+        self
     }
 
     /// `error` of a batch whose Seq-aligns NCBI makes from the reads `reads` (as
     /// `common::database::batch_title_posts` takes them: the ordinal ids of the subjects of its
-    /// final hit lists that get a Seq-align, query by query in the order of each list), where it
+    /// final hit lists, query by query in the order of each list), where it
     /// is an `ErrorAfterBatchReports` of the read of one of them (`title_reads`): with the reads
     /// before the first of that one, which NCBI made before it failed.
     pub(crate) fn after_seq_aligns(
@@ -229,7 +248,8 @@ impl ErrorAfterBatchReports {
     /// `error` of a batch whose prefetch failed after NCBI made all of its Seq-aligns from the
     /// reads `reads` (as `after_seq_aligns` takes them), where it is an `ErrorAfterBatchReports`
     /// that names no read: NCBI posted the titles of all of them before the error (the
-    /// prefetch's own loads before its stop post nothing, `common::database::prefetch_stop`).
+    /// prefetch's own loads before its stop post nothing, `common::database::prefetch_stop`; a
+    /// refusal where NCBI crashes at a load is LOSAT's, which takes no loads' posts either).
     #[cold]
     #[inline(never)]
     pub(crate) fn of_seq_aligns(
@@ -299,6 +319,26 @@ impl ErrorAfterBatchReports {
                 {
                     failure.prefetch_posts = posts.remove(at).1;
                 }
+                anyhow::Error::new(failure)
+            }
+            Err(error) => error,
+        }
+    }
+
+    /// `error` with deltablast's walk `walk` of `-db` that its call made before it failed
+    /// (`made_first_walk`), where it is an `ErrorAfterBatchReports` and the call made one.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn with_made_first_walk(
+        error: anyhow::Error,
+        walk: Option<crate::algorithm::blastp::MadeFirstWalk>,
+    ) -> anyhow::Error {
+        let Some(walk) = walk else {
+            return error;
+        };
+        match error.downcast::<ErrorAfterBatchReports>() {
+            Ok(mut failure) => {
+                failure.made_first_walk = Some(walk);
                 anyhow::Error::new(failure)
             }
             Err(error) => error,
@@ -405,9 +445,10 @@ impl FormatChoice {
 pub enum EarlyFormat {
     /// A value that NCBI's `ParseFormattingString` read.
     Parsed(FormatChoice),
-    /// A value that does not parse, of a run that writes a search strategy file: NCBI reads no
-    /// `-outfmt` before its option handlers, and the program's formatting handler reads the
-    /// value again and stops with its error (`at_formatting_handler`).
+    /// A value that does not parse, of a run that writes or reads a search strategy file: NCBI
+    /// reads no `-outfmt` before its option handlers, and the program's formatting handler reads
+    /// the value again and stops with its error (`at_formatting_handler`; for an imported strategy
+    /// `report::archive::read::import::before_database`).
     Deferred,
 }
 
@@ -1079,6 +1120,14 @@ pub fn xinclude_check_for(choice: &FormatChoice, out: Option<&Path>) -> anyhow::
     }
 }
 
+/// Whether a run of the format choice `choice`, with an `-out` that names a file
+/// (`out_names_a_file`) or the standard output (`-`, its default), ends at NCBI's XInclude error
+/// ([`xinclude_check`]) before its report reads a subject (no NCBI counterpart: line WQA D35, WQA
+/// DECISIONS 186 and 187, the files of `-logfile` that the run reads, `seqdb::DbUse`).
+pub(crate) fn ends_at_xinclude(choice: &FormatChoice, out_names_a_file: bool) -> bool {
+    !out_names_a_file && xinclude_check(choice).is_err()
+}
+
 /// Whether NCBI refuses the format choice `choice` of a `program` run with `-out` `out` itself,
 /// later than its parse: SAM, AIRR and FASTA outside their programs and a custom delimiter that
 /// the field list uses (`formatting_handler_check`), and an XInclude format (13, 14) without a
@@ -1092,13 +1141,16 @@ pub fn ncbi_refuses_format(choice: &FormatChoice, program: Program, out: Option<
 /// The early reading of the `-outfmt` value `outfmt` that every program's `run` makes before its
 /// option handlers (NCBI's `ArchiveFormatRequested`), with NCBI's errors: the choice, or
 /// `EarlyFormat::Deferred` where the value does not parse and the run writes a search strategy
-/// file (`strategy`). NCBI then reads no `-outfmt` before its option handlers: the strategy file
-/// is created first and the early read is skipped (the `||` of that reference), so the value's error comes
-/// from the formatting handler, the last of the handlers, after the arguments' own errors in
-/// their order (`-subject` opened and `-subject_loc` read, `-query` opened, `-out` created,
-/// `-query_loc` read; line RG F/d36 review 2c B1). The program's own formatting handler reads the
-/// value again and raises it there; nothing before it can use a deferred choice (`EarlyFormat`
-/// has no number for it).
+/// file or imports one (`strategy`). NCBI then reads no `-outfmt` before its option handlers: with
+/// `-export_search_strategy` the strategy file is created first and the early read is skipped (the
+/// `||` of that reference), and `-import_search_strategy` leaves `SetOptions`, which holds that
+/// read, for `SetOptionsForSavedStrategy`. So the value's error comes from the formatting handler.
+/// Without an import that is the last of the handlers, after the arguments' own errors in their
+/// order (`-subject` opened and `-subject_loc` read, `-query` opened, `-out` created, `-query_loc`
+/// read; line RG F/d36 review 2c B1), and the program's own formatting handler reads the value
+/// again and raises it there. With an import it comes before the database arguments and `-subject`
+/// (`report::archive::read::import::before_database`, which reads the value again). Nothing before
+/// the handler can use a deferred choice (`EarlyFormat` has no number for it).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
 pub fn early_format_choice(

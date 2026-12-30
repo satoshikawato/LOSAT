@@ -1,8 +1,9 @@
 // The search screen (S12, W3; plan §7): research work and boundaries through the real
-// application. The tests run with the FakeEngine build and with the engine build
+// application. The tests can run with the FakeEngine build and with the engine build
 // (LOSAT_WEB_REACTORS); what only the engine can show (its messages, the kept subject, a
 // search long enough to edit or cancel while it runs) is checked in the engine build.
 import { expect, type Page } from '@playwright/test';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { constants as zlib, gzipSync, zstdCompressSync } from 'node:zlib';
 import { COMPOSITION_MODES, MATRICES, PROTEIN_GAP_COSTS, PROTEIN_WORD_SIZES } from '../../src/domain/programs';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
@@ -36,16 +37,19 @@ import {
   task,
   waitStatus,
 } from './support/search';
+import { hideWhenARunStarts, removeStored, showPage, storedRuns } from './support/stored-results';
 
 /**
- * A BLASTP search of a proteome against itself (about 500,000 residues): many seconds in
- * every browser (S09's "Auto" measurements), long enough to edit or cancel during it.
+ * A BLASTP search of a proteome, ten times over, against itself (about 200,000 residues once). Every test that starts it
+ * cancels it, so it has to last as long as the test's steps, on any machine: the proteome once took 15 s on GitHub's
+ * macOS runner, less than the steps before the cancel took there (run 50722562769).
  */
 const SLOW = { program: 'blastp', query: 'NZ_CP006932.faa', subject: 'NZ_CP006932.faa' } as const;
 
 async function startSlowSearch(page: Page): Promise<void> {
   await program(page, SLOW.program);
-  await openFiles(page, 'query', [{ name: SLOW.query, text: fasta(SLOW.query) }]);
+  const query = fasta(SLOW.query).toString('latin1');
+  await openFiles(page, 'query', [{ name: SLOW.query, text: Array.from({ length: 10 }, (_, i) => query.replaceAll(/^>/gm, `>c${i + 1}_`)).join('') }]);
   await openFiles(page, 'subject', [{ name: SLOW.subject, text: fasta(SLOW.subject) }]);
   await submit(page);
   await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
@@ -468,19 +472,15 @@ test("the options form: the engine's defaults are not written; tasks, templates 
   expect((await result(page, 1, 7)).command).toMatch(
     commandPattern('losat tblastx -query ', { source: madeName(1, 'tblastx', 'query') }, ' -subject ', { source: madeName(1, 'tblastx', 'subject') }, ' -db_gencode 11 -outfmt 7'),
   );
-  // Supported runs show no badge, while keeping approved-exception notices in Run details;
-  // FakeEngine marks runs "Development build".
+  // Run details name the approved difference from NCBI of a local subject's genetic code; the FakeEngine build marks
+  // the run "Development build" instead.
   await chooseRun(page, 1);
-  const badge = page.getByTestId('results-summary').getByTestId('verification-badge');
   if (BUILD_HAS_ENGINE) {
-    if ((await badge.count()) > 0) {
-      await expect(badge).toHaveText('Not yet supported');
-      await expect(badge).toHaveAttribute('title', /Approved exception: LOSAT translates the local subjects with -db_gencode 11\./);
-    }
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('verification-exception')).toContainText('-db_gencode 11');
+    await expect(page.getByTestId('approved-difference')).toContainText('-db_gencode 11');
+    await expect(page.getByTestId('approved-difference').locator('.option-name')).toHaveText(['-db_gencode', '-db_gencode', '-subject']);
   } else {
-    await expect(badge).toHaveText('Development build');
+    await expect(page.getByTestId('results-summary').getByTestId('development-build')).toHaveText('Development build');
   }
   await page.getByTestId('tab-search').click();
 
@@ -720,6 +720,30 @@ test("a negative value is shown as the option's value in the run's options and c
     commandPattern('losat blastn -query ', { source: madeName(1, 'blastn', 'query') }, ' -subject ', { source: madeName(1, 'blastn', 'subject') }, ' -penalty -3 -outfmt 0'),
   );
   await expect(names('run-command-0')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
+  // NCBI BLAST+'s command for the same output stands under it: the same words without losat.
+  await expect(page.getByTestId('run-command-ncbi')).toHaveText(((await page.getByTestId('run-command-0').textContent()) ?? '').trim().replace(/^losat /, ''));
+  await expect(names('run-command-ncbi')).toHaveText(['-query', '-subject', '-penalty', '-outfmt']);
+  await expect(page.locator('.command-line', { has: page.getByTestId('run-command-ncbi') })).toHaveText(/^\s*NCBI BLAST\+: blastn -query /);
+});
+
+// PD-TLOSAN-LOCAL-GENCODE-32: NCBI BLAST+ ends `tblastn -db_gencode 32` with an argument error, so no command of it is shown.
+test('a TBLASTN search with the genetic code 32 shows no NCBI BLAST+ command and says why', async ({ page }) => {
+  await program(page, 'tblastn');
+  await openParameters(page);
+  await page.getByTestId('param-db_gencode').selectOption('32');
+  await paste(page, 'query', '>q\nMKTAYIAKQRQISFVKSHFSRQ\n');
+  await paste(page, 'subject', '>s\nATGAAAACCGCGTATATTGCGAAACAGCGCCAGATTAGCTTTGTGAAAAGCCATTTTAGCCGCCAG\n');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-command-0')).toContainText(' -db_gencode 32 -outfmt 0');
+  await expect(page.getByTestId('run-command-ncbi')).toHaveCount(0);
+  const difference = page.getByTestId('approved-difference');
+  if (BUILD_HAS_ENGINE) {
+    await expect(difference).toHaveText(/NCBI BLAST\+ refuses this genetic code, so it has no command for this search\.$/);
+    // Its option name is shown unbroken: at 390 px it broke after its hyphen.
+    await expect(difference.locator('.option-name')).toHaveText(['-db_gencode']);
+  } else await expect(difference).toHaveCount(0);
 });
 
 // The index scan reads with the program's reader (SURVEY #3): NCBI's nucleotide reader stores 19 of
@@ -874,7 +898,7 @@ test("a run after the browser removed the tab's storage still completes", async 
   await program(page, 'blastn');
   await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
   await paste(page, 'subject', '>s1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   // A synchronous access handle holds its file for a moment after it is closed: the removal is tried again.
@@ -901,80 +925,6 @@ test("a run after the browser removed the tab's storage still completes", async 
   await expect(page.getByTestId('results-status')).toHaveText(`The results of run 1 could not be read: ${RESULTS_REMOVED_MESSAGE}`);
 });
 
-/**
- * Hides the page (visibilityState and its event, as the browsers do for a tab in the background) as soon as a run is in
- * progress: a FakeEngine run lasts a fraction of a second. The check on return is made only for a page that was hidden
- * with runs in progress.
- */
-async function hideWhenARunStarts(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const busy = ['queued', 'preparing', 'running', 'finalizing'].map((status) => `[data-testid^="run-"][data-status="${status}"]`).join(', ');
-    const observer = new MutationObserver(() => {
-      if (document.querySelector(busy) === null) return;
-      observer.disconnect();
-      Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-status'] });
-  });
-}
-
-async function showPage(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('hidden');
-  // Shorter hides (a quick switch of tabs) make no report (application/attention.ts).
-  await page.waitForTimeout(1100);
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-}
-
-/** The tokens of the runs stored in OPFS under tmp/<session>/runs/, sorted. */
-async function storedRuns(page: Page): Promise<string[]> {
-  const tokens = new Set<string>();
-  for (const session of await sessionDirectories(page)) {
-    for (const path of await sessionFiles(page, session)) if (path.startsWith('runs/')) tokens.add(path.split('/')[1]!);
-  }
-  return [...tokens].sort();
-}
-
-/** Removes the stored blocks of runs (by token) from OPFS, or all of tmp/, as the browser can under an open tab. */
-async function removeStored(page: Page, tokens: readonly string[] | 'all'): Promise<void> {
-  // A synchronous access handle holds its file for a moment after it is closed: the removal is tried again.
-  await expect
-    .poll(
-      () =>
-        page.evaluate(
-          async ({ tmpName, tokens }) => {
-            try {
-              const root = await navigator.storage.getDirectory();
-              if (tokens === 'all') {
-                await root.removeEntry(tmpName, { recursive: true });
-                return 'removed';
-              }
-              const tmp = await root.getDirectoryHandle(tmpName);
-              const sessions = (tmp as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries();
-              for await (const [, session] of sessions) {
-                if (session.kind !== 'directory') continue;
-                const runs = await (session as FileSystemDirectoryHandle).getDirectoryHandle('runs').catch(() => undefined);
-                for (const token of tokens) {
-                  await runs?.removeEntry(token, { recursive: true }).catch((error: Error) => {
-                    if (error.name !== 'NotFoundError') throw error;
-                  });
-                }
-              }
-              return 'removed';
-            } catch (error) {
-              return (error as Error).name;
-            }
-          },
-          { tmpName: TMP_DIRECTORY, tokens },
-        ),
-      { timeout: 10_000 },
-    )
-    .toBe('removed');
-}
-
 // The browser can also remove the stored results by itself: Chromium did in an off-the-record context after about
 // half an hour, and the notice on return said "The stored results are available." while no run could be opened
 // (WA2-SC-05). The check on return reads back a byte of each run's stored HSP records.
@@ -997,7 +947,7 @@ test('a tab hidden while a run is in progress says on return which runs the brow
   await program(page, 'blastn');
   await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
   await paste(page, 'subject', '>s1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   const [first] = await storedRuns(page);
@@ -1057,8 +1007,21 @@ test('"Add the line" keeps the focus on the card, not the page\'s body (WA2-AX-0
   await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
   await page.getByTestId('query-source-0-add-defline').click();
   await expect(page.getByTestId('query-input')).toHaveValue('>pasted_query\nAB000001.1 MH011443.1 ACGT-1\n');
-  await expect(page.getByTestId('query-source-0')).toBeFocused();
+  const card = page.getByTestId('query-source-0');
+  await expect(card).toBeFocused();
   await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
+  // The card can take the focus only while it holds it: Shift+Tab goes on to the control before it, and once the focus
+  // has moved on, a click on its text focuses nothing, and Shift+Tab after the click goes to the control before it
+  // (Firefox went to the page's body from a card that a click focused).
+  await tabBack(page);
+  expect.soft(await focused(page), 'Shift+Tab from the card').toBe('job-title');
+  await expect.soft(card, 'the card once the focus moved on').not.toHaveAttribute('tabindex');
+  const name = card.locator('.source-name');
+  const box = (await name.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  expect.soft(await focused(page), "the card's name clicked").toBe('BODY');
+  await tabBack(page);
+  expect.soft(await focused(page), "Shift+Tab after the card's name clicked").toBe('job-title');
 });
 
 test('an input that starts with a byte order mark says why it cannot be read (WA-IN-05)', async ({ page }) => {
@@ -1180,7 +1143,8 @@ test.describe('leaving and returning', () => {
     await expect(page.getByTestId('resume-notice')).toHaveCount(0);
     // A click on Dismiss, as Enter (announce.spec.ts), leaves the focus on the tab shown (WA2-AX-04): what the click
     // does is not held as the press is (ui/press-hold.ts).
-    expect(await focused(page)).toMatch(/^tab-/);
+    // WebKit on macOS gives the focus to no button that is clicked, so there was none to leave: it stays on the page.
+    expect(await focused(page)).toMatch(browserName === 'webkit' && process.platform === 'darwin' ? /^BODY$/ : /^tab-/);
     const log = await page.evaluate(() => (window as unknown as { __wakeLog: string[] }).__wakeLog);
     expect(log[0]).toBe('request');
     expect(log.at(-1)).toBe('release');
@@ -1225,10 +1189,10 @@ test('the header, and the "?" help that shows on hover or keyboard focus and sta
   await expect(help).toHaveCount(0);
   // Reached with the keyboard (Tab from the task's radio): shown until the focus moves on.
   await page.getByTestId('param-task-megablast').click();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(toggle).toBeFocused();
   await expect(help).toBeVisible();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(help).toHaveCount(0);
 });
 

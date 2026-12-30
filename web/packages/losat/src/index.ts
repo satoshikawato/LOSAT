@@ -10,12 +10,14 @@ export {
   discardSignal,
   DISCARD_STREAM,
   EngineAllocationError,
+  EngineAnswerError,
   EngineCallError,
   EngineStoppedError,
   FILE_REGISTRY,
   FILE_SEARCH_STRATEGY,
   FILE_CHUNK_BYTES,
   FILE_WINDOW_MASKER_COUNTS,
+  isOutOfMemory,
   loadFile,
   MESSAGES_STREAM,
   messagesSignal,
@@ -44,11 +46,17 @@ export { engineBuildName, type EngineAssets, type ReactorAsset } from './infra/r
 export { ReactorInputChecker } from './infra/reactor/checker.js';
 export { reactorControl, toProgramDescription, type EngineControl, type ToolControl } from './infra/reactor/control.js';
 export { ReactorInflater } from './infra/reactor/inflater.js';
-export { compileReactor, instantiateSerial, loadReactor, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
-export { fileReaderSync, RunDirectory, TABLE_BYTES, type BlobReader } from './infra/reactor/run-directory.js';
-export { ReactorScanner, reopening } from './infra/reactor/scanner.js';
+export type { LoadOptions } from './infra/reactor/download.js';
+export { compileReactor, instantiateSerial, loadReactor, reopening, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
+export { ReactorLetterReader } from './infra/reactor/letters.js';
+export { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, fileReaderSync, type BlobRange, type BlobRead, type BlobReader, type RangeColumns, type RangeReader } from './infra/reactor/input-source.js';
+export { RunDirectory, TABLE_BYTES } from './infra/reactor/run-directory.js';
+export { ReactorScanner } from './infra/reactor/scanner.js';
+export { MAX_CHECKS, WorkerInputChecker, type SourceCheck, type SourceChecker } from './infra/reactor/worker-checker.js';
 export { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type RuntimeEnd, type WasmEngineOptions } from './infra/engine-worker/gateway.js';
-export { DEFAULT_RENEWAL, type RenewalLimits } from './infra/engine-worker/policy.js';
+export { pieceRanges } from './infra/engine-worker/input-pieces.js';
+export { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, DEFAULT_RENEWAL, type RenewalLimits } from './infra/engine-worker/policy.js';
 export { RunOutputReceiver, type RunOutputResult } from './infra/run-output/receiver.js';
 export { RunOutputWriter } from './infra/run-output/writer.js';
 export { holdLife, watchLife, webLocks, type LifeLocks } from './infra/worker-life.js';
+export { limitStart } from './infra/worker-start.js';

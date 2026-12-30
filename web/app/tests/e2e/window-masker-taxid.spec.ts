@@ -14,21 +14,20 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './support/test';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
+import { COUNTS, COUNTS_PATH, countsUrl, stubCountsSite, type CountsSite } from './support/counts-site';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
-import { E2E_ORIGIN } from './support/origin';
-import { bandBelow, deletes, holdDeletes } from './support/delete-gate';
+import { bandBelow, deletes, holdDeletes, narrowUntilBelow, sentenceBelow } from './support/delete-gate';
+import { lineSettled } from './support/download-line';
 import { reload } from './support/navigate';
 import { chooseRun, described, openFiles, openParameters, openSearch, program, storedOutputs, submit, task, waitStatus } from './support/search';
 
-const COUNTS_PATH = 'LOSAT/tests/winmask/counts/mg1655_u9.obinary';
 const QUERY = 'LOSAT/tests/fixtures/blastn_regression/inputs/wm_query.fa';
 const SUBJECT = 'LOSAT/tests/fixtures/blastn_regression/inputs/s60k.fa';
 const FLAG = 'window_masker_db';
 const TAXID = 562;
-const URL = `https://ftp.ncbi.nlm.nih.gov/blast/windowmasker_files/${TAXID}/wmasker.obinary`;
-const LAST_MODIFIED = 'Thu, 01 Oct 2026 08:00:00 GMT';
+const URL = countsUrl(TAXID);
 const SCREENS = process.env['LOSAT_WEB_SCREENS'] || undefined;
 
 test.setTimeout(300_000);
@@ -36,70 +35,11 @@ test.setTimeout(300_000);
 const read = (path: string): Buffer => readFileSync(join(REPOSITORY, path));
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 const sha256 = (bytes: Uint8Array | string): string => createHash('sha256').update(bytes).digest('hex');
-const COUNTS = read(COUNTS_PATH);
 
 async function shoot(target: Locator | Page, name: string, browserName: string): Promise<void> {
   if (SCREENS === undefined) return;
   mkdirSync(join(SCREENS, browserName), { recursive: true });
   await target.screenshot({ path: join(SCREENS, browserName, `${name}.png`) });
-}
-
-/** The file the stub serves, and how it answers: a cut ends the body after that many bytes; a gate holds the answer. */
-interface Site {
-  file: Buffer;
-  lastModified: string;
-  /** Ends the next answer's body early (the Content-Length says more than comes). */
-  cutAt: number | undefined;
-  /** The status the next answer has instead of the file. */
-  status: number | undefined;
-  /** Holds the next answer until it is opened. */
-  gate: Promise<void> | undefined;
-  /** The Range header of each request that reached the site. */
-  readonly ranges: Array<string | undefined>;
-  /** Every request that left the application's origin. */
-  readonly away: string[];
-}
-
-/** Stubs the site of the counts at its real address (a Range is answered as NCBI's FTP does). */
-async function stubSite(page: Page, options: Partial<Pick<Site, 'file' | 'lastModified'>> = {}): Promise<Site> {
-  const site: Site = { file: options.file ?? COUNTS, lastModified: options.lastModified ?? LAST_MODIFIED, cutAt: undefined, status: undefined, gate: undefined, ranges: [], away: [] };
-  page.on('request', (request) => {
-    const url = request.url();
-    if (/^https?:/.test(url) && !url.startsWith(E2E_ORIGIN)) site.away.push(url);
-  });
-  await page.route(/^https:\/\/ftp\.ncbi\.nlm\.nih\.gov\//, async (route) => {
-    const request = route.request();
-    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Last-Modified' };
-    if (request.url() !== URL) {
-      await route.fulfill({ status: 404, headers: cors, body: 'Not Found' });
-      return;
-    }
-    const range = request.headers()['range'];
-    site.ranges.push(range);
-    const gate = site.gate;
-    site.gate = undefined;
-    await gate;
-    const status = site.status;
-    site.status = undefined;
-    if (status !== undefined) {
-      await route.fulfill({ status, headers: cors, body: 'Error' });
-      return;
-    }
-    const match = range === undefined ? null : /^bytes=(\d+)-$/.exec(range);
-    const from = match === null ? 0 : Number(match[1]);
-    const rest = site.file.subarray(from);
-    const cut = site.cutAt;
-    site.cutAt = undefined;
-    const headers: Record<string, string> = {
-      ...cors,
-      'Content-Type': 'application/octet-stream',
-      'Content-Length': String(rest.length),
-      'Last-Modified': site.lastModified,
-    };
-    if (match !== null) headers['Content-Range'] = `bytes ${from}-${site.file.length - 1}/${site.file.length}`;
-    await route.fulfill({ status: match === null ? 200 : 206, headers, body: cut === undefined ? rest : rest.subarray(0, cut) });
-  });
-  return site;
 }
 
 /** Checks "Species-specific repeats filter for:" (the taxonomy ID is the default) and types the ID. */
@@ -113,6 +53,9 @@ const note = (page: Page) => page.getByTestId('counts-note');
 
 /** The line's sentence while the storage looks the typed ID up (true whether a copy is found or not). */
 const LOOKING = 'Looking for saved counts…';
+
+/** The line's sentence while Continue's download is held by the site, after the look-up of the saved part. */
+const HELD = /^Downloading \d+\.\d\u00a0kB of 568\.6\u00a0kB from ftp\.ncbi\.nlm\.nih\.gov…$/;
 
 /** One drawn state of the counts line, as recordLine takes it. */
 interface LineState {
@@ -179,19 +122,11 @@ function expectSteady(states: readonly LineState[]): void {
   expect(new Set(states.filter((state) => !state.loader).map((state) => state.words)).size, seen).toBeLessThanOrEqual(1);
 }
 
-/**
- * Waits for the page's storage to open (the storage status) and returns where it keeps files ("opfs", or "memory"). The
- * line looks up the saved counts once the session has reached the storage, before the storage status shows: a look-up
- * that finds nothing answers then, one that finds a copy once the session's check of the storage has ended, which the
- * status follows (saved-store.ts). Until the look-up answers, the line says "Looking for saved counts…" and offers no
- * button.
- * A loaded browser can take more than the 5 s of an expect to open its storage after a page load (Firefox at load
- * 28-52: the storage status 0.5 to 27 s after the navigation, line WUX, 2026-12-09), so a step that reads the line after
- * a load waits for the storage first, with no limit of its own.
- */
-async function storageOpened(page: Page): Promise<string | null> {
-  return page.getByTestId('storage-status').getAttribute('data-backend');
-}
+// A step that reads the counts line after a page load waits first for the storage's start (storageStarted, with the
+// storage start's own time): the line looks up the saved counts once the session has reached the storage, before the
+// storage status shows; a look-up that finds nothing answers then, one that finds a copy once the session's check of the
+// storage has ended, which the status follows (saved-store.ts). Until the look-up answers, the line says "Looking for
+// saved counts…" and offers no button.
 
 /** The sentence of the saved counts: kept in the browser, or (where the browser keeps nothing across sessions) in this tab. */
 const SAVED = /^(?:Saved in this browser|Kept in this tab only) \(2026-10-01, 568\.6\u00a0kB\)$/;
@@ -211,7 +146,7 @@ async function openBlastn(page: Page): Promise<void> {
 }
 
 test('the row: a taxonomy ID by default, a select for a counts file, no request before Download, and the option refused in Additional options', async ({ page, browserName }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   const checkbox = page.getByTestId(`param-${FLAG}`);
@@ -229,8 +164,9 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   await shoot(section, '01-taxid-empty', browserName);
 
   // Typed: the line that downloads, with its in-place sentence; nothing was asked of the site.
-  await storageOpened(page);
+  await storageStarted(page);
   await page.getByTestId(`param-${FLAG}-taxid`).fill('562');
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   await expect(page.getByTestId('counts-download')).toBeVisible();
   await expect(page.getByTestId(`param-${FLAG}-field`)).toHaveClass(/changed/);
@@ -248,8 +184,10 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   await expect(page.getByTestId('counts-line')).toHaveCount(0);
   await page.evaluate(recordLine);
   await field.pressSequentially('9');
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 9 from ftp.ncbi.nlm.nih.gov');
   await field.pressSequentially('606');
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 9606 from ftp.ncbi.nlm.nih.gov');
   const typed = await lineStates(page);
   expect(typed[0], JSON.stringify(typed)).toMatchObject({ text: LOOKING, place: false, loader: true });
@@ -257,17 +195,20 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   expect(typed.slice(1).every((state) => state.place)).toBe(true);
   expect(typed.slice(2).map((state) => state.text)).toContain(LOOKING);
   expectSteady(typed.slice(1));
-  // At 390 px an answer's words wrap to two rows and the look-up's take one: the line keeps the height of its last answer
-  // while the next digit is looked up, so that the form below it does not rise and fall at each digit (round 3 of #2023).
+  // At 412 px an answer's words take two rows under the button and the look-up's would fit beside it: the line keeps the
+  // height of its last answer while the next digit is looked up, so that the form below it does not rise and fall at each
+  // digit (round 3 of #2023), and the words keep their row, where they went up and came back down at each digit.
   const wide = page.viewportSize()!;
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 412, height: 844 });
   await field.fill('');
   await expect(page.getByTestId('counts-line')).toHaveCount(0);
   // IDs that this page has not looked up yet (an ID is looked up once).
   await field.pressSequentially('1');
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 1 from ftp.ncbi.nlm.nih.gov');
   await page.evaluate(recordLine);
   await field.pressSequentially('0090');
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 10090 from ftp.ncbi.nlm.nih.gov');
   const narrow = await lineStates(page);
   expect(narrow.map((state) => state.text)).toContain(LOOKING);
@@ -290,6 +231,7 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
     typist.observe(document, { subtree: true, childList: true, characterData: true });
   }, `param-${FLAG}-taxid`);
   await field.pressSequentially('7');
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 78 from ftp.ncbi.nlm.nih.gov');
   const quick = await lineStates(page);
   const words = quick.map((state) => state.text).filter((text, at, all) => at === 0 || all[at - 1] !== text);
@@ -302,6 +244,7 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   expectSteady(quick.slice(quick.findIndex((state) => state.text !== LOOKING)));
   await page.setViewportSize(wide);
   await field.fill('562');
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
 
   // The box takes digits only; an ID of 0 is not one.
@@ -341,11 +284,12 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
 });
 
 test('Download keeps the counts in this browser; a search reads them; they load again without a request; Delete removes them', async ({ page, browserName }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
-  const backend = await storageOpened(page);
+  const backend = await storageStarted(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   await typeTaxid(page);
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
 
   // Nothing is asked until Download is pressed; the request is for the file's URL, with no Range. Pressed with nothing
@@ -353,6 +297,7 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   // opens them (dev said "Opening the saved counts…"; round 3 of #2023).
   await page.evaluate(recordLine);
   await page.getByTestId('counts-download').click();
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText(SAVED);
   const pressed = (await lineStates(page)).map((state) => state.text);
   expect(pressed, JSON.stringify(pressed)).toContain(LOOKING);
@@ -375,6 +320,11 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await expect(line).not.toContainText('SHA-256');
   await expect(line).toHaveAttribute('data-sha256', sha256(COUNTS));
   await expect(page.getByTestId('run-window-masker-url')).toHaveText(URL);
+  // Both commands name the ID only: the page says where they look for the file.
+  await expect(page.getByTestId('run-command-ncbi')).toContainText(new RegExp(`^blastn .*-window_masker_taxid ${TAXID} `));
+  await expect(page.getByTestId('run-command-counts')).toHaveText(
+    `Both commands read the WindowMasker counts from ${TAXID}/wmasker.obinary in the folder where you run them, or in WINDOW_MASKER_PATH if it is set.`,
+  );
   await shoot(page.getByTestId('run-record'), '06-run-details', browserName);
   expect(site.away).toEqual([URL]);
 
@@ -386,10 +336,11 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   await page.addInitScript(recordLine);
   await reload(page);
   await described(page);
-  await storageOpened(page);
+  await storageStarted(page);
   await program(page, 'blastn');
   await openParameters(page);
   await typeTaxid(page);
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText(SAVED);
   const found = await lineStates(page);
   expect(found.map((state) => state.text)).toEqual([LOOKING, expect.stringMatching(SAVED)]);
@@ -406,6 +357,7 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   // Delete removes them: the sentence returns, and a search needs the download again.
   await page.getByTestId('tab-search').click();
   await page.getByTestId('counts-delete').click();
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   await expect(page.getByTestId('counts-delete')).toHaveCount(0);
   await submit(page);
@@ -424,11 +376,12 @@ test('Download keeps the counts in this browser; a search reads them; they load 
   expect(storage).toEqual([]);
 });
 
-/** Cuts the first download after `bytes` bytes of the body: the connection ended early. */
-async function cutFirstDownload(page: Page, site: Site, bytes: number): Promise<void> {
+/** Cuts the first download after `bytes` bytes of the body (the connection ended early), and waits for the line to end it. */
+async function cutFirstDownload(page: Page, site: CountsSite, bytes: number): Promise<void> {
   await typeTaxid(page);
   site.cutAt = bytes;
   await page.getByTestId('counts-download').click();
+  await lineSettled(note(page));
 }
 
 /** Where the browser keeps nothing across sessions, a download that stopped leaves nothing to continue: the error, and Download again. */
@@ -440,9 +393,9 @@ async function expectNothingKept(page: Page): Promise<void> {
 }
 
 test('a download that stopped keeps what came; Continue asks for the rest with a Range and the file is the same', async ({ page, browserName }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
-  const backend = await storageOpened(page);
+  const backend = await storageStarted(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
@@ -457,24 +410,26 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   // The partial copy outlives a reload.
   await reload(page);
   await described(page);
-  await storageOpened(page);
+  await storageStarted(page);
   await program(page, 'blastn');
   await openParameters(page);
   await typeTaxid(page);
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText(partial!);
   expect(site.ranges).toEqual([undefined]);
 
   // Continue: held, to show the progress; then the rest comes by Range from the saved byte. The part is known to be
-  // saved, so the line says that it opens it first.
+  // saved, so the line says that it opens it first; it shows the progress once it has read the part.
   const saved = Number(/^Downloaded ([\d.]+)\u00a0kB/.exec(partial!)![1]) * 1000;
-  let open!: () => void;
-  site.gate = new Promise<void>((resolve) => (open = resolve));
+  const open = site.hold();
   await page.evaluate(recordLine);
   await page.getByTestId('counts-continue').click();
-  await expect(note(page)).toHaveText(/^Downloading \d+\.\d\u00a0kB of 568\.6\u00a0kB from ftp\.ncbi\.nlm\.nih\.gov…$/);
+  await lineSettled(note(page), HELD);
+  await expect(note(page)).toHaveText(HELD);
   await expect(page.getByTestId('counts-cancel')).toBeVisible();
   await shoot(section, '03b-downloading', browserName);
   open();
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Saved in this browser (2026-10-01, 568.6 kB)');
   expect((await lineStates(page)).map((state) => state.text)).toContain('Opening the saved counts…');
   expect(site.ranges).toHaveLength(2);
@@ -542,9 +497,9 @@ const notesSeen = (page: Page): Promise<string[]> =>
 // machine, load 28-52: a median of 1.4 s, up to 18 s). Typed before the storage opens, the ID's line says that it looks
 // for saved counts, offers no button, and then shows what is saved, with no wrong sentence in between.
 test('an ID typed before the storage opens: the line looks for saved counts, and never shows a saved copy as missing', async ({ page, browserName }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
-  const backend = await storageOpened(page);
+  const backend = await storageStarted(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   let saved: string;
   if (backend === 'opfs') {
@@ -579,66 +534,136 @@ test('an ID typed before the storage opens: the line looks for saved counts, and
   await openStorage(page);
   // A found copy waits for the session's check of the storage (saved-store.ts), which a loaded Firefox takes more than
   // an expect's 5 s to end once the storage opens: the line goes on saying "Looking for saved counts…" until then.
-  await storageOpened(page);
+  await storageStarted(page);
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText(saved);
   await expect(page.getByTestId(backend === 'opfs' ? 'counts-continue' : 'counts-download')).toBeVisible();
   expect(await notesSeen(page)).toEqual([LOOKING, saved]);
   expect(site.ranges).toHaveLength(backend === 'opfs' ? 1 : 0);
 });
 
-test('Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile', async ({ page }) => {
-  const site = await stubSite(page);
-  await holdDeletes(page);
-  await openBlastn(page);
-  const backend = await storageOpened(page);
-  await cutFirstDownload(page, site, 200_000);
-  if (backend !== 'opfs') return expectNothingKept(page);
-  await expect(page.getByTestId('counts-continue')).toBeVisible();
-  let open!: () => void;
-  site.gate = new Promise<void>((resolve) => (open = resolve));
-  await page.getByTestId('counts-continue').click();
-  await page.getByTestId('counts-cancel').click();
-  // At 390 px the part's line is two rows: Continue, then its sentence with Delete.
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.evaluate(recordLine);
-  open();
-  await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
-  await expect(page.getByTestId('counts-continue')).toBeVisible();
-  // While Delete removes the part, the line says so and offers neither Continue nor Delete: Continue keeps its place,
-  // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
-  // of #2023).
-  const asked = site.ranges.length;
-  const line = page.getByTestId('counts-line');
-  const answer = (await line.boundingBox())!.height;
-  await deletes(page, 'hold', '562');
-  await page.getByTestId('counts-delete').click();
-  await expect(note(page)).toHaveText('Deleting the saved counts…');
-  await expect(page.getByTestId('counts-delete')).toHaveCount(0);
-  await expect(page.getByTestId('counts-continue')).toBeHidden();
-  await page.getByTestId('counts-continue').dispatchEvent('click');
-  await expect(note(page)).toHaveText('Deleting the saved counts…');
-  // Nothing moves from the part's line to the Delete's: the line keeps its box (review r3 L1 of #2023).
-  const states = await lineStates(page);
-  const deleting = states.findIndex((state) => state.text === 'Deleting the saved counts…');
-  expect(states[deleting - 1]?.text, JSON.stringify(states)).toMatch(/^Downloaded /);
-  expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
-  expectSteady(states.slice(deleting - 1));
-  // The kept height holds at the width it was taken at (review r4 L2 of #2023): turned to 1280 px, the line is one row
-  // with no blank band under it; back at 390 px it keeps the part's height.
-  await page.setViewportSize({ width: 1280, height: 844 });
-  await expect.poll(() => bandBelow(line), { message: 'the blank band under the line at 1280 px' }).toBeLessThan(1);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(async () => Math.abs((await line.boundingBox())!.height - answer)).toBeLessThan(1);
-  await deletes(page, 'release', '562');
-  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
-  expect(site.ranges).toHaveLength(asked);
-  expect((await lineStates(page)).map((state) => state.text)).not.toContain('Opening the saved counts…');
-});
+// Two phone widths: "Deleting the saved counts…" fits beside Continue at 412 px in Chromium and Firefox, and at 390 px in
+// Firefox 162 only (by 0.2 px of its 308 px line; in Chromium it is 1.2 px too wide; on Windows and macOS, which draw the
+// button and the gap about 2 px narrower than Linux, it fitted in Chromium 159 too). It went up there from the part's own
+// row. The third case is the widest page where the part's sentence is under Continue: the Delete's has the most room
+// beside it there, however the system draws the font.
+const WIDEST = 'the widest page where its sentence is under its button';
+for (const where of ['390 px', '412 px', WIDEST]) {
+  test(`Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile (${where})`, async ({ page }) => {
+    const site = await stubCountsSite(page);
+    await holdDeletes(page);
+    await openBlastn(page);
+    const backend = await storageStarted(page);
+    await cutFirstDownload(page, site, 200_000);
+    if (backend !== 'opfs') return expectNothingKept(page);
+    await expect(page.getByTestId('counts-continue')).toBeVisible();
+    // The part's line is two rows: Continue, then its sentence with Delete.
+    const line = page.getByTestId('counts-line');
+    const width = where === WIDEST ? await narrowUntilBelow(page, line) : parseInt(where, 10);
+    await page.setViewportSize({ width, height: 844 });
+    const open = site.hold();
+    await page.getByTestId('counts-continue').click();
+    // Cancel is pressed on the held download, after the look-up of the saved part: pressed during the look-up, it would
+    // drop the line before any request.
+    await lineSettled(note(page), HELD);
+    await expect(note(page)).toHaveText(HELD);
+    await page.getByTestId('counts-cancel').click();
+    await page.evaluate(recordLine);
+    open();
+    await lineSettled(note(page));
+    await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
+    await expect(page.getByTestId('counts-continue')).toBeVisible();
+    // While Delete removes the part, the line says so and offers neither Continue nor Delete: Continue keeps its place,
+    // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
+    // of #2023).
+    const asked = site.ranges.length;
+    expect(await sentenceBelow(line)).toBe(true);
+    const answer = (await line.boundingBox())!.height;
+    await deletes(page, 'hold', '562');
+    await page.getByTestId('counts-delete').click();
+    await expect(note(page)).toHaveText('Deleting the saved counts…');
+    await expect(page.getByTestId('counts-delete')).toHaveCount(0);
+    await expect(page.getByTestId('counts-continue')).toBeHidden();
+    await page.getByTestId('counts-continue').dispatchEvent('click');
+    await expect(note(page)).toHaveText('Deleting the saved counts…');
+    // Nothing moves from the part's line to the Delete's: the line keeps its box (review r3 L1 of #2023).
+    const states = await lineStates(page);
+    const deleting = states.findIndex((state) => state.text === 'Deleting the saved counts…');
+    expect(states[deleting - 1]?.text, JSON.stringify(states)).toMatch(/^Downloaded /);
+    expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
+    expectSteady(states.slice(deleting - 1));
+    // The kept height holds at the width it was taken at (review r4 L2 of #2023): turned to 1280 px, the line is one row
+    // with no blank band under it; back at the first width it keeps the part's height and rows.
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await expect.poll(() => sentenceBelow(line)).toBe(false);
+    await expect.poll(() => bandBelow(line), { message: 'the blank band under the line at 1280 px' }).toBeLessThan(1);
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(async () => Math.abs((await line.boundingBox())!.height - answer)).toBeLessThan(1);
+    await expect.poll(() => sentenceBelow(line)).toBe(true);
+    await deletes(page, 'release', '562');
+    await lineSettled(note(page));
+    await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+    expect(site.ranges).toHaveLength(asked);
+    expect((await lineStates(page)).map((state) => state.text)).not.toContain('Opening the saved counts…');
+  });
+}
+
+// Line WUX's item WMF-XTAB (open point (a) of review 4 of #2023): another tab heard of a Delete only once the counts
+// were removed. Until then it showed the part with Continue and Delete, and Continue said "Opening the saved counts…" of
+// the part being removed. Now it says what the deleting tab says from the time that tab's Delete holds the counts,
+// offers nothing, and shows the counts as the storage has them once the Delete has ended, also when the deleting tab
+// closes before it removed them.
+for (const end of ['its removal ends', 'its tab closes'] as const) {
+  test(`while another tab's Delete removes the saved counts, a tab offers and opens nothing of them, until ${end}`, async ({ context }) => {
+    const a = await context.newPage();
+    const b = await context.newPage();
+    await holdDeletes(a);
+    const siteA = await stubCountsSite(a);
+    const siteB = await stubCountsSite(b);
+    await openBlastn(a);
+    test.skip((await storageStarted(a)) !== 'opfs', 'nothing is saved without OPFS');
+    await cutFirstDownload(a, siteA, 200_000);
+    await expect(a.getByTestId('counts-continue')).toBeVisible();
+    const part = /^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/;
+    await expect(note(a)).toHaveText(part);
+    await openBlastn(b);
+    await storageStarted(b);
+    await typeTaxid(b);
+    await expect(note(b)).toHaveText(part);
+    await expect(b.getByTestId('counts-continue')).toBeVisible();
+    await expect(b.getByTestId('counts-delete')).toBeVisible();
+    await b.evaluate(recordLine);
+
+    await deletes(a, 'hold', '562');
+    await a.getByTestId('counts-delete').click();
+    await expect(note(a)).toHaveText('Deleting the saved counts…');
+    await expect(note(b)).toHaveText('Deleting the saved counts…');
+    await expect(b.getByTestId('counts-delete')).toHaveCount(0);
+    await expect(b.getByTestId('counts-continue')).toBeHidden();
+    await b.getByTestId('counts-continue').dispatchEvent('click');
+    await expect(note(b)).toHaveText('Deleting the saved counts…');
+    if (end === 'its removal ends') {
+      await deletes(a, 'release', '562');
+      await expect(note(b)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+      await expect(b.getByTestId('counts-download')).toBeVisible();
+    } else {
+      // The closed tab's Data worker ends with it, and with it its hold of the counts, which it never removed.
+      await a.close();
+      await expect(note(b)).toHaveText(part);
+      await expect(b.getByTestId('counts-continue')).toBeVisible();
+      await expect(b.getByTestId('counts-delete')).toBeVisible();
+    }
+    const states = (await lineStates(b)).map((state) => state.text);
+    expect(states, JSON.stringify(states)).not.toContain('Opening the saved counts…');
+    expect(states, JSON.stringify(states)).not.toContain(LOOKING);
+    expect(siteB.ranges).toEqual([]);
+  });
+}
 
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
-  const backend = await storageOpened(page);
+  const backend = await storageStarted(page);
   await cutFirstDownload(page, site, 200_000);
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
@@ -647,6 +672,7 @@ test('a file that changed on the site (another Last-Modified) is downloaded agai
   site.file = changed;
   site.lastModified = 'Fri, 02 Oct 2026 08:00:00 GMT';
   await page.getByTestId('counts-continue').click();
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Saved in this browser (2026-10-02, 568.6 kB)');
   // The Range was refused by the other file's date; the file was asked again whole.
   expect(site.ranges.length).toBe(3);
@@ -662,11 +688,12 @@ test('a file that changed on the site (another Last-Modified) is downloaded agai
 });
 
 test('a site with no counts for the ID, and one that fails, are named and leave the form as it was', async ({ page }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
-  await storageOpened(page);
+  await storageStarted(page);
   await typeTaxid(page, 12345);
   await page.getByTestId('counts-download').click();
+  await lineSettled(note(page));
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov has no WindowMasker counts for 12345.');
   await expect(page.getByTestId('counts-download')).toBeVisible();
   // The message belongs to the ID it was for and leaves with it: while the next ID is looked up, the line keeps the box
@@ -675,6 +702,7 @@ test('a site with no counts for the ID, and one that fails, are named and leave 
   // record the line once more before it).
   await page.evaluate(recordLine);
   await typeTaxid(page, TAXID);
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   const retyped = await lineStates(page);
   const looking = retyped.findIndex((state) => state.text === LOOKING);
@@ -682,11 +710,13 @@ test('a site with no counts for the ID, and one that fails, are named and leave 
   expectSteady(retyped.slice(looking));
   site.status = 500;
   await page.getByTestId('counts-download').click();
+  await lineSettled(note(page));
   await expect(page.getByTestId('counts-error')).toHaveText('ftp.ncbi.nlm.nih.gov answered HTTP 500: try again in a moment.');
   await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   // Without a retry of its own: one request each.
   expect(site.away).toEqual(['https://ftp.ncbi.nlm.nih.gov/blast/windowmasker_files/12345/wmasker.obinary', URL]);
   await page.getByTestId('counts-download').click();
+  await lineSettled(note(page));
   await expect(note(page)).toHaveText(SAVED);
 });
 
@@ -706,9 +736,9 @@ test.describe('the engine and the native CLI', () => {
       { WINDOW_MASKER_PATH: join(directory, 'wm') },
     );
 
-    const site = await stubSite(page);
+    const site = await stubCountsSite(page);
     await openBlastn(page);
-    const backend = await storageOpened(page);
+    const backend = await storageStarted(page);
     // A download that stopped and was continued (where the browser keeps it), or one download.
     if (backend === 'opfs') {
       await cutFirstDownload(page, site, 200_000);
@@ -718,6 +748,7 @@ test.describe('the engine and the native CLI', () => {
       await typeTaxid(page);
       await page.getByTestId('counts-download').click();
     }
+    await lineSettled(note(page));
     await expect(note(page)).toHaveText(SAVED);
     await setUpSearch(page);
     const threads = page.getByTestId('threads');

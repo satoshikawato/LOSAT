@@ -33,10 +33,11 @@ use crate::algorithm::blastp::hsp::{
 };
 use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimTag, XPrelimHsp};
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
+use crate::algorithm::common::database::ScanEnd;
 use crate::algorithm::phi_search::engine::{
     self, PhiHsp, PhiLink, PhiSearch, PhiSetup, PhiSetupError,
 };
-use crate::algorithm::phi_search::pattern::PhiError;
+use crate::algorithm::phi_search::pattern::{PhiError, PhiPattern};
 use crate::algorithm::phi_search::stats;
 use crate::algorithm::pssm_search::gapalign::PssmGapScratch;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
@@ -45,6 +46,7 @@ use crate::algorithm::tblastx::lookup::{
     build_lookup_segments_for_context, prepare_matrix_lookup_query_for_word_size, QueryContext,
 };
 use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::api::local_blast::PhiOccurrence;
 use crate::blastinput::seq_range;
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
@@ -116,8 +118,8 @@ pub(super) struct PhiCall {
     /// The pattern hits of the scanned subjects (NCBI's `Int8` `lookup_hits`; the traceback reads
     /// them as an `Int4`, `num_patterns_db`).
     lookup_hits: AtomicI64,
-    /// LOSAT's refusal of a subject's scan (`phi_search::scan`), the first one met.
-    refusal: Mutex<Option<String>>,
+    /// LOSAT's refusal of a subject's scan (`phi_search::scan`), the first by the subjects' order.
+    refusal: Mutex<Option<(usize, String)>>,
     /// NCBI's message where its table has no Karlin block for the matrix and gap costs
     /// (`phi_karlin`): no query is searched (every `searches` entry is `None`), and each batch's
     /// report is the message, no hits and the footer of -1 values (`s_PHIScoreBlkFill` leaves the
@@ -277,11 +279,7 @@ impl PhiCall {
                 split_hit_list_by_occurrence(
                     hit_lists.get_mut(q_idx).and_then(Option::as_mut),
                     num_occurrences,
-                    |_oid, hsp| {
-                        hsp.take_phi_occurrence()
-                            .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
-                            .index()
-                    },
+                    traced_occurrence,
                 )
             })
             .collect();
@@ -289,10 +287,21 @@ impl PhiCall {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632 (cited at
     // `split_occurrences`)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712 (cited at
+    // `PhiBatch`)
     /// The rows of the call's hit list that the library's records read (`ReportOutputs::hits`,
     /// item PS8b): each batch's occurrences' lists one after the other, as the reports write them
-    /// (`report::phi_round`), and the occurrence of each row for the records
-    /// (`FormatObserver::phi_occurrences`).
+    /// (`report::phi_round`), each row of its searched query (`Hit::q_idx`), whose letters it
+    /// reads. With `results` (the searched `query_lengths`, their ranges and the observer), also
+    /// the result that reports each row, by its index (`FormatObserver::phi_occurrences`), for the
+    /// tables' values (`SubjectScores::of_occurrences`): the query that the reports name for the
+    /// result (`result_queries`: the batch's first), its length (`PhiOccurrence::query_length`:
+    /// with `-query_loc` that of the range as given, `QueryInput::range_length`, else its
+    /// `query_lengths`, as `write_tabular_rows` takes `qlen`), and the pattern occurrence
+    /// (1-based); before them the observer receives the positions of each searched batch's
+    /// occurrences, all of them, under the query that heads the batch's report
+    /// (`FormatObserver::phi_pattern_positions`). One walk gives both, so that row `i` is reported
+    /// by result `i`.
     #[cold]
     #[inline(never)]
     #[allow(clippy::type_complexity)]
@@ -302,29 +311,62 @@ impl PhiCall {
             &[Option<BlastpHitList>],
             usize,
         ) -> Result<Vec<crate::report::PairwiseHit>>,
-        observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
-    ) -> Result<Vec<crate::report::PairwiseHit>> {
-        let (mut rows, mut occurrences) = (Vec::new(), Vec::new());
-        for batch in self
-            .batches
-            .iter()
-            .filter(|batch| self.search_of(batch).is_some())
-        {
+        results: Option<(
+            &[usize],
+            &super::BlastpRanges<'_>,
+            Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
+        )>,
+    ) -> Result<(Vec<crate::report::PairwiseHit>, Vec<PhiOccurrence>)> {
+        let (lengths, observer) = results
+            .map(|(searched, ranges, observer)| {
+                ((searched, ranges.query_input.range_length), observer)
+            })
+            .unzip();
+        let (mut rows, mut occurrences, mut positions) = (Vec::new(), Vec::new(), Vec::new());
+        for batch in self.batches.iter() {
+            let Some(search) = self.search_of(batch) else {
+                continue;
+            };
+            let result_queries = lengths.map(|_| self.result_queries(batch));
+            if lengths.is_some() {
+                // The positions that outfmt 0 writes (`report::phi_round`'s `PhiQueryInfo`).
+                positions.push((
+                    batch.first(),
+                    search
+                        .occurrences
+                        .iter()
+                        .map(|occurrence| 1 + u64::from(occurrence.offset as u32))
+                        .collect(),
+                ));
+            }
             for (occurrence, list) in self.occurrence_lists(batch.searched).iter().enumerate() {
                 if list.is_none() {
                     continue;
                 }
                 let part = rows_of_lists(std::slice::from_ref(list), batch.searched)?;
                 debug_assert_eq!(part.len(), list_hsps(list), "one row per HSP (`first_hsp`)");
-                let number = u32::try_from(occurrence + 1).unwrap_or(u32::MAX);
-                occurrences.extend(std::iter::repeat_n(number, part.len()));
+                if let (Some((searched, range_length)), Some(result_queries)) =
+                    (lengths, result_queries.as_ref())
+                {
+                    let query = result_queries[occurrence];
+                    let result = PhiOccurrence {
+                        query: u32::try_from(query).unwrap_or(u32::MAX),
+                        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
+                        query_length: range_length.unwrap_or(searched[query]),
+                        number: u32::try_from(occurrence + 1).unwrap_or(u32::MAX),
+                    };
+                    occurrences.extend(std::iter::repeat_n(result, part.len()));
+                }
                 rows.extend(part);
             }
         }
-        if let Some(observer) = observer {
-            observer.phi_occurrences(occurrences);
+        if let Some(observer) = observer.flatten() {
+            for (query, positions) in positions {
+                observer.phi_pattern_positions(query, positions);
+            }
+            observer.phi_occurrences(occurrences.clone());
         }
-        Ok(rows)
+        Ok((rows, occurrences))
     }
 
     /// The pattern occurrences of query `q_idx` (0 for a query that is not searched).
@@ -366,6 +408,66 @@ impl PhiCall {
     /// on: each format's writers read its own throw answer's set (`report_call`).
     pub(super) fn enter_set(&self, set: usize) {
         self.entered_set.store(set, Ordering::Relaxed);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-258
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+    /// The results of query `query`'s report in the order that NCBI's formatter looks their
+    /// subjects up, each result's hit list in its order (line DBID hlb 2c, review rv2c2 B2):
+    /// PHI-BLAST's call `phi` hands the formatter one result per pattern occurrence
+    /// (`occurrence_lists`, occurrence 1 first), whose tables it writes one after another, and
+    /// whose outfmt 0 shows the description lines of each in turn, then the alignments of each in
+    /// turn; another call's report is the one result of its hit list `hit_lists[query]`. Where a
+    /// batch reads its subjects one by one, the first lookup of a subject decides its record for
+    /// the rest of the batch, so the walk of the loads (`ListedTitles::hit_loads`) and the reads
+    /// of a pairwise report (`report_prep::pairwise_read_order`) take this order.
+    pub(super) fn lookup_results<'l>(
+        phi: Option<&'l Self>,
+        hit_lists: &'l [Option<BlastpHitList>],
+        query: usize,
+    ) -> &'l [Option<BlastpHitList>] {
+        match phi {
+            Some(phi) => phi.occurrence_lists(query),
+            None => std::slice::from_ref(&hit_lists[query]),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
+    /// The hit lists, by query, that the call's PSSMs are made from (the round's inclusion set and
+    /// the next round's PSSM, `psi_round::round_outcome`) and whose included subjects they read
+    /// by their Seq-align ids (`ListedTitles::pssm_reads`, `RecordReads::add_pssm_reads`): NCBI
+    /// makes the next round's PSSM from the first result of the round's result set. PHI-BLAST's
+    /// call `phi` (round 1) has one result per pattern occurrence: each query's hit list split by
+    /// occurrence as its reports split it (`split_hit_list_by_occurrence`; the HSPs still carry
+    /// their occurrences, `split_occurrences` comes after), its first part. Another call's are
+    /// its hit lists `hit_lists`. The one producer of them, so that the PSSM and its reads take
+    /// the same Seq-aligns.
+    pub(super) fn pssm_input<'l>(
+        phi: Option<&Self>,
+        hit_lists: &'l [Option<BlastpHitList>],
+    ) -> std::borrow::Cow<'l, [Option<BlastpHitList>]> {
+        let Some(phi) = phi else {
+            return std::borrow::Cow::Borrowed(hit_lists);
+        };
+        std::borrow::Cow::Owned(
+            hit_lists
+                .iter()
+                .enumerate()
+                .map(|(query, hit_list)| {
+                    let mut list = hit_list.clone()?;
+                    split_hit_list_by_occurrence(
+                        Some(&mut list),
+                        phi.occurrences(query),
+                        traced_occurrence,
+                    )
+                    .into_iter()
+                    .next()
+                    .flatten()
+                })
+                .collect(),
+        )
     }
 
     /// The index in the call's hit list that the library reads (`library_rows`) of the first HSP
@@ -428,10 +530,7 @@ impl PhiCall {
     ) {
         let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
         let matrix = args.scoring.matrix;
-        let subject_records = match shown_subjects {
-            super::ShownSubjects::Records(records) => records,
-            super::ShownSubjects::Listed { .. } => &[],
-        };
+        let subject_records = shown_subjects.records();
         for occ_lists in &mut self.occurrence_lists {
             for hit_list in occ_lists.iter_mut().flatten() {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
@@ -528,6 +627,80 @@ pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -
     )
 }
 
+/// The compiled pattern, or NCBI's error of its compilation; LOSAT's refusal of a pattern is the
+/// plain error (`validate_requested_blastp_support` has made it).
+fn compiled_pattern(
+    args: &ResolvedBlastpArgs,
+) -> Result<std::result::Result<&std::sync::Arc<PhiPattern>, String>> {
+    let phi = args.phi.as_deref();
+    match phi.expect("the setup of a PHI-BLAST search") {
+        Ok(pattern) => Ok(Ok(pattern)),
+        Err(PhiError::Ncbi(message)) => {
+            Ok(Err(crate::report::query_warnings::setup_error(message)))
+        }
+        Err(PhiError::Refusal(message)) => anyhow::bail!("{message}"),
+    }
+}
+
+/// What the pattern's scan of a query reads: its letters and its lookup segments.
+fn pattern_letters(frame: &QueryFrame) -> (&[u8], Vec<(usize, usize)>) {
+    let segments = build_lookup_segments_for_context(0, frame.aa_len, &frame.seg_masks)
+        .into_iter()
+        .map(|(left, right)| (left as usize, right as usize))
+        .collect();
+    (&frame.aa_seq[1..=frame.aa_len], segments)
+}
+
+/// NCBI's text of the error of a query's occurrences; LOSAT's refusal is the plain error.
+fn occurrences_error(error: PhiSetupError) -> Result<String> {
+    match error {
+        PhiSetupError::Refusal(message) => anyhow::bail!("{message}"),
+        error => Ok(crate::report::query_warnings::setup_error(
+            &String::from_utf8_lossy(&error.message()),
+        )),
+    }
+}
+
+/// What NCBI does with a PHI-BLAST batch before the setup of its search (`first_batch`).
+pub(super) enum PhiBatchStart {
+    /// It stops with this error of the pattern or of the query's occurrences.
+    Error(String),
+    /// It searches nothing: the pattern table has no Karlin block (`phi_karlin`).
+    NotSearched,
+    /// It goes on to the search's setup and the reads of the database.
+    Searched,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170-185
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:244
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
+/// How the call's first batch, of the queries `frames`, starts: NCBI finds the pattern in the
+/// query, then leaves a batch without a Karlin block unsearched (`CheckInternalData`), and only
+/// then sets up the search (`BLAST_GapAlignSetUp`) and reads the database. A later batch's errors
+/// come after the first one's setup (`phi_start`).
+#[cold]
+#[inline(never)]
+pub(super) fn first_batch(
+    args: &ResolvedBlastpArgs,
+    frames: &[Vec<QueryFrame>],
+) -> Result<PhiBatchStart> {
+    let pattern = match compiled_pattern(args)? {
+        Ok(pattern) => pattern,
+        Err(text) => return Ok(PhiBatchStart::Error(text)),
+    };
+    // The batch's query with letters (`PhiBatch::searched`).
+    if let Some(frame) = frames.iter().rev().map(|f| &f[0]).find(|f| f.aa_len > 0) {
+        let (letters, segments) = pattern_letters(frame);
+        if let Err(error) = engine::occurrences(pattern, letters, &segments) {
+            return Ok(PhiBatchStart::Error(occurrences_error(error)?));
+        }
+    }
+    Ok(match phi_karlin(args) {
+        Ok(_) => PhiBatchStart::Searched,
+        Err(_) => PhiBatchStart::NotSearched,
+    })
+}
+
 /// The setup of each query of the call: NCBI's errors of the pattern (`PhiError::Ncbi`) and of
 /// the occurrences of each batch's query with letters (`PhiSetupError`), LOSAT's refusals of the
 /// query's scan, or the searches. A query without letters is not set up (its batch's query with
@@ -547,20 +720,9 @@ pub(super) fn phi_start(
     db_length: i64,
     db_num_seqs: i64,
 ) -> Result<PhiStart> {
-    let phi = args
-        .phi
-        .as_deref()
-        .expect("the setup of a PHI-BLAST search");
-    let pattern = match phi {
+    let pattern = match compiled_pattern(args)? {
         Ok(pattern) => pattern,
-        Err(PhiError::Ncbi(message)) => {
-            return Ok(PhiStart::EngineError {
-                query: 0,
-                text: crate::report::query_warnings::setup_error(message),
-            });
-        }
-        // `validate_requested_blastp_support` has refused it.
-        Err(PhiError::Refusal(message)) => anyhow::bail!("{message}"),
+        Err(text) => return Ok(PhiStart::EngineError { query: 0, text }),
     };
     let rows = crate::utils::matrix::protein_score_rows(args.scoring.matrix);
     let score = |q: u8, s: u8| rows.score(q, s);
@@ -572,12 +734,7 @@ pub(super) fn phi_start(
             searches.push(None);
             continue;
         }
-        let letters = &frame.aa_seq[1..=frame.aa_len];
-        let segments: Vec<(usize, usize)> =
-            build_lookup_segments_for_context(0, frame.aa_len, &frame.seg_masks)
-                .into_iter()
-                .map(|(left, right)| (left as usize, right as usize))
-                .collect();
+        let (letters, segments) = pattern_letters(frame);
         // Without NCBI's Karlin block the query is set up for its errors alone.
         let set_up = match &karlin {
             Ok(karlin) => engine::setup(&PhiSetup {
@@ -599,14 +756,9 @@ pub(super) fn phi_start(
         };
         match set_up {
             Ok(search) => searches.push(search),
-            Err(PhiSetupError::Refusal(message)) => anyhow::bail!("{message}"),
             Err(error) => {
-                return Ok(PhiStart::EngineError {
-                    query,
-                    text: crate::report::query_warnings::setup_error(&String::from_utf8_lossy(
-                        &error.message(),
-                    )),
-                });
+                let text = occurrences_error(error)?;
+                return Ok(PhiStart::EngineError { query, text });
             }
         }
     }
@@ -853,7 +1005,7 @@ pub(super) fn phi_prelim(
     if phi.searches.iter().all(Option::is_none) {
         return Ok(());
     }
-    let process_subject = |_: &mut BlastpSubjectScratch,
+    let process_subject = |scratch: &mut BlastpSubjectScratch,
                            s_idx: usize,
                            subject: BlastpSubjectRef<'_>,
                            subject_result: &mut BlastpSubjectResult| {
@@ -864,20 +1016,21 @@ pub(super) fn phi_prelim(
             let Some(search) = search else {
                 continue;
             };
-            let found = PHI_SCRATCH.with(|scratch| {
-                subject_prelim(search, letters, subject.aa_len, &mut scratch.borrow_mut())
-            });
+            let found = PHI_SCRATCH
+                .with(|own| subject_prelim(search, letters, subject.aa_len, &mut own.borrow_mut()));
             let (hsps, hits) = match found {
                 Ok(found) => found,
                 Err(PhiError::Refusal(message)) | Err(PhiError::Ncbi(message)) => {
                     let mut refusal = phi.refusal.lock().unwrap_or_else(|e| e.into_inner());
-                    refusal.get_or_insert(message);
+                    if refusal.as_ref().is_none_or(|(noted, _)| s_idx < *noted) {
+                        *refusal = Some((s_idx, message));
+                    }
                     return;
                 }
             };
             // The hits are the subject's, whatever the query: counted once per subject.
             if !counted {
-                phi.lookup_hits.fetch_add(hits as i64, Ordering::Relaxed);
+                scratch.counted += hits as u64;
                 counted = true;
             }
             if hsps.is_empty() {
@@ -942,12 +1095,22 @@ pub(super) fn phi_prelim(
                         .update(list);
                 }
             }
-            Ok(())
+            Ok(ScanEnd {
+                stopped_at: None,
+                counted: scratch.counted,
+            })
         }
     };
-    searched?;
-    if let Some(message) = phi.refusal.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        anyhow::bail!("{message}");
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // The hits and a refusal of a sequence that NCBI's scan never read do not count (`ScanEnd`).
+    let end = searched?;
+    phi.lookup_hits
+        .fetch_add(end.counted as i64, Ordering::Relaxed);
+    match phi.refusal.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        Some((s_idx, message)) if end.stopped_at.is_none_or(|end| s_idx < end as usize) => {
+            anyhow::bail!("{message}");
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -1362,6 +1525,15 @@ fn remap_hsp_subject_past_end(
     hsp.bit_score = -1.0;
     hsp.e_value = -1.0;
     hsp.num = 1;
+}
+
+/// The pattern occurrence of a traced PHI-BLAST HSP (`BlastpHsp::with_phi_occurrence`, taken off
+/// it), by which `split_hit_list_by_occurrence` places it (`PhiCall::split_occurrences`,
+/// `PhiCall::pssm_input`).
+fn traced_occurrence(_oid: u32, hsp: &mut BlastpHsp) -> usize {
+    hsp.take_phi_occurrence()
+        .expect("every PHI HSP carries a PhiOccurrenceIndex from phi_traceback")
+        .index()
 }
 
 /// Splits a query's final hit list into one hit list per pattern occurrence

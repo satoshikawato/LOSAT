@@ -8,10 +8,19 @@
 // `>?` gap line's size from its first digits (after `unk`), without NCBI's modifiers; and it
 // never takes a first line for a Seq-id that NCBI's data loaders would fetch. It refuses a record
 // over 2147483647 letters as the engine's reader does, in its words.
-import { failureText, type FastaParserKind, type FastaReader, type IndexedRecord, type InputRole, type ProgramId, type RecordKey } from 'losat/domain';
-import type { InputCheck, InputChecker, RecordScanner, ScanResponse } from 'losat/ports';
+import {
+  failureText,
+  recordColumns,
+  recordKeys,
+  type FastaParserKind,
+  type FastaReader,
+  type IndexedRecord,
+  type InputRole,
+  type ProgramId,
+  type RecordKey,
+} from 'losat/domain';
+import type { InputCheck, InputChecker, InputSource, LettersRequest, ReaderStop, RecordLetterReader, RecordLetters, RecordScanner, ScanResponse } from 'losat/ports';
 import { recordKey } from '../../domain/dataset';
-import type { LettersRequest, RecordLetterReader } from '../../ports/letters';
 import { fastaParser, programById } from '../../domain/programs';
 import { concatBytes } from '../bytes';
 
@@ -36,34 +45,33 @@ export class FakeScanner implements RecordScanner {
   }
 }
 
-/** The letters of a record as the fake scan counts them, in chunks of `chunkLetters`. */
+/** The letters of records as the fake scan counts them, in chunks of `chunkLetters`. */
 export class FakeLetterReader implements RecordLetterReader {
   constructor(private readonly chunkLetters = 1024 * 1024) {}
 
-  async *letters(request: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, void> {
+  async *letters({ reader, records }: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<RecordLetters, void, void> {
     const parts: Uint8Array[] = [];
     for await (const chunk of chunks) parts.push(chunk.slice());
-    const { program, role } = request.reader;
-    const letters = new Uint8Array(request.length);
-    let count = 0;
-    fakeScan(concatBytes(parts), program, role, (record, letter, repeats) => {
-      if (record !== request.record) return;
-      letters.fill(letter, count, count + repeats);
-      count += repeats;
+    const wanted = new Map(records.map(({ record, length }) => [record, { letters: new Uint8Array(length), count: 0 }]));
+    fakeRecords(concatBytes(parts), reader.program, reader.role, (index, letter, repeats) => {
+      const of = wanted.get(index);
+      of?.letters.fill(letter, of.count, (of.count += repeats));
     });
-    if (count !== request.length) throw new Error(`record ${request.record + 1} has ${count} letters, not ${request.length}`);
-    for (let at = 0; at < count; at += this.chunkLetters) yield letters.slice(at, at + this.chunkLetters);
+    for (const [record, { letters, count }] of wanted) {
+      if (count !== letters.length) throw new Error(`the engine read ${count} letters in a record of ${letters.length}`);
+      for (let at = 0; at < count; at += this.chunkLetters) yield { record, letters: letters.slice(at, at + this.chunkLetters) };
+    }
   }
 }
 
 /** The records that the fake reads for a program's input, as the FakeEngine's `register` reports them. */
 export function fakeRecordKeys(bytes: Uint8Array, program: ProgramId, role: InputRole): RecordKey[] {
-  return fakeScan(bytes, program, role).records.map(recordKey);
+  return fakeRecords(bytes, program, role).records.map(recordKey);
 }
 
 /** The reader's error that ends the records of an input, as the engine's message of a run says it, if one does. */
 export function fakeReaderError(bytes: Uint8Array, program: ProgramId, role: InputRole): string | undefined {
-  const stop = fakeScan(bytes, program, role).reader_error;
+  const stop = fakeRecords(bytes, program, role).reader_error;
   return stop === undefined ? undefined : `LOSAT query error: ${stop.message}`;
 }
 
@@ -160,15 +168,28 @@ function plausible(line: readonly number[]): boolean {
 }
 
 /**
- * The records of `bytes` as the engine's reader of `program`'s input of `role` reads them, and the reader's error that ends
- * them; rejects with the reader's refusal of a record over 2147483647 letters, in its words (line WQA's D13 (d)).
+ * The records of `bytes` as the engine's reader of `program`'s input of `role` reads them, as columns (the *scan* response),
+ * and the reader's error that ends them; rejects with the reader's refusal of a record over 2147483647 letters, in its words
+ * (line WQA's D13 (d)).
  */
-export function fakeScan(
+export function fakeScan(bytes: Uint8Array, program: ProgramId, role: InputRole): ScanResponse {
+  const { records, reader_error } = fakeRecords(bytes, program, role);
+  return reader_error === undefined ? { records: recordColumns(records) } : { records: recordColumns(records), reader_error };
+}
+
+/** The records of a fake scan, one object each, and the reader's error that ends them. */
+interface FakeRecords {
+  readonly records: IndexedRecord[];
+  readonly reader_error?: ReaderStop;
+}
+
+/** The records of `bytes` as `fakeScan` reads them, one object each. */
+function fakeRecords(
   bytes: Uint8Array,
   program: ProgramId,
   role: InputRole,
   onLetters?: (record: number, letter: number, repeats: number) => void,
-): ScanResponse {
+): FakeRecords {
   const parser = fastaParser(programById(program), role);
   const records: IndexedRecord[] = [];
   let current: Builder | undefined;
@@ -278,10 +299,12 @@ function finish(builder: Builder, index: number, end: number): IndexedRecord {
  * without the engine.
  */
 export class FakeInputChecker implements InputChecker {
-  async check({ program, role }: FastaReader, bytes: Uint8Array): Promise<InputCheck> {
-    let scanned: ScanResponse;
+  async check({ program, role }: FastaReader, input: Uint8Array | InputSource): Promise<InputCheck> {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input.size);
+    if (!(input instanceof Uint8Array)) input.read(0, bytes);
+    let scanned: FakeRecords;
     try {
-      scanned = fakeScan(bytes, program, role);
+      scanned = fakeRecords(bytes, program, role);
     } catch (error) {
       return { ok: false, message: `failed to read ${role} FASTA: ${failureText(error).message}` };
     }
@@ -297,7 +320,7 @@ export class FakeInputChecker implements InputChecker {
         message: `${role} record ${refused.index + 1} (${refused.id}) has '!' in its sequence (FAKE ENGINE check, not LOSAT's)`,
       };
     }
-    const keys = records.map(recordKey);
+    const keys = recordKeys(records.map(recordKey));
     return stop === undefined ? { ok: true, records: keys } : { ok: true, records: keys, readerError: `LOSAT query error: ${stop.message}` };
   }
 }

@@ -4,9 +4,9 @@
 // HSP. Nothing here computes or formats a BLAST value.
 import type { ResolvedDefault, SequenceKind } from 'losat/domain';
 import { optionValue } from './argv';
-import { strandOf } from './coordinates';
-import type { HspTable } from './hsp-table';
+import { strandOf, type HspTable } from './hsp-table';
 import { taskDefault } from './parameters';
+import type { SubjectValues } from './subject-values';
 
 export interface SubjectGroup {
   /** 0-based record index of the subject in the run's subject input. */
@@ -15,12 +15,28 @@ export interface SubjectGroup {
   readonly rows: readonly number[];
 }
 
+export interface OccurrenceGroup {
+  /** 1-based pattern occurrence in the query (NCBI's `Significant alignments for pattern occurrence N`). */
+  readonly occurrence: number;
+  /** 1-based position of the occurrence in the query, as outfmt 0 writes it (`at position P`). */
+  readonly position?: number;
+  /** Subjects in the engine's order: the order of their first HSPs in this occurrence's result, its description table's (none for an occurrence without HSPs). */
+  readonly subjects: readonly SubjectGroup[];
+  readonly hspCount: number;
+}
+
 export interface RoundGroup {
   /** 1-based PSI-BLAST iteration round, or 0 for searches without rounds. */
   readonly round: number;
   /** Subjects in the engine's order: the order of their first HSPs in this round. */
   readonly subjects: readonly SubjectGroup[];
   readonly hspCount: number;
+  /**
+   * psiblast's PHI-BLAST round: the result of each occurrence of the pattern in the query, in the query's order, each
+   * with a description table of its own as in NCBI's outfmt 0 (a subject can be in more than one; an occurrence without
+   * HSPs has an empty one); empty in other rounds.
+   */
+  readonly occurrences: readonly OccurrenceGroup[];
 }
 
 export interface QueryGroup {
@@ -47,12 +63,36 @@ export function queryRound(query: QueryGroup | undefined, round?: number): Round
   return query.rounds.find((entry) => entry.round === round) ?? query.rounds[query.rounds.length - 1];
 }
 
+/**
+ * The query positions that the pictures (the Graphic Summary's bar, the Dot Plot's query axis) of the query `qIdx` in its
+ * round `round` (`queryRound`) span: `length`, the query's; for a query without letters (psiblast's PHI-BLAST results under
+ * a record of length 0, whose HSPs lie on the query searched with it), up to the last position of the round's HSPs, so that
+ * they are drawn inside the picture. At least 1.
+ */
+export function querySpan(index: ResultIndex | undefined, qIdx: number | undefined, round: number | undefined, length: number): number {
+  if (length > 0) return length;
+  if (index === undefined || qIdx === undefined) return 1;
+  const { table } = index;
+  let last = 1;
+  for (const subject of queryRound(index.queries.get(qIdx), round)?.subjects ?? []) for (const row of subject.rows) last = Math.max(last, table.qStart[row]!, table.qEnd[row]!);
+  return last;
+}
+
 /** Groups the rows of the table by query, then by round, then by subject, in the order of the HSP index. */
 export function buildResultIndex(table: HspTable): ResultIndex {
   const order = Array.from({ length: table.count }, (_, row) => row).sort((a, b) => table.index[a]! - table.index[b]!);
   const queries = new Map<
     number,
-    Map<number, { round: number; subjects: Map<number, { sIdx: number; rows: number[] }>; hspCount: number }>
+    Map<
+      number,
+      {
+        round: number;
+        subjects: Map<number, { sIdx: number; rows: number[] }>;
+        hspCount: number;
+        occurrences: Map<number, { subjects: Map<number, { sIdx: number; rows: number[] }>; hspCount: number }>;
+        positions: readonly number[] | undefined;
+      }
+    >
   >();
   for (const row of order) {
     const qIdx = table.qIdx[row]!;
@@ -64,7 +104,7 @@ export function buildResultIndex(table: HspTable): ResultIndex {
     const round = table.round[row]!;
     let roundGroup = byRound.get(round);
     if (roundGroup === undefined) {
-      roundGroup = { round, subjects: new Map(), hspCount: 0 };
+      roundGroup = { round, subjects: new Map(), hspCount: 0, occurrences: new Map(), positions: undefined };
       byRound.set(round, roundGroup);
     }
     const sIdx = table.sIdx[row]!;
@@ -75,6 +115,22 @@ export function buildResultIndex(table: HspTable): ResultIndex {
     }
     subject.rows.push(row);
     roundGroup.hspCount++;
+    const number = table.occurrence[row]!;
+    if (number > 0) {
+      roundGroup.positions ??= table.patternPositions.get(row);
+      let occurrence = roundGroup.occurrences.get(number);
+      if (occurrence === undefined) {
+        occurrence = { subjects: new Map(), hspCount: 0 };
+        roundGroup.occurrences.set(number, occurrence);
+      }
+      let inOccurrence = occurrence.subjects.get(sIdx);
+      if (inOccurrence === undefined) {
+        inOccurrence = { sIdx, rows: [] };
+        occurrence.subjects.set(sIdx, inOccurrence);
+      }
+      inOccurrence.rows.push(row);
+      occurrence.hspCount++;
+    }
   }
   const frozen = new Map<number, QueryGroup>();
   for (const [qIdx, byRound] of queries) {
@@ -83,10 +139,9 @@ export function buildResultIndex(table: HspTable): ResultIndex {
       .map((entry) =>
         Object.freeze({
           round: entry.round,
-          subjects: Object.freeze(
-            [...entry.subjects.values()].map((s) => Object.freeze({ sIdx: s.sIdx, rows: Object.freeze(s.rows) })),
-          ),
+          subjects: frozenSubjects(entry.subjects),
           hspCount: entry.hspCount,
+          occurrences: frozenOccurrences(entry.occurrences, entry.positions),
         }),
       );
     const last = rounds[rounds.length - 1]!;
@@ -103,9 +158,36 @@ export function buildResultIndex(table: HspTable): ResultIndex {
   return Object.freeze({ table, queries: frozen });
 }
 
+/**
+ * The occurrences of a PHI-BLAST round: every occurrence of the pattern that the records give the positions of (those
+ * without HSPs included, as outfmt 0 writes an empty table for them), else those with HSPs, by their number.
+ */
+function frozenOccurrences(
+  occurrences: Map<number, { subjects: Map<number, { sIdx: number; rows: number[] }>; hspCount: number }>,
+  positions: readonly number[] | undefined,
+): readonly OccurrenceGroup[] {
+  const numbers =
+    positions === undefined ? [...occurrences.keys()].sort((a, b) => a - b) : positions.map((_, at) => at + 1);
+  return Object.freeze(
+    numbers.map((occurrence) => {
+      const group = occurrences.get(occurrence);
+      return Object.freeze({
+        occurrence,
+        ...(positions?.[occurrence - 1] === undefined ? {} : { position: positions[occurrence - 1] }),
+        subjects: group === undefined ? Object.freeze([]) : frozenSubjects(group.subjects),
+        hspCount: group?.hspCount ?? 0,
+      });
+    }),
+  );
+}
+
+function frozenSubjects(subjects: Map<number, { sIdx: number; rows: number[] }>): readonly SubjectGroup[] {
+  return Object.freeze([...subjects.values()].map((s) => Object.freeze({ sIdx: s.sIdx, rows: Object.freeze(s.rows) })));
+}
+
 // --- sorting with engine values ---------------------------------------------------------------
 
-export type SubjectSortKey = 'order' | 'bitScore' | 'eValue' | 'length' | 'hsps';
+export type SubjectSortKey = 'order' | 'max_score' | 'total_score' | 'query_cover' | 'e_value' | 'percent_identity' | 'length';
 export type HspSortKey = 'rank' | 'bitScore' | 'eValue' | 'qStart' | 'sStart';
 
 export interface SortSpec<K extends string> {
@@ -114,30 +196,23 @@ export interface SortSpec<K extends string> {
 }
 
 /**
- * Sorts subjects by a value of their first HSP (the HSP whose outfmt 6 values the subject
- * list shows), their record length, or their HSP count. Ties keep the engine's order.
+ * Sorts subjects by a value of NCBI's description table (`values`, the numbers of stream 15) or
+ * their record length. Subjects without the value come last in both directions; ties keep the
+ * engine's order.
  */
 export function sortSubjects(
   subjects: readonly SubjectGroup[],
   sort: SortSpec<SubjectSortKey>,
   table: HspTable,
   subjectLength: (sIdx: number) => number,
+  values: ReadonlyMap<number, SubjectValues>,
 ): readonly SubjectGroup[] {
-  if (sort.key === 'order' && !sort.descending) return subjects;
-  const value = (subject: SubjectGroup): number => {
-    const first = subject.rows[0]!;
-    switch (sort.key) {
-      case 'order':
-        return table.index[first]!;
-      case 'bitScore':
-        return table.bitScore[first]!;
-      case 'eValue':
-        return table.eValue[first]!;
-      case 'length':
-        return subjectLength(subject.sIdx);
-      case 'hsps':
-        return subject.rows.length;
-    }
+  const { key } = sort;
+  if (key === 'order' && !sort.descending) return subjects;
+  const value = (subject: SubjectGroup): number | null => {
+    if (key === 'order') return table.index[subject.rows[0]!]!;
+    if (key === 'length') return subjectLength(subject.sIdx);
+    return values.get(subject.sIdx)?.[key] ?? null;
   };
   return stableSort(subjects, value, sort.descending, (s) => table.index[s.rows[0]!]!);
 }
@@ -155,12 +230,16 @@ export function sortHsps(rows: readonly number[], sort: SortSpec<HspSortKey>, ta
   return stableSort(rows, (row) => column[row]!, sort.descending, (row) => table.index[row]!);
 }
 
-function stableSort<T>(items: readonly T[], value: (item: T) => number, descending: boolean, order: (item: T) => number): T[] {
+function stableSort<T>(items: readonly T[], value: (item: T) => number | null, descending: boolean, order: (item: T) => number): T[] {
   const sign = descending ? -1 : 1;
   return [...items].sort((a, b) => {
     const va = value(a);
     const vb = value(b);
-    if (va !== vb) return va < vb ? -sign : sign;
+    if (va !== vb) {
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return va < vb ? -sign : sign;
+    }
     return order(a) - order(b);
   });
 }
@@ -196,9 +275,10 @@ export interface FilteredQuery {
 
 /**
  * Applies the HSP filters to one query. `scores` are the E values and bit scores that the
- * filters compare: the ones that the rows show (shownScores). `subjectIds(sIdx)` gives the
- * texts that the text filter searches: the subject's ID in the record table and its outfmt 6
- * `sseqid`.
+ * filters compare: the ones that the rows show (shownScores). `subjectIds(subject)` gives the
+ * texts that the text filter searches, only names that the results show for the subject: its
+ * outfmt 6 `sseqid` and, for a record of the run's subject input, the record's name (`recordName`:
+ * `Subject_N` for a record without an ID). A database's subject has its `sseqid` alone.
  */
 export function filterQuery(
   query: Pick<RoundGroup, 'subjects'>,
@@ -322,6 +402,22 @@ export function hitLimits(argv: readonly string[], described: readonly Described
     ...(maxHsps === undefined ? {} : { maxHsps }),
     ...(outfmt0 === undefined ? {} : { outfmt0 }),
     ...(flagGiven(argv, '-sorthits') ? { sorted: true as const } : {}),
+  };
+}
+
+/**
+ * The limits that the argv of a run with a search strategy file gives: those of its -max_target_seqs, -num_alignments and
+ * -num_descriptions, which BLAST+ takes in place of the file's (`can_override`, blast_args.cpp:3698-3726), and the order of its
+ * -sorthits, which BLAST+ takes too, with a warning that it does not (blast_args.cpp:3818, 2942-2944). Nothing is claimed where
+ * the argv has none of them (the file's limits are not known here), nor of -max_hsps, which it does not take.
+ */
+export function hitLimitsOverStrategy(argv: readonly string[]): HitLimits {
+  const { maxTargetSeqs, subjectFlag, outfmt0, sorted } = hitLimits(argv, [], undefined);
+  return {
+    ...(maxTargetSeqs === undefined ? {} : { maxTargetSeqs }),
+    ...(subjectFlag === undefined ? {} : { subjectFlag }),
+    ...(outfmt0 === undefined ? {} : { outfmt0 }),
+    ...(sorted === undefined ? {} : { sorted }),
   };
 }
 

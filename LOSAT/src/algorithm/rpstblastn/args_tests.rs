@@ -14,11 +14,6 @@ fn parse(extra: &[&str]) -> Result<RpstblastnArgs, String> {
     }
 }
 
-/// The refusal of `check_options`, once per run.
-fn late_refusal(extra: &[&str]) -> String {
-    search(extra).check_options().unwrap_err().to_string()
-}
-
 fn search(extra: &[&str]) -> TranslatedRpsSearch {
     parse(extra).unwrap().rps_search().unwrap()
 }
@@ -155,8 +150,9 @@ fn options_of_later_items_are_refused() {
             .use_sw_tback
     );
     assert!(!search(&[]).search.use_sw_tback);
-    // LOSAT's refusals of options, once per run (`check_options`).
-    assert!(late_refusal(&["-sum_stats", "true"]).contains("-sum_stats true"));
+    // `-sum_stats true` is refused in the search of a query whose preliminary list keeps an HSP
+    // (`RpsSearch::sum_stats`), not by `check_options`.
+    assert!(search(&["-sum_stats", "true"]).check_options().is_ok());
     // -searchsp and -dbsize reach BLASTX's options.
     let args = parse(&[
         "-comp_based_stats",

@@ -4,8 +4,8 @@
 // browser profile, and WebKit 27 refuses OPFS in them ("UnknownError" from getDirectory). A
 // persistent context keeps OPFS on disk, as users have it. It starts with the project's launch
 // options (the WebKit launcher and environment of playwright.config.ts).
-import { readdirSync, readFileSync } from 'node:fs';
-import type { BrowserContext } from '@playwright/test';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import type { BrowserContext, BrowserType } from '@playwright/test';
 import { ORIGIN } from './browser';
 import { test as base } from './test';
 
@@ -15,14 +15,26 @@ export interface Profile {
   readonly dir: string;
 }
 
+/** Starts the browser with the profile in `dir`, which it makes if it does not exist; `proxy`: every request goes through it. */
+export function openProfile(browser: BrowserType, dir: string, proxy?: { readonly server: string }): Promise<BrowserContext> {
+  return browser.launchPersistentContext(dir, {
+    baseURL: ORIGIN,
+    viewport: { width: 1280, height: 720 },
+    acceptDownloads: true,
+    ...(proxy === undefined ? {} : { proxy }),
+  });
+}
+
+/**
+ * Removes the profile in `dir` once its context has closed. Windows deletes no file that a process of the browser still has
+ * open, as one does for a moment after the context has closed: the removal is tried again.
+ */
+export const removeProfile = (dir: string): void => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+
 export const test = base.extend<{ profile: Profile }>({
   profile: async ({ playwright, browserName }, use, testInfo) => {
     const dir = testInfo.outputPath('profile');
-    const context = await playwright[browserName].launchPersistentContext(dir, {
-      baseURL: ORIGIN,
-      viewport: { width: 1280, height: 720 },
-      acceptDownloads: true,
-    });
+    const context = await openProfile(playwright[browserName], dir);
     await use({ context, dir });
     await context.close();
   },

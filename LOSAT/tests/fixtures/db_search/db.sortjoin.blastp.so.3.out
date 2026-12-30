@@ -1,0 +1,79 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: psort_so
+           2 sequences; 640 total letters
+
+
+
+Query= psq1 query one
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHT00001.1 record one                                                 216     1e-72
+
+
+
+Query_1     50   QWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRN  109
+JHT00001.1  216  ..MD.-.S.EEIKAC..SE.                                          234
+JHT00001.1  216  ..MD.-.S.EEIKAC..SE.                                          234
+
+Query_1     110  IKTYKDQRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHW  169
+JHT00001.1  1                                             ...................  19
+JHT00001.1  55                                     M..KML.LRPWM..QQSSKPQLTTKI  80
+JHT00001.1  1                                             ...................  19
+JHT00001.1  55                                     M..KML.LRPWM..QQSSKPQLTTKI  80
+
+Query_1     170  DVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKMLFLRPQMGDQQSSKPQLTTK  229
+JHT00001.1  20   .....................K...R.....M.....N.......W..............  79
+JHT00001.1  81   N.C.-L.YK------.ML..Q..MRNA                                   100
+JHT00001.1  204                                        ..M.ICTAI.NT.WMDDGSCEE  225
+JHT00001.1  20   .....................K...R.....M.....N.......W..............  79
+JHT00001.1  81   N.C.-L.YK------.ML..Q..MRNA                                   100
+JHT00001.1  204                                        ..M.ICTAI.NT.WMDDGSCEE  225
+
+Query_1     230  ISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVVNWLTISDLI  272
+JHT00001.1  80   .N..........PL........LH.......GDYCPER..F.YY.NGL..  129
+JHT00001.1  226  .KA.Y                                               230
+JHT00001.1  80   .N..........PL........LH.......GDYCPER..F.YY.NGL..  129
+JHT00001.1  226  .KA.Y                                               230
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 165888
+
+
+  Database: psort_so
+    Posted date:  Dec 24, 2026  8:15 AM
+  Number of letters in database: 640
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

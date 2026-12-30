@@ -327,14 +327,14 @@ pub struct XmlHsp<'a> {
     /// subject letters, `-` for a gap, equally long.
     pub qrow: &'a [u8],
     pub srow: &'a [u8],
-    /// The edit script of the rows (`None`: an ungapped HSP, one segment of substitutions over the
-    /// whole row and no gaps), which gives the Dense-seg segments that the mask loop walks and the
-    /// gaps (`writer::count_hsp`).
+    /// The edit script of the rows, in the order of their columns (`None`: an ungapped HSP, one
+    /// segment of substitutions over the whole row and no gaps), which gives the Dense-seg
+    /// segments that the mask loop walks and the gaps (`writer::count_hsp`).
     pub ops: Option<&'a [GapEditOp]>,
     /// The 0-based record position of the query row's first residue and how the residues
     /// follow (`hsp::mask_query_row`): 1 for a protein or plus-strand nucleotide row, 3 for a
     /// translated plus frame, -3 for a minus frame (`query_first` is then the highest
-    /// nucleotide of the first residue).
+    /// nucleotide of the first residue), 0 for a row whose range is empty (no mask applies).
     pub query_first: i32,
     pub query_step: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:197-203, 280-283

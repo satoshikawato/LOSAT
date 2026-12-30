@@ -6,15 +6,16 @@
 // Delete. Nothing is sent before "Download" is pressed. The rest waits behind "?"
 // (stop-describing-ui). A download that ends or fails is told to a screen reader, and a button that
 // leaves with the focus on it hands the focus to the taxonomy ID box (WA2-AX-04).
-import { computed, onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { CountsLoader } from '../application/counts';
 import { COUNTS_FILE, COUNTS_HOST } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
-import { answerBox, boxHeight, type AnswerBox } from './answer-box';
+import { answerBox, heldBox, type AnswerBox } from './answer-box';
 import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
 import LosatLoader from './LosatLoader.vue';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{ counts: CountsLoader; taxid: number; focusId: string }>();
@@ -36,8 +37,9 @@ const copy = computed(() => state.value.saved[props.taxid] ?? undefined);
  */
 const lookedUp = computed(() => state.value.saved[props.taxid] !== undefined);
 /**
- * This tab's Delete of the ID's copy runs: the copy in the state is the one before the Delete, which the line neither
- * opens nor offers until the store has answered (review r3 L2 of #2023; dev said "Opening the saved counts…" of it).
+ * A Delete of the ID's copy runs, this tab's or another tab's that holds the copy: the copy in the state is the one before
+ * the Delete, which the line neither opens nor offers until the store has answered, or for another tab's Delete until the
+ * copy was read again after it (review r3 L2 of #2023; dev said "Opening the saved counts…" of it; WUX-WMF-XTAB).
  */
 const deleting = computed(() => state.value.deleting[props.taxid] === true);
 /** The line shows the storage's answer for the ID: looked up, and no Delete of it running. */
@@ -67,17 +69,18 @@ const offered = computed<Offer | undefined>(() => {
   return partial.value ? 'continue' : 'download';
 });
 /**
- * The box of the line's last drawn answer: the button before its sentence and the line's height. While the line waits for
- * its next answer (the next ID looked up, as each digit typed is an ID of its own, or a Delete), it keeps that box: the
- * button's place, hidden, so that the sentence after it stays where it was, and the height, so that the form below it
- * does not rise and fall (at 390 px "Downloads wmasker.obinary for 96 from" and "ftp.ncbi.nlm.nih.gov" are two rows, the
- * look-up's words one; round 3 of #2023). A line whose last answer had no button there (a saved copy, a download) keeps
- * none, and a new line, which has drawn no answer (after a page load, or the first digit in an empty box), keeps nothing:
- * the button the answer brings then appears once (review r2 N2 of #2023). The box is taken when the line leaves its
- * answer, before the line is drawn again (a watch runs before its component's render): the page still holds the answer,
- * however soon the next keystroke comes after it (review r3 L1 of #2023). The height holds at the page width it was taken
- * at: a page resized while the line waits (a Delete can take seconds) gives the line its own height, and the button keeps
- * its place (answer-box.ts, boxHeight; review r4 L2 of #2023).
+ * The box of the line's last drawn answer: the button before its sentence, the sentence's row and the line's height.
+ * While the line waits for its next answer (the next ID looked up, as each digit typed is an ID of its own, or a
+ * Delete), it keeps that box: the button's place, hidden, and the sentence's own row under it, so that the sentence stays
+ * where it was, and the height, so that the form below it does not rise and fall (at 390 px "Downloads wmasker.obinary
+ * for 96 from" and "ftp.ncbi.nlm.nih.gov" are two rows, the look-up's words one; round 3 of #2023). A line whose last
+ * answer had no button there (a saved copy, a download) keeps none, and a new line, which has drawn no answer (after a
+ * page load, or the first digit in an empty box), keeps nothing: the button the answer brings then appears once (review
+ * r2 N2 of #2023). The box is taken when the line leaves its answer, before the line is drawn again (a watch runs
+ * before its component's render): the page still holds the answer, however soon the next keystroke comes after it
+ * (review r3 L1 of #2023). The row and the height hold at the page width they were taken at: a page resized while the
+ * line waits (a Delete can take seconds) gives the line its own rows, and the button keeps its place (answer-box.ts,
+ * heldBox; review r4 L2 of #2023).
  */
 const kept = ref<{ readonly button: Offer | undefined; readonly box: AnswerBox } | undefined>(undefined);
 watch([answered, offered], ([now], [was, before]) => {
@@ -85,8 +88,8 @@ watch([answered, offered], ([now], [was, before]) => {
 });
 /** The button drawn before the sentence: the answer's own, else the kept place (none while busy). */
 const button = computed<Offer | undefined>(() => (answered.value ? offered.value : busy.value ? undefined : kept.value?.button));
-/** The line's least height while it waits for its next answer (none while busy: a download draws its own rows). */
-const keptHeight = computed(() => (answered.value || busy.value ? undefined : boxHeight(kept.value?.box)));
+/** The box that the line keeps while it waits for its next answer (none while busy: a download draws its own rows). */
+const keptBox = computed(() => (answered.value || busy.value ? undefined : heldBox(kept.value?.box)));
 /**
  * The inline link action after the sentence, if any; drives `<wbr>` and the button choice together. A download that was
  * stopped keeps its progress until it has read back what it saved, without Cancel: there is nothing left to cancel.
@@ -109,7 +112,7 @@ const help = computed(
  * 3 of #2023).
  */
 const LOOKING = 'Looking for saved counts…';
-/** The words while this tab's Delete removes the copy, until which the line offers no Download or Continue (press). */
+/** The words while a Delete removes the copy (this tab's or another's), until which the line offers no Download or Continue (press). */
 const DELETING = 'Deleting the saved counts…';
 const sentence = computed(() => {
   if (saving.value !== undefined) {
@@ -163,19 +166,11 @@ watch(busy, (now, before) => {
 });
 
 /** Cancel, Download / Continue and Delete come and go with the state: a focused one that leaves hands the focus to the box. */
-let focusedInside = false;
-onBeforeUpdate(() => {
-  focusedInside = root.value !== null && root.value.contains(document.activeElement);
-});
-onUpdated(() => {
-  const active = document.activeElement;
-  if (focusedInside && (active === null || active === document.body)) document.getElementById(props.focusId)?.focus();
-  focusedInside = false;
-});
+useKeepFocus(root, () => document.getElementById(props.focusId)?.focus());
 </script>
 
 <template>
-  <div ref="root" class="counts-line" data-testid="counts-line" :style="keptHeight === undefined ? undefined : { minHeight: `${keptHeight}px` }">
+  <div ref="root" class="counts-line" data-testid="counts-line" :style="keptBox && { minHeight: `${keptBox.height}px` }">
     <button
       v-if="button === 'download'"
       type="button"
@@ -194,7 +189,7 @@ onUpdated(() => {
     >
       Continue
     </button>
-    <span class="hint-line">
+    <span class="hint-line" :class="{ 'own-row': keptBox?.ownRow }">
       <span class="hint" data-testid="counts-note"><LosatLoader v-if="busy || !answered" />{{ sentence }}</span><wbr v-if="linkAction !== undefined" />
       <button v-if="linkAction === 'cancel'" type="button" class="link" data-testid="counts-cancel" @click="counts.cancel()">Cancel</button>
       <button v-else-if="linkAction === 'delete'" type="button" class="link" data-testid="counts-delete" @click="void counts.delete(taxid)">Delete</button>

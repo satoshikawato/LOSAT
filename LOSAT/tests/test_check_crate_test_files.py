@@ -150,6 +150,45 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn("LOSAT/src/diag_tests.rs\tthe build reads it", text)
 
+    def test_the_cfg_of_the_fuzz_targets_is_not_read_by_the_build(self) -> None:
+        source = ("#[cfg(any(test, losat_fuzz))]\nmod read_tests;\n"
+                  "#[cfg(losat_fuzz)]\n#[doc(hidden)]\npub mod fuzz_entry;\n")
+        files = {"src/lib.rs": source, "src/read_tests.rs": "", "src/fuzz_entry.rs": ""}
+        with CrateTree(files, PATTERNS + ["src/fuzz_entry.rs"]) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 0, text)
+        with CrateTree(files) as tree:
+            code, text = tree.run()
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/src/fuzz_entry.rs\tonly tests read it (src/lib.rs:5)", text)
+        # With another cfg beside it, or negated, the build can read the file.
+        for predicate in ("any(test, losat_fuzz, unix)", "not(losat_fuzz)", "any()"):
+            files = {"src/lib.rs": f"#[cfg({predicate})]\nmod read_tests;\n", "src/read_tests.rs": ""}
+            with CrateTree(files) as tree:
+                code, text = tree.run()
+            self.assertEqual(code, 1, text)
+            self.assertIn("LOSAT/src/read_tests.rs\tthe build reads it", text)
+
+    def test_a_module_outside_the_package_is_found_in_the_repository(self) -> None:
+        def run(manifest_end: str, module: str) -> tuple[int, str]:
+            others = {
+                "LOSAT/fuzz/Cargo.toml": '[package]\nname = "fuzz"\nversion = "0.0.0"\n' + manifest_end,
+                "LOSAT/fuzz/src/main.rs": "",
+                "LOSAT/fuzz/build.rs": f'#[path = "../build/{module}.rs"]\nmod {module};\n',
+            }
+            files = {"src/lib.rs": "", "build.rs": "#[path = \"build/tables.rs\"]\nmod tables;\n", "build/tables.rs": ""}
+            with CrateTree(files, others=others) as tree:
+                return tree.run()
+
+        code, text = run("publish = false\n", "tables")
+        self.assertEqual(code, 0, text)
+        code, text = run("publish = false\n", "missing")
+        self.assertEqual(code, 1, text)
+        self.assertIn("LOSAT/fuzz/build.rs:2: mod missing (looked for ../build/missing.rs)", text)
+        code, text = run("", "tables")  # published: its package cannot hold the file
+        self.assertEqual(code, 1, text)
+        self.assertIn("it is not in the package", text)
+
     def test_a_file_reached_by_tests_and_by_the_build_is_read_by_the_build(self) -> None:
         files = {"src/lib.rs": "#[cfg(test)]\n#[path = \"shared.rs\"]\nmod shared_for_tests;\nmod shared;\n",
                  "src/shared.rs": ""}

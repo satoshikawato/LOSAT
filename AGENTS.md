@@ -28,7 +28,8 @@ authoritative, current guidance for agent behavior in LOSAT.
      behavior by calling out to NCBI.
 
 3. Bit-perfect output parity is required.
-   - Output must match NCBI BLAST+ exactly, apart from the statement of the
+   - Output must match NCBI BLAST+ exactly, apart from the recorded differences below and the
+     statement of the
      program's version, which names LOSAT (`BLASTP (LOSAT 0.2.0)` where NCBI
      writes `BLASTP 2.17.0+`; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 14):
      comparisons map NCBI's freezes through `LOSAT/src/wording.rs` (rule 8).
@@ -97,8 +98,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      method or class (or another name of NCBI's C++ Toolkit) reads in LOSAT's own words, one
      table in `LOSAT/src/wording.rs` (exception 12); the error prefixes read
      `LOSAT query/options error:`, `LOSAT engine error:`, `LOSAT database error:`,
-     `LOSAT database creation error:`, `LOSAT options error:` and `LOSAT query error:`
-     (NCBI's `BLAST ... error:`, same length), and wherever LOSAT states the running
+     `LOSAT database creation error:`, `LOSAT options error:`, `LOSAT query error:` and
+     `LOSAT indexed database error:` (NCBI's `BLAST ... error:` and `Indexed BLAST database
+     error:`, same length), and wherever LOSAT states the running
      program's version it states LOSAT's: `BLASTP (LOSAT 0.2.0)` in a search output's
      header (outfmt 0 line 1, outfmt 7 `# BLASTP (LOSAT 0.2.0)`, `BlastOutput_version`,
      the XML2 and JSON `version`), `LOSAT 0.2.0` where NCBI writes `2.17.0+` alone (an
@@ -110,7 +112,9 @@ authoritative, current guidance for agent behavior in LOSAT.
      structure, DOCTYPE, namespaces and schema locations stay NCBI's (exception 14; one
      producer and one mapping, `LOSAT/src/wording.rs`). Errors raised after argument parsing, the outfmt 0 write
      failure ("BLAST failed to write output", exit 6), all other warnings, and
-     every other byte of every search result must still match NCBI. Non-UTF-8
+     every other byte of every search result must still match NCBI, apart from what the items below
+     on NCBI's bugs (the number and place of a repeated message, for example), on damaged files and
+     on hand-made input allow. Non-UTF-8
      file names and `.ncbirc` keys that change output are explicit rejections, not
      exceptions. `-version` and `-version-full*` (NCBI's forms, LOSAT's version and package),
      argument errors (NCBI's usage and messages, exit 1), `-help` and `-h` (NCBI's texts in
@@ -152,22 +156,19 @@ authoritative, current guidance for agent behavior in LOSAT.
      arithmetic that overflows NCBI's signed `int` (a hit, site or motif at 2^31,
      an XML coordinate of -2^31, protein and nucleotide queries alike) is computed
      as its mathematical value, NCBI's later conversions kept (version 1.26).
-     Deterministic NCBI
-     results, even wrong-looking ones, are reproduced, not excepted; NCBI failures without a checkable valid result
-     are explicit rejections. So are the results of a database with parsed
-     Seq-ids that PD-LOSAT-NCBI-DEFECTS 1.10 lists, such as a reported sequence
-     that NCBI's lookup by id finds as another sequence and following hits whose
-     ids NCBI takes for one sequence. One NCBI failure without a checkable valid result is an
-     approved exception all the same, by the Owner's decision of 2026-11-21: TBLASTX's linking of a
-     query batch whose average query length is 0 against one subject, where NCBI's `Int4` sums
-     overflow and it crashes, adds them in 64 bits (PD-LOSAT-NCBI-DEFECTS exception 20, version
+     An NCBI failure without a checkable valid result is an explicit rejection. One such
+     failure is an approved exception all the same, by the Owner's decision of 2026-11-21:
+     TBLASTX's linking of a query batch whose average query length is 0 against one subject,
+     where NCBI's `Int4` sums overflow and it crashes, adds them in 64 bits
+     (PD-LOSAT-NCBI-DEFECTS exception 20, version
      1.68); so do the ungapped linking of TBLASTX, TBLASTN and BLASTX of a short query against a
      short subject, whose expected length of 0 or less gives NCBI the same big-gap cutoff
      (`INT_MIN + 1`) and crash, with one subject or several (version 1.99, the Owner's decisions
      of 2026-11-24). A sequence that a seqid list keeps without a definition line is
      reproduced, not rejected: NCBI drops its hits at the
      Seq-aligns (a positive list, PD-LOSAT-NCBI-DEFECTS 1.32) or where its search
-     fetches the subject again (a negative list, 1.34). Approved
+     fetches the subject again (a negative list, 1.34); this stands until a pull request changes
+     it (next item). Approved
      difference: a `gb`, `emb` or `dbj` id prints the stored type, where NCBI's
      process-wide id table can print the type of another id of the same prefix,
      digit count and version (maintainer, 2026-10-21, for the tabular `sseqid`
@@ -176,6 +177,79 @@ authoritative, current guidance for agent behavior in LOSAT.
      E-value and bit score, and data rows of one key, keep their input order, where NCBI's
      `std::sort` leaves an order of its own (Owner, 2026-11-20, PD-LOSAT-NCBI-DEFECTS 1.67); a
      NaN E-value or bit score sorts after every number of its key (Owner-delegated, 2026-11-20).
+   - NCBI's bugs need not be reproduced (Owner, 2026-10-10 on an overflow, 2026-12-30 for the
+     whole of LOSAT). How LOSAT applies it is a work session's text, put to the Owner with pull
+     request #2555 (`docs/decisions/OWNER_DECISIONS.d/2555.md`), in five steps:
+     - Not a bug, and this list goes before the signs of one: seeds, extension, cutoffs,
+       statistics and limits as NCBI's source means them, with a value that is taken from the
+       whole query batch on purpose (TBLASTX links with the batch's average query length) and
+       what follows from where NCBI cuts query batches and chunks; the hits that
+       `-max_target_seqs` drops; tie orders, rounding, defined truncation, formats and layout,
+       option checks and their errors; copies of one record (the same definition lines but for
+       their tax ids, and the same letters) in one hit. These stay byte-identical. Where
+       `-num_threads` changes NCBI's result, its one-thread result is the reference. An Owner's
+       decision on a named case stands before this rule until the Owner changes it.
+     - A bug is a result of NCBI BLAST+ 2.17.0 that is wrong for the user's input, where NCBI's
+       source shows why: a wrong lookup or index makes it show, or compute with, the values,
+       title, id or letters of another sequence or query (blastp `-comp_based_stats 1u` to `3u`
+       take the next query's length); it gives values of one alignment that cannot all be true
+       (2.000 % identity beside an E-value of 4.53e-119); it goes against what NCBI documents,
+       and the source shows that the documented result was meant; it crashes, hangs or stops on
+       sound input that NCBI's option checks accept, and the right result can be checked
+       (`PD-LOSAT-NCBI-DEFECTS` rule 1); or it changes from run to run, with memory addresses,
+       cache sizes, or the order or number of loads. The number and place of a message that is
+       repeated at such loads are one: LOSAT writes it once for a sequence and query batch, or
+       once a run where it is not about a sequence.
+     - In a bug's place LOSAT writes the right result: a hit shows the record of the sequence it
+       is aligned to, a query its own, and two different sequences are two hits. It ends with an
+       error only where no right result can be told, and never writes output that is wrong in a
+       new way.
+     - Until a pull request changes a case, what LOSAT does today stands: the copies and the
+       rejections that the PD records list are no defects. No new code copies a bug, and a copy
+       that stands is taken out where that removes code.
+     - A difference is recorded (`PD-LOSAT-NCBI-DEFECTS.d/`) and listed in the manual's
+       differences page by the pull request that makes it, or that finds it on dev; without a
+       record it is a discrepancy (rule 6). The pull request proves it: the cause in NCBI's
+       source by path and lines (cited in the code, rule 4), the right value, and a run of NCBI's
+       that gives it (for example the same input with unique ids). A reviewer who did not write
+       it checks the proof. With that proof and check the pull request needs no further word of
+       the Owner's. It waits for the Owner's merge where it changes an Owner's decision on a
+       named case that the records on dev, before the pull request, do not mark as superseded, or
+       where the reviewer doubts that the result is a bug. A difference whose cause is not found
+       is a LOSAT defect.
+   - A damaged file is refused (Owner, 2026-12-31; the wording is a work session's): a file cut
+     short, or one whose bytes or structure its format does not allow (a checksum that does not match
+     included). LOSAT does not copy what NCBI makes of the damage.
+     - Not damage: text that NCBI's reader skips or takes with a warning (letters that are no
+       residues in a FASTA file), and any file that NCBI's or LOSAT's own programs write in ordinary
+       use, however unusual. What a killed run or a full disk leaves is damaged.
+     - Damage in what a run reads for its result, a compressed input included, ends the run with an
+       error and a nonzero exit code. The message names the file and says what to do. Where a report
+       is already partly written, the run ends there.
+     - Where only names beside the result are missing (`taxdb.bti` or `taxdb.btd` is damaged), the
+       run writes one warning and goes on.
+     - Damage is found where the damaged part is read. Add no check that reads a whole database first
+       (`blastdbcheck` does that, and goes on writing NCBI's report of the damage). A run that never
+       uses the damaged part need not notice it.
+     - No new code copies NCBI on a damaged file. Code kept only for that is taken out in small pull
+       requests of its own, after those that change the engines one by one for v0.3.0; code that
+       sound files use too stays. Until then what LOSAT does today stands, and a copy of NCBI's
+       result with exit code 0 is no finding. Other output that is silently wrong, a panic and a hang
+       are defects: end them with an error.
+     - Open no item, review finding or pull request because LOSAT's error, warning or messages differ
+       from NCBI's there, or because NCBI itself fails there.
+     - `docs/decisions/OWNER_DECISIONS.d/2584.md` says which earlier decisions on damaged files stand.
+   - Hand-made input (Owner, 2026-12-29): a sound input that exists only because somebody edited it by
+     hand (a hand-written archive, one Seq-id written twice on purpose, a test-only environment
+     variable) need not match NCBI where LOSAT ends with an error and a nonzero exit code, where only
+     the words or the order of messages differ, or where NCBI itself fails. Open no item, review
+     finding or pull request for such a case. Output that differs with exit code 0, a panic and a hang
+     stay defects there, except the right result in the place of a bug of NCBI (item above): end them
+     with NCBI's output or with an error, whichever takes less code.
+   - Input that ordinary use makes is neither damaged nor hand-made: one record in two databases
+     searched together, two versions of a record in one file, one name for a gene and its protein, any
+     command-line option, any file that NCBI's or LOSAT's own programs write, and what shows with a
+     small `BATCH_SIZE` alone, since a large query file reaches it too.
 
 4. NCBI references are mandatory for modifications.
    - Every code change must cite the NCBI C/C++ source it follows, by path and line numbers
@@ -203,7 +277,8 @@ authoritative, current guidance for agent behavior in LOSAT.
    - If a feature lacks an NCBI equivalent, delete it immediately.
 
 6. Exhaustive difference resolution.
-   - Identify and fix every discrepancy between LOSAT and NCBI BLAST.
+   - Identify and fix every discrepancy between LOSAT and NCBI BLAST, except the recorded
+     differences of rule 3.
    - Patch every offender in one sweep, then fix compile issues.
 
 7. No assumptions or guessing.
@@ -211,10 +286,15 @@ authoritative, current guidance for agent behavior in LOSAT.
 
 8. Correct timing, order, and context.
    - Call algorithms at the exact same timing and order as NCBI.
-   - Input/output data must match NCBI exactly.
-   - Frozen outputs are never rewritten. The comparisons skip or replace only
-     what their tools name: the CL tag of SAM's @PG line (OWNER_DECISIONS 7,
-     `db_search_fixtures.strip_sam_cl`), the database lines of the approved
+   - Input/output data must match NCBI exactly, apart from the recorded differences of rule 3.
+   - Frozen outputs are never rewritten. A row in which NCBI shows a bug (rule 3) no
+     longer judges LOSAT: its expectation comes from an NCBI run of a near input, in a form that
+     `LOSAT/tests/db_search_manifest/README.md` describes (`ncbi-near` where that run writes the
+     same bytes, `ncbi-copies`), and the record of the difference shows NCBI's own output. A row of
+     a damaged file that LOSAT refuses becomes a `losat-rejection` row in the pull request that
+     changes it.
+     The comparisons skip or replace only what their tools name: the CL tag of SAM's @PG line
+     (OWNER_DECISIONS 7, `db_search_fixtures.strip_sam_cl`), the database lines of the approved
      TBLASTX `-db_gencode` rows (`check_losat.py` `normalize_database_lines`),
      the run directory and makeblastdb's time and path lines of the drop-in
      corpus (`dropin_corpus.py`), the `-out` and binary paths in captured stderr
@@ -525,7 +605,7 @@ bash tests/compare_long_sequences_debug.sh
 ```
 LOSAT/                     # Rust crate root: library `LOSAT`, command `losat`
 ├── Cargo.toml             # Test targets are listed by hand (`autotests = false`)
-├── build.rs               # Writes NCBI's argument tables (build/ncbi_args.rs); wasm32 without `no-web-abi-v1`: sets `losat_web_abi_v1`; WASI targets: links the reactor start file, sets `losat_wasi_threads`
+├── build.rs               # Writes NCBI's argument tables (build/ncbi_args.rs); wasm32 without `no-web-abi-v1`: sets `losat_web_abi_v1`; `wasm32-wasip1-threads`: sets `losat_wasi_threads` (the scripts that build the reactors link the start file)
 ├── src/
 │   ├── lib.rs             # Module list; `api` is the public surface, the others are `pub(crate)` but the hidden `web_adapter` and `main_entry`
 │   ├── main.rs            # The binary `losat`: calls `main_entry` (cli/main_entry.rs) and nothing else
@@ -648,6 +728,11 @@ remains subject to all the requirements above.
 - Prefer explicit types over inference in public APIs.
 - Explain every deviation from the NCBI implementation, and every performance
   optimization and why it is safe, in a code comment.
+- Beyond citations (rule 4), safety comments and the public API's documentation, say in a new
+  comment only why the code is as it is, briefly (Owner 2026-12-26); existing comments stay. The
+  Rust source of a release's packages, their examples aside, has no other comments than those and
+  license notices (`scripts/release_source.py`): the reasons are read in the repository, on the
+  tag's parent.
 - A line or stage ID (`DI-8f`, `SF S3`) or an Owner decision that the repository cites for the
   first time gets its row in the same pull request, in that pull request's own file next to the
   registry: `docs/decisions/LINE_IDS.d/<PR number>.md` or `docs/decisions/OWNER_DECISIONS.d/<PR number>.md`

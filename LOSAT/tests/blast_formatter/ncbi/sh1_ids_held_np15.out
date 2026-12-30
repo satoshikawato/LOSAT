@@ -1,0 +1,121 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "../db_search/sh1_ids/j"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 0.001,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "lcl|pq1 query one",
+          "query_len": 60,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gi|11|gb|AAA00001.1|",
+                  "accession": "AAA00001",
+                  "title": "one"
+                },
+                {
+                  "id": "gi|12|gb|AAA00001.2|NAMEA",
+                  "accession": "AAA00001",
+                  "title": "two"
+                }
+              ],
+              "len": 230,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 149.058,
+                  "score": 375,
+                  "evalue": 1.14016e-51,
+                  "identity": 58,
+                  "positive": 58,
+                  "query_from": 1,
+                  "query_to": 60,
+                  "hit_from": 1,
+                  "hit_to": 60,
+                  "align_len": 60,
+                  "gaps": 0,
+                  "qseq": "MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM",
+                  "hseq": "MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWKNEVDDCYHSVQM",
+                  "midline": "MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWW NEVD CYHSVQM"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 130.568,
+                  "score": 327,
+                  "evalue": 2.04392e-44,
+                  "identity": 52,
+                  "positive": 53,
+                  "query_from": 1,
+                  "query_to": 60,
+                  "hit_from": 86,
+                  "hit_to": 145,
+                  "align_len": 60,
+                  "gaps": 0,
+                  "qseq": "MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM",
+                  "hseq": "MFPCDVESLCTHCDQQDIDVPCWEIWCWWPCIYNDLQFVECLVGEWWHNEVDWCLHSVQM",
+                  "midline": "MFPCDVE+ CTHCDQQDIDV CWEIWCWWPCI   LQFVE LVGEWWHNEVDWC HSVQM"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gb|BBB00002.1|",
+                  "accession": "BBB00002",
+                  "title": "another"
+                }
+              ],
+              "len": 230,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 150.214,
+                  "score": 378,
+                  "evalue": 4.00826e-52,
+                  "identity": 58,
+                  "positive": 58,
+                  "query_from": 1,
+                  "query_to": 60,
+                  "hit_from": 1,
+                  "hit_to": 60,
+                  "align_len": 60,
+                  "gaps": 0,
+                  "qseq": "MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM",
+                  "hseq": "MFPCDVENECTHCDQQDKDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM",
+                  "midline": "MFPCDVEN CTHCDQQD DVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 460,
+            "hsp_len": 19,
+            "eff_space": 25953,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

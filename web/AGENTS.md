@@ -31,8 +31,12 @@ still governs everything under `LOSAT/`, including engine changes made for LOSAT
    counts of a taxonomy ID; lines WF and WW, `docs/web/fetch_design.md`) sends only
    that identifier or the file's URL, to NCBI, EBI or CNCB (with "Fastest", the first fetch of a kind also asks each of them for one
    fixed public record, §10), and never on load or on Run. Serve every runtime asset from the site itself; do
-   not load scripts from other origins in documents that handle research data. The
-   response headers, including the CSP (`connect-src` names the fetch hosts), are
+   not load scripts from other origins in documents that handle research data. The one
+   exception is Google Analytics' standard tag in a build that is given a measurement ID
+   (`docs/web/analytics.md`): LOSAT gives it the ID and nothing else, and puts no research
+   data into the page's address, its title, its links or the names of its forms and
+   fields, which the tag reads. The response
+   headers, including the CSP (it names the fetch hosts and Google Analytics' hosts), are
    defined once in `web/app/public/_headers`.
 5. Keep the layers of `web/app/src` (plan §3.3): `domain` depends on nothing but the
    package's domain (`losat/domain`); `application` depends on `domain` and `ports` (the

@@ -79,7 +79,7 @@
 //!   with `-db` a definition line that does not read as the reports read it, holds a byte outside
 //!   ' ' ..= '~' or gives no tabular subject id (`database::reported_subjects`), with parsed
 //!   Seq-ids a header that the reports refuse and two sequences that outfmt 0 would join
-//!   (`check_reported_parsed`, `refuse_joined_hits`), one that the batches' prefetch reads where
+//!   (`check_reported_parsed`, `check_joined_hits`), one that the batches' prefetch reads where
 //!   no report reads it (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields
 //!   that read nothing of the subject) and cannot read as NCBI does (`check_prefetched_parsed`),
 //!   ambiguity data that the traceback cannot decode (`traceback_listed`), a taxid or a lookup of
@@ -189,8 +189,8 @@ use crate::report::sam::SamDocument;
 use crate::utils::dust::MaskedInterval;
 
 use super::{
-    record_title, x_debug_output, BlastnArgs, BlastnOutputFormat, QueryBatching, SubjectLetters,
-    SubjectRanges, SubjectSource,
+    x_debug_output, BlastnArgs, BlastnOutputFormat, QueryBatching, SubjectLetters, SubjectRanges,
+    SubjectSource,
 };
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_RPTSTREAM is a strict-set switch since
@@ -228,11 +228,10 @@ impl Off {
 /// The report values of a subject set's subjects that every batch's reports would make again
 /// (`post_process_hits_and_write`), made once: the tabular ids of every subject (`None` where
 /// LOSAT refuses one: each batch's report then makes them and refuses the subjects it reports,
-/// as without the switch), and for outfmt 0 the titles and, with `-lcase_masking`, the lowercase
+/// as without the switch), and for outfmt 0 with `-lcase_masking` the lowercase
 /// masks. None of them depends on the hit lists.
 pub(super) struct SubjectCache {
     pub(super) ids: Option<Vec<crate::algorithm::common::tabular::SubjectId>>,
-    pub(super) titles: Option<Vec<Arc<[u8]>>>,
     pub(super) masks: Option<Vec<Vec<MaskedInterval>>>,
 }
 
@@ -497,45 +496,66 @@ impl Stream {
         Ok(())
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-282
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
-    /// The batch's posts made before its search (`ostream::before_wait`) with the start of the
-    /// run's XML2 or JSON document that no call has written yet (a `-subject` run holds its first
-    /// report): NCBI's `cerr` is tied to `cout`, so each post makes standard output write its
-    /// buffer, the start among it, first; a `-out` file is not tied and keeps the start
-    /// (`ReportWrite::tied_to_posts`, the same rule as `blast_xml::StartFirst::flush`, which a
-    /// post written by a report call reaches). Nothing for a batch without a post's text.
-    pub(super) fn start_xml2_before_posts(
-        &mut self,
+    /// Writes the posts that a batch makes before its search (`posts`: its
+    /// reader's messages; its search strategy request's mark, which releases the request with the
+    /// `803.7` posts of the bytes that NCBI's stream replaced in it and any write fault of the
+    /// strategy file; and the posts of the masker's load (`WindowMasker::load_posts`:
+    /// `-window_masker_taxid`'s registry, then the counts reader's warnings)) where the run
+    /// waits (`ostream::before_wait`), with the start
+    /// of the run's XML2 or JSON document that no call has written yet (a `-subject` run holds its
+    /// first report; NCBI's `PrintProlog` put the start in `cout`'s buffer): NCBI's `cerr` is tied
+    /// to `cout`, so the first byte posted makes standard output write its buffer, the start
+    /// among it, first (`query_warnings::write_tied`); a `-out` file is not tied and keeps the
+    /// start (`ReportWrite::tied_to_posts`, the same rule as `blast_xml::StartFirst::flush`, which
+    /// a post written by a report call reaches). Posts that neither write nor flush the
+    /// diagnostics leave the start held. The first batch's posts (`first_batch`) are plain
+    /// `ostream::before_wait`: the run's first report call writes the document start itself.
+    pub(super) fn posts_before_wait(
+        &self,
+        first_batch: bool,
         outputs: &mut ReportOutputs<'_>,
         output_formats: &[BlastnOutputFormat],
         posts: &crate::report::diag_log::Posts,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         use crate::report::ostream::ReportWrite;
-        let (Some(carry), Some(kind)) = (
+        let (false, Some(carry), Some(kind)) = (
+            first_batch,
             self.xml.as_ref(),
             output_formats.first().and_then(|format| format.xml2_kind()),
         ) else {
+            crate::report::ostream::before_wait(posts, &mut *outputs.diagnostics, archive)?;
             return Ok(());
         };
-        if posts.text().is_empty() {
-            return Ok(());
-        }
         // One format: more are never streamed (`Off::Outputs`).
-        let mut writer = crate::cli::NcbiOstream::sink(&mut outputs.formats[0].sink)?;
-        if !writer.tied_to_posts() {
-            return Ok(());
-        }
-        let mut start = Vec::new();
-        carry
-            .lock()
-            .expect("the carry")
-            .document
-            .start_at_stop(kind, &mut start);
-        if start.is_empty() {
-            return Ok(());
-        }
-        std::io::Write::write_all(&mut writer, &start)?;
-        std::io::Write::flush(&mut writer)?;
+        let sink = &mut outputs.formats[0].sink;
+        let mut start = || -> std::io::Result<()> {
+            let mut writer = crate::cli::NcbiOstream::sink(&mut *sink)?;
+            if !writer.tied_to_posts() {
+                return Ok(());
+            }
+            let mut start = Vec::new();
+            carry
+                .lock()
+                .expect("the carry")
+                .document
+                .start_at_stop(kind, &mut start);
+            if start.is_empty() {
+                return Ok(());
+            }
+            std::io::Write::write_all(&mut writer, &start)?;
+            std::io::Write::flush(&mut writer)
+        };
+        crate::report::query_warnings::write_tied(
+            posts,
+            &mut start,
+            &mut *outputs.diagnostics,
+            archive,
+            None,
+        )?;
+        crate::report::ostream::sync_report()?;
         Ok(())
     }
 }
@@ -693,7 +713,6 @@ fn subject_cache(
                 })
                 .flatten();
             let pairwise = output_formats.iter().any(|format| format.is_pairwise());
-            let titles = pairwise.then(|| prepared.records.iter().map(record_title).collect());
             // The records as read with `-subject_loc` (never packed), else the searched ones.
             let masks = (pairwise && args.lcase_masking).then(|| {
                 let subject_records = match subject_ranges.records {
@@ -704,7 +723,7 @@ fn subject_cache(
                     .map(|index| subject_records.lowercase_masks(index))
                     .collect()
             });
-            Some(SubjectCache { ids, titles, masks })
+            Some(SubjectCache { ids, masks })
         }
         SubjectSource::Database(_) => None,
     }

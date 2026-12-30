@@ -1,29 +1,31 @@
 // Session files (design §12.2; the format: docs/web/session_file.md). A session file holds the completed searches of a
-// working session: what each searched (its RunSnapshot without the bytes of its inputs), what happened (its RunRecord),
-// every output that the Data worker stores of it (its archive included, so that a loaded run can still make other
-// formats) and the files that it made, byte for byte; and, when chosen, the candidates and their notes. It never holds
-// the input FASTA, a database, a counts file, a registry file, or the IDs of runs, revisions or sources: references
-// inside the file are positions in it, and each file that a run read is named by its size or its SHA-256, so that the
-// same file can be told when it is chosen again.
+// working session as the session itself holds them: what each searched (its RunSnapshot, with the text of its inputs unless
+// that was left out), what happened (its RunRecord), every output that the Data worker stores of it (its archive included, so
+// that a loaded run can still make other formats) and the files that it made, byte for byte. What a run only names, it only
+// names too: a database, a counts file, a registry file, a search strategy, a PSSM. It never holds the IDs of runs, revisions
+// or sources: references inside the file are positions in it, and an input or a record table that several runs share is in it
+// once.
 //
 // The container, before gzip: a first line naming it and its version, then blocks "<name> <length>\n" + <length bytes> +
-// "\n" in a fixed order (the manifest, the blocks of each run, the candidates when included), then an end line. This
-// module has the types, the checks of a manifest and of the candidates (the same on saving and on loading, so that a
-// saved file always loads) and the writer; saved-session-reader.ts reads a container, and saved-hsp-records.ts checks the
-// HSP records of a loaded run.
+// "\n" in a fixed order (the manifest, the inputs, the record tables, the blocks of each run), then an end line. This module
+// has the types, the checks of a manifest (the same on saving and on loading, so that a saved file always loads) and the
+// writer; saved-session-reader.ts reads a container, saved-session-parts.ts gathers what the page holds of it,
+// saved-session-runs.ts turns runs into a manifest and back, and saved-hsp-records.ts checks the records of a loaded run.
 import {
   isMessagePlace,
   isOutputPlace,
   isPrintedKind,
   type CountsUse,
+  type FastaReader,
   type OutputPlace,
   type ProgramId,
   type RunFileOption,
   type RunOutput,
 } from 'losat/domain';
 import type { CountsOrigin } from './counts';
+import { MAX_FASTA_BYTES } from './dataset';
 import { PROGRAMS } from './programs';
-import type { ConffileSnapshot, DatabaseSnapshot, InputPart, QueryFileSnapshot, RunRecord, RunSnapshot } from './run';
+import type { DatabaseSnapshot, InputPart, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunRecord, RunSnapshot } from './run';
 
 export const SESSION_CONTAINER = 'LOSAT-WEB-SESSION';
 export const SESSION_CONTAINER_VERSION = 1;
@@ -32,18 +34,18 @@ export const SESSION_FORMAT = 'losat-web-session';
 export const SESSION_SCHEMA = 1;
 export const SESSION_MIME = 'application/gzip';
 export const MANIFEST_BLOCK = 'manifest';
-export const CANDIDATES_BLOCK = 'candidates';
 
 /**
  * The stored streams of a run, in the file's order, by the names of their blocks: outfmt 0, 6 and 7, the output of the
- * argv's own -outfmt, the archive, the HSP records and the diagnostics. A run has the two in the middle where it wrote them.
+ * argv's own -outfmt, the archive, the HSP records, the subjects' values and the diagnostics. A run has the two in the middle
+ * where it wrote them.
  */
-export const SESSION_STREAMS = Object.freeze(['out0', 'out6', 'out7', 'outcustom', 'arch', 'hits', 'diagnostics'] as const);
+export const SESSION_STREAMS = Object.freeze(['out0', 'out6', 'out7', 'outcustom', 'arch', 'hits', 'scores', 'diagnostics'] as const);
 export type SessionStream = (typeof SESSION_STREAMS)[number];
 /** The streams that every run has. */
-const REQUIRED_STREAMS: readonly SessionStream[] = ['out0', 'out6', 'out7', 'hits', 'diagnostics'];
+const REQUIRED_STREAMS: readonly SessionStream[] = ['out0', 'out6', 'out7', 'hits', 'scores', 'diagnostics'];
 const OPTIONAL_STREAMS: readonly SessionStream[] = ['outcustom', 'arch'];
-export type SessionBlocks = Readonly<Record<'out0' | 'out6' | 'out7' | 'hits' | 'diagnostics', number> & Partial<Record<'outcustom' | 'arch', number>>>;
+export type SessionBlocks = Readonly<Record<'out0' | 'out6' | 'out7' | 'hits' | 'scores' | 'diagnostics', number> & Partial<Record<'outcustom' | 'arch', number>>>;
 /** The block of each output of a run (`FailedOutput.output`). */
 const OUTPUT_STREAM: Readonly<Record<RunOutput, SessionStream>> = { 0: 'out0', 6: 'out6', 7: 'out7', 4: 'outcustom' };
 
@@ -51,10 +53,11 @@ const MiB = 1024 * 1024;
 
 /** What a session file may hold; a file over any limit is refused, and a session over one is not saved. */
 export interface SessionLimits {
-  /** Bytes of the manifest block and of the candidates block. */
+  /** Bytes of the manifest block. */
   readonly manifestBytes: number;
-  readonly candidatesBytes: number;
-  /** Bytes of the blocks that the page holds in memory: the files that the runs made and the texts that they printed, together. */
+  /** Bytes of one input, and of the IDs of one record table: no search has more. */
+  readonly inputBytes: number;
+  /** Bytes of the files that the runs made and of the texts that they printed, together: the page holds them in memory. */
   readonly pageBytes: number;
   /** Bytes of the first line, a block header line and the end line, without the line end. */
   readonly lineBytes: number;
@@ -64,19 +67,17 @@ export interface SessionLimits {
   readonly titleChars: number;
   /** Names of files, inputs and databases. */
   readonly nameChars: number;
-  /** Record IDs. */
+  /** Record IDs in the manifest. */
   readonly idChars: number;
-  readonly noteChars: number;
   /** The app's version and build, an engine build, a fallback reason, a URL. */
   readonly textChars: number;
-  /** Parts of one input, filter files of a database, files that a run made. */
+  /** Parts of one input, files of a database or of options, files that a run made. */
   readonly parts: number;
-  readonly candidates: number;
 }
 
 export const SESSION_LIMITS: SessionLimits = Object.freeze({
   manifestBytes: 64 * MiB,
-  candidatesBytes: 64 * MiB,
+  inputBytes: MAX_FASTA_BYTES,
   pageBytes: 256 * MiB,
   lineBytes: 64,
   runs: 1000,
@@ -85,10 +86,8 @@ export const SESSION_LIMITS: SessionLimits = Object.freeze({
   titleChars: 10_000,
   nameChars: 1000,
   idChars: 10_000,
-  noteChars: 100_000,
   textChars: 10_000,
   parts: 10_000,
-  candidates: 1_000_000,
 });
 
 /** The columns of the typed table of HSP records are of 32 bits (domain/hsp-table.ts), as are the engine's counts. */
@@ -96,7 +95,7 @@ export const MOST_HSP_RECORDS = 0x7fff_ffff;
 /** Every HSP record has 19 fields (docs/web/abi_v2.md §8), whose names, quotes and commas alone take more than 200 bytes. */
 const HSP_RECORD_BYTES = 200;
 
-// --- the manifest and the candidates -------------------------------------------------------------
+// --- the manifest --------------------------------------------------------------------------------
 
 export interface SessionApp {
   readonly version: string;
@@ -104,21 +103,36 @@ export interface SessionApp {
   readonly build: string;
 }
 
-/** The records of an input, as columns: element `k` is the record at position `k` (`q_idx`, `s_idx`). */
-export interface SessionRecords {
-  readonly id: readonly string[];
-  readonly length: readonly number[];
+/** The text of an input: exactly the bytes that the engine searched, once for all the runs that searched them. */
+export interface SessionText {
+  /** Lower-case hex SHA-256 of the text. */
+  readonly sha256: string;
+  readonly size: number;
+  /** The file has the text (block `input<k>`); false where it was saved without the sequences: the text is then only named. */
+  readonly held: boolean;
 }
 
-/** An input of a run: InputSnapshot without its bytes, its revisions and the places of its records in the bytes. */
+/**
+ * The IDs of records in their order, and their lengths where they are the records of an input: the blocks `table<k>.ids` (each
+ * ID as the engine wrote it, followed by LF) and `table<k>.lengths` (a 64-bit little-endian floating-point number each).
+ */
+export interface SessionTable {
+  readonly records: number;
+  /** Bytes of the block of the IDs. */
+  readonly ids: number;
+  readonly lengths: boolean;
+}
+
+/** An input of a run: InputSnapshot without its revisions and the places of its records, which a scan of the text finds again. */
 export interface SessionInput {
   /** The name passed as -query / -subject. */
   readonly name: string;
-  /** Lower-case hex SHA-256 of the engine input. */
-  readonly sha256: string;
-  /** Bytes of the engine input. */
-  readonly size: number;
-  readonly records: SessionRecords;
+  readonly plainName?: string;
+  /** The 1-based position of its text in `inputs`. */
+  readonly text: number;
+  /** The 1-based position of its record table in `tables`. */
+  readonly records: number;
+  readonly reader?: FastaReader;
   readonly assembled?: true;
   readonly from?: readonly InputPart[];
 }
@@ -131,6 +145,7 @@ export interface SessionCountsFile {
   readonly name: string;
   readonly size: number;
   readonly lastModified: number;
+  readonly ends: string;
   readonly origin?: CountsOrigin;
 }
 
@@ -138,8 +153,10 @@ export interface SessionCountsFile {
  * The RunRecord of a completed run, without what a completed run does not have (`error`, `diagnostics`) and without what
  * the file holds as blocks (`runFiles`, `printed`).
  */
-export type SessionRunRecord = Omit<RunRecord, 'error' | 'diagnostics' | 'runFiles' | 'printed' | 'readRecords'> & {
-  readonly readRecords?: { readonly query?: SessionRecords; readonly subject?: SessionRecords };
+export type SessionRunRecord = Omit<RunRecord, 'error' | 'diagnostics' | 'runFiles' | 'printed' | 'readRecords' | 'shownIds'> & {
+  /** As positions in `tables`. */
+  readonly readRecords?: { readonly query?: number; readonly subject?: number };
+  readonly shownIds?: Pick<NonNullable<RunRecord['shownIds']>, 'foundIds' | 'subjectLengths'> & { readonly query: number; readonly subject: number };
 };
 
 /** What the Data worker says of the run's outputs besides their sizes (`ResultSetRef`). */
@@ -172,7 +189,9 @@ export interface SessionRun
   readonly database?: SessionDatabase;
   readonly filteringDb?: SessionDatabase;
   readonly windowMasker?: SessionCountsFile;
-  readonly conffile?: ConffileSnapshot;
+  readonly optionFiles?: readonly OptionFileSnapshot[];
+  readonly conffile?: NamedFileSnapshot;
+  readonly strategy?: NamedFileSnapshot;
   readonly record: SessionRunRecord;
   readonly result: SessionResult;
   /** Bytes of each stored stream of the run. */
@@ -188,26 +207,11 @@ export interface SessionManifest {
   readonly app: SessionApp;
   /** When the file was saved (ms since the epoch). */
   readonly savedAt: number;
-  /** The file has a candidates block. */
-  readonly candidates: boolean;
+  /** The texts of the inputs, each once. */
+  readonly inputs: readonly SessionText[];
+  /** The record tables, each once. */
+  readonly tables: readonly SessionTable[];
   readonly runs: readonly SessionRun[];
-}
-
-/** A candidate and its note, one item of the candidates block. */
-export interface SessionCandidate {
-  /** 1-based position of the run in the file's `runs`. */
-  readonly run: number;
-  /** The HSP: its query record (`q_idx`), its round (0 without rounds) and its rank within them. */
-  readonly query: number;
-  readonly round: number;
-  readonly rank: number;
-  /** The record of the HSP that the candidate is of. */
-  readonly role: 'query' | 'subject';
-  readonly region: 'hit' | 'flanked' | 'whole';
-  readonly flanks: { readonly left: number; readonly right: number };
-  readonly note: string;
-  /** 0-based place in the list of candidates. */
-  readonly order: number;
 }
 
 /** A session file that is refused: the message says what is wrong and where (English, for the screen). */
@@ -227,9 +231,6 @@ type Read<T> = (value: unknown, where: string) => T;
 
 /** Checks fields of one JSON block and names the field that fails ("runs[1].query.sha256"). */
 class Fields {
-  /** The long arrays already frozen: WebKit answers `Object.isFrozen` of 100,000 elements in tens of milliseconds. */
-  readonly frozen = new WeakSet<object>();
-
   constructor(
     private readonly block: string,
     readonly limits: SessionLimits,
@@ -262,6 +263,12 @@ class Fields {
     return value;
   };
 
+  atMost(value: unknown, where: string, most: number): number {
+    const n = this.count(value, where);
+    if (n > most) this.fail(where, `is ${n}, more than ${most}`);
+    return n;
+  }
+
   readonly positive: Read<number> = (value, where) => {
     const n = this.count(value, where);
     if (n === 0) this.fail(where, 'is 0, not 1 or more');
@@ -288,6 +295,13 @@ class Fields {
     return value;
   };
 
+  /** The 1-based position of an item of a list of `count`. */
+  position(value: unknown, where: string, count: number, list: string): number {
+    const at = this.positive(value, where);
+    if (at > count) this.fail(where, `is ${at}, but the file has ${count} ${list}`);
+    return at;
+  }
+
   readonly yes: Read<true> = (value, where) => (value === true ? value : this.fail(where, 'is not true'));
 
   array(value: unknown, where: string, maxItems: number): readonly unknown[] {
@@ -308,39 +322,13 @@ class Fields {
   readonly place: Read<OutputPlace> = (value, where) => (isOutputPlace(value) ? value : this.fail(where, 'is not a place of messages'));
 }
 
-/** Records or candidates checked in one step. */
-const ITEMS_PER_STEP = 20_000;
-
-/** The work of a check in steps: the caller may let the page draw between two steps. */
-export type Steps<T> = Generator<void, T, void>;
-
-export function runSteps<T>(steps: Steps<T>): T {
-  for (;;) {
-    const step = steps.next();
-    if (step.done === true) return step.value;
-  }
-}
-
-export async function runStepsPaced<T>(steps: Steps<T>, pause: () => Promise<void>): Promise<T> {
-  for (;;) {
-    const step = steps.next();
-    if (step.done === true) return step.value;
-    await pause();
-  }
-}
-
 /**
  * Checks a parsed manifest and returns it with only its known fields. Throws a SessionFileError that names the field: a
  * format or schema other than this one's, a missing or unknown field, a value of the wrong type or over the limits, or
- * fields that disagree (an argv that does not name the inputs, IDs of other records than the input's, an output that
- * failed and has bytes).
+ * fields that disagree (an argv that does not name the inputs, a table that the file does not have, an output that failed
+ * and has bytes).
  */
 export function checkManifest(value: unknown, limits: SessionLimits = SESSION_LIMITS): SessionManifest {
-  return runSteps(manifestSteps(value, limits));
-}
-
-/** `checkManifest` in steps of at most ITEMS_PER_STEP records, so that the page can draw while a large manifest is checked. */
-export function* manifestSteps(value: unknown, limits: SessionLimits): Steps<SessionManifest> {
   const f: Fields = new Fields('manifest', limits);
   if (typeof value !== 'object' || value === null || Array.isArray(value)) f.fail('the manifest', 'is not a JSON object');
   const top = value as Record<string, unknown>;
@@ -353,58 +341,71 @@ export function* manifestSteps(value: unknown, limits: SessionLimits): Steps<Ses
     );
   }
   if (schema !== SESSION_SCHEMA) f.fail('schema', `is ${schema}, not ${SESSION_SCHEMA}`);
-  f.object(top, 'the manifest', ['format', 'schema', 'app', 'savedAt', 'candidates', 'runs']);
+  f.object(top, 'the manifest', ['format', 'schema', 'app', 'savedAt', 'inputs', 'tables', 'runs']);
   const app = f.object(top.app, 'app', ['version', 'build']);
   const checkedApp = { version: f.words(app.version, 'app.version'), build: f.words(app.build, 'app.build') };
   const savedAt = f.count(top.savedAt, 'savedAt');
-  const candidates = f.boolean(top.candidates, 'candidates');
+  const inputs = f.list(top.inputs, 'inputs', limits.runs * 2, (v, w): SessionText => {
+    const text = f.object(v, w, ['sha256', 'size', 'held']);
+    return { sha256: f.sha256(text.sha256, `${w}.sha256`), size: f.atMost(text.size, `${w}.size`, limits.inputBytes), held: f.boolean(text.held, `${w}.held`) };
+  });
+  // An input has the table of its own records, and that of the engine's reading and of the shown IDs where they differ.
+  const tables = f.list(top.tables, 'tables', limits.runs * 6, (v, w): SessionTable => {
+    const table = f.object(v, w, ['records', 'ids', 'lengths']);
+    const ids = f.atMost(table.ids, `${w}.ids`, limits.inputBytes);
+    const records = f.count(table.records, `${w}.records`);
+    if (records > ids || (records === 0 && ids > 0)) f.fail(`${w}.records`, `is ${records}, which ${ids} bytes of IDs cannot be`);
+    return { records, ids, lengths: f.boolean(table.lengths, `${w}.lengths`) };
+  });
   const runs = f.array(top.runs, 'runs', limits.runs);
   if (runs.length === 0) f.fail('runs', 'is empty: the file holds no runs');
   const checkedRuns: SessionRun[] = [];
   let pageBytes = 0;
   let storedBytes = 0;
   for (const [k, run] of runs.entries()) {
-    const checked = yield* checkRun(f, run, `runs[${k}]`);
+    const checked = checkRun(f, run, `runs[${k}]`, inputs, tables);
     pageBytes += checked.files.reduce((sum, file) => sum + file.size, checked.printed ?? 0);
     if (pageBytes > limits.pageBytes) f.fail(`runs[${k}]`, `brings the files that the runs made to more than ${limits.pageBytes} bytes`);
     storedBytes += storedBytesOf(checked);
     if (!Number.isSafeInteger(storedBytes)) f.fail(`runs[${k}].blocks`, 'brings the outputs of the runs to 2^53 bytes or more');
     checkedRuns.push(checked);
   }
-  return deepFreeze({ format: SESSION_FORMAT, schema: SESSION_SCHEMA, app: checkedApp, savedAt, candidates, runs: checkedRuns }, f.frozen);
+  return deepFreeze({ format: SESSION_FORMAT, schema: SESSION_SCHEMA, app: checkedApp, savedAt, inputs, tables, runs: checkedRuns });
 }
 
 /** The bytes that a run's stored streams take, for the check of the free storage before a load. */
 export const storedBytesOf = (run: Pick<SessionRun, 'blocks'>): number => SESSION_STREAMS.reduce((sum, stream) => sum + (run.blocks[stream] ?? 0), 0);
 
-function* checkRun(f: Fields, value: unknown, where: string): Steps<SessionRun> {
+function checkRun(f: Fields, value: unknown, where: string, inputs: readonly SessionText[], tables: readonly SessionTable[]): SessionRun {
   const { limits } = f;
   const run = f.object(
     value,
     where,
     ['number', 'program', 'argv', 'requestedThreads', 'queuedAt', 'query', 'subject', 'record', 'result', 'blocks', 'files'],
-    ['task', 'title', 'dryRun', 'prints', 'group', 'queryFile', 'database', 'filteringDb', 'windowMasker', 'conffile', 'printed'],
+    ['task', 'title', 'dryRun', 'prints', 'group', 'queryFile', 'database', 'filteringDb', 'windowMasker', 'optionFiles', 'conffile', 'strategy', 'printed'],
   );
   const at = (key: string) => `${where}.${key}`;
   const program = f.oneOf(run.program, at('program'), PROGRAM_IDS);
   const argv = f.list(run.argv, at('argv'), limits.argvWords, (word, i) => f.text(word, i, limits.argvWordChars));
-  const query = yield* checkInput(f, run.query, at('query'));
-  const subject = yield* checkInput(f, run.subject, at('subject'));
+  const query = checkInput(f, run.query, at('query'), inputs, tables);
+  const subject = checkInput(f, run.subject, at('subject'), inputs, tables);
   const queryFile = f.optional(run, where, 'queryFile', (v, w): QueryFileSnapshot => {
-    const file = f.object(v, w, ['flag', 'name', 'size']);
-    return { flag: f.oneOf(file.flag, `${w}.flag`, ['-in_pssm', '-in_msa'] as const), name: f.name(file.name, `${w}.name`), size: f.count(file.size, `${w}.size`) };
+    const file = checkOptionFile(f, v, w);
+    return { ...file, flag: f.oneOf(file.flag, `${w}.flag`, ['-in_pssm', '-in_msa'] as const) };
   }).queryFile;
   const database = f.optional(run, where, 'database', (v, w) => checkDatabase(f, v, w)).database;
-  // The words that buildArgv (domain/argv.ts) begins every argv with; a run is shown under the names that they give.
-  const flags = [queryFile?.flag ?? '-query', database === undefined ? '-subject' : '-db'];
-  if (argv.length < 5 || argv[0] !== program || argv[1] !== flags[0] || argv[3] !== flags[1]) {
-    f.fail(at('argv'), `does not begin with "${program} ${flags[0]} <name> ${flags[1]} <name>"`);
-  }
-  const queryName = queryFile?.name ?? query.name;
-  if (argv[2] !== queryName) f.fail(at('argv[2]'), `is not the query's name ${quoted(queryName)}`);
-  if (database === undefined && argv[4] !== subject.name) f.fail(at('argv[4]'), `is not the subject's name ${quoted(subject.name)}`);
-  if (queryFile !== undefined && query.records.id.length > 0) f.fail(at('query.records'), `is not empty in a run of ${queryFile.flag}`);
-  if (database !== undefined && subject.records.id.length > 0) f.fail(at('subject.records'), 'is not empty in a run of -db');
+  // A run is shown under the names of its argv. A run of a search strategy file may take an input from the file instead.
+  if (argv[0] !== program) f.fail(at('argv'), `does not begin with "${program}"`);
+  const named = (flag: string, name: string, what: string) => {
+    const k = argv.indexOf(flag);
+    if (k < 0 ? run.strategy === undefined && run.prints === undefined : argv[k + 1] !== name) f.fail(at('argv'), `does not give the ${what}'s name ${quoted(name)} after ${flag}`);
+  };
+  named(queryFile?.flag ?? '-query', queryFile?.name ?? query.name, 'query');
+  if (database === undefined) named('-subject', subject.name, 'subject');
+  else if (!argv.includes('-db') && run.strategy === undefined) f.fail(at('argv'), 'has no -db in a run of a database');
+  const recordsOf = (input: SessionInput) => tables[input.records - 1]!.records;
+  if (queryFile !== undefined && recordsOf(query) > 0) f.fail(at('query.records'), `is not empty in a run of ${queryFile.flag}`);
+  if (database !== undefined && recordsOf(subject) > 0) f.fail(at('subject.records'), 'is not empty in a run of -db');
   const prints = f.optional(run, where, 'prints', (v, w) => (isPrintedKind(v) ? v : f.fail(w, 'is not "help" or "version"')));
   const printed = f.optional(run, where, 'printed', f.count);
   if ('printed' in printed && !('prints' in prints)) f.fail(at('printed'), 'is given for a run that searched');
@@ -429,24 +430,19 @@ function* checkRun(f: Fields, value: unknown, where: string): Steps<SessionRun> 
     ...(database === undefined ? {} : { database }),
     ...f.optional(run, where, 'filteringDb', (v, w) => checkDatabase(f, v, w)),
     ...f.optional(run, where, 'windowMasker', (v, w): SessionCountsFile => {
-      const file = f.object(v, w, ['name', 'size', 'lastModified'], ['origin']);
+      const file = f.object(v, w, ['name', 'size', 'lastModified', 'ends'], ['origin']);
       return {
         name: f.name(file.name, `${w}.name`),
         size: f.count(file.size, `${w}.size`),
         lastModified: f.count(file.lastModified, `${w}.lastModified`),
+        ends: f.sha256(file.ends, `${w}.ends`),
         ...f.optional(file, w, 'origin', (o, p) => checkCountsOrigin(f, o, p)),
       };
     }),
-    ...f.optional(run, where, 'conffile', (v, w): ConffileSnapshot => {
-      const file = f.object(v, w, ['name', 'fileName', 'size', 'sha256']);
-      return {
-        name: f.name(file.name, `${w}.name`),
-        fileName: f.name(file.fileName, `${w}.fileName`),
-        size: f.count(file.size, `${w}.size`),
-        sha256: f.sha256(file.sha256, `${w}.sha256`),
-      };
-    }),
-    record: yield* checkRecord(f, run.record, at('record'), query.records, subject.records),
+    ...f.optional(run, where, 'optionFiles', (v, w) => f.list(v, w, limits.parts, (item, i) => checkOptionFile(f, item, i))),
+    ...f.optional(run, where, 'conffile', (v, w) => checkNamedFile(f, v, w)),
+    ...f.optional(run, where, 'strategy', (v, w) => checkNamedFile(f, v, w)),
+    record: checkRecord(f, run.record, at('record'), tables, recordsOf(subject)),
     result: checkResult(f, run.result, at('result'), checkedBlocks),
     blocks: checkedBlocks,
     files: f.list(run.files, at('files'), limits.parts, (v, w): SessionRunFile => {
@@ -458,6 +454,27 @@ function* checkRun(f: Fields, value: unknown, where: string): Steps<SessionRun> 
       };
     }),
     ...printed,
+  };
+}
+
+/** The mark of a file that the run read by the name of an option (`FileMark`). */
+function checkOptionFile(f: Fields, value: unknown, where: string): OptionFileSnapshot {
+  const file = f.object(value, where, ['flag', 'name', 'size', 'sha256']);
+  return {
+    flag: f.name(file.flag, `${where}.flag`),
+    name: f.name(file.name, `${where}.name`),
+    size: f.count(file.size, `${where}.size`),
+    sha256: f.sha256(file.sha256, `${where}.sha256`),
+  };
+}
+
+function checkNamedFile(f: Fields, value: unknown, where: string): NamedFileSnapshot {
+  const file = f.object(value, where, ['name', 'fileName', 'size', 'sha256']);
+  return {
+    name: f.name(file.name, `${where}.name`),
+    fileName: f.name(file.fileName, `${where}.fileName`),
+    size: f.count(file.size, `${where}.size`),
+    sha256: f.sha256(file.sha256, `${where}.sha256`),
   };
 }
 
@@ -496,28 +513,30 @@ function checkGroup(f: Fields, value: unknown, where: string): SessionGroup {
 }
 
 function checkDatabase(f: Fields, value: unknown, where: string): SessionDatabase {
-  const db = f.object(value, where, ['name', 'kind', 'fileCount', 'totalBytes', 'taxdb', 'sqlite'], ['folder', 'blastdbEnv', 'filterFiles']);
+  const db = f.object(value, where, ['name', 'kind', 'fileCount', 'totalBytes', 'files', 'taxdb', 'sqlite'], ['folder', 'blastdbEnv', 'filterFiles']);
   return {
     name: f.name(db.name, `${where}.name`),
     ...f.optional(db, where, 'folder', f.words),
     kind: f.oneOf(db.kind, `${where}.kind`, ['nucleotide', 'protein'] as const),
     fileCount: f.count(db.fileCount, `${where}.fileCount`),
     totalBytes: f.count(db.totalBytes, `${where}.totalBytes`),
+    files: f.list(db.files, `${where}.files`, f.limits.parts, (item, i) => {
+      const file = f.object(item, i, ['name', 'size', 'lastModified']);
+      return { name: f.name(file.name, `${i}.name`), size: f.count(file.size, `${i}.size`), lastModified: f.count(file.lastModified, `${i}.lastModified`) };
+    }),
     taxdb: f.boolean(db.taxdb, `${where}.taxdb`),
     sqlite: f.boolean(db.sqlite, `${where}.sqlite`),
     ...f.optional(db, where, 'blastdbEnv', f.words),
     ...f.optional(db, where, 'filterFiles', (v, w) =>
-      f.list(v, w, f.limits.parts, (item, i) => {
-        const file = f.object(item, i, ['flag', 'name', 'size']);
-        return { flag: f.name(file.flag, `${i}.flag`), name: f.name(file.name, `${i}.name`), size: f.count(file.size, `${i}.size`) };
-      }),
+      f.list(v, w, f.limits.parts, (item, i) => checkOptionFile(f, item, i)),
     ),
   };
 }
 
 function checkCountsOrigin(f: Fields, value: unknown, where: string): CountsOrigin {
+  const known = (origin: Record<string, unknown>) => f.optional(origin, where, 'sha256', f.sha256);
   if ((value as { readonly kind?: unknown } | null)?.kind === 'made') {
-    const origin = f.object(value, where, ['kind', 'taxid', 'made']);
+    const origin = f.object(value, where, ['kind', 'taxid', 'made'], ['sha256']);
     const at = `${where}.made`;
     const made = f.object(origin.made, at, ['run', 'argv', 'inputs', 'engineBuild', 'madeAt']);
     return {
@@ -533,23 +552,26 @@ function checkCountsOrigin(f: Fields, value: unknown, where: string): CountsOrig
         engineBuild: f.words(made.engineBuild, `${at}.engineBuild`),
         madeAt: f.count(made.madeAt, `${at}.madeAt`),
       },
+      ...known(origin),
     };
   }
-  const origin = f.object(value, where, ['kind', 'taxid', 'url', 'lastModified']);
+  const origin = f.object(value, where, ['kind', 'taxid', 'url', 'lastModified'], ['sha256']);
   return {
     kind: f.oneOf(origin.kind, `${where}.kind`, ['downloaded'] as const),
     taxid: f.count(origin.taxid, `${where}.taxid`),
     url: f.words(origin.url, `${where}.url`),
     lastModified: f.words(origin.lastModified, `${where}.lastModified`),
+    ...known(origin),
   };
 }
 
-function* checkRecord(f: Fields, value: unknown, where: string, query: SessionRecords, subject: SessionRecords): Steps<SessionRunRecord> {
+function checkRecord(f: Fields, value: unknown, where: string, tables: readonly SessionTable[], ownSubjects: number): SessionRunRecord {
   const record = f.object(value, where, [], [
     'runtimePath',
     'threads',
     'fallbackReason',
     'engineBuild',
+    'program',
     'runtimeGeneration',
     'memory',
     'subjectRetained',
@@ -560,34 +582,33 @@ function* checkRecord(f: Fields, value: unknown, where: string, query: SessionRe
     'phaseTimes',
     'endedAt',
     'readRecords',
+    'databaseListApplied',
   ]);
-  let readRecords: { query?: SessionRecords; subject?: SessionRecords } | undefined;
-  if (Object.hasOwn(record, 'readRecords')) {
-    const read = f.object(record.readRecords, `${where}.readRecords`, [], ['query', 'subject']);
-    readRecords = {};
-    for (const role of ['query', 'subject'] as const) {
-      if (Object.hasOwn(read, role)) readRecords[role] = yield* checkRecords(f, read[role], `${where}.readRecords.${role}`);
-    }
-  }
-  let shownIds: SessionRunRecord['shownIds'];
-  if (Object.hasOwn(record, 'shownIds')) {
-    const at = `${where}.shownIds`;
-    const shown = f.object(record.shownIds, at, ['query', 'subject'], ['subjectLengths']);
-    const subjects = (readRecords?.subject ?? subject).id.length;
-    shownIds = {
-      query: yield* checkIds(f, shown.query, `${at}.query`, (readRecords?.query ?? query).id.length),
-      subject: yield* checkIds(f, shown.subject, `${at}.subject`, subjects),
-      ...f.optional(shown, at, 'subjectLengths', (v, w) => {
-        const lengths = f.object(v, w, [], Object.keys((v ?? {}) as object));
-        return Object.fromEntries(
-          Object.entries(lengths).map(([key, length]) => {
-            if (!/^(0|[1-9]\d{0,9})$/.test(key) || Number(key) >= subjects) f.fail(w, `names subject record ${quoted(key)}, but the run has ${subjects}`);
-            return [key, f.count(length, `${w}.${key}`)];
-          }),
-        ) as Readonly<Record<number, number>>;
+  const table = (v: unknown, w: string) => f.position(v, w, tables.length, 'record tables');
+  const { readRecords } = f.optional(record, where, 'readRecords', (v, w) => {
+    const read = f.object(v, w, [], ['query', 'subject']);
+    return { ...f.optional(read, w, 'query', (t, p) => keysTable(f, t, p, tables)), ...f.optional(read, w, 'subject', (t, p) => keysTable(f, t, p, tables)) };
+  });
+  const subjects = readRecords?.subject === undefined ? ownSubjects : tables[readRecords.subject - 1]!.records;
+  /** Values of subject records, by their positions. */
+  const bySubject = <T>(read: Read<T>): Read<Readonly<Record<number, T>>> => (v, w) => {
+    const values = f.object(v, w, [], Object.keys((v ?? {}) as object));
+    return Object.fromEntries(
+      Object.entries(values).map(([key, one]) => {
+        if (!/^(0|[1-9]\d{0,9})$/.test(key) || Number(key) >= subjects) f.fail(w, `names subject record ${quoted(key)}, but the run has ${subjects}`);
+        return [key, read(one, `${w}.${key}`)];
       }),
+    );
+  };
+  const { shownIds } = f.optional(record, where, 'shownIds', (v, w) => {
+    const ids = f.object(v, w, ['query', 'subject'], ['foundIds', 'subjectLengths']);
+    return {
+      query: table(ids.query, `${w}.query`),
+      subject: table(ids.subject, `${w}.subject`),
+      ...f.optional(ids, w, 'foundIds', bySubject((id, p) => f.text(id, p, f.limits.idChars))),
+      ...f.optional(ids, w, 'subjectLengths', bySubject(f.count)),
     };
-  }
+  });
   const object = <T>(key: string, required: readonly string[], optional: readonly string[], read: (o: Record<string, unknown>, w: string) => T) =>
     f.optional(record, where, key, (v, w) => read(f.object(v, w, required, optional), w));
   return {
@@ -595,6 +616,7 @@ function* checkRecord(f: Fields, value: unknown, where: string, query: SessionRe
     ...f.optional(record, where, 'threads', f.positive),
     ...f.optional(record, where, 'fallbackReason', f.words),
     ...f.optional(record, where, 'engineBuild', f.words),
+    ...f.optional(record, where, 'program', (v, w) => f.oneOf(v, w, PROGRAM_IDS)),
     ...f.optional(record, where, 'runtimeGeneration', f.count),
     ...object('memory', ['linearBytesBefore', 'linearBytesAfter', 'instanceRuns'], [], (m, w) => ({
       linearBytesBefore: f.count(m.linearBytesBefore, `${w}.linearBytesBefore`),
@@ -604,13 +626,14 @@ function* checkRecord(f: Fields, value: unknown, where: string, query: SessionRe
     ...f.optional(record, where, 'subjectRetained', f.boolean),
     ...f.optional(record, where, 'messages', (v, w) => (isMessagePlace(v) ? v : f.fail(w, 'is not a place of messages'))),
     ...(shownIds === undefined ? {} : { shownIds }),
-    ...object('windowMasker', ['name', 'size', 'sha256', 'retained', 'loadMs'], ['origin'], (use, w): CountsUse & { readonly origin?: CountsOrigin } => {
+    ...object('windowMasker', ['name', 'size', 'sha256', 'ends', 'retained', 'loadMs'], ['origin'], (use, w): CountsUse & { readonly origin?: CountsOrigin } => {
       const { loadMs } = use;
       if (typeof loadMs !== 'number' || !Number.isFinite(loadMs) || loadMs < 0) f.fail(`${w}.loadMs`, 'is not a number of 0 or more');
       return {
         name: f.name(use.name, `${w}.name`),
         size: f.count(use.size, `${w}.size`),
         sha256: f.sha256(use.sha256, `${w}.sha256`),
+        ends: f.sha256(use.ends, `${w}.ends`),
         retained: f.boolean(use.retained, `${w}.retained`),
         loadMs,
         ...f.optional(use, w, 'origin', (o, p) => checkCountsOrigin(f, o, p)),
@@ -624,12 +647,20 @@ function* checkRecord(f: Fields, value: unknown, where: string, query: SessionRe
     })),
     ...f.optional(record, where, 'endedAt', f.count),
     ...(readRecords === undefined ? {} : { readRecords }),
+    ...f.optional(record, where, 'databaseListApplied', f.boolean),
   } as SessionRunRecord;
 }
 
-function* checkInput(f: Fields, value: unknown, where: string): Steps<SessionInput> {
-  const input = f.object(value, where, ['name', 'sha256', 'size', 'records'], ['assembled', 'from']);
-  const records = yield* checkRecords(f, input.records, `${where}.records`);
+/** The position of a table that has the lengths of its records. */
+function keysTable(f: Fields, value: unknown, where: string, tables: readonly SessionTable[]): number {
+  const at = f.position(value, where, tables.length, 'record tables');
+  if (!tables[at - 1]!.lengths) f.fail(where, `is ${at}, a table without the lengths of its records`);
+  return at;
+}
+
+function checkInput(f: Fields, value: unknown, where: string, inputs: readonly SessionText[], tables: readonly SessionTable[]): SessionInput {
+  const input = f.object(value, where, ['name', 'text', 'records'], ['plainName', 'reader', 'assembled', 'from']);
+  const records = keysTable(f, input.records, `${where}.records`, tables);
   const from = f.optional(input, where, 'from', (v, w) =>
     f.list(v, w, f.limits.parts, (item, i): InputPart => {
       const part = f.object(item, i, ['name', 'records', 'leftOut', 'leftOutCount']);
@@ -644,116 +675,43 @@ function* checkInput(f: Fields, value: unknown, where: string): Steps<SessionInp
   );
   if (from.from !== undefined) {
     const held = from.from.reduce((sum, part) => sum + part.records, 0);
-    if (held !== records.id.length) f.fail(`${where}.from`, `holds ${held} records, but ${where}.records lists ${records.id.length}`);
+    const listed = tables[records - 1]!.records;
+    if (held !== listed) f.fail(`${where}.from`, `holds ${held} records, but table ${records} has ${listed}`);
   }
   return {
     name: f.name(input.name, `${where}.name`),
-    sha256: f.sha256(input.sha256, `${where}.sha256`),
-    size: f.count(input.size, `${where}.size`),
+    ...f.optional(input, where, 'plainName', f.name),
+    text: f.position(input.text, `${where}.text`, inputs.length, 'inputs'),
     records,
+    ...f.optional(input, where, 'reader', (v, w): FastaReader => {
+      const reader = f.object(v, w, ['program', 'role', 'dataLoaders', 'parseDeflines']);
+      return {
+        program: f.oneOf(reader.program, `${w}.program`, PROGRAM_IDS),
+        role: f.oneOf(reader.role, `${w}.role`, ['query', 'subject'] as const),
+        dataLoaders: f.boolean(reader.dataLoaders, `${w}.dataLoaders`),
+        parseDeflines: f.boolean(reader.parseDeflines, `${w}.parseDeflines`),
+      };
+    }),
     ...f.optional(input, where, 'assembled', f.yes),
     ...from,
   };
 }
 
-function* checkRecords(f: Fields, value: unknown, where: string): Steps<SessionRecords> {
-  const table = f.object(value, where, ['id', 'length']);
-  const lengths = f.array(table.length, `${where}.length`, MOST_HSP_RECORDS);
-  const id = yield* checkIds(f, table.id, `${where}.id`, lengths.length);
-  for (let k = 0; k < lengths.length; k++) {
-    if (k > 0 && k % ITEMS_PER_STEP === 0) yield;
-    const length = lengths[k];
-    // The path is built only on a failure: a table may have a million records.
-    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0) f.count(length, `${where}.length[${k}]`);
-  }
-  yield* freezeLong(f, lengths);
-  return { id, length: lengths as readonly number[] };
-}
-
-/** A list of `count` IDs. */
-function* checkIds(f: Fields, value: unknown, where: string, count: number): Steps<readonly string[]> {
-  const ids = f.array(value, where, MOST_HSP_RECORDS);
-  if (ids.length !== count) f.fail(where, `has ${ids.length} items, but the run has ${count} such records`);
-  for (let k = 0; k < ids.length; k++) {
-    if (k > 0 && k % ITEMS_PER_STEP === 0) yield;
-    if (typeof ids[k] !== 'string' || (ids[k] as string).length > f.limits.idChars) f.text(ids[k], `${where}[${k}]`, f.limits.idChars);
-  }
-  yield* freezeLong(f, ids);
-  return ids as readonly string[];
-}
-
-/** Freezes a column; a long one in a step of its own, and `deepFreeze` then passes it by. */
-function* freezeLong(f: Fields, column: readonly unknown[]): Steps<void> {
-  if (column.length >= ITEMS_PER_STEP) {
-    yield;
-    f.frozen.add(column);
-  }
-  Object.freeze(column);
-}
-
 /**
- * Checks a parsed candidates block against the manifest and returns the candidates in their order: each names a run of the
- * file that has HSP records and a query record of it, no HSP is there twice for one role, and the places are 0 to n - 1.
- * Whether the run has an HSP of that query, round and rank is known only from its records: the caller compares them.
+ * How many records a run searched for `role`: those that the engine read, or the one query of a PSSM or an alignment; undefined
+ * where the file does not say it: of a database, and of an input that a search strategy file gave.
  */
-export function checkCandidates(value: unknown, manifest: SessionManifest, limits: SessionLimits = SESSION_LIMITS): readonly SessionCandidate[] {
-  return runSteps(candidatesSteps(value, manifest, limits));
+export function searchedRecords({ tables }: SessionManifest, run: SessionRun, role: 'query' | 'subject'): number | undefined {
+  if (role === 'query' && run.queryFile !== undefined) return 1;
+  if (role === 'subject' && run.database !== undefined) return undefined;
+  const { records } = tables[(run.record.readRecords?.[role] ?? run[role].records) - 1]!;
+  return records === 0 && run.strategy !== undefined ? undefined : records;
 }
 
-export function* candidatesSteps(value: unknown, manifest: SessionManifest, limits: SessionLimits): Steps<readonly SessionCandidate[]> {
-  const f: Fields = new Fields('candidates block', limits);
-  const block = f.object(value, 'the candidates block', ['candidates']);
-  const items = f.array(block.candidates, 'candidates', limits.candidates);
-  const seen = new Map<string, number>();
-  const candidates = new Array<SessionCandidate>(items.length);
-  for (let i = 0; i < items.length; i++) {
-    if (i > 0 && i % ITEMS_PER_STEP === 0) yield;
-    const where = `candidates[${i}]`;
-    const item = f.object(items[i], where, ['run', 'query', 'round', 'rank', 'role', 'region', 'flanks', 'note', 'order']);
-    const position = f.positive(item.run, `${where}.run`);
-    const run = manifest.runs[position - 1];
-    if (run === undefined) f.fail(`${where}.run`, `is ${position}, but the file holds ${manifest.runs.length} runs`);
-    const { hitCount } = run.result;
-    const query = f.count(item.query, `${where}.query`);
-    const queries = searchedQueries(run);
-    if (query >= queries) f.fail(`${where}.query`, `is ${query}, beyond the ${queries} query records of run ${position} in the file`);
-    const round = f.count(item.round, `${where}.round`);
-    const rank = f.count(item.rank, `${where}.rank`);
-    if (round > MOST_HSP_RECORDS) f.fail(`${where}.round`, 'is not a round that a run can have');
-    if (rank >= hitCount) f.fail(`${where}.rank`, `is ${rank}, beyond the ${hitCount} HSP records of run ${position} in the file`);
-    const role = f.oneOf(item.role, `${where}.role`, ['query', 'subject'] as const);
-    const key = `${position}/${query}/${round}/${rank}/${role}`;
-    const twice = seen.get(key);
-    if (twice !== undefined) f.fail(where, `is the same HSP as candidates[${twice}]`);
-    seen.set(key, i);
-    const flanks = f.object(item.flanks, `${where}.flanks`, ['left', 'right']);
-    const order = f.count(item.order, `${where}.order`);
-    if (order >= items.length || candidates[order] !== undefined) {
-      f.fail(`${where}.order`, `is ${order}, which is outside 0 to ${items.length - 1} or the place of another candidate`);
-    }
-    candidates[order] = Object.freeze({
-      run: position,
-      query,
-      round,
-      rank,
-      role,
-      region: f.oneOf(item.region, `${where}.region`, ['hit', 'flanked', 'whole'] as const),
-      flanks: Object.freeze({ left: f.count(flanks.left, `${where}.flanks.left`), right: f.count(flanks.right, `${where}.flanks.right`) }),
-      note: f.text(item.note, `${where}.note`, limits.noteChars),
-      order,
-    });
-  }
-  return Object.freeze(candidates);
-}
-
-/** The query records that a run's HSP records may name: its records as the engine read them, or the one query of a PSSM or an alignment. */
-export const searchedQueries = (run: SessionRun): number =>
-  run.queryFile === undefined ? (run.record.readRecords?.query ?? run.query.records).id.length : 1;
-
-function deepFreeze<T>(value: T, frozen: WeakSet<object>): T {
-  if (typeof value === 'object' && value !== null && !frozen.has(value) && !Object.isFrozen(value)) {
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
     Object.freeze(value);
-    for (const item of Object.values(value)) deepFreeze(item, frozen);
+    for (const item of Object.values(value)) deepFreeze(item);
   }
   return value;
 }
@@ -763,31 +721,39 @@ export const quoted = (text: string): string => JSON.stringify(text.length > 40 
 
 // --- the blocks, and the writer -------------------------------------------------------------------
 
-/** A block of a run: a stored stream, the text that the run printed, or a file that it made (`files[file]`). */
-export type RunBlock =
-  | { readonly kind: 'stream'; readonly stream: SessionStream }
-  | { readonly kind: 'printed' }
-  | { readonly kind: 'file'; readonly file: number };
+/** A block that the page holds for all the runs (a text or a column of a record table, by its 1-based position), or one of a run. */
+export type SessionBlock =
+  | { readonly kind: 'input' | 'ids' | 'lengths'; readonly at: number }
+  | { readonly kind: 'stream'; readonly run: number; readonly stream: SessionStream }
+  | { readonly kind: 'printed'; readonly run: number }
+  | { readonly kind: 'file'; readonly run: number; readonly file: number };
 
 export interface PlacedBlock {
   /** The block's name in the file. */
   readonly name: string;
-  /** 1-based position of the run in the file. */
-  readonly run: number;
-  readonly block: RunBlock;
+  readonly block: SessionBlock;
   readonly length: number;
 }
 
+/** The blocks of the inputs and of the record tables, in the file's order. */
+export const sharedBlocks = ({ inputs, tables }: Pick<SessionManifest, 'inputs' | 'tables'>): readonly PlacedBlock[] => [
+  ...inputs.flatMap(({ size, held }, k) => (held ? [{ name: `input${k + 1}`, block: { kind: 'input' as const, at: k + 1 }, length: size }] : [])),
+  ...tables.flatMap(({ records, ids, lengths }, k) => [
+    { name: `table${k + 1}.ids`, block: { kind: 'ids' as const, at: k + 1 }, length: ids },
+    ...(lengths ? [{ name: `table${k + 1}.lengths`, block: { kind: 'lengths' as const, at: k + 1 }, length: records * 8 }] : []),
+  ]),
+];
+
 /** The blocks of the run at `position` (from 1), in the file's order. */
 export function runBlocks(run: SessionRun, position: number): readonly PlacedBlock[] {
-  const placed = (name: string, block: RunBlock, length: number): PlacedBlock => ({ name: `run${position}.${name}`, run: position, block, length });
+  const placed = (name: string, block: SessionBlock, length: number): PlacedBlock => ({ name: `run${position}.${name}`, block, length });
   return [
     ...SESSION_STREAMS.flatMap((stream) => {
       const length = run.blocks[stream];
-      return length === undefined ? [] : [placed(stream, { kind: 'stream', stream }, length)];
+      return length === undefined ? [] : [placed(stream, { kind: 'stream', run: position, stream }, length)];
     }),
-    ...(run.printed === undefined ? [] : [placed('printed', { kind: 'printed' }, run.printed)]),
-    ...run.files.map((file, k) => placed(`file${k + 1}`, { kind: 'file', file: k }, file.size)),
+    ...(run.printed === undefined ? [] : [placed('printed', { kind: 'printed', run: position }, run.printed)]),
+    ...run.files.map((file, k) => placed(`file${k + 1}`, { kind: 'file', run: position, file: k }, file.size)),
   ];
 }
 
@@ -795,49 +761,33 @@ export function runBlocks(run: SessionRun, position: number): readonly PlacedBlo
 export const SESSION_READ_BYTES = 1024 * 1024;
 
 /**
- * The bytes of a session file before gzip, in pieces. `read` gives the bytes [start, end) of a block of a run, at most
- * SESSION_READ_BYTES at once and in order. The manifest and the candidates pass the checks of a loaded file first, so that
- * nothing is written of a session that could not be loaded again.
+ * The bytes of a session file before gzip, in pieces. `read` gives the bytes [start, end) of a block, at most
+ * SESSION_READ_BYTES at once and in order, so that no block is held twice. The manifest passes the checks of a loaded file
+ * first, so that nothing is written of a session that could not be loaded again.
  */
 export async function* writeSession(
   manifest: SessionManifest,
-  candidates: readonly SessionCandidate[] | undefined,
   read: (block: PlacedBlock, start: number, end: number) => Promise<Uint8Array>,
-  options: { readonly limits?: SessionLimits; readonly pause?: () => Promise<void> } = {},
+  limits: SessionLimits = SESSION_LIMITS,
 ): AsyncGenerator<Uint8Array, void, void> {
-  const { limits = SESSION_LIMITS, pause = () => Promise.resolve() } = options;
-  const checked = await runStepsPaced(manifestSteps(manifest, limits), pause);
-  if (checked.candidates !== (candidates !== undefined)) throw new Error('the manifest and the candidates of the session do not agree');
-  if (candidates !== undefined) await runStepsPaced(candidatesSteps({ candidates }, checked, limits), pause);
+  const checked = checkManifest(manifest, limits);
   const text = new TextEncoder();
-  const json = (name: string, what: string, value: unknown, most: number): Uint8Array => {
-    const bytes = text.encode(JSON.stringify(value));
-    if (bytes.length > most) throw new SessionFileError(`The session cannot be saved: its ${what} take ${bytes.length} bytes, more than the ${most} of a session file.`);
-    return bytes;
-  };
-  const lists = [json(MANIFEST_BLOCK, 'lists of runs and records', checked, limits.manifestBytes)];
-  if (candidates !== undefined) lists.push(json(CANDIDATES_BLOCK, 'candidates and notes', { candidates }, limits.candidatesBytes));
-  const header = (name: string, length: number) => text.encode(`${name} ${length}\n`);
-  const lineEnd = text.encode('\n');
-  yield text.encode(`${SESSION_CONTAINER} ${SESSION_CONTAINER_VERSION}\n`);
-  yield header(MANIFEST_BLOCK, lists[0]!.length);
-  yield lists[0]!;
-  yield lineEnd;
-  for (const [k, run] of checked.runs.entries()) {
-    for (const block of runBlocks(run, k + 1)) {
-      yield header(block.name, block.length);
-      for (let start = 0; start < block.length; start += SESSION_READ_BYTES) {
-        const end = Math.min(block.length, start + SESSION_READ_BYTES);
-        const bytes = await read(block, start, end);
-        if (bytes.length !== end - start) throw new Error(`block ${block.name} gave ${bytes.length} bytes for [${start}, ${end})`);
-        yield bytes;
-      }
-      yield lineEnd;
-    }
+  const lists = text.encode(JSON.stringify(checked));
+  if (lists.length > limits.manifestBytes) {
+    throw new SessionFileError(`The session cannot be saved: its list of runs takes ${lists.length} bytes, more than the ${limits.manifestBytes} of a session file.`);
   }
-  if (lists[1] !== undefined) {
-    yield header(CANDIDATES_BLOCK, lists[1].length);
-    yield lists[1];
+  const lineEnd = text.encode('\n');
+  yield text.encode(`${SESSION_CONTAINER} ${SESSION_CONTAINER_VERSION}\n${MANIFEST_BLOCK} ${lists.length}\n`);
+  yield lists;
+  yield lineEnd;
+  for (const block of [...sharedBlocks(checked), ...checked.runs.flatMap((run, k) => runBlocks(run, k + 1))]) {
+    yield text.encode(`${block.name} ${block.length}\n`);
+    for (let start = 0; start < block.length; start += SESSION_READ_BYTES) {
+      const end = Math.min(block.length, start + SESSION_READ_BYTES);
+      const bytes = await read(block, start, end);
+      if (bytes.length !== end - start) throw new Error(`block ${block.name} gave ${bytes.length} bytes for [${start}, ${end})`);
+      yield bytes;
+    }
     yield lineEnd;
   }
   yield text.encode(`${SESSION_END}\n`);

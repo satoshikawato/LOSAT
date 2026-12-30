@@ -1,7 +1,8 @@
 // Run records (plan §5.2). A RunSnapshot is fixed when a job is queued and never
 // changes; what actually happened is appended to the RunRecord.
-import type { CountsFile, CountsUse, MessagePlace, PrintedKind, ProgramId, RecordKey, RunFile, SequenceKind, ShownIds } from 'losat/domain';
+import { recordKeyAt, type CountsFile, type CountsUse, type FastaReader, type MessagePlace, type PrintedKind, type ProgramId, type RecordKey, type RecordKeys, type RunFile, type SequenceKind, type ShownIds } from 'losat/domain';
 import type { CountsOrigin } from './counts';
+import type { DatabaseFileMark, FileMark } from './run-file';
 import type { ToolId, ToolStage } from './tools';
 
 export type RunStatus =
@@ -35,6 +36,8 @@ export interface InputSnapshot {
    * name of a file that the page offers with the run (`from`), whose bytes are exactly `bytes`.
    */
   readonly name: string;
+  /** The name that a compressed file of the user's has when it is decompressed (`q.fa` of `q.fa.gz`); absent for every other input. */
+  readonly plainName?: string;
   /**
    * What the input is made of when it is not one file of the user's as given: pasted text, several inputs searched together,
    * or a file with records left out. Absent where `name` is the user's file, whose bytes `bytes` are (line WQA's D22).
@@ -44,20 +47,27 @@ export interface InputSnapshot {
   readonly bytes: Uint8Array;
   /** Lower-case hex SHA-256 of `bytes`. */
   readonly sha256: string;
+  /** Of a run of a session file saved without its sequences: `bytes` is empty, and this input of `sha256` had so many. */
+  readonly notHeld?: { readonly size: number };
   /**
    * Dataset revisions whose included records made up `bytes`, in order: ids only (the engine's
    * retained-subject key). The data layer may have dropped them since (SURVEY #15); `bytes` and
    * `records` are the run's input.
    */
   readonly revisionIds: readonly string[];
-  /** ID and length of each record from the per-file record tables; the engine checks them at `register`. */
-  readonly records: readonly RecordKey[];
+  /** ID and length of each record from the per-file record tables, as columns; the engine checks them at `register`. */
+  readonly records: RecordKeys;
   /**
    * Where each of `records` starts and ends in `bytes` (`header_offset` and `end_offset` of the index scan, in `bytes`),
    * to read its letters after the run (domain/extraction.ts). Absent for an input without FASTA records.
    */
   readonly recordStarts?: Float64Array;
   readonly recordEnds?: Float64Array;
+  /**
+   * The engine's reader of the input for the command's program. Those letters are read with it, for the program that searched
+   * (`searchedProgram`; application/residues.ts). Absent as they are.
+   */
+  readonly reader?: FastaReader;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Absent for a single unmodified source.
@@ -71,6 +81,11 @@ export interface InputSnapshot {
  * run does (the file of a taxonomy ID is kept by the browser, and the run reads it from there).
  */
 export interface CountsSnapshot extends CountsFile {
+  /**
+   * Lower-case hex SHA-256 of the ends of the file (`countsEnds`) at "Run LOSAT". Until the run has completed only this tells the
+   * file from one that changed on the disk: Firefox keeps the old size and time of such a file.
+   */
+  readonly ends: string;
   /** For `-window_masker_taxid`: where the file was downloaded from. */
   readonly origin?: CountsOrigin;
 }
@@ -82,13 +97,13 @@ export interface CountsRecord extends CountsUse {
 }
 
 /**
- * The registry file of `-conffile` (Additional options; line RG E1w-3b), read when the run was
- * submitted: the run registers its bytes under the name that the argv gives, whatever the chosen
- * file is called. The coordinator holds the bytes until the run ends; the snapshot keeps what tells
+ * The registry file of `-conffile` (line RG E1w-3b) or the search strategy file of `-import_search_strategy` (Additional
+ * options), read when the run was submitted: the run registers its bytes under the name that the argv gives, whatever the
+ * chosen file is called. The coordinator holds the bytes until the run ends; the snapshot keeps what tells
  * the file: its names, its size and its SHA-256.
  */
-export interface ConffileSnapshot {
-  /** The name that the argv's `-conffile` gives (the engine's start reads it). */
+export interface NamedFileSnapshot {
+  /** The name that the argv's option gives. */
   readonly name: string;
   /** The name of the file that the user chose. */
   readonly fileName: string;
@@ -98,11 +113,12 @@ export interface ConffileSnapshot {
   readonly sha256: string;
 }
 
-/** Metadata of one database filter list file (`-seqidlist`, `-taxidlist`, etc.) mounted for a `-db` run. */
-export interface DatabaseFilterFileSnapshot {
+/**
+ * Metadata of the file of one option that a run read from its directory: a database filter list (`-seqidlist`, `-taxidlist`,
+ * etc.) or a file of the program's own (PSIBLAST's `-phi_pattern`).
+ */
+export interface OptionFileSnapshot extends FileMark {
   readonly flag: string;
-  readonly name: string;
-  readonly size: number;
 }
 
 /** Metadata of a local BLAST database (`-db` or BLASTN `-filtering_db`) fixed when a run is queued. */
@@ -116,6 +132,8 @@ export interface DatabaseSnapshot {
   readonly kind: SequenceKind;
   readonly fileCount: number;
   readonly totalBytes: number;
+  /** What tells the files that the user chose for it from those of another database (`isRunDatabase`). */
+  readonly files: readonly DatabaseFileMark[];
   readonly taxdb: boolean;
   readonly sqlite: boolean;
   /**
@@ -124,16 +142,14 @@ export interface DatabaseSnapshot {
    * (EngineRunRequest.blastdb; `AssembledSearchDirectory.blastdbEnv`).
    */
   readonly blastdbEnv?: string;
-  readonly filterFiles?: readonly DatabaseFilterFileSnapshot[];
+  readonly filterFiles?: readonly OptionFileSnapshot[];
   /** The number of the makeblastdb run that made the database, when it came from one ("Use as Database (-db)", `Make database`). */
   readonly madeBy?: number;
 }
 
 /** Metadata of a file-based query (`-in_pssm` or `-in_msa`) fixed when a run is queued. */
-export interface QueryFileSnapshot {
+export interface QueryFileSnapshot extends FileMark {
   readonly flag: '-in_pssm' | '-in_msa';
-  readonly name: string;
-  readonly size: number;
 }
 
 export interface RunSnapshot {
@@ -157,6 +173,8 @@ export interface RunSnapshot {
   readonly query: InputSnapshot;
   /** Present when the run used a PSSM (`-in_pssm`) or MSA (`-in_msa`) file query instead of FASTA `-query`. */
   readonly queryFile?: QueryFileSnapshot;
+  /** The files of the program's own options (`-phi_pattern`); absent without one. The counts are `windowMasker`. */
+  readonly optionFiles?: readonly OptionFileSnapshot[];
   readonly subject: InputSnapshot;
   /** Present when the run searched a local BLAST database (`-db`); absent for `-subject` FASTA runs. */
   readonly database?: DatabaseSnapshot;
@@ -166,7 +184,9 @@ export interface RunSnapshot {
   /** The counts file of `-window_masker_db`; absent without the option (BLASTN only). */
   readonly windowMasker?: CountsSnapshot;
   /** The registry file of the argv's `-conffile`, when one was chosen. */
-  readonly conffile?: ConffileSnapshot;
+  readonly conffile?: NamedFileSnapshot;
+  /** The search strategy file of the argv's `-import_search_strategy`, when one was chosen: the search's options, and its task, are the file's. */
+  readonly strategy?: NamedFileSnapshot;
   /** The argv has `-dryrun` (the engine's start says so): the run reads the arguments and the settings and searches nothing. */
   readonly dryRun?: true;
   /**
@@ -194,6 +214,12 @@ export interface RunRecord {
   readonly threads?: number;
   readonly fallbackReason?: string;
   readonly engineBuild?: string;
+  /**
+   * The program that searched, as the run's own report names it (`programOfReport`), of a run whose options a search strategy
+   * file gave (`RunSnapshot.strategy`): it is the file's, which can be another one than the argv's. Read when the run ends;
+   * `searchedProgram` is what asks for it.
+   */
+  readonly program?: ProgramId;
   /** The engine runtime (Engine worker) that ran the search; it changes after a cancel. */
   readonly runtimeGeneration?: number;
   /** Linear memory of the engine instance around the search (plan §5.5). */
@@ -243,20 +269,46 @@ export interface RunRecord {
    * per-file record tables (`InputSnapshot.records`; line WQA's D17). Absent when they agree.
    */
   readonly readRecords?: {
-    readonly query?: readonly RecordKey[];
-    readonly subject?: readonly RecordKey[];
+    readonly query?: RecordKeys;
+    readonly subject?: RecordKeys;
   };
+  /**
+   * A run of `-db`: whether the argv's list (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine that
+   * applied it said (ABI v2 §9 *database*; `RuntimeInfo.databaseListApplied`). It decides which definition line of a
+   * database sequence gives the title that the run's outputs show, and so the title that the files written from the run
+   * give it. Absent for a run of `-subject` and for a run saved before the engine said it.
+   */
+  readonly databaseListApplied?: boolean;
+}
+
+/**
+ * The program that searches in a run: the argv's, or, of a run with a search strategy file, the one that its report names
+ * (`RunRecord.program`), and undefined until that is read. What the results show of the run (its name, the kinds and units
+ * of its sequences, the formats that can be made of it) is this program's; the command, and what the form had, are the argv's.
+ */
+export function searchedProgram(run: { readonly snapshot: RunSnapshot; readonly record: RunRecord }): ProgramId | undefined {
+  return run.snapshot.strategy === undefined || run.snapshot.prints !== undefined ? run.snapshot.program : run.record.program;
 }
 
 /**
  * The records that a run actually searched for `role`: the engine's own reading when an assembled
- * input read differently as one file (`RunRecord.readRecords`), otherwise the snapshot's record table.
+ * input, or an input that the program of a search strategy file read, was read differently (`RunRecord.readRecords`), otherwise the snapshot's record table.
  */
 export function runInputRecords(
   run: { readonly snapshot: RunSnapshot; readonly record: RunRecord },
   role: 'query' | 'subject',
-): readonly RecordKey[] {
+): RecordKeys {
   return run.record.readRecords?.[role] ?? run.snapshot[role].records;
+}
+
+/** Record `index` of what a run searched for `role` (`runInputRecords`), if the run has it: made when it is read. */
+export function runInputRecord(
+  run: { readonly snapshot: RunSnapshot; readonly record: RunRecord },
+  role: 'query' | 'subject',
+  index: number,
+): RecordKey | undefined {
+  const records = runInputRecords(run, role);
+  return Number.isInteger(index) && index >= 0 && index < records.count ? recordKeyAt(records, index) : undefined;
 }
 
 export function isTerminal(status: RunStatus): boolean {
@@ -272,6 +324,12 @@ export type ToolFileOrigin =
   | { readonly kind: 'combined'; readonly parts: readonly string[] }
   | { readonly kind: 'made'; readonly runNumber: number }
   | { readonly kind: 'archive'; readonly runNumber: number }
+  /**
+   * A file given to search run `runNumber` that the run keeps with its archive (its database, filter lists, -filtering_db,
+   * registry file), under the name that the search gave it: Format Archive's run on that run's archive is given it, as a
+   * format made from the archive is. Whether the formatter opens it is not known: Run details says where it comes from.
+   */
+  | { readonly kind: 'given'; readonly runNumber: number }
   | { readonly kind: 'saved'; readonly taxid: number };
 
 /** Metadata of one file placed in a tool run's working directory (for Run details). */
@@ -306,6 +364,11 @@ export interface ToolRunSnapshot {
   readonly prints?: PrintedKind;
   /** A masking run's `-outfmt` default from `-xmlhelp`, kept for the run's mask data (`domain/tool-argv.ts` `maskDataName`). */
   readonly outfmtDefault?: string;
+  /**
+   * The `BLASTDB` of the run's command (`BLASTDB=<folders> losat blast_formatter …`): that of the search of this session
+   * whose archive Format Archive reads (`DatabaseSnapshot.blastdbEnv`), which the run's engine has too (ToolRunOptions.blastdb).
+   */
+  readonly blastdb?: string;
   readonly queuedAt: number;
   readonly group?: RunGroup;
 }

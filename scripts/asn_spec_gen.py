@@ -8,8 +8,10 @@ the closure of the types that the root types reach (by default NCBI-ScoreMat's
 NCBI-BlastDL's `Blast-db-mask-info`, the mask file of makeblastdb `-mask_data`,
 NCBI-BlastDL's `Blast-def-line-set`, the binary definition lines of makeprofiledb, and
 NCBI-Blast4's `Blast4-archive`, `Blast4-request` and `Blast4-get-search-strategy-reply`, the
-BLAST archive of `-outfmt 11`, the input of `losat rpsbproc` and the search strategy files), and
-writes the table that LOSAT's ASN.1 reader runs on (`report::serial::asn_types`). Its companion
+BLAST archive of `-outfmt 11`, the input of `losat rpsbproc` and the search strategy files, and
+NCBI-Seqfeat's `Genetic-code-table`, NCBI-SeqCode's `Seq-code-set` and NCBI-BlastOutput's
+`BlastOutput`, classes that NCBI's typed-reader programs have built when they read a
+`:OtherType` value), and writes the table that LOSAT's ASN.1 reader runs on (`report::serial::asn_types`). Its companion
 check,
 `asn_spec_check.py`, compares the table with the type information that NCBI's datatool generated
 (`*_.cpp`, `*_.hpp`) and must pass whenever the table is regenerated.
@@ -839,6 +841,15 @@ DEFAULT_ROOTS = [
     ("NCBI-Blast4", "Blast4-archive"),
     ("NCBI-Blast4", "Blast4-request"),
     ("NCBI-Blast4", "Blast4-get-search-strategy-reply"),
+    # Not read by any LOSAT reader as a root, but classes that NCBI's typed-reader programs have
+    # built before or while they read (`Built`): CBlastOptions' genetic-code singleton
+    # (psiblast and tblastn `-in_pssm`) and blast_formatter's formatting of an archive
+    # (Genetic-code-table, Seq-code-set and the code and map tables they reach; BlastOutput and
+    # its members after an `-outfmt 5` archive). A `:OtherType` value of those classes is read as
+    # that class, so its in-value error matches NCBI's.
+    ("NCBI-Seqfeat", "Genetic-code-table"),
+    ("NCBI-SeqCode", "Seq-code-set"),
+    ("NCBI-BlastOutput", "BlastOutput"),
 ]
 
 

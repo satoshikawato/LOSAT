@@ -2,10 +2,11 @@
 // and the temporary storage of one working session, and it outlives Engine workers. It also
 // keeps the saved copies of Example sets (OPFS examples/, line WF-2).
 // Only this worker uses OPFS synchronous access handles. It holds its own instance of the
-// serial reactor, separate from the Engine worker's, for the index scan, the input check and the
-// engine's describe/start/validate (web/packages/losat/src/infra/reactor/control.ts); the inflation of compressed sources
-// and of downloaded Example sets (the package's src/infra/reactor/inflater.ts) runs on an instance of its own
-// for each file, dropped at its end. This module is the worker's composition root.
+// serial reactor, separate from the Engine worker's, for the engine's describe/start/validate
+// (web/packages/losat/src/infra/reactor/control.ts), its name rule of compressed files and its reader of the letters of
+// records (letters.ts there); each index scan (scanner.ts) and each inflation of a compressed source or a downloaded Example
+// set (inflater.ts) runs on an instance of its own, dropped at its end, and the checks of inputs run in workers that take one
+// after another (worker-checker.ts). This module is the worker's composition root.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeDataParts } from 'virtual:losat-fake-data';
 import {
@@ -13,21 +14,24 @@ import {
   loadReactor,
   reactorControl,
   ReactorInflater,
-  ReactorInputChecker,
+  ReactorLetterReader,
   ReactorScanner,
   reopening,
   sha256Hex,
+  WorkerInputChecker,
   type EngineControl,
   type ReactorAbi,
+  type SourceChecker,
   type ToolControl,
 } from 'losat';
-import type { FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
-import type { RecordLetterReader } from '../../ports/letters';
+import type { EngineDownloadProgress, FileInflater, RecordLetterReader, RecordScanner, WholeFileInflater } from 'losat/ports';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
+import { workerHashing } from './hashing';
+import type { EngineDownloadPost } from './methods';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
 import { sessionParts } from './session-parts';
@@ -38,7 +42,7 @@ const locks = 'locks' in navigator ? (navigator.locks as unknown as SessionLocks
 let scanner: RecordScanner;
 let inflater: FileInflater;
 let whole: WholeFileInflater;
-let checker: InputChecker;
+let checker: SourceChecker;
 let letters: RecordLetterReader;
 let control: EngineControl & ToolControl;
 if (ENGINE_ASSETS === null) {
@@ -63,28 +67,42 @@ if (ENGINE_ASSETS === null) {
   let compiled: Promise<WebAssembly.Module> | undefined;
   const module = () => {
     if (compiled === undefined) {
-      const loading = loadReactor(serial).then((reactor) => reactor.module);
+      const tell = (progress?: EngineDownloadProgress) => {
+        const post: EngineDownloadPost = { type: 'engine-download', progress };
+        self.postMessage(post);
+      };
+      const loading = loadReactor(serial, { onProgress: tell })
+        .then((reactor) => reactor.module)
+        .finally(tell);
       compiled = loading;
-      // A module that failed to load is loaded again by the next use.
-      loading.catch(() => {
-        if (compiled === loading) compiled = undefined;
-      });
+      loading.then(
+        // A worker for the first check starts now: later the site may be gone, or hold another release. Not where this
+        // worker holds no lock: a check's worker would hold none either, and none is kept so (worker-checker.ts).
+        () => void session.lock.then((lock) => {
+          if (lock !== undefined) checks.prepare();
+        }),
+        // A module that failed to load is loaded again by the next use.
+        () => {
+          if (compiled === loading) compiled = undefined;
+        },
+      );
     }
     return compiled;
   };
   const instantiate = async (): Promise<ReactorAbi> => (await instantiateSerial(await module())).abi;
-  // The shared instance serves the scanner, the checker and the control calls. An inflation takes
-  // an instance of its own, from the same compiled module, and lets it go at its end: what it grew
-  // in the linear memory (a zstd window of up to 128 MiB) cannot shrink, and goes with it.
+  // The shared instance serves the control calls, the name rule and the reader of letters. An inflation and a scan take
+  // an instance of their own, from the same compiled module, and let it go at their end: what they grew in the linear
+  // memory (a zstd window of up to 128 MiB; the records) cannot shrink, and goes with it. The checks of inputs run on
+  // those of their workers, as the one call of the engine for a check can last a minute, in which its thread answers nothing.
   const reactor: () => Promise<ReactorAbi> = reopening(instantiate);
-  scanner = new ReactorScanner(reactor);
+  scanner = new ReactorScanner(instantiate);
   const reactorInflater = new ReactorInflater(reactor, instantiate);
   inflater = reactorInflater;
   // A downloaded Example set takes the path of a source (inflate.ts), on an instance of its own.
   whole = { inflateFile: (file, maxBytes) => inflateFile(file, reactorInflater, maxBytes) };
-  checker = new ReactorInputChecker(reactor);
-  // The package's ReactorLetterReader (ABI version 20) takes this place; no screen asks for letters before it.
-  letters = { letters: () => { throw new Error('this engine does not give the letters of a record'); } };
+  const checks = new WorkerInputChecker(module);
+  checker = checks;
+  letters = new ReactorLetterReader(reactor);
   // A validation with the registry file of -conffile takes an instance of its own, as an inflation does.
   control = reactorControl(reactor, instantiate);
 }
@@ -93,12 +111,13 @@ if (ENGINE_ASSETS === null) {
 // the page watches to learn that this worker ended, and the calls that need the storage, the saved Example sets or the
 // saved counts wait for them (serve.ts, DATA_WORKER_NEEDS in methods.ts). The stores of saved copies open once the
 // session has reached the storage, before the check of its own directory (session-parts.ts, saved-store.ts).
+const session = beginDataSession({ token, locks, opfs: opfsAccess });
 const parts = sessionParts(
-  beginDataSession({ token, locks, opfs: opfsAccess }),
+  session,
   { scanner, inflater, checker, letters, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),
-    counts: (kept) => opfsCountsStore(heldLocks(), kept, estimateStorage),
+    counts: (kept) => opfsCountsStore(heldLocks(), kept, workerHashing, estimateStorage),
   },
 );
 

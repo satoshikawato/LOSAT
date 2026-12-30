@@ -238,10 +238,8 @@ fn a_block_goes_with_the_chunk_of_its_thread() {
     ask(first);
     assert!(held().is_some());
     X_PLAN_BLOCK.with(std::cell::Cell::take);
-    // `None` with LOSAT_X_TBNPLANCUT=0, as in the gate's arm of the switches off.
-    let Some(chunk) = x_plan_chunk() else {
-        return;
-    };
+    // TBLASTN's flow takes the chunk unless LOSAT_X_TBNLOOPFREE=0 (`x_oid_flow.rs`).
+    let chunk = x_plan_chunk();
     let before = reads();
     ask(first);
     let other = held().expect("the chunk's block");
@@ -255,7 +253,6 @@ fn a_block_goes_with_the_chunk_of_its_thread() {
     assert!(Arc::ptr_eq(&held().unwrap(), &other));
     drop(chunk);
     assert!(held().is_none());
-    assert_eq!(X_PLAN_CHUNKS.with(std::cell::Cell::get), 0);
     assert_eq!(reads(), before + 1, "taken from the thread that holds it");
     drop(other);
     ask(first);
@@ -356,13 +353,16 @@ fn the_stream_holds_the_longest_length_and_their_sum() {
             .collect();
         assert_eq!(stream.count(), lengths.len());
         assert_eq!(stream.first_length(), lengths[0]);
-        assert_eq!(
-            stream.longest_and_total(),
-            (
-                lengths.iter().copied().max().unwrap(),
-                lengths.iter().map(|&length| length as u64).sum()
-            )
+        // The index's lengths: 0 to 3 bases above the stored one for each sequence.
+        let (longest, total) = stream.longest_and_total();
+        let stored = lengths.iter().copied().max().unwrap();
+        assert!(
+            (stored..=stored + 3).contains(&longest),
+            "{longest}, {stored}"
         );
+        let stored: u64 = lengths.iter().map(|&length| length as u64).sum();
+        let most = stored + 3 * lengths.len() as u64;
+        assert!((stored..=most).contains(&total), "{total}, {stored}");
     }
 }
 
@@ -640,6 +640,49 @@ fn the_check_fails_where_the_copy_fails_with_its_error() {
     }
     assert!(failed > 100, "{failed} damaged databases fail");
     assert!(deferred > 0, "no damage of the ambiguity data");
+}
+
+/// The check of a stream does not read the sequences: a sequence file whose bytes the system gives
+/// only up to the end of the first sequence's letters (`seqdb::file::refused_reads`) passes it, in
+/// a block of several sequences and in blocks of one, and the search's read of a sequence past
+/// them (`with_block`, `read`) fails with the text that the copy of the database gives.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unreadable_sequence_passes_the_check_and_fails_the_searchs_read() {
+    let first = nucleotides("nucl_v4").nucleotide_letters_len(0).unwrap() as usize;
+    for (tag, alone) in [("several", false), ("alone", true)] {
+        let dir = copied("nucl_v4", &format!("unreadable-{tag}"))
+            .canonicalize()
+            .unwrap();
+        let (file, short) = (dir.join("nucl_v4.nsq"), dir.join("short"));
+        // The byte before the first sequence, its whole bytes and its last one.
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&short, &bytes[..1 + first / 4 + 1]).unwrap();
+        crate::seqdb::file::refused_reads::refuse(&file, &short);
+        let name = dir.join("nucl_v4");
+        let mut db = SeqDb::open(name.to_str().unwrap(), SeqType::Nucleotide).unwrap();
+        if alone {
+            db.x_keep_oids(|oid| oid % 2 == 0);
+        }
+        let refused = shared::read_nucleotide_stores(&db, "TBLASTN")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("nucl_v4.nsq"), "{tag}: {refused}");
+        let stream = XDbStream::new(&db, 1, "TBLASTN").unwrap();
+        assert_eq!(stream.count(), db.num_seqs() as usize, "{tag}");
+        assert_eq!(read_blocks(&stream), usize::from(!alone), "{tag}");
+        for ordinal in 1..stream.count() {
+            for error in [
+                stream.with_block(ordinal, |_| Ok(())).unwrap_err(),
+                stream.read(ordinal).map(|_| ()).unwrap_err(),
+            ] {
+                let XReadError(error) = error.downcast::<XReadError>().unwrap();
+                assert_eq!(error.to_string(), refused, "{tag} {ordinal}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 /// NCBI's scan of a database with a sequence of negative length (its ambiguity offset at its

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "px",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "px",
+  "number-of-letters": 37,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T06:42:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49530,
+  "bytes-to-cache": 136,
+  "files": [
+    "px.pdb",
+    "px.phr",
+    "px.pin",
+    "px.pog",
+    "px.pos",
+    "px.pot",
+    "px.psq",
+    "px.ptf",
+    "px.pto"
+  ]
+}

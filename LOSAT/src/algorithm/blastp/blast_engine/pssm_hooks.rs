@@ -20,6 +20,7 @@ use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
+use crate::algorithm::common::database::ScanEnd;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::FirstWindowPast;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
@@ -368,7 +369,7 @@ pub(super) fn pssm_prelim(
     let x_dropoff = x_drop_raw_score(args.x_drop_ungapped_bits, &karlin.ungapped, 1.0);
     let x_drops = psi_gapped_x_dropoffs(args, &karlin);
     crate::core::x_drop::check_gapped_x_dropoffs(
-        args.app.name(),
+        args.program_name(),
         (args.x_drop_gapped_bits, args.x_drop_final_bits),
         x_drops,
         (args.scoring.gap_open, args.scoring.gap_extend),
@@ -446,11 +447,11 @@ pub(super) fn pssm_prelim(
                     statistics.option_space,
                     false,
                     run.gapped_params,
-                    args.app.name(),
+                    args.program_name(),
                 ) {
                     Ok(lengths) => lengths,
                     Err(overflow) => {
-                        subject_space_overflow.note(overflow);
+                        subject_space_overflow.note(s_idx, overflow);
                         return;
                     }
                 };
@@ -559,12 +560,17 @@ pub(super) fn pssm_prelim(
                         .update(list);
                 }
             }
-            Ok(())
+            Ok(ScanEnd::default())
         }
     };
-    searched?;
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // A refusal of a sequence that NCBI's scan never read does not count (`ScanEnd`).
+    let end = searched?.stopped_at;
+    if let Some(end) = end {
+        subject_space_overflow.drop_from(end);
+    }
     subject_space_overflow.check()?;
-    window_past.check(args.app.name())
+    window_past.check(end, args.program_name())
 }
 
 /// The traceback of a PSSM search: mode 0's (`pssm_search::traceback0`), or the position-based
@@ -699,23 +705,13 @@ pub(super) fn pssm_traceback(
     .map(seqalign_scores_of_lists)
 }
 
-/// The final lists' E-values and bit scores as the Seq-align that NCBI makes of them carries them
-/// (`seqalign_scores`): a NaN E-value stays as the one it lacks (`seqalign_evalue_absent`), and a
-/// bit score below 0 (a PSSM whose gapped Karlin-Altschul block gives them) is the readers' -1.
-/// The lists are in their final
-/// order (the traceback's sorts read the E-values as the search made them).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
+/// The final lists, each with the E-values and bit scores of its Seq-aligns
+/// (`hit_list_to_seqalign_scores`).
 fn seqalign_scores_of_lists(mut lists: Vec<Option<BlastpHitList>>) -> Vec<Option<BlastpHitList>> {
-    for hsp in lists
+    lists
         .iter_mut()
         .flatten()
-        .flat_map(|list| list.hsplist_array.iter_mut())
-        .flat_map(|hsp_list| hsp_list.hsps.iter_mut())
-    {
-        (hsp.e_value, hsp.bit_score) =
-            crate::report::serial::seqalign::seqalign_scores(hsp.e_value, hsp.bit_score);
-    }
+        .for_each(crate::algorithm::blastp::hsp::hit_list_to_seqalign_scores);
     lists
 }
 
@@ -771,10 +767,11 @@ fn pssm_redo_matrix_info(
         k: karlin.ungapped.k,
         h: karlin.ungapped.h,
     };
-    let Some(info) = PosMatrixInfo::new(query, freq_ratios, &sbp, factor, kbp_psi) else {
+    let ratio_rows = freq_ratios.iter().copied();
+    let Some(info) = PosMatrixInfo::new(query, ratio_rows, &sbp, factor, kbp_psi) else {
         anyhow::bail!(
             "a PSSM whose position-based scaling for {no_ka_reason} gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {}",
-            args.app.name()
+            args.program_name()
         );
     };
     Ok(Some(info))
@@ -942,10 +939,8 @@ fn pssm_redo_sw(
 /// local id, DECISIONS 12 of line PS; a FASTA query's later rounds keep its query factory, whose
 /// Seq-loc id is the record's Seq-align id: the `warning_id` that `-parse_deflines` read, `P69905`
 /// of `sp|P69905.2|`) and the title of `CBlastQuerySourceBioseqSet`
-/// (`PsiSearch::warning_title`; a FASTA query's later rounds keep the record's title), and its
-/// messages add those of
-/// `PsiBlastSetupScoreBlock` (`PsiSearch::setup_messages`), which NCBI keeps with the query's
-/// others (sorted, `report::query_warnings::sorted_query_messages`).
+/// (`PsiSearch::warning_title`; a FASTA query's later rounds keep the record's title). Its
+/// `messages` hold those of `PsiBlastSetupScoreBlock` (`report_prep::result_messages`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:188-193
 #[cold]
@@ -956,8 +951,6 @@ pub(super) fn pssm_query_warning(
     record: &FastaRecord,
     messages: &[String],
 ) -> Vec<u8> {
-    let mut all = messages.to_vec();
-    all.extend(psi.setup_messages.iter().cloned());
     let title = match psi.warning_title.as_deref() {
         Some(title) => std::borrow::Cow::Borrowed(title),
         None => crate::blastinput::fasta_reader::InputRecord::title_bytes(record),
@@ -966,6 +959,6 @@ pub(super) fn pssm_query_warning(
         program,
         record.warning_id(),
         &title,
-        &all,
+        messages,
     )
 }

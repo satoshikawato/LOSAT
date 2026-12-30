@@ -18,6 +18,7 @@ use super::pct::{apply_pct, PctSettings};
 use super::{MaskerParams, WinMaskError};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str;
+use crate::ncbi_str::istream::extract_uint;
 use crate::utils::lower_bound::lower_bound_by;
 
 /// NCBI reference (598d8ae6): c++/include/algo/winmask/seq_masker_istat_factory.hpp:56-62
@@ -1284,29 +1285,14 @@ impl<R: Read> TextLines<R> {
 }
 
 /// Reads up to `N` unsigned integers from `line` as C++'s `std::istringstream` extracts them with
-/// `>>` into `unsigned int` (default flags: decimal, white space skipped), and returns them with
-/// the number of values that the stream stored.
+/// `>>` into `unsigned int` (default flags: decimal, white space skipped; `istream::extract_uint`),
+/// and returns them with the number of values that the stream stored.
 ///
 /// A value that was not stored (the line ended before it, or an earlier value failed) is 0 in the
 /// returned array and is not counted: NCBI leaves such a variable as it was. A value that failed is
-/// stored and counted (0 when no number was found, `u32::MAX` when it was too large).
-///
-/// The rules are those of the C++ standard's `num_get` stages 1 to 3 for an unsigned integer
-/// (specifier `%u`) and `strtoull`, as the table `tests/fixtures/winmask_uints/oascii_hash_line.tsv`
-/// observed them (NCBI 2.17.0's C++ library, 3,038 lines, 4 fields each):
-///
-/// * Each `>>` first skips white space (space, tab, line feed, vertical tab, form feed, carriage
-///   return); if the text ends there nothing is stored and the stream has failed.
-/// * Stage 2 accumulates an optional `+` or `-` and then decimal digits, and stops at any other
-///   character (`0x10` is `0`; `1.5` is `1`; a sign followed by a space has no digits).
-/// * Stage 3 converts the field. No digit: 0, and the stream has failed. Otherwise the digits give
-///   a magnitude; one above `u32::MAX` stores `u32::MAX` and the stream has failed, whatever the
-///   sign (`-4294967296`, and `-18446744073709551615`, where `strtoull` alone would wrap in 64
-///   bits, fail alike). A magnitude that fits is stored as it is, or negated in 32 bits when the
-///   field has a `-` (`-1` is `u32::MAX`, `-4294967295` is 1, `-0` is 0), and the stream has not
-///   failed.
-/// * A stream that has failed, or that reached the end of the text while accumulating a field,
-///   stores nothing more.
+/// stored and counted (0 when no number was found, `u32::MAX` when it was too large). A stream
+/// that has failed, or that reached the end of the text while accumulating a field, stores nothing
+/// more.
 pub(super) fn extract_uints<const N: usize>(line: &[u8]) -> ([u32; N], usize) {
     let mut values = [0u32; N];
     let mut stored = 0;
@@ -1322,47 +1308,4 @@ pub(super) fn extract_uints<const N: usize>(line: &[u8]) -> ([u32; N], usize) {
         }
     }
     (values, stored)
-}
-
-/// The white space that `>>` skips (the "C" locale's `isspace`).
-pub(super) fn is_c_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
-/// One `>>` of an `unsigned int` from `line` at `*at` (by the rules of [`extract_uints`]), which
-/// moves past what it read: `None` when the text ends at white space (nothing stored, the
-/// stream has failed); else the value stored and whether the stream has failed. A stream that
-/// has failed, or that has reached the end of the text, stores nothing more.
-pub(super) fn extract_uint(line: &[u8], at: &mut usize) -> Option<(u32, bool)> {
-    while *at < line.len() && is_c_space(line[*at]) {
-        *at += 1;
-    }
-    if *at == line.len() {
-        return None;
-    }
-    let negative = line[*at] == b'-';
-    if matches!(line[*at], b'-' | b'+') {
-        *at += 1;
-    }
-    let first_digit = *at;
-    let mut magnitude = 0u64;
-    let mut too_large = false;
-    while *at < line.len() && line[*at].is_ascii_digit() {
-        magnitude = magnitude * 10 + u64::from(line[*at] - b'0');
-        if magnitude > u64::from(u32::MAX) {
-            // Past this the magnitude only has to stay above the limit.
-            too_large = true;
-            magnitude = u64::from(u32::MAX) + 1;
-        }
-        *at += 1;
-    }
-    Some(if *at == first_digit {
-        (0, true)
-    } else if too_large {
-        (u32::MAX, true)
-    } else if negative {
-        ((magnitude as u32).wrapping_neg(), false)
-    } else {
-        (magnitude as u32, false)
-    })
 }

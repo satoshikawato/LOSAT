@@ -159,6 +159,72 @@ impl PssmQuery {
             .flatten()
             .any(|descriptor| *descriptor == Seqdesc::Empty)
     }
+
+    /// The Bioseq as the generic reader reads it (`asn_types::Value`), whose `seq-data` keeps its
+    /// choice and type but no letters, as `writedb::asn_source::lone_bioseq_titles` reads a
+    /// Bioseq of a request: the reader keeps the query typed, so the value is made once a run,
+    /// for the query's titles (`pssm_search::in_pssm::query_source`), and not kept by the
+    /// reader that makeprofiledb shares.
+    pub(crate) fn bioseq_value_without_letters(&self) -> Value {
+        use super::asn_types::table::member::{bioseq, seq_inst, seqdesc};
+        let mut members = vec![(
+            bioseq::ID.at,
+            Value::List(
+                self.ids
+                    .iter()
+                    .map(|id| Value::SeqId(std::sync::Arc::new(id.clone())))
+                    .collect(),
+            ),
+        )];
+        if let Some(descr) = &self.descr {
+            members.push((
+                bioseq::DESCR.at,
+                Value::List(
+                    descr
+                        .iter()
+                        .map(|descriptor| match descriptor {
+                            Seqdesc::Title(title) => Value::Choice(
+                                seqdesc::TITLE.at,
+                                Box::new(Value::Str(title.clone())),
+                            ),
+                            Seqdesc::Other(value) => value.clone(),
+                            Seqdesc::Empty => Value::Null,
+                        })
+                        .collect(),
+                ),
+            ));
+        }
+        let inst = &self.inst;
+        let mut inst_members = vec![
+            (seq_inst::REPR.at, Value::Enum(inst.repr.1)),
+            (seq_inst::MOL.at, Value::Enum(inst.mol.1)),
+        ];
+        let optional = [
+            (
+                seq_inst::LENGTH.at,
+                inst.length.map(|length| Value::Int(i64::from(length))),
+            ),
+            (seq_inst::FUZZ.at, inst.fuzz.clone()),
+            (seq_inst::TOPOLOGY.at, inst.topology.map(Value::Enum)),
+            (seq_inst::STRAND.at, inst.strand.map(Value::Enum)),
+            (
+                seq_inst::SEQ_DATA.at,
+                inst.seq_data.as_ref().map(SeqData::without_letters),
+            ),
+            (seq_inst::EXT.at, inst.ext.clone()),
+            (seq_inst::HIST.at, inst.hist.clone()),
+        ];
+        inst_members.extend(
+            optional
+                .into_iter()
+                .filter_map(|(at, value)| value.map(|value| (at, value))),
+        );
+        members.push((bioseq::INST.at, Value::Sequence(inst_members)));
+        if let Some(annot) = &self.annot {
+            members.push((bioseq::ANNOT.at, Value::List(annot.clone())));
+        }
+        Value::Sequence(members)
+    }
 }
 
 /// `Seq-inst`.
@@ -270,6 +336,28 @@ impl SeqData {
             }
             SeqData::Other(_) => unreachable!("a Seq-data is a CHOICE"),
         }
+    }
+
+    /// The `Seq-data` CHOICE value of the variant with no letters (an empty string or OCTET
+    /// STRING of its type; `Other` as it was read where it holds neither), which the titles read
+    /// for the choice alone (`PssmQuery::bioseq_value_without_letters`).
+    fn without_letters(&self) -> Value {
+        let (_, index, _) = self.variant();
+        let empty = match self {
+            SeqData::Iupacna(_) | SeqData::Iupacaa(_) | SeqData::Ncbieaa(_) => {
+                Value::Str(Vec::new())
+            }
+            SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Ncbistdaa(_) => {
+                Value::Octets(Vec::new())
+            }
+            SeqData::Other(Value::Choice(_, value)) => match value.as_ref() {
+                Value::Octets(_) => Value::Octets(Vec::new()),
+                Value::Str(_) => Value::Str(Vec::new()),
+                other => other.clone(),
+            },
+            SeqData::Other(_) => unreachable!("a Seq-data is a CHOICE"),
+        };
+        Value::Choice(u16::from(index), Box::new(empty))
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/scoremat/Pssm.cpp:88-93

@@ -54,39 +54,37 @@ export class MemoryBlockStore implements BlockStore {
         throw new StorageFullError(this.fullMessage);
       }
     };
-    const write = (bytes: Uint8Array, full: boolean) => {
+    const append = (bytes: Uint8Array) => {
       ensureOpen();
-      ensureCapacity(bytes.length, full);
+      ensureCapacity(bytes.length, false);
       if (bytes.length === 0) return;
       block.chunks.push(bytes.slice());
       block.length += bytes.length;
       this.used += bytes.length;
     };
-    const append = (bytes: Uint8Array) => write(bytes, false);
     const writeAt = (offset: number, bytes: Uint8Array) => {
       ensureOpen();
       if (!Number.isSafeInteger(offset) || offset < 0) {
         throw new RangeError(`invalid write offset ${offset} of block ${path}`);
       }
       if (bytes.length === 0) return;
-      if (offset === block.length) {
-        write(bytes, true);
-        return;
+      const end = offset + bytes.length;
+      const { length } = block;
+      const nextLength = Math.max(length, end);
+      ensureCapacity(nextLength - length, true);
+      // Over what is there, in place (a chunk is this block's own): the table of offsets at the start of a database's
+      // `.not` is written last, a megabyte at a time.
+      let start = 0;
+      for (const chunk of offset < length ? block.chunks : []) {
+        const from = Math.max(offset, start);
+        const to = Math.min(end, start + chunk.length);
+        if (from < to) chunk.set(bytes.subarray(from - offset, to - offset), from - start);
+        start += chunk.length;
       }
-      const nextLength = Math.max(block.length, offset + bytes.length);
-      const delta = nextLength - block.length;
-      ensureCapacity(delta, true);
-      const merged = new Uint8Array(nextLength);
-      let cursor = 0;
-      for (const chunk of block.chunks) {
-        merged.set(chunk, cursor);
-        cursor += chunk.length;
-      }
-      merged.set(bytes, offset);
-      block.chunks.length = 0;
-      block.chunks.push(merged);
+      if (offset > length) block.chunks.push(new Uint8Array(offset - length));
+      if (end > length) block.chunks.push(bytes.slice(Math.max(0, length - offset)));
       block.length = nextLength;
-      this.used += delta;
+      this.used += nextLength - length;
     };
     const clear = () => {
       ensureOpen();

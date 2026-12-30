@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "psort_hs",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "psort_hs",
+  "number-of-letters": 480,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-26T06:22:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50131,
+  "bytes-to-cache": 604,
+  "files": [
+    "psort_hs.pdb",
+    "psort_hs.phr",
+    "psort_hs.pin",
+    "psort_hs.pog",
+    "psort_hs.pos",
+    "psort_hs.pot",
+    "psort_hs.psq",
+    "psort_hs.ptf",
+    "psort_hs.pto"
+  ]
+}

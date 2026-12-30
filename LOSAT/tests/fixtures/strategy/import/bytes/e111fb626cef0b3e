@@ -1,0 +1,3 @@
+Warning: [tblastx] Overriding database/subject in saved strategy
+Warning: [tblastx] Overriding query in saved strategy
+Command line argument error: Argument "out". File is not accessible:  `/nosuch/dir/o'

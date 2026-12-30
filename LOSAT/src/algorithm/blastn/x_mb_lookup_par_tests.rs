@@ -1,4 +1,5 @@
 use super::super::build_two_stage_lookup;
+use super::super::x_mb_lookup_once::Kept;
 use super::*;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1081-1091
@@ -76,7 +77,47 @@ pub(crate) fn random_case(
 /// loop's statements, part by part; checked against the loop below), for the tests of
 /// `x_mb_lookup_once.rs`.
 pub(crate) fn fill_old(parts: usize, words: &Words<'_>, tables: Tables<'_>) {
-    fill_mode(false, false, parts, words, tables, false, false);
+    fill_mode(false, false, parts, words, None, tables, false, Kept::No);
+}
+
+// The fill of this module without the read-once fill refuses the database word counts of
+// `limit_lookup` (it reads every word; `parts` gives such a table workers only with
+// LOSAT_X_MBLUTONCE, whose fill leaves out the words over the limit).
+#[test]
+#[should_panic(expected = "PAIRPAR: database word counts reach only the read-once fill")]
+fn pairpar_fill_takes_no_word_counts() {
+    let words = Words {
+        queries_blastna: &[],
+        query_offsets: &[],
+        query_masks: &[],
+        word_length: 12,
+        lut_word_length: 8,
+        kmer_mask: (1u64 << 16) - 1,
+        ascending_cells: false,
+    };
+    let counts = vec![0xffu8; 1 << 15];
+    let (mut hashtable, mut next_pos) = (vec![0u32; 1 << 16], vec![0u32; 1]);
+    let (mut pv_array, mut helper_array) = (vec![0 as PvArrayType; 1 << 11], vec![0u32; 32]);
+    fill_mode(
+        false,
+        false,
+        2,
+        &words,
+        Some(WordCounts {
+            counts: &counts,
+            max: 8,
+        }),
+        Tables {
+            hashtable: &mut hashtable,
+            next_pos: &mut next_pos,
+            pv_array: &mut pv_array,
+            pv_array_bts: 5,
+            helper_array: &mut helper_array,
+            x_h24: false,
+        },
+        false,
+        Kept::No,
+    );
 }
 
 #[test]
@@ -126,6 +167,7 @@ fn partitioned_fill_builds_the_same_tables() {
                 false,
                 parts,
                 &words,
+                None,
                 Tables {
                     hashtable: &mut hashtable,
                     next_pos: &mut next_pos,
@@ -135,7 +177,7 @@ fn partitioned_fill_builds_the_same_tables() {
                     x_h24: false,
                 },
                 false,
-                false,
+                Kept::No,
             );
             let mut longest_chain = 2usize;
             for &value in &helper_array {
@@ -199,6 +241,7 @@ pub(crate) fn fill_h24(
         false,
         parts,
         words,
+        None,
         Tables {
             hashtable: &mut hashtable,
             next_pos: &mut next_pos,
@@ -208,7 +251,7 @@ pub(crate) fn fill_h24(
             x_h24: true,
         },
         in_pool,
-        false,
+        Kept::No,
     );
     (
         widen(&hashtable, cells),
@@ -301,6 +344,7 @@ fn partitioned_fill_on_a_pool_builds_the_same_tables() {
                     false,
                     threads,
                     &words,
+                    None,
                     Tables {
                         hashtable: &mut hashtable,
                         next_pos: &mut next_pos,
@@ -310,7 +354,7 @@ fn partitioned_fill_on_a_pool_builds_the_same_tables() {
                         x_h24: false,
                     },
                     true,
-                    false,
+                    Kept::No,
                 );
                 (hashtable, next_pos, pv_array)
             });
@@ -362,6 +406,7 @@ fn build_with(
         false,
         parts,
         words,
+        None,
         Tables {
             hashtable: &mut b.hashtable,
             next_pos: &mut b.next_pos,
@@ -371,7 +416,7 @@ fn build_with(
             x_h24: false,
         },
         in_pool,
-        false,
+        Kept::No,
     );
     b
 }

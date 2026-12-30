@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tool_blastdbcmd_tests.rs"]
+mod blastdbcmd;
+
 /// The emitted calls, in order, taken.
 fn emitted() -> Vec<(u32, Vec<u8>)> {
     crate::emit::EMITTED.with(|emitted| std::mem::take(&mut *emitted.borrow_mut()))
@@ -500,7 +503,10 @@ fn a_tool_s_argv_is_checked_as_the_command_line_checks_it() {
 fn a_tool_run_runs_the_tools_of_losat_web_alone() {
     emitted();
     let refused = |name: &str| Err(format!("{name} is not available in the browser (ABI v2)"));
-    assert_eq!(run(&["blastdbcmd", "-entry", "x"]), refused("blastdbcmd"));
+    assert_eq!(
+        run(&["makeprofiledb", "-in", "x"]),
+        refused("makeprofiledb")
+    );
     assert_eq!(run(&["blastn"]), refused("blastn"));
     assert_eq!(validate(&["blastn"]), refused("blastn"));
     assert_eq!(
@@ -800,6 +806,39 @@ fn the_masking_tools_argv_is_checked_as_the_command_line_checks_it() {
     let (_, stderr) = masking_library("convert2blastmask", &missing);
     assert_eq!(format!("{error}\n").as_bytes(), stderr);
     assert!(error.contains("masking_algorithm"), "{error}");
+    assert!(emitted().is_empty());
+}
+
+/// Line WQA D35: reading a database (`-infmt blastdb`) looks the taxonomy files up along the search
+/// path, the run's directory first, so a `-logfile taxdb.bti` would be read as the taxonomy
+/// database: refused, as on the command line, and as dustmasker's `-out`, which it opens before the
+/// database; segmasker reads the database before `-out`, and `taxonomy4blast.sqlite3`, which only a
+/// taxonomy filter looks up, is no file of these runs.
+#[test]
+fn a_masking_tool_s_database_refuses_the_taxonomy_files_that_it_looks_for() {
+    emitted();
+    let nucl = fixture("db_search/taxfilter/tfn");
+    let prot = fixture("db_search/taxfilter/tfp");
+    for (tool, db) in [("dustmasker", nucl.as_str()), ("segmasker", prot.as_str())] {
+        let base = [tool, "-infmt", "blastdb", "-in", db];
+        let error = validate(&[&base[..], &["-logfile", "taxdb.bti"]].concat()).unwrap_err();
+        assert!(
+            error.contains("a -logfile file 'taxdb.bti'"),
+            "{tool}: {error}"
+        );
+        let out = validate(&[&base[..], &["-out", "taxdb.bti"]].concat());
+        if tool == "dustmasker" {
+            assert!(
+                out.as_ref()
+                    .is_err_and(|error| error.contains("an output file 'taxdb.bti'")),
+                "{tool}: {out:?}"
+            );
+        } else {
+            assert_eq!(out, Ok(()), "{tool}");
+        }
+        let sqlite = ["-logfile", "taxonomy4blast.sqlite3"];
+        assert_eq!(validate(&[&base[..], &sqlite].concat()), Ok(()), "{tool}");
+    }
     assert!(emitted().is_empty());
 }
 
@@ -2968,6 +3007,57 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The bytes that the calling thread has read (`rchar` of `/proc/thread-self/io`).
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .expect("/proc/thread-self/io")
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar:"))
+        .and_then(|value| value.trim().parse().ok())
+        .expect("rchar of /proc/thread-self/io")
+}
+
+/// Line WQA ARCH3: without a `-logfile` that names a file, LOSAT Web's check of blast_formatter's
+/// words reads no byte of its archive and its run reads the archive once, as NCBI 2.17.0's run
+/// does (dev read it in the check, and twice in the run: `blast_formatter::read_files` before the
+/// run's own read). The bytes counted are those beyond what the check and the run of the same
+/// words read with a missing `-archive`, so the registry files that each application start reads
+/// from the host (`.ncbirc`, `blast_formatter.ini`) count on neither side.
+#[cfg(target_os = "linux")]
+#[test]
+fn blast_formatter_reads_its_archive_once() {
+    let bn = fixture("blast_formatter/in/bn.asn");
+    let size = std::fs::metadata(&bn).unwrap().len() as i64;
+    let missing = format!("{bn}.missing");
+    assert!(!std::path::Path::new(&missing).exists(), "{missing}");
+    // The bytes that the check and the run of the words with `-archive archive` read, and the
+    // run's last call.
+    let reads = |archive: &str| {
+        let words = ["blast_formatter", "-archive", archive, "-outfmt", "6"];
+        let before = thread_read_bytes();
+        validate(&words).unwrap();
+        let checked = thread_read_bytes();
+        run(&words).unwrap();
+        let ran = thread_read_bytes();
+        let last = emitted().pop();
+        (checked - before, ran - checked, last)
+    };
+    // A first check and run, not counted: what the process reads once (on any thread) is read by
+    // then.
+    reads(&bn);
+    let (base_checked, base_ran, _) = reads(&missing);
+    let (checked, ran, last) = reads(&bn);
+    assert_eq!(last, Some((STREAM_RESPONSE, b"{\"status\":0}".to_vec())));
+    let checked = checked as i64 - base_checked as i64;
+    let ran = ran as i64 - base_ran as i64;
+    assert!(checked < size, "check: {checked} bytes of {size}");
+    assert!(
+        (size..2 * size).contains(&ran),
+        "run: {ran} bytes of {size}"
+    );
 }
 
 #[test]

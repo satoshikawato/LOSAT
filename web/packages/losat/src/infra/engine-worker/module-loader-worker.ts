@@ -1,20 +1,26 @@
 // The worker of the module loader (module-loader.ts): fetches, checks and compiles one engine module (loadReactor) off the
 // page's main thread and posts it to the page.
 import { failureText } from '../../domain/failure.js';
+import { isUnread } from '../../domain/unread.js';
 import { loadReactor } from '../reactor/instance.js';
 import type { LoaderAnswer, LoaderCommand } from './protocol.js';
 
 const scope = self as unknown as {
-  onmessage: ((event: MessageEvent<LoaderCommand>) => void) | null;
+  onmessage: ((event: MessageEvent<LoaderCommand | null>) => void) | null;
+  onmessageerror: (() => void) | null;
   postMessage(message: LoaderAnswer): void;
 };
 
-scope.onmessage = (event) => void answer(event.data);
+// A command that this worker cannot read: the Engine worker fetches, checks and compiles the module.
+const unread = (): void => scope.postMessage({ type: 'checked' });
+scope.onmessageerror = unread;
+scope.onmessage = (event) => (isUnread(event.data) ? unread() : void answer(event.data));
+scope.postMessage({ type: 'started' });
 
 async function answer(command: LoaderCommand): Promise<void> {
   let loaded: Awaited<ReturnType<typeof loadReactor>>;
   try {
-    loaded = await loadReactor(command.asset);
+    loaded = await loadReactor(command.asset, { onProgress: (progress) => scope.postMessage({ type: 'progress', progress }) });
   } catch (error) {
     // An error that crosses a worker keeps its name only (ports/engine.ts, isUnavailable): the page rebuilds it.
     const thrown = failureText(error);

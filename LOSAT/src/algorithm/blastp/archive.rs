@@ -9,6 +9,9 @@
 //! context of a batch is its first query (a first query without one gives both blocks the
 //! `-1` triple), and the batch's `EffectiveSearchSpace` option is that query's search space.
 
+use crate::blastinput::coded_subjects::FastaSubjects;
+use crate::report::archive::bioseq::{BioseqInput, BioseqLetters};
+use crate::report::archive::requests::RequestRecord;
 use std::ops::Range;
 
 use anyhow::Result;
@@ -102,8 +105,10 @@ pub(crate) fn option_inputs(args: &BlastpArgs) -> OptionInputs {
     inputs.seg = args.seg.as_deref().and_then(|v| {
         crate::report::archive::options::seg_filter(crate::utils::os_bytes::os_str_bytes(v))
     });
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     inputs.hitlist_size = hitlist_size;
     if let Ok((mode, unified_p)) = crate::blastinput::app::parse_comp_based_stats(
         crate::utils::os_bytes::os_str_bytes(&args.comp_based_stats),
@@ -139,6 +144,25 @@ pub(crate) fn handle_for(
     ))
 }
 
+/// The `-subject` records as the Bioseqs of the requests: with the letters that the record holds (a
+/// library caller's, or the whole record's beside a `-subject_loc` cut), else with its coded ones.
+fn subject_bioseqs(subjects: FastaSubjects<'_>) -> Vec<BioseqInput<'_>> {
+    (subjects.records().iter().enumerate())
+        .map(|(index, record)| {
+            let bioseq = record.bioseq(true);
+            // The length first: asking it codes no set, and a record without letters has no code.
+            let coded = (bioseq.letters.len() == 0 && subjects.length(index) > 0)
+                .then(|| subjects.letters(index))
+                .flatten();
+            BioseqInput {
+                seq_loc: None,
+                letters: coded.map_or(bioseq.letters, BioseqLetters::Coded),
+                ..bioseq
+            }
+        })
+        .collect()
+}
+
 /// The requests of a run's batches (`RunRequests`): protein queries and subjects (the `-subject`
 /// records `subjects`, `None` for `-db`), and with `-lcase_masking` (`lcase_masking`) one `notset`
 /// mask of each query's lower-case runs (SEG is never one); `pssm` is the PSSM that every request
@@ -146,17 +170,17 @@ pub(crate) fn handle_for(
 /// psiblast's `-in_pssm` as read (`PsiSearch::request`), the archive's of a PSSM round
 /// (`PsiArchive::pssm`).
 pub(crate) fn requests(
-    subjects: Option<&[FastaRecord]>,
+    subjects: Option<FastaSubjects<'_>>,
     lcase_masking: bool,
     pssm: Option<std::sync::Arc<crate::report::serial::pssm::PssmWithParameters>>,
 ) -> RunRequests<'_> {
-    RunRequests::new(
+    RunRequests::of_bioseqs(
         RequestPolicy {
             query_protein: true,
             subject_protein: true,
             lcase: lcase_masking.then_some(LcaseFrames::NotSet),
         },
-        subjects,
+        subjects.map_or_else(Vec::new, subject_bioseqs),
     )
     .with_pssm_query(pssm)
 }
@@ -171,7 +195,7 @@ pub(crate) struct CallBatches<'a> {
     pub queries: &'a [FastaRecord],
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
-    pub subject_records: Option<&'a [FastaRecord]>,
+    pub subjects: Option<FastaSubjects<'a>>,
     /// The record that the archive lists in each subject record's place (the run's
     /// `db_subject::archive_listed`).
     pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
@@ -312,7 +336,7 @@ pub(crate) fn for_each_batch(
     // The requests' queries are the call's records, or the PSSM of a PSSM search.
     let requests = call.found.requests(
         requests(
-            call.subject_records,
+            call.subjects,
             call.lcase_masking,
             psi.and_then(|psi| psi.pssm.clone()),
         )
@@ -421,7 +445,7 @@ pub(crate) fn write_blastp_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            warnings.archive_post_sink(),
+            &mut *warnings.sink,
         )
     })
 }
@@ -517,6 +541,21 @@ impl import::StrategyArgs for BlastpArgs {
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
             import: &mut self.import,
+        }
+    }
+
+    fn early(&self) -> import::EarlyArguments<'_> {
+        import::EarlyArguments {
+            import: self.import.as_ref(),
+            query: &self.query,
+            query_loc: self.query_loc.as_deref(),
+            out: self.out.as_deref(),
+            outfmt: &self.outfmt,
+            max_target_seqs: self.max_target_seqs,
+            num_descriptions: self.num_descriptions,
+            num_alignments: self.num_alignments,
+            formatting: &self.formatting,
+            num_threads: self.num_threads,
         }
     }
 

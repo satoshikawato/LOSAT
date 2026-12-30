@@ -23,7 +23,7 @@ Download your archive from GitHub Releases ([Installation](installation.md)).
 
 ### Linux
 
-Built for glibc with no extra dependencies; see [Threads, speed and memory](performance.md) for `-num_threads`.
+The v0.3.0 release archives need glibc 2.17 or later and do not need `libgcc_s.so.1`; v0.2.0 needs glibc 2.34 or later and `libgcc_s.so.1` ([System requirements](installation.md#system-requirements)). For older glibc or Alpine Linux, see [Troubleshooting](troubleshooting.md#losat-does-not-start). See [Threads, speed and memory](performance.md) for `-num_threads`.
 
 ### macOS
 
@@ -31,7 +31,7 @@ LOSAT computes `exp`, `log`, `log10` and `pow` on its cross-platform path and wr
 
 ### Windows
 
-`.zip` archive with `losat.exe`. `makeblastdb` uses local time like Windows NCBI BLAST+, `losat --install-shims` copies `losat.exe` instead of linking, and `BLASTDB` uses `;`.
+The v0.3.0 `.zip` archive with `losat.exe` needs Windows 10 or Windows Server 2016, or later, and no other software ([System requirements](installation.md#system-requirements)); v0.2.0 also needs `VCRUNTIME140.dll` ([Troubleshooting](troubleshooting.md#windows-missing-vcruntime140dll)). `makeblastdb` uses local time like Windows NCBI BLAST+, `losat --install-shims` makes hard links to `losat.exe` (v0.2.0: copies), and `BLASTDB` uses `;`.
 
 ### Output differences between platforms
 
@@ -76,4 +76,4 @@ Any WASI preview 1 host passing preopened files and `PWD` can run the serial mod
 
 ## Web GUI (Preview)
 
-[LOSAT Web (Browser GUI)](web.md) (`web/app`) runs searches locally in the browser without network uploads, reading local BLAST databases in place and refusing remote NCBI options. Status is **Preview**, outside release files and the release's NCBI parity claim ([boundary decision](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-WEB-APP-BOUNDARY.md)). Each run is marked **Supported** or **Not yet supported** ([LOSAT Web](web.md#key-properties)). The same engine powers browser [gbdraw](https://github.com/satoshikawato/gbdraw).
+[LOSAT Web (Browser GUI)](web.md) (`web/app`) runs searches locally in the browser without network uploads, reading local BLAST databases in place and refusing remote NCBI options. Status is **Preview**, outside release files and the release's NCBI parity claim ([boundary decision](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-WEB-APP-BOUNDARY.md)). The same engine powers browser [gbdraw](https://github.com/satoshikawato/gbdraw).

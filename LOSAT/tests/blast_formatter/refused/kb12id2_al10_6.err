@@ -1,0 +1,1 @@
+Error: the tabular output formats (6, 7, 10 and 20) of a BLAST archive with a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is are not supported by LOSAT's BLAST_FORMATTER

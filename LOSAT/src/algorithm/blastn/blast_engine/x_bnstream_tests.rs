@@ -1,4 +1,5 @@
 use super::{search_in_order, search_in_order_bounded, WaitingBound};
+use crate::utils::thread_wait_tests::Signal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn pool(threads: usize) -> rayon::ThreadPool {
@@ -93,20 +94,19 @@ fn no_item_is_searched_before_every_thread_has_started_its_loop() {
     use std::sync::Arc;
     use std::time::Duration;
     let pool = pool(4);
-    let busy = Arc::new(AtomicBool::new(false));
+    let busy = Arc::new(Signal::<bool>::default());
     let release = Arc::new(AtomicBool::new(false));
     {
         let (busy, release) = (Arc::clone(&busy), Arc::clone(&release));
         pool.spawn(move || {
-            busy.store(true, Ordering::SeqCst);
+            busy.update(|busy| *busy = true);
             while !release.load(Ordering::SeqCst) {
                 std::hint::spin_loop();
             }
         });
     }
-    while !busy.load(Ordering::SeqCst) {
-        std::thread::yield_now();
-    }
+    busy.wait_until(|&busy| busy);
+    assert!(!busy.gave_up(), "no thread of the pool took the busy job");
     let releaser = {
         let release = Arc::clone(&release);
         std::thread::spawn(move || {
@@ -147,32 +147,26 @@ fn no_item_is_searched_before_every_thread_has_started_its_loop() {
 // search) ends with the other threads' help, in item order.
 //
 // The first chunk (run inline by the thread that searches item 0, while the other chunks wait
-// in its deque) holds until another thread has run a chunk, so that the test does not depend
-// on the other threads being scheduled before item 0 ends on a loaded host (CI ran it at ~50 %
-// failures). Without the assist the other threads never take a chunk, and the deadline ends
-// the wait so that the assertion fails instead of the test hanging.
+// in its deque) holds until another thread has run a chunk (`Signal`), so that the test does not
+// depend on the other threads being scheduled before item 0 ends on a loaded host (CI ran it at
+// ~50 % failures). Without the assist the other threads never take a chunk: the wait gives up
+// after a minute, and the assertion fails instead of the test hanging.
 #[test]
 fn waiting_threads_run_a_long_items_nested_jobs_with_assist() {
     use rayon::prelude::*;
     use std::collections::HashSet;
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
     let threads = 4;
-    let runners: Mutex<HashSet<usize>> = Mutex::new(HashSet::new());
+    let runners = Signal::<HashSet<usize>>::default();
     let search = |_: &mut (), i: usize| -> u64 {
         if i == 0 {
             (0..256usize)
                 .into_par_iter()
                 .map(|x| {
-                    runners
-                        .lock()
-                        .unwrap()
-                        .insert(rayon::current_thread_index().unwrap());
+                    runners.update(|runners| {
+                        runners.insert(rayon::current_thread_index().unwrap());
+                    });
                     if x == 0 {
-                        let deadline = Instant::now() + Duration::from_secs(30);
-                        while runners.lock().unwrap().len() < 2 && Instant::now() < deadline {
-                            std::thread::yield_now();
-                        }
+                        runners.wait_until(|runners| runners.len() >= 2);
                     }
                     (0..20_000u64).fold(x as u64, |a, y| a.wrapping_mul(31).wrapping_add(y))
                 })
@@ -188,7 +182,7 @@ fn waiting_threads_run_a_long_items_nested_jobs_with_assist() {
     });
     assert_eq!(handed, (0..64).collect::<Vec<_>>());
     assert!(
-        runners.lock().unwrap().len() > 1,
+        runners.read(|runners| runners.len() > 1),
         "the long item ran on one thread"
     );
 }
@@ -261,17 +255,29 @@ fn a_failed_search_stops_the_pass() {
 
 // While the bytes are above the bound, no item past `floor` is claimed until the owner hands
 // the first ones over; below it, the claims go on to the whole window. Item 0 holds the start
-// of the window until the other threads have gone as far as they may.
+// of the window until every other thread has been refused a claim: it queues one job per other
+// thread on its own deque, and only a thread whose claim found no room runs one (with `assist` a
+// thread that waits for room runs a pending job of the pool; nothing else in the pass does, and
+// item 0's thread is in the item). Each job holds its thread until all of them have started, so
+// that then no thread can claim and each has searched every item it claimed: the highest item
+// searched is the last one the window let them claim, `floor - 1` with the bytes above the bound
+// and `window - 1` below it, whatever the scheduling. A window that lets one more item be claimed,
+// or narrows when it should not, gives another value. The wait (`Signal`) gives up after a minute
+// (a thread that is never refused a claim), and the test then fails.
 #[test]
 fn the_bytes_narrow_the_window_to_its_floor() {
+    use std::sync::Arc;
     const N: usize = 64;
     const WINDOW: usize = 32;
     const FLOOR: usize = 8;
+    const THREADS: usize = 4;
     for (waiting, last_while_held) in [(1usize, FLOOR - 1), (0, WINDOW - 1)] {
         let waiting_bytes = AtomicUsize::new(waiting);
         let highest = AtomicUsize::new(0);
+        // (the jobs started on refused threads, whether item 0 has read `highest`)
+        let refused = Arc::new(Signal::<(usize, bool)>::default());
         let mut handed = Vec::new();
-        pool(4).install(|| {
+        pool(THREADS).install(|| {
             search_in_order_bounded(
                 N,
                 WINDOW,
@@ -285,15 +291,22 @@ fn the_bytes_narrow_the_window_to_its_floor() {
                 &|_: &mut (), i| {
                     highest.fetch_max(i, Ordering::SeqCst);
                     if i == 0 {
-                        let deadline =
-                            std::time::Instant::now() + std::time::Duration::from_secs(30);
-                        while highest.load(Ordering::SeqCst) < last_while_held
-                            && std::time::Instant::now() < deadline
-                        {
-                            std::thread::yield_now();
+                        for _ in 1..THREADS {
+                            let refused = Arc::clone(&refused);
+                            rayon::spawn(move || {
+                                refused.update(|state| state.0 += 1);
+                                // item 0 sets `.1` whether or not every job started
+                                refused.wait_until(|state| state.1);
+                            });
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                        assert_eq!(highest.load(Ordering::SeqCst), last_while_held);
+                        refused.wait_until(|state| state.0 == THREADS - 1);
+                        let seen = highest.load(Ordering::SeqCst);
+                        refused.update(|state| state.1 = true);
+                        assert!(
+                            !refused.gave_up(),
+                            "waiting {waiting}: a thread was never refused a claim"
+                        );
+                        assert_eq!(seen, last_while_held, "waiting {waiting}");
                     }
                     i
                 },

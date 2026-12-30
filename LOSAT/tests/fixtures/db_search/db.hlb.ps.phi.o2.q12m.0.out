@@ -1,0 +1,191 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: xpP.fa; vpP
+           2 sequences; 440 total letters
+
+Results from round 1
+
+
+Query= qp1 protein query one
+
+Length=300
+1 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 111 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001.1 xtitle holder with the letters of qp1                     646     0.0  
+NP_100001.1 xtitle holder with the letters of qp1                     128     4e-39
+
+
+
+Significant alignments for pattern occurrence 1 at position 111
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score = 646 bits (1680),  Expect = 0.0
+ Identities = 300/300 (100%), Positives = 300/300 (100%), Gaps = 0/300 (0%)
+
+Query    1    MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  60
+              MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG
+Sbjct    1    MDIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIG  60
+
+pattern                                                         *****     
+Query    61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+              WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG
+Sbjct    61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+
+Query    121  PDRRYWMISFYNYGVITMRMRSLIWMPQIEETGDNSPIDYDCKNLAHYTMQEGAYNPMVQ  180
+              PDRRYWMISFYNYGVITMRMRSLIWMPQIEETGDNSPIDYDCKNLAHYTMQEGAYNPMVQ
+Sbjct    121  PDRRYWMISFYNYGVITMRMRSLIWMPQIEETGDNSPIDYDCKNLAHYTMQEGAYNPMVQ  180
+
+Query    181  YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYGW  240
+              YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYGW
+Sbjct    181  YNNVCHREDVLGLAFYNIADLSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQGTLYGW  240
+
+Query    241  YFWKENRGSNWQQDATVIRYSGGMTEGEKIQNNSCLDQVPLNSYIRIEWFHTIMYTQKMG  300
+              YFWKENRGSNWQQDATVIRYSGGMTEGEKIQNNSCLDQVPLNSYIRIEWFHTIMYTQKMG
+Sbjct    241  YFWKENRGSNWQQDATVIRYSGGMTEGEKIQNNSCLDQVPLNSYIRIEWFHTIMYTQKMG  300
+
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score = 128 bits (344),  Expect = 4e-39
+ Identities = 2/60 (3%), Positives = 6/60 (10%), Gaps = 0/60 (0%)
+
+pattern                                                         *****     
+Query    61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+                Q          +        +E    +                  +            
+Sbjct    11   RIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGWDQHNLNCLV  70
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 430
+Results from round 1
+
+
+Query= qm2 query two two occurrences
+
+Length=150
+2 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 3, 81 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001.1 xtitle holder with the letters of qp1                      2.2    0.87 
+NP_100001.1 xtitle holder with the letters of qp1                      1.9    1.0  
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_100001.1 xtitle holder with the letters of qp1                     126     3e-38
+NP_100001.1 xtitle holder with the letters of qp1                      9.5    0.006
+
+
+
+Significant alignments for pattern occurrence 1 at position 3
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score =  2.2 bits (7),  Expect = 0.87
+ Identities = 6/8 (75%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+
+pattern       *****   
+Query    3    NGLSTNSP  10
+              NGLST+ P
+Sbjct    111  NGLSTSRP  118
+
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score =  1.9 bits (6),  Expect = 1.0
+ Identities = 0/8 (0%), Positives = 1/8 (13%), Gaps = 0/8 (0%)
+
+pattern      *****   
+Query    3   NGLSTNSP  10
+                   + 
+Sbjct    61  WDQHNLNC  68
+
+
+
+
+Significant alignments for pattern occurrence 2 at position 81
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score = 126 bits (339),  Expect = 3e-38
+ Identities = 3/70 (4%), Positives = 9/70 (13%), Gaps = 0/70 (0%)
+
+pattern       *****                                                       
+Query    81   NGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAIESEHVLPKKKGPDESRMAQKMDDNP  140
+                           +   G           ++           +K  P             
+Sbjct    61   WDQHNLNCLVAWTKLGGGPGYKIEPAAWKHLCKKQTCGWCNNQKLKPWYPNGLSTSRPWG  120
+
+Query    141  LYSVRFGKAI  150
+                   +  + 
+Sbjct    121  PDRRYWMISF  130
+
+
+>NP_100001.1 xtitle holder with the letters of qp1
+Length=300
+
+ Score =  9.5 bits (30),  Expect = 0.006
+ Identities = 9/10 (90%), Positives = 10/10 (100%), Gaps = 0/10 (0%)
+
+pattern       *****     
+Query    81   NGLSTTRPWG  90
+              NGLST+RPWG
+Sbjct    111  NGLSTSRPWG  120
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 430
+
+
+  Database: xpP.fa
+    Posted date:  Nov 24, 2026  4:51 AM
+  Number of letters in database: 300
+  Number of sequences in database:  1
+
+  Database: vpP
+    Posted date:  Nov 23, 2026  8:09 AM
+  Number of letters in database: 140
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -7,8 +7,8 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 //! The switch may not change a report: the tests compare the reports by default (on) and with it
-//! off, at one and several threads, against the one-thread search with it off, on a set laid out
-//! as a genome database is (two long records first, then many short ones), with ambiguity codes in the long records (N blocks, single IUPAC codes, one of them in a
+//! off, at one and several threads (at one thread both run the one loop on the calling thread),
+//! against the one-thread search with it off, on a set laid out as a genome database is (two long records first, then many short ones), with ambiguity codes in the long records (N blocks, single IUPAC codes, one of them in a
 //! run across a translation window), through `-subject` and through a database of the same records
 //! (`losat makeblastdb`).
 

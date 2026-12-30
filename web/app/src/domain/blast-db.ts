@@ -2,7 +2,7 @@
 // run-directory path normalization, duplicate checks and run-directory assembly
 // (WQA D12b + RG-D4 W2). Single owner reused by Subject "Database" (-db),
 // BLASTN "Repeats database" (-filtering_db), and WindowMasker (-infmt blastdb).
-import { WINDOW_MASKER_TAXID_FLAG, type DirectoryFile, type ProgramId, type SequenceKind } from 'losat/domain';
+import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type DirectoryFile, type ProgramId, type SequenceKind } from 'losat/domain';
 import { seqdbNames } from './list-flags';
 
 export const DB_FLAG = '-db';
@@ -22,6 +22,23 @@ const GI_MASK_EXTENSIONS = ['gni', 'gno', 'gnd'] as const;
 
 /** Safety cap for reading small `.nal`/`.pal` alias text files during folder discovery. */
 const MAX_ALIAS_BYTES = 256 * 1024;
+
+/**
+ * The files of a volume's IDs, after the letter of its molecule type (`.pos`, `.nsi`), that makeblastdb writes only with
+ * -parse_seqids (NCBI BLAST+ 2.17.0): the GI of each OID (`og`), the IDs of each OID of version 5 (`os`, whose accessions its
+ * LMDB file holds), and the string, GI, trace ID and PIG indexes (`si`/`sd`, `ni`/`nd`, `ti`/`td`, `pi`/`pd`). A volume made
+ * without -parse_seqids has none of them, and blastdbcmd finds none of its sequences by an ID.
+ */
+const ID_FILE_EXTENSIONS = ['og', 'os', 'si', 'sd', 'ni', 'nd', 'ti', 'td', 'pi', 'pd'] as const;
+
+/**
+ * Whether a database of `kind` in a run's directory (`fileNames`) may have IDs of its own: false where no volume of that kind
+ * has a file of its IDs (`ID_FILE_EXTENSIONS`), as in a directory of a database made without -parse_seqids.
+ */
+export function databaseFilesHaveIds(fileNames: readonly string[], kind: SequenceKind): boolean {
+  const molecule = kind === 'protein' ? 'p' : 'n';
+  return fileNames.some((name) => ID_FILE_EXTENSIONS.some((extension) => name.endsWith(`.${molecule}${extension}`)));
+}
 
 export type DbMaskMode = 'none' | 'soft' | 'hard';
 
@@ -122,10 +139,6 @@ export const NO_TAXID_EXPANSION_INCOMPATIBLE_LIST_FLAGS: readonly string[] = Obj
   '-negative_seqidlist',
 ]);
 
-/** User-facing incompatibility message when both `-window_masker_taxid` and `-no_taxid_expansion` are active. */
-export const NO_TAXID_EXPANSION_WM_CONFLICT =
-  '-window_masker_taxid is incompatible with -no_taxid_expansion. Switch WindowMasker to Counts file (-window_masker_db) or clear -no_taxid_expansion.';
-
 /** Active database masking selection (`-db_soft_mask` vs `-db_hard_mask`, mutually exclusive). */
 export function dbMaskState(filterValues: Readonly<Record<string, string | boolean>>): DbMaskState {
   const soft = filterValues[DB_SOFT_MASK_FLAG];
@@ -151,6 +164,27 @@ export function dbMaskMissingMessage(mode: 'soft' | 'hard'): string {
     : 'Enter a database hard mask algorithm ID or name.';
 }
 
+/** The database filters of the form: a text or a checked box per option, and the chosen list files. */
+export interface DatabaseFilterValues {
+  readonly filterValues: Readonly<Record<string, string | boolean>>;
+  readonly filterFiles: Readonly<Record<string, unknown>>;
+  /** The list files that "Edit Search" asks to be chosen again, by option (SubjectDatabaseDraft.filterFilesAsked). */
+  readonly filterFilesAsked?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Whether a database filter is set, so that the command line has its option: a chosen file, a checked box, or text. A list
+ * file that "Edit Search" asks for is set too: no search starts without it.
+ */
+export function isDatabaseFilterSet(
+  { flag, kind }: DatabaseFilterField,
+  { filterValues, filterFiles, filterFilesAsked }: DatabaseFilterValues,
+): boolean {
+  if (kind === 'file') return filterFiles[flag] !== undefined || filterFilesAsked?.[flag] !== undefined;
+  const value = filterValues[flag];
+  return kind === 'flag' ? value === true : typeof value === 'string' && value.trim() !== '';
+}
+
 /** Whether BLASTN's `-window_masker_taxid` mode is currently active in the search form (checked or filled). */
 export function isWindowMaskerTaxidActive(
   program: ProgramId,
@@ -159,6 +193,35 @@ export function isWindowMaskerTaxidActive(
   if (program !== 'blastn') return false;
   const val = values[WINDOW_MASKER_TAXID_FLAG];
   return val === true || (typeof val === 'string' && val.trim() !== '');
+}
+
+/**
+ * The database filters set in the form beside which a BLASTN database search with `-window_masker_taxid` ends with an
+ * error in NCBI BLAST+ 2.17.0: a taxonomy list, which reads the flag `-no_taxid_expansion` whether or not it is given
+ * (`blast_args.cpp:2493-2504`), and that flag itself. `-window_masker_taxid` excludes the flag (`blast_args.cpp:2285`).
+ */
+export function windowMaskerTaxidBlockers(form: {
+  readonly program: ProgramId;
+  readonly subjectSource: 'fasta' | 'database';
+  readonly database: DatabaseFilterValues;
+}): readonly string[] {
+  if (form.program !== 'blastn' || form.subjectSource !== 'database') return [];
+  return Object.freeze(
+    [...DB_TAXONOMY_TEXT_FIELDS, ...DB_TAXONOMY_FILE_FIELDS, ...DB_BOOL_FILTER_FIELDS]
+      .filter((field) => isDatabaseFilterSet(field, form.database))
+      .map((field) => field.flag),
+  );
+}
+
+/** Whether `-window_masker_taxid` can stay when `-no_taxid_expansion` is cleared: no taxonomy list is set beside it. */
+export function clearingNoTaxidExpansionHelps(blockers: readonly string[]): boolean {
+  return blockers.length === 1 && blockers[0] === NO_TAXID_EXPANSION_FLAG;
+}
+
+/** What the form says while `-window_masker_taxid` meets `blockers` (`windowMaskerTaxidBlockers`), with the steps that its buttons take. */
+export function windowMaskerTaxidConflictMessage(blockers: readonly string[]): string {
+  const clear = clearingNoTaxidExpansionHelps(blockers) ? ` or clear ${NO_TAXID_EXPANSION_FLAG}` : '';
+  return `${WINDOW_MASKER_TAXID_FLAG} is incompatible with ${blockers.join(', ')}. Switch WindowMasker to Counts file (${WINDOW_MASKER_FLAG})${clear}.`;
 }
 
 /**
@@ -718,6 +781,8 @@ export function noMatchingDatabaseMessage(discovery: BlastDbDiscovery, kind: Seq
  *   same `BLASTDB` (EngineRunRequest.blastdb)
  * - all picked files of BLASTN's `-filtering_db` repeats DB
  * - all picked DB filter list files (`-seqidlist`, `-taxidlist`, etc.), mounted at root by `file.name`
+ * - the files of the form's options of the kind `file` that the run reads from its directory (PSIBLAST's
+ *   `-phi_pattern`), mounted at root by `file.name` as the filter list files are
  *
  * Refuses with `duplicateRunFileMessage` whenever two different files claim the same mount path
  * or collide as file vs. directory. The same `File` reference or a second pick of the same disk
@@ -727,6 +792,8 @@ export function assembleSearchDirectory(parts: {
   /** The database of `-db`: its pick, its name and its molecule type (whose alias file `-db` names: `.nal` or `.pal`). */
   readonly subjectDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string; readonly kind: SequenceKind };
   readonly filterFiles?: Readonly<Record<string, File>>;
+  /** The files of the form's `file` options that the run reads from its directory, by flag (`-phi_pattern`). */
+  readonly optionFiles?: Readonly<Record<string, File>>;
   readonly filteringDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string };
   /** File-based query (`-in_pssm` or `-in_msa`) mounted at root by `file.name`. */
   readonly queryFile?: File;
@@ -746,12 +813,10 @@ export function assembleSearchDirectory(parts: {
     for (const entry of parts.filteringDb.discovery.files) dir.add(entry.name, entry.file);
   }
 
-  if (parts.filterFiles !== undefined) {
-    for (const file of Object.values(parts.filterFiles)) {
-      const name = normalizeRunPath(file.name);
-      if (name === undefined) throw new Error(`Invalid file name: "${file.name}".`);
-      dir.add(name, file);
-    }
+  for (const file of [...Object.values(parts.filterFiles ?? {}), ...Object.values(parts.optionFiles ?? {})]) {
+    const name = normalizeRunPath(file.name);
+    if (name === undefined) throw new Error(`Invalid file name: "${file.name}".`);
+    dir.add(name, file);
   }
 
   if (parts.queryFile !== undefined) {

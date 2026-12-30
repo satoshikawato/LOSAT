@@ -31,6 +31,7 @@ fn the_search_space_option_carries_over_unsearched_batches() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -58,6 +59,7 @@ fn the_search_space_option_carries_over_unsearched_batches() {
                 service: "plain",
                 algorithm: Vec::new(),
                 database: None,
+                subjects: None,
                 step_number: None,
             },
             OptionsHandle::default(),
@@ -224,6 +226,7 @@ fn the_tee_saves_lines_for_the_next_archive() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -255,6 +258,7 @@ fn run_diagnostics_saves_a_post_once_and_never_a_cerr_text() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -315,6 +319,7 @@ fn hold_test_handle() -> ArchiveHandle {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -378,19 +383,14 @@ fn the_archive_saves_the_held_posts_of_its_queries_once_in_their_batch() {
         seen,
         b"c\nq0 line\nown result\nc\nq1 line\nown result\nc\nq2 line\nown result\nafter\nown\n"
     );
-    // Unmuted (the archive is the first format), the first format's own posts are saved, as any.
+    // In the archive's turn (unmuted), where the first format was refused before it wrote its
+    // posts, its own are not saved either.
     let mut posts = Posts::of_lines(b"q4 line\n".to_vec());
     posts.first_format_lines(b"own result\n");
     let mut sink = std::io::sink();
     let mut tee = DiagTee::new(&mut sink, handle.clone());
     handle.at_query(4, || posts.write(&mut tee, Some(&handle)).unwrap());
-    assert_eq!(
-        handle.take_messages(),
-        vec![
-            (WARNING, b"q4 line".to_vec()),
-            (WARNING, b"own result".to_vec())
-        ]
-    );
+    assert_eq!(handle.take_messages(), vec![(WARNING, b"q4 line".to_vec())]);
 }
 
 /// The archives of a call with several archive formats each take the messages of a run of that
@@ -514,6 +514,7 @@ fn a_saved_post_holds_the_words_that_standard_error_shows() {
             service: "delta_blast",
             algorithm: Vec::new(),
             database: Some(b"in/db".to_vec()),
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -558,6 +559,7 @@ fn kept_diagnostics_are_written_again_each_as_its_kind() {
             service: "psi",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -632,6 +634,7 @@ fn a_handle_tied_to_a_spec_writes_no_error_archive() {
                 service: "plain",
                 algorithm: Vec::new(),
                 database: None,
+                subjects: None,
                 step_number: None,
             },
             OptionsHandle::default(),
@@ -754,6 +757,7 @@ fn the_error_archive_of_a_failed_report_has_ncbis_length_in_losats_words() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -813,6 +817,7 @@ fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_i
             service: "plain",
             algorithm: Vec::new(),
             database: Some(b"in/db".to_vec()),
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -823,8 +828,9 @@ fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_i
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
         title: b"q1 bad x\x81y title",
-        letters: b"ACGTACGTACGT",
+        letters: bioseq::BioseqLetters::Ascii(b"ACGTACGTACGT"),
         protein: false,
+        hist: false,
     }];
     let batch = BatchArchive {
         request: writer::RequestInputs {
@@ -927,6 +933,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
             service: "delta_blast",
             algorithm: Vec::new(),
             database: Some(b"in/db".to_vec()),
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -937,8 +944,9 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
         title: b"q1 bad x\x81y title",
-        letters: b"ACDEFGHIKLMNPQRSTVWY",
+        letters: bioseq::BioseqLetters::Ascii(b"ACDEFGHIKLMNPQRSTVWY"),
         protein: true,
+        hist: false,
     }];
     let make_batch = |number: i32, takes_messages: bool| BatchArchive {
         request: writer::RequestInputs {
@@ -1062,6 +1070,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
             service: "plain",
             algorithm: Vec::new(),
             database: Some(b"in/db".to_vec()),
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -1072,8 +1081,9 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
         title: b"q1 bad x\x81y title",
-        letters: b"ACGTACGTACGT",
+        letters: bioseq::BioseqLetters::Ascii(b"ACGTACGTACGT"),
         protein: false,
+        hist: false,
     }];
     let batch = BatchArchive {
         request: writer::RequestInputs {
@@ -1686,6 +1696,38 @@ fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
     assert!(pass.most <= bound, "the pass held {} > {bound}", pass.most);
 }
 
+/// The archive text that `handle` writes for the batch `queries` of `requests`, without Seq-aligns.
+fn archive_text(
+    handle: &ArchiveHandle,
+    requests: &requests::RunRequests<'_>,
+    queries: &[FastaRecord],
+) -> String {
+    struct NoAligns;
+    impl AlignSource for NoAligns {
+        fn write<E: crate::report::serial::encoder::Encoder>(
+            &mut self,
+            _enc: &mut E,
+            _flush: &mut dyn FnMut(&mut E),
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    requests.with_batch(queries, None, |request| {
+        let batch = BatchArchive {
+            request: *request,
+            masks: &[],
+            ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+            search_space: 0,
+            length_adjustment: 0,
+            searched_space: None,
+            round: None,
+        };
+        let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
+        write_archive(handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
+        String::from_utf8(sink).unwrap()
+    })
+}
+
 /// The archive of a `-subject` search writes the Bioseq of every subject record in its slot, and
 /// where the scope finds a record as a query (`RunRequests::with_found`) that query's Bioseq in
 /// that slot (line RG-XT item X7-6c); with none found the archive is the one of the records' own,
@@ -1716,36 +1758,13 @@ fn a_found_subject_slot_holds_the_found_querys_bioseq() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
     );
-    struct NoAligns;
-    impl AlignSource for NoAligns {
-        fn write<E: crate::report::serial::encoder::Encoder>(
-            &mut self,
-            _enc: &mut E,
-            _flush: &mut dyn FnMut(&mut E),
-        ) -> anyhow::Result<()> {
-            Ok(())
-        }
-    }
-    let written = |requests: &RunRequests<'_>, batch: &[FastaRecord]| {
-        requests.with_batch(batch, None, |request| {
-            let batch = BatchArchive {
-                request: *request,
-                masks: &[],
-                ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
-                search_space: 0,
-                length_adjustment: 0,
-                searched_space: None,
-                round: None,
-            };
-            let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
-            write_archive(&handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
-            String::from_utf8(sink).unwrap()
-        })
-    };
+    let written =
+        |requests: &RunRequests<'_>, batch: &[FastaRecord]| archive_text(&handle, requests, batch);
     let own = written(
         &RunRequests::new(policy, Some(&subjects[..])),
         &queries[..1],
@@ -1788,7 +1807,11 @@ fn a_found_subject_slot_holds_the_found_querys_bioseq() {
         believed("gb|DUP01|"),
         believed("lcl|dupz9"),
     ];
-    let listing = crate::report::db_subject::ArchiveListing::of_run(ids.iter().map(Some), true);
+    let listing = crate::report::db_subject::ArchiveListing::of_run(
+        ids.iter().map(Some),
+        true,
+        crate::report::db_subject::ArchiveQueries::Unknown,
+    );
     assert_eq!(listing.listed(1), 0);
     // How often each title is written, in units of one Bioseq's (`sub two`'s); `query zero` is
     // also the batch's query, written once among the queries.
@@ -1815,4 +1838,60 @@ fn a_found_subject_slot_holds_the_found_querys_bioseq() {
     let none =
         RunRequests::new(policy, Some(&subjects[..])).with_found(&[], |item| queries.get(item));
     assert_eq!(written(&none, &queries[..1]), own);
+}
+
+/// The subjects of an imported strategy (`ArchiveRequest::subjects`) are written as the file has
+/// them, whatever the records that the search reads hold (the `lcl|Subject_N` line of
+/// `-parse_deflines`), except where the scope finds a query under the subject's id
+/// (`RunRequests::with_found`).
+#[test]
+fn an_imported_strategys_subjects_are_written_as_read() {
+    use crate::report::archive::requests::{RequestPolicy, RunRequests};
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let policy = RequestPolicy {
+        query_protein: true,
+        subject_protein: true,
+        lcase: None,
+    };
+    let bioseq = |text: &str| {
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    let inst = "inst { repr raw, mol aa, length 3, topology linear, seq-data iupacaa \"MKV\" }";
+    let own = vec![
+        bioseq(&format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_1\" }}, {inst} }}"
+        )),
+        bioseq(&format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_2\" }}, descr {{ title \"own\" }}, {inst} }}"
+        )),
+    ];
+    let mut inputs = OptionInputs::new(Program::Blastp, "blastp");
+    inputs.imported_subjects = Some(Arc::new(own));
+    let options = OptionsHandle::default();
+    let handle = ArchiveHandle::for_encoding(ArchiveEncoding::Text, &inputs, None, &options);
+    let records = [
+        FastaRecord::new("Subject_1", b"lcl|Subject_1 record", b"MKV"),
+        FastaRecord::new("Subject_2", b"lcl|Subject_2 record", b"MKV"),
+    ];
+    let queries = [FastaRecord::new("Query_1", b"the query", b"MKT")];
+    let subjects_of = |requests: RunRequests<'_>| {
+        let text = archive_text(&handle, &requests, &queries);
+        let (_, subjects) = text.split_once("subject sequences").expect("subjects");
+        subjects.to_string()
+    };
+    let subjects = subjects_of(RunRequests::new(policy, Some(&records[..])));
+    assert!(!subjects.contains("record"), "{subjects}");
+    assert!(!subjects.contains("DefLine"), "{subjects}");
+    assert_eq!(subjects.matches("title \"own\"").count(), 1, "{subjects}");
+    assert_eq!(subjects.matches("topology linear").count(), 2, "{subjects}");
+    assert_eq!(subjects.matches("iupacaa \"MKV\"").count(), 2, "{subjects}");
+    let found = RunRequests::new(policy, Some(&records[..]))
+        .with_found(&[(1, 0)], |item| queries.get(item));
+    let subjects = subjects_of(found);
+    assert!(subjects.contains("title \"the query\""), "{subjects}");
+    assert!(!subjects.contains("title \"own\""), "{subjects}");
+    assert_eq!(subjects.matches("topology linear").count(), 1, "{subjects}");
 }

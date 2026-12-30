@@ -3,6 +3,7 @@ use super::*;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{
     x_assert_same_contexts, x_assert_same_group, x_assert_stub_scalars,
 };
+use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:343-346
 // No computation: compares the direct groups with the groups `build_groups` filtered out of the
@@ -59,14 +60,14 @@ fn shadow_compare(s_idx: usize, unit: &[UngappedHit], reference: &[UngappedHit])
 }
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
-fn frame(frame: i8, residues: &[u8]) -> QueryFrame {
+fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     let mut aa_seq = Vec::with_capacity(residues.len() + 2);
     aa_seq.push(0);
     aa_seq.extend_from_slice(residues);
     aa_seq.push(0);
-    QueryFrame {
+    Frame {
         frame,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len() * 3 + 2,
@@ -190,7 +191,7 @@ fn masked_reference<M: TbxScore>(
     sc: M,
     lookup: &BlastAaLookupTable,
     contexts: &[QueryContext],
-    s_frames: &[QueryFrame],
+    s_frames: &[OwnedFrame],
     cutoff_scores: &[i32],
     x_dropoff_per_context: &[i32],
     window: i32,
@@ -223,6 +224,7 @@ fn masked_reference<M: TbxScore>(
                 x_dropoff_per_context,
                 subject,
                 subject_sent: &[],
+                sent_keys: None,
                 s_f_idx: f,
                 s_frame: s_frame.frame,
                 s_idx: 0,
@@ -253,7 +255,8 @@ fn masked_reference<M: TbxScore>(
                     let outcome = x_hit::<_, _, _, 0>(
                         &mut diag_array[cell],
                         pair.q_off,
-                        pair.s_off,
+                        // As the unit path's scan writes it.
+                        pair.s_off.wrapping_add(h.bias()),
                         &h,
                         &mut init_hsps,
                         &mut XNoProbe,
@@ -272,6 +275,65 @@ fn masked_reference<M: TbxScore>(
         per_frame.push(init_hsps);
     }
     (per_frame, outcomes, aliased)
+}
+
+// No NCBI counterpart: a worker's scratch between units, for the tests of the unit loops (also in
+// the x_tbx_*_tests.rs files): the proof at `XScratch::table`, taken at its bounds.
+impl XScratch {
+    /// A scratch as units before leave it, for units of `groups` on chunks of up to `longest`
+    /// letters: a table wide enough for each, whose cells hold any value that `table` allows them
+    /// (many the highest one, the next `diag_offset` minus the window). With `near_limit` one to
+    /// eight of the longest chunks fit before `table` clears the cells.
+    pub(super) fn x_used(
+        groups: &[XGroup],
+        longest: usize,
+        window: i32,
+        near_limit: bool,
+        mut random: impl FnMut() -> u64,
+    ) -> Self {
+        let cells = groups.iter().map(x_unit_span).max().unwrap_or(0) + longest;
+        let unit = longest as i32 + window;
+        let offset = if near_limit {
+            i32::MAX / 4 - unit - (random() % (7 * unit as u64)) as i32
+        } else {
+            window + (random() % 100_000) as i32
+        };
+        let most = (offset - window) as u32;
+        let mut scratch = Self::new(false);
+        scratch.next_offset = offset;
+        scratch.diag = vec![DiagStruct::default(); cells];
+        for cell in &mut scratch.diag {
+            let last_hit = match random() % 3 {
+                0 => most,
+                1 => most.saturating_sub((random() % 64) as u32),
+                _ => (random() % (u64::from(most) + 1)) as u32,
+            };
+            // A flag comes with a right extension's end, above the pending marks of
+            // x_tbx_extbatch.rs (its module doc).
+            let flagged = last_hit >= window as u32 && random().is_multiple_of(2);
+            cell.set_raw_bits(last_hit | if flagged { 1 << 31 } else { 0 });
+        }
+        scratch
+    }
+
+    /// What the last unit, on a chunk of `chunk_len` letters, left in the cells: the flag and
+    /// `last_hit` less the unit's `diag_offset`, None where a cell only holds what the units
+    /// before it left, up to the last cell the unit wrote. Equal for a fresh and a used table.
+    pub(super) fn x_left(&self, chunk_len: usize, window: i32) -> Vec<Option<(bool, i32)>> {
+        let offset = self.next_offset - chunk_len as i32 - window;
+        let mut left: Vec<Option<(bool, i32)>> = self
+            .diag
+            .iter()
+            .map(|cell| {
+                let last_hit = cell.last_hit() - offset;
+                (last_hit > -window).then_some((cell.flag() != 0, last_hit))
+            })
+            .collect();
+        while left.last() == Some(&None) {
+            left.pop();
+        }
+        left
+    }
 }
 
 /// The unit path's sorted init-HSP list of every frame (one chunk per frame here).
@@ -304,7 +366,7 @@ fn unit_lists<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<Vec<Init
 
 struct Case {
     frames: Vec<QueryFrame>,
-    s_frames: Vec<QueryFrame>,
+    s_frames: Vec<OwnedFrame>,
 }
 
 /// Compares the unit path with the masked reference started from `start` cells at
@@ -514,7 +576,7 @@ fn a_walk_past_a_nullb_into_another_group_is_seen_by_its_units() {
         for threads in [1, 4] {
             let merged = crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
                 Ok(XPairPar::<Blosum62Score>::merge_subject(
-                    pp.run_subject_units(&inp, pool),
+                    pp.run_subject_units(&inp, pool, &mut XTaker::default()),
                     &inp,
                 ))
             })
@@ -691,7 +753,7 @@ fn diag_offset_near_the_reset_limit() {
     let alphabet = aa("ACDEKW");
     let q = random_residues(&mut rng, 70, &alphabet);
     let s = random_residues(&mut rng, 90, &alphabet);
-    let s_frames: Vec<QueryFrame> = [1i8, 2, 3, -1, -2, -3]
+    let s_frames: Vec<OwnedFrame> = [1i8, 2, 3, -1, -2, -3]
         .iter()
         .map(|&f| frame(f, &s[(f.unsigned_abs() as usize)..]))
         .collect();
@@ -725,7 +787,7 @@ fn random_cases_with_and_without_aliasing() {
             })
             .collect();
         let s_len = 3 + rng.below(400) as usize;
-        let s_frames: Vec<QueryFrame> = (0..1 + rng.below(3) as usize)
+        let s_frames: Vec<OwnedFrame> = (0..1 + rng.below(3) as usize)
             .map(|f| {
                 frame(
                     [1i8, 2, 3][f],
@@ -774,7 +836,8 @@ fn units_equal_the_masked_reference_where_the_first_guard_fails() {
         let alphabet = &alphabets[case_no % alphabets.len()];
         // One long context (longer than the slack) and up to two short ones.
         let long = 90 + rng.below(120) as usize;
-        let mut frames = vec![frame(1, &random_residues(&mut rng, long, alphabet))];
+        let mut frames: Vec<QueryFrame> =
+            vec![frame(1, &random_residues(&mut rng, long, alphabet))];
         for f in 0..rng.below(3) as usize {
             let len = 3 + rng.below(20) as usize;
             frames.push(frame(
@@ -906,7 +969,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
             1 + rng.below(6) as usize
         };
         let exact = queries == 1 && case_no % 5 == 0;
-        let mut frames = Vec::with_capacity(n_frames);
+        let mut frames: Vec<QueryFrame> = Vec::with_capacity(n_frames);
         for i in 0..n_frames {
             let len = if exact {
                 let cells = [64usize, 128][i % 2].max((window as usize + 5).next_power_of_two());
@@ -1021,7 +1084,9 @@ fn masked_unit_tables_give_the_unmasked_units() {
             ncbi_length: s_len as i32,
             overlap_past_list: false,
         };
-        let mut scratch = XScratch::new(false);
+        // A table that units before filled, every other case near the limit of its offset.
+        let near_limit = case_no % 2 == 1;
+        let mut scratch = XScratch::x_used(&pp.groups, s_len, window, near_limit, || rng.next());
         let mut aliased = false;
         for g in 0..pp.groups.len() {
             if pp.groups[g].lookup.longest_chain <= 0 {
@@ -1040,7 +1105,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
             plain.scan_unit_hits::<_, XNoProbe, false, false, false, 0>(
                 &unit,
                 &inp,
-                &mut scratch,
+                &mut XScratch::new(false),
                 &mut want,
                 &mut XNoProbe,
             );
@@ -1126,7 +1191,10 @@ fn masked_unit_tables_give_the_unmasked_units() {
                         &mut XNoProbe,
                     ),
                 }
-                assert_eq!(scratch.diag.len(), mask as usize + 1);
+                if name == "bf" {
+                    // The unit wrote no cell past its masked table.
+                    assert!(scratch.x_left(s_len, window).len() <= mask as usize + 1);
+                }
                 lists.push((name, got));
             }
             for (name, len) in [("batched", x_tbx_extbatch::BATCH), ("batched 1", 1)] {
@@ -1243,11 +1311,11 @@ fn masked_table_sizes_and_rule() {
         x_unit_mask_for(&rule(0, None), 24, 40, 1 << 20, 1 << 20),
         None
     );
-    // The size limit by thread count: 8,192 cells at one, 4,096 at 2-7, the switch's KiB at 8+.
+    // The size limit by thread count: 8,192 cells below 8 threads, the switch's KiB from there.
     assert_eq!(x_mask_max_cells(256, 1), 8192);
     assert_eq!(x_mask_max_cells(2, 1), 512);
-    assert_eq!(x_mask_max_cells(256, 2), 4096);
-    assert_eq!(x_mask_max_cells(256, 7), 4096);
+    assert_eq!(x_mask_max_cells(256, 2), 8192);
+    assert_eq!(x_mask_max_cells(256, 7), 8192);
     assert_eq!(x_mask_max_cells(256, 8), 65536);
     assert_eq!(x_mask_max_cells(2, 4), 512);
     assert_eq!(x_mask_max_cells(2, 16), 512);
@@ -1634,9 +1702,6 @@ fn decide_checks_the_gates_and_the_guard() {
                 reference_loop,
                 chunk_switches,
                 threads: 1,
-                cost_gate: false,
-                n1_gate: false,
-                threshold: 13,
                 band,
                 unit_mask: false,
             })
@@ -1673,9 +1738,6 @@ fn decide_checks_the_gates_and_the_guard() {
             reference_loop,
             chunk_switches: false,
             threads: 1,
-            cost_gate: false,
-            n1_gate: false,
-            threshold: 13,
             band: true,
             unit_mask: true,
         })
@@ -1683,25 +1745,6 @@ fn decide_checks_the_gates_and_the_guard() {
     assert_eq!(decision_mask(&longer, false), XDecision::Units);
     assert_eq!(decision_mask(&fits, false), XDecision::Units);
     assert_eq!(decision_mask(&longer, true), XDecision::Gate);
-    // LOSAT_X_PAIRPARGATE still decides after the guard: this table of 256 cells at one thread.
-    let gated = |band: bool| {
-        decide(&XGates {
-            contexts: &contexts,
-            query_length,
-            diag_array_size,
-            subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(&long),
-            reference_loop: false,
-            chunk_switches: false,
-            threads: 1,
-            cost_gate: true,
-            n1_gate: false,
-            threshold: 13,
-            band,
-            unit_mask: false,
-        })
-    };
-    assert_eq!(gated(true), XDecision::Cost);
-    assert_eq!(gated(false), XDecision::Guard);
     // The second guard (`last_hit_fits`): with a window just under 2^29 the slack is almost
     // 2^29, so the first guard holds for the short subject and the units still do not run.
     let wide = diag_array_size_for(query_length, 536_870_000);
@@ -1715,9 +1758,6 @@ fn decide_checks_the_gates_and_the_guard() {
         reference_loop: false,
         chunk_switches: false,
         threads: 1,
-        cost_gate: false,
-        n1_gate: false,
-        threshold: 13,
         band: false,
         unit_mask: false,
     };
@@ -1730,94 +1770,6 @@ fn decide_checks_the_gates_and_the_guard() {
         }),
         XDecision::Guard
     );
-}
-
-// No NCBI counterpart: LOSAT_X_PAIRPARGATE chooses between two LOSAT paths with the same result.
-// The cost gate comes after the gates and the guard, keeps the units below
-// the default threshold, for a reference table of 2^18 cells or more, and at several threads
-// for a subject that holds more than one and a half thread's share of the bases.
-#[test]
-fn the_cost_gate_keeps_the_units_where_they_gain() {
-    let mut rng = Rng(7);
-    let alphabet = aa("ACDEKW");
-    let window = 40;
-    let (_, contexts) = lookup_for(&[frame(1, &random_residues(&mut rng, 216, &alphabet))]);
-    let query_length = query_length_of(&contexts);
-    let diag_array_size = diag_array_size_for(query_length, window);
-    assert_eq!(diag_array_size, 256);
-    let one = [FastaRecord::new("", b"s", &[b'A'; 120])];
-    // 120 of 200 bases in one subject: 2 * 120 * t > 3 * 200 from t = 3.
-    let mixed = [
-        FastaRecord::new("", b"s", &[b'A'; 120]),
-        FastaRecord::new("", b"t", &[b'A'; 40]),
-        FastaRecord::new("", b"u", &[b'A'; 40]),
-    ];
-    let none: [FastaRecord; 0] = [];
-    let long = [
-        FastaRecord::new("", b"s", &[b'A'; 30]),
-        FastaRecord::new("", b"l", &[b'A'; 123]),
-    ];
-    let decision_at = |threshold: i32,
-                       diag_array_size: i32,
-                       subjects: &[FastaRecord],
-                       reference_loop: bool,
-                       threads: usize,
-                       cost_gate: bool| {
-        decide(&XGates {
-            contexts: &contexts,
-            query_length,
-            diag_array_size,
-            subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(subjects),
-            reference_loop,
-            chunk_switches: false,
-            threads,
-            cost_gate,
-            n1_gate: false,
-            threshold,
-            band: false,
-            unit_mask: false,
-        })
-    };
-    let decision = |diag_array_size: i32,
-                    subjects: &[FastaRecord],
-                    reference_loop: bool,
-                    threads: usize,
-                    cost_gate: bool| {
-        decision_at(
-            13,
-            diag_array_size,
-            subjects,
-            reference_loop,
-            threads,
-            cost_gate,
-        )
-    };
-    // Without the gate nothing changes.
-    for t in [1, 2, 8] {
-        assert_eq!(decision(256, &one, false, t, false), XDecision::Units);
-    }
-    // One thread: the table size alone.
-    assert_eq!(decision(256, &one, false, 1, true), XDecision::Cost);
-    assert_eq!(decision(1 << 17, &one, false, 1, true), XDecision::Cost);
-    assert_eq!(decision(1 << 18, &one, false, 1, true), XDecision::Units);
-    assert_eq!(decision(256, &none, false, 1, true), XDecision::Cost);
-    // Several threads: one subject is all of the bases.
-    assert_eq!(decision(256, &one, false, 2, true), XDecision::Units);
-    assert_eq!(decision(256, &none, false, 2, true), XDecision::Cost);
-    assert_eq!(decision(256, &mixed, false, 2, true), XDecision::Cost);
-    assert_eq!(decision(256, &mixed, false, 3, true), XDecision::Units);
-    assert_eq!(decision(256, &mixed, false, 8, true), XDecision::Units);
-    assert_eq!(decision(1 << 18, &mixed, false, 2, true), XDecision::Units);
-    // Below the default threshold (and INT_MIN, `-threshold +inf`) the units stay.
-    assert_eq!(decision_at(12, 256, &one, false, 1, true), XDecision::Units);
-    assert_eq!(
-        decision_at(i32::MIN, 256, &one, false, 1, true),
-        XDecision::Units
-    );
-    assert_eq!(decision_at(14, 256, &one, false, 1, true), XDecision::Cost);
-    // The gates and the guard come first.
-    assert_eq!(decision(256, &one, true, 1, true), XDecision::Gate);
-    assert_eq!(decision(256, &long, false, 1, true), XDecision::Guard);
 }
 
 // No NCBI counterpart: LOSAT_X_TBXFEWGROUPS's groups: two units per thread on the longest
@@ -1865,78 +1817,6 @@ fn a_batch_takes_the_groups_the_pool_needs() {
     );
     assert_eq!(x_takes_few_groups(&contexts, 3), Some(true));
     assert_eq!(x_takes_few_groups(&contexts, X_MAX_GROUPS), None);
-}
-
-// No NCBI counterpart: LOSAT_X_PAIRPARN1 moves the one-thread line of LOSAT_X_PAIRPARGATE from
-// 2^18 cells to batches of 5,000 letters, and LOSAT_X_TBXFEWGROUPS takes the same line at several
-// threads; the threshold rule and the gates before them are unchanged.
-#[test]
-fn the_one_thread_line_keeps_the_units_from_5000_letters() {
-    let mut rng = Rng(11);
-    let alphabet = aa("ACDEKW");
-    let (_, contexts) = lookup_for(&[frame(1, &random_residues(&mut rng, 216, &alphabet))]);
-    let one = [FastaRecord::new("", b"s", &[b'A'; 120])];
-    // 10 subjects of 40 bases: no subject holds one and a half thread's share at 2 or 8 threads.
-    let spread: Vec<FastaRecord> = (0..10)
-        .map(|_| FastaRecord::new("", b"s", &[b'A'; 40]))
-        .collect();
-    // The batch's length in letters (the table follows it, as at the build site).
-    let decision = |query_length: i32,
-                    subjects: &[FastaRecord],
-                    threads: usize,
-                    threshold: i32,
-                    n1_gate: bool,
-                    reference_loop: bool| {
-        decide(&XGates {
-            contexts: &contexts,
-            query_length,
-            diag_array_size: diag_array_size_for(query_length, 40),
-            subjects: crate::algorithm::tblastx::subjects::Subjects::Fasta(subjects),
-            reference_loop,
-            chunk_switches: false,
-            threads,
-            cost_gate: true,
-            n1_gate,
-            threshold,
-            band: false,
-            unit_mask: false,
-        })
-    };
-    assert_eq!(diag_array_size_for(140_000, 40), 1 << 18);
-    // One thread: the units from 5,000 letters with the switch, from 2^18 cells without it.
-    assert_eq!(decision(4_999, &one, 1, 13, true, false), XDecision::Cost);
-    assert_eq!(decision(5_000, &one, 1, 13, true, false), XDecision::Units);
-    assert_eq!(
-        decision(100_000, &spread, 1, 13, true, false),
-        XDecision::Units
-    );
-    assert_eq!(decision(5_000, &one, 1, 13, false, false), XDecision::Cost);
-    assert_eq!(
-        decision(100_000, &one, 1, 13, false, false),
-        XDecision::Cost
-    );
-    assert_eq!(
-        decision(140_000, &one, 1, 13, false, false),
-        XDecision::Units
-    );
-    // Several threads, LOSAT_X_TBXFEWGROUPS: the same line for spread subjects.
-    for threads in [2, 8] {
-        assert_eq!(
-            decision(4_999, &spread, threads, 13, true, false),
-            XDecision::Cost
-        );
-        assert_eq!(
-            decision(5_000, &spread, threads, 13, true, false),
-            XDecision::Units
-        );
-        assert_eq!(
-            decision(5_000, &one, threads, 13, true, false),
-            XDecision::Units
-        );
-    }
-    // The threshold rule and the gates come first.
-    assert_eq!(decision(4_999, &one, 1, 12, true, false), XDecision::Units);
-    assert_eq!(decision(5_000, &one, 1, 13, true, true), XDecision::Gate);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-266
@@ -1998,7 +1878,7 @@ fn many_contexts_make_six_contiguous_groups() {
 struct CompactCase {
     pp: XPairPar,
     contexts: Vec<QueryContext>,
-    s_frames: Vec<QueryFrame>,
+    s_frames: Vec<OwnedFrame>,
     cutoff_scores: Vec<i32>,
     x_dropoff_per_context: Vec<i32>,
     failure: crate::algorithm::tblastx::subjects::XReadFailure,
@@ -2077,8 +1957,8 @@ fn list_units(
     pp: &XPairPar,
     inp: &XSubject<'_>,
     max_dbseq_len: usize,
-) -> (Vec<Vec<SubjectChunk>>, Vec<XUnit>) {
-    let mut frame_chunks = Vec::new();
+) -> (XFrameChunks, Vec<XUnit>) {
+    let mut frame_chunks = XFrameChunks::default();
     let mut units = Vec::new();
     for (f, s_frame) in inp.s_frames_preliminary.iter().enumerate() {
         let mut split_state = SubjectSplitState::new(s_frame.aa_len);
@@ -2099,7 +1979,8 @@ fn list_units(
                 }
             }
         }
-        frame_chunks.push(chunks);
+        frame_chunks.chunks.extend(chunks);
+        frame_chunks.end_frame();
     }
     (frame_chunks, units)
 }
@@ -2137,13 +2018,19 @@ fn compact_check(
 ) -> CompactSeen {
     let inp = case.inp();
     let (frame_chunks, units) = list_units(&case.pp, &inp, max_dbseq_len);
-    let full = case
-        .pp
-        .run_units(&units, &inp, pool, XPairPar::run_unit::<false>, false);
+    let full = case.pp.run_units(
+        &units,
+        &inp,
+        pool,
+        &mut XTaker::default(),
+        XPairPar::run_unit::<false>,
+        false,
+    );
     let compact = case.pp.run_units(
         &units,
         &inp,
         pool,
+        &mut XTaker::default(),
         XPairPar::run_unit_compact::<false>,
         false,
     );
@@ -2394,7 +2281,9 @@ fn seed_compact_test_listing_is_run_subject_units() {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
         let case = CompactCase::random(&mut rng, &alphabet, 3, 300);
         let inp = case.inp();
-        let x_units = case.pp.run_subject_units(&inp, &serial);
+        let x_units = case
+            .pp
+            .run_subject_units(&inp, &serial, &mut XTaker::default());
         let (frame_chunks, units) = list_units(&case.pp, &inp, tblastx_max_dbseq_len_for_run());
         assert_eq!(x_units.frame_chunks, frame_chunks);
         let key = |u: &XUnit| (u.f, u.k, u.chunk, u.g);
@@ -2410,6 +2299,7 @@ fn seed_compact_test_listing_is_run_subject_units() {
                         &units,
                         &inp,
                         &serial,
+                        &mut XTaker::default(),
                         XPairPar::run_unit::<false>,
                         x_kmerge::on()
                     )
@@ -2422,6 +2312,7 @@ fn seed_compact_test_listing_is_run_subject_units() {
                         &units,
                         &inp,
                         &serial,
+                        &mut XTaker::default(),
                         XPairPar::run_unit_compact::<false>,
                         x_kmerge::on()
                     )
@@ -2679,6 +2570,7 @@ fn seed_unmap_units_on_search_pools_are_todays() {
                 &units,
                 &inp,
                 pool,
+                &mut XTaker::default(),
                 XPairPar::run_unit_compact::<false>,
                 false,
             );
@@ -2743,6 +2635,7 @@ fn tbx_prefetch_units_are_todays() {
                     &units,
                     &inp,
                     pool,
+                    &mut XTaker::default(),
                     XPairPar::run_unit_compact::<false>,
                     false,
                 );
@@ -2752,6 +2645,7 @@ fn tbx_prefetch_units_are_todays() {
                         &units,
                         &inp,
                         pool,
+                        &mut XTaker::default(),
                         XPairPar::run_unit_compact::<true>,
                         false
                     ),
@@ -2759,10 +2653,22 @@ fn tbx_prefetch_units_are_todays() {
                     "{at}"
                 );
                 assert_eq!(
-                    case.pp
-                        .run_units(&units, &inp, pool, XPairPar::run_unit::<true>, false),
-                    case.pp
-                        .run_units(&units, &inp, pool, XPairPar::run_unit::<false>, false),
+                    case.pp.run_units(
+                        &units,
+                        &inp,
+                        pool,
+                        &mut XTaker::default(),
+                        XPairPar::run_unit::<true>,
+                        false
+                    ),
+                    case.pp.run_units(
+                        &units,
+                        &inp,
+                        pool,
+                        &mut XTaker::default(),
+                        XPairPar::run_unit::<false>,
+                        false
+                    ),
                     "{at}"
                 );
             }
@@ -2842,6 +2748,10 @@ fn units_equal_the_masked_reference(
     let mut knobs = Rng(seeds.1);
     let mut combos = [[0usize; 2]; 4];
     let mut settings = std::collections::BTreeSet::new();
+    // One worker's taker over the subjects of every case (batches of other groups, frames and
+    // forms), and how often its lists were filled after a subject that left them there.
+    let mut kept = XTaker::default();
+    let (mut lists_left, mut refilled) = (false, 0usize);
     for case_no in 0..cases {
         let matrix_no = knobs.below(tables.len() as u64) as usize;
         let alphabet_no = knobs.below(alphabets.len() as u64) as usize;
@@ -3113,7 +3023,10 @@ fn units_equal_the_masked_reference(
         }
         // The subject's merged list on 1, 4 and 8 threads (`run_subject_units`, whose units
         // take `run_unit` or its batched form by the rules, and `merge_subject`).
-        let one = XPairPar::<MatrixScore>::merge_subject(pp.run_subject_units(&inp, &serial), &inp);
+        let one = XPairPar::<MatrixScore>::merge_subject(
+            pp.run_subject_units(&inp, &serial, &mut XTaker::default()),
+            &inp,
+        );
         merged += one.len();
         // Against the reference's own lists, converted and merged by the reference's
         // statements (one chunk per frame here: `get_ungapped_hsp_list` per frame list, the
@@ -3142,10 +3055,52 @@ fn units_equal_the_masked_reference(
                 "case {case_no}: merged hit {k} (1 thread)"
             );
         }
+        // The same subject between two that save no init HSP (their frames hold a letter of no
+        // word of the queries, one is shorter than a word), all on `kept` by the statements of the
+        // subject loop (`blast_engine/subject_prep.rs`): lists that an earlier subject left,
+        // longer or shorter than the next one's, change nothing.
+        let none = |lens: &[usize]| -> Vec<OwnedFrame> {
+            let frames = FRAMES.iter().zip(lens);
+            frames
+                .map(|(&f, &len)| frame(f, &vec![aa("*")[0]; len]))
+                .collect()
+        };
+        let (before, after) = (none(&[70, 1, 40, 90]), none(&[50]));
+        for s_frames in [&before, &s_frames, &after] {
+            let inp = XSubject {
+                s_frames_preliminary: s_frames,
+                s_frames,
+                ..inp
+            };
+            let fresh = pp.run_subject_units(&inp, &serial, &mut XTaker::default());
+            let got = pp.run_subject_units(&inp, &serial, &mut kept);
+            refilled += usize::from(lists_left);
+            assert_eq!(got.frame_chunks, fresh.frame_chunks, "case {case_no}");
+            assert_eq!(got.units.len(), fresh.units.len(), "case {case_no}");
+            assert_eq!(got.records(), fresh.records(), "case {case_no}");
+            lists_left = got.records() == 0 && kept.scratch.is_some();
+            if got.records() == 0 {
+                got.keep_lists(&mut kept);
+                continue;
+            }
+            // The subject loop drops the scratch here; every other case keeps it, so that the
+            // next subject also meets a used table without lists.
+            if case_no % 2 == 0 {
+                kept.scratch = None;
+            }
+            let got = XPairPar::<MatrixScore>::merge_subject(got, &inp);
+            let want = XPairPar::<MatrixScore>::merge_subject(fresh, &inp);
+            assert_eq!(got.len(), want.len(), "case {case_no}: a kept taker");
+            for (k, (a, b)) in got.iter().zip(&want).enumerate() {
+                assert!(x_same_hit(a, b), "case {case_no}: hit {k} of a kept taker");
+            }
+        }
         for threads in [4usize, 8] {
             crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
-                let got =
-                    XPairPar::<MatrixScore>::merge_subject(pp.run_subject_units(&inp, pool), &inp);
+                let got = XPairPar::<MatrixScore>::merge_subject(
+                    pp.run_subject_units(&inp, pool, &mut XTaker::default()),
+                    &inp,
+                );
                 assert_eq!(got.len(), expect.len(), "case {case_no} threads {threads}");
                 for (k, (a, b)) in got.iter().zip(&expect).enumerate() {
                     assert!(x_same_hit(a, b), "case {case_no} threads {threads} hit {k}");
@@ -3156,6 +3111,8 @@ fn units_equal_the_masked_reference(
         }
     }
     assert_eq!(sent_units, if sent_expected { units } else { 0 });
+    // The case's own subject comes after `before`, and the next case's `before` after `after`.
+    assert!(refilled > cases, "refilled {refilled}");
     XMaskedSeen {
         units,
         masked_units,
@@ -3417,9 +3374,6 @@ fn groups_never_cut_keep_the_masked_rule() {
         reference_loop: false,
         chunk_switches: false,
         threads,
-        cost_gate: false,
-        n1_gate: false,
-        threshold: 13,
         band: true,
         unit_mask: true,
     };
@@ -3458,9 +3412,6 @@ fn groups_never_cut_keep_the_masked_rule() {
         {
             return XDecision::Guard;
         }
-        if g.cost_gate && !units_gain(g) {
-            return XDecision::Cost;
-        }
         XDecision::Units
     };
     let mut rng = Rng(0x4b17_dec1_0000_0004);
@@ -3480,9 +3431,6 @@ fn groups_never_cut_keep_the_masked_rule() {
             reference_loop: rng.below(8) == 0,
             chunk_switches: rng.below(8) == 0,
             threads: [1, 4, 8, 32][rng.below(4) as usize],
-            cost_gate: rng.below(2) == 0,
-            n1_gate: rng.below(2) == 0,
-            threshold: [11, 13][rng.below(2) as usize],
             band: rng.below(4) != 0,
             unit_mask: rng.below(4) != 0,
         };
@@ -3490,7 +3438,7 @@ fn groups_never_cut_keep_the_masked_rule() {
         assert_eq!(got, reference(&g));
         seen.insert(format!("{got:?}"));
     }
-    assert_eq!(seen.len(), 4, "every decision met: {seen:?}");
+    assert_eq!(seen.len(), 3, "every decision met: {seen:?}");
 }
 
 // No NCBI counterpart: the slicing rule's table term (`x_tbx_qslice::x_slices_fit`): words of 2
@@ -3499,4 +3447,56 @@ fn groups_never_cut_keep_the_masked_rule() {
 fn groups_of_4_letter_words_are_not_cut() {
     assert!(x_tbx_qslice::x_slices_fit(2) && x_tbx_qslice::x_slices_fit(3));
     assert!(!x_tbx_qslice::x_slices_fit(4));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1041
+// NCBI's thread has one array of offset pairs for all its subjects (`XKeptPairs`).
+#[test]
+fn a_scratch_takes_the_offset_pairs_the_last_one_left() {
+    std::thread::spawn(|| {
+        let mut first = XScratch::new(false);
+        assert!(first.offset_pairs.is_empty());
+        first.offset_pairs.resize(5_000, OffsetPair::default());
+        let array = first.offset_pairs.as_ptr();
+        // Two scratches at once on one thread have an array each.
+        assert!(XScratch::new(true).offset_pairs.is_empty());
+        drop(first);
+        let next = XScratch::new(true);
+        assert_eq!(
+            (next.offset_pairs.len(), next.offset_pairs.as_ptr()),
+            (5_000, array)
+        );
+        assert!(next.unmap && next.diag.is_empty() && next.records.is_empty());
+    })
+    .join()
+    .expect("the thread's asserts");
+}
+
+// No NCBI counterpart: the frames' chunks in one list (`XFrameChunks`).
+#[test]
+fn frame_chunks_give_each_frame_its_chunks() {
+    let chunk = |offset: usize| SubjectChunk {
+        offset,
+        length: 10,
+        overlap: 0,
+        ncbi_length: 10,
+        overlap_past_list: false,
+    };
+    // A worker's list of the subject before, filled again.
+    let mut frames = XFrameChunks::default();
+    frames.chunks.push(chunk(5));
+    frames.end_frame();
+    frames.clear(3);
+    assert_eq!(frames.len(), 0);
+    frames.chunks.extend([chunk(0), chunk(7)]);
+    frames.end_frame();
+    frames.end_frame();
+    frames.chunks.push(chunk(3));
+    frames.end_frame();
+    assert_eq!(frames.len(), 3);
+    let lists: Vec<Vec<usize>> = frames
+        .iter()
+        .map(|chunks| chunks.iter().map(|c| c.offset).collect())
+        .collect();
+    assert_eq!(lists, [vec![0, 7], vec![], vec![3]]);
 }

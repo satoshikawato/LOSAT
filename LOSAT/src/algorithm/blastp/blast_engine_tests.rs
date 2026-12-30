@@ -193,7 +193,7 @@ fn ungapped_word_cutoff_is_the_smallest_of_the_gap_trigger_and_the_hit_cutoff() 
     let context = |is_valid| QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 302],
+        aa_seq: vec![0; 302].into(),
         aa_seq_nomask: None,
         aa_len: 300,
         orig_len: 300,
@@ -243,7 +243,7 @@ fn ungapped_blastp_word_cutoff_is_41_for_the_cases_subject_lengths() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 302],
+        aa_seq: vec![0; 302].into(),
         aa_seq_nomask: None,
         aa_len: 300,
         orig_len: 300,
@@ -320,7 +320,7 @@ fn context_block_is_the_gapped_block_or_the_contexts_own() {
     let context = QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq: vec![0; 12],
+        aa_seq: vec![0; 12].into(),
         aa_seq_nomask: None,
         aa_len: 10,
         orig_len: 10,
@@ -390,10 +390,11 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
                 observer: None,
                 later_warnings: None,
             };
-            // The outfmt 0 prolog comes before the search, as in `search` (line RG item T4b-f).
+            // The outfmt 0 prolog comes before the search, as in `search_after_formatter` (line RG
+            // item T4b-f).
             write_pairwise_prologs(
                 &resolved,
-                BlastpSubjectSource::Fasta(&[]),
+                BlastpSubjectSource::Fasta(SubjectSet::none().subjects()),
                 "",
                 &mut outputs,
                 true,
@@ -401,7 +402,7 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
             .expect("the prolog");
             write_reports_without_queries(
                 &resolved,
-                BlastpSubjectSource::Fasta(&[]),
+                BlastpSubjectSource::Fasta(SubjectSet::none().subjects()),
                 "",
                 &mut outputs,
             )
@@ -430,7 +431,7 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 and
 // c++/src/algo/blast/api/blast_setup_cxx.cpp:919-926 (cited at
-// `blastx::query_setup::unknown_matrix_message[_of]`): the error of a batch whose score block
+// `blastx::query_setup::score_block_message[_of]`): the error of a batch whose score block
 // cannot load the matrix holds each query's error followed by its messages: the O warning of a
 // protein query (positions of its first 20 O) and `Sequence contains no data` of an empty one.
 #[test]
@@ -441,8 +442,9 @@ fn the_unknown_matrix_error_names_each_querys_messages() {
         FastaRecord::new("Query_3", b"c", b"OKVOL"),
         FastaRecord::new("Query_4", b"d", b"MKVL"),
     ];
+    let errors = [crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX.to_vec()];
     assert_eq!(
-        unknown_matrix_message(&records, |_| None),
+        String::from_utf8(score_block_message(&errors, &records, None, 0)).unwrap(),
         "Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 2 \
              Error: Unknown error code -1 Warning: Sequence contains no data \
              Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 0, 3 \
@@ -539,7 +541,7 @@ fn test_merge_blastp_subject_results_replays_subject_index_order() {
 // Line RG item X7-2h, lead decision L19 (1): an answer's key is what its formats do at a throw and
 // whether their batches prefetch as the first format's. For each call (formats, the limit, the
 // formats of the call's other searches): the answer of each format, and whether the answer's
-// batches are the other's.
+// batches are the other's; the other searches' formats change neither.
 #[test]
 fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
     use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
@@ -609,40 +611,26 @@ fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
         [false, false, true]
     );
     assert!(throws[0] != throws[1] && throws[1] != throws[2] && throws[0] != throws[2]);
-    // A call whose searches' formats refuse the throw together: the refusal is every format's
-    // throw, each kind of batches still an answer of its own, but an answer none of whose formats
-    // reads the subjects (outfmt 8 by its own batches) keeps its own; one that shares the batches
-    // of formats that read (outfmt 8 at the limit INT_MAX, `NO_READ`) takes the refusal with
-    // them. The call's answer to a throw is the refusal (`FormatAnswers::run_throw`).
-    for (formats, limit, of_format, refused) in [
-        (&["6", "0"][..], None, &[0, 0][..], &[true][..]),
-        (&["6", "0", "8"], None, &[0, 0, 1], &[true, false]),
-        (&["8", "6", "0"], None, &[0, 1, 1], &[false, true]),
-        (&["6", NO_READ, "0"], None, &[0, 0, 0], &[true]),
-        (&["6", "0", "8"], Some(i32::MAX), &[0, 0, 0], &[true]),
+    // A search of a call of several searches is a run of its own formats: the formats of the
+    // call's other searches (outfmt 13, 11 or 0 beside formats that end apart from them at a
+    // throw) change none of its answers, which are each format's run alone, and the call's answer
+    // to a throw is its first format's (`FormatAnswers::run_throw`).
+    for (formats, limit) in [
+        (&["6", "0"][..], None),
+        (&["6", "0", "8"], None),
+        (&["8", "6", "0"], None),
+        (&["6", NO_READ, "0"], None),
+        (&["6", "0", "8"], Some(i32::MAX)),
+        (&["0"], None),
+        (&["8"], None),
     ] {
-        let answers = answers_of(formats, limit, &["13"]);
-        let (positions, refusals) = (
-            (0..formats.len())
-                .map(|format| answers.answer_of(format))
-                .collect::<Vec<_>>(),
-            (answers.answers().iter())
-                .map(|a| matches!(a.throw, FormatThrow::Refused(_)))
-                .collect::<Vec<_>>(),
-        );
-        assert_eq!(
-            (&positions[..], &refusals[..]),
-            (of_format, refused),
-            "{formats:?} {limit:?}"
-        );
+        let alone = answers_of(formats, limit, &[]);
+        for others in [&["13"][..], &["11"], &["0"], &["11", "6", "13"]] {
+            let answers = answers_of(formats, limit, others);
+            assert_eq!(answers, alone, "{formats:?} {limit:?} beside {others:?}");
+        }
         assert!(
-            (answers.answers().iter())
-                .filter(|a| !matches!(a.throw, FormatThrow::Refused(_)))
-                .all(|a| a.throw == FormatThrow::Unread),
-            "{formats:?} {limit:?}"
-        );
-        assert!(
-            matches!(answers.run_throw(), FormatThrow::Refused(_)),
+            (alone.answers().iter()).all(|a| !matches!(a.throw, FormatThrow::Refused(_))),
             "{formats:?} {limit:?}"
         );
     }
@@ -708,6 +696,7 @@ fn make_blastp_args() -> BlastpArgs {
         gap_trigger: None,
         sum_stats: false,
         first_query_ordinal: 0,
+        one_query_batch: false,
         batch_scope: None,
         psiblast_pssm: None,
         formatting: Default::default(),
@@ -824,7 +813,7 @@ fn written_finds_follow_each_programs_rule() {
             BlastpApp::Psiblast,
             Some(None),
             false,
-            WrittenFinds::GeneratedOnly,
+            WrittenFinds::All,
         ),
         (
             "psiblast -in_pssm lower case",
@@ -928,7 +917,8 @@ fn make_poly_a_query_frame() -> QueryFrame {
             ncbistdaa::A,
             ncbistdaa::A,
             0,
-        ],
+        ]
+        .into(),
         aa_seq_nomask: None,
         aa_len: 6,
         orig_len: 6,
@@ -944,7 +934,7 @@ fn make_query_frame_with_residues(residues: &[u8]) -> QueryFrame {
     aa_seq.push(0);
     QueryFrame {
         frame: 1,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len(),
@@ -1058,7 +1048,7 @@ fn make_query_context(q_idx: u32, frame_base: i32) -> QueryContext {
     QueryContext {
         q_idx,
         frame: 1,
-        aa_seq: vec![0, 1, 2, 3, 0],
+        aa_seq: vec![0, 1, 2, 3, 0].into(),
         aa_seq_nomask: None,
         aa_len: 3,
         orig_len: 3,
@@ -1739,9 +1729,9 @@ fn test_validate_requested_blastp_support_takes_every_matrix() {
         }
     }
     // IDENTITY with the compressed lookup table (word size 5, blastp-fast's default), with
-    // which NCBI crashes: the options-only check refuses it (`search` where it searches its first
-    // query batch); the lookup table runs (blastp-fast at word size 3); 6 and 7 are NCBI's error
-    // (`validate_protein_options`).
+    // which NCBI crashes: the options-only check refuses it (`search_after_formatter` where it
+    // searches its first query batch); the lookup table runs (blastp-fast at word size 3); 6 and 7
+    // are NCBI's error (`validate_protein_options`).
     for (task, word_size, runs) in [
         ("blastp", Some(5), false),
         ("blastp-fast", None, false),
@@ -2987,15 +2977,15 @@ fn a_negative_window_is_refused_by_psiblast_and_rpsblast_only() {
     }
 }
 
-// EXPERIMENT (LOSAT_X_BPQBLOCK): a database search without the Gumbel block (`-searchsp`,
-// `OLD_FSC`) keeps its block plan where the setup counts its sequences, and has none where the
-// count is 0 (`call_setup::setup_count_refused`): that search refuses in the call of all
-// queries, after the reports of the batches before its first searched one (review E of line RG
-// D1a-4, N3; line RG item bp-SF1; the bytes are the rows' `db.ak.bp.rej.nseq0.oldfsc.blocks` and
-// `db.ak.bp.nseq0.ssp.allx.7`). Thirty queries of 3,000
+// EXPERIMENT (LOSAT_X_BPQBLOCK): a database search keeps its block plan with or without the
+// Gumbel block (`-searchsp`, `OLD_FSC`) whatever the setup counts, 0 included
+// (`common::database::setup_count_refused`): that refusal comes in the first block that holds a
+// valid query, after the reports of the blocks before, as in the call of all queries (review E of
+// line RG D1a-4, N3; line RG item bp-SF1; the bytes are the rows'
+// `db.ak.bp.rej.nseq0.oldfsc.blocks` and `db.ak.bp.nseq0.ssp.allx.7`). Thirty queries of 3,000
 // letters, three batches, more than one block of the built-in 50,000 letters.
 #[test]
-fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
+fn x_query_block_plan_is_kept_without_the_gumbel_block_and_for_a_count_of_0() {
     let records = x_block_test_records(&[3000; 30]);
     let input = seq_range::QueryInput::whole(&records);
     let batches = crate::blastinput::query_batch::read_query_batches(
@@ -3045,10 +3035,8 @@ fn x_query_block_plan_is_kept_without_the_gumbel_block_but_for_a_count_of_0() {
     };
     for args in [&searchsp, &old_fsc, &gumbel] {
         assert!(plan(args, &counts).is_some_and(|blocks| blocks > 1));
+        assert!(plan(args, &counts_0).is_some_and(|blocks| blocks > 1));
     }
-    assert_eq!(plan(&searchsp, &counts_0), None);
-    assert_eq!(plan(&old_fsc, &counts_0), None);
-    assert!(plan(&gumbel, &counts_0).is_some_and(|blocks| blocks > 1));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276 (cited at
@@ -3062,7 +3050,7 @@ fn search_space_overflow_names_the_batch_of_its_first_overflowing_context() {
     let context = |q_idx| QueryContext {
         q_idx,
         frame: 0,
-        aa_seq: vec![0; 12],
+        aa_seq: vec![0; 12].into(),
         aa_seq_nomask: None,
         aa_len: 10,
         orig_len: 10,
@@ -3255,8 +3243,8 @@ fn x_blocks_contexts_are_the_builders_contexts() {
         }
     }
     // IDENTITY's compressed table is built by no search: the options refuse word sizes above 5,
-    // and `search` refuses word size 5 (blastp-fast's too) before any table (NCBI's blastp
-    // crashes), as its builder does here; every other configuration is compared.
+    // and `search_after_formatter` refuses word size 5 (blastp-fast's too) before any table (NCBI's
+    // blastp crashes), as its builder does here; every other configuration is compared.
     let identity_compressed = [
         "blastp Identity Some(5) ",
         "blastp Identity Some(6): ",
@@ -3588,7 +3576,12 @@ fn the_rows_read_each_residue_by_the_operations() {
     // The search's row shows the gap residue as `-` and the O as X.
     let shown = restore_displayed_o(Some("A-XK".to_string()), record, &hit, RowSide::Query);
     assert_eq!(shown.as_deref(), Some("A-OK"));
-    assert_eq!(stored_gap_columns(b"A-OK", b'-', &hit, RowSide::Query), [1]);
+    assert_eq!(
+        stored_gap_columns(b"A-OK", b'-', &hit, RowSide::Query)
+            .columns()
+            .collect::<Vec<_>>(),
+        [1]
+    );
     assert_eq!(record.case(), QueryCase::Masked);
     // A PSSM query's Bioseq letters show as they are; its record's capitals are searched.
     let bioseq = ShownLetters::query(b"MKV", Some(b"mKv"));
@@ -3612,7 +3605,9 @@ fn the_rows_read_each_residue_by_the_operations() {
     );
     assert_eq!(shown.as_deref(), Some("A-O"));
     assert_eq!(
-        stored_gap_columns(&residues, STORED_GAP, &hit, RowSide::Subject),
+        stored_gap_columns(&residues, STORED_GAP, &hit, RowSide::Subject)
+            .columns()
+            .collect::<Vec<_>>(),
         [1]
     );
 }
@@ -4081,13 +4076,10 @@ fn prot_v4_shown(oid: u32) -> crate::report::shown_bioseq::ShownBioseq {
     }
 }
 
-// A holder's record that the reports of some query batches only write for a subject (line DBID
-// hlb step 2b-2, `report_prep::HeldLetters::batch_pairs`) is read by the pair of each query of
-// those batches whose list reports the subject, with the holder's letters up to the end of that
-// pair's HSPs; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
-// description's record of its pair and leaves the found queries' alone.
-#[test]
-fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
+// The hit lists of the call's queries of two query batches (line DBID hlb): query 0 (scope 0)
+// reports subjects 2 and 5 (to residues 4 and 3), queries 1 and 2 (scope 1) subject 2 (to 6 and
+// 7); query 3 (scope 1) reports none.
+fn two_batch_hit_lists() -> Vec<Option<BlastpHitList>> {
     let hsp_list = |q_idx: usize, s_idx: usize, s_end: usize| BlastpHspList {
         oid: s_idx as _,
         query_index: q_idx as _,
@@ -4125,14 +4117,22 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
         }
         Some(hit_list)
     };
-    // Query 0 (scope 0) reports subjects 2 and 5, queries 1 and 2 (scope 1) subject 2; query 3
-    // (scope 1) reports none.
-    let hit_lists = vec![
+    vec![
         list(vec![hsp_list(0, 2, 4), hsp_list(0, 5, 3)]),
         list(vec![hsp_list(1, 2, 6)]),
         list(vec![hsp_list(2, 2, 7)]),
         None,
-    ];
+    ]
+}
+
+// A holder's record that the reports of some query batches only write for a subject (line DBID
+// hlb step 2b-2, `report_prep::HeldLetters::batch_pairs`) is read by the pair of each query of
+// those batches whose list reports the subject, with the holder's letters up to the end of that
+// pair's HSPs; joined to the found queries' pairs (`join_batch_pairs`), it takes the place of a
+// description's record of its pair and leaves the found queries' alone.
+#[test]
+fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
+    let hit_lists = two_batch_hit_lists();
     let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
     let scoped = [(2, vec![1], a.clone()), (5, vec![0], b.clone())];
     let scope_reports = |scope: u32| if scope == 0 { 0..1 } else { 1..4 };
@@ -4140,6 +4140,7 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     let (letters, records) = report_prep::HeldLetters::batch_pairs(
         &hit_lists,
         (&scoped, &scope_reports),
+        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
         |rank, ordinal, end| {
             reads.push((rank, ordinal, end));
             Ok(encode_protein_sequence(&vec![b'A'; end]))
@@ -4190,6 +4191,80 @@ fn a_batch_holders_record_is_read_by_the_pairs_of_its_batches_queries() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+// A query-anchored section shows the subjects of one Bioseq in one row, whose letters are those of
+// one of them (line WQA item D63-sh1, H2 of review r8 of #2271; line WPUB, review 12 B3,
+// `PRE_FETCH_SEQS_LIMIT=1 blastp -db psort_h2 -outfmt 1`): a holder's letters reach as far as the
+// HSPs of every subject that shows its Bioseq, the holder's own among them, not to the end of one
+// subject's HSPs, where the row wrote gaps for the others' letters.
+#[test]
+fn a_holders_letters_reach_the_hsps_of_every_subject_of_its_bioseq() {
+    let hit_lists = two_batch_hit_lists();
+    // Subjects 2 and 5 of ordinal ids 12 and 15: the holder of each, and the end of its letters in
+    // the reports of query 0 (to residues 4 and 3) and of all (to residues 7 and 3).
+    let own = [10, 11, 12, 13, 14, 15];
+    let ends = |held: &[(usize, u32)], queries: std::ops::Range<usize>| {
+        let reads = report_prep::BioseqReads::new(&own, None, held.iter().copied());
+        let ends = reads.ends(std::iter::once(&hit_lists[queries]));
+        let ends = ends.into_iter().map(|((_, ordinal), end)| (ordinal, end));
+        ends.collect::<Vec<_>>()
+    };
+    // Another sequence for each: each to its own subject's end.
+    assert_eq!(ends(&[(2, 1), (5, 0)], 0..4), [(0, 3), (1, 7)]);
+    // One sequence for both.
+    assert_eq!(ends(&[(2, 1), (5, 1)], 0..4), [(1, 7)]);
+    assert_eq!(ends(&[(2, 1), (5, 1)], 0..1), [(1, 4)]);
+    // Subject 2's sequence for subject 5.
+    assert_eq!(ends(&[(5, 12)], 0..4), [(12, 7)]);
+    assert_eq!(ends(&[], 0..4), []);
+}
+
+// The tables read the record and length of a holder that the reports of some query batches only
+// write for a subject (line DBID hlb step 2c, `report_prep::HeldLetters::batch_holder`) by the
+// pair of each query of those batches whose list reports the subject, and a found query's pair
+// its found query's (asked first); a description's record of a pair without letters (line RG item
+// X7-3) and a pair without a holder answer none, and so does every pair of a call whose reports
+// read no pair (`reads_pairs`).
+#[test]
+fn the_tables_read_a_batch_holder_by_the_pairs_of_its_batches_queries() {
+    use std::sync::Arc;
+    let hit_lists = two_batch_hit_lists();
+    let (a, b) = (prot_v4_shown(0), prot_v4_shown(1));
+    let scoped = [(2, vec![1], a.clone()), (5, vec![0], b.clone())];
+    let scope_reports = |scope: u32| if scope == 0 { 0..1 } else { 1..4 };
+    let pairs = report_prep::HeldLetters::batch_pairs(
+        &hit_lists,
+        (&scoped, &scope_reports),
+        &report_prep::BioseqReads::new(&[], None, [(2, 0), (5, 1)].into_iter()),
+        |_, _, end| Ok(encode_protein_sequence(&vec![b'A'; end])),
+    )
+    .unwrap();
+    // A found query's pair (0, 2) and a description's record of the pair (3, 2).
+    let (found_record, described) = (prot_v4_shown(2).record, prot_v4_shown(3).record);
+    let mut found = vec![((0, 2), encode_protein_sequence(b"KV"))];
+    let mut found_records = vec![
+        ((0, 2), Arc::clone(&found_record)),
+        ((3, 2), Arc::clone(&described)),
+    ];
+    report_prep::HeldLetters::join_batch_pairs((&mut found, &mut found_records), pairs);
+    let held = report_prep::HeldLetters::of_pairs((found, found_records));
+    assert!(held.reads_pairs());
+    let holder = |q_idx, s_idx| {
+        held.batch_holder(q_idx, s_idx)
+            .map(|(record, length)| (Arc::as_ptr(record), length))
+    };
+    assert_eq!(holder(1, 2), Some((Arc::as_ptr(&a.record), 6)));
+    assert_eq!(holder(2, 2), Some((Arc::as_ptr(&a.record), 7)));
+    assert_eq!(holder(0, 5), Some((Arc::as_ptr(&b.record), 3)));
+    assert_eq!(holder(0, 2), Some((Arc::as_ptr(&found_record), 2)));
+    assert_eq!(holder(3, 2), None);
+    assert_eq!(holder(1, 5), None);
+    assert_eq!(holder(0, 3), None);
+    let none = report_prep::HeldLetters::of_holders(vec![(2, encode_protein_sequence(b"KVL"))]);
+    assert!(!none.reads_pairs());
+    assert!(none.batch_holder(1, 2).is_none());
+}
+
 // The refusals of display ids (`report_prep::held_records`, line DBID hlb step 2b-2) read the
 // call's holders, then the call's with each record of some query batches only in its subject's
 // place (by rank, ascending, as `refuse_display_ids_of_queries` searches them).
@@ -4207,27 +4282,66 @@ fn the_display_id_refusals_read_each_batch_holder_with_the_calls_holders() {
     assert_eq!(second[1], (3, b));
 }
 
-// Only the pairwise report and the query-anchored formats (outfmt 0 to 4) read a subject's
-// record by the pair of a query and the subject (line DBID hlb step 2b-2): with any other format
-// the records of some query batches only are refused (`report_prep::refuse_scoped_records`).
+// The pairwise report and the query-anchored formats (outfmt 0 to 4; line DBID hlb step 2b-2),
+// the tables (outfmt 6, 7, 10 and the custom ones; step 2c), their taxonomy names and the organism
+// report (18; step 2c-tax) read a subject's record by the pair of a query and the subject, and the
+// Seq-align formats and the archive (8, 9, 11 and 12; step 2c-sa) the subject's own ids: with BLAST
+// XML (5), XML2 and JSON (13 to 16), which read the names of each rank, the records of some query
+// batches only are refused (`report_prep::refuse_scoped_records`).
 #[test]
 fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_rank() {
+    use crate::algorithm::blastp::tabular::custom_tabular_spec;
+    use crate::report::blast_xml2::Xml2Kind;
     use crate::report::pairwise::PairwiseView;
+    use crate::report::serial::SerialFormat;
     use report_prep::reads_records_by_rank;
     let anchored = PairwiseView::QueryAnchored {
         identity: true,
         anchored: false,
     };
+    let custom = |outfmt: &str, app| {
+        BlastpReport::CustomTabular(custom_tabular_spec(outfmt, app).expect("a field list"))
+    };
     assert!(!reads_records_by_rank(&[]));
-    assert!(!reads_records_by_rank(&[
-        BlastpReport::Pairwise(PairwiseView::Pairwise),
-        BlastpReport::Pairwise(anchored),
-    ]));
-    assert!(reads_records_by_rank(&[
-        BlastpReport::Pairwise(PairwiseView::Pairwise),
-        BlastpReport::Xml,
-    ]));
-    assert!(reads_records_by_rank(&[BlastpReport::Archive]));
+    for app in [BlastpApp::Blastp, BlastpApp::Psiblast] {
+        let by_pair = [
+            BlastpReport::Pairwise(PairwiseView::Pairwise),
+            BlastpReport::Pairwise(anchored),
+            BlastpReport::Text(OutputFormat::Tabular),
+            BlastpReport::Text(OutputFormat::TabularWithComments),
+            custom("10", app),
+            custom(
+                "6 qseqid sseqid sacc saccver sallseqid stitle salltitles slen sgi staxid staxids",
+                app,
+            ),
+            custom("18", app),
+            custom("6 sseqid sscinames", app),
+            custom("7 scomname", app),
+            custom("10 sblastnames", app),
+            custom("6 sskingdoms", app),
+            BlastpReport::Seqalign(SerialFormat::AsnText),
+            BlastpReport::Seqalign(SerialFormat::AsnBinary),
+            BlastpReport::Seqalign(SerialFormat::Json),
+            BlastpReport::Archive,
+        ];
+        for outfmt in &by_pair {
+            assert!(
+                !reads_records_by_rank(std::slice::from_ref(outfmt)),
+                "{outfmt:?}"
+            );
+        }
+        assert!(!reads_records_by_rank(&by_pair));
+        for by_rank in [
+            BlastpReport::Xml,
+            BlastpReport::Xml2(Xml2Kind::Single16),
+            BlastpReport::Xml2(Xml2Kind::Files13),
+        ] {
+            assert!(
+                reads_records_by_rank(&[custom("18", app), by_rank]),
+                "{by_rank:?}"
+            );
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
@@ -4264,6 +4378,7 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let own = held_query_id(&searched[1]);
@@ -4311,6 +4426,7 @@ fn scoped_batches(
         stop_batch: None,
         query_scopes: Some(scopes),
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     (batches, searched)
@@ -4380,6 +4496,7 @@ fn refused_subject_find_stops_at_its_query_batch() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let mut second = batches();
@@ -4541,5 +4658,146 @@ fn a_stop_ended_at_its_own_check_goes_on_to_its_messages() {
         for ends in [Some(&own_end), Some(&other), None] {
             assert!(!ended(refused, ends), "a format still written, or none");
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-749
+/// The prefetch of a deltablast domain section (`DomainPrefetch`; review 6 of line DBID item
+/// dlzpdb, S1, `1b.ab.f15.pf1`): with one round it counts the Seq-aligns of all of the batch's
+/// domain results, not the section's own, at the run's limit; with rounds none runs, as at the
+/// limit 0. Another call counts its own at the run's limit.
+#[test]
+fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds() {
+    let mut reports = BlastpReports::prelim_only(false);
+    assert_eq!(reports.batch_seq_aligns(|| 1), 1);
+    assert_eq!(reports.prefetch_limit(Some(1)), Some(1));
+    let section = |prefetch| DomainResults {
+        lists: &[],
+        gapped_k: None,
+        moved_lengths: None,
+        scope_next: None,
+        before_prefetch: prefetch == DomainPrefetch::None,
+        batch_last: true,
+        db_walk: None,
+        prefetch,
+        db_read: None,
+    };
+    assert!(reports.results_prefetched());
+    reports.domain_results = Some(section(DomainPrefetch::Batch(2)));
+    assert_eq!(reports.batch_seq_aligns(|| 1), 2);
+    assert!(reports.results_prefetched());
+    for limit in [None, Some(1), Some(i32::MAX)] {
+        assert_eq!(reports.prefetch_limit(limit), limit);
+    }
+    reports.domain_results = Some(section(DomainPrefetch::None));
+    assert_eq!(reports.batch_seq_aligns(|| 1), 1);
+    // NCBI reads no `PRE_FETCH_SEQS_LIMIT` for it (`refuse_prefetch_environment`).
+    assert!(!reports.results_prefetched());
+    for limit in [None, Some(1), Some(i32::MAX)] {
+        assert_eq!(reports.prefetch_limit(limit), Some(0));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+/// The check of the scope's finds of a call whose formats read nothing of the subjects
+/// (`BlastpReport::resolve_subjects`) runs only where the call's prefetch loads them at the
+/// call's limit, the one that its prefetch reads (`BlastpReports::prefetch_limit`): a domain
+/// section with rounds, which NCBI formats with no prefetch, takes the limit 0, also where the
+/// run's limit prefetches (review 6 of line DBID item dlzpdb, row `db.dlz.x7.ql.pd.it2.f6e`).
+#[test]
+fn a_call_whose_formats_read_no_subject_resolves_them_only_where_its_own_limit_prefetches() {
+    use crate::algorithm::blastp::tabular::custom_tabular_spec;
+    let app = BlastpApp::Rpsblast;
+    let fields = BlastpReport::CustomTabular(
+        custom_tabular_spec("6 qseqid evalue bitscore", app).expect("a field list"),
+    );
+    assert!(!fields.reads_subjects());
+    let resolves = |limit| BlastpReport::resolve_subjects(&[fields], app, false, (false, limit));
+    assert!(resolves(None));
+    assert!(resolves(Some(1)));
+    assert!(!resolves(Some(0)));
+    let mut reports = BlastpReports::prelim_only(false);
+    reports.domain_results = Some(DomainResults {
+        lists: &[],
+        gapped_k: None,
+        moved_lengths: None,
+        scope_next: None,
+        before_prefetch: true,
+        batch_last: true,
+        db_walk: None,
+        prefetch: DomainPrefetch::None,
+        db_read: None,
+    });
+    assert!(!resolves(reports.prefetch_limit(None)));
+    assert!(!resolves(reports.prefetch_limit(Some(1))));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
+/// The one prefetch of a deltablast batch held as a call for each query (its round-1 calls, its
+/// domain sections of one round: `psi_round`'s `shared_prefetch`) fails for every call where a
+/// subject of any one fails it: each call is told of the others' failure, not of its own
+/// (`BatchOthers::of_calls`).
+#[test]
+fn a_batchs_one_prefetch_fails_for_every_call_where_one_calls_subject_fails_it() {
+    let others = |own: &[bool]| -> Vec<bool> {
+        BatchOthers::of_calls(own)
+            .iter()
+            .map(|others| others.prefetch_fails)
+            .collect()
+    };
+    assert_eq!(others(&[false, false]), [false, false]);
+    assert_eq!(others(&[true, false]), [false, true]);
+    assert_eq!(others(&[false, true, false]), [true, false, true]);
+    assert_eq!(others(&[true, true]), [true, true]);
+    assert_eq!(others(&[false]), [false]);
+}
+
+// Line RG-KB item 12i-d3: blastp's archive listing takes the handles of the input records that the
+// run's first batch reads (`QueryBatches::input_span`), those of a later batch none (NCBI's reader
+// reads one batch at a time); a run that searches no batch, and the other programs, give `Unknown`.
+#[test]
+fn the_archive_queries_are_the_input_records_of_the_first_batch() {
+    use crate::blastinput::query_batch::QueryBatches;
+    use crate::report::db_subject::ArchiveQueries;
+    let records: Vec<FastaRecord> = (0..5)
+        .map(|index| FastaRecord::new(format!("q{index}"), b"", b"MKV"))
+        .collect();
+    let batches = |starts: Vec<(usize, usize)>, input_done: usize| QueryBatches {
+        warnings: vec![Vec::new(); records.len()],
+        input_done,
+        searched_done: starts.last().map_or(0, |&(_, searched)| searched + 1),
+        starts,
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        stop_set_up: None,
+        xml_refusals: Vec::new(),
+    };
+    let first = |app: BlastpApp, batches: &QueryBatches| match RunRecords::archive_queries(
+        app, &records, batches,
+    ) {
+        ArchiveQueries::FirstBatch(read) => {
+            assert!(std::ptr::eq(read.as_ptr(), records.as_ptr()));
+            Some(read.len())
+        }
+        ArchiveQueries::Unknown => None,
+    };
+    // Two batches, the first of the input records 0 to 2 (one of them not searched), and one
+    // batch that ends at the run's last searched record.
+    let two = batches(vec![(0, 0), (3, 2)], 5);
+    assert_eq!(first(BlastpApp::Blastp, &two), Some(3));
+    assert_eq!(first(BlastpApp::Blastp, &batches(vec![(0, 0)], 4)), Some(4));
+    // A run that stops in its first batch.
+    assert_eq!(first(BlastpApp::Blastp, &batches(Vec::new(), 0)), None);
+    for app in [
+        BlastpApp::Psiblast,
+        BlastpApp::Rpsblast,
+        BlastpApp::Deltablast,
+    ] {
+        assert_eq!(first(app, &two), None);
     }
 }

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Freezes NCBI BLAST+ 2.17.0 windowmasker's output for each row of cases.tsv (run in this
-directory, as tests/masker_fixtures.rs runs LOSAT): ncbi/<name>.out, .err, .rc, with this
+"""Freezes NCBI BLAST+ 2.17.0 windowmasker's output for each row of cases.tsv and of the files
+cases.d/*.tsv after it, in the byte order of their names (tests/case_table_support/mod.rs; a pull
+request adds its rows in a file of its own there), run in this
+directory, as tests/masker_fixtures.rs runs LOSAT: ncbi/<name>.out, .err, .rc, with this
 directory's path in the standard error written as @CWD@. A row whose words name @OUT@ runs with
 a new empty directory there; the files the run leaves in it follow its standard output, each as
 a line "@OUT@/<name> <length>" after a newline and the file's bytes (tests/masker_fixtures.rs
@@ -11,8 +13,9 @@ the taxonomy database is). First makes db/wm and db/wm_ps with NCBI makeblastdb 
 -parse_seqids), db/cd from in/cd.fa, db/wm_tx from in/tx.fa (-parse_seqids -taxid_map
 in/tx_taxid.txt), and the counts files of the -convert rows in counts/ with NCBI windowmasker
 (units of 4 letters of dm2L_60k.fa in each format; the ascii file without its ##pct lines, with
-a unit size of 0 and of 256, and with ##pct lines whose values NCBI fails to read; the binary
-file with a cut ##pct line; the optimized binary file of -t_high 1000, whose counts above 511
+a unit size of 0 and of 256, with ##pct lines whose values NCBI fails to read, and with ##pct
+lines whose numbers libc++ reads otherwise; the binary file with a cut ##pct line, and with ##pct
+lines whose numbers libc++ reads otherwise; the optimized binary file of -t_high 1000, whose counts above 511
 overflow; the files of -t_high_pct 0; the binary counts written to the standard output). NCBI is
 run here only, never by the tests.
 
@@ -44,25 +47,54 @@ def environment():
     return env
 
 
+def table_files():
+    """cases.tsv, then each cases.d/<name>.tsv in the byte order of the names; anything else in
+    cases.d/ is an error, so that no file of rows is left unread."""
+    files = [os.path.join(HERE, "cases.tsv")]
+    fragments = os.path.join(HERE, "cases.d")
+    if os.path.isdir(fragments):
+        for name in sorted(os.listdir(fragments), key=os.fsencode):
+            path = os.path.join(fragments, name)
+            if os.path.splitext(name)[1] != ".tsv" or not os.path.isfile(path):
+                sys.exit(f"{path}: cases.d holds only files <name>.tsv of rows")
+            files.append(path)
+    return files
+
+
 def cases():
+    """The rows of table_files(), each with a name of its own (the name of its output ncbi/<name>.*):
+    a name that an earlier row has is an error naming both rows, as in tests/case_table_support/mod.rs."""
     rows = []
-    for line in open(os.path.join(HERE, "cases.tsv")):
-        line = line.rstrip("\n")
-        if not line or line.startswith("#"):
-            continue
-        name, arguments = line.split("\t", 1)
-        words = shlex.split(arguments)
-        variables = {}
-        while words and re.fullmatch(r"[A-Z_]+=.*", words[0], re.S):
-            name_, value = words.pop(0).split("=", 1)
-            variables[name_] = value
-        stdin = None
-        if "<" in words:
-            at = words.index("<")
-            stdin = words[at + 1]
-            del words[at:at + 2]
-        rows.append((name, words, stdin, variables))
+    places = {}
+    for file in table_files():
+        for at, line in enumerate(open(file), 1):
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            place = f"{file}:{at}"
+            if "\t" not in line:
+                sys.exit(f"{place}: a row is <name><TAB><arguments>")
+            name, arguments = line.split("\t", 1)
+            if name in places:
+                sys.exit(f"{place}: the row {name} has the name of the row at {places[name]}; give each row a name of its own")
+            places[name] = place
+            rows.append(row(name, arguments))
     return rows
+
+
+def row(name, arguments):
+    """A row as cases() gives it: its name, its words, its standard input, its variables."""
+    words = shlex.split(arguments)
+    variables = {}
+    while words and re.fullmatch(r"[A-Z_]+=.*", words[0], re.S):
+        name_, value = words.pop(0).split("=", 1)
+        variables[name_] = value
+    stdin = None
+    if "<" in words:
+        at = words.index("<")
+        stdin = words[at + 1]
+        del words[at:at + 2]
+    return (name, words, stdin, variables)
 
 
 def make_counts(windowmasker, env):
@@ -98,14 +130,29 @@ def make_counts(windowmasker, env):
     at = next(i for i, line in enumerate(kept) if not line.startswith(b"##"))
     with open(os.path.join(counts, "u4_pctwords.ascii"), "wb") as f:
         f.write(b"\n".join(kept[:at] + words + kept[at:]))
+    # ##pct: lines whose numbers libc++ (NCBI's macOS builds) reads otherwise: an infinity or a
+    # NaN, a number with a letter after it, one beyond the range of a double, a subnormal one, and
+    # a negative one below the subnormals (NCBI's Linux build reads it as -0).
+    numbers = [b"0", b"-nan", b"INF", b"infinity", b"0x10", b"5x", b"2.5f", b"1e5e", b"1e999", b"-1e999",
+               b"1e-320", b"nan", b"2.5e-308", b"0e999x", b"1P3", b"-1e-400"]
+    words = [b"##pct: %d %s" % (i, number) for i, number in enumerate(numbers)]
+    with open(os.path.join(counts, "u4_pctlib.ascii"), "wb") as f:
+        f.write(b"\n".join(kept[:at] + words + kept[at:]))
     # The binary file's ##pct: line cut after two values, a word that is not a number between.
     with open(os.path.join(counts, "u4.binary"), "rb") as f:
         data = f.read()
     length = int.from_bytes(data[4:8], "little")
-    metadata = b"\0".join(b"##pct: 500 0 0.1 abc 0.3" if field.startswith(b"##pct:") else field
-                          for field in data[8:8 + length].split(b"\0"))
-    with open(os.path.join(counts, "u4_pctcut.binary"), "wb") as f:
-        f.write(data[:4] + len(metadata).to_bytes(4, "little") + metadata + data[8 + length:])
+    for name, line in (("u4_pctcut.binary", b"##pct: 500 0 0.1 abc 0.3"),
+                       # Numbers that libc++ reads otherwise. In NCBI's Linux build, in a,
+                       # `1e-320` reads (a subnormal) and `5x` reads 5, and the next read, of the
+                       # `x`, fails the stream; in b `1e999` and in c `inf` fail it.
+                       ("u4_pctlib_a.binary", b"##pct: 5 0 1e-320 5x 7 8"),
+                       ("u4_pctlib_b.binary", b"##pct: 4 0 50 1e999 99 100"),
+                       ("u4_pctlib_c.binary", b"##pct: 3 0 inf 50 60")):
+        metadata = b"\0".join(line if field.startswith(b"##pct:") else field
+                              for field in data[8:8 + length].split(b"\0"))
+        with open(os.path.join(counts, name), "wb") as f:
+            f.write(data[:4] + len(metadata).to_bytes(4, "little") + metadata + data[8 + length:])
 
 
 def main():

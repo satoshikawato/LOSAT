@@ -6,6 +6,8 @@ of the work lines and their stages, and [`SWITCH_APPROVALS.md`](SWITCH_APPROVALS
 the conditional switches. The Product Decisions are in [`docs/product_decisions/`](../product_decisions/README.md).
 A registry is its file and the files in its fragment directory (`OWNER_DECISIONS.d/`, `LINE_IDS.d/`,
 `SWITCH_APPROVALS.d/`), read in the order of their numbers.
+A `path:line` cite in a row points at the code as of the merge of the pull request that last changed
+that row; `git blame` on the row's line finds it.
 
 ## Adding a row
 
@@ -47,6 +49,9 @@ request:
 ```sh
 python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <n>
 ```
+
+A pull request that merges `main` into dev brings the fragments of `main`'s pull requests; they pass
+with the content they have on `main` (`--main origin/main`; CI passes it).
 
 Without `--base` it checks only the fragments' names and the form of the Product Decision
 fragments. `python3 scripts/line_ids.py check` reads the rows of `LINE_IDS.md` and of `LINE_IDS.d/`.

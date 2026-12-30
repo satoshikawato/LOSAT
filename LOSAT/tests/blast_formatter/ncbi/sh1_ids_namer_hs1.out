@@ -1,0 +1,138 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: e
+           3 sequences; 690 total letters
+
+
+
+Query= lcl|pq1 query one
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NAMEA line L2                                                         148     2e-51
+BBB00002.1 another                                                    152     3e-53
+CCC00003.1 third                                                      152     7e-53
+
+
+>NAMEA line L1
+ AAA00005.1 line L2
+Length=230
+
+ Score = 148 bits (374),  Expect = 2e-51
+ Identities = 58/60 (97%), Positives = 58/60 (97%), Gaps = 0/60 (0%)
+
+Query  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+           MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCI VFLQFVE LVGEWWHNEVDWCYHSVQM
+Sbjct  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCISVFLQFVENLVGEWWHNEVDWCYHSVQM  60
+
+
+ Score = 132 bits (331),  Expect = 5e-45
+ Identities = 52/60 (87%), Positives = 53/60 (88%), Gaps = 0/60 (0%)
+
+Query  1    MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+            MFPCDVENWCTHCDQQDIDVQCW+  CWWPCICV LQFV W VGEWW NEVDW YHSVQM
+Sbjct  86   MFPCDVENWCTHCDQQDIDVQCWDDSCWWPCICVCLQFVYWDVGEWWLNEVDWSYHSVQM  145
+
+
+ Score = 105 bits (262),  Expect = 1e-34
+ Identities = 46/60 (77%), Positives = 47/60 (78%), Gaps = 0/60 (0%)
+
+Query  1    MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+            MFPCDVEN CT  DQQD DV CWEI C W  ICVFLQF EWLVGEW H EVDWCY +VQM
+Sbjct  171  MFPCDVENVCTKRDQQDFDVFCWEIKCAWGKICVFLQFGEWLVGEWLHYEVDWCYTAVQM  230
+
+
+>BBB00002.1 another
+Length=230
+
+ Score = 152 bits (385),  Expect = 3e-53
+ Identities = 58/60 (97%), Positives = 59/60 (98%), Gaps = 0/60 (0%)
+
+Query  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+           MFPCDVENWCTHCDQQDIDVQCWEIW WWPCICVFLQFVEWL+GEWWHNEVDWCYHSVQM
+Sbjct  1   MFPCDVENWCTHCDQQDIDVQCWEIWYWWPCICVFLQFVEWLMGEWWHNEVDWCYHSVQM  60
+
+
+ Score = 130 bits (328),  Expect = 1e-44
+ Identities = 52/60 (87%), Positives = 52/60 (87%), Gaps = 0/60 (0%)
+
+Query  1    MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+            MFPC VE W TH DQQDIDVQCWEIW WWPCICVFLQ V WL GEWWHNEVDWCYHSVQM
+Sbjct  86   MFPCTVEEWLTHQDQQDIDVQCWEIWPWWPCICVFLQGVIWLNGEWWHNEVDWCYHSVQM  145
+
+
+ Score = 116 bits (290),  Expect = 8e-39
+ Identities = 46/60 (77%), Positives = 47/60 (78%), Gaps = 0/60 (0%)
+
+Query  1    MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+            MFPCDVENWCTHC Q D DVQCWE+  WWPCICVF   VEWL  EWWHNE   CYHSVQM
+Sbjct  171  MFPCDVENWCTHCKQNDTDVQCWELHQWWPCICVFAIPVEWLHTEWWHNEALTCYHSVQM  230
+
+
+>CCC00003.1 third
+Length=230
+
+ Score = 152 bits (383),  Expect = 7e-53
+ Identities = 58/60 (97%), Positives = 58/60 (97%), Gaps = 0/60 (0%)
+
+Query  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+           MFPCDVENWCTHCDQQDIDVQCWEIWCWWPC CVFLQFVEWLVGEWWHNEVDWC HSVQM
+Sbjct  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCPCVFLQFVEWLVGEWWHNEVDWCNHSVQM  60
+
+
+ Score = 128 bits (322),  Expect = 1e-43
+ Identities = 52/60 (87%), Positives = 53/60 (88%), Gaps = 0/60 (0%)
+
+Query  1    MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+            MFPC VEN CT C QQDIDVQCWEIWCW+PCICVFLQFVEWLVGEWWHN  D CYHSVQM
+Sbjct  86   MFPCWVENRCTFCTQQDIDVQCWEIWCWFPCICVFLQFVEWLVGEWWHNGYDNCYHSVQM  145
+
+
+ Score = 111 bits (277),  Expect = 7e-37
+ Identities = 46/60 (77%), Positives = 48/60 (80%), Gaps = 0/60 (0%)
+
+Query  1    MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+            MFPC VENWCT  D QDIDVQCWEIWCWW C CVF  +VE+ VGE WHNEVD C HSVQM
+Sbjct  171  MFPCVVENWCTEDDTQDIDVQCWEIWCWWFCWCVFTGWVEFEVGEAWHNEVDTCMHSVQM  230
+
+
+
+Lambda      K        H
+   0.331    0.144    0.682 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 25953
+
+
+  Database: e
+    Posted date:  Dec 27, 2026  8:20 AM
+  Number of letters in database: 690
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { checked, described, openFiles, openParameters, openSearch, openToolTab, paste, pickRun, program, runMessage, showDotPlot, submit, waitStatus } from './support/search';
+import { checked, described, openFiles, openParameters, openSearch, openToolFasta, openToolTab, paste, pickRun, program, runMessage, showDotPlot, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
 const WIDTHS = [320, 390, 768, 1280] as const;
@@ -57,7 +57,9 @@ const DNA = 'ACGTTGCAAGCTTGCAGGCATCGATCGGATCGATTTAGCGCGATATCGCGATTAGCGGCTAATCGGA
  * or grid item, an inline block, a cell, a float or a placed box, which a word shrinks to and then breaks in).
  */
 async function wordsBrokenInside(page: Page, names: readonly string[] = []): Promise<string[]> {
-  return page.evaluate((given) => {
+  return page.evaluate(async (given) => {
+    // After a new width, the lists that read it from matchMedia (RecordList) follow the style sheet in the next frame.
+    await new Promise((settled) => requestAnimationFrame(() => requestAnimationFrame(settled)));
     const broken: string[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
@@ -214,6 +216,14 @@ test.describe('long words stay inside the page', () => {
       await expect(page.getByTestId('alignments-summary')).toContainText(id.slice(0, 30));
       await expectFits(page, '[data-testid="alignments-summary"]', `Alignments summary, ID of ${length}`);
       await expectFits(page, '[data-testid="section-alignments"] [data-testid="hsp-table"] h3', `HSP list heading, ID of ${length}`);
+      // The first of its hits is as long as the record, whose ends cut its flanks.
+      await page.getByTestId('alignments-download').click();
+      const saved = page.waitForEvent('download');
+      await page.getByTestId('alignments-download-flanking').click();
+      await saved;
+      await page.getByTestId('fasta-shorter').locator('summary').click();
+      await expect(page.getByTestId('fasta-clipped').first()).toContainText(id.slice(0, 30));
+      await expectFits(page, '[data-testid="fasta-shorter"], [data-testid="fasta-clipped"]', `the sequences shorter than asked, ID of ${length}`);
       await showDotPlot(page);
       const caption = '.plot-caption:has([data-testid="dotplot-title"])';
       await expect(page.locator(caption)).toContainText(id.slice(0, 30));
@@ -303,7 +313,7 @@ test.describe('long words stay inside the page', () => {
     const names = [LONG_FA, second, conf, out];
     await openSearch(page);
     await openTool(page, 'masking');
-    await page.getByTestId('ms-fasta-files').setInputFiles([
+    await openToolFasta(page, 'ms', [
       { name: LONG_FA, mimeType: 'text/plain', buffer: Buffer.from(FASTA) },
       { name: second, mimeType: 'text/plain', buffer: Buffer.from(FASTA.replace('n1', 'n2')) },
     ]);
@@ -393,6 +403,28 @@ test.describe("the page's own words and its helps", () => {
     await expect(page.getByRole('tabpanel').getByText(/^Reading\b/)).toHaveCount(0, { timeout: 30_000 });
   }
 
+  /** The Download of the hit sequences: its open list, a flank that is no number, and the sequences that a record's end cut. */
+  async function visitHitSequences(page: Page, context: string): Promise<void> {
+    await page.getByTestId('subject-mark-all').check();
+    for (const place of ['subject-download', 'alignments-download']) {
+      const left = page.getByTestId(`${place}-flank-left`);
+      await page.getByTestId(place).click();
+      await expect(page.getByTestId(`${place}-menu`)).toBeVisible();
+      await expectWholeWords(page, `${context}, the list of ${place}`);
+      await left.fill('x');
+      await expect(page.getByTestId(`${place}-flank-error`)).toBeVisible();
+      await expectWholeWords(page, `${context}, the list of ${place} with a flank that is no number`);
+      // Longer than the sequence: the page lists where the ends cut it.
+      await left.fill('1000');
+      const saved = page.waitForEvent('download');
+      await page.getByTestId(`${place}-flanking`).click();
+      await saved;
+      await page.getByTestId('fasta-shorter').locator('summary').click();
+      await expect(page.getByTestId('fasta-clipped').first()).toBeVisible();
+      await expectWholeWords(page, `${context}, the file of ${place}`);
+    }
+  }
+
   /**
    * How the guard visits each tab of the page's tab bar: every stage of the tab (read from the page: the Search modes and
    * input sources, WindowMasker's stages, the Masking tools, makeblastdb's input types, Format Archive's sources; the
@@ -439,6 +471,7 @@ test.describe("the page's own words and its helps", () => {
             await showDotPlot(page);
           }
           await expectWholeWords(page, `Results of ${name}, ${view}`);
+          if (view === 'results-view-hits') await visitHitSequences(page, `Results of ${name}`);
         }
         if (await page.getByTestId('results-download-all').isVisible()) {
           await page.getByTestId('results-download-all').click();
@@ -513,7 +546,7 @@ test.describe("the page's own words and its helps", () => {
   for (const font of ['Inter', 'the fallback font'] as const) {
     test(`the page's own words never break inside a word in any tab or stage, from 280 to 1280 px, in ${font}`, async ({ page }) => {
       test.setTimeout(900_000);
-      if (font === 'the fallback font') await page.route('**/fonts/inter/**', (route) => route.abort());
+      if (font === 'the fallback font') await page.route('**/assets/inter-*.woff2', (route) => route.abort());
       await openSearch(page);
       const inter = await page.evaluate(async () => {
         await document.fonts.ready;

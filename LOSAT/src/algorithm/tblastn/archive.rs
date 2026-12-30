@@ -101,8 +101,10 @@ pub(crate) fn option_inputs(args: &TblastnArgs) -> OptionInputs {
     });
     inputs.max_intron_length = args.max_intron_length.unwrap_or(0);
     inputs.db_gencode = i32::from(args.db_gencode);
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|run| run.app.ncbi_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     inputs.hitlist_size = args
         .max_target_seqs
         .or(args.num_alignments)
@@ -448,7 +450,7 @@ pub(super) fn write_tblastn_archives(
             batch,
             &mut aligns,
             &mut *writer,
-            warnings.archive_post_sink(),
+            &mut *warnings.sink,
         )
     })
 }
@@ -542,6 +544,21 @@ impl import::StrategyArgs for TblastnArgs {
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
             import: &mut self.import,
+        }
+    }
+
+    fn early(&self) -> import::EarlyArguments<'_> {
+        import::EarlyArguments {
+            import: self.import.as_ref(),
+            query: &self.query,
+            query_loc: self.query_loc.as_deref(),
+            out: self.out.as_deref(),
+            outfmt: &self.outfmt,
+            max_target_seqs: self.max_target_seqs,
+            num_descriptions: self.num_descriptions,
+            num_alignments: self.num_alignments,
+            formatting: &self.formatting,
+            num_threads: self.num_threads,
         }
     }
 

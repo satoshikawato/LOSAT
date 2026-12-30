@@ -14,12 +14,13 @@ import {
   type ToolRunOptions,
   type ToolRunResult,
 } from 'losat/ports';
-import { Coordinator, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import { Coordinator, type CoordinatorDeps, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
-import { CountsLoader } from '../../src/application/counts';
+import { CountsLoader, type CountsListRead } from '../../src/application/counts';
 import { SearchDraft } from '../../src/application/draft';
-import { ResultsBrowser } from '../../src/application/results';
+import { developmentBuildNote, ResultsBrowser } from '../../src/application/results';
 import { SessionFiles } from '../../src/application/session-files';
+import { ToolStorageSink } from '../../src/application/tool-storage-sink';
 import { countsLockName, type CountsMadeMeta } from '../../src/domain/counts';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
@@ -38,6 +39,7 @@ import {
   toolValidationSummary,
 } from '../../src/domain/tool-argv';
 import { primaryBlastDbName } from '../../src/domain/blast-db';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
 import {
   decodeUtf8Preview,
   stageOptionParameters,
@@ -47,10 +49,13 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.json';
-import type { Downloader } from '../../src/ports/download';
 import { windowMaskerFormModel } from '../../src/ui/form-model';
+import { servedHashing } from './support/hashing';
 import { NodeInflater } from './support/node-inflater';
-import { shownField } from './support/ssr';
+import { renderHtml, shownField } from './support/ssr';
+import { told } from '../../src/ui/announcer';
+import ToolCountsPicker from '../../src/ui/ToolCountsPicker.vue';
+import WindowMaskerPanel from '../../src/ui/WindowMaskerPanel.vue';
 
 const WM_DESC = parseToolDescription(WINDOWMASKER_XMLHELP_DOC.xml);
 const NCBI_RULE = '='.repeat(72);
@@ -105,7 +110,7 @@ function makeCoordinator(
 ) {
   const { data, store } = makeData();
   const saved: Array<{ readonly fileName: string; readonly bytes: Uint8Array }> = [];
-  const downloader: Downloader = {
+  const downloader: CoordinatorDeps['downloader'] = {
     save: (fileName, bytes) => saved.push({ fileName, bytes }),
     saveBlob: (fileName, blob) => {
       void blob.arrayBuffer().then((buf) => saved.push({ fileName, bytes: new Uint8Array(buf) }));
@@ -164,6 +169,9 @@ describe('windowmasker domain helpers', () => {
     });
     expect(mkDefault).toEqual(['windowmasker', '-mk_counts', '-in', 'genome.fa', '-out', 'wmasker.ascii']);
     expect(toolCommandWords(mkDefault)).toEqual(['losat', ...mkDefault]);
+    // A run with a BLASTDB (Format Archive's archive of a -db search of this session) shows it before losat, as a search does.
+    expect(toolCommandWords(['blast_formatter', '-archive', 'a.asn'], { blastdb: 'mydb' })).toEqual(['BLASTDB=mydb', 'losat', 'blast_formatter', '-archive', 'a.asn']);
+    expect(toolCommandWords(mkDefault, { blastdb: '' })).toEqual(['losat', ...mkDefault]);
 
     const mkStdout = buildWindowMaskerArgv({
       stage: 'mk_counts',
@@ -293,6 +301,23 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
     draft.ensureLoaded();
     return { draft, coordinator, data, submitted };
   }
+
+  it.each<[string, boolean, (draft: ToolDraft) => void]>([
+    ['the stage', false, (draft) => draft.setStage('mask')],
+    ['an option typed as its default', false, (draft) => draft.setField('-sformat', 'ascii')],
+    ['an option, with the name of -out that follows it', true, (draft) => draft.setField('-sformat', 'obinary')],
+    ['Additional options', true, (draft) => draft.setExtra('-mem 512')],
+    ['the name of -out', true, (draft) => draft.setOutName('custom.counts')],
+    ['the name of a database', true, (draft) => draft.setBlastDbIn('nt')],
+    ['an option of a stage that is not shown', true, (draft) => (draft.setField('-sformat', 'obinary'), draft.setStage('mask'))],
+  ])('holds options that a reload would clear after a change of %s: %s', async (_name, holds, change) => {
+    const { draft } = setupDraft();
+    await vi.waitFor(() => expect(draft.state.get().description).toBeDefined());
+    expect(draft.holdsOptions()).toBe(false);
+    change(draft);
+    expect(draft.holdsOptions()).toBe(holds);
+    expect(draft.holdsInputs()).toBe(false);
+  });
 
   it('updates default -out when -sformat changes until edited, and combines FASTA files with newline check', async () => {
     const { draft, submitted } = setupDraft();
@@ -632,6 +657,8 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
       engine: new FakeEngine(),
       data,
       enqueueAll: async () => ({ ok: true, runIds: ['r1'] }),
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
       now: () => 0,
       debounceMs: 0,
@@ -650,6 +677,8 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
       engine: new FakeEngine(),
       data,
       enqueueAll: async () => ({ ok: true, runIds: ['r1'] }),
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
       now: () => 0,
       debounceMs: 0,
@@ -823,10 +852,10 @@ describe('Coordinator single queue and DataService tool storage', () => {
     const { coordinator, data } = makeCoordinator(engine);
     const results = new ResultsBrowser({
       data,
+      alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: coordinator.state,
-      verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
     });
     const failedQueued = await coordinator.enqueueTool({
       tool: 'windowmasker',
@@ -963,12 +992,61 @@ describe('Coordinator single queue and DataService tool storage', () => {
     expect(store.usage()).toBe(0);
   });
 
-  it('computes Supported / Not yet supported / Development build badge on tool runs in ResultsBrowser', async () => {
+  it("stores a file of the run's directory as its bytes come, under the name that its end gives, in the order of the names; a removed one goes", async () => {
+    const { data, store } = makeData();
+    await data.openToolRun('tool-directory');
+    const sink = new ToolStorageSink((command) => data.toolOutput('tool-directory', command));
+    const enc = new TextEncoder();
+    const open = sink.sinks.onDirectoryFile!;
+    const [sequences, removed, index] = [await open(), await open(), await open()];
+    await sequences.write(enc.encode('ACGTACGT'), 0);
+    await removed.write(enc.encode('volume'), 0);
+    await index.write(enc.encode('12345678'), 0);
+    await index.write(enc.encode('XY'), 2);
+    await sequences.truncate(6);
+    expect(store.usage()).toBe(20);
+    await removed.drop();
+    // The bytes of a removed file go at once.
+    expect(store.usage()).toBe(14);
+    await index.close('db.nin');
+    await sequences.close('db.nsq');
+    const summary = await sink.commit();
+    expect(summary.files).toEqual([
+      { key: 'file:2', name: 'db.nin', size: 8 },
+      { key: 'file:0', name: 'db.nsq', size: 6 },
+    ]);
+    const read = async (key: string, size: number) => new TextDecoder().decode(await data.readToolOutputRange('tool-directory', key, 0, size));
+    expect([await read('file:0', 6), await read('file:2', 8)]).toEqual(['ACGTAC', '12XY5678']);
+    await data.deleteRun('tool-directory');
+    expect(store.usage()).toBe(0);
+  });
+
+  it('goes on when the browser does not remove the bytes of a file that the run removed: they go with the run', async () => {
+    const { data, store } = makeData();
+    const create = store.create.bind(store);
+    vi.spyOn(store, 'create').mockImplementation(async (...args) => ({ ...(await create(...args)), discard: () => Promise.reject(new Error('the browser refused it')) }));
+    await data.openToolRun('tool-kept');
+    const sink = new ToolStorageSink((command) => data.toolOutput('tool-kept', command));
+    const removed = await sink.sinks.onDirectoryFile!();
+    await removed.write(new Uint8Array(5), 0);
+    await removed.drop();
+    expect((await sink.commit()).files).toEqual([]);
+  });
+
+  it('refuses to commit a file whose name never came', async () => {
+    const { data } = makeData();
+    await data.openToolRun('tool-unnamed');
+    const sink = new ToolStorageSink((command) => data.toolOutput('tool-unnamed', command));
+    await (await sink.sinks.onDirectoryFile!()).write(new Uint8Array(1), 0);
+    await expect(sink.commit()).rejects.toThrow('tool output file:0 has no name');
+  });
+
+  it('marks the tool runs of the development build, and no others', async () => {
     const engine = new FakeEngine();
     const { data } = makeData();
     let id = 0;
-    const makeCoord = (path: 'serial' | 'fake') =>
-      new Coordinator({
+    const completedRun = async (path: 'serial' | 'fake', request: ToolRequest) => {
+      const coordinator = new Coordinator({
         engine,
         data,
         downloader: { save: () => undefined },
@@ -977,67 +1055,14 @@ describe('Coordinator single queue and DataService tool storage', () => {
         digest: sha256Hex,
         toolRuntime: { path, engineBuild: path === 'fake' ? 'fake-engine' : 'serial-build' },
       });
-    const table = {
-      ncbi: '2.17.0',
-      sources: [],
-      programs: {},
-      tools: { windowmasker: { optionSets: [JSON.stringify([['-mk_counts', '']])] } },
+      const { runId } = await coordinator.enqueueTool(request);
+      await runEnd(coordinator, runId!);
+      return coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)!;
     };
-
-    const serialCoord = makeCoord('serial');
-    const results = new ResultsBrowser({
-      data,
-      describe: (p) => engine.describe(p),
-      describeTool: (t) => engine.describeTool(t),
-      runs: serialCoord.state,
-      verification: async () => table,
-    });
-    const supportedId = (await serialCoord.enqueueTool(sampleMkCountsRequest())).runId!;
-    await runEnd(serialCoord, supportedId);
-    await results.open(supportedId);
-    await sleep(20);
-    expect(results.state.get().toolBadge).toMatchObject({ level: 'certified', label: 'Supported' });
-
-    const outsideId = (
-      await serialCoord.enqueueTool({
-        tool: 'windowmasker',
-        stage: 'mk_counts',
-        argv: ['windowmasker', '-mk_counts', '-in', 'a.fa', '-out', 'w.ascii', '-unit', '11'],
-        directory: [{ name: 'a.fa', file: new Blob(['>a\nACGT\n']), origin: { kind: 'picked' } }],
-      })
-    ).runId!;
-    await runEnd(serialCoord, outsideId);
-    await results.open(outsideId);
-    await sleep(20);
-    expect(results.state.get().toolBadge).toMatchObject({ level: 'outside', label: 'Not yet supported' });
-
-    const helpId = (
-      await serialCoord.enqueueTool({
-        tool: 'windowmasker',
-        stage: 'mk_counts',
-        argv: ['windowmasker', '-mk_counts', '-h'],
-        directory: [],
-        prints: 'help',
-      })
-    ).runId!;
-    await runEnd(serialCoord, helpId);
-    await results.open(helpId);
-    await sleep(20);
-    expect(results.state.get().toolBadge).toBeUndefined();
-
-    const fakeCoord = makeCoord('fake');
-    const fakeResults = new ResultsBrowser({
-      data,
-      describe: (p) => engine.describe(p),
-      describeTool: (t) => engine.describeTool(t),
-      runs: fakeCoord.state,
-      verification: async () => table,
-    });
-    const fakeId = (await fakeCoord.enqueueTool(sampleMkCountsRequest())).runId!;
-    await runEnd(fakeCoord, fakeId);
-    await fakeResults.open(fakeId);
-    await sleep(20);
-    expect(fakeResults.state.get().toolBadge).toMatchObject({ level: 'development', label: 'Development build' });
+    expect(developmentBuildNote(await completedRun('serial', sampleMkCountsRequest()))).toBeUndefined();
+    expect(developmentBuildNote(await completedRun('fake', sampleMkCountsRequest()))).toBe('The fake engine wrote these outputs. They are not tool results.');
+    const help = { tool: 'windowmasker', stage: 'mk_counts', argv: ['windowmasker', '-mk_counts', '-h'], directory: [], prints: 'help' } as const;
+    expect(developmentBuildNote(await completedRun('fake', help))).toBeUndefined();
   });
 
   it('keeps an inflated .gz session file alive until queued/running tool runs complete or cancel', async () => {
@@ -1540,7 +1565,7 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
 
   it('keeps validation ok on a saved-counts lock refusal so the next submit queues the run', async () => {
     const opfs = new MemoryOpfs();
-    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     const made: CountsMadeMeta = { run: 1, argv: ['windowmasker', '-mk_counts'], inputs: [], engineBuild: 'test', madeAt: 10_000 };
     const initTok = (await counts.beginCounts(562, { made, size: 6, from: 0, replace: true }))!;
     await counts.appendCounts(initTok, new TextEncoder().encode('counts'));
@@ -1601,7 +1626,7 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
 
   it('reads the new saved copy on Run again after a Replace invalidated the earlier handle', async () => {
     const opfs = new MemoryOpfs();
-    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     const loader = new CountsLoader({
       downloader: new FakeCountsDownloader(store, {}),
       store,
@@ -1658,5 +1683,76 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
       message: 'The saved counts for taxonomy ID 562 are no longer available.',
     });
     expectValid(draft);
+  });
+});
+
+// Review r1 M1, L5 and L6 of #2236 (line WUX, 2026-12-23): the words of the counts row while the saved counts are read
+// and when they could not be, the alert that tells a failed read, and the row's Try again.
+describe("the WindowMasker tab's read of the saved counts (WUX-WMF-USTAT)", () => {
+  const FAILURE = 'The saved counts could not be read: the storage is gone';
+
+  /** The text of the row's note on the read (the last part of the row), or undefined when the row has none. */
+  function noteText(html: string, prefix: 'ustat' | 'convert'): string | undefined {
+    const at = html.indexOf(`data-testid="wm-${prefix}-saved-note"`);
+    if (at < 0) return undefined;
+    const end = html.indexOf('</div>', at);
+    return htmlShownText(html.slice(html.indexOf('>', at) + 1, end)).replace(/\s+/g, ' ').trim();
+  }
+
+  function pickerHtml(savedCountsRead: CountsListRead): Promise<string> {
+    return renderHtml(ToolCountsPicker, {
+      prefix: 'ustat',
+      flag: '-ustat',
+      source: { kind: 'none' },
+      sessionCounts: [],
+      savedCounts: [],
+      savedCountsRead,
+      fileAriaLabel: 'Choose counts file for -ustat',
+    });
+  }
+
+  it('says that the row looks for the saved counts while they are read, why they could not be with Try again, and nothing once read', async () => {
+    const reading = await pickerHtml({ state: 'reading' });
+    expect(reading).toContain('data-saved-counts="reading"');
+    expect(noteText(reading, 'ustat')).toBe('Looking for saved counts…');
+    expect(reading).toContain('data-testid="losat-loader"');
+    expect(reading).not.toContain('wm-ustat-saved-retry');
+
+    const failed = await pickerHtml({ state: 'failed', message: FAILURE });
+    expect(failed).toContain('data-saved-counts="failed"');
+    expect(noteText(failed, 'ustat')).toBe(`${FAILURE} Try again`);
+    expect(failed).toMatch(/<span class="error" data-testid="wm-ustat-saved-note">/);
+    expect(failed).toMatch(/<button type="button" class="link" data-testid="wm-ustat-saved-retry">Try again<\/button>/);
+
+    const ready = await pickerHtml({ state: 'ready' });
+    expect(ready).toContain('data-saved-counts="ready"');
+    expect(noteText(ready, 'ustat')).toBeUndefined();
+  });
+
+  it("tells a failed read as an alert in the row's words when the tab is drawn shown, and nothing while it is hidden", async () => {
+    const opfs = new MemoryOpfs();
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
+    store.listCounts = () => Promise.reject(new Error('the storage is gone'));
+    const counts = new CountsLoader({ downloader: new FakeCountsDownloader(store, {}), store, draft: { setCounts: () => undefined } });
+    counts.refreshList();
+    await counts.idle();
+    expect(counts.state.get().listRead).toEqual({ state: 'failed', message: FAILURE });
+
+    const { coordinator, data } = makeCoordinator(new FakeEngine());
+    const draft = new ToolDraft({ engine: new FakeEngine(), data, enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests), debounceMs: 0 });
+    draft.setStage('mask');
+    told.alert.value = { key: told.alert.value.key, text: '' };
+    // Vue's server renderer runs a watcher only when it is immediate, as the panel's is: its first render tells the failure,
+    // but not while another tab is shown (review r2 L7: after a Save in the Results tab, the failure of the list's read
+    // would seem to be the save's); the row still says it, for the visit, which reads the list again.
+    const hidden = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts, shown: false });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe('');
+    expect(noteText(hidden, 'ustat')).toBe(`${FAILURE} Try again`);
+
+    const html = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts, shown: true });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe(FAILURE);
+    expect(noteText(html, 'ustat')).toBe(`${FAILURE} Try again`);
   });
 });

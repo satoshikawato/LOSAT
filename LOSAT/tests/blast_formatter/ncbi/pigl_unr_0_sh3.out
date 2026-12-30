@@ -1,0 +1,122 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: pig_abs
+           3 sequences; 89 total letters
+
+
+
+Query= q1 t
+
+Length=81
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+BBB:bb unnamed protein product                                        73.2     73.2   43%    2e-24  100%      
+AAA:zz unnamed protein product                                        58.9     58.9   32%    6e-19  100%      
+
+
+>BBB:bb unnamed protein product
+Length=35
+
+ Score = 73.2 bits (178),  Expect = 2e-24, Method: Compositional matrix adjust.
+ Identities = 35/35 (100%), Positives = 35/35 (100%), Gaps = 0/35 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP  35
+           MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP  35
+
+
+>AAA:zz unnamed protein product
+Length=26
+
+ Score = 58.9 bits (141),  Expect = 6e-19, Method: Compositional matrix adjust.
+ Identities = 26/26 (100%), Positives = 26/26 (100%), Gaps = 0/26 (0%)
+
+Query  36  MSEQHLWKVIDGTRYAPLEKQSDNVR  61
+           MSEQHLWKVIDGTRYAPLEKQSDNVR
+Sbjct  1   MSEQHLWKVIDGTRYAPLEKQSDNVR  26
+
+
+
+Lambda      K        H
+   0.321    0.133    0.400 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 5032
+
+
+Query= q2 t
+
+Length=54
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+PIG:abc Unknown                                                       58.2     58.2   48%    4e-19  100%      
+AAB00011.1 unnamed protein product                                    63.5     63.5   52%    3e-21  46%       
+
+
+>AAB00011.1 unnamed protein product
+ PIG:abc unnamed protein product
+Length=28
+
+ Score = 58.2 bits (139),  Expect = 4e-19, Method: Compositional matrix adjust.
+ Identities = 1/26 (4%), Positives = 3/26 (12%), Gaps = 0/26 (0%)
+
+Query  29  MSEQHLWKVIDGTRYAPLEKQSDNVR  54
+            +            Y          +
+Sbjct  1   KTPAIRLLDKAKIPYELHWCNMFPYQ  26
+
+
+>AAB00011.1 unnamed protein product
+ PIG:abc unnamed protein product
+Length=28
+
+ Score = 63.5 bits (153),  Expect = 3e-21, Method: Compositional matrix adjust.
+ Identities = 28/28 (100%), Positives = 28/28 (100%), Gaps = 0/28 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHWCNMFPYQRS  28
+           KTPAIRLLDKAKIPYELHWCNMFPYQRS
+Sbjct  1   KTPAIRLLDKAKIPYELHWCNMFPYQRS  28
+
+
+
+Lambda      K        H
+   0.321    0.133    0.400 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 5032
+
+
+  Database: pig_abs
+    Posted date:  Dec 27, 2026  10:44 AM
+  Number of letters in database: 89
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

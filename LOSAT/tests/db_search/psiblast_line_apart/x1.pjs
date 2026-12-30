@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "x1",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "x1.fa",
+  "number-of-letters": 422,
+  "number-of-sequences": 5,
+  "last-updated": "2026-12-27T10:46:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1249,
+  "bytes-to-cache": 540,
+  "files": [
+    "x1.phr",
+    "x1.pin",
+    "x1.pog",
+    "x1.psd",
+    "x1.psi",
+    "x1.psq"
+  ]
+}

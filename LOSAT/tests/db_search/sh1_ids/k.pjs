@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "k",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "k",
+  "number-of-letters": 690,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-27T10:45:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50308,
+  "bytes-to-cache": 798,
+  "files": [
+    "k.pdb",
+    "k.phr",
+    "k.pin",
+    "k.pog",
+    "k.pos",
+    "k.pot",
+    "k.psq",
+    "k.ptf",
+    "k.pto"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "p81",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "p81",
+  "number-of-letters": 960,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-23T10:47:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 2,
+  "bytes-total": 50570,
+  "bytes-to-cache": 1068,
+  "files": [
+    "p81.pdb",
+    "p81.phr",
+    "p81.pin",
+    "p81.pog",
+    "p81.pos",
+    "p81.pot",
+    "p81.psq",
+    "p81.ptf",
+    "p81.pto"
+  ]
+}

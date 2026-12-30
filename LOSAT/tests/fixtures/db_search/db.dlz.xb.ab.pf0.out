@@ -1,0 +1,4 @@
+qa	pdb|1ABC|A	pdb|1ABC|A	22	dm2 A	dm2 A	N/A	IVLARIDDRLIHGQVATTWTKE	22
+qa	pdb|2xyz|B	pdb|2xyz|B	22	pc lower mol, IVLAR seq	pc lower mol, IVLAR seq	N/A	IVLARIDDRLIHGQVATTWTKE	22
+zzq	pdb|2XYZ|B	pdb|2XYZ|B	18	dm2 2XYZ B	dm2 2XYZ B	N/A	KTPAIRLLDKAKIPYELH	18
+zzq	pco	pco	19	pc other	pc other	N/A	KTPAIRLLDKAKIPYELHK	19

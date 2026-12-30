@@ -50,6 +50,7 @@ use crate::report::defline::SourceTaxname;
 use crate::report::pairwise::{PairwiseDatabase, PairwiseView};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::SerialFormat;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::tabular::TabularSpec;
 use crate::report::{
     write_blastp_pairwise_window, BlastpPairwiseQuery, BlastpPairwiseReport, OutputFormat,
@@ -107,7 +108,7 @@ pub(super) struct ReportView<'a> {
     pub(super) shown_total_letters: i64,
     pub(super) subjects: &'a [EncodedProtein],
     pub(super) subject_records: &'a [FastaRecord],
-    pub(super) subject_titles: &'a [Arc<[u8]>],
+    pub(super) subject_titles: SubjectTitles<'a>,
     pub(super) shown_subjects: ShownSubjects<'a>,
     pub(super) subject_ids: &'a [crate::algorithm::common::tabular::SubjectId],
     pub(super) subject_accessions: &'a [Option<[Arc<[u8]>; 2]>],
@@ -116,6 +117,11 @@ pub(super) struct ReportView<'a> {
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
+    /// What NCBI's run reads of each reported subject of the format's throw answer, by rank
+    /// (`report_prep::AnswerRecords::reads_of`, of the walk `hit_loads`): the pairwise
+    /// reports check the titles of the subjects that a report the run makes shows
+    /// (`check_pairwise_shown_titles`); `None` where every subject is loaded.
+    pub(super) rank_reads: Option<&'a [crate::algorithm::common::database::RankReads]>,
     /// The records that the call's walk gives the `Hit`s that the calls before handed on where it
     /// makes their report (`ReportedPrefetch::made_records`), the held reports' forms
     /// (`held_report::KeptRecords`).
@@ -130,6 +136,10 @@ pub(super) struct ReportView<'a> {
     /// The letters and lengths of the holders whose records the reports write for subjects
     /// (`report_prep::HeldLetters`, line DBID hr-2).
     pub(super) held: &'a super::report_prep::HeldLetters,
+    /// The records that the reports of some query batches only write for subjects
+    /// (`ReportedPrefetch::scoped_records`, line DBID hlb), whose letters `held` holds by pair:
+    /// the tables' taxonomy of those subjects' own records (`ListedTitles::tabular_taxonomy`).
+    pub(super) scoped_records: &'a [(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
     pub(super) pairwise_hits: &'a Option<Arc<Vec<PairwiseHit>>>,
     pub(super) psiblast_hits_found: &'a Option<Vec<usize>>,
     pub(super) psi_found_before: &'a Option<psi_round::FoundBefore>,
@@ -170,7 +180,12 @@ impl<'a> ReportView<'a> {
                     parsed: self.listed_parsed,
                 }
             }
-            _ => crate::report::record::SubjectNames::Records(self.subject_records),
+            _ => match self.shown_subjects {
+                ShownSubjects::Set(subjects) => {
+                    crate::report::record::SubjectNames::Coded(subjects)
+                }
+                _ => crate::report::record::SubjectNames::Records(self.subject_records),
+            },
         }
     }
 
@@ -227,6 +242,7 @@ pub(super) fn write_seqalign(
         // psiblast's own "Blast Type" in every round, deltablast's (including domain sections of
         // `-show_domain_hits`, `formatter_app`), and rpsblast's.
         args.formatter_app().program_type(),
+        args.formatter_app().post_name(),
         !args.ungapped,
         hit_lists,
         &crate::report::record::QueryNames {
@@ -405,6 +421,10 @@ pub(super) fn psi_archive_fails(
 /// path, `x_Process_SearchDb` is not reached). With `-phi_pattern` (item PS8b) the archives of the
 /// rounds after round 1 are written with PHI-BLAST's options handle (`opts_hndl`): round 1's
 /// `EffectiveSearchSpace` and no composition-based mode (`RoundOutcome::phi_handle`).
+/// That engine error is the archive's own, of its options alone, with which its run alone ends
+/// alike at the same round (`api::local_blast::AloneExact`): in a call of several formats it fails
+/// the call at the archive's place, or the archive alone, at once, and the archive is not searched
+/// again.
 fn psi_archive(
     args: &ResolvedBlastpArgs,
     reports: &BlastpReports<'_>,
@@ -415,8 +435,10 @@ fn psi_archive(
     let pssm = match (args.psi_search.as_deref(), karlin) {
         (Some(psi), Some(karlin)) => {
             if psi_archive_fails(args, reports, database) {
-                return Err(crate::blastinput::app::engine_error(
-                    "Empty reference for CSearchDatabase.",
+                return Err(crate::api::local_blast::AloneExact::error(
+                    crate::blastinput::app::engine_native_error(
+                        b"Empty reference for CSearchDatabase.",
+                    ),
                 ));
             }
             let object = psi
@@ -581,8 +603,8 @@ fn write_xml_of<const PHI: bool>(
                 // requests (`query_posts`); a call of the queries before it writes those
                 // and no report. A run whose held report has no such query fails at
                 // its end (the last call, with the epilog), unless the run's stop
-                // (`QueryBatches::stop`, written by `search`) ends it first. The XML2 and
-                // JSON prolog is written before the search (`PrintProlog`), once: with the
+                // (`QueryBatches::stop`, written by `search_after_formatter`) ends it first. The
+                // XML2 and JSON prolog is written before the search (`PrintProlog`), once: with the
                 // run's first call.
                 let failure = xml_matrix_failure
                     .expect("an XML format of a matrix name that NCBI's XML does not know");
@@ -619,6 +641,14 @@ fn write_xml_of<const PHI: bool>(
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     // The messages of each query's result: the same ones the warnings of the other
     // formats write (`query_warning_lines`).
+    let warned = reports.identity_warned_in_call();
+    let identity = crate::report::query_warnings::IdentityReset::of_call(
+        warned,
+        query_valid,
+        query_batch_skipped.first() == Some(&true),
+        reports.query_scopes,
+        |query| query_records[query].seq().is_empty(),
+    );
     let xml_messages: Vec<Vec<String>> = query_records
         .iter()
         .enumerate()
@@ -634,22 +664,18 @@ fn write_xml_of<const PHI: bool>(
                 reports.psi_round,
                 record.seq(),
             );
-            let identity_cbs_reset = reports.x_queries_before + q_idx < reports.identity_warned;
+            let identity = identity.filter(|_| q_idx < warned);
             let empty_database = filtered_empty && !query_batch_skipped[q_idx];
             let mut messages = match reports.query_scopes {
                 None => crate::report::query_warnings::query_messages(
                     seq,
                     query_valid[q_idx],
-                    identity_cbs_reset,
+                    identity.is_some(),
                     empty_database,
                 ),
-                Some(scopes) => scopes.query_messages(
-                    seq,
-                    q_idx,
-                    query_valid[q_idx],
-                    identity_cbs_reset,
-                    empty_database,
-                ),
+                Some(scopes) => {
+                    scopes.query_messages(seq, q_idx, query_valid[q_idx], identity, empty_database)
+                }
             };
             // A PSSM search's (psiblast `-in_pssm`, a later round): those of
             // `PsiBlastSetupScoreBlock` too, as its warning line (`pssm_query_warning`).
@@ -713,7 +739,7 @@ fn write_xml_of<const PHI: bool>(
     let record_length = |s_idx: usize| {
         ranges
             .subject_placements
-            .length(s_idx, subject_records[s_idx].seq().len())
+            .length(s_idx, subjects[s_idx].aa_len)
     };
     // The taxids of the reported subjects, read for the XML2 and JSON formats only.
     let (xml_taxids, xml_taxonomy, xml_parsed_taxonomy, xml_taxdb_notes): (
@@ -735,7 +761,7 @@ fn write_xml_of<const PHI: bool>(
             crate::report::blast_xml::XmlSubjects::Database {
                 ordinals: &listed.ordinals,
                 oids: database.oid_map(),
-                titles: crate::report::blast_xml::XmlTitles::Shared(subject_titles),
+                titles: subject_titles,
                 // Only XML2 shows the taxid.
                 taxids: &xml_taxids,
                 taxonomy: &xml_taxonomy,
@@ -743,10 +769,16 @@ fn write_xml_of<const PHI: bool>(
                 parsed: listed_parsed,
                 parsed_taxonomy: &xml_parsed_taxonomy,
                 loads: hit_loads,
+                // outfmt 5 reads the run's scope's finds, XML2 and JSON one batch's
+                // (`QueryScopeSpan::of`, `FoundFrom::in_scope`; decision KB-65-PERFMT).
                 found: crate::report::blast_xml::FoundHits {
                     query_bioseqs: listed_titles
                         .as_ref()
-                        .map_or_else(Default::default, database::ListedTitles::seen),
+                        .map_or_else(Default::default, database::ListedTitles::seen)
+                        .in_scope(crate::blastinput::query_batch::QueryScopeSpan::of(
+                            false,
+                            xml2_kind.is_none(),
+                        )),
                     protein: true,
                 },
             }
@@ -802,6 +834,12 @@ fn write_xml_of<const PHI: bool>(
             &filter_owned
         }
     };
+    // deltablast's `-show_domain_hits` domain database of the main calls (`args.delta`; the calls
+    // of the domain reports have none), as the prefetch's `refuse_dropped_hits` asks it.
+    let scope_domain = args
+        .delta
+        .as_deref()
+        .and_then(super::DeltaRun::scope_domain);
     let xml = blast_xml::BlastpXml {
         run: crate::report::blast_xml::XmlRun {
             program: args.report_program(),
@@ -840,7 +878,8 @@ fn write_xml_of<const PHI: bool>(
         masks: xml_masks,
         searched: xml_searched,
         program: formatter_app.name(),
-        program_type: formatter_app.program_type(),
+        // PHI-BLAST's call's is none: its HSPs' `num_ident` of 0 is written as 0.
+        program_type: args.seqalign_program_type(),
         // psiblast's XML2 and JSON with `-db` (`report_prep::prefetch_reported_subjects`'s `held`).
         held_hits: xml2_kind.is_some()
             && database.is_some()
@@ -867,11 +906,19 @@ fn write_xml_of<const PHI: bool>(
             .psi_search
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
+        query_titles: args.psi_search.as_deref().and_then(|search| {
+            crate::report::query_bioseq::QuerySource::titles_of(search.query_source.as_deref())
+        }),
         query_scopes: reports.query_scopes,
         run_queries: reports.all_searched_queries,
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
         dropped_queries: &args.dropped_queries,
+        // Read where the `catch` of a `Hit`'s load reads its length: XML2 and JSON alone.
+        caught_domain: scope_domain
+            .as_deref()
+            .filter(|_| xml2_kind.is_some())
+            .map(|side| side.database().seqdb()),
         searched_base: ranges.searched_base,
     };
     if PHI && xml2_kind.is_none() {
@@ -1176,14 +1223,16 @@ pub(super) fn blastp_xml2_run(
             )
         },
         gapped: !args.ungapped,
-        cbs: match args.comp_based_stats.mode {
+        cbs: match (args.domain_formatter.as_deref(), args.comp_based_stats.mode) {
+            // A domain section of `-show_domain_hits` is written by deltablast's formatter.
+            (Some(formatter), _) => formatter.cbs,
             // NCBI's formatter has the first options handle's mode: PHI-BLAST's round 1, without
             // composition-based statistics, also in the rounds after it (`phi_report`).
             _ if args.phi_report.is_some() => 0,
-            BlastpCompositionMode::NoCompositionBasedStats => 0,
-            BlastpCompositionMode::CompositionBasedStats => 1,
-            BlastpCompositionMode::CompositionMatrixAdjust => 2,
-            BlastpCompositionMode::ForceFullMatrixAdjust => 3,
+            (None, BlastpCompositionMode::NoCompositionBasedStats) => 0,
+            (None, BlastpCompositionMode::CompositionBasedStats) => 1,
+            (None, BlastpCompositionMode::CompositionMatrixAdjust) => 2,
+            (None, BlastpCompositionMode::ForceFullMatrixAdjust) => 3,
         },
         query_gencode: None,
         db_gencode: None,
@@ -1506,10 +1555,9 @@ pub(super) fn write_phi_report(
     (outfmt, format_index): (BlastpReport, usize),
     phi: PhiPairwise<'_>,
     format: &mut FormatOutput<'_>,
-    (warnings, probe, pairwise_shown, side_sink): (
+    (warnings, probe, side_sink): (
         &mut Option<QueryWarnings<'_>>,
         &mut Option<FormatProbe<'_>>,
-        &Option<BTreeSet<usize>>,
         &Option<SideFileSink>,
     ),
     query_stats: &impl Fn() -> Vec<XmlStats>,
@@ -1526,16 +1574,9 @@ pub(super) fn write_phi_report(
             rows_of,
             Some(phi),
         ),
-        BlastpReport::Pairwise(pairwise) => write_pairwise(
-            view,
-            pairwise,
-            format,
-            warnings,
-            probe,
-            pairwise_shown,
-            rows_of,
-            Some(phi),
-        ),
+        BlastpReport::Pairwise(pairwise) => {
+            write_pairwise(view, pairwise, format, warnings, probe, rows_of, Some(phi))
+        }
         BlastpReport::CustomTabular(spec) => {
             write_custom_tabular(view, spec, format, warnings, probe, rows_of, Some(phi))
         }
@@ -1607,36 +1648,25 @@ fn write_phi_archive_round(
         reports: &reports,
         ..*view
     };
-    write_pairwise(
-        &view,
-        pairwise,
-        format,
-        warnings,
-        probe,
-        &Some(shown),
-        rows_of,
-        Some(phi),
-    )
+    write_pairwise(&view, pairwise, format, warnings, probe, rows_of, Some(phi))
 }
 
 /// Outfmt 0 to 4: the pairwise report of the queries (`write_blastp_pairwise_window`), or psiblast's
 /// round report (`psiblast_round::write_psiblast_round_report`), a window of queries at a time
 /// (`query_rows::row_windows`); outfmt 1 to 4 read the sequences and their masks
-/// (`anchored::AnchoredSequences`). The subjects that it shows are the loop's `pairwise_shown`,
-/// whose titles the loop has checked. `view` is the report's layout (`BlastpReport::Pairwise`).
+/// (`anchored::AnchoredSequences`). The loop over the formats has checked the titles of the
+/// subjects that it shows (`check_pairwise_shown_titles`). `view` is the report's layout (`BlastpReport::Pairwise`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1539-1541
 /// `CBlastFormat::PrintOneResultSet`'s descriptions, then its alignments
 /// (`CDisplaySeqalign::DisplaySeqalign`, :1585) and the query's footer (`x_PrintOneQueryFooter`,
 /// :1589).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn write_pairwise(
     report_view: &ReportView<'_>,
     view: PairwiseView,
     format: &mut FormatOutput<'_>,
     warnings: &mut Option<QueryWarnings<'_>>,
     probe: &mut Option<FormatProbe<'_>>,
-    pairwise_shown: &Option<BTreeSet<usize>>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
     phi: Option<PhiPairwise<'_>>,
 ) -> Result<()> {
@@ -1734,6 +1764,7 @@ pub(super) fn write_pairwise(
                             .map(|&ordinal| oids.oid(ordinal).get())
                             .collect()
                     }),
+                program: args.report_program().to_ascii_uppercase().into(),
             }),
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:369-373
         // deltablast's report of a query's domain search (`-show_domain_hits`).
@@ -1742,9 +1773,14 @@ pub(super) fn write_pairwise(
             .as_ref()
             .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
         unconverted: None,
+        global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        row_ranges: Vec::new(),
+        strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
+        sorted_hits_stand: false,
         rows_nucleotide: None,
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`
@@ -1790,7 +1826,7 @@ pub(super) fn write_pairwise(
         database_total_letters: shown_total_letters,
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2267
         // Matrix name from `GetMatrixName`, as typed.
-        matrix_name: Some(args.shown_matrix_name().to_string()),
+        matrix_name: Some(args.shown_matrix_bytes().to_vec()),
         gap_open: args.scoring.gap_open,
         gap_extend: args.scoring.gap_extend,
         word_threshold: args.threshold,
@@ -1809,15 +1845,6 @@ pub(super) fn write_pairwise(
     // PHI-BLAST: the footers' Karlin blocks and search spaces are the pattern's.
     if let Some(phi) = phi.as_ref() {
         super::phi_hooks::phi_footers(phi.call, &mut pairwise_queries, &mut pairwise_report);
-    }
-    // The shown subjects, whose titles the loop over the formats checks (`pairwise_shown`).
-    let shown = pairwise_shown
-        .as_ref()
-        .expect("made for every pairwise format");
-    // psiblast's two-part table looks each shown subject up in the previous round's
-    // set by its handle: LOSAT refuses one that it cannot place as NCBI does.
-    if let (Some(_), Some(found)) = (reports.psi_round, psi_found_before.as_ref()) {
-        found.refuse_unsure_shown(shown.iter().copied(), args.app)?;
     }
     // The results' query masks (`result_query_masks`: none for psiblast's rounds), which the rows
     // show in lower case.
@@ -1915,7 +1942,7 @@ pub(super) fn write_pairwise(
                     subject_masks: if args.lcase_masking {
                         x_soft_subject::x_subject_masks(
                             &rows,
-                            subject_records,
+                            shown_subjects,
                             (ranges.subject_placements, ranges.subject_kept),
                         )
                     } else {
@@ -1933,7 +1960,7 @@ pub(super) fn write_pairwise(
             let lcase_masks = if args.lcase_masking {
                 x_soft_subject::x_subject_masks(
                     &rows,
-                    subject_records,
+                    shown_subjects,
                     (ranges.subject_placements, ranges.subject_kept),
                 )
             } else {
@@ -1963,6 +1990,8 @@ pub(super) fn write_pairwise(
                 subject_titles,
                 listed_parsed,
                 listed_sources,
+                // A search's HSPs skip none (`BlastpSections::subject_oids`).
+                None,
                 hit_loads,
                 &pairwise_report,
                 pairwise_database.as_ref(),
@@ -1992,6 +2021,8 @@ pub(super) fn write_pairwise(
             subject_titles,
             listed_parsed,
             listed_sources,
+            // A search's HSPs skip none (`BlastpSections::subject_oids`).
+            None,
             &pairwise_report,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:115-120
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:462-470
@@ -2072,21 +2103,22 @@ fn write_phi_window(
     } = *report_view;
     let phi_query_masks = query_record_masks(query_frames, &ranges.query_input.placements);
     let phi_query_masks = (!phi_query_masks.iter().all(Vec::is_empty)).then_some(phi_query_masks);
-    let anchored_sequences =
-        (pairwise_config.view != PairwiseView::Pairwise).then(|| anchored::AnchoredSequences {
-            contexts: report_contexts,
-            queries: ShownQueries::of(query_records, args, None),
-            query_placements: &ranges.query_input.placements,
-            subjects,
-            shown_subjects,
-            held: report_view.held,
-            subject_placements: ranges.subject_placements,
-            names: report_view.subject_names(),
-            subject_seen: report_view.subject_seen,
-            show_gis: args.show_gis,
-            query_masks: phi_query_masks.as_deref(),
-            subject_masks: Default::default(),
-        });
+    // The report's sequences: the query-anchored sections' (outfmt 1 to 4), and outfmt 0's test
+    // of a subject's Seq-id against the query's (`phi_round::PatternRow::subject_matches`).
+    let report_sequences = anchored::AnchoredSequences {
+        contexts: report_contexts,
+        queries: ShownQueries::of(query_records, args, None),
+        query_placements: &ranges.query_input.placements,
+        subjects,
+        shown_subjects,
+        held: report_view.held,
+        subject_placements: ranges.subject_placements,
+        names: report_view.subject_names(),
+        subject_seen: report_view.subject_seen,
+        show_gis: args.show_gis,
+        query_masks: phi_query_masks.as_deref(),
+        subject_masks: Default::default(),
+    };
     use crate::report::pairwise::psiblast_round::phi_round;
     for q_idx in window {
         // A batch's report is headed by its first query (`PhiBatch`).
@@ -2159,9 +2191,7 @@ fn write_phi_window(
                 pairwise_database.as_ref(),
                 probe,
                 batch_warnings.as_deref_mut(),
-                anchored_sequences.as_ref().map(|sequences| {
-                    sequences as &dyn crate::report::query_anchored::ReportSequences
-                }),
+                &report_sequences,
                 report_view.held.found_records(),
             )
         })
@@ -2239,19 +2269,98 @@ pub(super) fn write_custom_tabular(
     // first byte, so that their refusals come before it).
     let taxonomy = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) if needs.taxonomy => {
-            titles.tabular_taxonomy(database, hit_lists, view.hit_loads)?
+            titles.tabular_taxonomy(database, hit_lists, (view.hit_loads, view.scoped_records))?
         }
         _ => Vec::new(),
+    };
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:601-635
+    // The rows of a query Bioseq that the scope finds for a reported sequence look up the
+    // taxids of its descriptors (a PSSM query's BioSource or Org-ref,
+    // `FoundBioseq::taxonomy`) as those of a database sequence: asked with them.
+    let found_taxonomy: Vec<_> = match listed_titles.as_ref() {
+        Some(titles) if needs.taxonomy && database.is_some() => titles
+            .seen()
+            .taxonomies()
+            .filter(|found| found.taxid != 0 || !found.taxids.is_empty())
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    // The taxids of the holders that the reports of some query batches only write for a subject
+    // (line DBID hlb 2c-tax): their rows look the holder's names up
+    // (`TabularSubjects::values_for`).
+    // None (no heap) in a call without such a holder, and for the organism report (outfmt 18),
+    // which looks each taxid up itself (`database::tabular_names` does not read them).
+    let held_taxonomy: Vec<crate::report::tabular::TabularTaxonomy> = if needs.taxonomy_names
+        && spec.kind != crate::report::tabular::TabularKind::TaxReport
+        && !view.scoped_records.is_empty()
+    {
+        view.scoped_records
+            .iter()
+            .map(|(_, _, bioseq)| {
+                crate::report::tabular::TabularTaxonomy::of_deflines(bioseq.record.deflines())
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
     // A `-subject` search's organism report (outfmt 18) looks names up in the run's
     // database.
     let names = match database {
-        Some(database) => database.tabular_names(spec, &taxonomy, args.formatter_app().name())?,
+        Some(database) => database.tabular_names(
+            spec,
+            taxonomy.iter().chain(&found_taxonomy).chain(&held_taxonomy),
+            args.formatter_app().name(),
+        )?,
         None => args
             .subject_taxdb
             .as_ref()
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // deltablast's `-show_domain_hits` domain database, whose loader NCBI's scope asks before
+    // `-db`'s for the length of a subject by its Seq-align id where the scope holds no Bioseq for
+    // it, in every row that prints that length alone (`TabularSpec::light_length`), whether the
+    // subject's load throws or not: the main calls' (`args.delta`); and a domain
+    // section's own database, which NCBI formats with the main search's scope, with `-db` as its
+    // next loader (`DomainResults::scope_next`; none where `-rpsdb` names `-db`). Its lookups open
+    // at the first such subject, once for the call.
+    let scope_domain = args
+        .delta
+        .as_deref()
+        .filter(|_| spec.light_length())
+        .and_then(super::DeltaRun::scope_domain);
+    let section_next = reports
+        .domain_results
+        .and_then(|results| results.scope_next)
+        .filter(|_| spec.light_length());
+    let caught = crate::report::query_bioseq::CaughtLength::of(
+        match (scope_domain.as_deref(), section_next) {
+            (Some(side), _) => Some(side.database().seqdb()),
+            (None, Some(_)) => database.map(|database| database.seqdb()),
+            (None, None) => None,
+        },
+    );
+    // The prefetch of `-db` that runs in the batch's scope before a domain section with one
+    // round (`DomainResults::db_read`; unknown where no `-db` call of the section's query follows
+    // it); none before a section with rounds, formatted before its batch's `-db` prefetch
+    // (`DomainResults::before_prefetch`), or a `-db` report, whose prefetch of `-db` is its own.
+    // Before a `-db` report with one round and domain sections, the prefetch of the batch's
+    // domain results runs (`PsiRoundIo::domain_loads`), which its rows take by the Seq-id.
+    let before = match reports.domain_results {
+        Some(domain) if !domain.before_prefetch => domain.db_read.map_or(
+            crate::report::query_bioseq::PrefetchBefore::Unknown,
+            crate::report::query_bioseq::PrefetchBefore::Db,
+        ),
+        _ => crate::report::query_bioseq::PrefetchBefore::None,
+    };
+    let domain_loads = reports
+        .psi_round
+        .filter(|_| reports.domain_results.is_none())
+        .and_then(|io| io.domain_loads.as_deref());
+    // The holders that the reports of some query batches only write for a subject, by the pair
+    // of a query of those batches and the subject (line DBID hlb).
+    let batch_length = |q_idx: usize, s_idx: usize| Some(view.held.batch_holder(q_idx, s_idx)?.1);
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
             ids: subject_ids,
@@ -2264,9 +2373,24 @@ pub(super) fn write_custom_tabular(
             length: &subject_length,
             taxonomy: &taxonomy,
             loads: view.hit_loads,
+            caught: &caught,
+            // The union of the earlier rounds' sets, in a round after one with a set
+            // (`psi_found_before`), which a row looks its subject up in where that decides.
+            pssm_read: view
+                .psi_found_before
+                .as_ref()
+                .and(reports.psi_round)
+                .map(|io| io.state.ever_found()),
+            before,
+            domain_loads,
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),
+            held: view.held.reads_pairs().then_some((
+                view.held.found_records(),
+                &batch_length as &dyn Fn(_, _) -> _,
+            )),
+            rows_query: None,
         },
         _ => tabular::TabularSubjects::Records {
             records: subject_records,
@@ -2298,6 +2422,7 @@ pub(super) fn write_custom_tabular(
     let tab = tabular::BlastpTabular {
         spec,
         app: args.app,
+        program: args.program_name(),
         formatter_app: args.formatter_app(),
         program_version: &program_version,
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1458
@@ -2566,13 +2691,18 @@ fn phi_tax_batches(phi: &PhiPairwise<'_>) -> Vec<tabular::PhiTaxBatch> {
         .collect()
 }
 
-/// How the end of the run at a row where NCBI has no result names its subject
-/// (`report::tabular::row_stop_end`, `report::tabular::StoppedSubject`).
-fn stopped_subject(view: &ReportView<'_>, s_idx: usize) -> crate::report::tabular::StoppedSubject {
+/// How the end of the run at a row of the call's query `q_idx` where NCBI has no result names
+/// its subject `s_idx` (`report::tabular::row_stop_end`, `report::tabular::StoppedSubject`), with
+/// its throw in that query's report (`HitLoads::thrown_in`).
+fn stopped_subject(
+    view: &ReportView<'_>,
+    q_idx: usize,
+    s_idx: usize,
+) -> crate::report::tabular::StoppedSubject {
     match view.listed_titles {
         Some(titles) => crate::report::tabular::StoppedSubject::database(
             titles.oid(s_idx),
-            view.hit_loads.thrown(s_idx),
+            view.hit_loads.thrown_in(q_idx, s_idx),
             view.listed_parsed.get(s_idx).and_then(Option::as_deref),
             false,
         ),
@@ -2644,7 +2774,7 @@ pub(super) fn write_phi_text(
                 Some(slot) => std::slice::from_ref(slot),
                 None => &[None],
             };
-            let stopped = |s_idx: usize| stopped_subject(view, s_idx);
+            let stopped = |query: usize, s_idx: usize| stopped_subject(view, query, s_idx);
             // The occurrence's HSPs from their place in the call's hit list
             // (`PhiCall::first_hsp`).
             let first = phi.first_hsp(batch, occurrence);
@@ -2658,7 +2788,10 @@ pub(super) fn write_phi_text(
                     subject_ids,
                     subject_accessions,
                     (view.listed_titles.as_ref(), view.subject_seen),
-                    view.hit_loads,
+                    // The holders of the pairs of the batch's query with letters, whose
+                    // lists the pairs read (`HeldLetters::batch_pairs`), though the rows' query
+                    // is the batch's first (line DBID hlb 2c, review rv2c S1).
+                    (view.hit_loads, view.held, Some(batch.searched)),
                     &[no_set],
                     None,
                     context,
@@ -2668,7 +2801,7 @@ pub(super) fn write_phi_text(
                     0,
                     Some(1),
                     None,
-                    (&stopped, view.args.app.name()),
+                    (&stopped, view.args.program_name()),
                 )
             });
             if let Err(err) = written {
@@ -2713,7 +2846,7 @@ pub(super) fn write_text(
         ..
     } = *view;
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
-    let stopped = |s_idx: usize| stopped_subject(view, s_idx);
+    let stopped = |query: usize, s_idx: usize| stopped_subject(view, query, s_idx);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1102-1107
     write_blastp_tabular_hit_lists(
         hit_lists,
@@ -2725,7 +2858,7 @@ pub(super) fn write_text(
         subject_ids,
         subject_accessions,
         (view.listed_titles.as_ref(), view.subject_seen),
-        view.hit_loads,
+        (view.hit_loads, view.held, None),
         no_alignment_set,
         psiblast_hits_found.as_deref(),
         context,
@@ -2747,7 +2880,7 @@ pub(super) fn write_text(
     // the C++ library ties to `cout`: the rows written so far reach standard
     // output before them. The report is flushed when it is written, as the
     // pairwise report is and as TBLASTN's and TBLASTX's are, so a later
-    // batch's stop messages (`search`, `batches.stop`) follow the rows of the
+    // batch's stop messages (`search_after_formatter`, `batches.stop`) follow the rows of the
     // batches before it (audit findings A-3 and C-1 of session SFc).
     writer.flush()?;
     Ok(())

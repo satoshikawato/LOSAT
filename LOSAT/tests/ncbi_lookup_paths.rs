@@ -110,10 +110,11 @@ fn matrix_runs() -> [(&'static str, Vec<String>); 2] {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1381
 // (`BlastFindMatrixPath`, cited at `ApplicationSettings::matrix_file`). NCBI BLAST+ 2.17.0
 // (`-matrix mymat`, env parity S4): with the file `MYMAT` in `BLASTMAT`, in `BLASTMAT/nt`, in a
-// directory of `NCBI_DATA_PATH` or `NCBI_CONFIG__NCBI__DATA`, or in `./data`, tblastx writes its
-// first line and two empty ones and aborts (rc 134); with `BLASTMAT` naming a file, or no file,
-// it stops with "LOSAT engine error: Error: Unknown error code -1" (rc 3); an empty query reads
-// no matrix (rc 0). blastx `-ungapped -comp_based_stats 0` does the same.
+// directory of `NCBI_DATA_PATH` or `NCBI_CONFIG__NCBI__DATA`, or in `./data`, tblastx reads it
+// (it crashes, rc 134, on this test's file, a matrix, and fails with "Unknown error code 2", rc 3,
+// on a file that is not one); with `BLASTMAT` naming a file, or no file, it stops with
+// "LOSAT engine error: Error: Unknown error code -1" (rc 3); an empty query reads no matrix
+// (rc 0). blastx `-ungapped -comp_based_stats 0` does the same.
 #[test]
 fn a_matrix_file_that_ncbi_reads_is_refused() {
     let dir = scratch("matrix");
@@ -122,12 +123,13 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
     }
     let bm = dir.join("bm").display().to_string();
     let dp = dir.join("dp").display().to_string();
+    let matrix = fs::read("tests/fixtures/unlisted_matrix/MYMAT").unwrap();
     let file = |at: &str| {
         for place in ["bm/MYMAT", "bm/nt/MYMAT", "dp/MYMAT", "data/MYMAT"] {
             let _ = fs::remove_file(dir.join(place));
         }
         if !at.is_empty() {
-            fs::write(dir.join(at), "# any text\n").unwrap();
+            fs::write(dir.join(at), &matrix).unwrap();
         }
     };
     let data_path = format!("{}{dp}", if cfg!(windows) { ";;" } else { "::" });
@@ -177,21 +179,35 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
             ("data/MYMAT", vec![]),
         ] {
             file(at);
+            // No query, no batch: NCBI reads no matrix (an empty pipe: the report without
+            // queries).
+            let mut empty = args.clone();
+            empty.extend(["-query", "-"]);
+            let without_queries = run_in(Path::new(BIN), &empty, &dir, &envs, b"");
+            assert_eq!(
+                without_queries.status.code(),
+                Some(0),
+                "{program} {at} empty query"
+            );
             let output = run_in(Path::new(BIN), &with_query, &dir, &envs, b"");
             let stderr = String::from_utf8_lossy(&output.stderr);
-            // TBLASTX refuses before it writes anything; BLASTX, which reads its query as it
-            // searches, refuses the first batch where NCBI reads the file, after the prolog, in
-            // the frame of the batch's error.
-            if program == "TBLASTX" {
-                assert_eq!(output.status.code(), Some(1), "{program} {at}: {stderr}");
-                assert!(output.stdout.is_empty(), "{program} {at}");
-            } else {
-                assert_eq!(output.status.code(), Some(3), "{program} {at}: {stderr}");
-                assert!(
-                    stderr.starts_with("LOSAT engine error: -matrix mymat"),
-                    "{program} {at}: {stderr}"
-                );
-            }
+            // The first batch is refused where NCBI reads the file, after the prolog (the prolog of
+            // the run without queries), before the batch's reports.
+            assert_eq!(output.status.code(), Some(1), "{program} {at}: {stderr}");
+            assert!(
+                !output.stdout.is_empty()
+                    && output.stdout.ends_with(b"\n\n")
+                    && without_queries.stdout.starts_with(&output.stdout),
+                "{program} {at}: the prolog of the run without queries"
+            );
+            // The whole prolog: what the run without queries writes after it is its epilog.
+            let epilog = &without_queries.stdout[output.stdout.len()..];
+            let epilog = &epilog[epilog.iter().take_while(|&&byte| byte == b'\n').count()..];
+            assert!(
+                epilog.starts_with(b"  Database: "),
+                "{program} {at}: the epilog follows the refused run's bytes: {}",
+                String::from_utf8_lossy(epilog)
+            );
             assert!(
                 stderr.contains("-matrix mymat is not a matrix of NCBI BLAST+'s tables")
                     && stderr.contains("MYMAT")
@@ -199,6 +215,22 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
                 "{program} {at}: {stderr}"
             );
             check_library(&with_query, &dir, &envs, &output, program);
+            // A first batch without a query (blank lines on the pipe) fails before its set-up, where
+            // NCBI reads the file: NCBI's error, after the prolog (objmgr_query_data.cpp:375-380).
+            let no_batch = run_in(Path::new(BIN), &empty, &dir, &envs, b"\n\n\n");
+            assert_eq!(
+                (
+                    no_batch.status.code(),
+                    String::from_utf8_lossy(&no_batch.stderr).as_ref(),
+                    String::from_utf8_lossy(&no_batch.stdout)
+                ),
+                (
+                    Some(3),
+                    "LOSAT engine error: Empty sequence list\n",
+                    String::from_utf8_lossy(&output.stdout)
+                ),
+                "{program} {at}: blank lines"
+            );
             let output = run_in(Path::new(BIN), &with_db, &dir, &envs, b"");
             assert!(
                 String::from_utf8_lossy(&output.stderr)
@@ -206,12 +238,6 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
                 "{program} {at} -db: {output:?}"
             );
             check_library(&with_db, &dir, &envs, &output, program);
-            // No query, no batch: NCBI reads no matrix (an empty pipe: the report without
-            // queries).
-            let mut empty = args.clone();
-            empty.extend(["-query", "-"]);
-            let output = run_in(Path::new(BIN), &empty, &dir, &envs, b"");
-            assert_eq!(output.status.code(), Some(0), "{program} {at} empty query");
         }
         // BLASTMAT that is a file, and no file at all: NCBI's error of the first batch.
         file("bm/MYMAT");
@@ -241,8 +267,8 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
 /// E1w-2): a search of records with a `-matrix` that NCBI's tables do not have runs the
 /// application start and looks the file up with its settings, as the command line does
 /// (`TblastxArgs::find_matrix_file`, `ResolvedOptions::find_matrix_file`). Its error is the
-/// command line's text (the example writes a failure's message, status 1; TBLASTX's refusal
-/// without the command line's `Error: `), and BLASTX's prolog is the same.
+/// command line's text (the example writes a failure's message, status 1; LOSAT's refusal
+/// without the command line's `Error: `), and the prolog is the same.
 fn check_library(args: &[&str], dir: &Path, envs: &[(&str, &str)], cli: &Output, program: &str) {
     let library = run_in(
         &example_binary("library_command_line"),
@@ -252,8 +278,8 @@ fn check_library(args: &[&str], dir: &Path, envs: &[(&str, &str)], cli: &Output,
         b"",
     );
     let stderr = String::from_utf8_lossy(&library.stderr).into_owned();
-    let stderr = match program {
-        "TBLASTX" if cli.status.code() == Some(1) => format!("Error: {stderr}"),
+    let stderr = match cli.status.code() {
+        Some(1) => format!("Error: {stderr}"),
         _ => stderr,
     };
     assert_eq!(

@@ -39,6 +39,10 @@ export const browserPage: PagePort = {
     else window.removeEventListener('beforeunload', guard);
   },
 
+  reload(): void {
+    window.location.reload();
+  },
+
   isVisible(): boolean {
     return document.visibilityState === 'visible';
   },

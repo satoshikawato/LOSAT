@@ -22,10 +22,13 @@ import { FILTERING_DB_FLAG } from './blast-db';
  * - `filter`: a low complexity filter (`no`, `yes` or the filter's arguments): NCBI's "Low
  *   complexity regions" checkbox, with the value in a text box while it is checked.
  * - `file`: an option whose value is the name of a file that the user chooses (BLASTN's
- *   WindowMasker counts): a checkbox, as NCBI's "Species-specific repeats" has, with the file
- *   chosen beside it. The value is `true` while the box is checked and no file is chosen
- *   (the argv writes nothing, and the search cannot start), and the file's name once it is.
- *   The same row may offer the other way to name the counts, a taxonomy ID (`file.taxid`, line WW2).
+ *   WindowMasker counts, PSIBLAST's PHI pattern): a checkbox, as NCBI's "Species-specific
+ *   repeats" has, with the file chosen beside it. The value is `true` while the box is checked
+ *   and no file is chosen (the argv writes nothing, and the search cannot start), and the file's
+ *   name once it is. The run reads the file under the name that the argv gives it: the counts
+ *   through their own path (the counts that LOSAT keeps), every other file in the run's directory
+ *   (`assembleSearchDirectory`). The counts' row may offer the other way to name the counts, a
+ *   taxonomy ID (`file.taxid`, line WW2).
  * - `taxid`: the taxonomy ID of a `file` field's row (BLASTN's `-window_masker_taxid`), shown in
  *   the row of its `file` field and not as a field of its own. The value is `true` while the
  *   box is checked and the ID is not typed (the argv writes nothing, and the search cannot start),
@@ -655,7 +658,22 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
       // Algorithm radios, not in the closed "Algorithm parameters" (one round is an ordinary BLASTP search).
       // The placement decides where it is drawn; this order is the command line's, -num_iterations
       // after the scoring and masking options and before the other PSI-BLAST options.
-      { title: 'Task Selection', placement: 'program', fields: [{ flag: '-num_iterations', label: 'Iterations', ...integer }] },
+      // The PHI pattern makes the search a PHI-BLAST search, so it sits there too: NCBI's page has the pattern box at
+      // BLASTP's Algorithm radios ("PHI-BLAST"). The engine reads the file of -phi_pattern from the run's directory.
+      {
+        title: 'Task Selection',
+        placement: 'program',
+        fields: [
+          { flag: '-num_iterations', label: 'Iterations', ...integer },
+          {
+            flag: '-phi_pattern',
+            label: 'PHI pattern',
+            kind: 'file',
+            file: { label: 'PHI pattern file', missing: 'Choose the PHI pattern file.' },
+            hint: 'A file whose line starting with PA holds the pattern, as in PA  [AG]-x(4)-G-K-[ST]',
+          },
+        ],
+      },
       {
         title: 'PSI-BLAST Parameters',
         placement: 'algorithm',
@@ -725,6 +743,15 @@ export function querySourcesOf(program: ProgramId): readonly QuerySource[] {
   if (program === 'psiblast') return ['fasta', 'msa', 'pssm'];
   if (program === 'tblastn') return ['fasta', 'pssm'];
   return ['fasta'];
+}
+
+/**
+ * The program that a report of a search names at its start: outfmt 7 in its first line (`# TBLASTX (LOSAT 0.2.0)`), outfmt 0
+ * in a line of its own (`TBLASTX (LOSAT 0.2.0)`, with `<b>` around it under -html). Undefined where the text names none.
+ */
+export function programOfReport(start: string): ProgramId | undefined {
+  const name = /^(?:# |<b>)?(BLASTN|BLASTP|BLASTX|TBLASTN|TBLASTX|PSIBLAST) /m.exec(start)?.[1]?.toLowerCase();
+  return PROGRAMS.find((program) => program.id === name)?.id;
 }
 
 export function programById(id: ProgramId): ProgramDescriptor {

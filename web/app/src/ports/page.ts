@@ -1,5 +1,5 @@
 // Page lifecycle port (design §9.4, REQ-22): the screen wake lock, the warning before the
-// page is left, and the page's visibility. The browser implementation is
+// page is left, its reload, and the page's visibility. The browser implementation is
 // src/infra/browser/page.ts; tests use a fake.
 
 export interface WakeLockHandle {
@@ -20,6 +20,8 @@ export interface PagePort {
   requestWakeLock(): Promise<WakeLockHandle>;
   /** While on, the browser asks before the page is closed or reloaded. */
   setLeaveGuard(on: boolean): void;
+  /** Loads the page again: everything that this tab holds is lost. */
+  reload(): void;
   isVisible(): boolean;
   /** Returns a function that removes the listener. */
   onVisibilityChange(listener: (visible: boolean) => void): () => void;

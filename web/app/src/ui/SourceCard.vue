@@ -4,14 +4,13 @@
 // card's words after its name; "Remove" and "Put each accession on its own line" ask the role's
 // block, which moves the focus on, and the buttons that rewrite the box keep it on the card (rewrite).
 import { computed, nextTick, ref, watch } from 'vue';
-import type { InputRole } from 'losat/domain';
+import { recordId, type InputRole } from 'losat/domain';
 import type { DraftSource, DraftState, SearchDraft, SubjectForDatabase } from '../application/draft';
 import type { SubjectDatabase } from '../application/subject-database';
-import { cannotFollow, cannotFollowText, includedOf, noSequenceOf, queryEndBefore } from '../application/draft';
+import { cannotFollow, cannotFollowText, includedCountOf, noSequenceOf, queryEndBefore } from '../application/draft';
 import { accessionsOnALine, isSeqIdReason, pointsToFetch } from '../domain/accession';
-import { duplicateIds } from '../domain/dataset';
+import { duplicateCount as duplicatesIn, duplicateMarks, includedLetters, includedOfKind, MAKE_IN_TOOLS } from '../domain/dataset';
 import { programById, residueUnit, sequenceKind } from '../domain/programs';
-import { looksLikeOtherKind } from '../domain/sequence-kind';
 import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatBytes, formatCount } from './format';
@@ -19,6 +18,7 @@ import LosatLoader from './LosatLoader.vue';
 import MakeDatabase from './MakeDatabase.vue';
 import RecordList from './RecordList.vue';
 import { vScrollFocus } from './scroll-focus';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   draft: SearchDraft;
@@ -34,13 +34,15 @@ defineEmits<{ remove: []; splitAccessions: [] }>();
 
 const kind = computed(() => sequenceKind(programById(props.state.program), props.role));
 const unit = computed(() => residueUnit(kind.value));
-const records = computed(() => props.source.base?.records ?? []);
-const included = computed(() => includedOf(props.source));
-const totalLength = computed(() => included.value.reduce((sum, record) => sum + record.length, 0));
-const duplicates = computed(() => duplicateIds(records.value));
-const duplicateCount = computed(() => records.value.filter((record) => duplicates.value.has(record.id)).length);
-const otherKind = computed(
-  () => included.value.filter((record) => looksLikeOtherKind(record.kind, kind.value)).length,
+// The record table's columns: each count below is one pass over them, and a record's ID is read only where it is shown.
+const table = computed(() => props.source.base?.records);
+const recordCount = computed(() => table.value?.count ?? 0);
+const includedCount = computed(() => includedCountOf(props.source));
+const totalLength = computed(() => (table.value === undefined ? 0 : includedLetters(table.value, props.source.excluded)));
+const duplicates = computed(() => (table.value === undefined ? new Uint8Array(0) : duplicateMarks(table.value)));
+const duplicateCount = computed(() => (table.value === undefined ? 0 : duplicatesIn(table.value)));
+const otherKind = computed(() =>
+  table.value === undefined ? 0 : includedOfKind(table.value, props.source.excluded, kind.value === 'nucleotide' ? 'protein' : 'nucleotide'),
 );
 /** The line while the source is read: the share of its bytes the scan has taken, once the first chunk is read (line WUX, 2026-12-01). */
 const readingText = computed(() =>
@@ -60,6 +62,22 @@ const NO_SEQUENCE_TEXT = {
   excluded:
     'Only records without a sequence are included, so this input adds nothing to the search, and the run may end with an error. Include a record that has a sequence, or remove this input.',
 } as const;
+/** Why the engine cannot hold the input though its records were read, and what to do (`SourceCheck`'s `tooLarge`). */
+const uncheckedLarge = computed(() =>
+  props.source.check?.state === 'error' && props.source.check.tooLarge === true ? props.source.check.message : undefined,
+);
+/**
+ * A subject too large to be searched as FASTA, on a card without `Make database` (several inputs, which one database is not made
+ * of while one of them cannot be read or checked): the card says where a database of it is made instead. Not for a file that does not start
+ * as FASTA, whose card says what it is.
+ */
+const largeElsewhere = computed(
+  () =>
+    (props.source.tooLarge === true || uncheckedLarge.value !== undefined) &&
+    props.source.lead === undefined &&
+    props.role === 'subject' &&
+    props.databaseOffer === undefined,
+);
 const title = computed(() => (props.source.origin === 'paste' ? `Pasted sequences (${props.source.name})` : props.source.name));
 /** The role's sources when one Combined input reads them in turn (else none). */
 const combined = computed(() => (props.state[props.role].mode === 'combined' ? props.state[props.role].sources : undefined));
@@ -136,7 +154,7 @@ const followsNotText = computed(() => `This input ${cannotFollowText(props.sourc
 const stopsAtStart = computed(
   () =>
     (props.source.status === 'failed' && !unread.value) ||
-    (props.source.status === 'ready' && props.source.base?.readerError !== undefined && records.value.length === 0),
+    (props.source.status === 'ready' && props.source.base?.readerError !== undefined && recordCount.value === 0),
 );
 /**
  * A pasted text of accessions only that are not one per line (WA2-OP-04): Fetch takes them one per line, so the card offers
@@ -222,12 +240,21 @@ const card = ref<HTMLElement>();
 /**
  * Asks the draft to rewrite the box ("Add the line", "Put '>'", "Remove the byte order mark"): the input is read again, so
  * the button goes, and the focus goes to the card, which the live region then speaks of, not to the page's body (WA2-AX-04).
+ * The card takes it only while it holds it (holdFocus): a click on its text focuses nothing.
  */
 async function rewrite(change: () => void): Promise<void> {
   change();
   await nextTick();
-  card.value?.focus();
+  if (card.value !== undefined) holdFocus(card.value);
 }
+/**
+ * "Exclude record #n" goes as it is pressed (the input is checked again without the record): the focus on it goes to the
+ * card, as the rewrite's, and not to the page's body (WA2-AX-04).
+ */
+const refusedLine = ref<HTMLElement>();
+useKeepFocus(refusedLine, () => {
+  if (card.value !== undefined) holdFocus(card.value);
+});
 const testid = computed(() => `${props.role}-source-${props.index}`);
 
 const recordsText = (count: number) => `${formatCount(count)} ${count === 1 ? 'record' : 'records'}`;
@@ -250,12 +277,13 @@ const verdict = computed(() => {
     endedBy.value?.key,
     sourcesAfter.value,
     followsNot.value,
-    included.value.length === 0,
+    includedCount.value === 0,
     noSequence.value,
     otherKind.value,
     otherKind.value > 0 ? kind.value : '',
     duplicateCount.value,
     formatName.value,
+    largeElsewhere.value,
   ]);
   // The hints that make the first line readable come with the card's first sentence whatever the check says, as on the
   // screen (review L1, 2026-11-20): the engine's refusal of a Seq-id first line (`refusal`), and a byte order mark
@@ -267,6 +295,8 @@ const verdict = computed(() => {
   ];
   if (unread.value) {
     parts.push(UNREAD);
+  } else if (source.tooLarge === true) {
+    parts.push(source.error ?? '', ...(largeElsewhere.value ? [MAKE_IN_TOOLS] : []), ...hints);
   } else if (source.status === 'failed') {
     parts.push(`This input cannot be read: ${source.error ?? ''}`, ...hints);
   } else if (check !== undefined) {
@@ -277,6 +307,7 @@ const verdict = computed(() => {
       parts.push(noSequence.value ? NO_SEQUENCE_TEXT[noSequence.value] : `Accepted by the ${programLabel.value} engine: ${recordsText(check.records)}`);
     }
     else if (check.state === 'refused') parts.push(`The ${programLabel.value} engine refuses this input: ${check.message}`);
+    else if (uncheckedLarge.value !== undefined) parts.push(uncheckedLarge.value, ...(largeElsewhere.value ? [MAKE_IN_TOOLS] : []));
     else if (check.state === 'error') parts.push(check.unavailable === true ? UNCHECKED : `The input could not be checked here (${check.message}).`);
     parts.push(...hints);
     if (otherKind.value > 0) {
@@ -305,7 +336,6 @@ watch(verdict, (now) => {
 <template>
   <li
     ref="card"
-    tabindex="-1"
     class="source"
     :data-testid="testid"
     :data-status="source.status"
@@ -325,12 +355,22 @@ watch(verdict, (now) => {
     </p>
     <template v-else-if="source.status === 'failed'">
       <p v-if="unread" class="muted" :data-testid="`${testid}-unread`">{{ UNREAD }}</p>
+      <template v-else-if="source.tooLarge">
+        <p class="error" :data-testid="`${testid}-error`">{{ source.error }}</p>
+        <p v-if="largeElsewhere" class="hint" :data-testid="`${testid}-large-hint`">{{ MAKE_IN_TOOLS }}</p>
+        <MakeDatabase
+          v-if="databaseOffer !== undefined"
+          :subject-database="subjectDatabase"
+          :offer="databaseOffer"
+          :testid="`${testid}-make-db`"
+        />
+      </template>
       <p v-else class="error" :data-testid="`${testid}-error`">This input cannot be read: {{ source.error }}</p>
     </template>
     <template v-else>
       <p class="summary" :data-testid="`${testid}-summary`">
-        {{ formatCount(records.length) }} {{ records.length === 1 ? 'record' : 'records' }}
-        <template v-if="included.length !== records.length">({{ formatCount(included.length) }} included)</template>
+        {{ formatCount(recordCount) }} {{ recordCount === 1 ? 'record' : 'records' }}
+        <template v-if="includedCount !== recordCount">({{ formatCount(includedCount) }} included)</template>
         · {{ withUnit(formatCount(totalLength), unit) }}
       </p>
 
@@ -383,7 +423,7 @@ watch(verdict, (now) => {
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 13l4 4L19 7" /></svg>
         <span class="visually-hidden">Accepted by the {{ programLabel }} engine: {{ formatCount(source.check.records) }} {{ source.check.records === 1 ? 'record' : 'records' }}</span>
       </p>
-      <div v-else-if="source.check?.state === 'refused'" class="refused" :data-testid="`${testid}-check`" data-check="refused">
+      <div v-else-if="source.check?.state === 'refused'" ref="refusedLine" class="refused" :data-testid="`${testid}-check`" data-check="refused">
         <p class="error">The {{ programLabel }} engine refuses this input: {{ source.check.message }}</p>
         <button
           v-if="refusedRecord !== undefined"
@@ -391,12 +431,16 @@ watch(verdict, (now) => {
           :data-testid="`${testid}-exclude-refused`"
           @click="draft.setIncluded(role, source.key, [refusedRecord], false)"
         >
-          Exclude record #{{ refusedRecord + 1 }} ({{ records[refusedRecord]?.id }})
+          Exclude record #{{ refusedRecord + 1 }} ({{ table !== undefined && refusedRecord < table.count ? recordId(table, refusedRecord) : undefined }})
         </button>
       </div>
       <p v-else-if="source.check?.state === 'error' && source.check.unavailable" class="muted" :data-testid="`${testid}-check`" data-check="error">
         {{ UNCHECKED }}
       </p>
+      <template v-else-if="uncheckedLarge !== undefined">
+        <p class="error" :data-testid="`${testid}-check`" data-check="error" data-too-large>{{ uncheckedLarge }}</p>
+        <p v-if="largeElsewhere" class="hint" :data-testid="`${testid}-large-hint`">{{ MAKE_IN_TOOLS }}</p>
+      </template>
       <p v-else-if="source.check?.state === 'error'" class="error" :data-testid="`${testid}-check`" data-check="error">
         The input could not be checked here ({{ source.check.message }}).
       </p>

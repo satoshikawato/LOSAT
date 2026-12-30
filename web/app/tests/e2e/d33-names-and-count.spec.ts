@@ -14,8 +14,8 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { nativeRun } from './support/makeblastdb-native';
-import { NATIVE } from './support/native';
-import { checked, described, openFiles, openParameters, openSearch, openToolTab, paste, pickRun, program, submit, waitStatus } from './support/search';
+import { NATIVE, readableName } from './support/native';
+import { checked, described, openFiles, openParameters, openSearch, openToolFasta, openToolTab, paste, pickRun, program, submit, waitStatus } from './support/search';
 
 test.setTimeout(240_000);
 test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine runs no database search and prints no help or version: the engine build runs these tests');
@@ -214,11 +214,14 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
   const ids = Buffer.from('a\n');
   const counts = nativeRun(['windowmasker', '-mk_counts', '-in', 'c.fa', '-out', 'c.ascii'], new Map([['c.fa', fasta]]), 'UTC').files.get('c.ascii')!;
   const file = (name: string, buffer: Buffer) => ({ name, mimeType: 'application/octet-stream', buffer });
+  // The command line of Windows opens no file whose name ends in a space: there it reads the file under its readableName.
+  const native = (argv: readonly string[], inputs: readonly (readonly [string, Buffer])[]) =>
+    nativeRun(argv.map((word) => readableName(word)), new Map(inputs.map(([name, bytes]) => [readableName(name), bytes])), 'UTC');
 
   // WindowMasker: Make counts of 'a.fa ', then Mask with the counts file ' c.ascii' and the -ids file ' ids.txt'.
   await openToolTab(page, 'windowmasker');
   await described(page, 'wm-panel', 'ready');
-  await page.getByTestId('wm-fasta-files').setInputFiles([file('a.fa ', fasta)]);
+  await openToolFasta(page, 'wm', [file('a.fa ', fasta)]);
   await expect(page.getByTestId('wm-command')).toHaveText("losat windowmasker -mk_counts -in 'a.fa ' -out wmasker.ascii");
   await runTool(page, 'wm', 1);
   await openToolTab(page, 'windowmasker');
@@ -231,18 +234,18 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
   await expect(page.getByTestId('wm-command')).toHaveText("losat windowmasker -ustat ' c.ascii' -in 'a.fa ' -ids ' ids.txt'");
   await runTool(page, 'wm', 2);
   const wm = await standardOutput(page);
-  const wmNative = nativeRun(masked, new Map([[' c.ascii', counts], ['a.fa ', fasta], [' ids.txt', ids]]), 'UTC');
+  const wmNative = native(masked, [[' c.ascii', counts], ['a.fa ', fasta], [' ids.txt', ids]]);
   expect(wmNative.status).toBe(0);
   expect(wm.toString(), 'windowmasker -ustat -in -ids').toBe(wmNative.stdout.toString());
 
   // DustMasker: -in ' b.fa'.
   await openToolTab(page, 'masking');
   await described(page, 'ms-panel', 'ready');
-  await page.getByTestId('ms-fasta-files').setInputFiles([file(' b.fa', fasta)]);
+  await openToolFasta(page, 'ms', [file(' b.fa', fasta)]);
   await expect(page.getByTestId('ms-command')).toHaveText("losat dustmasker -in ' b.fa'");
   await runTool(page, 'ms', 3);
   const dust = await standardOutput(page);
-  const dustNative = nativeRun(['dustmasker', '-in', ' b.fa'], new Map([[' b.fa', fasta]]), 'UTC');
+  const dustNative = native(['dustmasker', '-in', ' b.fa'], [[' b.fa', fasta]]);
   expect(dustNative.status).toBe(0);
   expect(dust.toString(), 'dustmasker -in').toBe(dustNative.stdout.toString());
 
@@ -254,7 +257,7 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
   await expect(page.getByTestId('bf-command')).toHaveText("losat blast_formatter -archive 'bn.asn '");
   await runTool(page, 'bf', 4);
   const formatted = await standardOutput(page);
-  const formattedNative = nativeRun(['blast_formatter', '-archive', 'bn.asn '], new Map([['bn.asn ', archive]]), 'UTC');
+  const formattedNative = native(['blast_formatter', '-archive', 'bn.asn '], [['bn.asn ', archive]]);
   expect(formattedNative.status).toBe(0);
   expect(formatted.toString(), 'blast_formatter -archive').toBe(formattedNative.stdout.toString());
 });

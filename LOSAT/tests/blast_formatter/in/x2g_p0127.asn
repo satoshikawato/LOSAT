@@ -1,0 +1,4880 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastx",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">p0127_q"
+                  }
+                }
+              },
+              title "p0127_q"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 163,
+              seq-data ncbi2na '3754225FE1BAABE1298594F26693A575662D9584FA9B86
+B51EF9CE3C09758E11B09A47B0EA1ED47ACC'H
+            }
+          }
+        }
+      },
+      subject database "../db_search/x2g_p0127",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 5 }
+        },
+        {
+          name "WordThreshold",
+          value integer 1
+        },
+        {
+          name "WordSize",
+          value integer 5
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WindowSize",
+          value integer 0
+        },
+        {
+          name "UngappedMode",
+          value boolean TRUE
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 0
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 441
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type diags,
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 55,
+                to 69,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 4,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 23
+              },
+              {
+                id str "blast_score",
+                value int 23
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 55945945405738, 10, -15 }
+              },
+              {
+                id str "bit_score",
+                value real { 134389637574987, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 5
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 356748466257669, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 144,
+                to 149,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 10,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 17
+              },
+              {
+                id str "blast_score",
+                value int 17
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 55945945405738, 10, -15 }
+              },
+              {
+                id str "bit_score",
+                value real { 106897125172715, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 54,
+                to 62,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 11,
+                to 13,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 19
+              },
+              {
+                id str "blast_score",
+                value int 19
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 117711530339305, 10, -15 }
+              },
+              {
+                id str "bit_score",
+                value real { 116061295973472, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 3
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 153,
+                to 161,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 6,
+                to 8,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 18
+              },
+              {
+                id str "blast_score",
+                value int 18
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 117711530339305, 10, -15 }
+              },
+              {
+                id str "bit_score",
+                value real { 111479210573094, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 5,
+                to 10,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 7,
+                to 8,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 15
+              },
+              {
+                id str "blast_score",
+                value int 15
+              },
+              {
+                id str "sum_n",
+                value int 3
+              },
+              {
+                id str "sum_e",
+                value real { 103870061266429, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 977329543719581, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 15,
+                to 26,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 4,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 13
+              },
+              {
+                id str "blast_score",
+                value int 13
+              },
+              {
+                id str "sum_n",
+                value int 3
+              },
+              {
+                id str "sum_e",
+                value real { 103870061266429, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 88568783571201, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 153,
+                to 155,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 0,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "sum_n",
+                value int 3
+              },
+              {
+                id str "sum_e",
+                value real { 103870061266429, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 2,
+                to 7,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 10,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 13
+              },
+              {
+                id str "blast_score",
+                value int 13
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 188859300802354, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 88568783571201, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 137,
+                to 151,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 3,
+                to 7,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 12
+              },
+              {
+                id str "blast_score",
+                value int 12
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 188859300802354, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 839866981708224, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 356748466257669, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 157,
+                to 162,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 8,
+                to 9,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 13
+              },
+              {
+                id str "blast_score",
+                value int 13
+              },
+              {
+                id str "sum_n",
+                value int 3
+              },
+              {
+                id str "sum_e",
+                value real { 189558084932362, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 88568783571201, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 62,
+                to 73,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 4,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 12
+              },
+              {
+                id str "blast_score",
+                value int 12
+              },
+              {
+                id str "sum_n",
+                value int 3
+              },
+              {
+                id str "sum_e",
+                value real { 189558084932362, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 839866981708224, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 21,
+                to 23,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 0,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "sum_n",
+                value int 3
+              },
+              {
+                id str "sum_e",
+                value real { 189558084932362, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 3,
+                to 23,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 8,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 14
+              },
+              {
+                id str "blast_score",
+                value int 14
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 194105900401572, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 931508689715795, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 5
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 479447852760736, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 55,
+                to 57,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 9,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 194105900401572, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 52,
+                to 57,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 7,
+                to 8,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 12
+              },
+              {
+                id str "blast_score",
+                value int 12
+              },
+              {
+                id str "e_value",
+                value real { 261346715549332, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 839866981708224, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 6,
+                to 23,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 4,
+                to 9,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 14
+              },
+              {
+                id str "blast_score",
+                value int 14
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 293270793790784, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 931508689715795, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 3
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 418098159509202, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 76,
+                to 84,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 10,
+                to 12,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 9
+              },
+              {
+                id str "blast_score",
+                value int 9
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 293270793790784, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 702404419696866, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 94,
+                to 96,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 0,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 348931886564388, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 41,
+                to 43,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 8,
+                to 8,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 348931886564388, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 41,
+                to 43,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 0,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "e_value",
+                value real { 351719719943981, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 94,
+                to 96,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 8,
+                to 8,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "e_value",
+                value real { 351719719943981, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 153,
+                to 155,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 9,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "e_value",
+                value real { 351719719943981, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 94,
+                to 96,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 9,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "e_value",
+                value real { 351719719943981, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 144,
+                to 146,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 0,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 357943834385757, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 157,
+                to 159,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 9,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 357943834385757, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 81,
+                to 83,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 8,
+                to 8,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "e_value",
+                value real { 35904721410948, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 14,
+                to 25,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 12,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "e_value",
+                value real { 35904721410948, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 81,
+                to 83,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 9,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "e_value",
+                value real { 35904721410948, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 41,
+                to 43,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 9,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 11
+              },
+              {
+                id str "blast_score",
+                value int 11
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 424107608279269, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 794046127704438, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 91,
+                to 102,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 4,
+                to 7,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 10
+              },
+              {
+                id str "blast_score",
+                value int 10
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 424107608279269, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 748225273700652, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 4
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 84,
+                to 92,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 3,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 10
+              },
+              {
+                id str "blast_score",
+                value int 10
+              },
+              {
+                id str "e_value",
+                value real { 483204793019163, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 748225273700652, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 143,
+                to 151,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 11,
+                to 13,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 10
+              },
+              {
+                id str "blast_score",
+                value int 10
+              },
+              {
+                id str "e_value",
+                value real { 483204793019163, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 748225273700652, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 49,
+                to 57,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 3,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 9
+              },
+              {
+                id str "blast_score",
+                value int 9
+              },
+              {
+                id str "e_value",
+                value real { 66384356280586, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 702404419696866, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 13,
+                to 24,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 4,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 8
+              },
+              {
+                id str "blast_score",
+                value int 8
+              },
+              {
+                id str "e_value",
+                value real { 912011391950952, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 65658356569308, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 12,
+                to 23,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 4,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 8
+              },
+              {
+                id str "blast_score",
+                value int 8
+              },
+              {
+                id str "e_value",
+                value real { 912011391950952, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 65658356569308, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 81,
+                to 80,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 4294967295,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 8
+              },
+              {
+                id str "blast_score",
+                value int 8
+              },
+              {
+                id str "e_value",
+                value real { 931011629283263, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 65658356569308, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 5, 10, -1 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 104,
+                to 109,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 10,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 8
+              },
+              {
+                id str "blast_score",
+                value int 8
+              },
+              {
+                id str "e_value",
+                value real { 931011629283263, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 65658356569308, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 120,
+                to 125,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 10,
+                to 11,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 8
+              },
+              {
+                id str "blast_score",
+                value int 8
+              },
+              {
+                id str "e_value",
+                value real { 931011629283263, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 65658356569308, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 42,
+                to 44,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 13,
+                to 13,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 8
+              },
+              {
+                id str "blast_score",
+                value int 8
+              },
+              {
+                id str "e_value",
+                value real { 931011629283263, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 65658356569308, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 136,
+                to 138,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 13,
+                to 13,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 8
+              },
+              {
+                id str "blast_score",
+                value int 8
+              },
+              {
+                id str "e_value",
+                value real { 931011629283263, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 65658356569308, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 157,
+                to 159,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 145,
+                to 147,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 144,
+                to 146,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 133,
+                to 135,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 82,
+                to 84,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 81,
+                to 83,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 32,
+                to 34,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 23,
+                to 25,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 143,
+                to 151,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 4,
+                to 6,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 128,
+                to 130,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 6,
+                to 6,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 93,
+                to 101,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 10,
+                to 12,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 125295299322133, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 5,
+                to 7,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 127905618058011, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 38,
+                to 40,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 127905618058011, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 41,
+                to 43,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 127905618058011, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 59,
+                to 61,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 127905618058011, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 63,
+                to 65,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 127905618058011, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 115,
+                to 117,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 127905618058011, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 118,
+                to 120,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 1,
+                to 1,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 127905618058011, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 160,
+                to 162,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 6,
+                to 6,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 7
+              },
+              {
+                id str "blast_score",
+                value int 7
+              },
+              {
+                id str "e_value",
+                value real { 127905618058011, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 610762711689294, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 51,
+                to 68,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 7,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 172135043166951, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 5
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 418098159509202, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 27,
+                to 35,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 4,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 172135043166951, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 92,
+                to 94,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 10,
+                to 10,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 172135043166951, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 62,
+                to 64,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 12,
+                to 12,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 172135043166951, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 37,
+                to 39,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 12,
+                to 12,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 172135043166951, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 114,
+                to 125,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 5,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 175721189899596, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 47,
+                to 52,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 3,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 175721189899596, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 72,
+                to 77,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 3,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 175721189899596, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 130,
+                to 135,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 3,
+                to 4,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 175721189899596, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 64,
+                to 69,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 4,
+                to 5,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 6
+              },
+              {
+                id str "blast_score",
+                value int 6
+              },
+              {
+                id str "e_value",
+                value real { 175721189899596, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 564941857685508, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 134,
+                to 142,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 2,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 5
+              },
+              {
+                id str "blast_score",
+                value int 5
+              },
+              {
+                id str "e_value",
+                value real { 236485113538925, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 519121003681722, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 14,
+                to 16,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 3,
+                to 3,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 5
+              },
+              {
+                id str "blast_score",
+                value int 5
+              },
+              {
+                id str "e_value",
+                value real { 236485113538925, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 519121003681722, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 150,
+                to 158,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 5,
+                to 7,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 5
+              },
+              {
+                id str "blast_score",
+                value int 5
+              },
+              {
+                id str "e_value",
+                value real { 236485113538925, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 519121003681722, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 116,
+                to 118,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 5,
+                to 5,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 5
+              },
+              {
+                id str "blast_score",
+                value int 5
+              },
+              {
+                id str "e_value",
+                value real { 236485113538925, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 519121003681722, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 128,
+                to 148,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 7,
+                to 13,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 5
+              },
+              {
+                id str "blast_score",
+                value int 5
+              },
+              {
+                id str "e_value",
+                value real { 236485113538925, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 519121003681722, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 479447852760736, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 127,
+                to 138,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 3,
+                to 6,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 5
+              },
+              {
+                id str "blast_score",
+                value int 5
+              },
+              {
+                id str "e_value",
+                value real { 241411886737653, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 519121003681722, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 112,
+                to 114,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 3,
+                to 3,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 5
+              },
+              {
+                id str "blast_score",
+                value int 5
+              },
+              {
+                id str "e_value",
+                value real { 241411886737653, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 519121003681722, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 1
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 75,
+                to 86,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 4,
+                to 7,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 4
+              },
+              {
+                id str "blast_score",
+                value int 4
+              },
+              {
+                id str "e_value",
+                value real { 331660052447478, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 473300149677936, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 295398773006135, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 116,
+                to 124,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 4,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 3
+              },
+              {
+                id str "blast_score",
+                value int 3
+              },
+              {
+                id str "e_value",
+                value real { 446347223144703, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 427479295674151, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 234049079754601, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 83,
+                to 88,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 6,
+                to 7,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 3
+              },
+              {
+                id str "blast_score",
+                value int 3
+              },
+              {
+                id str "e_value",
+                value real { 446347223144703, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 427479295674151, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 99,
+                to 113,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 9,
+                to 13,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 3
+              },
+              {
+                id str "blast_score",
+                value int 3
+              },
+              {
+                id str "e_value",
+                value real { 446347223144703, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 427479295674151, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 3
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 356748466257669, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 68,
+                to 73,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 2,
+                to 3,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 3
+              },
+              {
+                id str "blast_score",
+                value int 3
+              },
+              {
+                id str "e_value",
+                value real { 455646123626885, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 427479295674151, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 172699386503067, 10, -14 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              general {
+                db "BL_ORD_ID",
+                tag id 0
+              }
+            },
+            loc {
+              int {
+                from 42,
+                to 44,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 6,
+                to 6,
+                strand unknown,
+                id general {
+                  db "BL_ORD_ID",
+                  tag id 0
+                }
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 2
+              },
+              {
+                id str "blast_score",
+                value int 2
+              },
+              {
+                id str "e_value",
+                value real { 625982503603095, 10, -13 }
+              },
+              {
+                id str "bit_score",
+                value real { 381658441670365, 10, -14 }
+              },
+              {
+                id str "num_ident",
+                value int 0
+              },
+              {
+                id str "num_positives",
+                value int 1
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 111349693251534, 10, -14 }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 441",
+      "Effective search space used: 441",
+      "Length adjustment: 5"
+    }
+  }
+}

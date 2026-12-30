@@ -5,15 +5,17 @@
 // EISDIR). Runs with LOSAT_WEB_REACTORS (the folder of web/adapter/tools/build_reactors.py's output); the windowmasker rows read
 // no frame of stream 12, so the reactors of an earlier frame layout serve as well. The makeblastdb rows (ABI version 17, line
 // NP WW4b1, 2026-11-27) need reactors of version 17: makeblastdb writes its database into the run's writable directory, and the
-// files that the run left there come after the run as frames, by name; a database given in the directory is replaced as the
-// command line replaces it, and the directory goes back to nothing after the run. The directory reads a file's bytes through
+// files that the run left there come as frames, the bytes of a large one while the run goes on, their names after it; a database given in the directory is replaced as the
+// command line replaces it, and the directory goes back to nothing after the run; the share of the input read (`WorkerTool.input`)
+// is told while the run goes on. The directory reads a file's bytes through
 // the `FileReaderSync` that a worker has, which Node lacks: the test gives it Blobs that carry their bytes.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFile } from '../src/domain/run-files.ts';
-import type { ToolFrame } from '../src/domain/tool-frames.ts';
+import type { DirectoryFrame, ToolFrame } from '../src/domain/tool-frames.ts';
 import { ROLE_SUBJECT, type ReactorAbi } from '../src/infra/reactor/abi.ts';
 import { compileReactor } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
@@ -43,41 +45,65 @@ const memoryFile = (name: string, contents: Uint8Array | string): DirectoryFile 
 const fixture = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/winmask', path)));
 const corpus = (path: string) => new Uint8Array(readFileSync(join(LOSAT, 'tests/dropin_corpus', path)));
 
+/** A frame of stream 12, or one of a file of the run's directory. */
+type Posted = ToolFrame | (DirectoryFrame & { readonly directory: true });
+
 /**
  * What a run posted. The bytes are taken as the Engine worker's posts take them (tool-posts.ts): their buffer is transferred
  * (here to a copy that the test keeps), which leaves the runtime's array empty, as the main thread's receipt of a post does.
  */
-function posts(): ToolPosts & { stdout: Uint8Array[]; stderr: Uint8Array[]; frames: ToolFrame[] } {
-  const posted = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[], frames: [] as ToolFrame[] };
+function posts(): ToolPosts & { stdout: Uint8Array[]; stderr: Uint8Array[]; frames: Posted[]; percents: number[] } {
+  const posted = { stdout: [] as Uint8Array[], stderr: [] as Uint8Array[], frames: [] as Posted[], percents: [] as number[] };
   const taken = (bytes: Uint8Array) => structuredClone(bytes, { transfer: [bytes.buffer as ArrayBuffer] });
   return {
     ...posted,
     chunk: (stream, bytes) => posted[stream].push(taken(bytes)),
     file: (frame) => posted.frames.push(frame.kind === 'bytes' ? { ...frame, bytes: taken(frame.bytes) } : frame),
+    directory: (frame) => posted.frames.push({ ...frame, ...(frame.kind === 'bytes' ? { bytes: taken(frame.bytes) } : {}), directory: true } as Posted),
+    inputRead: (percent) => posted.percents.push(percent),
   };
 }
 const joined = (chunks: Uint8Array[]) => Buffer.concat(chunks);
 
 /**
- * The files of a run's frames, in the order of their begin frames: each file's bytes as its frames wrote them, and whether
- * its frames came in the form that the overlay's files come in (begin, bytes from offset 0 one after another, end).
+ * The files of a run's frames, those of stream 12 in the order of their begin frames, then those of the directory in the
+ * order of their ends: each file's bytes as its frames wrote them, each at its offset, and whether the bytes came one after
+ * another from offset 0 and the file ended.
  */
-function filesOf(frames: readonly ToolFrame[]): Array<{ name: string; bytes: Buffer; inOrder: boolean }> {
-  const files = new Map<number, { name: string; chunks: Uint8Array[]; length: number; inOrder: boolean; ended: boolean }>();
+function filesOf(frames: readonly Posted[]): Array<{ name: string; bytes: Buffer; inOrder: boolean }> {
+  const files = new Map<string, { name: string; bytes: Buffer; inOrder: boolean; ended: boolean }>();
+  const ends: string[] = [];
   for (const frame of frames) {
+    const key = `${'directory' in frame ? 'directory' : 'stream'} ${frame.number}`;
     if (frame.kind === 'begin') {
-      files.set(frame.number, { name: frame.name, chunks: [], length: 0, inOrder: true, ended: false });
+      files.set(key, { name: 'name' in frame ? frame.name : '', bytes: Buffer.alloc(0), inOrder: true, ended: false });
       continue;
     }
-    const file = files.get(frame.number)!;
+    const file = files.get(key)!;
+    const resized = (length: number) => Buffer.concat([file.bytes.subarray(0, length)], length);
     if (frame.kind === 'bytes') {
-      if (frame.offset !== file.length || file.ended) file.inOrder = false;
-      file.chunks.push(frame.bytes);
-      file.length += frame.bytes.length;
-    } else if (frame.kind === 'end') file.ended = true;
-    else file.inOrder = false;
+      if (frame.offset !== file.bytes.length || file.ended) file.inOrder = false;
+      if (frame.offset === file.bytes.length) file.bytes = Buffer.concat([file.bytes, frame.bytes]);
+      else {
+        file.bytes = resized(Math.max(file.bytes.length, frame.offset + frame.bytes.length));
+        file.bytes.set(frame.bytes, frame.offset);
+      }
+    } else if (frame.kind === 'truncate') {
+      file.bytes = resized(frame.length);
+      file.inOrder = false;
+    } else if (frame.kind === 'drop') files.delete(key);
+    else {
+      file.ended = true;
+      if ('name' in frame) {
+        file.name = frame.name;
+        ends.push(key);
+      }
+    }
   }
-  return [...files.values()].map((file) => ({ name: file.name, bytes: joined(file.chunks), inOrder: file.inOrder && file.ended }));
+  const stream = [...files.keys()].filter((key) => !key.startsWith('directory'));
+  // Every file of the directory that was not dropped has its name.
+  expect(files.size).toBe(stream.length + ends.length);
+  return [...stream, ...ends].map((key) => files.get(key)!).map((file) => ({ name: file.name, bytes: file.bytes, inOrder: file.inOrder && file.ended }));
 }
 
 describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on the built serial reactor', () => {
@@ -129,6 +155,22 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(joined(third.stdout).equals(counts)).toBe(true);
   });
 
+  it('says that the tool runs once the engine is loaded, before the tool writes anything, and not when it cannot be loaded', async () => {
+    const said: string[] = [];
+    const run = posts();
+    await runtime().tool(toolOf(['windowmasker', '-version']), run, (phase) => said.push(`${phase} ${run.stdout.length}`));
+    expect(said).toEqual(['running 0']);
+    expect(run.stdout.length).toBeGreaterThan(0);
+    const away = new EngineRuntime({
+      serial: () => Promise.reject(new Error('no engine file')),
+      threads: () => Promise.reject(new Error('no engine file')),
+      builds: { serial: 'serial', threads: 'threads' },
+      use: undefined,
+    });
+    await expect(away.tool(toolOf(['windowmasker', '-version']), posts(), (phase) => said.push(phase))).rejects.toThrow('no engine file');
+    expect(said).toEqual(['running 0']);
+  });
+
   it('releases the subject that the instance retained for searches before it runs a tool', async () => {
     const worker = runtime();
     await worker.tool(toolOf(['windowmasker', '-version']), posts());
@@ -172,7 +214,7 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(joined(run.stderr).toString()).toContain("Application's execution failed: error reading the file: Is a directory");
   });
 
-  it('runs makeblastdb in the writable directory: its database comes after the run, by name, and the input does not', async () => {
+  it('runs makeblastdb in the writable directory: its database comes by name, and the input does not', async () => {
     const worker = runtime();
     const run = posts();
     const done = await worker.tool(toolOf(['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-parse_seqids', '-out', 'dbs/db'], [memoryFile('ns.fna', corpus('ns.fna'))]), run);
@@ -189,6 +231,45 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     const again = await worker.tool(toolOf(['makeblastdb', '-in', 'dbs/db', '-input_type', 'blastdb', '-dbtype', 'nucl', '-out', 'copy']), after);
     expect(again.status).not.toBe(0);
     expect(after.frames).toEqual([]);
+  });
+
+  it('tells the share of the input read as whole percents that only rise, a compressed file in its own bytes, to 100', async () => {
+    const worker = runtime();
+    // 3 MB of letters that do not compress away, so that the file is read in several reads, plain and as .gz.
+    let state = 1;
+    let fasta = '';
+    for (let i = 0; i < 30; i++) {
+      let sequence = '';
+      for (let j = 0; j < 100_000; j++) sequence += 'ACGT'[(state = (state * 48271) % 2147483647) & 3];
+      fasta += `>s${i}\n${sequence}\n`;
+    }
+    const files = [memoryFile('a.fa', fasta), memoryFile('b.fa.gz', new Uint8Array(gzipSync(fasta)))];
+    const share = async (argv: string[], input: readonly string[]) => {
+      const run = posts();
+      expect((await worker.tool({ ...toolOf(argv, files), input }, run)).status).toBe(0);
+      expect(run.percents).toEqual([...new Set(run.percents)].sort((a, b) => a - b));
+      return run.percents;
+    };
+    const makeblastdb = (input: string) => ['makeblastdb', '-in', input, '-dbtype', 'nucl', '-out', 'db'];
+    for (const name of ['a.fa', 'b.fa.gz']) {
+      const percents = await share(makeblastdb(name), [name]);
+      expect(percents.length, name).toBeGreaterThan(5);
+      expect(percents.at(-1), name).toBe(100);
+    }
+    // Two files are one share: the first is the larger part of it, not the whole.
+    const both = await share(makeblastdb('a.fa b.fa.gz'), ['a.fa', 'b.fa.gz']);
+    expect(both.at(-1)).toBe(100);
+    expect(both.filter((percent) => percent > 80 && percent < 100).length).toBeGreaterThan(1);
+    expect((await share(['dustmasker', '-in', 'a.fa', '-out', 'm'], ['a.fa'])).at(-1)).toBe(100);
+    // None is told of a run that names no input, nor of one that does not ask, whatever the run before it asked: that one
+    // asked for a file that it did not read, so a share left over from it would be told by the next run's reads.
+    expect(await share(makeblastdb('a.fa'), [])).toEqual([]);
+    const asked = posts();
+    expect((await worker.tool({ ...toolOf(makeblastdb('a.fa'), files), input: ['b.fa.gz'] }, asked)).status).toBe(0);
+    const unasked = posts();
+    expect((await worker.tool(toolOf(makeblastdb('b.fa.gz'), files), unasked)).status).toBe(0);
+    expect(unasked.percents).toEqual([]);
+    expect(asked.percents).toEqual([]);
   });
 
   it('posts a database file larger than a chunk in frames one after another, each at its offset (their buffers transferred)', async () => {
@@ -208,9 +289,29 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(psq.inOrder).toBe(true);
     // One byte per residue, a 0 between the sequences and one at the start.
     expect(psq.bytes.length).toBe(1500 * 1001 + 1);
-    const number = run.frames.find((frame) => frame.kind === 'begin' && frame.name === 'big.psq')!.number;
+    const number = run.frames.find((frame) => frame.kind === 'end' && 'name' in frame && frame.name === 'big.psq')!.number;
+    // Its first chunk went while the run wrote the rest, before the files that stay below a chunk.
+    expect(run.frames.slice(0, 2)).toMatchObject([{ number, kind: 'begin' }, { number, kind: 'bytes', offset: 0 }]);
     const offsets = run.frames.flatMap((frame) => (frame.kind === 'bytes' && frame.number === number ? [frame.offset] : []));
     expect(offsets).toEqual([0, 1024 * 1024]);
+  });
+
+  it('writes the metadata file of a database whose index file is larger than a chunk: makeblastdb reads the header of the index back when its bytes have gone', async () => {
+    const worker = runtime();
+    // 12 bytes of the .nin for each sequence: 100,000 make 1.2 MB, more than one chunk (CHUNK_BYTES, 1 MiB) of the directory.
+    const count = 100_000;
+    const fasta = Array.from({ length: count }, (_, i) => `>s${i}\nACGTACGTACGT\n`).join('');
+    const run = posts();
+    const done = await worker.tool(toolOf(['makeblastdb', '-in', 'many.fna', '-dbtype', 'nucl', '-out', 'many'], [memoryFile('many.fna', fasta)]), run);
+    expect([done.status, joined(run.stderr).toString()]).toEqual([0, '']);
+    const files = filesOf(run.frames);
+    expect(files.map((file) => file.name)).toEqual(['many.ndb', 'many.nhr', 'many.nin', 'many.njs', 'many.not', 'many.nsq', 'many.ntf', 'many.nto']);
+    const bytes = (name: string) => files.find((file) => file.name === name)!.bytes;
+    expect(bytes('many.nin').length).toBeGreaterThan(1024 * 1024);
+    const metadata = JSON.parse(bytes('many.njs').toString()) as Record<string, unknown>;
+    expect(metadata).toMatchObject({ 'number-of-sequences': count, 'number-of-letters': 12 * count, description: 'many.fna' });
+    // The sizes that it counts are those of the files that came, the metadata file not among them.
+    expect(metadata['bytes-total']).toBe(files.reduce((sum, file) => sum + (file.name === 'many.njs' ? 0 : file.bytes.length), 0));
   });
 
   it('replaces a database of the directory as the command line does: the old files it removed never come, and a log is appended to', async () => {
@@ -229,6 +330,52 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     // The given files are the user's: their Blobs are as they were.
     expect(Buffer.from((log.file as MemoryBlob).data).toString()).toBe('an earlier run\n');
     expect(Buffer.from((older[4]!.file as MemoryBlob).data).equals(Buffer.from(corpus('ndbp.nog')))).toBe(true);
+  });
+
+  it.each(['5', '4'])('gives the letters of one sequence of a database made here (version %s, several volumes), by its number, with blastdbcmd', async (version) => {
+    const worker = runtime();
+    const text = Buffer.from(corpus('ns.fna')).toString();
+    // The input has lines of upper-case letters only, ambiguity codes among them, so its letters are the lines joined.
+    const sequences = text.split('>').slice(1).map((record) => record.split('\n').slice(1).join(''));
+    expect(sequences.every((letters) => /^[ACGTRYKMSWBDHVN]+$/.test(letters))).toBe(true);
+    const made = posts();
+    const make = ['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-blastdb_version', version, '-max_file_sz', '4000', '-out', 'db'];
+    expect((await worker.tool(toolOf(make, [memoryFile('ns.fna', corpus('ns.fna'))]), made)).status).toBe(0);
+    const database = filesOf(made.frames).map((file) => memoryFile(file.name, new Uint8Array(file.bytes)));
+    expect(database.some((file) => file.name === 'db.01.nsq')).toBe(true);
+    const read = async (oid: number, words: string[]) => {
+      const alias = memoryFile('one.nal', `TITLE one\nDBLIST db\nFIRST_OID ${oid + 1}\nLAST_OID ${oid + 1}\n`);
+      const run = posts();
+      const done = await worker.tool(toolOf(['blastdbcmd', '-db', 'one', '-dbtype', 'nucl', '-entry', 'all', ...words, '-outfmt', '%s'], [...database, alias]), run);
+      expect([done.status, joined(run.stderr).toString(), run.frames]).toEqual([0, '', []]);
+      return joined(run.stdout).toString();
+    };
+    const minus = (letters: string) => [...letters].reverse().map((letter) => 'TGCAYRMKSWVHDBN'['ACGTRYKMSWBDHVN'.indexOf(letter)]).join('');
+    for (const [oid, letters] of sequences.entries()) {
+      expect(await read(oid, [])).toBe(`${letters}\n`);
+      expect(await read(oid, ['-range', '11-40', '-strand', 'plus'])).toBe(`${letters.slice(10, 40)}\n`);
+      expect(await read(oid, ['-range', '11-40', '-strand', 'minus'])).toBe(`${minus(letters.slice(10, 40))}\n`);
+      expect(await read(oid, ['-strand', 'minus'])).toBe(`${minus(letters)}\n`);
+    }
+  });
+
+  it("refuses blastdbcmd's -out and -logfile that name a file which the run reads", async () => {
+    const worker = runtime();
+    const files = [memoryFile('q.fa', '>a\nACGT\n')];
+    for (const words of [['-db', 'db', '-entry_batch', 'ids.txt'], ['-db', 'db', '-entry_batch', './ids.txt'], ['-db', 'db', '-taxidlist', 'ids.txt'], ['-db', 'ids', '-dbtype', 'prot', '-info'], ['-list', '.']]) {
+      const own = words[0] === '-list' || words[1] === 'ids' ? 'ids.pin' : 'ids.txt';
+      for (const [option, kind] of [['-out', 'an output'], ['-logfile', 'a -logfile']] as const) {
+        const argv = ['blastdbcmd', ...words, option, own];
+        const run = posts();
+        const done = await worker.tool(toolOf(argv, files), run);
+        const error = joined(run.stderr).toString();
+        expect(error).toMatch(new RegExp(`^Error: ${kind} file '${own}' that is .* is not supported by LOSAT's BLASTDBCMD\\n$`));
+        expect([done.status, joined(run.stdout).length, run.frames]).toEqual([1, 0, []]);
+        expect(await worker.validateTool(validateOf(argv, files))).toEqual({ ok: false, message: error.trimEnd() });
+        // A name that the run does not read passes the check.
+        expect(await worker.validateTool(validateOf(['blastdbcmd', ...words, option, 'other.txt'], files))).toEqual({ ok: true });
+      }
+    }
   });
 
   it("writes makeblastdb's -logfile where the command line writes it: a file outside the directory comes first, by its path, and /dev/stdout is the standard output", async () => {

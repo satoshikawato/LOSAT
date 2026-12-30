@@ -124,3 +124,35 @@ fn the_full_id_check_and_the_codes_of_the_errors() {
     assert_eq!(error.code, ErrCode::NoIds);
     assert_eq!(warnings.len(), 2, "{warnings:?}");
 }
+
+// Line RG-XT item per-query-rss-sam-pd: the ids are given at their own count. A record of
+// `-parse_deflines` holds them for the whole search (`believed::BelievedIds::ids`), and a record
+// of one id had room for four (512 bytes for one 128-byte `ParsedSeqId`: DHAT of blastn
+// `-outfmt 17 -parse_deflines`, 2026-12-24). The parse also gives unset entries, which the kept ids
+// do not count: `xyz|gi|5` parses as an unset entry and gi|5 (the unsupported type is skipped up to
+// `gi`, whose id is not made in that step), and each `xyz` after a gi loses that gi and leaves one
+// more unset entry, so room for the parsed entries would be 2 and 6 for one id (6 is above the 4
+// of a `collect`).
+#[test]
+fn the_ids_are_given_at_their_own_count() {
+    let cases = [
+        ("rd0000000001", 1),
+        ("lcl|q1", 1),
+        ("gi|5|lcl|q1", 2),
+        ("a,b", 1),
+        ("xyz|gi|5", 1),
+        ("xyz|gi|1|xyz|gi|2|xyz|gi|3|xyz|gi|4|xyz|gi|5", 1),
+    ];
+    let given: Vec<_> = cases
+        .iter()
+        .map(|&(id, _)| {
+            let ids = check(id, false).0.unwrap();
+            (id, ids.len(), ids.capacity())
+        })
+        .collect();
+    let wanted: Vec<_> = cases.iter().map(|&(id, n)| (id, n, n)).collect();
+    assert_eq!(given, wanted);
+    for id in ["xyz|gi|5", "xyz|gi|1|xyz|gi|2|xyz|gi|3|xyz|gi|4|xyz|gi|5"] {
+        assert_eq!(check(id, false).0.unwrap(), [ParsedSeqId::Gi(5)], "{id}");
+    }
+}

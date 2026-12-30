@@ -1,0 +1,79 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: w; x
+           6 sequences; 1,530 total letters
+
+
+
+Query= q
+
+Length=90
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+AAA00001.1 holder                                                     223      223    100%   5e-82  100%      
+BBB00003.1 other                                                      214      214    100%   8e-78  98%       
+AAA00001.1 holder                                                     201      338    100%   9e-66  91%       
+BBB00002.1 other                                                      184      184    100%   6e-66  83%       
+BBB00001.1 other                                                      169      169    100%   5e-60  82%       
+
+
+
+Query_1     1   QCPMPWTRQVWKCEPMDIRVFLRSLKGDWLWHEFWMVPRMNPIAWITTGGDFHHDCQTTL  60
+AAA00001.1  1   ............................................................  60
+BBB00003.1  1   ............................................................  60
+AAA00001.1  1   ............................................................  60
+AAA00001.1  1   ............................................................  60
+BBB00002.1  1   ..DD.......................N....L...I.L.......P..NM..L...K..  60
+BBB00001.1  1   .I.....W.........................G.....Y...K......K...L.C...  60
+
+Query_1     61  FCCWYPGPEKPLKKGLYFWTTHCHHFAGWT  90
+AAA00001.1  61  ..............................  90
+BBB00003.1  61  ..W...............H...........  90
+AAA00001.1  61  ..............................  90
+BBB00002.1  61  .....D..H..........F......W...  90
+BBB00001.1  61  .ST...........F.V.M..L..D...Y.  90
+
+
+Lambda      K        H        a         alpha
+   0.329    0.144    0.612    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 86184
+
+
+  Database: w
+    Posted date:  Dec 28, 2026  8:41 AM
+  Number of letters in database: 1,210
+  Number of sequences in database:  3
+
+  Database: x
+    Posted date:  Dec 28, 2026  8:41 AM
+  Number of letters in database: 320
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

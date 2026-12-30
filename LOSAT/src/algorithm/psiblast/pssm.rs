@@ -20,7 +20,7 @@ use crate::core::psi::{
     self, KarlinBlk, PsiDiagnosticsRequest, PsiError, PsiMsa, PsiMsaCell, PsiPssm,
 };
 use crate::report::diag_log::Posts;
-use crate::report::run_files::RunFileOption;
+use crate::report::run_files::{numbered_pssm_path, RunFileOption, RunFiles};
 use crate::report::serial::encoder::ReplacedChar;
 use crate::report::serial::pssm::{
     FormatRpsDbParameters, ObjectId, Pssm, PssmFinalData, PssmIntermediateData, PssmParameters,
@@ -153,6 +153,14 @@ impl Default for PssmVersions {
 }
 
 impl PssmVersions {
+    /// The streams of the library's batches (`pssm_save::AsciiStream::of_batches`).
+    pub(crate) fn of_batches() -> Self {
+        Self {
+            ascii_stream: super::pssm_save::AsciiStream::of_batches(),
+            ..Self::default()
+        }
+    }
+
     /// The deletion of the run's `-out_ascii_pssm` stream by the command line's application
     /// object after a run that ended without an error (`pssm_save::AsciiStream::end`): `Err`
     /// (`BLAST failed to write output`, exit status 6) where a save of the run failed.
@@ -173,7 +181,8 @@ impl PssmVersions {
 /// Which queries a call's check of its PSSM files before its search covers
 /// (`blastp::blast_engine::check_psiblast_pssm_files`: the names, `check_pssm_files`; a query title
 /// with a byte that NCBI's stream replaces is written as NCBI writes it, `file_posts`). The command
-/// line reads all its queries and checks them once, before its first byte; the library's
+/// line reads all its queries after its prologs and checks them once, after the refusal of the
+/// strategy file at its first query batch's request, before that batch's search; the library's
 /// `run_batches`, whose batches are calls of their own, has its first batch make the run's check,
 /// where the command line makes it, and the later batches none (`api::batches`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -268,6 +277,22 @@ impl PsiblastPssmOptions {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321 (cited at
+    // `TaxNameReads::of_format`)
+    /// What decides whether the run looks its subjects' names up (`archive_after_prefetch`:
+    /// `ResolvedBlastpArgs::archive_after_prefetch`).
+    pub(crate) fn tax_name_reads(
+        &self,
+        archive_after_prefetch: bool,
+    ) -> crate::algorithm::common::database::TaxNameReads {
+        crate::algorithm::common::database::TaxNameReads {
+            archive_after_prefetch,
+            one_round: self.rounds.is_none_or(|rounds| rounds == 1),
+            save_last: self.save_pssm_after_last_round,
+            phi: self.phi_pattern.is_some() || self.phi_pattern_bytes.is_some(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
     // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM of
     // `-in_pssm` in round 1)
@@ -284,7 +309,7 @@ impl PsiblastPssmOptions {
 /// after that query's report, when it computes or saves its PSSM, or LOSAT's refusal of a PSSM
 /// that NCBI makes there and LOSAT does not make as NCBI: its reads take a found query's letters,
 /// line RG item X7): the run reports the queries up to it without the epilog, then fails with
-/// `error` (`blast_engine.rs` `search`).
+/// `error` (`blast_engine.rs` `search_after_formatter`).
 #[derive(Debug)]
 pub(crate) struct PssmStop {
     pub(crate) query: usize,
@@ -465,6 +490,24 @@ impl PssmSeqAligns {
             .collect::<std::collections::BTreeSet<u32>>()
             .into_iter()
             .collect()
+    }
+
+    /// The subject of each Seq-align whose letters the PSSM cannot read by `subject`, in their
+    /// order: `query_pssm`'s `unread`, without the PSSM.
+    pub(crate) fn unread<'s>(
+        &self,
+        inclusion_ethresh: f64,
+        subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
+    ) -> Result<Vec<u32>> {
+        let mut unread = Vec::new();
+        for alignment in self.alignments() {
+            if seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh
+                && read_letters(subject, &alignment)?.is_none()
+            {
+                unread.push(alignment.subject);
+            }
+        }
+        Ok(unread)
     }
 
     /// The Seq-aligns, in their order.
@@ -913,8 +956,8 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:122-141
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:529-565
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:283-323
-// The rows are the handles of the counted Seq-align ids (`key`: `rounds::SetKey`, which is the
-// handle in the runs LOSAT accepts, `SetKey::check_handles`), and a Seq-align whose id `Match`es
+// The rows are the handles of the counted Seq-align ids (`key`: `rounds::SetKey`, compared as the
+// handles are; `SetKey::check_handles`), and a Seq-align whose id `Match`es
 // the previous Seq-align's id takes the previous row (`SetKey::matches`). So copies of one record
 // that follow each other share a row (their later HSPs fill only cells left unaligned), and so do
 // ids of two handles that `Match` (`gb|X|` and `gb|X.1|`), which leave the last row empty (line
@@ -947,10 +990,17 @@ fn input_msa<'s>(
     unread: &mut Vec<u32>,
     app: BlastpApp,
 ) -> Result<PsiMsa> {
-    let qualifying: std::collections::BTreeSet<SetKey> = alignments
+    // One key for the following Seq-aligns of a subject.
+    let subjects: Vec<(&[PssmAlignment<'_>], SetKey)> = alignments
+        .chunk_by(|a, b| a.subject == b.subject)
+        .map(|run| (run, key(run[0].subject)))
+        .collect();
+    let counted =
+        |alignment: &PssmAlignment<'_>| seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh;
+    let qualifying: std::collections::BTreeSet<&SetKey> = subjects
         .iter()
-        .filter(|alignment| seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh)
-        .map(|alignment| key(alignment.subject))
+        .filter(|(run, _)| run.iter().any(counted))
+        .map(|(_, key)| key)
         .collect();
     let mut msa = PsiMsa::new(query.len(), qualifying.len());
     for (cell, &letter) in msa.rows[0].iter_mut().zip(query) {
@@ -960,14 +1010,11 @@ fn input_msa<'s>(
         };
     }
     let mut msa_index = 1;
-    let mut last_sid: Option<SetKey> = None;
-    for alignment in alignments {
-        let current_sid = key(alignment.subject);
-        if seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh {
-            if last_sid
-                .as_ref()
-                .is_some_and(|last| !current_sid.matches(last))
-            {
+    let mut last_sid: Option<&SetKey> = None;
+    let aligned = (subjects.iter()).flat_map(|(run, key)| run.iter().map(move |one| (one, key)));
+    for (alignment, current_sid) in aligned {
+        if counted(alignment) {
+            if last_sid.is_some_and(|last| !current_sid.matches(last)) {
                 msa_index += 1;
             }
             let Some(row) = msa.rows.get_mut(msa_index) else {
@@ -977,9 +1024,7 @@ fn input_msa<'s>(
                     app.name()
                 );
             };
-            match subject(alignment.subject)?
-                .filter(|letters| letters.len() >= alignment.subject_end())
-            {
+            match read_letters(subject, alignment)? {
                 Some(letters) => process_denseg(row, alignment, &letters),
                 None => {
                     for (cell, &letter) in row.iter_mut().zip(query) {
@@ -995,6 +1040,18 @@ fn input_msa<'s>(
         last_sid = Some(current_sid);
     }
     Ok(msa)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+/// The letters that the PSSM reads for the included Seq-align `alignment` (`subject`, as
+/// `input_msa`'s); `None` where the scope gives no sequence or one that ends before the range
+/// does: the read throws, and NCBI warns of it (`unread`).
+fn read_letters<'s>(
+    subject: &dyn Fn(u32) -> Result<Option<Cow<'s, [u8]>>>,
+    alignment: &PssmAlignment<'_>,
+) -> Result<Option<Cow<'s, [u8]>>> {
+    let letters = subject(alignment.subject)?;
+    Ok(letters.filter(|letters| letters.len() >= alignment.subject_end()))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:363-408
@@ -1300,12 +1357,6 @@ impl OutputFileReset {
     }
 }
 
-fn numbered_pssm_path(base: &std::path::Path, number: u32) -> std::path::PathBuf {
-    let mut name = base.as_os_str().to_os_string();
-    name.push(format!(".{number}"));
-    std::path::PathBuf::from(name)
-}
-
 /// One file of `CAutoOutputFileReset::GetStream`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PssmFile {
@@ -1319,11 +1370,31 @@ pub(crate) struct PssmFile {
 impl PssmFile {
     /// `GetStream`: with version 0, `CFile::Exists` (a regular file, through symbolic links) and
     /// `Remove` (the name itself, the C library's `remove`; a failure is neither checked nor, by
-    /// default, logged), then `ofstream` (made or truncated, through symbolic links).
+    /// default, logged), then `ofstream` (made or truncated, through symbolic links). The system's
+    /// own name of the standard output or error (`names_standard_stream`: the entry `stdout` or
+    /// `stderr` of `/dev` while it is the system's symbolic link to the run's descriptor 1 or 2) is
+    /// not removed, where NCBI removes it when it may (as root, which on Linux replaces the
+    /// system's `/dev/stdout` with a regular file): the file is opened through the name, as NCBI
+    /// and LOSAT do for a user who may not remove it (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
+    /// Q-ROOT-STDOUT=A; psiblast's and deltablast's PSSM files alike). Every other name is removed
+    /// as NCBI does: a user's own link to `/proc/self/fd/1`, a regular file left in place of
+    /// `/dev/stdout` (as NCBI leaves one after such a run), and a link at `/dev/stdout` of another
+    /// text, such as one placed by hand that leads to another file.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:50-66
     // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4039-4042
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:2595-2610
     pub(crate) fn open(&self) -> std::io::Result<std::fs::File> {
-        if self.replaced && self.path.is_file() {
+        self.open_keeping(|path| names_standard_stream(path, std::path::Path::new("/dev")))
+    }
+
+    /// `open` with `kept` in the place of `names_standard_stream` of `/dev` (a test's
+    /// `names_standard_stream` of a directory that stands for `/dev`): a name that `kept` finds is
+    /// not removed.
+    fn open_keeping(
+        &self,
+        kept: impl Fn(&std::path::Path) -> bool,
+    ) -> std::io::Result<std::fs::File> {
+        if self.replaced && self.path.is_file() && !kept(self.path.as_path()) {
             let _ = std::fs::remove_file(&self.path);
         }
         std::fs::File::create(&self.path)
@@ -1366,7 +1437,7 @@ enum TargetKind {
 fn target_kind(path: &std::path::Path) -> TargetKind {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => TargetKind::Regular,
-        Ok(metadata) => special_target_kind(&metadata),
+        Ok(metadata) => special_target_kind(path, &metadata),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if std::fs::symlink_metadata(path).is_ok() {
                 TargetKind::Unsupported("a symbolic link to a missing file")
@@ -1379,10 +1450,10 @@ fn target_kind(path: &std::path::Path) -> TargetKind {
 }
 
 #[cfg(unix)]
-fn special_target_kind(metadata: &std::fs::Metadata) -> TargetKind {
+fn special_target_kind(path: &std::path::Path, metadata: &std::fs::Metadata) -> TargetKind {
     use std::os::unix::fs::FileTypeExt;
     let file_type = metadata.file_type();
-    if file_type.is_fifo() && !is_standard_stream(metadata) {
+    if file_type.is_fifo() && !is_standard_stream(path, metadata) {
         TargetKind::Unsupported("a named pipe")
     } else if file_type.is_block_device() {
         TargetKind::Unsupported("a block device")
@@ -1391,30 +1462,164 @@ fn special_target_kind(metadata: &std::fs::Metadata) -> TargetKind {
     }
 }
 
-/// Whether the pipe `metadata` is the run's standard output or standard error (`/dev/stdout`,
-/// `/dev/fd/2`, `/proc/self/fd/1` and the like into a pipe): it is open already, so NCBI's
-/// `ofstream` opens it at once and its saves land among the report's writes (`pssm_save`), as in
-/// a file or a character device.
+/// Whether the pipe `path`, of `metadata`, is the run's standard output or standard error: the
+/// file open as descriptor 1 or 2 (a closed descriptor matches nothing). Such a pipe
+/// (`/dev/stdout`, `/dev/fd/2`, `/proc/self/fd/1` and the like into a pipe) is open already, so
+/// NCBI's `ofstream` opens it at once and its saves land among the report's writes (`pssm_save`),
+/// as in a file or a character device. The file is compared, not the name, since any name that
+/// reaches the run's pipe opens at once.
 #[cfg(unix)]
-fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
+fn is_standard_stream(path: &std::path::Path, metadata: &std::fs::Metadata) -> bool {
     use std::os::fd::AsFd;
+    is_open_pipe(
+        path,
+        metadata,
+        [std::io::stdout().as_fd(), std::io::stderr().as_fd()],
+    )
+}
+
+/// Whether the pipe `path`, of `metadata`, is the file open as one of `descriptors`: the same
+/// device and inode, those of the name or, where the name gives others (`descriptor_metadata`),
+/// those of the descriptor it opens.
+#[cfg(unix)]
+fn is_open_pipe<const N: usize>(
+    path: &std::path::Path,
+    metadata: &std::fs::Metadata,
+    descriptors: [std::os::fd::BorrowedFd<'_>; N],
+) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let stream = |fd: std::os::fd::BorrowedFd<'_>| {
-        fd.try_clone_to_owned()
-            .ok()
-            .and_then(|fd| std::fs::File::from(fd).metadata().ok())
+    let named = descriptor_metadata(path, metadata);
+    let named = named.as_ref().unwrap_or(metadata);
+    descriptors
+        .into_iter()
+        .filter_map(|descriptor| {
+            let descriptor = descriptor.try_clone_to_owned().ok()?;
+            std::fs::File::from(descriptor).metadata().ok()
+        })
+        .any(|open| (open.dev(), open.ino()) == (named.dev(), named.ino()))
+}
+
+/// The metadata of the descriptor that the pipe `path`, of `metadata`, names on macOS, where a
+/// name under `/dev/fd` gives a pipe the device of `/dev` and the low 32 bits of its inode, not
+/// those of its descriptor. `/dev` holds no pipe but those descriptors (its file system makes no
+/// named pipe), and opening one duplicates the descriptor: nothing is made, emptied or waited
+/// for. `None` for a pipe elsewhere, a named pipe, which is not opened here, since its reader
+/// would see the writer come and go.
+// The name's device and inode, and the descriptor's:
+// XNU xnu-12377.121.6: bsd/vfs/kpi_vfs.c:3060-3063
+// XNU xnu-12377.121.6: bsd/sys/cdefs.h:831-833
+// XNU xnu-12377.121.6: bsd/kern/sys_pipe.c:456-565
+// The open duplicates the descriptor:
+// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_fdesc_support.c:438-471
+// XNU xnu-12377.121.6: bsd/kern/kern_descrip.c:1853-1944
+// The file system of `/dev` makes no named pipe:
+// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_vnops.c:1372-1396
+#[cfg(target_os = "macos")]
+fn descriptor_metadata(
+    path: &std::path::Path,
+    metadata: &std::fs::Metadata,
+) -> Option<std::fs::Metadata> {
+    use std::os::unix::fs::MetadataExt;
+    if std::fs::metadata("/dev").ok()?.dev() != metadata.dev() {
+        return None;
+    }
+    let opened = std::fs::OpenOptions::new().write(true).open(path).ok()?;
+    opened.metadata().ok()
+}
+
+/// On Linux a name of a descriptor's pipe gives the pipe's own device and inode; no other system is
+/// asked differently.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn descriptor_metadata(
+    _path: &std::path::Path,
+    _metadata: &std::fs::Metadata,
+) -> Option<std::fs::Metadata> {
+    None
+}
+
+/// The entries of `/dev` that are the system's own names of the run's standard output and error,
+/// each with the texts of the system's symbolic link from it to the run's descriptor: `stdout` to
+/// descriptor 1 and `stderr` to 2, written `/proc/self/fd/N` (Linux, Docker, bubblewrap; procfs's
+/// `self` is the process that follows the link) or `fd/N` (macOS's devfs, whose `fd` is the
+/// descriptor table of the process that follows the link).
+// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_fdesc_support.c:165-181
+const STREAM_ENTRIES: [(&str, [&str; 2]); 2] = [
+    ("stdout", ["/proc/self/fd/1", "fd/1"]),
+    ("stderr", ["/proc/self/fd/2", "fd/2"]),
+];
+
+/// Whether `path` is the system's own name of the run's standard output or error: the entry
+/// `stdout` or `stderr` of the directory `dev` (`/dev`; `stream_entry_of`) while that entry is the
+/// system's symbolic link to the run's descriptor 1 or 2, which the link's text tells
+/// (`is_system_stream_link`). Such a link leads to the running process's own descriptor by its
+/// making, whatever the descriptor holds, so the file it reaches is not compared. Every other name
+/// is removed and made again as NCBI does (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
+/// Q-ROOT-STDOUT=A): a regular file in the entry's place (`read_link` fails on it), as NCBI leaves
+/// one after a run that removed the link as root; a link there of another text, one placed by hand
+/// that leads to another file or to the stream under another name (`/dev/fd/1`); a user's own link
+/// to `/proc/self/fd/1`. One form on every target: on WASI `read_link` is `path_readlink`, which
+/// under Node's WASI gives the host's link as written.
+/// Descriptor 1 or 2 closed at the start: on Unix, Rust's start opens `/dev/null` on it before
+/// `main`, so the system's `/dev/stdout` leads to `/dev/null`, which `PssmFile::open` does not
+/// remove (not a regular file), and the PSSM goes into `/dev/null` with the report; a link of
+/// another text there that leads to a regular file is removed and made again, as with the
+/// descriptor open (on macOS the file cannot be made). With descriptor 1 closed NCBI 2.17.0 aborts
+/// (exit status 134) and removes nothing: its crash, which LOSAT does not reproduce. With
+/// descriptor 2 closed it runs on (exit status 0): a file it opens and keeps open takes
+/// descriptor 2 (in the probe the `-subject` file), so `/dev/stderr` leads to that file; a link
+/// of another text there is removed and, on Linux, made a regular file (review probe of
+/// 2026-12-25; on macOS the file cannot be made).
+fn names_standard_stream(path: &std::path::Path, dev: &std::path::Path) -> bool {
+    stream_entry_of(path, dev)
+        && std::fs::read_link(path).is_ok_and(|target| is_system_stream_link(path, &target))
+}
+
+/// Whether `target`, the text of the symbolic link `path`, is the system's own text for that entry
+/// of `/dev` (`STREAM_ENTRIES`), byte for byte: `/proc/self/fd/1` or `fd/1` for `stdout`,
+/// `/proc/self/fd/2` or `fd/2` for `stderr`; not descriptor 0's, a crossed one or another spelling.
+fn is_system_stream_link(path: &std::path::Path, target: &std::path::Path) -> bool {
+    STREAM_ENTRIES.iter().any(|(entry, texts)| {
+        path.file_name() == Some(std::ffi::OsStr::new(entry))
+            && texts.iter().any(|text| target.as_os_str() == *text)
+    })
+}
+
+/// Whether `path` names the entry `stdout` or `stderr` of the directory `dev`: on Unix by any
+/// spelling of the directory (`is_dev`: the directory is resolved, not the name); elsewhere the
+/// directory is compared as written.
+fn stream_entry_of(path: &std::path::Path, dev: &std::path::Path) -> bool {
+    let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else {
+        return false;
     };
-    [
-        stream(std::io::stdout().as_fd()),
-        stream(std::io::stderr().as_fd()),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|stream| (stream.dev(), stream.ino()) == (metadata.dev(), metadata.ino()))
+    let dir = if dir.as_os_str().is_empty() {
+        std::path::Path::new(".")
+    } else {
+        dir
+    };
+    STREAM_ENTRIES.iter().any(|(entry, _)| name == *entry) && is_dev(dir, dev)
+}
+
+/// Whether the directory `dir` is `dev`: the same directory, through symbolic links, `.` and `..`.
+#[cfg(unix)]
+fn is_dev(dir: &std::path::Path, dev: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(dir), std::fs::metadata(dev)) {
+        (Ok(dir), Ok(dev)) => (dir.dev(), dir.ino()) == (dev.dev(), dev.ino()),
+        _ => false,
+    }
+}
+
+/// Whether the directory `dir` is `dev` (absolute) where `std` cannot resolve a directory (WASI:
+/// no `canonicalize`, and its inode numbers are unstable API): `dir` made absolute against the
+/// current directory reads `dev`, `.` left out; a spelling through `..` or a symbolic link is not
+/// resolved and is not `dev`. Windows has no `/dev` (its absolute paths have a drive).
+#[cfg(not(unix))]
+fn is_dev(dir: &std::path::Path, dev: &std::path::Path) -> bool {
+    std::path::absolute(dir).is_ok_and(|dir| dir == dev)
 }
 
 #[cfg(not(unix))]
-fn special_target_kind(_metadata: &std::fs::Metadata) -> TargetKind {
+fn special_target_kind(_path: &std::path::Path, _metadata: &std::fs::Metadata) -> TargetKind {
     TargetKind::Other
 }
 
@@ -1460,7 +1665,7 @@ impl std::fmt::Debug for PssmFiles {
 /// the volume looks up then (`add_load_texts`). The scope loads a subject's sequence at the
 /// subject's first Seq-align (`CSeqVector`) before the letters are read, so the subject's texts
 /// come before its warnings and after those of the subjects read before it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PssmReadMessages {
     lines: Vec<(u32, Vec<u8>)>,
 }
@@ -1562,6 +1767,12 @@ impl PssmFiles {
         }
     }
 
+    /// Puts `messages` (by searched query, in the order of the queries) in the place of the
+    /// messages of the PSSMs' reads: those of the format that writes the diagnostics.
+    pub(crate) fn set_read_messages(&mut self, messages: Vec<(usize, PssmReadMessages)>) {
+        self.read_warnings = messages;
+    }
+
     /// The messages of the reads of the searched query `query`'s PSSM, to add the taxonomy
     /// texts of its loads to (`PssmReadMessages::add_load_texts`); an empty entry is made in the
     /// order of the queries where it has no warning.
@@ -1661,26 +1872,22 @@ fn unsupported_target(path: &std::path::Path, kind: &str, app: &str) -> anyhow::
 /// Every name the run can write is checked: `F`, or with `-save_each_pssm` the next
 /// `<number of queries>` names `F.N` of the run (`PssmVersions`: from `F.1` but in the library's
 /// later query batches). A PSSM file that is also the standard output, the standard error or the
-/// `-out` file gets NCBI's bytes (`pssm_save`).
+/// `-out` file gets NCBI's bytes (`pssm_save`). LOSAT Web's run refuses what its check of the argv
+/// refuses (`refuse_receiver_names`).
 pub(crate) fn check_pssm_files(
     request: &PssmRequest,
     queries: usize,
     app: &'static str,
 ) -> Result<()> {
-    let is_receiver = matches!(
-        request.run_files,
-        crate::report::run_files::RunFiles::Receiver(_)
-    );
-    let check = (!is_receiver).then(|| PssmFileCheck::new(app));
-    for ((option, path), first) in [
-        (RunFileOption::OutPssm.flag(), request.asn_path.as_deref()),
-        (
-            RunFileOption::OutAsciiPssm.flag(),
-            request.ascii_path.as_deref(),
-        ),
-    ]
-    .into_iter()
-    .zip(request.versions.next())
+    let paths = [request.asn_path.as_deref(), request.ascii_path.as_deref()];
+    if matches!(request.run_files, RunFiles::Receiver(_)) {
+        return refuse_receiver_names(&request.run_files, paths, request.save_each);
+    }
+    let check = PssmFileCheck::new(app);
+    for ((option, path), first) in PSSM_FILE_OPTIONS
+        .into_iter()
+        .zip(paths)
+        .zip(request.versions.next())
     {
         let Some(path) = path else {
             continue;
@@ -1693,16 +1900,51 @@ pub(crate) fn check_pssm_files(
             vec![path.to_path_buf()]
         };
         for name in &names {
-            if let Some(check) = &check {
-                check.check(option, name)?;
-            } else if let crate::report::run_files::PssmTarget::Refused(reason) =
-                request.run_files.pssm_target(option, name.as_os_str())
-            {
-                anyhow::bail!("{reason}");
-            }
+            check.check(option.flag(), name)?;
         }
     }
     Ok(())
+}
+
+/// The options of a run's two PSSM files, in the order in which the run writes them.
+const PSSM_FILE_OPTIONS: [RunFileOption; 2] = [RunFileOption::OutPssm, RunFileOption::OutAsciiPssm];
+
+/// LOSAT Web's refusal of the first of the PSSM files `paths` (`PSSM_FILE_OPTIONS`) that it does
+/// not write (`RunFiles::pssm_refusal`).
+fn refuse_receiver_names(
+    run_files: &RunFiles,
+    paths: [Option<&std::path::Path>; 2],
+    save_each: bool,
+) -> Result<()> {
+    for (option, path) in PSSM_FILE_OPTIONS.into_iter().zip(paths) {
+        if let Some(reason) = path.and_then(|path| run_files.pssm_refusal(option, path, save_each))
+        {
+            anyhow::bail!("{reason}");
+        }
+    }
+    Ok(())
+}
+
+/// LOSAT Web's check of a psiblast argv before its run (`losat_web2_validate`): the refusal of a
+/// PSSM file that the run of `args`, whose files go to `run_files`, makes before its search
+/// (`check_pssm_files`), where the run can write one (`PsiblastPssmOptions::writes_files`). The
+/// name of a file of the `-db` databases is refused only where that file is there, so a check
+/// without the run's files leaves it to the run.
+pub fn refuse_pssm_files(
+    args: &crate::algorithm::blastp::BlastpArgs,
+    run_files: &RunFiles,
+) -> Result<()> {
+    match args.psiblast_pssm.as_ref() {
+        Some(options) if options.writes_files() => refuse_receiver_names(
+            run_files,
+            [
+                options.out_pssm.as_deref(),
+                options.out_ascii_pssm.as_deref(),
+            ],
+            options.save_each_pssm,
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// `check_pssm_files`' check of one name, also made by the round driver before each write

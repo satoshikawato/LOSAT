@@ -25,7 +25,7 @@ use anyhow::{ensure, Context, Result};
 use super::search_gapped::TargetTranslation;
 use super::stage_d_results::KappaResultHitList;
 use super::stage_e_report::{
-    aligned_sequences_into, record_coordinates, ReportRanges, ShownSubjects,
+    aligned_sequences_into, held_letters, record_coordinates, ReportRanges, ShownSubjects,
 };
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
@@ -39,8 +39,9 @@ use crate::report::query_warnings::QueryWarnings;
 use crate::report::row_letters::QueryLetters;
 use crate::report::serial::seqalign::{reported_std_seg_row_range, row_range_exception, AlignRow};
 use crate::report::tabular::{
-    coverage_percent, union_length, QueryCoveragePerHsp, TabularField, TabularHsp, TabularKind,
-    TabularNames, TabularQuery, TabularRows, TabularSpec, TabularTaxonomy, TabularWriter,
+    coverage_percent, subject_covered_length, QueryCoveragePerHsp, TabularField, TabularHsp,
+    TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec, TabularTaxonomy,
+    TabularWriter,
 };
 use crate::utils::genetic_code::GeneticCode;
 
@@ -140,6 +141,54 @@ pub(super) struct TblastnTabular<'a> {
     /// A PSSM query of the molecule `other` (`PsiSearch::query_other_coding`): the first row
     /// whose fields read the query's letters throws (`report::tabular::query_sequence_end`).
     pub query_other_coding: Option<i32>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// `TabularSubjects::values_for` of subject `s_idx` in the report of the call's query `q_idx`, with
+/// the record of the holder that the reports of that query's batch only write for it in its place
+/// (`ShownSubjects::scoped_at`, line DBID hlb step 2e): NCBI's formatter empties its scope after
+/// each query batch, so those rows show the holder's ids, titles and length, as the rows of every
+/// batch show those of a holder that every batch loads (`ReportedSubjects::parsed`). Its taxonomy
+/// is not read: LOSAT refuses a table that reads it there (`database::refuse_scoped_records`).
+fn values_at<'a>(
+    subjects: &TabularSubjects<'a>,
+    shown: &ShownSubjects<'a>,
+    (q_idx, s_idx): (usize, usize),
+    spec: &TabularSpec,
+) -> Result<crate::algorithm::common::tabular::SubjectValues<'a>> {
+    // The OID is looked up only where the subject has such a record (one test per subject else).
+    let scoped = shown
+        .scoped_at(q_idx, s_idx)
+        .and_then(|(_, held)| Some((held, shown.oid(s_idx)?)));
+    if let Some((held, oid)) = scoped {
+        // A scoped record is one that a scope wrote (`HitLoads::writes_shown_records_in`): its
+        // load threw in no batch, so `values_for`'s thrown values never take its place.
+        if subjects.seen_at(q_idx, s_idx).is_none() {
+            // The record's length where `slen` reads it, as a rank's (`record_length`).
+            let length = if spec.has(TabularField::SubjectLength) {
+                held.length
+            } else {
+                0
+            };
+            return crate::algorithm::common::tabular::SubjectValues::of_parsed(
+                &held.bioseq.record,
+                spec,
+                length,
+                std::borrow::Cow::Owned(crate::report::tabular::TabularTaxonomy::default()),
+                false,
+                true,
+                s_idx,
+                |problem| {
+                    crate::algorithm::common::database::parsed_refusal(
+                        oid,
+                        &format!("has {problem}"),
+                        PROGRAM,
+                    )
+                },
+            );
+        }
+    }
+    subjects.values_for(q_idx, s_idx, spec, PROGRAM)
 }
 
 /// The custom tabular report of a checked `-outfmt` value (`TabularSpec::of_app`, tblastn's
@@ -303,7 +352,7 @@ pub(super) fn write_tblastn_tabular(
     if needs.all_deflines {
         for (q_idx, hitlist) in hitlists.iter().enumerate() {
             for rank in reported_ranks(std::slice::from_ref(hitlist)) {
-                subjects.values_for(q_idx, rank, spec, PROGRAM)?;
+                values_at(&subjects, tab.shown, (q_idx, rank), spec)?;
             }
         }
     }
@@ -401,7 +450,6 @@ pub(super) fn write_tblastn_tabular(
         // `-query_loc` shift moves alike.
         let lists = hitlist.lists();
         let coverage = if needs.qcovs {
-            let parsed = subjects.parsed();
             crate::report::tabular::subject_coverage(
                 lists,
                 |list| {
@@ -409,10 +457,7 @@ pub(super) fn write_tblastn_tabular(
                         .then(|| usize::try_from(list.oid).ok())
                         .flatten()
                 },
-                |previous, oid| crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid),
-                |previous, oid| {
-                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
-                },
+                subjects.parsed(),
             )
         } else {
             Vec::new()
@@ -427,7 +472,7 @@ pub(super) fn write_tblastn_tabular(
                 list.payloads.len() == list.hsps.hsps.len(),
                 "TBLASTN report payload count mismatch"
             );
-            let values = subjects.values_for(q_idx, oid, spec, PROGRAM)?;
+            let values = values_at(&subjects, tab.shown, (q_idx, oid), spec)?;
             let qcovs = match coverage.get(list_index) {
                 Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
                     query_ranges.clear();
@@ -439,7 +484,8 @@ pub(super) fn write_tblastn_tabular(
                             )
                         })
                     }));
-                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs =
+                        coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                     group_qcovs
                 }
                 Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
@@ -458,7 +504,7 @@ pub(super) fn write_tblastn_tabular(
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(subjects.values_for(q_idx, kept, spec, PROGRAM)?)
+                    Some(values_at(&subjects, tab.shown, (q_idx, kept), spec)?)
                 }
                 _ => None,
             };
@@ -466,7 +512,12 @@ pub(super) fn write_tblastn_tabular(
                 .as_ref()
                 .map(|values| values.nucleotide_subject(names, -1, -1));
             let subject_len = SubjectPos::try_from(tab.letters.length(oid))?;
-            let whole_length = SubjectPos::try_from(record_length(oid))?;
+            // The record's length that the query's batch writes for the subject: a holder's where
+            // it writes one of some batches only (`ShownSubjects::scoped_at`).
+            let held = tab.shown.scoped_at(q_idx, oid);
+            let whole_length = SubjectPos::try_from(
+                held.map_or_else(|| record_length(oid), |(_, held)| held.length),
+            )?;
             // The subject's `qcovhsp` rule: its rows only divide.
             let qcovhsp = QueryCoveragePerHsp::of_subject(
                 tab.inputs.ungapped,
@@ -475,6 +526,10 @@ pub(super) fn write_tblastn_tabular(
                 i32::try_from(query_length)?,
             );
             let mut translation = None;
+            // The letters of the record that the query's batch writes for the subject (`held`),
+            // taken once per list and only where some row is read (a report that reads no rows
+            // holds only the lengths, `SubjectLetters::Lengths`).
+            let mut subject_letters = None;
             for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {
                 if let Some(coding) = tab.query_other_coding.filter(|_| spec.reads_sequences()) {
                     return Err(crate::report::tabular::query_sequence_end(
@@ -488,7 +543,7 @@ pub(super) fn write_tblastn_tabular(
                 // the rows before it (`QueryWarnings::subject_read`), before those of the row's
                 // own lookups. A row that reads a subject whose load throws outside the subject
                 // block ends the run (`TabularWriter::ends_run`).
-                let engine_ident = usize::try_from(payload.num_ident).unwrap_or(0);
+                let engine_ident = payload.identities();
                 if let Some(warnings) = warnings.as_deref_mut() {
                     if warnings.reads_with_texts(q_idx) && fetch.reads(engine_ident) {
                         warnings.subject_read(q_idx, oid as u32, &mut *writer)?;
@@ -565,31 +620,20 @@ pub(super) fn write_tblastn_tabular(
                             .into());
                         }
                         if nullb.subject_row_empty {
-                            if super::nullb_report::tabular_enters_translate(spec, engine_ident) {
+                            // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-671
+                            // The counts' block's first read of the subject row without letters
+                            // (`GapsOnlyRows::first_read`; the query row, a protein's, has
+                            // letters). `rem in {0, 1}` keeps a minus strand, so `GetSeqStart`
+                            // on row 1 calls `x_GetSeqRightSeg`; `rem == 2` leaves an unknown
+                            // strand, read as the plus strand (`x_GetSeqLeftSeg`).
+                            let rows = crate::report::tabular_seqalign::GapsOnlyRows {
+                                empty: [false, true],
+                                plus: [true, nullb.wrapped_minus_tail == 0],
+                                query_stop_first: false,
+                            };
+                            if let Some(read) = rows.first_read(spec, false, engine_ident) {
                                 writer.flush()?;
-                                return Err(NativeError::exception(
-                                    &crate::report::serial::seqalign::aln_vec_row_gaps_only(
-                                        1, true,
-                                    ),
-                                )
-                                .into());
-                            }
-                            if super::nullb_report::tabular_enters_subject_coords(
-                                spec,
-                                engine_ident,
-                            ) {
-                                // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-671
-                                // `rem in {0, 1}` keeps a minus strand so `GetSeqStart` on row 1
-                                // calls `x_GetSeqRightSeg`; `rem == 2` leaves an unknown strand
-                                // so `GetSeqStart` on row 1 calls `x_GetSeqLeftSeg`.
-                                writer.flush()?;
-                                return Err(NativeError::exception(
-                                    &crate::report::serial::seqalign::aln_vec_row_gaps_only(
-                                        1,
-                                        nullb.wrapped_minus_tail == 0,
-                                    ),
-                                )
-                                .into());
+                                return Err(NativeError::exception(&read.exception()).into());
                             }
                         }
                         if nullb.translate_na_failure
@@ -612,13 +656,15 @@ pub(super) fn write_tblastn_tabular(
                     && (needs.rows
                         || (nident_alone && engine_ident > 0 && payload.report_num_ident == 0));
                 if rows_read {
-                    let translation = translation
-                        .get_or_insert_with(|| TargetTranslation::of(tab.letters.nt(oid), &code));
+                    let subject_nt = *subject_letters
+                        .get_or_insert_with(|| held_letters(held, tab.letters, oid));
+                    let translation =
+                        translation.get_or_insert_with(|| TargetTranslation::of(subject_nt, &code));
                     // The rows without the lower case of the masks (`CAlnVec` of the query's
                     // Bioseq, whose letters the FASTA reader made upper case).
                     aligned_sequences_into(
                         QueryLetters::new(query_letters, tab.query_bioseq),
-                        tab.letters.nt(oid),
+                        subject_nt,
                         &mut x_window,
                         &code,
                         translation,

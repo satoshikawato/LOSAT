@@ -14,6 +14,8 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:113-126
 
 pub(crate) mod evalue;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 pub(crate) mod gapalign;
 pub(crate) mod in_pssm;
 pub(crate) mod lookup;
@@ -96,6 +98,13 @@ pub struct PsiSearch {
     /// `None` otherwise. The query source is fixed for the run: a PSSM query's later rounds keep
     /// it (`blast_engine::psi_round`); a FASTA query's rounds have none but deltablast's range.
     pub(crate) bioseq_letters: Option<BioseqLetters>,
+    /// What the PSSM's query Bioseq of `-in_pssm` gives beyond its letters and titles to the
+    /// reports of a database sequence that NCBI's scope finds it for and to the reports' titles
+    /// of the query (its taxids and the titles of the whole Bioseq,
+    /// [`crate::report::query_bioseq::QuerySource`], `in_pssm::query_source`), `None` where it
+    /// gives nothing (a FASTA query's rounds). Fixed for the run as `bioseq_letters`: a PSSM
+    /// query's later rounds keep it (`blast_engine::psi_round`).
+    pub(crate) query_source: Option<std::sync::Arc<crate::report::query_bioseq::QuerySource>>,
     /// The Seq-ids of the PSSM's query Bioseq of `-in_pssm` (at least one), the one owner of them:
     /// the first is the id of the query's Seq-loc (psiblast_app.cpp:540, `GetFirstId()`), which
     /// its Seq-aligns, the later rounds' PSSMs and the warnings take; the reports show them as
@@ -115,8 +124,8 @@ pub struct PsiSearch {
     /// (`PssmQueryStop::Setup`): NCBI's error of that set-up (`SetupQueries_OMF`: the query's
     /// invalid residues, `in_pssm::query_residues`), or LOSAT's refusal of a value that only the
     /// search or its reports read (`StopError::Refused`: the query's Seq-ids and titles, the
-    /// query's definition that the XML and JSON reports read from its annotations
-    /// (`in_pssm::refuse_annot_defline`), the scores' range and sums, and for a PSSM with scores
+    /// query's definition that the XML and JSON reports write where LOSAT does not make it
+    /// (`in_pssm::refuse_unmade_pssm_title`), the scores' range and sums, and for a PSSM with scores
     /// the query's coding, letters, sizes and Seq-inst, which `CPsiBlastImpl`'s constructor does
     /// not read; psiblast's ASCII PSSM of round 1 may read them first,
     /// `in_pssm::InPssmFile::ascii_refusal`). A PSSM of frequency ratios only meets that set-up
@@ -157,9 +166,6 @@ pub struct PsiSearch {
     /// leaves failed and its exception, which the run writes where NCBI posts them
     /// (`annot_posts`, `annot_abort`); empty without annotations and for a FASTA query's rounds.
     pub(crate) annot: annot_index::AnnotOutcome,
-    /// Whether NCBI's definition line of the query, which its XML and JSON reports make, reads
-    /// the query's annotations (`in_pssm::defline_reads_annot`).
-    pub(crate) defline_reads_annot: bool,
     /// The query that a later round of psiblast searches (`blast_engine::psi_round::RoundQuery`):
     /// the letters that the rounds before masked (X), filtered again without the lower-case mask
     /// that round 1 took; round 1's query for a query that NCBI splits into chunks
@@ -300,9 +306,9 @@ impl PssmQueryStop {
 // entries (the library API) get records read in a scope of their own (`api::read_inputs`).
 /// The scope of the ids of `subjects` (read under `-parse_deflines` in another scope) that the
 /// query of a PSSM search joins in the records' entries, as the command line's query joins the
-/// scope it read its subjects in (`PsiSearch::query_record_in`); `None` without
+/// scope it read its subjects in (`PsiSearch::join_subject_scope`); `None` without
 /// `-parse_deflines`. The subjects' marks are not kept: the PSSM's query has none, so a subject
-/// with one of its ids is refused whatever its mark (`PsiSearch::query_record_in`), as on the
+/// with one of its ids is refused whatever its mark (`PsiSearch::join_subject_scope`), as on the
 /// command line.
 pub(crate) fn scope_of_subjects(
     parse_deflines: bool,
@@ -407,6 +413,14 @@ impl PsiSearch {
         &self.query
     }
 
+    /// The query record made from the PSSM's Bioseq with what the Bioseq gives beyond its letters
+    /// and titles (`query_source`), as the reports write it for a database sequence that NCBI's
+    /// scope finds it for (`report::query_bioseq::FoundShown`).
+    pub(crate) fn query_ref(&self) -> crate::report::query_bioseq::QueryRecordRef<'_> {
+        crate::report::query_bioseq::QueryRecordRef::of(&self.query)
+            .with_source(self.query_source.as_deref())
+    }
+
     /// The query record of the PSSM search of `-in_pssm` as the reports show it (psiblast's,
     /// tblastn's PSI-TBLASTN): the record of the PSSM's Bioseq (`in_pssm::psi_search_and_object`),
     /// whose one local id `-parse_deflines` shows as it shows a FASTA query's ids (NCBI's formatter
@@ -421,24 +435,22 @@ impl PsiSearch {
         }
     }
 
-    /// `query_record`, whose ids, when the reports show them, join the scope `scope` of the
-    /// `-subject` records that `-parse_deflines` reads, as a FASTA query's do (NCBI's scope holds
-    /// the PSSM's Bioseq, psiblast_app.cpp:537: a subject with one of its ids shows as the query, or
-    /// NCBI's tblastn fails; `IdScope::add_record` refuses it) in a run that searches (`searches`, of
-    /// `PsiSearch::searches`):
-    /// the subjects' Seq-ids matter to NCBI only in the reports, so a run that NCBI ends before the
-    /// search (the object manager's stop, the PSSM's checks, the PSSM engine's error) meets no
-    /// subject there and writes NCBI's stop (NCBI BLAST+ 2.17.0, line RG D3-1 review 4b S1 (c),
-    /// review 4c N1).
-    pub(crate) fn query_record_in(
+    /// The ids of the PSSM's query record `query` (`query_record`), when the reports show them, join
+    /// the scope `scope` of the `-subject` records that `-parse_deflines` reads, as a FASTA query's
+    /// do (NCBI's scope holds the PSSM's Bioseq, psiblast_app.cpp:537, tblastn_app.cpp:226: a
+    /// subject with one of its ids shows as the query, or NCBI's tblastn fails;
+    /// `IdScope::add_record`), with LOSAT's refusal of such a subject in `program`'s words. Only
+    /// for a run that searches (`PsiSearch::searches`): the subjects' Seq-ids matter to NCBI only
+    /// in the reports, so a run that NCBI ends before the search (the object manager's stop, the
+    /// PSSM's checks, the PSSM engine's error) meets no subject there and writes NCBI's stop (NCBI
+    /// BLAST+ 2.17.0, line RG D3-1 review 4b S1 (c), review 4c N1).
+    pub(crate) fn join_subject_scope(
         &self,
-        parse_deflines: bool,
+        query: &FastaRecord,
         scope: Option<&crate::seqid::id_scope::IdScope>,
         program: &str,
-        searches: bool,
-    ) -> anyhow::Result<FastaRecord> {
-        let query = self.query_record(parse_deflines);
-        if let (Some(scope), Some(believed), true) = (scope, query.believed(), searches) {
+    ) -> anyhow::Result<()> {
+        if let (Some(scope), Some(believed)) = (scope, query.believed()) {
             // The PSSM's query keeps LOSAT's refusal of a subject that NCBI's scope finds as it
             // (line RG-XT item X7-6, lead answer 3): its forms write no such find
             // (`FoundWriters::finds_of`), in the words of the read's refusal.
@@ -451,7 +463,7 @@ impl PsiSearch {
                 ));
             }
         }
-        Ok(query)
+        Ok(())
     }
 
     /// Whether the PSSM's query joins NCBI's scope: false where NCBI's object manager ends the run
@@ -570,6 +582,7 @@ impl PsiSearch {
             },
             query,
             bioseq_letters: None,
+            query_source: None,
             query_ids: Vec::new(),
             validation_error: None,
             scores_error: None,
@@ -581,7 +594,6 @@ impl PsiSearch {
             archive_pssm: None,
             archive_matrix_name_unwritable: false,
             annot: annot_index::AnnotOutcome::default(),
-            defline_reads_annot: false,
             round_query: None,
             split_setup: None,
             from_msa: false,

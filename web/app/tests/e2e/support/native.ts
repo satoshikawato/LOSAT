@@ -5,7 +5,8 @@
 // rule 8; the freezes stay NCBI's).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { OutputFormat } from 'losat/domain';
 import type { SearchCase } from '../harness/engine';
@@ -14,6 +15,61 @@ import { REPOSITORY } from './harness-server';
 /** The native LOSAT binary of the same commit as the reactors (LOSAT_WEB_NATIVE). */
 export const NATIVE = process.env['LOSAT_WEB_NATIVE'] || undefined;
 export const NO_NATIVE_REASON = 'V-BR needs LOSAT_WEB_NATIVE: the native LOSAT built from the same commit as the reactors';
+
+/** The system that the native LOSAT runs on: this one. */
+export const SYSTEM: NodeJS.Platform = process.platform;
+
+/**
+ * A new temporary folder for runs of the native LOSAT, by its path without links: macOS's temporary folder is behind one
+ * (/var is /private/var), and a program's messages name its working directory by the path without them.
+ */
+export function nativeFolder(prefix: string): string {
+  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+}
+
+/** The zones of the tests as Windows' C runtime reads `TZ` (a name, the hours west of UTC, a name of summer time by the rules of the United States); it knows no IANA name and takes one for UTC. */
+const WINDOWS_ZONES: Readonly<Record<string, string>> = {
+  UTC: 'UTC0',
+  'America/New_York': 'EST5EDT',
+  'Asia/Kolkata': 'IST-5:30',
+  'Asia/Tokyo': 'JST-9',
+};
+
+/** The value of `TZ` that gives the native LOSAT the time zone `zone` (an IANA name). */
+export function zoneVariable(zone: string): string {
+  if (SYSTEM !== 'win32') return zone;
+  const value = WINDOWS_ZONES[zone];
+  if (value === undefined) throw new Error(`no TZ value of Windows is known for ${zone}`);
+  return value;
+}
+
+/**
+ * The name under which the native LOSAT on `system` can read a file that the page read as `name`: `name` itself but on
+ * Windows, where a file's name holds none of < > : " / \ | ? * and a program that opens a name ending in a space or a dot
+ * gets the name without it. There each such character is an underscore: a name of the same length, so that a report that
+ * holds it breaks its lines at the same places (`withName`).
+ */
+export function readableName(name: string, system: NodeJS.Platform = SYSTEM): string {
+  return system === 'win32' ? name.replace(/[<>:"/\\|?*]|[ .]+$/g, (characters) => '_'.repeat(characters.length)) : name;
+}
+
+/** `output` of a run that read `name` under its `readableName`, with `name` in its place, also where a line breaks at one of its spaces. */
+export function withName(output: Buffer, name: string, readable: string): Buffer {
+  if (readable === name) return output;
+  const bytes = (text: string) => Buffer.from(text, 'utf8').toString('latin1');
+  const own = bytes(name);
+  let at = 0;
+  const words = bytes(readable)
+    .split(' ')
+    .map((word) => {
+      const from = at;
+      at += word.length + 1;
+      return { word, own: own.slice(from, at - 1) };
+    });
+  const pattern = new RegExp(words.map(({ word }) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(\\s+)'), 'g');
+  const named = (_all: string, ...spaces: string[]) => words.map((word, i) => (i === 0 ? '' : spaces[i - 1]!) + word.own).join('');
+  return Buffer.from(output.toString('latin1').replace(pattern, named), 'latin1');
+}
 
 const FORMATS: readonly OutputFormat[] = [0, 6, 7];
 

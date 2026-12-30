@@ -17,7 +17,7 @@ losat blastdbcmd -list DIRECTORY
 | --- | --- | --- |
 | `-db` / `-dbtype` | `nr` / `guess` | Database name (searched in current directory, `BLASTDB`, then `.ncbirc`; quote space-separated names `-db "a b"` to combine databases; [BLAST databases](../databases.md)) / `nucl`, `prot` or `guess` (give it when two databases share one name). |
 | `-info` | off | Print path, title, sequence count, total length, build date, longest sequence, format version, masks and volumes. |
-| `-entry` | none | Comma-separated ids (accession, `acc.ver`, name, `lcl\|name`, GI, or `gnl\|BL_ORD_ID\|N` for position `N` in version 4) or `all`. Id lookups require `-parse_seqids` (present in NCBI-distributed databases); without parsed ids, use `-entry all`. |
+| `-entry` | none | Comma-separated ids (accession, `acc.ver`, name, `lcl\|name`, GI, or `gnl\|BL_ORD_ID\|N` for the 0-based ordinal id `N` in version 4, from `1` (`gnl\|BL_ORD_ID\|0`, the first sequence, ends the run with NCBI BLAST+'s error)) or `all`. Id lookups require `-parse_seqids` (present in NCBI-distributed databases); without parsed ids, use `-entry all`. |
 | `-entry_batch` | none | File (`-` for standard input) with one entry per line: id plus optional space-separated range, strand or mask id (two ids naming the same sequence write it once per id). |
 | `-range` / `-strand` | whole / `plus` | 1-based `START-STOP` range (`10-` runs to the end) / `plus` or `minus` for nucleotides. |
 | `-taxids`, `-taxidlist`, `-no_taxid_expansion` | none / off | Filter sequences by taxonomy id. |

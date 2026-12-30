@@ -27,6 +27,11 @@
 //! owner never waits idle: while a value it needs is still being produced it
 //! evaluates later indexes itself.
 //!
+//! What the owner does at the loop's end, while helpers finish their last value, depends on the
+//! entry: `with_helpers` (BLASTX) ends a rayon scope, whose wait may run any other job of the pool;
+//! `with_blocking_helpers` (both loops of BLASTN) blocks, so a loop inside a pool task starts no
+//! other task on top of itself.
+//!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046,4087-4088
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
 //! These are the two ordered loops of NCBI (`BLAST_GetGappedScore`, the preliminary
@@ -66,7 +71,7 @@ struct Cell<R> {
 // No NCBI counterpart: cache-line padding against false sharing; it does not change any
 // value NCBI computes.
 #[repr(align(128))]
-struct Padded<T>(T);
+pub(crate) struct Padded<T>(pub(crate) T);
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4045-4046
 // One slot per upcoming index of this loop (and of the loop of `Blast_TracebackFromHSPList`).
@@ -154,7 +159,23 @@ impl<R> Ahead<R> {
         Self::x_with(window, true, true)
     }
 
-    // No NCBI counterpart: the constructor of the three (scheduling only).
+    // No NCBI counterpart: scheduling only. For the flow across BLASTX chunks
+    // (`blastx/x_subject_flow.rs` `run_chunks`), whose window stops at its chunk's end: at each
+    // chunk's end the helpers wait while the chunk's last tasks finish, so its waits nap as
+    // `x_new_napping`'s do (spinning, then yielding there held 31 helpers' CPUs at 32 threads
+    // beside the threads still searching: fly 2L 50 kb x the fly proteins, 0.55 s of system time
+    // against 0.22 s with naps, at the same wall time). Its helpers leave once every task is
+    // claimed only where `leave` says so (inside the capped batch flow).
+    /// `Ahead` whose waits nap, and whose helpers leave if `leave`.
+    #[cfg_attr(
+        not(feature = "parallel"),
+        expect(dead_code, reason = "used only with the parallel feature")
+    )]
+    pub(crate) fn x_new_flow_napping(window: usize, leave: bool) -> Self {
+        Self::x_with(window, leave, true)
+    }
+
+    // No NCBI counterpart: the constructor of the four (scheduling only).
     fn x_with(window: usize, leave: bool, naps: bool) -> Self {
         let window = window.max(2);
         Self {
@@ -193,8 +214,8 @@ impl<R> Ahead<R> {
     }
 
     // No NCBI counterpart (scheduling only): `announce` of a loop of `len` indexes that offers none
-    // at or past `until` yet (the flow across BLASTX chunks offers the tasks of the loop's chunk and
-    // the next one only, `blastx/x_subject_flow.rs` `run_chunks`). Helpers that leave do so once
+    // at or past `until` yet (the flow across BLASTX chunks offers the tasks of the loop's chunk
+    // only, `blastx/x_subject_flow.rs` `run_chunks`). Helpers that leave do so once
     // every index below `len` is claimed, as with `announce`.
     #[cfg_attr(
         not(any(feature = "parallel", test)),
@@ -260,6 +281,19 @@ impl<R> Ahead<R> {
             .0
             .load(Ordering::Acquire)
             .saturating_sub(self.cursor.0.load(Ordering::Acquire))
+    }
+
+    // No NCBI counterpart (scheduling only).
+    /// Whether a helper has claimed an index: another thread of the pool had nothing else to do.
+    /// The owner claims only while a helper evaluates (`take_or`), so the first claim is a
+    /// helper's.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    #[inline(always)]
+    pub(crate) fn claimed(&self) -> bool {
+        self.cursor.0.load(Ordering::Relaxed) > 0
     }
 
     // No NCBI counterpart: a helper takes the next offered index; which thread evaluates an
@@ -417,9 +451,10 @@ impl<R> Ahead<R> {
     }
 
     // No NCBI counterpart (scheduling only): one step of a wait with nothing to claim, of a helper
-    // (`work`) or of the owner (`take`): spin, then yield; with `naps` (`x_new_napping`), after 64
-    // yields, sleep 50 us at a time. A wasm thread keeps yielding: `std::thread::sleep` panics
-    // under the browser's WASI shim (`blastn/blast_engine/x_bnstream.rs`, `pause`).
+    // (`work`) or of the owner (`take`): spin, then yield; with `naps` (`x_new_napping`,
+    // `x_new_flow_napping`), after 64 yields, sleep 50 us at a time. A wasm thread keeps
+    // yielding: `std::thread::sleep` panics under the browser's WASI shim
+    // (`blastn/blast_engine/x_bnstream.rs`, `pause`).
     fn x_idle(&self, idle: &mut u32) {
         *idle = idle.saturating_add(1);
         if *idle < 128 {
@@ -475,6 +510,13 @@ impl<R> Drop for Finish<'_, R> {
 /// Runs `body` (the ordered loop) on this thread while one helper per scratch
 /// runs on the other threads of the pool this thread belongs to. Without a
 /// pool, or with `ahead == None`, this is just `body()`.
+#[cfg_attr(
+    all(not(feature = "parallel"), not(test)),
+    expect(
+        dead_code,
+        reason = "its caller is the parallel subject flow of BLASTX"
+    )
+)]
 pub(crate) fn with_helpers<R, S, T>(
     ahead: Option<&Ahead<R>>,
     scratches: impl IntoIterator<Item = S>,
@@ -496,9 +538,19 @@ where
                 // Set when the loop is over, also when it unwinds: the scope
                 // waits for the helpers.
                 let _finish = Finish(ahead);
+                // A helper that starts on this thread (inside a wait of the pool in `body`, which
+                // takes this thread's own tasks first) would wait for the loop's end on the loop's
+                // own thread, so it does nothing there. No such wait is known in the bodies (the
+                // table builds of BLASTX's flow across chunks run on a build board,
+                // `x_clut_par.rs`); this keeps one, should it come, from deadlocking.
+                let owner = rayon::current_thread_index();
                 let mut spawned = false;
                 for mut scratch in scratches {
-                    scope.spawn(move |_| ahead.work(&mut scratch, compute));
+                    scope.spawn(move |_| {
+                        if rayon::current_thread_index() != owner {
+                            ahead.work(&mut scratch, compute);
+                        }
+                    });
                     spawned = true;
                 }
                 if spawned {
@@ -509,6 +561,37 @@ where
         }
     }
     let _ = (ahead, scratches, compute);
+    body()
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850,3918-3919,4087-4088
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,404-405,509-512,600-601
+/// `body` is one of these loops, run in the NCBI order on the calling thread; the helpers only
+/// evaluate values ahead.
+/// `with_helpers` whose owner runs no pool job (`xitems::x_beside`): up to `helpers` helpers join
+/// one after the other as threads of the pool become idle, each with a scratch that it makes when
+/// it starts and drops when it ends; after `body` no helper starts any more and this thread blocks
+/// until the running ones have left. `body` makes no pool call.
+pub(crate) fn with_blocking_helpers<R: Send, S, T>(
+    ahead: Option<&Ahead<R>>,
+    helpers: usize,
+    new_scratch: &(impl Fn() -> S + Sync),
+    compute: &(impl Fn(usize, &mut S) -> R + Sync),
+    body: impl FnOnce() -> T,
+) -> T {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if let Some(ahead) = ahead {
+        let helper = |_: usize| ahead.work(&mut new_scratch(), compute);
+        return crate::utils::xitems::x_beside(helpers, &helper, || {
+            // Set when the loop is over, also when it unwinds: `x_beside` waits for the helpers.
+            let _finish = Finish(ahead);
+            body()
+        });
+    }
+    let _ = (ahead, helpers, new_scratch, compute);
     body()
 }
 

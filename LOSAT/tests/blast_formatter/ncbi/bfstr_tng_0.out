@@ -1,0 +1,118 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12h_tn_o1.fna
+           2 sequences; 1,275 total letters
+
+
+
+Query= first
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p1 first                                                              427     1e-159
+p2 second                                                             414     2e-154
+
+
+Sequence with id p1 no longer exists in database...alignment skipped
+>p2 second
+Length=225
+
+ Score = 414 bits (1065),  Expect = 2e-154, Method: Compositional matrix adjust.
+ Identities = 25/225 (11%), Positives = 25/225 (11%), Gaps = 25/225 (11%)
+ Frame = +1
+
+Query  1    DIHHKEHWGSLRFSPRRPNKHIWTSTYMNPLFADLPLSFTQWMGKQQCFCRETLIGHEVP  60
+                                                                        
+Sbjct  1    XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXGXXX  180
+
+Query  61   TSLYDHFIPTKTNHFHVEIKCVVRESYTGWCQLASPNPDD--------------------  100
+                                                    --------------------
+Sbjct  181  XXXXXXXXXXXXXXX---------------------------------------------  360
+
+Query  101  -----VTRVVPVATNQFAMDTYKLILQKTPTDCLNLNDECEFDYFFTVGGVNIPAFLRWR  155
+            -----                                                       
+Sbjct  361  ------------------------------------------------------------  540
+
+Query  156  MGKALQQHGAYNNLEYSNQNMCWLVTYVALYVMFCMIVHEDDYGQ  200
+                                                         
+Sbjct  541  ---------------------------------------------  675
+
+
+
+Lambda      K        H
+   0.325    0.138    0.472 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 64902
+
+
+Query= second
+
+Length=225
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p2 second                                                             417     6e-155
+p1 first                                                              413     1e-153
+
+
+>p2 second
+Length=225
+
+ Score = 417 bits (1072),  Expect = 6e-155, Method: Compositional matrix adjust.
+ Identities = 0/225 (0%), Positives = 0/225 (0%), Gaps = 0/225 (0%)
+ Frame = +1
+
+Query  1    DIHHKEHWGSLRFSPRRPNKHIWTSTYMNPLFADLPLSFTQWMGKQQCFCRETLIGHEVP  60
+                                                                        
+Sbjct  1    XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXGXXX  180
+
+Query  61   TSLYDHFIPTKTNHFHVEIKCVVRESYTGWCQLASPNPDDPPPPPQQQQQPPPPPQQQQQ  120
+                                                                        
+Sbjct  181  XXXXXXXXXXXXXXX---------------------------------------------  360
+
+Query  121  SSSSSVTRVVPVATNQFAMDTYKLILQKTPTDCLNLNDECEFDYFFTVGGVNIPAFLRWR  180
+                                                                        
+Sbjct  361  ------------------------------------------------------------  540
+
+Query  181  MGKALQQHGAYNNLEYSNQNMCWLVTYVALYVMFCMIVHEDDYGQ  225
+                                                         
+Sbjct  541  ---------------------------------------------  675
+
+
+Sequence with id p1 no longer exists in database...alignment skipped
+
+Lambda      K        H
+   0.325    0.138    0.472 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 64902
+
+
+  Database: in/kb12h_tn_o1.fna
+    Posted date:  Dec 5, 2026  12:07 PM
+  Number of letters in database: 1,275
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

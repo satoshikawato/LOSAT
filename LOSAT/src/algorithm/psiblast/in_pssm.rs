@@ -79,7 +79,8 @@ pub(crate) fn position_based_mode(mode: CompositionMode) -> CompositionMode {
 }
 
 /// LOSAT's refusals of a psiblast `-in_pssm` search that the PSSM search does not run yet
-/// (DECISIONS 11 of line PS), checked when the options have been processed, before the search.
+/// (DECISIONS 11 of line PS), checked before the search of the PSSM's batch, after the formatter,
+/// the prologs and the refusals of the PSSM files.
 /// A run that NCBI stops before the search (`PsiSearch::stop_before_search`: the search strategy's
 /// "Remote PSI-BL2SEQ" with `-subject`, NCBI's check of the PSSM, the PSSM engine's scores) writes
 /// the prolog and NCBI's error, whatever its format or query (line RG F1b-2, review 4 R5-6): these

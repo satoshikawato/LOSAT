@@ -1,29 +1,21 @@
-//! blastp's two-hit test with `LOSAT_X_BPDEFER` and `LOSAT_X_BPMASKED`
-//! (`src/algorithm/blastp/x_seed_fused.rs`) on whole searches: the candidates of a lookup cell's
-//! AVX2 batches are called after the cell's last batch of eight instead of at the end of each batch
-//! (`LOSAT_X_BPDEFER`), and with `LOSAT_X_BPMASKED` the batches take their entry coordinates from
-//! scalar loads of the hits and a cell's last batch of fewer than eight hits is one masked AVX2
-//! batch whose candidates join the buffer (`x_cell_avx2_defer_masked`, the masked batch of
-//! `LOSAT_X_BXDIAG` in blastx).
+//! blastp's two-hit test with `LOSAT_X_BPDEFER` (`src/algorithm/blastp/x_seed_fused.rs`) on whole
+//! searches: the candidates of a lookup cell's AVX2 batches are called after the cell's last batch
+//! instead of at the end of each batch, and the cell's last batch of eight ends at its last hit
+//! (`x_cell_avx2_overlap`; cells of fewer than eight hits take one masked batch or go hit by hit).
 //!
-//! Both switches are in the strict set (`src/utils/xswitch.rs`), `LOSAT_X_BPDEFER` since
-//! 2026-10-17 and `LOSAT_X_BPMASKED` since 2026-10-24: on unless `=0`. `LOSAT_X_BPDEFER` acts only
+//! `LOSAT_X_BPDEFER` is in the strict set (`src/utils/xswitch.rs`): on unless `=0`. It acts only
 //! where `LOSAT_X_BPDIAG`'s AVX2 batch runs (the fused seed loop, a CPU with AVX2, not
-//! `LOSAT_X_BPDIAG_SIMD=0`), and `LOSAT_X_BPMASKED` only where
-//! `LOSAT_X_BPDEFER`'s deferred calls run. Each search states the default it runs with: the
-//! per-hit fused loop (`LOSAT_X_BPDIAG=0`), the default (no variable: the masked batch
-//! where the CPU has AVX2), the default with `LOSAT_X_BPMASKED=0` (the deferred calls), and the
-//! default with `LOSAT_X_BPDEFER=0` (the AVX2 batch with the calls per batch). The tests
-//! compare the reports with the per-hit loop and with the batches on a generated pair (long lookup
-//! cells from repeats, related proteins for two-hit extensions) at one and four threads and on the
-//! fixture pair at four, check from the
-//! `[TIMING] x_bpdiag: mode=<m> cells=<n> batched_hits=<h> candidates=<k>` lines that the masked
-//! and the deferred paths ran and tested the same cells, hits and candidates as the batches.
+//! `LOSAT_X_BPDIAG_SIMD=0`), on every standard lookup table. The tests compare the reports of the
+//! default and of `LOSAT_X_BPDEFER=0` (the AVX2 batch with the calls per batch) with the per-hit fused
+//! loop's (`LOSAT_X_BPDIAG=0`) on a generated pair (long lookup cells from repeats, related
+//! proteins for two-hit extensions) at one and four threads, on a short query (about one hit per
+//! used cell) at 1 to 16 and on the fixture pair at four, and check from the
+//! `[TIMING] x_bpdiag: mode=<m> cells=<n> batched_hits=<h> candidates=<k>` lines that the deferred
+//! path ran and tested the same cells, hits and candidates as the batches.
 //!
 //! `LOSAT_X_BPCELL128` (strict set, class platform) runs the batches in 128-bit vectors where the
 //! AVX2 ones do not run (the WebAssembly build, x86-64 with SSSE3, SSE4.1 and POPCNT but no AVX2;
-//! `=2` on any x86-64 CPU with them): the calls at once, a cell's last hits one after the other,
-//! on the tables `LOSAT_X_BPMASKEDMIN` gives the masked batch (the others keep the per-hit loop).
+//! `=2` on any x86-64 CPU with them), on every standard lookup table (`x_cell_w128`).
 //! `the_128_bit_batches_give_the_reports_of_the_reference` compares it with `=2`.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
@@ -54,14 +46,14 @@ struct DiagCounts {
 /// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
 /// soon as a search has more than one thread, and it selects nothing; without the caller's value
 /// a file of the tests is named. `BATCH_SIZE` is the test's own. The run must exit with 0.
-/// Returns the standard output, the `[TIMING] x_bpdiag` lines' counts, and the standard error.
+/// Returns the standard output and the `[TIMING] x_bpdiag` lines' counts.
 fn blastp(
     query: &Path,
     subject: &Path,
     threads: u32,
     vars: &[(&str, &str)],
     extra: &[&str],
-) -> (Vec<u8>, Vec<DiagCounts>, String, Option<TempFile>) {
+) -> (Vec<u8>, Vec<DiagCounts>, Option<TempFile>) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -108,7 +100,7 @@ fn blastp(
             }
         })
         .collect();
-    (output.stdout, counts, stderr, log)
+    (output.stdout, counts, log)
 }
 
 fn next(seed: &mut u64) -> u32 {
@@ -172,17 +164,15 @@ fn generated_pair(test: &str) -> (PathBuf, PathBuf) {
 
 /// The reference: the per-hit fused loop, without the batches and without their line.
 const REFERENCE: &[(&str, &str)] = &[("LOSAT_X_BPDIAG", "0")];
-/// The default: the strict set, with the deferred calls and the masked batch.
+/// The default: the strict set, with the deferred calls.
 const DEFAULT: &[(&str, &str)] = &[];
-/// The default without the masked batch: the deferred calls of `LOSAT_X_BPDEFER`.
-const DEFERRED: &[(&str, &str)] = &[("LOSAT_X_BPMASKED", "0")];
 /// The default without the deferred calls: the AVX2 batch with its calls per batch.
 const BATCHES: &[(&str, &str)] = &[("LOSAT_X_BPDEFER", "0")];
 
 fn avx2() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        std::arch::is_x86_feature_detected!("avx2")
+        std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -211,34 +201,8 @@ fn one_line(counts: &[DiagCounts], what: &str) -> DiagCounts {
     counts[0].clone()
 }
 
-/// The (thread, table) choices of `LOSAT_X_BPMASKEDMIN`'s rule from a search's
-/// `[TIMING] x_bpmasked: min_hits_per_cell=<n> tables_masked=<a> tables_deferred=<b> ...` lines:
-/// the tables that took the masked batch and those it gave the deferred calls (`None` without a
-/// line: the search did not choose the masked batch).
-fn masked_tables(stderr: &str) -> Option<(u64, u64)> {
-    let mut found = None;
-    for line in stderr.lines() {
-        let Some(rest) = line.strip_prefix("[TIMING] x_bpmasked: ") else {
-            continue;
-        };
-        let field = |name: &str| -> u64 {
-            rest.split(' ')
-                .find_map(|f| f.strip_prefix(name))
-                .expect("a field of the line")
-                .parse()
-                .expect("a count of tables")
-        };
-        let (masked, deferred) = found.unwrap_or((0, 0));
-        found = Some((
-            masked + field("tables_masked="),
-            deferred + field("tables_deferred="),
-        ));
-    }
-    found
-}
-
 #[test]
-fn deferred_and_masked_calls_give_the_reports_and_counts_of_the_batches() {
+fn deferred_calls_give_the_reports_and_counts_of_the_batches() {
     let (query, subject) = generated_pair("reports");
     // The generated pair (0.01 CPU s a search) at one and four threads with tabular rows; the
     // fixture pair (7-12 CPU s a search) at four threads with the pairwise report (outfmt 0), which
@@ -258,7 +222,7 @@ fn deferred_and_masked_calls_give_the_reports_and_counts_of_the_batches() {
         let extra = ["-outfmt", *outfmt];
         for &threads in *thread_counts {
             let what = format!("{} threads {threads}", query.display());
-            let (reference, reference_counts, _, _log) =
+            let (reference, reference_counts, _log) =
                 blastp(query, subject, threads, REFERENCE, &extra);
             // Rows, or a pairwise report with a subject's alignments (it has a header and says
             // "No hits found" for a query without them).
@@ -272,50 +236,31 @@ fn deferred_and_masked_calls_give_the_reports_and_counts_of_the_batches() {
                 reference_counts.is_empty(),
                 "{what}: no line in the reference"
             );
-            let (batched, batched_counts, _, _log) =
-                blastp(query, subject, threads, BATCHES, &extra);
+            let (batched, batched_counts, _log) = blastp(query, subject, threads, BATCHES, &extra);
             assert!(batched == reference, "{what}: the batches differ");
             let b = one_line(&batched_counts, &what);
-            // The run with the deferred calls (LOSAT_X_BPMASKED=0).
-            let what_d = format!("{what} {DEFERRED:?}");
-            let (report, counts, _, _log) = blastp(query, subject, threads, DEFERRED, &extra);
-            assert!(report == reference, "{what_d}: the report differs");
-            let d = one_line(&counts, &what_d);
-            // The run with the masked batch, by default.
+            // The run with the deferred calls, by default.
             let what = format!("{what} {DEFAULT:?}");
-            let (report, counts, stderr, _log) = blastp(query, subject, threads, DEFAULT, &extra);
+            let (report, counts, _log) = blastp(query, subject, threads, DEFAULT, &extra);
             assert!(report == reference, "{what}: the report differs");
-            let m = one_line(&counts, &what);
+            let d = one_line(&counts, &what);
             if avx2() {
                 assert_eq!(b.mode, "avx2", "{what}");
-                assert_eq!(d.mode, "avx2-defer", "{what_d}");
-                assert_eq!(m.mode, "avx2-defer-masked", "{what}");
-                assert!(m.cells > 0 && m.candidates > 0, "{what}: {m:?}");
-                // The query sets have enough hits per cell for the masked batch on every table
-                // with hits. The fixture pair's one batch (`BATCH_SIZE` 100000) is split into
-                // chunks: the call's table holds none of its words and, without a cell to test,
-                // is not counted; each chunk's table is.
-                let tables = masked_tables(&stderr);
-                assert!(
-                    matches!(tables, Some((n, 0)) if n > 0),
-                    "{what}: {tables:?}"
-                );
+                assert_eq!(d.mode, "avx2-defer", "{what}");
+                assert!(d.cells > 0 && d.candidates > 0, "{what}: {d:?}");
             } else {
                 // Without AVX2 there is no AVX2 batch to defer: LOSAT_X_BPCELL128's batches run
                 // where the CPU has their instructions, otherwise the per-hit loop.
                 let expected = if cell128() { "w128" } else { "per-hit" };
-                let modes = (b.mode.as_str(), d.mode.as_str(), m.mode.as_str());
-                assert_eq!(modes, (expected, expected, expected));
+                assert_eq!((b.mode.as_str(), d.mode.as_str()), (expected, expected));
             }
             // The same cells, hits and candidates: only the time of the calls and the form of the
             // batches changed.
-            for (c, what) in [(&d, &what_d), (&m, &what)] {
-                assert_eq!(
-                    (b.cells, b.hits, b.candidates),
-                    (c.cells, c.hits, c.candidates),
-                    "{what}: counts"
-                );
-            }
+            assert_eq!(
+                (b.cells, b.hits, b.candidates),
+                (d.cells, d.hits, d.candidates),
+                "{what}: counts"
+            );
         }
     }
 }
@@ -325,95 +270,66 @@ fn the_switch_acts_only_on_the_avx2_batches() {
     // These runs' cell tests (the per-hit loop, the scalar batch) are chosen once per run from the
     // variables and the CPU (`x_diag_mode`), not from the input: the generated pair.
     let (query, subject) = generated_pair("only_avx2");
-    let (reference, _, _, _log) = blastp(&query, &subject, 1, REFERENCE, &["-outfmt", "6"]);
+    let (reference, _, _log) = blastp(&query, &subject, 1, REFERENCE, &["-outfmt", "6"]);
     assert!(!reference.is_empty(), "the pair has a report");
     // Without LOSAT_X_BPDIAG (the reference): the per-hit fused loop, no line.
-    let (_, counts, _, _log) = blastp(&query, &subject, 1, REFERENCE, &["-outfmt", "6"]);
+    let (_, counts, _log) = blastp(&query, &subject, 1, REFERENCE, &["-outfmt", "6"]);
     assert!(counts.is_empty(), "without BPDIAG: {counts:?}");
     // With the scalar batch (LOSAT_X_BPDIAG_SIMD=0): the scalar batch, its calls per batch.
     let vars: &[(&str, &str)] = &[("LOSAT_X_BPDIAG_SIMD", "0")];
-    let (rows, counts, _, _log) = blastp(&query, &subject, 1, vars, &["-outfmt", "6"]);
+    let (rows, counts, _log) = blastp(&query, &subject, 1, vars, &["-outfmt", "6"]);
     assert!(rows == reference, "scalar batch {vars:?}: rows differ");
     assert_eq!(one_line(&counts, "scalar batch").mode, "scalar");
 }
 
-/// `LOSAT_X_BPMASKEDMIN`'s rule on whole searches: a short query (about one hit per used lookup
-/// cell) keeps the deferred calls by default and takes the masked batch with
-/// `LOSAT_X_BPMASKEDMIN=0`, with the per-hit loop's report and the batches' counts either way.
-#[test]
-fn the_rule_gives_tables_with_few_hits_per_cell_the_deferred_calls() {
-    let (query, subject) = generated_pair("rule");
-    // The first 60 letters of the first query (a random protein, its copy among the subjects).
-    let text = std::fs::read_to_string(&query).expect("read the query set");
+/// The first 60 letters of the first query of `query` (a random protein, its copy among the
+/// subjects) in a file beside it: a lookup table with about one hit per used cell.
+fn short_query(query: &Path) -> PathBuf {
+    let text = std::fs::read_to_string(query).expect("read the query set");
     let first = text.lines().nth(1).expect("the first protein");
     let short = query.with_file_name("short.faa");
     std::fs::write(&short, format!(">short\n{}\n", &first[..60])).expect("write FASTA");
-    const FORCED: &[(&str, &str)] = &[("LOSAT_X_BPMASKEDMIN", "0")];
+    short
+}
+
+/// A short query's sparse lookup table (cells of one or two hits) takes the same deferred cell test
+/// as every other table, with the per-hit loop's report and the batches' counts.
+#[test]
+fn a_short_query_gives_the_report_and_counts_of_the_batches() {
+    let (query, subject) = generated_pair("short");
+    let short = short_query(&query);
     for threads in [1, 4, 8, 16] {
         let what = format!("short query threads {threads}");
-        let (reference, _, _, _log) =
-            blastp(&short, &subject, threads, REFERENCE, &["-outfmt", "6"]);
+        let run = |vars| blastp(&short, &subject, threads, vars, &["-outfmt", "6"]);
+        let (reference, _, _log) = run(REFERENCE);
         assert!(
             !reference.is_empty(),
             "{what}: the short query has a report"
         );
-        let (deferred, deferred_counts, stderr, _log) =
-            blastp(&short, &subject, threads, DEFERRED, &["-outfmt", "6"]);
-        assert!(
-            deferred == reference,
-            "{what} {DEFERRED:?}: the report differs"
+        let (batched, batched_counts, _log) = run(BATCHES);
+        assert!(batched == reference, "{what}: the batches differ");
+        let b = one_line(&batched_counts, &what);
+        let (report, counts, _log) = run(DEFAULT);
+        assert!(report == reference, "{what}: the report differs");
+        let d = one_line(&counts, &what);
+        assert_eq!(
+            (d.cells, d.hits, d.candidates),
+            (b.cells, b.hits, b.candidates),
+            "{what}: counts"
         );
-        let d = one_line(&deferred_counts, &what);
-        // With the switch off the rule is never consulted, except by LOSAT_X_BPCELL128's batches
-        // (a CPU without AVX2), which LOSAT_X_BPMASKED does not turn off.
-        let tables = masked_tables(&stderr);
-        if !avx2() && cell128() {
-            assert!(
-                matches!(tables, Some((0, n)) if n > 0),
-                "{what} {DEFERRED:?}: {tables:?}"
-            );
-        } else {
-            assert_eq!(tables, None, "{what} {DEFERRED:?}: {tables:?}");
-        }
-        for (vars, rule_masks) in [(DEFAULT, false), (FORCED, true)] {
-            let what = format!("{what} {vars:?}");
-            let (rows, counts, stderr, _log) =
-                blastp(&short, &subject, threads, vars, &["-outfmt", "6"]);
-            assert!(rows == reference, "{what}: the report differs");
-            let c = one_line(&counts, &what);
-            // LOSAT_X_BPCELL128's batches count only the tables they take; the per-hit loop of
-            // the others counts nothing (the deferred calls count every table).
-            if avx2() || !cell128() || !rule_masks {
-                assert_eq!(
-                    (c.cells, c.hits, c.candidates),
-                    (d.cells, d.hits, d.candidates),
-                    "{what}: counts"
-                );
-            }
-            let tables = masked_tables(&stderr);
-            if !avx2() && !cell128() {
-                assert_eq!(tables, None, "{what}: no masked batch without AVX2");
-            } else if rule_masks {
-                assert!(
-                    matches!(tables, Some((n, 0)) if n > 0),
-                    "{what}: {tables:?}"
-                );
-            } else {
-                assert!(
-                    matches!(tables, Some((0, n)) if n > 0),
-                    "{what}: {tables:?}"
-                );
-            }
+        if avx2() {
+            assert_eq!(b.mode, "avx2", "{what}");
+            assert_eq!(d.mode, "avx2-defer", "{what}");
+            assert!(d.cells > 0 && d.candidates > 0, "{what}: {d:?}");
         }
     }
 }
 
 // EXPERIMENT (LOSAT_X_BPCELL128): the 128-bit batches (`=2`, in place of the AVX2 batches on this
-// CPU) give the per-hit loop's reports with LOSAT_X_BPMASKEDMIN's rule and on every table, and on
-// every table test the cells, hits and candidates of the scalar batch (`LOSAT_X_BPDIAG_SIMD=0`,
-// which counts every table too). The generated pair's queries have enough hits per used cell for
-// the batches on every table; the short query (about one hit per cell) keeps the per-hit loop
-// under the rule.
+// CPU) give the per-hit loop's reports on the generated pair's tables (long cells) and on the short
+// query's (about one hit per used cell). Their line counts the cells of eight hits or more only, the
+// scalar batch's (`LOSAT_X_BPDIAG_SIMD=0`) every cell with hits; the exact counts are the unit test
+// `batched_scans_of_real_lookup_tables_equal_the_per_hit_scan`'s.
 #[test]
 fn the_128_bit_batches_give_the_reports_of_the_reference() {
     if !cell128() {
@@ -421,46 +337,39 @@ fn the_128_bit_batches_give_the_reports_of_the_reference() {
         return;
     }
     let (query, subject) = generated_pair("cell128");
-    let text = std::fs::read_to_string(&query).expect("read the query set");
-    let first = text.lines().nth(1).expect("the first protein");
-    let short = query.with_file_name("short.faa");
-    std::fs::write(&short, format!(">short\n{}\n", &first[..60])).expect("write FASTA");
+    let short = short_query(&query);
     const SCALAR: &[(&str, &str)] = &[("LOSAT_X_BPDIAG_SIMD", "0")];
-    const RULE: &[(&str, &str)] = &[("LOSAT_X_BPCELL128", "2")];
-    const EVERY: &[(&str, &str)] = &[("LOSAT_X_BPCELL128", "2"), ("LOSAT_X_BPMASKEDMIN", "0")];
-    for (q, threads, dense) in [(&query, 1, true), (&query, 4, true), (&short, 1, false)] {
+    const CELL128: &[(&str, &str)] = &[("LOSAT_X_BPCELL128", "2")];
+    let runs = [
+        (&query, 1),
+        (&query, 4),
+        (&short, 1),
+        (&short, 4),
+        (&short, 8),
+        (&short, 16),
+    ];
+    for (q, threads) in runs {
         let what = format!("{} threads {threads}", q.display());
-        let (reference, _, _, _log) = blastp(q, &subject, threads, REFERENCE, &["-outfmt", "6"]);
+        let run = |vars| blastp(q, &subject, threads, vars, &["-outfmt", "6"]);
+        let (reference, _, _log) = run(REFERENCE);
         assert!(!reference.is_empty(), "{what}: the pair has a report");
-        let (rows, counts, _, _log) = blastp(q, &subject, threads, SCALAR, &["-outfmt", "6"]);
+        let (rows, counts, _log) = run(SCALAR);
         assert!(rows == reference, "{what} {SCALAR:?}: rows differ");
         let scalar = one_line(&counts, &what);
-        for (vars, every) in [(RULE, false), (EVERY, true)] {
-            let what = format!("{what} {vars:?}");
-            let (rows, counts, stderr, _log) =
-                blastp(q, &subject, threads, vars, &["-outfmt", "6"]);
-            assert!(rows == reference, "{what}: rows differ");
-            let c = one_line(&counts, &what);
-            assert_eq!(c.mode, "w128", "{what}");
-            let tables = masked_tables(&stderr);
-            if every || dense {
-                assert!(
-                    matches!(tables, Some((n, 0)) if n > 0),
-                    "{what}: {tables:?}"
-                );
-                assert_eq!(
-                    (c.cells, c.hits, c.candidates),
-                    (scalar.cells, scalar.hits, scalar.candidates),
-                    "{what}: counts"
-                );
-                assert!(c.cells > 0 && c.candidates > 0, "{what}: {c:?}");
-            } else {
-                assert!(
-                    matches!(tables, Some((0, n)) if n > 0),
-                    "{what}: {tables:?}"
-                );
-                assert_eq!((c.cells, c.hits, c.candidates), (0, 0, 0), "{what}");
-            }
+        let (rows, counts, _log) = run(CELL128);
+        assert!(rows == reference, "{what} {CELL128:?}: rows differ");
+        let c = one_line(&counts, &what);
+        assert_eq!(c.mode, "w128", "{what}");
+        assert!(
+            c.cells < scalar.cells && c.hits < scalar.hits && c.candidates <= scalar.candidates,
+            "{what}: {c:?} of {scalar:?}"
+        );
+        assert!(
+            c.hits >= 8 * c.cells && c.candidates <= c.hits,
+            "{what}: {c:?}"
+        );
+        if q == &query {
+            assert!(c.cells > 0 && c.candidates > 0, "{what}: {c:?}");
         }
     }
 }

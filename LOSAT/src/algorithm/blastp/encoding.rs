@@ -2,7 +2,7 @@
 
 use crate::algorithm::common::masks::combine_masks;
 use crate::algorithm::common::masks::lowercase_runs;
-use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::algorithm::tblastx::translation::{OwnedFrame, QueryFrame};
 use crate::utils::matrix::{aa_char_to_ncbistdaa, ncbistdaa};
 use crate::utils::seg::{SegMasker, SegParams};
 
@@ -14,12 +14,14 @@ pub struct EncodedProtein {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-121
+const ASCII: [char; 28] = [
+    '-', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'K', 'L', 'M', 'N', 'P', 'Q', 'R', 'S', 'T',
+    'V', 'W', 'X', 'Y', 'Z', 'U', '*', 'O', 'J',
+];
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-121
 pub fn ncbistdaa_to_ascii(residue: u8) -> char {
-    const TABLE: [char; 28] = [
-        '-', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'K', 'L', 'M', 'N', 'P', 'Q', 'R', 'S',
-        'T', 'V', 'W', 'X', 'Y', 'Z', 'U', '*', 'O', 'J',
-    ];
-    TABLE.get(residue as usize).copied().unwrap_or('X')
+    ASCII.get(residue as usize).copied().unwrap_or('X')
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:112-127
@@ -28,20 +30,51 @@ pub fn ncbistdaa_to_ascii(residue: u8) -> char {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:894-899
 // The search and its statistics read pyrrolysine (O) as X; the reports show the input.
 pub fn encode_protein_sequence(seq: &[u8]) -> EncodedProtein {
+    encode_protein_marked(seq).0
+}
+
+/// The mark in `CODES` of a letter that its residue does not give back.
+const OTHER: u8 = 0x80;
+
+/// The residue that the search reads for each byte, marked (`OTHER`) where `ncbistdaa_to_ascii`
+/// does not give the letter back.
+const CODES: [u8; 256] = {
+    let mut codes = [0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let upper = (byte as u8).to_ascii_uppercase();
+        codes[byte] = if upper == b'O' {
+            aa_char_to_ncbistdaa(b'X') | OTHER
+        } else {
+            let residue = aa_char_to_ncbistdaa(upper);
+            if ASCII[residue as usize] as u32 == upper as u32 {
+                residue
+            } else {
+                residue | OTHER
+            }
+        };
+        byte += 1;
+    }
+    codes
+};
+
+/// `encode_protein_sequence`, and whether a letter is one that its residue does not give back: O,
+/// or a byte that is no protein letter.
+pub(crate) fn encode_protein_marked(seq: &[u8]) -> (EncodedProtein, bool) {
+    let mut marks = 0;
     let mut aa_seq = Vec::with_capacity(seq.len() + 2);
     aa_seq.push(0);
-    for &residue in seq {
-        let residue = match residue.to_ascii_uppercase() {
-            b'O' => b'X',
-            upper => upper,
-        };
-        aa_seq.push(aa_char_to_ncbistdaa(residue));
-    }
+    aa_seq.extend(seq.iter().map(|&letter| {
+        let code = CODES[usize::from(letter)];
+        marks |= code;
+        code & !OTHER
+    }));
     aa_seq.push(0);
-    EncodedProtein {
+    let encoded = EncodedProtein {
         aa_seq,
         aa_len: seq.len(),
-    }
+    };
+    (encoded, marks & OTHER != 0)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:382-385
@@ -50,7 +83,7 @@ pub fn encode_protein_sequence(seq: &[u8]) -> EncodedProtein {
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:72-77,83-84
 pub fn encode_protein_query_frame_with_seg(seq: &[u8], seg: Option<&SegParams>) -> QueryFrame {
-    encode_query_frame::<false>(seq, seg, false)
+    encode_query_frame::<false>(seq, seg, false).into()
 }
 
 /// As `encode_protein_query_frame_with_seg`, and with LOSAT_TIMING the encoding and the SEG are
@@ -60,7 +93,7 @@ pub fn encode_protein_query_frame_with_seg_timed(
     seq: &[u8],
     seg: Option<&SegParams>,
 ) -> QueryFrame {
-    encode_query_frame::<false>(seq, seg, true)
+    encode_query_frame::<false>(seq, seg, true).into()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:621-624
@@ -73,7 +106,7 @@ pub fn encode_protein_query_frame_soft_masked(
     seg: Option<&SegParams>,
     timed: bool,
 ) -> QueryFrame {
-    encode_query_frame::<true>(seq, seg, timed)
+    encode_query_frame::<true>(seq, seg, timed).into()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1239-1256
@@ -110,7 +143,7 @@ pub fn encode_protein_query_frame_lcase(
             frame.aa_seq[1 + start..1 + end].fill(ncbistdaa::X);
         }
     }
-    frame
+    frame.into()
 }
 
 // `MASK_AT_HASH` is a const parameter so that the default (hard) instance and its callers keep the
@@ -119,7 +152,7 @@ fn encode_query_frame<const MASK_AT_HASH: bool>(
     seq: &[u8],
     seg: Option<&SegParams>,
     timed: bool,
-) -> QueryFrame {
+) -> OwnedFrame {
     // Diagnostic (LOSAT_TIMING): the encoding for the common line (utils/xtiming.rs). No NCBI
     // counterpart.
     let t_encode = if timed {
@@ -128,7 +161,7 @@ fn encode_query_frame<const MASK_AT_HASH: bool>(
         None
     };
     let encoded = encode_protein_sequence(seq);
-    let mut aa_seq = encoded.aa_seq.clone();
+    let mut aa_seq = encoded.aa_seq;
     let mut aa_seq_nomask = None;
     let mut seg_masks = Vec::new();
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
@@ -163,7 +196,7 @@ fn encode_query_frame<const MASK_AT_HASH: bool>(
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
     }
 
-    QueryFrame {
+    OwnedFrame {
         frame: 0,
         aa_seq,
         aa_seq_nomask,

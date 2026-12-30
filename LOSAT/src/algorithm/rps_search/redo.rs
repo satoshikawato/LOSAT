@@ -54,12 +54,14 @@ pub(crate) fn redo_score_block(
 }
 
 /// What the redo of every profile reads besides the traceback's values: the volume's frequency
-/// ratios, BLOSUM62's score block (the matrix information of the position-based adjustment),
+/// ratios, the matrix's score block (the matrix information of the position-based adjustment),
 /// the `.aux` gap costs before the scale and the final X-drop in bits
 /// (`options->gap_x_dropoff_final`: `-xdrop_gap_final`, or 25).
 pub(crate) struct RpsRedoParams<'a> {
     pub(crate) files: &'a RpsVolumeFiles,
     pub(crate) sbp: &'a PsiScoreBlk,
+    /// The `.aux` matrix (`RpsRun::matrix`).
+    pub(crate) matrix: crate::config::ScoringMatrix,
     pub(crate) gap_open: i32,
     pub(crate) gap_extend: i32,
     pub(crate) x_drop_final_bits: f64,
@@ -121,6 +123,7 @@ impl RpsTraceback<'_> {
             context_0_valid,
         } = statistics;
         let program = redo.program;
+        let x_drop_final = self.x_drop_final_of(q_idx);
         let mut hit_list: Option<BlastpHitList> = None;
         let mut k_mark: Option<u32> = None;
         // The heap of redone matches that the Smith-Waterman redo's first alignment asks
@@ -150,15 +153,11 @@ impl RpsTraceback<'_> {
             let profile = self.letters.profile(list.oid, self.offsets, program)?;
             let length = profile.length();
             let consensus = profile.letters();
-            profile.freq_rows(redo.files, &mut scratch.freq_bytes, &mut scratch.ratios)?;
+            let freq_rows = profile.freq_rows(redo.files, &mut scratch.freq_bytes)?;
             profile.composition()?;
-            let Some(info) = PosMatrixInfo::new(
-                consensus,
-                &scratch.ratios,
-                redo.sbp,
-                SCALING_FACTOR,
-                kbp_psi,
-            ) else {
+            let Some(info) =
+                PosMatrixInfo::new(consensus, freq_rows, redo.sbp, SCALING_FACTOR, kbp_psi)
+            else {
                 anyhow::bail!(
                     "a profile whose position-based scaling for the composition-based statistics gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {program}"
                 );
@@ -189,13 +188,13 @@ impl RpsTraceback<'_> {
                 consensus,
                 consensus,
                 KarlinParams {
-                    lambda: self.gapped.lambda / SCALING_FACTOR,
+                    lambda: self.start_lambda / SCALING_FACTOR,
                     k,
                     ..self.gapped
                 },
                 k.glibc_ln(),
                 (redo.gap_open, redo.gap_extend),
-                (redo.x_drop_final_bits, self.x_drop_final),
+                (redo.x_drop_final_bits, x_drop_final),
                 matrix,
                 std::mem::take(&mut scratch.gap),
             )
@@ -216,8 +215,7 @@ impl RpsTraceback<'_> {
                 expect_value: self.expect_value,
                 query_length: length as i32,
                 rps_roles: true,
-                // rpsblast's and rpstblastn's databases are BLOSUM62's (the others are refused).
-                matrix: crate::config::ScoringMatrix::Blosum62,
+                matrix: redo.matrix,
                 // rpsblast and rpstblastn refuse `-sum_stats true`.
                 link: None,
             };
@@ -292,7 +290,9 @@ impl RpsTraceback<'_> {
                 );
             }
             hit_list
-                .get_or_insert_with(|| BlastpHitList::new(self.hitlist_size))
+                .get_or_insert_with(|| {
+                    BlastpHitList::on_array(self.hitlist_size, std::mem::take(&mut scratch.lists))
+                })
                 .update(hsp_list);
         }
         if let Some(hit_list) = hit_list.as_mut() {

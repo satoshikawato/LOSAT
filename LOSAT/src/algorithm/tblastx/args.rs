@@ -1,5 +1,6 @@
 //! Command-line arguments for TBLASTX
 
+use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
 use crate::blastinput::value_parsers::*;
 use crate::utils::os_bytes::os_str_bytes;
 use std::ffi::OsString;
@@ -178,17 +179,17 @@ pub struct TblastxArgs {
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath` of `taxdb.bti`), asked
     /// before the search where a tabular field list looks every taxid up (the plural names of the
     /// taxonomy database, the organism report; `algorithm::tblastx::tabular`), by the command line
-    /// and the library (`common::database::subject_taxonomy`); `None` elsewhere (LOSAT Web has no
-    /// files: not found). Not a public option.
+    /// and the searches of records of the library and of LOSAT Web, with their run's settings
+    /// (`common::database::subject_taxonomy`); `None` elsewhere. Not a public option.
     pub tabular_taxdb: Option<bool>,
     /// The taxonomy database of a `-subject` search's organism report (outfmt 18), made with
     /// `tabular_taxdb` (`common::database::SubjectTaxdb`); `None` elsewhere. Not a public option.
     pub subject_taxdb: Option<crate::algorithm::common::database::SubjectTaxdb>,
     /// The `[BLAST] BLASTDB` setting through which a `-subject` search's tabular reports look for
     /// the taxonomy database (`common::database::subject_taxonomy`), which a search of records of
-    /// the library (`api::run`) reads from the call's application settings when a report looks
-    /// every taxid up; `None` elsewhere (the command line passes its settings, LOSAT Web has no
-    /// files). Not a public option.
+    /// the library (`api::run`) or of LOSAT Web (`web/adapter`) takes from its run's application
+    /// settings (`api::start::give_subject_taxdb`); `None` on the command line, which passes its
+    /// settings. Not a public option.
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_input.hpp:180-182
     // The position in the whole input of the first of these records, as a reader's counter
@@ -208,9 +209,15 @@ pub struct TblastxArgs {
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The file that NCBI BLAST+ reads for a `-matrix` that its tables do not have
     /// (`ncbi_environment::ApplicationSettings::matrix_file`), found before the search by the
-    /// command line and the library API (`find_matrix_file`); `None` in LOSAT Web. Not a public
-    /// option.
+    /// command line, the library API and LOSAT Web (`find_matrix_file`); `None` without such a
+    /// file. Not a public option.
     pub matrix_file: Option<std::path::PathBuf>,
+    /// The settings by which a search of records of the library (`api::run`) or of LOSAT Web
+    /// (`web/adapter`) looks up `matrix_file` at its entry (`run_local`), from its run's
+    /// application start (`api::start::give_subject_matrix_search`). LOSAT Web also sets it on its
+    /// `-db` search, which does not use it; `None` elsewhere (the command line and a database
+    /// search of the library have their settings). Not a public option.
+    pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     // The command line of the run as the SAM `@PG` line shows it: every argument followed by one
     // space, raw bytes (`GetCmdlineArgs`); `None` where there is no command line (the library, the
     // web ABIs). Set by `run` from the process's arguments; only a TBLASTX strategy that BLASTN's
@@ -291,59 +298,9 @@ impl TblastxArgs {
             first_query_ordinal: Default::default(),
             batch_scope: Default::default(),
             matrix_file: Default::default(),
+            matrix_search: Default::default(),
         })
     }
-}
-
-/// What NCBI's score block makes of the `-matrix` name of an ungapped search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TblastxMatrix {
-    /// A matrix of NCBI's tables.
-    Table(crate::config::ScoringMatrix),
-    /// A name that NCBI's matrices and tables do not know: NCBI's search stops with "Unknown
-    /// error code -1" (`check_matrix`).
-    Unknown,
-    /// A name that NCBI's matrix loader reads as IDENTITY but its tables do not know: NCBI
-    /// 2.17.0 aborts (`free(): invalid size`), LOSAT refuses the name.
-    Aborts,
-}
-
-// NCBI reference (598d8ae6): c++/src/util/tables/raw_scoremat.c:157-161
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105,3136
-/// What NCBI's score block makes of the `-matrix` name `name` of an ungapped search (TBLASTX's,
-/// and TBLASTN's with `-ungapped`; `TblastxArgs::scoring_matrix` tells the rules): a matrix of the
-/// tables, a name that the matrix loader reads as IDENTITY without a table (NCBI aborts), or a
-/// name that it does not know (looked for as a file).
-pub(crate) fn ungapped_matrix(name: impl AsRef<[u8]>) -> TblastxMatrix {
-    let name = name.as_ref();
-    if let Ok(matrix) = std::str::from_utf8(name)
-        .ok()
-        .and_then(|s| s.parse::<crate::config::ScoringMatrix>().ok())
-        .ok_or(())
-    {
-        return TblastxMatrix::Table(matrix);
-    }
-    let identity = name
-        .get(..8)
-        .is_some_and(|start| start.eq_ignore_ascii_case(b"identity"));
-    if identity {
-        TblastxMatrix::Aborts
-    } else {
-        TblastxMatrix::Unknown
-    }
-}
-
-/// LOSAT's refusal of a search with a batch whose `-matrix` name `name` the matrix loader reads
-/// as IDENTITY without IDENTITY's statistics table (`TblastxMatrix::Aborts`), where NCBI BLAST+
-/// 2.17.0 aborts when it sets up the batch; `program` is the program's name in capitals.
-pub(crate) fn identity_named_matrix_refusal(
-    name: impl AsRef<[u8]>,
-    program: &str,
-) -> anyhow::Error {
-    anyhow::anyhow!(
-        "-matrix {} is read as IDENTITY without IDENTITY's statistics table (NCBI BLAST+ 2.17.0 aborts); this is not supported by LOSAT's {program}",
-        String::from_utf8_lossy(name.as_ref())
-    )
 }
 
 impl TblastxArgs {
@@ -380,26 +337,25 @@ impl TblastxArgs {
     /// block loads, `BlastScoreBlkProteinMatrixLoad`, for the upper-cased name; blast_setup.c:385)
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105, 3136 (the tables of
     /// the length adjustment, found by `strcasecmp`; a name without a table leaves the
-    /// arrays unset, and `sfree` of them aborts)
+    /// arrays unset, and `sfree` of them crashes)
     /// The other names that the loader knows (`blosum` or `pam` and the exact digits) are the
     /// tables' names ignoring the case. A name that the loader does not know is looked for as
-    /// a file (`BlastFindMatrixPath`, blast_stat.c:1631-1660); LOSAT reads no matrix file, and
-    /// NCBI 2.17.0 aborts for a file that it finds (`SURVEY_scoring.md` §1.3), which LOSAT
-    /// refuses (`matrix_file`).
-    pub fn scoring_matrix(&self) -> TblastxMatrix {
+    /// a file (`BlastFindMatrixPath`, blast_stat.c:1631-1660; `matrix_file`). What becomes of a
+    /// query batch with a name of neither kind: `unknown_matrix::batch_error`.
+    pub fn scoring_matrix(&self) -> UngappedMatrix {
         ungapped_matrix(self.matrix_name_bytes())
     }
 
     /// Looks up the file that NCBI reads for an `Unknown` matrix (`scoring_matrix`) with `search`
     /// (`MatrixSearch::file`) into `matrix_file`: the first step of the command line's run
-    /// (`run`) and of the library's searches (`run_local_database`, `api::run`'s search of
-    /// records), before the options and the outputs, as NCBI's score block, which looks for it
-    /// when it sets up a batch, refuses the run there (`run_in_pool`).
+    /// (`run`) and of the library's searches (`run_local_database`, `run_local` with
+    /// `matrix_search`), before the options and the outputs, as NCBI's score block, which looks for it
+    /// when it sets up a batch, reads it there (`batch_matrix_error`).
     pub(crate) fn find_matrix_file(
         &mut self,
         search: &crate::blastinput::ncbi_environment::MatrixSearch,
     ) -> anyhow::Result<()> {
-        if self.scoring_matrix() == TblastxMatrix::Unknown {
+        if self.scoring_matrix() == UngappedMatrix::Unknown {
             self.matrix_file = search
                 .file(self.matrix_name_bytes())
                 .map_err(anyhow::Error::msg)?;

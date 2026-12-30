@@ -18,11 +18,19 @@ contains.
 - LOSAT Web campaign: the engine branch `feature/losat-web-gui` goes to `dev` when an
   instruction asks for "`main` への PR"; the app branch `feature/losat-web-gui-app` is merged
   into `feature/losat-web-gui` at the end of each app session (README rule 1), not into `dev`.
-- Promotion: when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote and
-  one PR from it to `main`. It contains no change of its own (not `dev` itself as the head: each
-  merge into `dev` would restart its Platform checks); they run on it once for the batch, and
-  auto-merge merges it when they pass (when it changes `.github/` or 3,000 or more files, see Merge
-  below).
+- Promotion: once a week (`CONTRIBUTING.md`, "Branches and auto-merge": the release line opens it)
+  or when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote, which has
+  every change of `main` (`python3 scripts/check_main_in_dev.py --dev <sha> --max-hours 0`), and one
+  PR from it to `main`. It contains no change of its own (not `dev` itself as the head: each merge
+  into `dev` would restart its Platform checks); they run on it once for the batch, and auto-merge
+  merges it when they pass (when it changes `.github/` or 3,000 or more files, see Merge below).
+- Before the promotion, only these go to `main`: a change that the Owner names for it, the texts and
+  figures of a release, a `.github/`-only fix after its tag, and Dependabot's security updates. One
+  PR into `main` from a branch at `origin/main` (a change that `dev` has: a port, `(port of #<n>)` in
+  the title; none while `main` is frozen for a release), no second PR with the same change into
+  `dev`. Mark it ready yourself (a PR that changes `.github/` waits for the Owner), and within a day
+  open a PR that merges `origin/main` into `dev` (`CONTRIBUTING.md`, "Changes that go to `main`
+  first"; `scripts/check_main_in_dev.py`).
 
 ## Before opening
 
@@ -78,15 +86,39 @@ for another PR. Run it before the push as CI does,
 `python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <PR number>`;
 without `--base` it checks only the fragments' names and form.
 
+## Review record of a change of `.github/`
+
+A PR that changes `.github/` needs this line in its body (Owner, 2026-12-26), or `review record` and
+with it `rust` fails, on a draft too. Two exceptions: Dependabot's PRs with only its own commits,
+and a promotion whose files under `.github/` are those of `dev`.
+
+```text
+Review record: <full SHA of the reviewed commit>, 0 open findings
+```
+
+1. Have the change reviewed by an agent that did not write it, and fix every finding. A fix gets a
+   review too: the record names the last commit that was reviewed.
+2. Put the line into the body (`gh pr edit <n> --body-file <file>`), outside comments and code blocks.
+   Never write it before the review has ended, or for a commit that was not reviewed.
+3. When the `CI` run of the head has ended, `gh run rerun <run id> --failed` repeats `review record`
+   and `rust` only. Then hand the PR to the Owner.
+
+A push that leaves the PR's change of `.github/` as it was reviewed keeps the record (other files, a
+merge of `origin/dev` that touches none of the PR's `.github/` files), as long as the reviewed commit
+stays in the branch (no rebase). Any other needs a review and a new line; the last line counts. The
+rules are in `LOSAT/tests/check_review_record.py`; it can be run from a branch:
+`python3 -I LOSAT/tests/check_review_record.py --repo satoshikawato/LOSAT --pr <n>`.
+
 ## Watch CI
 
-- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs its jobs when a
-  changed path matches the `pattern` of its `changes` job (`web/**`, the engine's sources and build
-  inputs, and the Web tests' inputs; its `adapter` job also on `LOSAT/tests/**`). `rust` takes 10-12 minutes
-  (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
-  `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` 12-14, `fast output regressions`
-  up to about 13 with all programs, the others less. A push to a branch without a PR starts no `web.yml`
-  run: open the draft PR, or run `gh workflow run web.yml --ref <branch>` (the branch must
+- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs its jobs on a PR that is
+  ready for review (a draft's run skips them and reports `web result (draft)`, which no ruleset takes;
+  marking the PR ready starts the whole set on its head) when a changed path matches the `pattern` of
+  its `changes` job (`web/**`, the engine's sources and build inputs, and the Web tests' inputs; its
+  `adapter` job also on `LOSAT/tests/**`). `rust` takes 10-12 minutes (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
+  `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` about 42 (2026-12-29/30), `fast output regressions`
+  up to about 13 with all programs, the others less. To run the Web jobs on a draft or on a
+  branch without a PR: `gh workflow run web.yml --ref <branch>` (the branch must
   contain dev of 2026-11-12 or later, whose web.yml has that trigger). A PR into
   `dev` needs these (`rust`, `fast output regressions`, `web result`) and merges by auto-merge.
   `fast output regressions` also requires that the default run reaches the sides of the
@@ -122,11 +154,17 @@ without `--base` it checks only the fragments' names and form.
   PR is opened as ready or marked ready; not for a PR that changes `.github/` or 3,000 or more
   files, which a maintainer merges or dispatches Auto-merge for). A session merges by hand only
   when its instruction says so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
-- The promotion PR (`promote/<date>` to `main`) is opened only on the Owner's request; it merges
-  by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or more files,
-  a maintainer merges it or dispatches Auto-merge).
-- A PR that changes agent instructions, skills, settings, product decisions (`docs/product_decisions/`),
-  or `AGENTS.md` waits for the Owner's merge.
+- A push that changes the PR's files under `.github/` turns auto-merge off
+  (`auto-merge-recheck.yml`). Only the Owner turns it on again: ask, and do not arm it yourself.
+- The promotion PR (`promote/<date>` to `main`) is opened as a draft, and the Owner marks it ready;
+  it merges by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or
+  more files, a maintainer merges it or dispatches Auto-merge).
+- A PR that changes agent instructions, skills, settings or `AGENTS.md` waits for the Owner's merge.
+  So does one whose entry in `docs/product_decisions/` decides what the Owner has not decided: a
+  non-identical mode, a speed switch under a rule, a change of an Owner's decision on a named case
+  that the records on dev do not mark as superseded, or a bug of NCBI's that the reviewer doubts.
+  An entry that records what is decided, or a proven bug of NCBI's (`AGENTS.md` rule 3), merges by
+  auto-merge.
 
 ## After the merge
 

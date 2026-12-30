@@ -34,7 +34,8 @@ Everything else `losat blastdbcmd` writes equals NCBI's bytes, under the root
 [`AGENTS.md`](../../AGENTS.md) bit-perfect rule; what it does not serve is an explicit
 rejection ("... is not supported by LOSAT's BLASTDBCMD"). NCBI's deterministic errors on
 the same inputs (an exception text, an exit status) are reproduced, not excepted
-([`PD-LOSAT-NCBI-DEFECTS`](PD-LOSAT-NCBI-DEFECTS.md) rule 2); its crash on `-range ""`
+([`PD-LOSAT-NCBI-DEFECTS`](PD-LOSAT-NCBI-DEFECTS.md) rule 2, since 2026-12-30 not where one is
+a bug of NCBI: its `#2555`); its crash on `-range ""`
 (exit status 139) and the `-taxids abc` exception that prints NCBI's build path (exit
 status 255) are explicit rejections. So are (BDC3a, probes J and K of the same directory)
 the other exceptions that print NCBI's build path (a `-taxids` / `-taxidlist` id that is

@@ -2,6 +2,7 @@
 //! owner cross-batch help in `Ahead::take_or`, and helper panic propagation.
 
 use super::XRedoBoard;
+use crate::utils::thread_wait_tests::{wait_for, Signal};
 use crate::utils::xahead::Ahead;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
@@ -19,17 +20,6 @@ fn new_board() -> Arc<XRedoBoard> {
 
 fn new_ahead(cap: usize) -> Arc<Ahead<usize>> {
     Arc::new(Ahead::x_new_napping(cap))
-}
-
-fn wait_until(cond: impl Fn() -> bool, what: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !cond() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for {what}"
-        );
-        std::thread::yield_now();
-    }
 }
 
 #[test]
@@ -105,7 +95,7 @@ fn starting_batches_suppresses_and_resumes_helpers() {
         assert_eq!(ahead.counts().0, 0);
         // Dropping the starting guard wakes helpers, which must drain all 16 items themselves.
         drop(starting);
-        wait_until(
+        wait_for(
             || ahead.counts().0 == 16,
             "resumed helpers to evaluate all 16 items",
         );
@@ -136,7 +126,7 @@ fn waiting_owner_helps_other_batch_in_take_or() {
     a.announce(0, 1, |_| true);
     b.announce(0, 4, |_| true);
 
-    let b_helped = Arc::new(AtomicUsize::new(0));
+    let b_helped = Signal::<usize>::default();
     let gate = Arc::new(Barrier::new(2));
 
     let step_b = || {
@@ -144,7 +134,7 @@ fn waiting_owner_helps_other_batch_in_take_or() {
             return false;
         };
         b.evaluate(i, &mut (), &|idx, _| {
-            b_helped.fetch_add(1, Ordering::Relaxed);
+            b_helped.update(|helped| *helped += 1);
             idx + 10
         });
         true
@@ -157,10 +147,9 @@ fn waiting_owner_helps_other_batch_in_take_or() {
         };
         a.evaluate(i, &mut (), &|idx, _| {
             gate.wait();
-            // Wait until owner A has helped at least one item of B while waiting for A[0].
-            while b_helped.load(Ordering::Relaxed) == 0 {
-                std::thread::yield_now();
-            }
+            // Wait until owner A has helped at least one item of B while waiting for A[0]
+            // (`Signal`: a minute at most; then the test fails).
+            b_helped.wait_until(|&helped| helped > 0);
             idx + 100
         });
         true
@@ -181,7 +170,7 @@ fn waiting_owner_helps_other_batch_in_take_or() {
             },
         );
     });
-    assert!(b_helped.load(Ordering::Relaxed) >= 1);
+    assert!(!b_helped.gave_up() && b_helped.read(|&helped| helped >= 1));
     assert!(g_a.finish().is_none());
     assert!(g_b.finish().is_none());
 }
@@ -238,7 +227,7 @@ fn spawn_helper_wakes_multiple_helpers_in_parallel() {
     let g_par = board.register(Arc::clone(&ahead) as _, &step);
     pool.install(|| {
         board.spawn_helper();
-        wait_until(|| done.load(Ordering::Relaxed) == 3, "3 parallel helpers");
+        wait_for(|| done.load(Ordering::Relaxed) == 3, "3 parallel helpers");
     });
     assert!(g_par.finish().is_none());
     assert_eq!(ahead.counts().0, 3);
@@ -274,7 +263,7 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
         // item 0 without claiming items 1..8.
         let starting_guard = board.begin_starting_batch();
         release_first.wait();
-        wait_until(
+        wait_for(
             || {
                 board.helpers.running.load(Ordering::SeqCst) == 0
                     && board.helpers.queued.load(Ordering::SeqCst) == 0
@@ -283,7 +272,7 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
         );
         assert_eq!(ahead.counts().0, 1);
         drop(starting_guard);
-        wait_until(
+        wait_for(
             || ahead.counts().0 == 8,
             "resumed helper loop to drain remaining items",
         );

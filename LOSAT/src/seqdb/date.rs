@@ -17,35 +17,13 @@
 //!   must be present. The string must end where the format ends.
 //! - A number with no digit makes `NStr::StringToLong` throw `CStringException`, which
 //!   `GetDate` catches: the current date stays. Every other failure is a `CTimeException`,
-//!   which `GetDate` does not catch: [`database_date`] returns an error.
-
-use std::fmt;
+//!   which `GetDate` does not catch: [`database_date`] returns it.
+//!
+//! A date is the bytes of the index file: one that is not UTF-8 is written, compared and quoted
+//! in the message of NCBI's exception as it is.
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::{is_space, string_to_int8};
-
-/// Error of `database_date`: NCBI's CTime rejects one of two differing volume dates.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DateError {
-    /// The volume date string that `CTime` rejects.
-    pub date: String,
-    /// The message of the `CTimeException` that NCBI throws for it.
-    pub reason: String,
-    /// The exception itself, with the place that NCBI's report names.
-    pub exception: Box<NcbiException>,
-}
-
-impl fmt::Display for DateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "BLAST database volume date '{}' is rejected: {}",
-            self.date, self.reason
-        )
-    }
-}
-
-impl std::error::Error for DateError {}
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1595
 const BLAST_DB_DATE_FORMAT: &str = "b d, Y  H:m P";
@@ -76,7 +54,7 @@ enum ParseFailure {
 impl ParseFailure {
     /// `CTime::x_Init` throws `CTimeException` `kind` (`eFormat`, `eArgument` or `eConvert`) at
     /// `line` of `ncbitime.cpp`.
-    fn time(kind: &'static str, line: u32, reason: String) -> Self {
+    fn time(kind: &'static str, line: u32, reason: impl Into<Vec<u8>>) -> Self {
         ParseFailure::TimeException(NcbiException::new(
             ThrowSite {
                 file: "src/corelib/ncbitime.cpp",
@@ -204,7 +182,7 @@ fn check_range(value: i64, what: &str, min: i64, max: i64, line: u32) -> Result<
 // NCBI reference (598d8ae6): c++/src/corelib/ncbitime.cpp:361-371
 // NCBI reference (598d8ae6): c++/src/corelib/ncbitime.cpp:1017-1029
 // NCBI reference (598d8ae6): c++/src/corelib/ncbitime.cpp:941-947
-fn parse_blast_db_date(text: &str) -> Result<Time, ParseFailure> {
+fn parse_blast_db_date(text: &[u8]) -> Result<Time, ParseFailure> {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbitime.cpp:509-515
     let mut time = Time::default();
     if text.is_empty() {
@@ -212,7 +190,9 @@ fn parse_blast_db_date(text: &str) -> Result<Time, ParseFailure> {
     }
 
     let fmt = BLAST_DB_DATE_FORMAT;
-    let s = text.as_bytes();
+    // The messages quote the date's bytes.
+    let quoted = |before: &str, after: &str| [before.as_bytes(), text, after.as_bytes()].concat();
+    let s = text;
     let mut sss = 0usize;
     let mut hour_format = HourFormat::E24;
     let mut is_12hour = false;
@@ -340,14 +320,20 @@ fn parse_blast_db_date(text: &str) -> Result<Time, ParseFailure> {
         return Err(ParseFailure::time(
             "CTimeException::eFormat",
             865,
-            format!("Time string '{text}' is too short for time format '{fmt}'"),
+            quoted(
+                "Time string '",
+                &format!("' is too short for time format '{fmt}'"),
+            ),
         ));
     }
     if byte_at(s, sss) != 0 {
         return Err(ParseFailure::time(
             "CTimeException::eFormat",
             870,
-            format!("Time string '{text}' is too long for time format '{fmt}'"),
+            quoted(
+                "Time string '",
+                &format!("' is too long for time format '{fmt}'"),
+            ),
         ));
     }
 
@@ -359,14 +345,14 @@ fn parse_blast_db_date(text: &str) -> Result<Time, ParseFailure> {
         return Err(ParseFailure::time(
             "CTimeException::eConvert",
             933,
-            format!("Unable to convert string '{text}' to CTime"),
+            quoted("Unable to convert string '", "' to CTime"),
         ));
     }
     Ok(time)
 }
 
 /// Date of a database from its volumes' date strings, in volume order
-/// (CSeqDBImpl::GetDate). An empty slice gives an empty string.
+/// (CSeqDBImpl::GetDate). No volume gives an empty date.
 ///
 /// Each string must already be cut at its first NUL byte (`x_FixString`).
 ///
@@ -375,44 +361,31 @@ fn parse_blast_db_date(text: &str) -> Result<Time, ParseFailure> {
 /// `CStringException` for either of the two (a number without a digit), NCBI catches it and
 /// the current date stays. When `CTime` throws `CTimeException` (any other mismatch with the
 /// format, a value out of range, or an invalid date), NCBI does not catch it and `GetDate`
-/// fails; this function then returns `Err` with the rejected string and NCBI's message.
+/// fails; this function then returns that exception, whose message quotes the rejected date.
 /// The current date is parsed before the new one, and the new one is not parsed when the
 /// current one already failed.
 ///
-/// NCBI also caches the result in `m_Date`; that is left to the caller.
+/// NCBI also caches the result in `m_Date`, which changes no answer.
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1010-1035
-pub fn database_date(volume_dates: &[&str]) -> Result<String, DateError> {
-    let mut date = String::new();
+pub fn database_date<'a>(
+    volume_dates: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<&'a [u8], NcbiException> {
+    let mut date: &[u8] = b"";
 
-    for &d in volume_dates {
+    for d in volume_dates {
         if date.is_empty() {
-            date = d.to_owned();
+            date = d;
         } else if d != date {
-            let t1 = match parse_blast_db_date(&date) {
-                Ok(time) => time,
-                Err(ParseFailure::StringException(_)) => continue,
-                Err(ParseFailure::TimeException(exception)) => {
-                    return Err(DateError {
-                        date,
-                        reason: String::from_utf8_lossy(exception.get_msg()).into_owned(),
-                        exception: Box::new(exception),
-                    });
+            let times = parse_blast_db_date(date)
+                .and_then(|current| Ok((current, parse_blast_db_date(d)?)));
+            match times {
+                Ok((t1, t2)) => {
+                    if t2.is_later_than(&t1) {
+                        date = d;
+                    }
                 }
-            };
-            let t2 = match parse_blast_db_date(d) {
-                Ok(time) => time,
-                Err(ParseFailure::StringException(_)) => continue,
-                Err(ParseFailure::TimeException(exception)) => {
-                    return Err(DateError {
-                        date: d.to_owned(),
-                        reason: String::from_utf8_lossy(exception.get_msg()).into_owned(),
-                        exception: Box::new(exception),
-                    });
-                }
-            };
-
-            if t2.is_later_than(&t1) {
-                date = d.to_owned();
+                Err(ParseFailure::StringException(_)) => {}
+                Err(ParseFailure::TimeException(exception)) => return Err(exception),
             }
         }
     }
@@ -430,22 +403,23 @@ pub fn database_date(volume_dates: &[&str]) -> Result<String, DateError> {
 /// where the constructor throws (`CTimeException`, or `CStringException` for a number without
 /// digits), in LOSAT's words: the refusal of `blastdbcmd -metadata` quotes it
 /// (`crate::wording::quoted_ncbi_message`).
-pub fn iso8601_date_time(date: &str) -> Result<String, String> {
+pub fn iso8601_date_time(date: &[u8]) -> Result<String, String> {
     match iso8601(date) {
         Ok(text) => Ok(text),
         Err(ParseFailure::TimeException(exception)) => {
             Err(crate::wording::quoted_ncbi_message(exception.get_msg()))
         }
-        Err(ParseFailure::StringException(_)) => {
-            Err(format!("a number of the date '{date}' has no digit"))
-        }
+        Err(ParseFailure::StringException(_)) => Err(format!(
+            "a number of the date '{}' has no digit",
+            String::from_utf8_lossy(date)
+        )),
     }
 }
 
 /// [`iso8601_date_time`] with NCBI's exception, as `CSeqDB::GetDBMetaData` lets it leave
 /// (`CTime`'s constructor throws `CTimeException`, or `CStringException` for a number without
 /// digits): NCBI's applications end with it, exit status 255.
-pub fn iso8601_date_time_exception(date: &str) -> Result<String, NcbiException> {
+pub fn iso8601_date_time_exception(date: &[u8]) -> Result<String, NcbiException> {
     iso8601(date).map_err(|failure| match failure {
         ParseFailure::TimeException(exception) | ParseFailure::StringException(exception) => {
             exception
@@ -453,7 +427,7 @@ pub fn iso8601_date_time_exception(date: &str) -> Result<String, NcbiException> 
     })
 }
 
-fn iso8601(date: &str) -> Result<String, ParseFailure> {
+fn iso8601(date: &[u8]) -> Result<String, ParseFailure> {
     if date.is_empty() {
         return Ok(String::new());
     }

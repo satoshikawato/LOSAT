@@ -1,0 +1,2 @@
+Warning: [blastn] Overriding megablast BLAST DB indexed options in saved strategy
+Command line argument error: Argument "out". File is not accessible:  `/nosuch/dir/o'

@@ -15,7 +15,8 @@ fn open(name: &str) -> BlastxDatabase {
 }
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
-// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
+// NCBI makes its formatter (`read_at_formatter`, line D35-E1): the opening reads no header.
 #[test]
 fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
     assert!(open("prot_ids_v4").parsed_seqids());
@@ -24,15 +25,31 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
         seq_id_rank_variable: Some("SEQ_ID_AVOID_GI"),
         ..ApplicationSettings::default()
     };
-    let Err(error) = BlastxDatabase::open(fixture("prot_ids_v4"), &settings) else {
-        panic!("a database with parsed Seq-ids opened with SEQ_ID_AVOID_GI")
+    let open_restricted = |name: &str| {
+        BlastxDatabase::open_restricted(
+            fixture(name).as_bytes(),
+            &settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+            super::super::args::ProgramName::BLASTX,
+        )
+    };
+    let database = open_restricted("prot_ids_v4")
+        .expect("the opening of a database with parsed Seq-ids reads no header");
+    let Err(error) = database.read_at_formatter() else {
+        panic!("a database with parsed Seq-ids was read with SEQ_ID_AVOID_GI")
     };
     assert_eq!(
         format!("{error:#}"),
         "the environment variable SEQ_ID_AVOID_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's BLASTX"
     );
-    BlastxDatabase::open(fixture("prot_v4"), &settings)
+    let unparsed = open_restricted("prot_v4")
         .expect("a database without parsed Seq-ids opens with SEQ_ID_AVOID_GI");
+    unparsed
+        .read_at_formatter()
+        .expect("a database without parsed Seq-ids is read with SEQ_ID_AVOID_GI");
+    assert!(!unparsed.parsed_seqids());
 }
 
 #[test]
@@ -71,11 +88,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
     let path = tests.join("db_search").join(name);
     let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
     BlastxDatabase {
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(false, db.statistics().unwrap()),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
-        parsed_seqids: false,
         program: "BLASTX",
     }
 }
@@ -166,6 +182,33 @@ fn the_cut_of_a_querys_lists_reads_shown_before_the_cut() {
     assert_eq!(oids(batch.cut_lists(0, 2)), [0, 1, 2, 3]);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: BLASTX's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
+// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        joining_sorts: [None; 2],
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let batches = one_query(&[(0, 90), (1, 80)]);
+    let reads = pairwise_read_order(
+        &batches[0].queries[0],
+        30,
+        true,
+        |key| parsed[key as usize].as_deref(),
+        reading,
+    )
+    .unwrap();
+    assert_eq!(reads.hits, [vec![0, 1]]);
+}
+
 // DBID item T: a batch's prefetch looks up the sequences that its reports show (an HSP with a
 // Seq-align), once per volume and taxid over the batches of a run, and opens the taxonomy
 // database at the run's first lookup; nothing without `taxdb.bti`. `x16_taxid_99990` (two
@@ -205,7 +248,7 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             false,
             false,
             false,
-            false,
+            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,
@@ -214,10 +257,10 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
                 batch: Some(0),
                 prefetch_fails: false,
             },
-            usize::MAX,
+            (usize::MAX, false),
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
-            &crate::seqid::relation::QueryIndex::default,
+            &shared::PrefetchQueries::new(0, Some(0), &crate::seqid::relation::QueryIndex::default),
         )
         .unwrap();
         let scope = crate::seqid::relation::QueryIndex::default;
@@ -293,7 +336,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             false,
             false,
             false,
-            false,
+            crate::algorithm::common::database::JoinedHits::default(),
             false,
             crate::report::tabular::PrintedIds::default(),
             false,
@@ -302,10 +345,10 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 batch: Some(0),
                 prefetch_fails: false,
             },
-            usize::MAX,
+            (usize::MAX, false),
             (crate::report::db_subject::FormatThrow::Unread, None),
             crate::algorithm::common::database::HolderTables::default(),
-            &crate::seqid::relation::QueryIndex::default,
+            &shared::PrefetchQueries::new(0, Some(0), &crate::seqid::relation::QueryIndex::default),
         )
         .unwrap();
         for hsp in batches
@@ -327,7 +370,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 false,
                 crate::algorithm::common::database::RowLookups::None,
                 None,
-                (usize::MAX, false, false),
+                (usize::MAX, false, false, false),
             )
             .unwrap();
         [
@@ -350,7 +393,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
 }
 
 // RG-KB 9(b) review (PR #1637 small finding 3): in pairwise mode, a later subject's
-// `StoredTitle::check_shown_source` refusal must stay in the deferred `refused` slot so it
+// `StoredTitle::check_shown_source` refusal must stay deferred (here in `BatchTitles::held`) so it
 // neither overtakes an earlier `check_reported_title` refusal nor overtakes a later damaged
 // header record's `ErrorAfterBatchReports`.
 #[test]
@@ -416,11 +459,10 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
     );
     let db = SeqDb::open_in(spec.as_bytes(), SeqType::Protein, &search).unwrap();
     let database = BlastxDatabase {
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(false, db.statistics().unwrap()),
         db,
         name: spec.into_bytes(),
         taxdb: shared::TaxdbRun::default(),
-        parsed_seqids: false,
         program: "BLASTX",
     };
     let read = |lists: &[(usize, i32)]| {
@@ -432,6 +474,20 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
             (true, shared::TitleReads::Reports),
             Default::default(),
         )
+        // The first refusal held for the walk of the reports (`for_batch`), of a subject that a
+        // load reads.
+        .and_then(|titles| {
+            let shown = shared::ParsedShown {
+                pairwise: true,
+                titles: shared::TitleReads::Reports,
+                ..Default::default()
+            };
+            for (ordinal, title) in &titles.held {
+                let read = || shared::RankReads::Loaded;
+                title.check_reported(&database.db, *ordinal, (shown, read), database.program)?;
+            }
+            Ok(titles)
+        })
     };
     // Multi-volume specs sort volumes by path, so locate bare_v4 (length 20) vs tc_dmg_p
     // (lengths 60, 60, 80: OID +0 has a 0xE9 title byte, OID +1 has a damaged header).

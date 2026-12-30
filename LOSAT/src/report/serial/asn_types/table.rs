@@ -7,6 +7,9 @@
 // NCBI-Blast4::Blast4-archive,
 // NCBI-Blast4::Blast4-request,
 // NCBI-Blast4::Blast4-get-search-strategy-reply,
+// NCBI-Seqfeat::Genetic-code-table,
+// NCBI-SeqCode::Seq-code-set,
+// NCBI-BlastOutput::BlastOutput,
 // from the ASN.1 modules and `.def` files of NCBI BLAST+ 2.17.0 (`c++/src/objects`, the pinned
 // commit 598d8ae6 of AGENTS.md). Regenerate and check with:
 //   python3 scripts/asn_spec_gen.py <ncbi-blast-2.17.0+-src/c++> \
@@ -16,8 +19,8 @@
 // LOSAT widens the storage of Dense-diag.starts.E from Uint4 to UnsignedPosition (WIDENED).
 // LOSAT widens the storage of Seq-interval.from from Uint4 to UnsignedPosition (WIDENED).
 // LOSAT widens the storage of Seq-interval.to from Uint4 to UnsignedPosition (WIDENED).
-// (465 types: 253 named, the others anonymous at their place of use;
-// 1130 members and variants, 809 named values.) The names are offsets into
+// (483 types: 264 named, the others anonymous at their place of use;
+// 1206 members and variants, 820 named values.) The names are offsets into
 // `NAMES` and the members and values spans of `MEMBERS` and `VALUES`: the table holds no pointer.
 
 use super::{EnumValue, Kind, Member, Name, Span, Storage, StringKind, TypeInfo, DEFAULT, DELAYED, OPTIONAL, REF};
@@ -279,6 +282,17 @@ pub(crate) mod named {
     pub(crate) const BLAST4_RANGE: u16 = 459;
     pub(crate) const BLAST4_ERROR: u16 = 462;
     pub(crate) const BLAST4_GET_SEARCH_STRATEGY_REPLY: u16 = 464;
+    pub(crate) const GENETIC_CODE_TABLE: u16 = 465;
+    pub(crate) const SEQ_CODE_SET: u16 = 466;
+    pub(crate) const SEQ_CODE_TABLE: u16 = 467;
+    pub(crate) const SEQ_CODE_TYPE: u16 = 468;
+    pub(crate) const SEQ_MAP_TABLE: u16 = 472;
+    pub(crate) const BLASTOUTPUT: u16 = 474;
+    pub(crate) const PARAMETERS: u16 = 475;
+    pub(crate) const ITERATION: u16 = 476;
+    pub(crate) const HIT: u16 = 477;
+    pub(crate) const HSP: u16 = 478;
+    pub(crate) const STATISTICS: u16 = 481;
 }
 
 /// Each member of a SEQUENCE and each variant of a CHOICE (`asn_types::M`: the type that has it,
@@ -2533,12 +2547,142 @@ pub(crate) mod member {
         pub(crate) const CODE: M = M { of: 462, at: 0, ty: 4 };
         pub(crate) const MESSAGE: M = M { of: 462, at: 1, ty: 5 };
     }
+
+    /// NCBI-SeqCode Seq-code-set (SEQUENCE, type 466).
+    pub(crate) mod seq_code_set {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const CODES: M = M { of: 466, at: 0, ty: 471 };
+        pub(crate) const MAPS: M = M { of: 466, at: 1, ty: 473 };
+    }
+
+    /// NCBI-SeqCode Seq-code-table (SEQUENCE, type 467).
+    pub(crate) mod seq_code_table {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const CODE: M = M { of: 467, at: 0, ty: 468 };
+        pub(crate) const NUM: M = M { of: 467, at: 1, ty: 4 };
+        pub(crate) const ONE_LETTER: M = M { of: 467, at: 2, ty: 2 };
+        pub(crate) const START_AT: M = M { of: 467, at: 3, ty: 4 };
+        pub(crate) const TABLE: M = M { of: 467, at: 4, ty: 470 };
+        pub(crate) const COMPS: M = M { of: 467, at: 5, ty: 98 };
+
+        /// The anonymous types used in `table`.
+        pub(crate) mod table {
+
+            /// Seq-code-table.table.E (SEQUENCE, type 469).
+            pub(crate) mod e {
+                use crate::report::serial::asn_types::M;
+                pub(crate) const SYMBOL: M = M { of: 469, at: 0, ty: 5 };
+                pub(crate) const NAME: M = M { of: 469, at: 1, ty: 5 };
+            }
+        }
+    }
+
+    /// NCBI-SeqCode Seq-map-table (SEQUENCE, type 472).
+    pub(crate) mod seq_map_table {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const FROM: M = M { of: 472, at: 0, ty: 468 };
+        pub(crate) const TO: M = M { of: 472, at: 1, ty: 468 };
+        pub(crate) const NUM: M = M { of: 472, at: 2, ty: 4 };
+        pub(crate) const START_AT: M = M { of: 472, at: 3, ty: 4 };
+        pub(crate) const TABLE: M = M { of: 472, at: 4, ty: 98 };
+    }
+
+    /// NCBI-BlastOutput BlastOutput (SEQUENCE, type 474).
+    pub(crate) mod blastoutput {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const PROGRAM: M = M { of: 474, at: 0, ty: 5 };
+        pub(crate) const VERSION: M = M { of: 474, at: 1, ty: 5 };
+        pub(crate) const REFERENCE: M = M { of: 474, at: 2, ty: 5 };
+        pub(crate) const DB: M = M { of: 474, at: 3, ty: 5 };
+        pub(crate) const QUERY_ID: M = M { of: 474, at: 4, ty: 5 };
+        pub(crate) const QUERY_DEF: M = M { of: 474, at: 5, ty: 5 };
+        pub(crate) const QUERY_LEN: M = M { of: 474, at: 6, ty: 4 };
+        pub(crate) const QUERY_SEQ: M = M { of: 474, at: 7, ty: 5 };
+        pub(crate) const PARAM: M = M { of: 474, at: 8, ty: 475 };
+        pub(crate) const ITERATIONS: M = M { of: 474, at: 9, ty: 482 };
+        pub(crate) const MBSTAT: M = M { of: 474, at: 10, ty: 481 };
+    }
+
+    /// NCBI-BlastOutput Parameters (SEQUENCE, type 475).
+    pub(crate) mod parameters {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const MATRIX: M = M { of: 475, at: 0, ty: 5 };
+        pub(crate) const EXPECT: M = M { of: 475, at: 1, ty: 50 };
+        pub(crate) const INCLUDE: M = M { of: 475, at: 2, ty: 50 };
+        pub(crate) const SC_MATCH: M = M { of: 475, at: 3, ty: 4 };
+        pub(crate) const SC_MISMATCH: M = M { of: 475, at: 4, ty: 4 };
+        pub(crate) const GAP_OPEN: M = M { of: 475, at: 5, ty: 4 };
+        pub(crate) const GAP_EXTEND: M = M { of: 475, at: 6, ty: 4 };
+        pub(crate) const FILTER: M = M { of: 475, at: 7, ty: 5 };
+        pub(crate) const PATTERN: M = M { of: 475, at: 8, ty: 5 };
+        pub(crate) const ENTREZ_QUERY: M = M { of: 475, at: 9, ty: 5 };
+    }
+
+    /// NCBI-BlastOutput Iteration (SEQUENCE, type 476).
+    pub(crate) mod iteration {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const ITER_NUM: M = M { of: 476, at: 0, ty: 4 };
+        pub(crate) const QUERY_ID: M = M { of: 476, at: 1, ty: 5 };
+        pub(crate) const QUERY_DEF: M = M { of: 476, at: 2, ty: 5 };
+        pub(crate) const QUERY_LEN: M = M { of: 476, at: 3, ty: 4 };
+        pub(crate) const HITS: M = M { of: 476, at: 4, ty: 480 };
+        pub(crate) const STAT: M = M { of: 476, at: 5, ty: 481 };
+        pub(crate) const MESSAGE: M = M { of: 476, at: 6, ty: 5 };
+    }
+
+    /// NCBI-BlastOutput Hit (SEQUENCE, type 477).
+    pub(crate) mod hit {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const NUM: M = M { of: 477, at: 0, ty: 4 };
+        pub(crate) const ID: M = M { of: 477, at: 1, ty: 5 };
+        pub(crate) const DEF: M = M { of: 477, at: 2, ty: 5 };
+        pub(crate) const ACCESSION: M = M { of: 477, at: 3, ty: 5 };
+        pub(crate) const LEN: M = M { of: 477, at: 4, ty: 4 };
+        pub(crate) const HSPS: M = M { of: 477, at: 5, ty: 479 };
+    }
+
+    /// NCBI-BlastOutput Hsp (SEQUENCE, type 478).
+    pub(crate) mod hsp {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const NUM: M = M { of: 478, at: 0, ty: 4 };
+        pub(crate) const BIT_SCORE: M = M { of: 478, at: 1, ty: 50 };
+        pub(crate) const SCORE: M = M { of: 478, at: 2, ty: 50 };
+        pub(crate) const EVALUE: M = M { of: 478, at: 3, ty: 50 };
+        pub(crate) const QUERY_FROM: M = M { of: 478, at: 4, ty: 4 };
+        pub(crate) const QUERY_TO: M = M { of: 478, at: 5, ty: 4 };
+        pub(crate) const HIT_FROM: M = M { of: 478, at: 6, ty: 4 };
+        pub(crate) const HIT_TO: M = M { of: 478, at: 7, ty: 4 };
+        pub(crate) const PATTERN_FROM: M = M { of: 478, at: 8, ty: 4 };
+        pub(crate) const PATTERN_TO: M = M { of: 478, at: 9, ty: 4 };
+        pub(crate) const QUERY_FRAME: M = M { of: 478, at: 10, ty: 4 };
+        pub(crate) const HIT_FRAME: M = M { of: 478, at: 11, ty: 4 };
+        pub(crate) const IDENTITY: M = M { of: 478, at: 12, ty: 4 };
+        pub(crate) const POSITIVE: M = M { of: 478, at: 13, ty: 4 };
+        pub(crate) const GAPS: M = M { of: 478, at: 14, ty: 4 };
+        pub(crate) const ALIGN_LEN: M = M { of: 478, at: 15, ty: 4 };
+        pub(crate) const DENSITY: M = M { of: 478, at: 16, ty: 4 };
+        pub(crate) const QSEQ: M = M { of: 478, at: 17, ty: 5 };
+        pub(crate) const HSEQ: M = M { of: 478, at: 18, ty: 5 };
+        pub(crate) const MIDLINE: M = M { of: 478, at: 19, ty: 5 };
+    }
+
+    /// NCBI-BlastOutput Statistics (SEQUENCE, type 481).
+    pub(crate) mod statistics {
+        use crate::report::serial::asn_types::M;
+        pub(crate) const DB_NUM: M = M { of: 481, at: 0, ty: 4 };
+        pub(crate) const DB_LEN: M = M { of: 481, at: 1, ty: 16 };
+        pub(crate) const HSP_LEN: M = M { of: 481, at: 2, ty: 4 };
+        pub(crate) const EFF_SPACE: M = M { of: 481, at: 3, ty: 50 };
+        pub(crate) const KAPPA: M = M { of: 481, at: 4, ty: 50 };
+        pub(crate) const LAMBDA: M = M { of: 481, at: 5, ty: 50 };
+        pub(crate) const ENTROPY: M = M { of: 481, at: 6, ty: 50 };
+    }
 }
 
 /// Every name of the table, once.
-pub(crate) const NAMES: &str = "PssmWithParametersNCBI-ScoreMatpssmparamsPssmTRUEisProteinidentifiernumRowsnumColumnsrowLabelsFALSEbyRowqueryintermediateDatafinalDataObject-idNCBI-GeneralidstrSeq-entryNCBI-SeqsetseqsetBioseqNCBI-SequencedescrinstannotSeq-idNCBI-Seqloclocalgibbsqgibbmtgiimgenbankemblpirswissprotpatentothergeneralgiddbjprfpdbtpgtpetpdgpipenamed-annot-trackGiimport-iddbreleaseTextseq-idnameaccessionversionPatent-seq-idseqidcitId-patNCBI-Bibliocountrydoc-typenumberapp-numberDbtagtagPDB-seq-idmol32chainrelchain-idPDB-mol-idDatestdDate-stdyearmonthdayseasonhourminutesecondSeq-descrSeqdescmol-typemodifmethodtitleorgcommentnummaplocpubregionuserspdbxrefcreate-dateupdate-datehetsourcemolinfomodelevGIBB-molunknowngenomicpre-mRNAmRNArRNAtRNAsnRNAscRNApeptideother-geneticgenomic-mRNAGIBB-moddnarnaextrachromplasmidmitochondrialchloroplastkinetoplastcyanellesyntheticrecombinantpartialcompletemutagennatmuttransposoninsertion-seqno-leftno-rightmacronuclearproviraleststssurveychromoplastgenemaprestmapphysmapGIBB-methodconcept-transseq-peptbothseq-pept-overlapseq-pept-homolconcept-trans-aOrg-refNCBI-OrganismtaxnamecommonmodsynorgnameOrgNameattriblineagegcodemgcodedivpgcodeBinomialOrgNamegenusspeciessubspeciesMultiOrgNamePartialOrgNameTaxElementfixed-levellevelfamilyorderclassbinomialvirushybridnamedhybridOrgModsubtypesubnamestrainsubstraintypevarietyserotypeserogroupserovarcultivarpathovarchemovarbiovarbiotypegroupsubgroupisolateacronymdosagenat-hostsub-speciesspecimen-voucherauthorityformaforma-specialisecotypesynonymanamorphteleomorphbreedgb-acronymgb-anamorphgb-synonymculture-collectionbio-materialmetagenome-sourcetype-materialnomenclatureold-lineageold-nameNumberingcontenumrefrealNum-cont1refnumhas-zeroascendingNum-enumnamesNum-refalignsnot-setsourcesSeq-alignNCBI-SeqaligndimscoresegsboundsextglobaldiagsdiscScorevalueintDense-diag2idsstartslenstrandsscoresNa-strandplusminusboth-revDense-segnumseglensStd-seglocSeq-locnullemptywholepacked-intpntpacked-pntmixequivbondfeatSeq-intervalfromtostrandfuzz-fromfuzz-toInt-fuzzp-mrangepctlimaltmaxminunkgtlttrtlcirclePacked-seqintSeq-pointpointfuzzPacked-seqpntpointsSeq-loc-mixSeq-loc-equivSeq-bondabFeat-idNCBI-SeqfeatgibbPacked-segpresentSeq-align-setSpliced-segproduct-idgenomic-idproduct-strandgenomic-strandproduct-typeexonspoly-aproduct-lengthmodifierstranscriptproteinSpliced-exonproduct-startproduct-endgenomic-startgenomic-endpartsacceptor-before-exondonor-after-exonProduct-posnucposprotposProt-posamin0frameSpliced-exon-chunkmatchmismatchdiagproduct-insgenomic-insScore-setSplice-sitebasesUser-objectdataUser-fieldlabelboolosobjectstrsintsrealsossfieldsobjectsSpliced-seg-modifierstart-codon-foundstop-codon-foundSparse-segmaster-idrowsrow-scoresSparse-alignfirst-idsecond-idfirst-startssecond-startssecond-strandsseg-scoresSparse-seg-extindexdendiagdensegpackedsplicedsparseNum-realunitsPIR-blockPIR-Generalhad-puncthostsummarygeneticincludesplacementsuperfamilykeywordscross-referencedateseq-rawseqrefGB-blockGenBank-Generalextra-accessionsoriginentry-datetaxonomyPubdescfignumexcalign-groupreftypePub-equivNCBI-PubPubgensubmedlinemuidarticlejournalbookprocpat-idmanpmidCit-genauthorsvolumeissuepagesserial-numberAuth-listaffilAuthorroleis-corrPerson-iddbtagmlconsortiumName-stdlastfirstmiddlefullinitialssuffixprimarysecondarycompilereditorpatent-assigneetranslatorAffilcitystreetemailfaxphonepostal-codeTitletsubtransjtaiso-jtaml-jtacodenissnabrisbnPubMedIdCit-subimpmediumImprintsectioncprtpart-sup\"ENG\"languageprepubpart-supiretractpubstatushistorysubmittedin-pressCitRetractexpretractednoticein-errorerratumPubStatusreceivedacceptedepublishppublishrevisedpmcpmcrpubmedpubmedraheadofprintpremedlinePubStatusDateSetPubStatusDatepapertapefloppyMedline-entryNCBI-Medlineuidemabstractmeshsubstancexrefidnumgenepub-typemlfieldstatusCit-artCit-jourCit-bookcollCit-procmeetMeetingplaceArticleIdSetArticleIddoipiipmcidpmcpidpmpidMedlineUIDDOIPIIPmcIDPmcPidPmPidMedline-meshmptermqualMedline-qualsubhMedline-rnnameonlycasecMedline-sicarbbankhdbhgmlmimmsdprfseqdbpsdgdbMedline-fieldDocRefncbigipublisherCit-patdate-issueapp-dateapplicantsassigneespriorityPatent-priorityCit-letman-idmanuscriptletterthesissitesfeatsno-targetSP-blockSP-Generalextra-accimethplasnmdbrefcreatedsequpdannotupdstandardprelimEMBL-blockEMBL-Generalcreation-dateunannotatedfuninvmamphgplnpriprorodunavrlvrtpatEMBL-xrefdbnameEMBL-dbnamecodegeninfoepdecdtfdflybaseprositeenzymeecoseqhivPRF-blockPRF-Generalextra-srcPRF-ExtraSrcpartstatetaxonPDB-blockPDB-Generaldepositioncompoundexp-methodreplacePDB-replaceHeterogenBioSourceNCBI-BioSourcegenomeis-focuspcr-primersmitochondrionplastidvirionnucleomorphapicoplastleucoplastproplastidendogenous-virushydrogenosomechromosomechromatophoreplasmid-in-mitochondrionplasmid-in-plastidnaturalmutartificialSubSourcemapclonesubclonehaplotypegenotypesexcell-linecell-typetissue-typeclone-libdev-stagefrequencygermlinerearrangedlab-hostpop-varianttissue-libplasmid-nametransposon-nameinsertion-seq-nameplastid-namesegmentendogenous-virus-nametransgenicenvironmental-sampleisolation-sourcelat-loncollection-datecollected-byidentified-byfwd-primer-seqrev-primer-seqfwd-primer-namerev-primer-namemetagenomicmating-typelinkage-grouphaplogroupwhole-repliconphenotypealtitudePCRReactionSetPCRReactionforwardreversePCRPrimerSetPCRPrimerPCRPrimerSeqPCRPrimerNameMolInfobiomoltechtechexpcompletenessgbmoltypepre-RNAcRNAsnoRNAtranscribed-RNAncRNAtmRNAderivedhtgs-1htgs-2htgs-3fli-cdnahtgs-0htcwgsbarcodecomposite-wgs-htgstsatargetedno-endshas-lefthas-rightModelEvidenceSupportmrnaidentificationexon-countexon-lengthfull-lengthsupports-all-exon-comboModelEvidenceItemSeq-instreprlengthlineartopologyseq-datahistvirtualrawsegconstconsendeltaaanacirculartandemssdsmixedSeq-dataiupacnaiupacaancbi2nancbi4nancbi8nancbipnancbi8aancbieaancbipaancbistdaagapIUPACnaIUPACaaNCBI2naNCBI4naNCBI8naNCBIpnaNCBI8aaNCBIeaaNCBIpaaNCBIstdaaSeq-gaplinkagelinkage-evidencefragmentshort-armheterochromatincentromeretelomererepeatcontigscaffoldcontaminationunlinkedlinkedLinkage-evidencepaired-endsalign-genusalign-xgenusalign-trnscptwithin-cloneclone-contigstrobeunspecifiedpcrproximity-ligationSeq-extSeg-extRef-extMap-extSeq-featexceptproductlocationexp-evpseudoexcept-textextssupportSeqFeatDatacdregionprotsitersitetxinitpsec-strnon-std-residuebiosrcvariationGene-refNCBI-Genelocusalleledesclocus-tagformal-nameGene-nomenclaturesymbolofficialinterimCdregionorfconflictgapscode-breakstopsonetwothreeGenetic-codesncbieaasncbi8aasncbistdaaCode-breakProt-refNCBI-Proteinactivityprocessedpreproteinmaturesignal-peptidetransit-peptidepropeptideRNA-refNCBI-RNApremsgmiscRNATrna-extcodonanticodonRNA-genqualsRNA-qual-setRNA-qualvalImp-featkeydisulfidethiolesterxlinkthioetheractivebindingcleavageinhibitmodifiedglycosylationmyristoylationmutagenizedmetal-bindingphosphorylationacetylationamidationmethylationhydroxylationsulfatationoxidative-deaminationpyrrolidone-carboxylic-acidgamma-carboxyglutamic-acidblockedlipid-bindingnp-bindingdna-bindingtransmembrane-regionnitrosylationRsite-refNCBI-RsiteTxinitNCBI-TxInitexpressiontxsystemtxdescrtxorgmapping-preciselocation-accurateinittypeevidencepol1pol2pol3bacterialviralorganellesinglemultipleTx-evidenceexp-codephysiologicalexpression-systemlow-prec-datafrom-homologrna-seqrna-sizenp-mapnp-sizepe-seqcDNA-seqpe-mappe-sizepseudo-seqrev-pe-mapin-vitrooocytetransfectionhelixsheetturnClone-reflibraryconcordantuniqueplacement-methodclone-seqend-seqinsert-alignmentfishfingerprintend-seq-insert-alignmentexternalcuratedClone-seq-setClone-seqconfidencealign-idinsertendnohit-repnohitnorepother-chrmmultiple-repmultiplenorepno-hitprototypesupportingsupports-othernon-supportingVariation-refNCBI-Variationparent-idsample-idother-idssynonymsdescriptionpopulation-datavariant-propvalidatedclinical-testallele-originallele-stateallele-frequencyis-ancestral-alleleconsequenceext-locssomatic-originPhenotypeclinical-significanceuntestednon-pathogenicprobable-non-pathogenicprobable-pathogenicpathogenicdrug-responsehistocompatibilitybac-acghcomputationaldigital-arrayexpression-arrayflanking-sequencemaphmcd-analysismlpaoea-assemblyoligo-acghpaired-endqpcrread-depthromart-pcrsagesequence-alignmentsequencingsnp-arraysnp-genoytypingsouthernwesternoptical-mappingPopulation-datapopulationgenotype-frequencychromosomes-testedsample-idsflagsis-default-populationis-minor-alleleis-rare-alleleVariantPropertiesresource-linkgene-locationeffectmappingmap-weightfrequency-based-validationproject-dataquality-checkother-validationpreservedprovisionalhas3DsubmitterLinkoutclinicalgenotypeKitin-genenear-gene-5near-gene-3introndonoracceptorutr-5utr-3in-start-codonin-stop-codonintergenicconserved-noncodingno-changesynonymousnonsensemissenseframeshiftup-regulatordown-regulatorstop-gainstop-losshas-other-snphas-assembly-conflictis-assembly-specificis-uniquely-placedplaced-twice-on-same-chromplaced-twice-on-diff-chrommany-placementsis-mutationabove-5pct-allabove-5pct-1plusabove-1pct-allabove-1pct-1plusin-haplotype-sethas-genotypescontig-allele-missingwithdrawn-by-submitternon-overlapping-allelesstrain-specificgenotype-conflictlikely-artifactsomaticinheritedpaternalmaternalde-novobiparentaluniparentalnot-testedtested-inconclusivenot-reportedhomozygousheterozygoushemizygousnullizygousVariation-instobservationidentitysnvmnpdelinsdelinsmicrosatellitecnvdirect-copyrev-direct-copyinverted-copyeverted-copytranslocationprot-missenseprot-nonsenseprot-neutralprot-silentprot-otherDelta-itemmultipliermultiplier-fuzzmorphactionSeq-literalliteralthisoffsetdel-atins-beforeassertedreferencevariantproductsmosaicindividualallelespackagevariationsnoteuniparental-disomyinstancecomplexphasex-lengthtestsplicingloss-of-heterozygosityExt-locobject-idconditionGb-qualPub-setexperimentalnot-experimentalSeqFeatXrefSeqFeatSupportexperimentinferencemodel-evidenceExperimentSupportcategoryexplanationpmidsdoisEvidenceCategorycoordinatesexistenceInferenceSupportother-typesame-speciesbasissimilar-to-sequencesimilar-to-aasimilar-to-dnasimilar-to-rnasimilar-to-mrnasimiliar-to-estsimilar-to-other-rnaprofilenucleotide-motifprotein-motifab-initio-predictionalignmentEvidenceBasisprogramsaccessionsProgram-idDelta-extDelta-seqSeq-histassemblyreplacesreplaced-bydeletedSeq-hist-recSeq-annotAnnot-idncbiTextannot-idbboneAnnot-descrAnnotdescsrcalignAlign-defalign-typeblocksSeq-graphNCBI-Seqrestitle-xtitle-ycompnumvalgraphReal-graphaxisvaluesInt-graphByte-graphbyteSeq-tableNCBI-SeqTablefeat-typefeat-subtypenum-rowscolumnsSeqTable-columnheaderdefaultsparse-otherSeqTable-column-infofield-idfield-namelocation-idlocation-gilocation-fromlocation-tolocation-strandlocation-fuzz-from-limlocation-fuzz-to-limproduct-giproduct-fromproduct-toproduct-fuzz-from-limproduct-fuzz-to-limid-localxref-id-localdata-imp-keydata-regiondata-cdregion-frameext-typequal-qualqual-valdbxref-dbdbxref-tagSeqTable-multi-datastringbytescommon-stringcommon-bytesbitintervalint-deltaint-scaledreal-scaledbit-bvectorint1int2int8CommonString-tablestringsindexesCommonBytes-tableScaled-int-multi-datamuladdScaled-real-multi-dataBVector-datasizeSeqTable-sparse-indexbit-setindexes-deltabit-set-bvectorSeqTable-single-dataftablelocsseq-tableBioseq-setseq-setnuc-protsegsetconsetpub-setpdb-entrymut-setpop-setphy-seteco-setgen-prod-setwgs-setnamed-annotnamed-annot-prodread-setpaired-end-readssmall-genome-setPssmIntermediateDataresFreqsPerPosweightedResFreqsPerPosfreqRatiosinformationContentgaplessColumnWeightssigmaintervalSizesnumMatchingSeqsnumIndeptObsrPssmFinalDatalambdakappahscalingFactorlambdaUngappedkappaUngappedhUngappedwordScoreThresholdPssmParameterspseudocountrpsdbparamsconstraintsbitScoreThreshbitScoreReportingThreshannotatedSitesFormatRpsDbParametersmatrixNamegapOpengapExtendCoreDefnblocksloopsisDiscontinuousinsertionsCoreBlockstartstopminstartmaxstoppropertyBlockPropertyintvaluetextvalueunassignedthresholdminscoremaxscoremeanscorevarianceis-optionalLoopConstraintminlength100000maxlengthSite-annot-setSite-annotstartPositionstopPositionaliasesmotifmotifuseBlast-db-mask-infoNCBI-BlastDLalgo-idalgo-programalgo-optionsmasksBlast-filter-programdustwindowmaskerBlast-mask-listmoreBlast-def-line-setBlast-def-linetaxidmembershipslinksother-infoBlast4-archiveNCBI-Blast4requestresultsmessagesBlast4-requestidentbodyBlast4-request-bodyfinish-paramsget-databasesget-matricesget-parametersget-paramsetsget-programsget-search-resultsget-sequencesqueue-searchget-request-infoget-sequence-partsget-windowmasked-taxidsget-protocol-infoget-search-infoget-databases-exBlast4-finish-params-requestprogramserviceparamsetBlast4-parametersBlast4-parameterBlast4-valuebig-integerbioseqbooleancutoffintegermatrixseq-alignseq-idseq-locstrand-typebig-integer-listbioseq-listboolean-listcutoff-listinteger-listmatrix-listreal-listseq-align-listseq-id-listseq-loc-liststrand-type-liststring-listbioseq-setseq-align-setquery-maskBlast4-cutoffe-valueraw-scoreBlast4-strand-typeforward-strandreverse-strandboth-strandsBlast4-masklocationsBlast4-frame-typenotsetplus1plus2plus3minus1minus2minus3Blast4-get-search-results-requestrequest-idresult-typesBlast4-get-sequences-requestdatabaseseq-idsskip-seq-datatarget-onlyBlast4-databaseBlast4-residue-typenucleotideBlast4-queue-search-requestqueriessubjectalgorithm-optionsprogram-optionsformat-optionsBlast4-queriesBlast4-subjectsequencesBlast4-get-request-info-requestBlast4-get-seq-parts-requestseq-locationsBlast4-get-protocol-info-requestBlast4-get-search-info-requestinfoBlast4-get-databases-ex-requestBlast4-get-search-results-replyalignmentsphi-alignmentska-blockssearch-statssimple-resultsBlast4-phi-alignmentsnum-alignmentsseq-locsBlast4-ka-blockkgappedBlast4-simple-resultsall-alignmentsBlast4-alignments-for-queryquery-idBlast4-simple-alignmentsubject-idbit-scorenum-identitiesnum-indelsfull-query-rangefull-subject-rangeBlast4-rangeBlast4-errormessageBlast4-get-search-strategy-reply";
+pub(crate) const NAMES: &str = "PssmWithParametersNCBI-ScoreMatpssmparamsPssmTRUEisProteinidentifiernumRowsnumColumnsrowLabelsFALSEbyRowqueryintermediateDatafinalDataObject-idNCBI-GeneralidstrSeq-entryNCBI-SeqsetseqsetBioseqNCBI-SequencedescrinstannotSeq-idNCBI-Seqloclocalgibbsqgibbmtgiimgenbankemblpirswissprotpatentothergeneralgiddbjprfpdbtpgtpetpdgpipenamed-annot-trackGiimport-iddbreleaseTextseq-idnameaccessionversionPatent-seq-idseqidcitId-patNCBI-Bibliocountrydoc-typenumberapp-numberDbtagtagPDB-seq-idmol32chainrelchain-idPDB-mol-idDatestdDate-stdyearmonthdayseasonhourminutesecondSeq-descrSeqdescmol-typemodifmethodtitleorgcommentnummaplocpubregionuserspdbxrefcreate-dateupdate-datehetsourcemolinfomodelevGIBB-molunknowngenomicpre-mRNAmRNArRNAtRNAsnRNAscRNApeptideother-geneticgenomic-mRNAGIBB-moddnarnaextrachromplasmidmitochondrialchloroplastkinetoplastcyanellesyntheticrecombinantpartialcompletemutagennatmuttransposoninsertion-seqno-leftno-rightmacronuclearproviraleststssurveychromoplastgenemaprestmapphysmapGIBB-methodconcept-transseq-peptbothseq-pept-overlapseq-pept-homolconcept-trans-aOrg-refNCBI-OrganismtaxnamecommonmodsynorgnameOrgNameattriblineagegcodemgcodedivpgcodeBinomialOrgNamegenusspeciessubspeciesMultiOrgNamePartialOrgNameTaxElementfixed-levellevelfamilyorderclassbinomialvirushybridnamedhybridOrgModsubtypesubnamestrainsubstraintypevarietyserotypeserogroupserovarcultivarpathovarchemovarbiovarbiotypegroupsubgroupisolateacronymdosagenat-hostsub-speciesspecimen-voucherauthorityformaforma-specialisecotypesynonymanamorphteleomorphbreedgb-acronymgb-anamorphgb-synonymculture-collectionbio-materialmetagenome-sourcetype-materialnomenclatureold-lineageold-nameNumberingcontenumrefrealNum-cont1refnumhas-zeroascendingNum-enumnamesNum-refalignsnot-setsourcesSeq-alignNCBI-SeqaligndimscoresegsboundsextglobaldiagsdiscScorevalueintDense-diag2idsstartslenstrandsscoresNa-strandplusminusboth-revDense-segnumseglensStd-seglocSeq-locnullemptywholepacked-intpntpacked-pntmixequivbondfeatSeq-intervalfromtostrandfuzz-fromfuzz-toInt-fuzzp-mrangepctlimaltmaxminunkgtlttrtlcirclePacked-seqintSeq-pointpointfuzzPacked-seqpntpointsSeq-loc-mixSeq-loc-equivSeq-bondabFeat-idNCBI-SeqfeatgibbPacked-segpresentSeq-align-setSpliced-segproduct-idgenomic-idproduct-strandgenomic-strandproduct-typeexonspoly-aproduct-lengthmodifierstranscriptproteinSpliced-exonproduct-startproduct-endgenomic-startgenomic-endpartsacceptor-before-exondonor-after-exonProduct-posnucposprotposProt-posamin0frameSpliced-exon-chunkmatchmismatchdiagproduct-insgenomic-insScore-setSplice-sitebasesUser-objectdataUser-fieldlabelboolosobjectstrsintsrealsossfieldsobjectsSpliced-seg-modifierstart-codon-foundstop-codon-foundSparse-segmaster-idrowsrow-scoresSparse-alignfirst-idsecond-idfirst-startssecond-startssecond-strandsseg-scoresSparse-seg-extindexdendiagdensegpackedsplicedsparseNum-realunitsPIR-blockPIR-Generalhad-puncthostsummarygeneticincludesplacementsuperfamilykeywordscross-referencedateseq-rawseqrefGB-blockGenBank-Generalextra-accessionsoriginentry-datetaxonomyPubdescfignumexcalign-groupreftypePub-equivNCBI-PubPubgensubmedlinemuidarticlejournalbookprocpat-idmanpmidCit-genauthorsvolumeissuepagesserial-numberAuth-listaffilAuthorroleis-corrPerson-iddbtagmlconsortiumName-stdlastfirstmiddlefullinitialssuffixprimarysecondarycompilereditorpatent-assigneetranslatorAffilcitystreetemailfaxphonepostal-codeTitletsubtransjtaiso-jtaml-jtacodenissnabrisbnPubMedIdCit-subimpmediumImprintsectioncprtpart-sup\"ENG\"languageprepubpart-supiretractpubstatushistorysubmittedin-pressCitRetractexpretractednoticein-errorerratumPubStatusreceivedacceptedepublishppublishrevisedpmcpmcrpubmedpubmedraheadofprintpremedlinePubStatusDateSetPubStatusDatepapertapefloppyMedline-entryNCBI-Medlineuidemabstractmeshsubstancexrefidnumgenepub-typemlfieldstatusCit-artCit-jourCit-bookcollCit-procmeetMeetingplaceArticleIdSetArticleIddoipiipmcidpmcpidpmpidMedlineUIDDOIPIIPmcIDPmcPidPmPidMedline-meshmptermqualMedline-qualsubhMedline-rnnameonlycasecMedline-sicarbbankhdbhgmlmimmsdprfseqdbpsdgdbMedline-fieldDocRefncbigipublisherCit-patdate-issueapp-dateapplicantsassigneespriorityPatent-priorityCit-letman-idmanuscriptletterthesissitesfeatsno-targetSP-blockSP-Generalextra-accimethplasnmdbrefcreatedsequpdannotupdstandardprelimEMBL-blockEMBL-Generalcreation-dateunannotatedfuninvmamphgplnpriprorodunavrlvrtpatEMBL-xrefdbnameEMBL-dbnamecodegeninfoepdecdtfdflybaseprositeenzymeecoseqhivPRF-blockPRF-Generalextra-srcPRF-ExtraSrcpartstatetaxonPDB-blockPDB-Generaldepositioncompoundexp-methodreplacePDB-replaceHeterogenBioSourceNCBI-BioSourcegenomeis-focuspcr-primersmitochondrionplastidvirionnucleomorphapicoplastleucoplastproplastidendogenous-virushydrogenosomechromosomechromatophoreplasmid-in-mitochondrionplasmid-in-plastidnaturalmutartificialSubSourcemapclonesubclonehaplotypegenotypesexcell-linecell-typetissue-typeclone-libdev-stagefrequencygermlinerearrangedlab-hostpop-varianttissue-libplasmid-nametransposon-nameinsertion-seq-nameplastid-namesegmentendogenous-virus-nametransgenicenvironmental-sampleisolation-sourcelat-loncollection-datecollected-byidentified-byfwd-primer-seqrev-primer-seqfwd-primer-namerev-primer-namemetagenomicmating-typelinkage-grouphaplogroupwhole-repliconphenotypealtitudePCRReactionSetPCRReactionforwardreversePCRPrimerSetPCRPrimerPCRPrimerSeqPCRPrimerNameMolInfobiomoltechtechexpcompletenessgbmoltypepre-RNAcRNAsnoRNAtranscribed-RNAncRNAtmRNAderivedhtgs-1htgs-2htgs-3fli-cdnahtgs-0htcwgsbarcodecomposite-wgs-htgstsatargetedno-endshas-lefthas-rightModelEvidenceSupportmrnaidentificationexon-countexon-lengthfull-lengthsupports-all-exon-comboModelEvidenceItemSeq-instreprlengthlineartopologyseq-datahistvirtualrawsegconstconsendeltaaanacirculartandemssdsmixedSeq-dataiupacnaiupacaancbi2nancbi4nancbi8nancbipnancbi8aancbieaancbipaancbistdaagapIUPACnaIUPACaaNCBI2naNCBI4naNCBI8naNCBIpnaNCBI8aaNCBIeaaNCBIpaaNCBIstdaaSeq-gaplinkagelinkage-evidencefragmentshort-armheterochromatincentromeretelomererepeatcontigscaffoldcontaminationunlinkedlinkedLinkage-evidencepaired-endsalign-genusalign-xgenusalign-trnscptwithin-cloneclone-contigstrobeunspecifiedpcrproximity-ligationSeq-extSeg-extRef-extMap-extSeq-featexceptproductlocationexp-evpseudoexcept-textextssupportSeqFeatDatacdregionprotsitersitetxinitpsec-strnon-std-residuebiosrcvariationGene-refNCBI-Genelocusalleledesclocus-tagformal-nameGene-nomenclaturesymbolofficialinterimCdregionorfconflictgapscode-breakstopsonetwothreeGenetic-codesncbieaasncbi8aasncbistdaaCode-breakProt-refNCBI-Proteinactivityprocessedpreproteinmaturesignal-peptidetransit-peptidepropeptideRNA-refNCBI-RNApremsgmiscRNATrna-extcodonanticodonRNA-genqualsRNA-qual-setRNA-qualvalImp-featkeydisulfidethiolesterxlinkthioetheractivebindingcleavageinhibitmodifiedglycosylationmyristoylationmutagenizedmetal-bindingphosphorylationacetylationamidationmethylationhydroxylationsulfatationoxidative-deaminationpyrrolidone-carboxylic-acidgamma-carboxyglutamic-acidblockedlipid-bindingnp-bindingdna-bindingtransmembrane-regionnitrosylationRsite-refNCBI-RsiteTxinitNCBI-TxInitexpressiontxsystemtxdescrtxorgmapping-preciselocation-accurateinittypeevidencepol1pol2pol3bacterialviralorganellesinglemultipleTx-evidenceexp-codephysiologicalexpression-systemlow-prec-datafrom-homologrna-seqrna-sizenp-mapnp-sizepe-seqcDNA-seqpe-mappe-sizepseudo-seqrev-pe-mapin-vitrooocytetransfectionhelixsheetturnClone-reflibraryconcordantuniqueplacement-methodclone-seqend-seqinsert-alignmentfishfingerprintend-seq-insert-alignmentexternalcuratedClone-seq-setClone-seqconfidencealign-idinsertendnohit-repnohitnorepother-chrmmultiple-repmultiplenorepno-hitprototypesupportingsupports-othernon-supportingVariation-refNCBI-Variationparent-idsample-idother-idssynonymsdescriptionpopulation-datavariant-propvalidatedclinical-testallele-originallele-stateallele-frequencyis-ancestral-alleleconsequenceext-locssomatic-originPhenotypeclinical-significanceuntestednon-pathogenicprobable-non-pathogenicprobable-pathogenicpathogenicdrug-responsehistocompatibilitybac-acghcomputationaldigital-arrayexpression-arrayflanking-sequencemaphmcd-analysismlpaoea-assemblyoligo-acghpaired-endqpcrread-depthromart-pcrsagesequence-alignmentsequencingsnp-arraysnp-genoytypingsouthernwesternoptical-mappingPopulation-datapopulationgenotype-frequencychromosomes-testedsample-idsflagsis-default-populationis-minor-alleleis-rare-alleleVariantPropertiesresource-linkgene-locationeffectmappingmap-weightfrequency-based-validationproject-dataquality-checkother-validationpreservedprovisionalhas3DsubmitterLinkoutclinicalgenotypeKitin-genenear-gene-5near-gene-3introndonoracceptorutr-5utr-3in-start-codonin-stop-codonintergenicconserved-noncodingno-changesynonymousnonsensemissenseframeshiftup-regulatordown-regulatorstop-gainstop-losshas-other-snphas-assembly-conflictis-assembly-specificis-uniquely-placedplaced-twice-on-same-chromplaced-twice-on-diff-chrommany-placementsis-mutationabove-5pct-allabove-5pct-1plusabove-1pct-allabove-1pct-1plusin-haplotype-sethas-genotypescontig-allele-missingwithdrawn-by-submitternon-overlapping-allelesstrain-specificgenotype-conflictlikely-artifactsomaticinheritedpaternalmaternalde-novobiparentaluniparentalnot-testedtested-inconclusivenot-reportedhomozygousheterozygoushemizygousnullizygousVariation-instobservationidentitysnvmnpdelinsdelinsmicrosatellitecnvdirect-copyrev-direct-copyinverted-copyeverted-copytranslocationprot-missenseprot-nonsenseprot-neutralprot-silentprot-otherDelta-itemmultipliermultiplier-fuzzmorphactionSeq-literalliteralthisoffsetdel-atins-beforeassertedreferencevariantproductsmosaicindividualallelespackagevariationsnoteuniparental-disomyinstancecomplexphasex-lengthtestsplicingloss-of-heterozygosityExt-locobject-idconditionGb-qualPub-setexperimentalnot-experimentalSeqFeatXrefSeqFeatSupportexperimentinferencemodel-evidenceExperimentSupportcategoryexplanationpmidsdoisEvidenceCategorycoordinatesexistenceInferenceSupportother-typesame-speciesbasissimilar-to-sequencesimilar-to-aasimilar-to-dnasimilar-to-rnasimilar-to-mrnasimiliar-to-estsimilar-to-other-rnaprofilenucleotide-motifprotein-motifab-initio-predictionalignmentEvidenceBasisprogramsaccessionsProgram-idDelta-extDelta-seqSeq-histassemblyreplacesreplaced-bydeletedSeq-hist-recSeq-annotAnnot-idncbiTextannot-idbboneAnnot-descrAnnotdescsrcalignAlign-defalign-typeblocksSeq-graphNCBI-Seqrestitle-xtitle-ycompnumvalgraphReal-graphaxisvaluesInt-graphByte-graphbyteSeq-tableNCBI-SeqTablefeat-typefeat-subtypenum-rowscolumnsSeqTable-columnheaderdefaultsparse-otherSeqTable-column-infofield-idfield-namelocation-idlocation-gilocation-fromlocation-tolocation-strandlocation-fuzz-from-limlocation-fuzz-to-limproduct-giproduct-fromproduct-toproduct-fuzz-from-limproduct-fuzz-to-limid-localxref-id-localdata-imp-keydata-regiondata-cdregion-frameext-typequal-qualqual-valdbxref-dbdbxref-tagSeqTable-multi-datastringbytescommon-stringcommon-bytesbitintervalint-deltaint-scaledreal-scaledbit-bvectorint1int2int8CommonString-tablestringsindexesCommonBytes-tableScaled-int-multi-datamuladdScaled-real-multi-dataBVector-datasizeSeqTable-sparse-indexbit-setindexes-deltabit-set-bvectorSeqTable-single-dataftablelocsseq-tableBioseq-setseq-setnuc-protsegsetconsetpub-setpdb-entrymut-setpop-setphy-seteco-setgen-prod-setwgs-setnamed-annotnamed-annot-prodread-setpaired-end-readssmall-genome-setPssmIntermediateDataresFreqsPerPosweightedResFreqsPerPosfreqRatiosinformationContentgaplessColumnWeightssigmaintervalSizesnumMatchingSeqsnumIndeptObsrPssmFinalDatalambdakappahscalingFactorlambdaUngappedkappaUngappedhUngappedwordScoreThresholdPssmParameterspseudocountrpsdbparamsconstraintsbitScoreThreshbitScoreReportingThreshannotatedSitesFormatRpsDbParametersmatrixNamegapOpengapExtendCoreDefnblocksloopsisDiscontinuousinsertionsCoreBlockstartstopminstartmaxstoppropertyBlockPropertyintvaluetextvalueunassignedthresholdminscoremaxscoremeanscorevarianceis-optionalLoopConstraintminlength100000maxlengthSite-annot-setSite-annotstartPositionstopPositionaliasesmotifmotifuseBlast-db-mask-infoNCBI-BlastDLalgo-idalgo-programalgo-optionsmasksBlast-filter-programdustwindowmaskerBlast-mask-listmoreBlast-def-line-setBlast-def-linetaxidmembershipslinksother-infoBlast4-archiveNCBI-Blast4requestresultsmessagesBlast4-requestidentbodyBlast4-request-bodyfinish-paramsget-databasesget-matricesget-parametersget-paramsetsget-programsget-search-resultsget-sequencesqueue-searchget-request-infoget-sequence-partsget-windowmasked-taxidsget-protocol-infoget-search-infoget-databases-exBlast4-finish-params-requestprogramserviceparamsetBlast4-parametersBlast4-parameterBlast4-valuebig-integerbioseqbooleancutoffintegermatrixseq-alignseq-idseq-locstrand-typebig-integer-listbioseq-listboolean-listcutoff-listinteger-listmatrix-listreal-listseq-align-listseq-id-listseq-loc-liststrand-type-liststring-listbioseq-setseq-align-setquery-maskBlast4-cutoffe-valueraw-scoreBlast4-strand-typeforward-strandreverse-strandboth-strandsBlast4-masklocationsBlast4-frame-typenotsetplus1plus2plus3minus1minus2minus3Blast4-get-search-results-requestrequest-idresult-typesBlast4-get-sequences-requestdatabaseseq-idsskip-seq-datatarget-onlyBlast4-databaseBlast4-residue-typenucleotideBlast4-queue-search-requestqueriessubjectalgorithm-optionsprogram-optionsformat-optionsBlast4-queriesBlast4-subjectsequencesBlast4-get-request-info-requestBlast4-get-seq-parts-requestseq-locationsBlast4-get-protocol-info-requestBlast4-get-search-info-requestinfoBlast4-get-databases-ex-requestBlast4-get-search-results-replyalignmentsphi-alignmentska-blockssearch-statssimple-resultsBlast4-phi-alignmentsnum-alignmentsseq-locsBlast4-ka-blockkgappedBlast4-simple-resultsall-alignmentsBlast4-alignments-for-queryquery-idBlast4-simple-alignmentsubject-idbit-scorenum-identitiesnum-indelsfull-query-rangefull-subject-rangeBlast4-rangeBlast4-errormessageBlast4-get-search-strategy-replyGenetic-code-tableSeq-code-setNCBI-SeqCodecodesmapsSeq-code-tableone-letterstart-attablecompsSeq-code-typeiupacaa3Seq-map-tableBlastOutputNCBI-BlastOutputquery-IDquery-defquery-lenquery-seqparamiterationsmbstatParametersexpectincludesc-matchsc-mismatchgap-opengap-extendfilterpatternentrez-queryIterationiter-numhitsstatHitdefhspsHspevaluequery-fromquery-tohit-fromhit-topattern-frompattern-toquery-framehit-framepositivealign-lendensityqseqhseqmidlineStatisticsdb-numdb-lenhsp-leneff-spaceentropy";
 
-pub(crate) static TYPES: [TypeInfo; 465] = [
+pub(crate) static TYPES: [TypeInfo; 483] = [
     // 0: NCBI-ScoreMat PssmWithParameters
     TypeInfo { name: Name(0, 18), module: Name(18, 13), kind: Kind::Sequence(Span(0, 2)) },
     // 1: NCBI-ScoreMat Pssm
@@ -3469,9 +3613,45 @@ pub(crate) static TYPES: [TypeInfo; 465] = [
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 462, set: false, refs: true } },
     // 464: NCBI-Blast4 Blast4-get-search-strategy-reply
     TypeInfo { name: Name(13812, 32), module: Name(12184, 11), kind: Kind::Alias(423) },
+    // 465: NCBI-Seqfeat Genetic-code-table
+    TypeInfo { name: Name(13844, 18), module: Name(2153, 12), kind: Kind::List { element: 249, set: true, refs: true } },
+    // 466: NCBI-SeqCode Seq-code-set
+    TypeInfo { name: Name(13862, 12), module: Name(13874, 12), kind: Kind::Sequence(Span(1130, 2)) },
+    // 467: NCBI-SeqCode Seq-code-table
+    TypeInfo { name: Name(13895, 14), module: Name(13874, 12), kind: Kind::Sequence(Span(1132, 6)) },
+    // 468: NCBI-SeqCode Seq-code-type
+    TypeInfo { name: Name(13937, 13), module: Name(13874, 12), kind: Kind::Enumerated { integer: false, values: Span(809, 11) } },
+    // 469: Seq-code-table.table.E
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Sequence(Span(1138, 2)) },
+    // 470: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 469, set: false, refs: true } },
+    // 471: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 467, set: true, refs: true } },
+    // 472: NCBI-SeqCode Seq-map-table
+    TypeInfo { name: Name(13958, 13), module: Name(13874, 12), kind: Kind::Sequence(Span(1140, 5)) },
+    // 473: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 472, set: true, refs: true } },
+    // 474: NCBI-BlastOutput BlastOutput
+    TypeInfo { name: Name(13971, 11), module: Name(13982, 16), kind: Kind::Sequence(Span(1145, 11)) },
+    // 475: NCBI-BlastOutput Parameters
+    TypeInfo { name: Name(14054, 10), module: Name(13982, 16), kind: Kind::Sequence(Span(1156, 10)) },
+    // 476: NCBI-BlastOutput Iteration
+    TypeInfo { name: Name(14139, 9), module: Name(13982, 16), kind: Kind::Sequence(Span(1166, 7)) },
+    // 477: NCBI-BlastOutput Hit
+    TypeInfo { name: Name(14164, 3), module: Name(13982, 16), kind: Kind::Sequence(Span(1173, 6)) },
+    // 478: NCBI-BlastOutput Hsp
+    TypeInfo { name: Name(14174, 3), module: Name(13982, 16), kind: Kind::Sequence(Span(1179, 20)) },
+    // 479: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 478, set: false, refs: true } },
+    // 480: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 477, set: false, refs: true } },
+    // 481: NCBI-BlastOutput Statistics
+    TypeInfo { name: Name(14296, 10), module: Name(13982, 16), kind: Kind::Sequence(Span(1199, 7)) },
+    // 482: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 476, set: false, refs: true } },
 ];
 
-pub(crate) static MEMBERS: [Member; 1130] = [
+pub(crate) static MEMBERS: [Member; 1206] = [
     Member { name: Name(31, 4), ty: 1, flags: REF, default: None }, // 0: PssmWithParameters.pssm
     Member { name: Name(35, 6), ty: 405, flags: OPTIONAL | REF, default: None }, // 1: PssmWithParameters.params
     Member { name: Name(49, 9), ty: 2, flags: DEFAULT, default: Some(Name(45, 4)) }, // 2: Pssm.isProtein
@@ -4602,9 +4782,85 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(1992, 6), ty: 4, flags: OPTIONAL, default: None }, // 1127: Blast4-range.strand
     Member { name: Name(4363, 4), ty: 4, flags: 0, default: None }, // 1128: Blast4-error.code
     Member { name: Name(13805, 7), ty: 5, flags: OPTIONAL, default: None }, // 1129: Blast4-error.message
+    Member { name: Name(13886, 5), ty: 471, flags: OPTIONAL, default: None }, // 1130: Seq-code-set.codes
+    Member { name: Name(13891, 4), ty: 473, flags: OPTIONAL, default: None }, // 1131: Seq-code-set.maps
+    Member { name: Name(4363, 4), ty: 468, flags: 0, default: None }, // 1132: Seq-code-table.code
+    Member { name: Name(608, 3), ty: 4, flags: 0, default: None }, // 1133: Seq-code-table.num
+    Member { name: Name(13909, 10), ty: 2, flags: 0, default: None }, // 1134: Seq-code-table.one-letter
+    Member { name: Name(13919, 8), ty: 4, flags: DEFAULT, default: Some(Name(2458, 1)) }, // 1135: Seq-code-table.start-at
+    Member { name: Name(13927, 5), ty: 470, flags: 0, default: None }, // 1136: Seq-code-table.table
+    Member { name: Name(13932, 5), ty: 98, flags: OPTIONAL, default: None }, // 1137: Seq-code-table.comps
+    Member { name: Name(6361, 6), ty: 5, flags: 0, default: None }, // 1138: Seq-code-table.table.E.symbol
+    Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 1139: Seq-code-table.table.E.name
+    Member { name: Name(1986, 4), ty: 468, flags: 0, default: None }, // 1140: Seq-map-table.from
+    Member { name: Name(1990, 2), ty: 468, flags: 0, default: None }, // 1141: Seq-map-table.to
+    Member { name: Name(608, 3), ty: 4, flags: 0, default: None }, // 1142: Seq-map-table.num
+    Member { name: Name(13919, 8), ty: 4, flags: DEFAULT, default: Some(Name(2458, 1)) }, // 1143: Seq-map-table.start-at
+    Member { name: Name(13927, 5), ty: 98, flags: 0, default: None }, // 1144: Seq-map-table.table
+    Member { name: Name(12512, 7), ty: 5, flags: 0, default: None }, // 1145: BlastOutput.program
+    Member { name: Name(384, 7), ty: 5, flags: 0, default: None }, // 1146: BlastOutput.version
+    Member { name: Name(9533, 9), ty: 5, flags: 0, default: None }, // 1147: BlastOutput.reference
+    Member { name: Name(352, 2), ty: 5, flags: 0, default: None }, // 1148: BlastOutput.db
+    Member { name: Name(13998, 8), ty: 5, flags: 0, default: None }, // 1149: BlastOutput.query-ID
+    Member { name: Name(14006, 9), ty: 5, flags: 0, default: None }, // 1150: BlastOutput.query-def
+    Member { name: Name(14015, 9), ty: 4, flags: 0, default: None }, // 1151: BlastOutput.query-len
+    Member { name: Name(14024, 9), ty: 5, flags: OPTIONAL, default: None }, // 1152: BlastOutput.query-seq
+    Member { name: Name(14033, 5), ty: 475, flags: REF, default: None }, // 1153: BlastOutput.param
+    Member { name: Name(14038, 10), ty: 482, flags: 0, default: None }, // 1154: BlastOutput.iterations
+    Member { name: Name(14048, 6), ty: 481, flags: OPTIONAL | REF, default: None }, // 1155: BlastOutput.mbstat
+    Member { name: Name(12616, 6), ty: 5, flags: OPTIONAL, default: None }, // 1156: Parameters.matrix
+    Member { name: Name(14064, 6), ty: 50, flags: 0, default: None }, // 1157: Parameters.expect
+    Member { name: Name(14070, 7), ty: 50, flags: OPTIONAL, default: None }, // 1158: Parameters.include
+    Member { name: Name(14077, 8), ty: 4, flags: OPTIONAL, default: None }, // 1159: Parameters.sc-match
+    Member { name: Name(14085, 11), ty: 4, flags: OPTIONAL, default: None }, // 1160: Parameters.sc-mismatch
+    Member { name: Name(14096, 8), ty: 4, flags: 0, default: None }, // 1161: Parameters.gap-open
+    Member { name: Name(14104, 10), ty: 4, flags: 0, default: None }, // 1162: Parameters.gap-extend
+    Member { name: Name(14114, 6), ty: 5, flags: OPTIONAL, default: None }, // 1163: Parameters.filter
+    Member { name: Name(14120, 7), ty: 5, flags: OPTIONAL, default: None }, // 1164: Parameters.pattern
+    Member { name: Name(14127, 12), ty: 5, flags: OPTIONAL, default: None }, // 1165: Parameters.entrez-query
+    Member { name: Name(14148, 8), ty: 4, flags: 0, default: None }, // 1166: Iteration.iter-num
+    Member { name: Name(13998, 8), ty: 5, flags: OPTIONAL, default: None }, // 1167: Iteration.query-ID
+    Member { name: Name(14006, 9), ty: 5, flags: OPTIONAL, default: None }, // 1168: Iteration.query-def
+    Member { name: Name(14015, 9), ty: 4, flags: OPTIONAL, default: None }, // 1169: Iteration.query-len
+    Member { name: Name(14156, 4), ty: 480, flags: OPTIONAL, default: None }, // 1170: Iteration.hits
+    Member { name: Name(14160, 4), ty: 481, flags: OPTIONAL | REF, default: None }, // 1171: Iteration.stat
+    Member { name: Name(13805, 7), ty: 5, flags: OPTIONAL, default: None }, // 1172: Iteration.message
+    Member { name: Name(608, 3), ty: 4, flags: 0, default: None }, // 1173: Hit.num
+    Member { name: Name(155, 2), ty: 5, flags: 0, default: None }, // 1174: Hit.id
+    Member { name: Name(14167, 3), ty: 5, flags: 0, default: None }, // 1175: Hit.def
+    Member { name: Name(375, 9), ty: 5, flags: 0, default: None }, // 1176: Hit.accession
+    Member { name: Name(1843, 3), ty: 4, flags: 0, default: None }, // 1177: Hit.len
+    Member { name: Name(14170, 4), ty: 479, flags: OPTIONAL, default: None }, // 1178: Hit.hsps
+    Member { name: Name(608, 3), ty: 4, flags: 0, default: None }, // 1179: Hsp.num
+    Member { name: Name(13714, 9), ty: 50, flags: 0, default: None }, // 1180: Hsp.bit-score
+    Member { name: Name(1777, 5), ty: 50, flags: 0, default: None }, // 1181: Hsp.score
+    Member { name: Name(14177, 6), ty: 50, flags: 0, default: None }, // 1182: Hsp.evalue
+    Member { name: Name(14183, 10), ty: 4, flags: 0, default: None }, // 1183: Hsp.query-from
+    Member { name: Name(14193, 8), ty: 4, flags: 0, default: None }, // 1184: Hsp.query-to
+    Member { name: Name(14201, 8), ty: 4, flags: 0, default: None }, // 1185: Hsp.hit-from
+    Member { name: Name(14209, 6), ty: 4, flags: 0, default: None }, // 1186: Hsp.hit-to
+    Member { name: Name(14215, 12), ty: 4, flags: OPTIONAL, default: None }, // 1187: Hsp.pattern-from
+    Member { name: Name(14227, 10), ty: 4, flags: OPTIONAL, default: None }, // 1188: Hsp.pattern-to
+    Member { name: Name(14237, 11), ty: 4, flags: OPTIONAL, default: None }, // 1189: Hsp.query-frame
+    Member { name: Name(14248, 9), ty: 4, flags: OPTIONAL, default: None }, // 1190: Hsp.hit-frame
+    Member { name: Name(9269, 8), ty: 4, flags: OPTIONAL, default: None }, // 1191: Hsp.identity
+    Member { name: Name(14257, 8), ty: 4, flags: OPTIONAL, default: None }, // 1192: Hsp.positive
+    Member { name: Name(6401, 4), ty: 4, flags: OPTIONAL, default: None }, // 1193: Hsp.gaps
+    Member { name: Name(14265, 9), ty: 4, flags: OPTIONAL, default: None }, // 1194: Hsp.align-len
+    Member { name: Name(14274, 7), ty: 4, flags: OPTIONAL, default: None }, // 1195: Hsp.density
+    Member { name: Name(14281, 4), ty: 5, flags: 0, default: None }, // 1196: Hsp.qseq
+    Member { name: Name(14285, 4), ty: 5, flags: 0, default: None }, // 1197: Hsp.hseq
+    Member { name: Name(14289, 7), ty: 5, flags: OPTIONAL, default: None }, // 1198: Hsp.midline
+    Member { name: Name(14306, 6), ty: 4, flags: 0, default: None }, // 1199: Statistics.db-num
+    Member { name: Name(14312, 6), ty: 16, flags: 0, default: None }, // 1200: Statistics.db-len
+    Member { name: Name(14318, 7), ty: 4, flags: 0, default: None }, // 1201: Statistics.hsp-len
+    Member { name: Name(14325, 9), ty: 50, flags: 0, default: None }, // 1202: Statistics.eff-space
+    Member { name: Name(11483, 5), ty: 50, flags: 0, default: None }, // 1203: Statistics.kappa
+    Member { name: Name(11477, 6), ty: 50, flags: 0, default: None }, // 1204: Statistics.lambda
+    Member { name: Name(14334, 7), ty: 50, flags: 0, default: None }, // 1205: Statistics.entropy
 ];
 
-pub(crate) static VALUES: [EnumValue; 809] = [
+pub(crate) static VALUES: [EnumValue; 820] = [
     EnumValue { name: Name(691, 7), value: 0 }, // unknown
     EnumValue { name: Name(698, 7), value: 1 }, // genomic
     EnumValue { name: Name(705, 8), value: 2 }, // pre-mRNA
@@ -5414,4 +5670,15 @@ pub(crate) static VALUES: [EnumValue; 809] = [
     EnumValue { name: Name(691, 7), value: 0 }, // unknown
     EnumValue { name: Name(2314, 7), value: 1 }, // protein
     EnumValue { name: Name(13153, 10), value: 2 }, // nucleotide
+    EnumValue { name: Name(5726, 7), value: 1 }, // iupacna
+    EnumValue { name: Name(5733, 7), value: 2 }, // iupacaa
+    EnumValue { name: Name(5740, 7), value: 3 }, // ncbi2na
+    EnumValue { name: Name(5747, 7), value: 4 }, // ncbi4na
+    EnumValue { name: Name(5754, 7), value: 5 }, // ncbi8na
+    EnumValue { name: Name(5761, 7), value: 6 }, // ncbipna
+    EnumValue { name: Name(5768, 7), value: 7 }, // ncbi8aa
+    EnumValue { name: Name(5775, 7), value: 8 }, // ncbieaa
+    EnumValue { name: Name(5782, 7), value: 9 }, // ncbipaa
+    EnumValue { name: Name(13950, 8), value: 10 }, // iupacaa3
+    EnumValue { name: Name(5789, 9), value: 11 }, // ncbistdaa
 ];

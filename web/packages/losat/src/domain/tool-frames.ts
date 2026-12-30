@@ -33,6 +33,19 @@ export type ToolFrame =
   | { readonly number: number; readonly kind: 'end' };
 
 /**
+ * One frame of a file that the run writes in its working directory (reactor/run-directory.ts), numbered apart from the
+ * files of stream 12, in the order that the files begin. Its bytes come while the run goes on, before it is known under
+ * what name the file stays (makeblastdb writes `db.00.nsq` and renames it when the last volume closes) and whether it
+ * stays: the name comes with the end, when the run has ended, and a file that the run removed is dropped.
+ */
+export type DirectoryFrame =
+  | { readonly number: number; readonly kind: 'begin' }
+  | { readonly number: number; readonly kind: 'bytes'; readonly offset: number; readonly bytes: Uint8Array }
+  | { readonly number: number; readonly kind: 'truncate'; readonly length: number }
+  | { readonly number: number; readonly kind: 'end'; readonly name: string }
+  | { readonly number: number; readonly kind: 'drop' };
+
+/**
  * Reads the frame that an `emit` on stream 12 sent. `bytes` of a frame of bytes is a view of `emitted`, which is
  * valid for the call only: `ownedFrame` copies it. A frame that breaks the ABI is an error: fewer than 8 bytes, a kind
  * other than 0 to 3, a name that is not UTF-8, an end with a payload, a frame of bytes with fewer than 8 bytes of

@@ -8,7 +8,7 @@
 import type { DirectoryFile } from 'losat/domain';
 import { splitOptions } from '../domain/argv';
 import type { FieldValue, FormValues } from '../domain/parameters';
-import { buildMaskingArgv, checkArgvWithoutInput, runFileNames } from '../domain/tool-argv';
+import { buildMaskingArgv, checkArgvWithoutInput, runFileNames, toolOptionsSet } from '../domain/tool-argv';
 import { MASKING_TOOLS, maskingOptionParameters, type MaskingTool, type ToolId } from '../domain/tools';
 import type { ToolRequest } from './coordinator';
 import { EMPTY_FASTA_INPUT, FastaToolDraft, type FastaInputState, type FastaToolDraftDeps } from './fasta-tool-draft';
@@ -121,6 +121,14 @@ export class MaskingDraft extends FastaToolDraft<MaskingDraftState> {
 
   holdsInputs(state: MaskingDraftState = this.state.get()): boolean {
     return this.holdsFastaInputs(state);
+  }
+
+  holdsOptions(state: MaskingDraftState = this.state.get()): boolean {
+    const { tool, values, extra, outNames, description } = state;
+    return (
+      this.holdsInputName(state) ||
+      MASKING_TOOLS.some(({ id }) => outNames[id].trim() !== '' || toolOptionsSet(values[id], extra[id], id === tool ? description : undefined))
+    );
   }
 
   // --- what the core asks -------------------------------------------------------------------

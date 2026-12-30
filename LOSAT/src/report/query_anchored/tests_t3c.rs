@@ -105,9 +105,9 @@ fn section(
     line_length: usize,
 ) -> String {
     let mut hsps = if tblastx {
-        Hsps::of_translated_nucleotides()
+        Hsps::of_translated_nucleotides(probe.query.len())
     } else {
-        Hsps::of_translated_query()
+        Hsps::of_translated_query(probe.query.len())
     };
     let mut segments = Segments::default();
     for &(subject, qstart, qend, sstart, send, qframe, sframe, btop) in rows {

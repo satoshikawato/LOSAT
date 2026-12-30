@@ -12,7 +12,8 @@
 //! (makeblastdb's titles and the registry reader), `NStr::Replace` and `NStr::ReplaceInPlace`
 //! (makeblastdb's titles and the report's titles), `NStr::TruncateSpaces` (each `ETrunc`: the
 //! FASTA readers, the argument readers, the format guess), `NStr::IsBlank`, `NStr::StringToBool`
-//! and C's `isspace`.
+//! and C's `isspace`. With them `>>` of a number from a C++ input stream by libstdc++'s rules
+//! (module `istream`: the `.aux` file of a profile database and windowmasker's counts files).
 //!
 //! Not ported: `fConvErr_NoThrow` and the errno bookkeeping of `CS2N_Guard` (a caller that passes
 //! `fConvErr_NoThrow` takes NCBI's 0 for an error itself), the bases other than 10 (but 16 of
@@ -26,6 +27,7 @@
 
 mod data_size;
 mod double;
+pub(crate) mod istream;
 pub(crate) mod mask;
 pub(crate) mod utf8;
 
@@ -266,10 +268,10 @@ fn convert_error(
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:798-873
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:740-759
 // `CTempString::operator[]` gives NUL past the end (tempstr.hpp:341-347): the loop ends there and
-// at an embedded NUL, whose end check (a test of `str[pos]`, lines 603-606) then passes, so
+// at an embedded NUL, whose end check (`str[pos]`, ncbistr.cpp:603-606) then passes, so
 // "12\0x" is 12. A decimal point stops the skipping of trailing spaces, and the end check then
-// fails on it, as on any other byte that is not a space. The errors are thrown at lines 852
-// (overflow), 861 (no digit) and 870 (`CHECK_ENDPTR`).
+// fails on it, as on any other byte that is not a space. The errors are thrown at
+// ncbistr.cpp:852 (overflow), 861 (no digit) and 870 (`CHECK_ENDPTR`).
 const STRING_TO_INT8_OVERFLOW: ThrowSite = convert_site(852, "ncbi::NStr::StringToInt8");
 const STRING_TO_INT8_INVAL: ThrowSite = convert_site(861, "ncbi::NStr::StringToInt8");
 const STRING_TO_INT8_ENDPTR: ThrowSite = convert_site(870, "ncbi::NStr::StringToInt8");
@@ -497,6 +499,17 @@ pub(crate) fn string_to_uint_base(s: &[u8], base: u32) -> Result<u32, NcbiExcept
     let value = string_to_uint8_base(s, base)?;
     u32::try_from(value)
         .map_err(|_| convert_error(s, "unsigned int", "overflow", STRING_TO_UINT_OVERFLOW, 0))
+}
+
+/// [`parse_escapes`] that borrows `str` where it holds no backslash: every escape starts with one
+/// (NCBI's loop copies the string from its last escape to the end, so a string without one is the
+/// result, of which NCBI returns a copy). The archive's import reads a subject's `DefLine` with it
+/// (`report::archive::read::queries`).
+pub(crate) fn parse_escapes_borrowed(str: &[u8]) -> Result<Cow<'_, [u8]>, &'static str> {
+    match find_byte(str, b'\\') {
+        None => Ok(Cow::Borrowed(str)),
+        Some(_) => parse_escapes(str).map(Cow::Owned),
+    }
 }
 
 /// `NStr::ParseEscapes` with its default mode (`eEscSeqRange_Standard`), as makeblastdb's

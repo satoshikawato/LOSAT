@@ -295,6 +295,17 @@ impl HeldCarries {
         kept.get_mut(format).map(std::mem::take).unwrap_or_default()
     }
 
+    /// Whether the calls before kept, for some format, a `Search` with `Hit`s of database `of`:
+    /// `Hit`s of a held report that the walk of that database has yet to load and check.
+    pub(crate) fn keeps_hits(&self, of: HeldOf) -> bool {
+        self.kept
+            .lock()
+            .expect("the kept Searches of the run's formats")
+            .iter()
+            .flatten()
+            .any(|search| search.of == of && !search.hits.is_empty())
+    }
+
     /// Hands the kept `Search`es `searches` of the format at `format` on to the next call.
     pub(crate) fn put_kept(&self, format: usize, searches: Vec<HeldSearch>) {
         let mut kept = self
@@ -305,6 +316,54 @@ impl HeldCarries {
             kept.resize_with(format + 1, Vec::new);
         }
         kept[format] = searches;
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,489-491
+/// The walk of `-db` that a call made before it failed, where its walk makes the report that a
+/// domain section's arrival made before the call's prefetch (`HeldCarry::made_first`): its made
+/// reports and their records (`HitLoads::made`, `ReportedPrefetch::made_records`). With rounds
+/// NCBI formats a batch's domain sections before the batch's round 1 is prefetched, so the
+/// failure of that prefetch, or of a step after it, comes after them; it carries the walk
+/// (`ErrorAfterBatchReports::made_first_walk`) to the section that makes the report
+/// (`psi_round::section_db_walk`).
+pub(crate) struct MadeFirstWalk {
+    pub(crate) made: Vec<HeldMade>,
+    pub(crate) records: Vec<MadeRecord>,
+}
+
+impl MadeFirstWalk {
+    /// The walk of the made reports `made` with their records `records`.
+    #[cold]
+    pub(crate) fn of(made: &[HeldMade], records: &[MadeRecord]) -> Self {
+        MadeFirstWalk {
+            made: made.to_vec(),
+            records: records.to_vec(),
+        }
+    }
+}
+
+/// Copies the walk of a call (its made reports `made` and their records `records`,
+/// [`MadeFirstWalk`]) to `carried` where the rest of the call's prefetch fails: when it is dropped
+/// at the return of an error. The end of a prefetch that succeeds forgets it (`std::mem::forget`),
+/// so that such a call copies nothing.
+pub(crate) struct WalkOnFailure<'w> {
+    pub(crate) made: &'w [HeldMade],
+    pub(crate) records: &'w [MadeRecord],
+    pub(crate) carried: &'w mut Option<MadeFirstWalk>,
+}
+
+impl Drop for WalkOnFailure<'_> {
+    fn drop(&mut self) {
+        *self.carried = Some(MadeFirstWalk::of(self.made, self.records));
+    }
+}
+
+impl std::fmt::Debug for MadeFirstWalk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MadeFirstWalk")
+            .field("made", &self.made)
+            .finish_non_exhaustive()
     }
 }
 
@@ -516,8 +575,7 @@ impl HeldRecords for KeptRecords<'_> {
 
     // The record that the walk made (`made`, also in a report that fails), else the answer's,
     // which `check_held_in` checked is the kept one. A `Hit` without an answer writes as kept (a
-    // run whose formats refuse a lookup that throws loads nothing, `HitLoads::held_unordered`, and
-    // a failed report's `Hit`s read no answer), whatever record it reads here: no other method of
+    // failed report's `Hit`s read no answer), whatever record it reads here: no other method of
     // these records reads it.
     fn record(
         &self,
@@ -684,9 +742,8 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
             .map(|search| records.search(search).1.len())
             .sum();
         // The walk answers each `Hit` of its database in a report that does not fail
-        // (`HitLoads::make_held`) or none of them (`HitLoads::held_unordered`: each writes as
-        // kept); a failed report reads no answer. Answers that cover only some `Hit`s would write
-        // the others as kept.
+        // (`HitLoads::make_held`); a failed report reads no answer. Answers that cover only some
+        // `Hit`s would write the others as kept.
         let covered = made.thrown.is_some()
             || made.answers.is_empty()
             || made.answers.len() == made.hits.len();

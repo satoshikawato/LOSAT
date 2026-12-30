@@ -8,8 +8,10 @@ use super::{
     preliminary::{purge_endpoints, sort_by_score, ungapped, PreliminaryHsp},
     query_setup::{unit_ranges, PreparedQueryBatch},
     reader_batch::{prepare_reader_batch, UnitPrep},
+    results::Hsp,
     seed::{BxLookup, Diagonals},
     split::{self, split_queries, split_sizes, QueryChunk},
+    statistics::{SubjectStatistics, UngappedBuffers},
     subjects::Subjects,
 };
 use anyhow::{ensure, Result};
@@ -49,7 +51,7 @@ pub(crate) trait PreliminarySink {
         Ok(())
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1450-1458
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
     fn preliminary_purge(
         &mut self,
         _oid: usize,
@@ -58,22 +60,9 @@ pub(crate) trait PreliminarySink {
     ) -> Result<()> {
         Ok(())
     }
-    fn subject_start(
-        &mut self,
-        _oid: usize,
-        _batch: &PreparedQueryBatch,
-        _params: &[ContextParameters],
-        _prepared_link: Option<crate::core::link_hsps::LinkCutoffs>,
-    ) -> Result<()> {
-        Ok(())
-    }
-    fn subject(
-        &mut self,
-        _oid: usize,
-        _hsps: &[PreliminaryHsp],
-        _batch: &PreparedQueryBatch,
-        _params: &[ContextParameters],
-    ) -> Result<()> {
+    /// The HSPs of subject `oid` for the HSP stream (`statistics::SubjectStatistics::finish`),
+    /// called in the order of the subjects; a subject without any may be left out.
+    fn subject(&mut self, _oid: usize, _hsps: Vec<Hsp>) -> Result<()> {
         Ok(())
     }
     fn chunk_end(&mut self, _chunk: &QueryChunk, _is_split: bool) -> Result<()> {
@@ -187,9 +176,11 @@ fn x_search_core(
     let longest_subject = subjects.longest_length();
     let numbers = subjects.numbers()?;
     let (db_length, db_count) = (numbers.total, numbers.count);
-    // No NCBI counterpart: decides whether candidate HSPs are copied for the containment callback;
-    // it does not change any value NCBI computes.
-    let x_containment = sink.x_wants_containment();
+    // The statistics' blocks (the Gumbel block's length: `SubjectNumbers::gumbel_total`), and
+    // whether the HSPs before them are copied for the sink's callbacks (no NCBI counterpart: it
+    // changes no value NCBI computes).
+    let statistics =
+        &SubjectStatistics::new(options, numbers.gumbel_total, sink.x_wants_containment());
     use super::x_timing::Batch as XBatch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:138-150
     // NCBI's query splitter reads its sizes (`SBlastSetupData`, `CQuerySplitter`) before the
@@ -301,12 +292,24 @@ fn x_search_core(
         if subjects.is_unreadable() {
             return Err(super::subjects::UnreadableSubjects.into());
         }
+        // The set-up's checks of the subjects come before the search's first read of a sequence,
+        // so before the database's first error (`past_head`; NCBI 2.17.0, case S.bx.q of line
+        // DBID dlz-alias-sl), and before its first request of OIDs, which builds the OID list: a
+        // batch that fails from there on has the lines of the alias files' id lists before its
+        // error (`native::BatchTake::search_started`). rpstblastn's search asks no OIDs.
+        super::parameters::subject_checks(options, numbers)?;
         past_head.set(true);
+        if let Some(db) = subjects
+            .seqdb()
+            .filter(|db| options.rpstblastn.is_none() && !db.first_oid_read_fails())
+        {
+            db.set_up_search_oid_list();
+        }
         let x_t = super::x_timing::lap();
-        // Dispatch point (LOSAT_X_BXKAONCE, in the strict set), taking the blocks: `score_block`'s
+        // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`), taking the blocks: `score_block_for`'s
         // raw blocks, before the lengths, kept for the one chunk of a batch that is not split (the
-        // chunk loop below). No NCBI counterpart.
-        let mut x_raw_params = ka_once_on().then(|| full_params.clone());
+        // chunk loop below; a split batch's chunks compute their own). No NCBI counterpart.
+        let x_raw_params = ka_once_on().then(|| full_params.clone());
         effective_lengths(&full, &mut full_params, options, db_length, db_count, None)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2781-2787
         for (context, p) in full.contexts.iter_mut().zip(&full_params) {
@@ -347,6 +350,8 @@ fn x_search_core(
         super::x_timing::batch(XBatch::Setup, x_t);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:233-236
         let is_split = chunks.len() > 1;
+        // LOSAT_X_BXKAONCE: the raw blocks serve only the one chunk of a batch that is not split.
+        let mut x_raw_params = x_raw_params.filter(|_| !is_split);
         // With a pool of 2+ threads: one job per query chunk instead of one per
         // subject.  NCBI c++/src/algo/blast/api/prelim_stage.cpp:235-271 searches
         // the chunks one after another and only `BlastHSPStreamMerge` relates
@@ -359,8 +364,8 @@ fn x_search_core(
         // exactly as before.
         // Dispatch point (LOSAT_X_BXCHUNKFLOW, in the strict set): where the subject flow would
         // run and there are enough subjects for the pool (x_subject_flow::chunks_in_order), the
-        // chunks stay in the serial chunk loop below, one after another, and the flow searches
-        // each chunk's subjects on all threads.
+        // chunks are not searched side by side here but one after another as one flow of tasks
+        // across the chunks on all threads (below, x_subject_flow::run_chunks).
         let x_t = super::x_timing::lap();
         #[cfg(feature = "parallel")]
         let x_chunks_par = super::runtime::x_bx_par_rule(|| {
@@ -380,6 +385,8 @@ fn x_search_core(
             // their tables on the threads the cap leaves each (x_bx_mem.rs).
             let x_parts =
                 x_bx_mem::build_parts(pool, options, x_cap.is_some(), subjects.len(), false, None);
+            // The capped tasks' scratches of the gapped stage, for all the query's chunks.
+            let x_spare = x_bx_mem::XGappedSpare::default();
             let mut x_next = 0;
             while x_next < chunks.len() {
                 let x_wave = x_cap.map(|(k, _)| x_bx_mem::chunk_wave(pool, k));
@@ -399,8 +406,8 @@ fn x_search_core(
                                 options,
                                 &spaces,
                                 numbers,
-                                x_containment,
-                                x_cap.map(|(_, per_task)| per_task),
+                                statistics,
+                                x_cap.map(|(_, per_task)| (per_task, &x_spare)),
                                 x_parts,
                             )
                         })
@@ -411,25 +418,11 @@ fn x_search_core(
                 // the same order as the serial chunk loop below.
                 for (chunk, computed) in wave_chunks.iter().zip(computed) {
                     sink.chunk_start(chunk)?;
-                    let Some((params, results)) = computed? else {
+                    let Some(results) = computed? else {
                         continue;
                     };
-                    let batch = &chunk.prepared;
-                    let mut kept = results.into_iter().peekable();
-                    for oid in 0..subjects.len() {
-                        let computed = match kept.next_if(|(kept_oid, _)| *kept_oid == oid) {
-                            Some((_, computed)) => computed,
-                            None => SubjectComputation::empty(),
-                        };
-                        sink.subject_start(oid, batch, &params, computed.prepared_link)?;
-                        for (h, contained) in &computed.containment {
-                            sink.containment(h, *contained);
-                        }
-                        let SubjectComputation { raw, purged, .. } = computed;
-                        if options.gapped && !raw.is_empty() {
-                            sink.preliminary_purge(oid, &raw, &purged)?;
-                        }
-                        sink.subject(oid, &purged, batch, &params)?;
+                    for (oid, computed) in results {
+                        computed.hand_to(oid, options, sink)?;
                     }
                     sink.chunk_end(chunk, is_split)?;
                 }
@@ -439,56 +432,56 @@ fn x_search_core(
             chunks
         };
         super::x_timing::batch(XBatch::ChunksPar, x_t);
-        // Dispatch point (LOSAT_X_BXCHUNKCROSS, in the strict set): where the loop below would
-        // search two or more chunks one after another, each with the subject flow, they run as one
-        // flow of tasks across the chunks; each chunk's setup is made by the loop's statements
-        // below, the sink sees the chunks and subjects in the loop's order (x_subject_flow.rs).
+        // LOSAT_X_BXCHUNKFLOW's own path (the chunks it keeps out of the waves above): two or
+        // more chunks searched with the subject flow run as one flow of tasks across the chunks;
+        // each chunk's setup is made by the loop's statements below, the sink sees the chunks and
+        // subjects in the loop's order (x_subject_flow.rs). So the loop below searches two or more
+        // chunks only without a pool (one thread), where no subject flow runs.
         #[cfg(feature = "parallel")]
         let chunks = match x_subject_flow::crosses_chunks(pool, options, subjects, chunks.len()) {
             Some(x_k) => {
-                if x_raw_params.take().is_some() {
-                    crate::utils::xreach::x_reach!("LOSAT_X_BXKAONCE", false);
-                }
                 let x_parts = x_bx_mem::cross_build_parts(pool);
                 let fixed_spaces = &spaces;
                 let x_chunks = &chunks;
-                let x_make =
-                    |c: usize, x_parts: usize| -> Result<Option<x_subject_flow::XChunkSetup>> {
-                        let batch = &x_chunks[c].prepared;
-                        let mut params = score_block_for(batch, options.scoring);
-                        if !params.iter().any(|p| p.valid) {
-                            return Ok(None);
-                        }
-                        let lookup = BxLookup::x_new_in_parts(batch, &params, options, x_parts)?;
-                        let last = batch.contexts.last().expect("BLASTX contexts");
-                        let length = last.offset + last.length;
-                        let table = Diagonals::new(length, options.window_size)?;
-                        let xdrop = subject_parameters(
-                            batch,
-                            &mut params,
-                            options,
-                            numbers,
-                            Some(fixed_spaces),
-                        )?;
-                        Ok(Some(x_subject_flow::XChunkSetup {
-                            params,
-                            lookup,
-                            xdrop,
-                            table,
-                            length,
-                        }))
-                    };
+                let x_make = |c: usize| -> Result<Option<x_subject_flow::XChunkSetup>> {
+                    let batch = &x_chunks[c].prepared;
+                    // The contexts' blocks as a pass on the flow's build board where the table's
+                    // build is one too (`parameters::score_block_for_in`).
+                    let mut params =
+                        super::parameters::score_block_for_in(batch, options.scoring, x_parts > 1);
+                    if !params.iter().any(|p| p.valid) {
+                        return Ok(None);
+                    }
+                    let lookup = BxLookup::x_new_in_parts(batch, &params, options, x_parts)?;
+                    let last = batch.contexts.last().expect("BLASTX contexts");
+                    let length = last.offset + last.length;
+                    // The serial loop's `Diagonals::new` check; each thread makes its table
+                    // when it first searches a task of a chunk of another length.
+                    Diagonals::x_check_length(length, options.window_size)?;
+                    let xdrop = subject_parameters(
+                        batch,
+                        &mut params,
+                        options,
+                        numbers,
+                        Some(fixed_spaces),
+                    )?;
+                    Ok(Some(x_subject_flow::XChunkSetup {
+                        params,
+                        lookup,
+                        xdrop,
+                        length,
+                    }))
+                };
                 let x_t = super::x_timing::lap();
                 x_subject_flow::run_chunks(
                     x_k,
                     x_chunks,
                     &x_make,
-                    x_parts,
                     subjects,
                     options,
                     pool.threads() - 1,
-                    x_bx_mem::diag_keep(options, subjects),
-                    x_containment,
+                    x_bx_mem::diag_keep(),
+                    statistics,
                     x_bx_mem::in_capped_batch(pool),
                     is_split,
                     sink,
@@ -502,7 +495,7 @@ fn x_search_core(
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:237-244
             sink.chunk_start(&chunk)?;
             let batch = &chunk.prepared;
-            // Dispatch point (LOSAT_X_BXKAONCE, in the strict set): the one chunk of a batch that
+            // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`): the one chunk of a batch that
             // is not split is a clone of `full` (`split_queries`) whose contexts' `is_valid` are
             // the raw blocks' `valid` (set above); `score_block` on it would compute the same
             // compositions and so the same Karlin blocks, and `effective_lengths` writes only
@@ -513,16 +506,13 @@ fn x_search_core(
             // NCBI computes the query's score block once in setup, and a chunk's own only for a
             // split query (the loop this is in runs only when `query_splitter->IsQuerySplit()` is true).
             let mut params = match x_raw_params.take() {
-                Some(raw) if !is_split => {
-                    crate::utils::xreach::x_reach!("LOSAT_X_BXKAONCE", true);
+                Some(raw) => {
+                    // Diagnostic (LOSAT_TIMING, `ka_once`): the batch took the kept blocks. No NCBI
+                    // counterpart.
+                    super::x_timing::batch_add(XBatch::KaOnce, 1);
                     raw
                 }
-                other => {
-                    if other.is_some() {
-                        crate::utils::xreach::x_reach!("LOSAT_X_BXKAONCE", false);
-                    }
-                    score_block_for(batch, options.scoring)
-                }
+                None => score_block_for(batch, options.scoring),
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:277-288
             if !params.iter().any(|p| p.valid) {
@@ -561,12 +551,11 @@ fn x_search_core(
             };
             #[cfg(feature = "parallel")]
             let x_flow_k = x_subject_flow::chosen(pool, options, subjects, x_whole);
-            // Dispatch point (LOSAT_X_BXDIAGKEEP, in the strict set): the flow's helpers run on the
-            // tables their threads keep (x_bx_mem.rs); only where the flow searches the subjects
-            // (the waves below then have nothing to do).
+            // LOSAT_X_BXDIAGKEEP (in the strict set: on unless `=0`): the flow's helpers run on the
+            // tables their threads keep (x_bx_mem.rs) wherever the flow searches the subjects (the
+            // waves below, `x_subject_waves`, then have nothing to do).
             #[cfg(feature = "parallel")]
-            let x_keep =
-                pool.enabled() && x_flow_k.is_some() && x_bx_mem::diag_keep(options, subjects);
+            let x_keep = pool.enabled() && x_flow_k.is_some() && x_bx_mem::diag_keep();
             // The loop's own table: where the helpers run on the tables their threads keep, the
             // one this thread keeps too (x_bx_mem.rs `XDiagSlot`), not a new table for every
             // batch or chunk the thread searches.
@@ -598,8 +587,8 @@ fn x_search_core(
             super::x_timing::batch(XBatch::Lookup, x_t);
             // Dispatch point (LOSAT_X_BXSUBJFLOW[=k], in the strict set: on unless `=0`): the
             // subjects as a flow of tasks of k consecutive subjects, handed to the sink in subject
-            // order by this thread
-            // (x_subject_flow.rs); the waves below then have nothing left to do.
+            // order by this thread (x_subject_flow.rs); the waves below (`x_subject_waves`) then
+            // have nothing left to do.
             #[cfg(feature = "parallel")]
             let x_flowed = if let Some(x_k) = x_flow_k {
                 let x_t = super::x_timing::lap();
@@ -633,7 +622,7 @@ fn x_search_core(
                     &mut *diagonals,
                     helper_tables,
                     xdrop,
-                    x_containment,
+                    statistics,
                     x_bx_mem::in_capped_batch(pool) || x_whole.is_some(),
                     sink,
                 )?;
@@ -653,117 +642,22 @@ fn x_search_core(
             } else {
                 subjects.len().div_ceil(wave_size)
             };
-            // The blocks of the serial pass.
-            let mut x_pass = subjects.x_pass();
-            for wave_index in 0..x_waves {
-                let wave_start = wave_index * wave_size;
-                let wave: Vec<usize> =
-                    (wave_start..subjects.len().min(wave_start + wave_size)).collect();
-                // The subjects of a wave that the pool searches,
-                // read before its fork.
-                let x_wave_block = if pool.enabled() {
-                    subjects.x_read_range(wave_start, wave_start + wave.len())?
-                } else {
-                    None
-                };
-                let x_wave_subjects = subjects.x_with_block(x_wave_block.as_ref());
-                let x_t = super::x_timing::lap();
-                // Diagnostic (LOSAT_TIMING): the wave's tasks (x_timing::SubjectWave). No NCBI
-                // counterpart.
-                let x_wave = super::x_timing::SubjectWave::begin();
-                let mut scheduled = {
-                    #[cfg(feature = "parallel")]
-                    {
-                        use rayon::prelude::*;
-                        if pool.enabled() {
-                            pool.install(|| {
-                                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413,1469-1470
-                                // Each worker runs compute_subject for its `X_BX_CHUNK`
-                                // subjects in order; the results are flattened in subject order.
-                                let x_k = X_BX_CHUNK;
-                                wave.par_chunks(x_k)
-                                    .zip(worker_diagonals.par_iter_mut())
-                                    .enumerate()
-                                    .flat_map_iter(|(x_slot, (x_part, scratch))| {
-                                        x_wave.task(|| {
-                                            x_part
-                                                .iter()
-                                                .enumerate()
-                                                .map(|(x_within, &oid)| {
-                                                    debug_assert_eq!(
-                                                        oid,
-                                                        wave_index * wave_size
-                                                            + x_slot * x_k
-                                                            + x_within
-                                                    );
-                                                    compute_subject_any(
-                                                        x_wave_subjects,
-                                                        batch,
-                                                        &params,
-                                                        options,
-                                                        &lookup,
-                                                        scratch,
-                                                        xdrop,
-                                                        oid,
-                                                        x_containment,
-                                                    )
-                                                })
-                                                .collect::<Vec<_>>()
-                                        })
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                        } else {
-                            Vec::new()
-                        }
-                    }
-                    #[cfg(not(feature = "parallel"))]
-                    {
-                        Vec::<Result<SubjectComputation>>::new()
-                    }
-                }
-                .into_iter();
-                x_wave.end();
-                super::x_timing::batch(XBatch::ScanPar, x_t);
-                let x_t_replay = super::x_timing::lap();
-                for &oid in &wave {
-                    let computed = if let Some(computed) = scheduled.next() {
-                        computed?
-                    } else {
-                        let x_t = super::x_timing::lap();
-                        let x_subjects = if x_wave_block.is_some() {
-                            x_wave_subjects
-                        } else {
-                            x_pass.view(oid)?
-                        };
-                        let computed = compute_subject_any(
-                            x_subjects,
-                            batch,
-                            &params,
-                            options,
-                            &lookup,
-                            &mut *diagonals,
-                            xdrop,
-                            oid,
-                            x_containment,
-                        );
-                        super::x_timing::batch(XBatch::ScanInline, x_t);
-                        computed?
-                    };
-                    sink.subject_start(oid, batch, &params, computed.prepared_link)?;
-                    for (h, contained) in &computed.containment {
-                        sink.containment(h, *contained);
-                    }
-                    let SubjectComputation { raw, purged, .. } = computed;
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-899
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:550-552
-                    if options.gapped && !raw.is_empty() {
-                        sink.preliminary_purge(oid, &raw, &purged)?;
-                    }
-                    sink.subject(oid, &purged, batch, &params)?;
-                }
-                super::x_timing::batch(XBatch::Replay, x_t_replay);
-            }
+            x_subject_waves(
+                subjects,
+                batch,
+                &params,
+                options,
+                &lookup,
+                &mut *diagonals,
+                #[cfg(feature = "parallel")]
+                &mut worker_diagonals,
+                xdrop,
+                statistics,
+                pool,
+                x_waves,
+                wave_size,
+                sink,
+            )?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:268-271
             let x_t = super::x_timing::lap();
             sink.chunk_end(&chunk, is_split)?;
@@ -788,6 +682,130 @@ fn x_search_core(
     Ok(())
 }
 
+/// The subject waves of one chunk of `x_search_core`'s chunk loop: the chunk's subjects where the
+/// subject flow did not search them (`x_waves` is 0 where it did), in one serial pass or in waves
+/// on the pool, handed to the sink in subject order. No NCBI counterpart (code layout only): the
+/// function is not inlined, so that its per-subject loop compiles on its own and edits to the
+/// chunk loop do not reshape it.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn x_subject_waves(
+    subjects: Subjects<'_>,
+    batch: &PreparedQueryBatch,
+    params: &[ContextParameters],
+    options: &ResolvedOptions,
+    lookup: &BxLookup,
+    diagonals: &mut Diagonals,
+    #[cfg(feature = "parallel")] worker_diagonals: &mut [Diagonals],
+    xdrop: i32,
+    statistics: &SubjectStatistics,
+    pool: &crate::utils::threading::SearchPool<'_>,
+    x_waves: usize,
+    wave_size: usize,
+    sink: &mut impl PreliminarySink,
+) -> Result<()> {
+    use super::x_timing::Batch as XBatch;
+    // The blocks of the serial pass.
+    let mut x_pass = subjects.x_pass();
+    for wave_index in 0..x_waves {
+        let wave_start = wave_index * wave_size;
+        let wave: Vec<usize> = (wave_start..subjects.len().min(wave_start + wave_size)).collect();
+        // The subjects of a wave that the pool searches,
+        // read before its fork.
+        let x_wave_block = if pool.enabled() {
+            subjects.x_read_range(wave_start, wave_start + wave.len())?
+        } else {
+            None
+        };
+        let x_wave_subjects = subjects.x_with_block(x_wave_block.as_ref());
+        let x_t = super::x_timing::lap();
+        // Diagnostic (LOSAT_TIMING): the wave's tasks (x_timing::SubjectWave). No NCBI
+        // counterpart.
+        let x_wave = super::x_timing::SubjectWave::begin();
+        let mut scheduled = {
+            #[cfg(feature = "parallel")]
+            {
+                use rayon::prelude::*;
+                if pool.enabled() {
+                    pool.install(|| {
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413,1469-1470
+                        // Each worker runs compute_subject for its `X_BX_CHUNK`
+                        // subjects in order; the results are flattened in subject order.
+                        let x_k = X_BX_CHUNK;
+                        wave.par_chunks(x_k)
+                            .zip(worker_diagonals.par_iter_mut())
+                            .enumerate()
+                            .flat_map_iter(|(x_slot, (x_part, scratch))| {
+                                x_wave.task(|| {
+                                    x_part
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(x_within, &oid)| {
+                                            debug_assert_eq!(
+                                                oid,
+                                                wave_index * wave_size + x_slot * x_k + x_within
+                                            );
+                                            compute_subject_any(
+                                                x_wave_subjects,
+                                                batch,
+                                                params,
+                                                options,
+                                                lookup,
+                                                scratch,
+                                                xdrop,
+                                                oid,
+                                                statistics,
+                                            )
+                                        })
+                                        .collect::<Vec<_>>()
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                } else {
+                    Vec::new()
+                }
+            }
+            #[cfg(not(feature = "parallel"))]
+            {
+                Vec::<Result<SubjectComputation>>::new()
+            }
+        }
+        .into_iter();
+        x_wave.end();
+        super::x_timing::batch(XBatch::ScanPar, x_t);
+        let x_t_replay = super::x_timing::lap();
+        for &oid in &wave {
+            let computed = if let Some(computed) = scheduled.next() {
+                computed?
+            } else {
+                let x_t = super::x_timing::lap();
+                let x_subjects = if x_wave_block.is_some() {
+                    x_wave_subjects
+                } else {
+                    x_pass.view(oid)?
+                };
+                let computed = compute_subject_any(
+                    x_subjects,
+                    batch,
+                    params,
+                    options,
+                    lookup,
+                    &mut *diagonals,
+                    xdrop,
+                    oid,
+                    statistics,
+                );
+                super::x_timing::batch(XBatch::ScanInline, x_t);
+                computed?
+            };
+            computed.hand_to(oid, options, sink)?;
+        }
+        super::x_timing::batch(XBatch::Replay, x_t_replay);
+    }
+    Ok(())
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-179
 // Only independent seed/extension state belongs to workers. Existing LOSAT
 // utils::threading owns pool lifetime; all sink state is replayed by input OID.
@@ -798,8 +816,9 @@ fn x_search_core(
 // subject loop. The code is the same; it returns the results instead of writing them to the sink.
 /// Everything the chunk loop computes before it talks to the sink, for one chunk; `None` when no
 /// context of the chunk has valid Karlin parameters (the loop then skips the chunk). `x_par`: the
-/// chunk's subjects as tasks of that many subjects on the pool (`LOSAT_X_BXUNITCAP`'s waves);
-/// `x_parts`: the parts of its lookup table's build (`LOSAT_X_BXBUILDPAR`).
+/// chunk's subjects as tasks of that many subjects on the pool (`LOSAT_X_BXUNITCAP`'s waves), with
+/// the scratches the tasks hand on; `x_parts`: the parts of its lookup table's build
+/// (`LOSAT_X_BXBUILDPAR`).
 #[cfg(feature = "parallel")]
 #[allow(clippy::type_complexity)]
 fn x_compute_chunk(
@@ -808,10 +827,10 @@ fn x_compute_chunk(
     options: &ResolvedOptions,
     fixed_spaces: &[i64],
     numbers: super::parameters::SubjectNumbers,
-    x_containment: bool,
-    x_par: Option<usize>,
+    statistics: &SubjectStatistics,
+    x_par: Option<(usize, &x_bx_mem::XGappedSpare)>,
     x_parts: usize,
-) -> Result<Option<(Vec<ContextParameters>, Vec<(usize, SubjectComputation)>)>> {
+) -> Result<Option<Vec<(usize, SubjectComputation)>>> {
     let batch = &chunk.prepared;
     let mut params = score_block_for(batch, options.scoring);
     if !params.iter().any(|p| p.valid) {
@@ -822,23 +841,15 @@ fn x_compute_chunk(
     if let Some(per_task) = x_par {
         let xdrop = subject_parameters(batch, &mut params, options, numbers, Some(fixed_spaces))?;
         let results = x_bx_mem::chunk_subjects_on_pool(
-            per_task,
-            subjects,
-            batch,
-            &params,
-            options,
-            &lookup,
-            xdrop,
-            x_containment,
+            per_task, subjects, batch, &params, options, &lookup, xdrop, statistics,
         )?;
-        return Ok(Some((params, results)));
+        return Ok(Some(results));
     }
     let mut diagonals = Diagonals::new(last.offset + last.length, options.window_size)?;
     let xdrop = subject_parameters(batch, &mut params, options, numbers, Some(fixed_spaces))?;
     // Only the subjects with something for the sink are kept, by oid: the chunks of a wave are
     // all in memory at once, and a database holds hundreds of thousands of subjects, most
-    // without a hit. The sink gets the others as empty computations (`SubjectComputation::
-    // empty`), so it sees the same calls as from the serial chunk loop.
+    // without a hit; the sink has nothing to do for the others.
     let mut results = Vec::new();
     // The blocks of the chunk's pass.
     let mut x_pass = subjects.x_pass();
@@ -852,24 +863,29 @@ fn x_compute_chunk(
             &mut diagonals,
             xdrop,
             oid,
-            x_containment,
+            statistics,
         )?;
         if !computed.is_empty() {
             results.push((oid, computed));
         }
     }
-    Ok(Some((params, results)))
+    Ok(Some(results))
 }
 
 // `-db_soft_mask` and `-db_hard_mask` (series NP, M4b): the search of a masked database sequence.
 #[path = "search_db_masked.rs"]
 mod db_masked;
 
+/// What the search of one subject gives: the HSPs for the HSP stream (`hsps`), and for a sink that
+/// reads them (`PreliminarySink::x_wants_containment`) the HSPs before the purge of the ones with
+/// common endpoints (`raw`), those after it (`purged`) and the containment tests. Between
+/// `compute_subject_scored` and `finish_computation`, `purged` holds the HSPs and `hsps` nothing.
 struct SubjectComputation {
     raw: Vec<PreliminaryHsp>,
     purged: Vec<PreliminaryHsp>,
     containment: Vec<(PreliminaryHsp, bool)>,
     prepared_link: Option<crate::core::link_hsps::LinkCutoffs>,
+    hsps: Vec<Hsp>,
 }
 
 /// A piece of a database sequence that a search with `-db_soft_mask` or `-db_hard_mask` scans in
@@ -881,27 +897,69 @@ struct SubjectPiece<'a> {
     ranges: Option<&'a [(i32, i32)]>,
 }
 
-#[cfg(feature = "parallel")]
 impl SubjectComputation {
-    /// A subject without anything for the sink (the chunks searched side by side keep only the
-    /// others).
-    fn empty() -> Self {
-        Self {
-            raw: Vec::new(),
-            purged: Vec::new(),
-            containment: Vec::new(),
-            prepared_link: None,
-        }
+    /// Whether the sink has nothing to do for this subject.
+    #[cfg(feature = "parallel")]
+    fn is_empty(&self) -> bool {
+        self.raw.is_empty() && self.containment.is_empty() && self.hsps.is_empty()
     }
 
-    /// Whether the sink would get nothing from this subject but its oid.
-    fn is_empty(&self) -> bool {
-        self.raw.is_empty()
-            && self.purged.is_empty()
-            && self.containment.is_empty()
-            && self.prepared_link.is_none()
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:541-555
+    /// Hands subject `oid` to the sink: the calls of the search's loops for each subject, which
+    /// make them in the order of the subjects.
+    fn hand_to(
+        self,
+        oid: usize,
+        options: &ResolvedOptions,
+        sink: &mut impl PreliminarySink,
+    ) -> Result<()> {
+        for (h, contained) in &self.containment {
+            sink.containment(h, *contained);
+        }
+        if options.gapped && !self.raw.is_empty() {
+            sink.preliminary_purge(oid, &self.raw, &self.purged)?;
+        }
+        if self.hsps.is_empty() {
+            return Ok(());
+        }
+        sink.subject(oid, self.hsps)
     }
 }
+
+/// The steps of a searched subject's HSPs up to the HSP stream
+/// (`statistics::SubjectStatistics::finish`), with the parameters the subject was searched with.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn finish_computation(
+    mut computed: SubjectComputation,
+    subjects: Subjects<'_>,
+    batch: &PreparedQueryBatch,
+    params: &[ContextParameters],
+    options: &ResolvedOptions,
+    oid: usize,
+    statistics: &SubjectStatistics,
+    kept: &mut Option<Box<UngappedBuffers>>,
+) -> Result<SubjectComputation> {
+    if !computed.purged.is_empty() {
+        let hsps = if statistics.observed {
+            computed.purged.clone()
+        } else {
+            std::mem::take(&mut computed.purged)
+        };
+        computed.hsps = statistics.finish(
+            hsps,
+            batch,
+            params,
+            options,
+            subjects.length(oid) as i32,
+            computed.prepared_link,
+            || subjects.encoded(oid),
+            kept,
+        )?;
+    }
+    Ok(computed)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-179
 // Only independent seed/extension state belongs to workers. Existing LOSAT
 // utils::threading owns pool lifetime; all sink state is replayed by input OID.
@@ -982,7 +1040,7 @@ fn compute_subject_any(
     diagonals: &mut Diagonals,
     xdrop: i32,
     oid: usize,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
 ) -> Result<SubjectComputation> {
     if let Some(option_spaces) = batch.subject_option_spaces.as_deref() {
         return compute_own_subject(
@@ -995,10 +1053,10 @@ fn compute_subject_any(
             diagonals,
             xdrop,
             oid,
-            x_containment,
+            statistics,
         );
     }
-    compute_subject_scored(
+    let computed = compute_subject_scored(
         subjects,
         batch,
         params,
@@ -1007,7 +1065,11 @@ fn compute_subject_any(
         diagonals,
         xdrop,
         oid,
-        x_containment,
+        statistics.observed,
+    )?;
+    let kept = &mut diagonals.x_ungapped;
+    finish_computation(
+        computed, subjects, batch, params, options, oid, statistics, kept,
     )
 }
 
@@ -1075,8 +1137,8 @@ fn compute_subject_scored(
 /// [`compute_subject_scored`] with the subject's own parameters where NCBI computes the
 /// statistics of each subject (`parameters::subject_update`, with the whole query's options'
 /// spaces `option_spaces`): a subject with residues, the one NCBI searches (blast_engine.c:1428-
-/// 1432); an empty one keeps the chunk's. The sink computes them again for the e-values of the
-/// subject's HSPs (`Runtime::subject`). Apart from the default path.
+/// 1432), and the e-values of its HSPs read them; an empty one keeps the chunk's. Apart from the
+/// default path.
 #[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -1090,7 +1152,7 @@ fn compute_own_subject(
     diagonals: &mut Diagonals,
     xdrop: i32,
     oid: usize,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
 ) -> Result<SubjectComputation> {
     let length = subjects.length(oid);
     let own = if length > 0 {
@@ -1115,7 +1177,7 @@ fn compute_own_subject(
         diagonals,
         xdrop,
         oid,
-        x_containment,
+        statistics.observed,
     )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1455 (cited at
     // `compute_subject_with`): a reader batch searched in units (`reader_batch.rs`) links with
@@ -1137,7 +1199,10 @@ fn compute_own_subject(
             ));
         }
     }
-    Ok(computed)
+    let kept = &mut diagonals.x_ungapped;
+    finish_computation(
+        computed, subjects, batch, params, options, oid, statistics, kept,
+    )
 }
 
 /// The body of [`compute_subject`] with the matrix of `scoring`: BLOSUM62's stages are today's
@@ -1189,11 +1254,12 @@ fn compute_subject_with<S: super::seed::BxScoring>(
             purged: Vec::new(),
             containment,
             prepared_link: None,
+            hsps: Vec::new(),
         });
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1451-1455
-    // Worker-local cutoff preparation precedes WordFinder as in NCBI; only
-    // adoption/observer notification is replayed on the serial OID collector.
+    // The cutoffs are made before the word finder runs, as in NCBI, by the thread that searches the
+    // subject; `finish_computation` links with them.
     // `db_length` is `BlastSeqSrcGetTotLen` (blast_engine.c:1407), not the statistics' total:
     // `Subjects::total_length`.
     // With the statistics of each subject, `compute_own_subject` makes them again for a reader
@@ -1246,6 +1312,7 @@ fn compute_subject_with<S: super::seed::BxScoring>(
         purged,
         containment,
         prepared_link,
+        hsps: Vec::new(),
     })
 }
 
@@ -1317,6 +1384,7 @@ fn subject_hits_with<S: super::seed::BxScoring>(
         subject_length,
         &initial,
         xdrop,
+        &mut diagonals.x_gapped,
         x_containment,
         containment,
     )? {
@@ -1331,7 +1399,8 @@ fn subject_hits_with<S: super::seed::BxScoring>(
 /// sentinel after them, `subject_length` its length (NCBI's `subject->length`, the chunk's
 /// `Int4`), and the gapped or ungapped HSPs, before (`raw`) and after the purge of the HSPs with
 /// common endpoints and the sort by score (`purged`); `None` where NCBI's insertion of an HSP into
-/// the interval tree never ends (`preliminary::gapped_observed`).
+/// the interval tree never ends (`preliminary::gapped_observed`). `kept` is the worker's scratch of
+/// the gapped stage (`preliminary::XGapped`).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn hits_of_initial<S: super::seed::BxScoring>(
@@ -1343,10 +1412,11 @@ fn hits_of_initial<S: super::seed::BxScoring>(
     subject_length: i32,
     initial: &[super::seed::InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<super::preliminary::XGapped>>,
     x_containment: bool,
     containment: &mut Vec<(PreliminaryHsp, bool)>,
 ) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
-    let raw = if options.gapped {
+    let mut raw = if options.gapped {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3916-3921
         let mut observe = |h: &super::preliminary::PreliminaryHsp, contained: bool| {
             // No NCBI counterpart: the copy is skipped when nothing reads it; it does not
@@ -1364,6 +1434,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
                 subject_length,
                 initial,
                 xdrop,
+                kept,
                 &mut observe,
             )?
         } else {
@@ -1376,6 +1447,7 @@ fn hits_of_initial<S: super::seed::BxScoring>(
                 subject_length,
                 initial,
                 xdrop,
+                kept,
                 &mut observe,
             )?
         };
@@ -1387,7 +1459,12 @@ fn hits_of_initial<S: super::seed::BxScoring>(
         ungapped(batch, initial)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:552-563
-    let mut purged = raw.clone();
+    // The list before the purge is kept only for a sink that reads it.
+    let mut purged = if x_containment {
+        raw.clone()
+    } else {
+        std::mem::take(&mut raw)
+    };
     if options.gapped {
         purge_endpoints(&mut purged);
     } else {
@@ -1410,6 +1487,7 @@ fn one_word_hits(
     length: i32,
     initial: &[super::seed::InitHsp],
     xdrop: i32,
+    kept: &mut Option<Box<super::preliminary::XGapped>>,
     x_containment: bool,
     containment: &mut Vec<(PreliminaryHsp, bool)>,
 ) -> Result<Option<(Vec<PreliminaryHsp>, Vec<PreliminaryHsp>)>> {
@@ -1423,6 +1501,7 @@ fn one_word_hits(
             length,
             initial,
             xdrop,
+            kept,
             x_containment,
             containment,
         )
@@ -1436,6 +1515,7 @@ fn one_word_hits(
             length,
             initial,
             xdrop,
+            kept,
             x_containment,
             containment,
         )
@@ -1446,12 +1526,18 @@ fn one_word_hits(
 // Diagnostic-only host clock/worker identity; never read by search or reporting.
 #[cfg(feature = "blastx-worker-probe")]
 fn worker_probe(event: &str, oid: usize) {
-    let ns = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("host clock after epoch")
-        .as_nanos();
-    crate::utils::threading::probe_write(format!(
-        "[blastx-worker-probe] event={event} oid={oid} thread={:?} ns={ns}\n",
-        std::thread::current().id()
-    ));
+    crate::utils::threading::probe_write(|| {
+        // 0 for a host clock before the epoch: the probe never ends a run.
+        let ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_nanos());
+        format!(
+            "[blastx-worker-probe] event={event} oid={oid} thread={:?} ns={ns}\n",
+            std::thread::current().id()
+        )
+    });
 }
+
+#[cfg(test)]
+#[path = "search_sink_tests.rs"]
+mod sink_tests;

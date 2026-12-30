@@ -57,12 +57,16 @@ fn the_gap_residues_lie_at_their_sides_columns() {
     // Query `XA--K` read from 1: its `-` at positions 2 and 3 lie at columns 1 and 2 (the
     // insertion).
     assert_eq!(
-        stored_gap_columns(b"XA--K", b'-', 1, &ops, RowSide::Query),
+        stored_gap_columns(b"XA--K", b'-', 1, &ops, RowSide::Query)
+            .columns()
+            .collect::<Vec<_>>(),
         [1, 2]
     );
     // Subject residues 0, 9, 0, 5 at columns 0, 1, 3, 4: code 0 at 0 and 3.
     assert_eq!(
-        stored_gap_columns(&[0, 9, 0, 5], 0, 0, &ops, RowSide::Subject),
+        stored_gap_columns(&[0, 9, 0, 5], 0, 0, &ops, RowSide::Subject)
+            .columns()
+            .collect::<Vec<_>>(),
         [0, 3]
     );
     assert!(stored_gap_columns(b"MKVLA", b'-', 0, &ops, RowSide::Query).is_empty());
@@ -143,4 +147,44 @@ fn display_positives_with_ops_treats_end_gaps_as_spaces() {
         ),
         5
     );
+}
+
+// Columns pushed in order make runs (a column next to the last run extends it); `contains`
+// finds a column in its run, and none in the gaps between the runs or past them.
+#[test]
+fn column_runs_merge_adjacent_columns_and_find_them() {
+    let mut runs = ColumnRuns::new();
+    assert!(runs.is_empty() && !runs.contains(0));
+    assert_eq!(runs, std::iter::empty().collect::<ColumnRuns>());
+    runs.push(2);
+    runs.push(3);
+    runs.push_run(4, 600);
+    runs.push(700);
+    runs.push_run(701, 0);
+    assert_eq!(runs, ColumnRuns(Some(Box::new(vec![(2, 602), (700, 1)]))));
+    assert_eq!(runs.columns().count(), 603);
+    for (column, held) in [(0, false), (1, false), (2, true), (603, true), (604, false)] {
+        assert_eq!(runs.contains(column), held, "{column}");
+    }
+    assert!(runs.contains(700) && !runs.contains(699) && !runs.contains(701));
+    assert_eq!(
+        [2, 3, 4, 9].into_iter().collect::<ColumnRuns>(),
+        ColumnRuns(Some(Box::new(vec![(2, 3), (9, 1)])))
+    );
+}
+
+// A row's text keeps the row's buffer where its letters are UTF-8, and is the lossy text of a
+// row with a byte that is not (the bytes of a Bioseq's data that no letter maps, as 0xff).
+#[test]
+fn row_texts_are_the_lossy_text_of_the_rows() {
+    for row in [&b"ARNDxyz*-"[..], b"", &[b'A', 0xff, b'C', 0xc3]] {
+        assert_eq!(
+            row_text(row.to_vec()),
+            String::from_utf8_lossy(row).into_owned()
+        );
+    }
+    let row = b"MKV".to_vec();
+    let pointer = row.as_ptr();
+    let text = row_text(row);
+    assert_eq!(text.as_ptr(), pointer);
 }

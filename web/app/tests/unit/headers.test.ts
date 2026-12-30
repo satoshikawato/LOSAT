@@ -2,7 +2,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
+import { headerRuleErrors, HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
+import { CONTENT_NAMED_FOLDERS } from '../../src/domain/release';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 
@@ -14,13 +15,14 @@ describe('_headers', () => {
     expect(headers['Cross-Origin-Resource-Policy']).toBe('same-origin');
   });
 
-  it('limits every fetch to the site itself and the fetch hosts (docs/web/fetch_design.md), and allows Wasm compilation', () => {
+  it('limits every fetch to the site itself, the fetch hosts (docs/web/fetch_design.md) and Google Analytics (docs/web/analytics.md), and allows Wasm compilation', () => {
     const csp = siteHeaders()['Content-Security-Policy'] ?? '';
     for (const directive of [
       "default-src 'self'",
-      "script-src 'self' 'wasm-unsafe-eval'",
+      "script-src 'self' 'wasm-unsafe-eval' https://*.googletagmanager.com;",
       "worker-src 'self'",
-      "connect-src 'self' https://eutils.ncbi.nlm.nih.gov https://ftp.ncbi.nlm.nih.gov https://www.ebi.ac.uk https://rest.uniprot.org https://ngdc.cncb.ac.cn",
+      "connect-src 'self' https://eutils.ncbi.nlm.nih.gov https://ftp.ncbi.nlm.nih.gov https://www.ebi.ac.uk https://rest.uniprot.org https://ngdc.cncb.ac.cn https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com;",
+      "img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com;",
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'",
@@ -41,17 +43,27 @@ describe('_headers', () => {
       '/engine/losat-web-threads-0123456789abcdef.wasm.gzip',
       '/assets/index-01234567.js',
       '/assets/index-01234567.css',
+      '/assets/inter-latin-400-normal-01234567.woff2',
     ]) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBe('public, max-age=31536000, immutable');
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
 
-    for (const path of ['/', '/index.html', '/manifest.webmanifest', '/fonts/inter/inter-latin-400-normal.woff2']) {
+    // /release.json and /sw.js show a new release: a browser must ask again for them at every use, as Cloudflare says
+    // of a file that no rule names.
+    for (const path of ['/', '/index.html', '/manifest.webmanifest', '/THIRD_PARTY_LICENSES_FONTS.txt', '/release.json', '/sw.js']) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBeUndefined();
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
+  });
+
+  it('marks immutable exactly the folders whose files the page takes as named by their content (a kept release)', () => {
+    const immutable = [...parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))]
+      .filter(([, values]) => values['Cache-Control']?.includes('immutable'))
+      .map(([pattern]) => pattern);
+    expect(immutable).toEqual(CONTENT_NAMED_FOLDERS.map((folder) => `${folder}*`));
   });
 
   // Record DW-58 (docs/losat_web_gui_plan.md): an engine file is gzip data that the loader decompresses (instance.ts,
@@ -75,17 +87,36 @@ describe('_headers', () => {
     const files = readdirSync(PUBLIC_DIR, { recursive: true, encoding: 'utf8' })
       .filter((name) => statSync(join(PUBLIC_DIR, name)).isFile())
       .map((name) => `/${name.split(sep).join('/')}`);
-    expect(files).toContain('/fonts/inter/inter-latin-400-normal.woff2');
+    expect(files).toContain('/manifest.webmanifest');
     for (const path of files) {
       expect(pathHeaders(path)['Cache-Control'] ?? '', path).not.toContain('immutable');
     }
   });
 
-  it('applies the rules that match a path in file order: exact paths and prefixes before a final *', () => {
-    const rules = parseHeadersFile('/*\n  A: 1\n  B: 1\n/x\n  B: 2\n/y/*\n  C: 3\n');
+  it('applies every rule that matches a path: exact paths and prefixes before a final *', () => {
+    const rules = parseHeadersFile('/*\n  A: 1\n/x\n  B: 2\n/y/*\n  C: 3\n');
     expect(pathHeaders('/x', rules)).toEqual({ A: '1', B: '2' });
-    expect(pathHeaders('/x/z', rules)).toEqual({ A: '1', B: '1' });
-    expect(pathHeaders('/y/z', rules)).toEqual({ A: '1', B: '1', C: '3' });
+    expect(pathHeaders('/x/z', rules)).toEqual({ A: '1' });
+    expect(pathHeaders('/y/z', rules)).toEqual({ A: '1', C: '3' });
+  });
+
+  it('finds the rules that Cloudflare reads in another way: a host, a placeholder, a * inside', () => {
+    const errorsOf = (...patterns: string[]) => headerRuleErrors(patterns.map((pattern) => [pattern, {}]));
+    expect(errorsOf('/*', '/x', '/x/*', '/x*')).toEqual([]);
+    for (const pattern of ['https://losat.example/*', '/:page', '/x/*/y', '/x/**']) expect(errorsOf(pattern), pattern).toHaveLength(1);
+  });
+
+  it.each<[string, string, boolean]>([
+    ['/*', '/x', true],
+    ['/x/*', '/*', true],
+    ['/x', '/x*', true],
+    ['/x', '/y', false],
+    ['/x/*', '/y/*', false],
+    ['/x', '/x/*', false],
+    ['/xy', '/x', false],
+  ])('finds a header that two rules give one path, whose values Cloudflare joins: %s and %s', (one, other, same) => {
+    const errors = headerRuleErrors([[one, { A: '1', B: '1' }], [other, { a: '2', C: '1' }]]);
+    expect(errors).toEqual(same ? [`_headers gives A in the rules ${one} and ${other}, which match the same paths`] : []);
   });
 
   it('rejects a header line outside any path rule', () => {

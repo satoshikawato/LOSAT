@@ -1,0 +1,7 @@
+# BLASTP 2.17.0+
+# Query: lcl|zzq other query
+# Database: ../db_search/kb12ic/al1
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+lcl|zzq	AB12	0.000	20	20	0	1	20	1	20	1.30e-13	42.0
+# BLAST processed 1 queries

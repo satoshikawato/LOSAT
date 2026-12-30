@@ -39,10 +39,6 @@ pub(crate) struct ReaderBatchShape {
     /// Karlin block, of which the statistics of each subject take the batch's word cutoff minimum
     /// (`parameters::subject_word_cutoff_min`; empty before the units are prepared).
     pub(crate) batch_contexts: Vec<(usize, bool, KarlinParams)>,
-    /// NCBI's error of the batch's set-up when the score block cannot load the `-matrix` of an
-    /// ungapped search: the message of each query of the batch (`query_setup::unknown_matrix_message`),
-    /// which every unit's preparation raises (`query_setup::prepare_unit_queries`).
-    pub(crate) matrix_error: Option<Arc<str>>,
 }
 
 /// One unit of a reader batch, prepared in phase 1: its queries, translated and filtered, and
@@ -116,9 +112,6 @@ impl ReaderBatchShape {
             word_cutoff_min: None,
             redo_cutoff_min: None,
             batch_contexts: Vec::new(),
-            matrix_error: options
-                .unknown_matrix
-                .then(|| super::query_setup::matrix_error_message(records, options).into()),
         }
     }
 
@@ -144,7 +137,6 @@ impl ReaderBatchShape {
             word_cutoff_min: None,
             redo_cutoff_min: None,
             batch_contexts: Vec::new(),
-            matrix_error: layout.matrix_error.clone(),
         };
         for unit in units {
             shape.batch_contexts.extend(
@@ -185,7 +177,8 @@ impl ReaderBatchShape {
 /// then of the search's first read of the database (a sequence file that cannot be opened,
 /// `Subjects::sequence_file_read_error`; line WQA D10 round 6, review 4 M2), for the caller's
 /// `search_error` (`BatchSetUp::Fails`); `Searched` where the set-up passes with a valid context,
-/// `Unknown` where no context is valid (or the queries or the subjects' numbers cannot be read).
+/// `Unknown` for a `-matrix` that NCBI's tables do not have (or where the queries or the subjects'
+/// numbers cannot be read).
 /// NCBI splits no batch of two queries or more (`split::calculate_num_chunks`), and a refused
 /// batch that is set up holds two (line WQA D10 round 5, 2026-11-20).
 pub(crate) fn set_up_error(
@@ -196,6 +189,11 @@ pub(crate) fn set_up_error(
     subjects: Subjects<'_>,
 ) -> crate::blastinput::query_batch::BatchSetUp {
     use crate::blastinput::query_batch::BatchSetUp;
+    // With a `-matrix` that NCBI's tables do not have, the batch's error or refusal depends on the
+    // letters of every query (`query_setup::prepare_unit_queries`), which `queries` lack.
+    if options.unknown_matrix {
+        return BatchSetUp::Unknown;
+    }
     let Ok(prepared) = prepare_unit_queries(queries, None, options) else {
         return BatchSetUp::Unknown;
     };

@@ -82,6 +82,7 @@ fn a_title_with_a_replaced_byte_is_written_with_a_post() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -253,10 +254,8 @@ fn the_found_queries_bioseqs_stand_by_subject_index() {
             let [(subject, bioseq)] = request.found_subjects else {
                 panic!("{} found", request.found_subjects.len());
             };
-            assert_eq!(
-                (*subject, bioseq.title, bioseq.letters),
-                (0, &b"q1"[..], &b"MKG"[..])
-            );
+            assert_eq!((*subject, bioseq.title), (0, &b"q1"[..]));
+            assert!(matches!(bioseq.letters, BioseqLetters::Ascii(b"MKG")));
             assert!(bioseq.seq_loc.is_none() && bioseq.protein);
             assert_eq!(request.subjects.len(), 2);
         });

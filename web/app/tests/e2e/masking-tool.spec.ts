@@ -17,15 +17,15 @@
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the Masking tab empty, filled and finished, and the makeblastdb tab with the
 // handed-over mask data and its finished run (handover, handover-finished), at 1280 and 390 px in the light and the dark
 // colour scheme (<browser>-ms-<state>-<width>-<scheme>.png), and in Chromium each tool's finished run and hand-over.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { NATIVE } from './support/native';
+import { expectNoMarkWords } from './support/marks';
+import { NATIVE, nativeFolder } from './support/native';
 import { asNative, downloadAll, maskedFiles, nativeRun } from './support/makeblastdb-native';
 import { checked, described, openSearch, openToolTab, waitStatus } from './support/search';
 import { fullPageScreenshot } from './support/screenshot';
@@ -352,8 +352,7 @@ test.describe('Masking tab: each tool run, its output, and its mask data in make
   test.use({ timezoneId: ZONE });
 
   for (const [index, c] of MASKING_CASES.entries()) {
-    test(`${c.label ?? c.tool}: the download is the native command line's bytes, and makeblastdb's database made with its mask data too`, async ({ page, browserName }) => {
-      test.skip(c.folder !== undefined && browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
+    test(`${c.label ?? c.tool}: the download is the native command line's bytes, and makeblastdb's database made with its mask data too`, async ({ page }) => {
       const real = BUILD_HAS_ENGINE && NATIVE !== undefined;
       const external = trackNet(page);
       const fasta = readFileSync(join(LOSAT, 'tests', c.tool, 'in', c.input));
@@ -384,7 +383,7 @@ test.describe('Masking tab: each tool run, its output, and its mask data in make
       }
       if (c.out !== undefined) await page.getByTestId('ms-out').fill(c.out);
       if (folderFile !== undefined) {
-        const work = mkdtempSync(join(tmpdir(), 'losat-ww4e-e2e-'));
+        const work = nativeFolder('losat-ww4e-e2e-');
         try {
           mkdirSync(join(work, c.folder!));
           writeFileSync(join(work, folderFile[0]), folderFile[1]);
@@ -407,8 +406,7 @@ test.describe('Masking tab: each tool run, its output, and its mask data in make
       await expect(page.getByTestId('results-program')).toHaveText(
         { dustmasker: 'DustMasker', segmasker: 'SegMasker', convert2blastmask: 'convert2blastmask' }[c.tool],
       );
-      // Supported runs hide the verification badge (each case's options are in a set that NCBI froze, WW4c).
-      if (real) await expect(page.getByTestId('verification-badge')).toHaveCount(0);
+      await expectNoMarkWords(page, c.tool);
       // The -out file's tab: the option and the name of the file that the run made.
       if (outFile !== undefined) await expect(page.getByTestId('tool-tab-file-0')).toHaveText(`-out ${outFile}`);
       await page.getByTestId(outFile === undefined ? 'tool-tab-stdout' : 'tool-tab-file-0').click();

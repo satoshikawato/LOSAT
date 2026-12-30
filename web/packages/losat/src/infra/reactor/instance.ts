@@ -1,9 +1,11 @@
 // Loading and instantiating the engine modules (docs/web/abi_v2.md §2-§3).
-import { UnavailableError } from '../../ports/engine.js';
+import { failureText } from '../../domain/failure.js';
+import { isUnavailable, UnavailableError } from '../../ports/engine.js';
 import { sha256Hex } from '../digest.js';
 import { ABI_VERSION, ReactorAbi, type AbiExports } from './abi.js';
 import { inspectReactor, type ReactorArtifact } from './artifact.js';
 import type { ReactorAsset } from './assets.js';
+import { EngineDownload, type LoadOptions } from './download.js';
 import type { RunDirectory } from './run-directory.js';
 import { createWasi, type WasiContext } from './wasi.js';
 
@@ -40,18 +42,19 @@ export async function compileReactor(bytes: Uint8Array): Promise<CompiledReactor
  * decompressed stream, so it has none, and no code-cache hit was seen for the earlier `.wasm` form
  * either, from the page or from a loader worker (module-loader.ts; Playwright's Chromium, line NP
  * WW4k, 2026-11-29, probes cc1-cc3). The engine URLs carry their digest and are served `immutable`
- * (public/_headers), so a later visit reads the file from the browser's HTTP cache. A file that cannot
+ * (public/_headers), so a later visit reads the file from the browser's HTTP cache. The
+ * download asks again when it stops (download.ts). A file that cannot
  * be downloaded or is not this release's is an UnavailableError that names the file and why: the
  * browser's own words for a network error ("Failed to fetch", "NetworkError when attempting to fetch
  * resource.", "Load failed") named no file and read as a fault of the inputs that the module was loaded
- * to read (line WQA's sweep, D1, 2026-11-19).
+ * to read (line WQA's sweep, D1, 2026-11-19). `options` (LoadOptions) says who is told how much of
+ * the file came.
  */
-export async function loadReactor(asset: ReactorAsset): Promise<CompiledReactor> {
+export async function loadReactor(asset: ReactorAsset, options: LoadOptions = {}): Promise<CompiledReactor> {
   if (typeof DecompressionStream !== 'function') {
     throw new UnavailableError(`LOSAT could not load its engine file ${asset.url}: this browser cannot decompress gzip (it has no DecompressionStream)`);
   }
-  const response = await fetchAsset(asset);
-  const { module, failure } = decompress(asset, response);
+  const { module, failure } = decompress(asset, new EngineDownload(asset, options));
   const [forCompile, forCheck] = module.tee();
   const compiling = WebAssembly.compileStreaming(new Response(forCompile, { headers: { 'Content-Type': 'application/wasm' } }));
   // Reported below, after the digest check, which comes first.
@@ -60,49 +63,28 @@ export async function loadReactor(asset: ReactorAsset): Promise<CompiledReactor>
   return { module: await compiling, artifact };
 }
 
-async function fetchAsset(asset: ReactorAsset): Promise<Response> {
-  const response = await fetch(asset.url).catch((error: unknown) => {
-    throw notDownloaded(asset, 'network error', error);
-  });
-  if (!response.ok) throw notDownloaded(asset, `HTTP ${response.status}`);
-  return response;
-}
-
 /**
- * The module of `response`: its body through `DecompressionStream('gzip')`. `failure` names why reading the module
+ * The module of `download`: its body through `DecompressionStream('gzip')`. `failure` names why reading the module
  * failed: the download's own error, which reaches the module's readers through the decompression, or data that does
  * not decompress as gzip: a file that the server marked with `Content-Encoding` (which the browser decompressed
  * already, so the message names the header), or a file that is not gzip data of a module (a plain module).
  */
 function decompress(
   asset: ReactorAsset,
-  response: Response,
+  download: EngineDownload,
 ): { readonly module: ReadableStream<Uint8Array>; readonly failure: (error: unknown) => UnavailableError } {
-  const encoding = response.headers.get('Content-Encoding');
-  let downloadFailed: UnavailableError | undefined;
-  const reader = response.body?.getReader();
-  const download = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    async pull(controller) {
-      // A connection that ends before the body has, also after the headers came.
-      const chunk = await reader?.read().catch((error: unknown) => {
-        downloadFailed = notDownloaded(asset, 'network error', error);
-        throw downloadFailed;
-      });
-      if (chunk === undefined || chunk.done) controller.close();
-      else controller.enqueue(chunk.value);
-    },
-    cancel: (reason) => reader?.cancel(reason),
-  });
   return {
-    module: download.pipeThrough(new DecompressionStream('gzip')),
-    failure: (error) =>
-      downloadFailed ??
-      new UnavailableError(
+    module: download.body.pipeThrough(new DecompressionStream('gzip')),
+    failure: (error) => {
+      if (download.failure !== undefined) return download.failure;
+      const encoding = download.encoding;
+      return new UnavailableError(
         encoding !== null && encoding.trim().toLowerCase() !== 'identity'
           ? `LOSAT could not load its engine file ${asset.url}: it was served with Content-Encoding: ${encoding}, so the browser had decompressed it already (serve the file as stored, without Content-Encoding)`
           : `LOSAT could not load its engine file ${asset.url}: it is not the one of this release (it does not decompress as gzip)`,
         { cause: error },
-      ),
+      );
+    },
   };
 }
 
@@ -140,13 +122,14 @@ async function moduleBytes(asset: ReactorAsset, module: ReadableStream<Uint8Arra
   }
 }
 
-function notDownloaded(asset: ReactorAsset, why: string, cause?: unknown): UnavailableError {
-  return new UnavailableError(`LOSAT could not download its engine file ${asset.url} (${why})`, cause === undefined ? undefined : { cause });
-}
-
-/** Imports that are neither WASI nor the shared memory: `losat_host.emit` (ABI v2 §3). */
-function hostImports(emit: (stream: number, ptr: number, len: number) => void): WebAssembly.Imports {
-  return { losat_host: { emit } };
+/** Imports that are neither WASI nor the shared memory: `losat_host.emit` and `losat_host.input_read` (ABI v2 §3), of the instance's binding. */
+export function hostImports(abi: () => Pick<ReactorAbi, 'emit' | 'inputRead'>): WebAssembly.Imports {
+  return {
+    losat_host: {
+      emit: (stream: number, ptr: number, len: number) => abi().emit(stream, ptr, len),
+      input_read: (input: number, offset: number, ptr: number, len: number) => abi().inputRead(input, offset, ptr, len),
+    },
+  };
 }
 
 function checkVersion(abi: ReactorAbi): ReactorAbi {
@@ -163,7 +146,7 @@ export async function instantiateSerial(module: WebAssembly.Module, directory?: 
   const wasi = createWasi(directory);
   const bound: { abi?: ReactorAbi } = {};
   const instance = await WebAssembly.instantiate(module, {
-    ...hostImports((stream, ptr, len) => bound.abi!.emit(stream, ptr, len)),
+    ...hostImports(() => bound.abi!),
     wasi_snapshot_preview1: wasi.imports,
   });
   const exports = instance.exports as unknown as AbiExports;
@@ -171,6 +154,54 @@ export async function instantiateSerial(module: WebAssembly.Module, directory?: 
   bound.abi = abi;
   wasi.initialize(instance);
   return { abi: checkVersion(abi), wasi };
+}
+
+/**
+ * Opens a reactor on first use, and again after it failed to open or stopped (a trap
+ * leaves it unusable). The returned function gives the current one. The calls made while
+ * it opens share its failure, and a later call opens it again: when each of them opened it
+ * again itself, a server that did not answer was asked for the engine file once more for
+ * every call that waited, before the last of them failed.
+ */
+export function reopening(open: () => Promise<ReactorAbi>): () => Promise<ReactorAbi> {
+  let current: Promise<ReactorAbi> | undefined;
+  const start = (): Promise<ReactorAbi> => {
+    const opening = open();
+    opening.catch(() => {
+      if (current === opening) current = undefined;
+    });
+    return opening;
+  };
+  return async () => {
+    for (;;) {
+      const opening = (current ??= start());
+      const abi = await opening;
+      if (abi.stoppedBy === undefined) return abi;
+      // The first caller that sees the stop drops the reactor, and opens the next one; the others wait for that one.
+      if (current === opening) current = undefined;
+    }
+  };
+}
+
+/**
+ * What `open` gives for the scan or the check of one input: an instance, or the module for a check's worker. One that cannot be
+ * opened is a failure of LOSAT, not of the input (UnavailableError, which the page asks again): a tab without memory for a new
+ * instance refuses it whatever the input (Chromium, 250 compressed files of 43 bytes at once: "WebAssembly.instantiate(): Out of
+ * memory: Cannot allocate Wasm memory for new instance", line WPUB, 2026-12-21). A module that could not be loaded is an
+ * UnavailableError already.
+ */
+export async function openInstance<T>(open: () => Promise<T>): Promise<T> {
+  try {
+    return await open();
+  } catch (error) {
+    throw engineNotStarted(error);
+  }
+}
+
+/** The failure of an engine that could not start because of `error`: itself when it is an UnavailableError. */
+export function engineNotStarted(error: unknown): Error {
+  if (isUnavailable(error)) return error;
+  return new UnavailableError(`LOSAT could not start its engine (${failureText(error).message})`, { cause: error });
 }
 
 /**
@@ -188,7 +219,7 @@ export async function instantiateThreadedMain(
   const wasi = createWasi(directory);
   const bound: { abi?: ReactorAbi } = {};
   const instance = await WebAssembly.instantiate(module, {
-    ...hostImports((stream, ptr, len) => bound.abi!.emit(stream, ptr, len)),
+    ...hostImports(() => bound.abi!),
     env: { memory },
     wasi: { 'thread-spawn': spawn },
     wasi_snapshot_preview1: wasi.imports,
@@ -201,8 +232,8 @@ export async function instantiateThreadedMain(
 
 /**
  * Instantiates the threaded module for one thread (a thread worker). The instance shares
- * the memory; it must not run `_initialize`, and its `losat_host.emit` is never called
- * (the engine formats on the calling thread, ABI v2 §5), so calling it is an error.
+ * the memory; it must not run `_initialize`, and its `losat_host` imports are never called
+ * (the engine formats, and reads the inputs, on the calling thread, ABI v2 §3, §5), so calling one is an error.
  */
 export async function instantiateThread(
   module: WebAssembly.Module,
@@ -211,7 +242,7 @@ export async function instantiateThread(
 ): Promise<{ readonly start: (tid: number, startArg: number) => void }> {
   const instance = await WebAssembly.instantiate(module, {
     ...hostImports(() => {
-      throw new Error('losat_host.emit is not available on a thread of the search pool');
+      throw new Error('losat_host is not available on a thread of the search pool');
     }),
     env: { memory },
     wasi: { 'thread-spawn': () => -1 },

@@ -836,15 +836,26 @@ fn get_offsets_for_gapped_alignment(
 /// The steps after the traceback on each query's final hit list (`run_call`, after the redo or
 /// the ordinary traceback), in the order that the comments below cite: `-culling_limit`'s or
 /// `-best_hit_*`'s pipe, `-max_hsps`, `-qcov_hsp_perc` and `-subject_besthit`, then the e-value
-/// sort (not when `sorts_results` is false) and the cut to the traceback's hit list size (neither
-/// for rpsblast over several volumes, `rps_multi_volume`).
+/// sort (not when `sorts_results` is false) and the cut to the traceback's hit list size.
+///
+/// Not for rpsblast: the RPS engine took these steps of NCBI's traceback on each volume's lists
+/// (`rps_search::engine::finish_volume_list`: `-max_hsps`, `-qcov_hsp_perc`, the e-value sort, the
+/// cut; rpsblast has no culling, best hit or `-subject_besthit`), which NCBI takes once, by OID,
+/// before its reports; over several volumes the merged lists keep `s_MergeAlignSet`'s order and
+/// the formatter cuts them (`psiblast_hits_found` in `run_call`). Their reports then name the
+/// profiles by ordinal id (`rps_search::volumes::report_ordinal_ids`), which does not keep the
+/// OIDs' order where the alias files leave a reported profile out (`SeqDb::outside_ordinal`): a
+/// sort here would order tied lists by those ids, not by OID as NCBI does (fixture
+/// `tests/db_search/dlz/dtie_r`, rows `db.dlz.rpig.tie.*`).
 pub(super) fn finish_hit_lists(
     args: &ResolvedBlastpArgs,
     hit_lists: &mut [Option<BlastpHitList>],
     prelim_hitlist_size: usize,
-    rps_multi_volume: bool,
     sorts_results: bool,
 ) {
+    if args.rps_search.is_some() {
+        return;
+    }
     for hit_list_opt in hit_lists.iter_mut() {
         if let Some(hit_list) = hit_list_opt.as_mut() {
             // `-culling_limit`: the culling pipe is the first step after the traceback
@@ -899,19 +910,14 @@ pub(super) fn finish_hit_lists(
                     hit_list.purge_empty_hsp_lists();
                 }
             }
-            // (rpsblast over several volumes: the merged lists keep `s_MergeAlignSet`'s order
-            // and the formatter cuts them, `psiblast_hits_found` in `run_call`.)
-            if !rps_multi_volume {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1768-1772
-                // (cited at `DbStatistics::sorts_results`): not for a database length of 0 or of
-                // 2^63 or more, whose lists keep the traceback's order (by OID with
-                // `-comp_based_stats 0`, the composition heap's otherwise; rpsblast's engine
-                // sorted by the same gate, `RpsUnit::sorts_results`).
-                if sorts_results {
-                    hit_list.sort_by_evalue();
-                }
-                hit_list.prune_by_size(args.traceback_hitlist_size());
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1768-1772
+            // (cited at `DbStatistics::sorts_results`): not for a database length of 0 or of
+            // 2^63 or more, whose lists keep the traceback's order (by OID with
+            // `-comp_based_stats 0`, the composition heap's otherwise).
+            if sorts_results {
+                hit_list.sort_by_evalue();
             }
+            hit_list.prune_by_size(args.traceback_hitlist_size());
         }
     }
 }

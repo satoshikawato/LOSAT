@@ -1,8 +1,7 @@
 # cargo-nextest configuration of ci.yml's `rust-tests` (archive) and `rust-tests-run` (shards),
-# passed with --config-file. The archive of the test binaries also carries the examples:
-# tests/library_api.rs, outfmt11_titles.rs, outfmt13_16_titles.rs and blastx_library_db_hold.rs
-# run them from the directory of `losat` (target/debug/examples) and build them with cargo only
-# when missing.
+# passed with --config-file. The archive of the test binaries also carries the examples that the
+# tests of the `common` binary run (tests/library_examples.rs `example_binary`); a test binary from
+# an archive takes them from target/debug/examples beside `losat` and builds nothing.
 [profile.default.archive]
 include = [
   { path = "debug/examples", relative-to = "target", on-missing = "error" },

@@ -10,7 +10,7 @@
 // failed (stream 9: the Data worker drops what it received of that output). A BLASTN search
 // with -window_masker_db also gives the engine the counts file, which the instance holds for
 // later BLASTN searches. A search with -conffile gives the engine the registry file for that
-// search only, and the files that a run makes besides its outputs (stream 8: the file of
+// search only, and one with -import_search_strategy the search strategy file; the files that a run makes besides its outputs (stream 8: the file of
 // -logfile) come back with its result, or with its error when it fails (line RG E1w-3b); they
 // never go to the Data worker. Where the run's messages go (stream 10: the diagnostics, the file of
 // -logfile, or nowhere) comes back with its result too (line WQA's sweep, D7, 2026-11-20), and so does
@@ -20,19 +20,20 @@
 // run (line WQA's sweep, D3, 2026-11-19). A run's files (`files`: the database of -db, the lists of its
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
-import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKey } from '../../domain/dataset.js';
+import { recordMismatch, withFoundSubjects, type RecordKeys } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
 import { DIAGNOSTICS_STREAM, isStoredOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
-import type { CountsUse } from '../../domain/counts.js';
+import { countsEnds, type CountsUse } from '../../domain/counts.js';
 import type { StoredOutput } from '../../domain/output-format.js';
-import { ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
+import { type DirectoryFrame, ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import {
   discardSignal,
   DISCARD_STREAM,
   EngineCallError,
   FILE_REGISTRY,
+  FILE_SEARCH_STRATEGY,
   FILE_WINDOW_MASKER_COUNTS,
   loadFile,
   MESSAGES_STREAM,
@@ -43,12 +44,16 @@ import {
   RUN_FILES_STREAM,
   type FileInfo,
   type RegisteredInputs,
+  type RunResponse,
 } from '../reactor/abi.js';
+import { sha256Hex } from '../digest.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
+import { InputShare } from '../reactor/input-share.js';
 import { instantiateSerial, instantiateThreadedMain, type ReactorInstance } from '../reactor/instance.js';
 import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
 import { RunOutputWriter } from '../run-output/writer.js';
+import { PieceSource } from '../reactor/input-source.js';
 import type { InstanceUse } from './instance-use.js';
 import type {
   RuntimePath,
@@ -87,6 +92,10 @@ export interface RuntimeOptions {
 export interface ToolPosts {
   chunk(stream: 'stdout' | 'stderr', bytes: Uint8Array): void;
   file(frame: ToolFrame): void;
+  /** A frame of a file that the run writes in its directory, posted while the run goes on (run-directory.ts). */
+  directory(frame: DirectoryFrame): void;
+  /** A new whole percent of the input that the run has read (`WorkerTool.input`). */
+  inputRead(percent: number): void;
 }
 
 interface Retained {
@@ -94,7 +103,7 @@ interface Retained {
   /** Whether the engine read the subject with NCBI's data loaders on (a run with them on takes no subject read with them off). */
   readonly dataLoaders: boolean;
   readonly handle: number;
-  readonly records: readonly RecordKey[];
+  readonly records: RecordKeys;
 }
 
 /** The WindowMasker counts file that the instance holds: at most one (DESIGN_ww1 §5). */
@@ -180,7 +189,7 @@ export class EngineRuntime {
     // successor. Its calls into the instance are uses of their own, with the file's chunks read
     // between them.
     let windowMasker: CountsUse | undefined;
-    let registry: number | undefined;
+    const named: number[] = [];
     try {
       windowMasker = await this.counts(loaded, request, use);
       // The registry file of -conffile, which the start of `validate` and `run` reads (ABI v2 §4),
@@ -189,18 +198,25 @@ export class EngineRuntime {
       // file, whose name it cannot take while the instance holds that file.
       if (request.conffile !== undefined) {
         const { name, file } = request.conffile;
-        registry = (await loadFile(loaded.instance.abi, FILE_REGISTRY, name, file, (body) => inUse(use, body))).handle;
+        named.push((await loadFile(loaded.instance.abi, FILE_REGISTRY, name, file, (body) => inUse(use, body))).handle);
+      }
+      // The search strategy of -import_search_strategy, which `validate`, `register_inputs` and `run` read: in the same way.
+      if (request.strategy !== undefined) {
+        const { name, file } = request.strategy;
+        named.push((await loadFile(loaded.instance.abi, FILE_SEARCH_STRATEGY, name, file, (body) => inUse(use, body))).handle);
       }
     } catch (error) {
       // A trap while a file was given to the engine: the next search loads the module again
       // (a stopped threaded instance is ended by the Gateway, as in `search`).
-      if (loaded.instance.abi.stoppedBy !== undefined && loaded.path === 'serial') this.dispose();
+      const { abi } = loaded.instance;
+      if (abi.stoppedBy === undefined && named.length > 0) inUse(use, () => named.forEach((handle) => abi.fileRelease(handle)));
+      if (abi.stoppedBy !== undefined && loaded.path === 'serial') this.dispose();
       throw error;
     }
     if (use !== undefined && !use.enter()) throw new Error(ENDING);
     try {
       if (use !== undefined) this.options.onUse?.();
-      return this.search(loaded, request, output, fallbackReason, phase, windowMasker, registry);
+      return this.search(loaded, request, output, fallbackReason, phase, windowMasker, named);
     } finally {
       use?.leave();
     }
@@ -211,44 +227,37 @@ export class EngineRuntime {
    * `request.files` makes (as a search of -db has it), and gives its standard output, standard error and the frames of its
    * files to `posts` as the engine emits them: nothing of them is held here (D-WW3-6). The directory is writable for the
    * run (version 17; line NP WW4b1, D-WW4b-1, 2026-11-27): the files that the tool writes with the command line's file
-   * calls (makeblastdb's database) are held in it, and those that the run left there go to `posts` after the engine's
-   * call, by name in byte order, as frames of files numbered after those of stream 12, each chunk given up as it goes.
+   * calls (makeblastdb's database) go to `posts` as frames numbered apart from those of stream 12: the bytes of a large
+   * file while the run writes them, and, after the engine's call, the rest of the files that the run left there with
+   * their names, by name in byte order (run-directory.ts).
    * The instance's retained subject and counts file are released first, so that the memory and the names of the instance
    * are the tool's, and the files go back to nothing after the run. Resolves with the exit status, which the engine
    * returns for every status; an error is the engine's (a name that is not a tool) or a stop of the instance, which the
    * next run starts again.
    */
-  async tool(request: WorkerTool, posts: ToolPosts): Promise<WorkerToolResult> {
+  async tool(request: WorkerTool, posts: ToolPosts, phase: (phase: EnginePhase) => void = () => undefined): Promise<WorkerToolResult> {
     const loaded = await this.load('serial');
     const abi = loaded.instance.abi;
     try {
       this.releaseRetained(loaded);
       this.releaseCounts(loaded, undefined);
-      loaded.directory.open(request.files ?? [], request.blastdb === undefined ? { writable: true } : { writable: true, blastdb: request.blastdb });
+      const files = request.files ?? [];
+      loaded.directory.open(files, {
+        writable: true,
+        ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
+        ...(request.input === undefined ? {} : { share: new InputShare(files, request.input, (percent) => posts.inputRead(percent)) }),
+        give: (frame) => posts.directory(frame),
+      });
       // The engine's standard error of this run only, for a stop message.
       loaded.instance.wasi.clear();
       const linearBytesBefore = abi.memoryBytes();
-      let nextFile = 0;
+      phase('running');
       const status = abi.tool(request.argv, {
         stdout: (bytes) => posts.chunk('stdout', bytes.slice()),
         stderr: (bytes) => posts.chunk('stderr', bytes.slice()),
-        file: (frame) => {
-          nextFile = Math.max(nextFile, frame.number + 1);
-          posts.file(ownedFrame(frame));
-        },
+        file: (frame) => posts.file(ownedFrame(frame)),
       });
-      for (const file of loaded.directory.takeWritten()) {
-        const number = nextFile++;
-        posts.file({ number, kind: 'begin', name: file.name });
-        let offset = 0;
-        for (const bytes of file.pieces()) {
-          // The post transfers the chunk's buffer, which leaves `bytes` empty: its length is read first.
-          const length = bytes.length;
-          posts.file({ number, kind: 'bytes', offset, bytes });
-          offset += length;
-        }
-        posts.file({ number, kind: 'end' });
-      }
+      loaded.directory.giveWritten();
       loaded.runs++;
       return {
         status,
@@ -291,7 +300,7 @@ export class EngineRuntime {
     }
   }
 
-  /** The search of `run` on the instance that `run` chose, with the handle of the registry file that `run` gave the engine. */
+  /** The search of `run` on the instance that `run` chose, with the handles of the named files (registry, search strategy) that `run` gave the engine. */
   private search(
     loaded: Loaded,
     request: WorkerRun,
@@ -299,15 +308,14 @@ export class EngineRuntime {
     fallbackReason: string | undefined,
     phase: (phase: EnginePhase) => void,
     windowMasker: CountsUse | undefined,
-    registryHandle: number | undefined,
+    named: number[],
   ): WorkerRunResult {
     const threads = loaded.path === 'threaded' ? request.threads : 1;
     const argv = [...request.argv, '-num_threads', String(threads)];
     const abi = loaded.instance.abi;
-    // What the engine holds for this search alone: the registry file of -conffile, the query, and the
+    // What the engine holds for this search alone: the files of -conffile and -import_search_strategy, the query, and the
     // subject of inputs read together for this argv (`registerInputs`). Each is released once, before
     // `end` or when the search fails, unless the instance stopped.
-    let registry = registryHandle;
     let query: number | undefined;
     let ownSubject: number | undefined;
     const release = () => {
@@ -322,11 +330,7 @@ export class EngineRuntime {
         ownSubject = undefined;
         abi.release(handle);
       }
-      if (registry !== undefined) {
-        const handle = registry;
-        registry = undefined;
-        abi.fileRelease(handle);
-      }
+      for (const handle of named.splice(0)) abi.fileRelease(handle);
     };
     try {
       // The files that the argv names, opened by the engine from here on (validate checks some of them, as the CLI does),
@@ -357,22 +361,25 @@ export class EngineRuntime {
       let together: RegisteredInputs | undefined;
       if (!prints && started.start.registerInputs && !(database && fileQuery)) {
         if (!database) this.releaseRetained(loaded);
-        together = abi.registerInputs(argv, request.query?.bytes ?? new Uint8Array(0), request.subject?.bytes ?? new Uint8Array(0));
+        together = fromPieces([request.query, request.subject], (query, subject) => abi.registerInputs(argv, query, subject));
         ownSubject = together.subject?.handle;
       }
       let handles: readonly [number, number] = [0, 0];
       let subjectRetained = false;
-      let readQuery: readonly RecordKey[] | undefined;
-      let readSubject: readonly RecordKey[] | undefined;
+      let readQuery: RecordKeys | undefined;
+      let readSubject: RecordKeys | undefined;
+      // The program of a search strategy file reads the inputs (`registerInputs`), another one than the argv's where the
+      // file is of another: its reading stands, as that of an assembled input does.
+      const readingStands = (input: { readonly assembled?: boolean }) => input.assembled === true || request.strategy !== undefined;
       if (!prints) {
         let queryHandle = 0;
         const givenQuery = request.query;
         if (givenQuery !== undefined) {
-          const registered = together?.query ?? abi.register(request.program, ROLE_QUERY, dataLoaders, false, givenQuery.bytes);
+          const registered = together?.query ?? fromPieces([givenQuery], (source) => abi.register(request.program, ROLE_QUERY, dataLoaders, false, source));
           query = registered.handle;
           const queryMismatch = recordMismatch(givenQuery.records, registered.records);
           if (queryMismatch !== undefined) {
-            if (givenQuery.assembled === true) readQuery = registered.records;
+            if (readingStands(givenQuery)) readQuery = registered.records;
             else throw new InputMismatchError('query', queryMismatch);
           }
           queryHandle = registered.handle;
@@ -384,7 +391,7 @@ export class EngineRuntime {
           const subject = together?.subject ?? this.subject(loaded, given, request.program, dataLoaders);
           const subjectMismatch = recordMismatch(given.records, subject.records);
           if (subjectMismatch !== undefined) {
-            if (given.assembled === true) readSubject = subject.records;
+            if (readingStands(given)) readSubject = subject.records;
             else throw new InputMismatchError('subject', subjectMismatch);
           }
           subjectHandle = subject.handle;
@@ -407,9 +414,9 @@ export class EngineRuntime {
       const archive: Uint8Array[] = [];
       const printed: Uint8Array[] = [];
       let messages: MessagePlace | undefined;
-      let found: readonly FoundSubject[];
+      let response: RunResponse;
       try {
-        found = abi.run(argv, ...handles, (stream, bytes) => {
+        response = abi.run(argv, ...handles, (stream, bytes) => {
           this.options.beforeOutput?.();
           if (stream === RUN_FILES_STREAM) archive.push(bytes.slice());
           else if (stream === PRINTED_STREAM) printed.push(bytes.slice());
@@ -431,6 +438,7 @@ export class EngineRuntime {
       // A subject that the run found as a query is shown as that query in every output of the run: the ID that the run
       // reported replaces the one read before the search, and its letters the record's (ABI v2 §9 *found*; decisions
       // D-53-1 and D-53-2). Only a run that read its inputs with their IDs (-parse_deflines) finds one.
+      const { found, databaseListApplied } = response;
       if (found.length > 0 && readIds === undefined) throw new Error('the run reported found subjects without reading the IDs of its inputs');
       const shownIds = readIds === undefined ? undefined : withFoundSubjects(readIds, found);
       const linearBytesAfter = abi.memoryBytes();
@@ -456,6 +464,7 @@ export class EngineRuntime {
         ...(runFiles.length === 0 ? {} : { runFiles }),
         ...(prints ? { printed: joined(printed) } : {}),
         ...(readRecords === undefined ? {} : { readRecords }),
+        ...(databaseListApplied === undefined ? {} : { databaseListApplied }),
       };
     } finally {
       if (abi.stoppedBy === undefined) {
@@ -559,15 +568,16 @@ export class EngineRuntime {
       return undefined;
     }
     if (wanted === undefined) return undefined;
-    const key = `${wanted.key} ${await edgeDigest(wanted.blob)}`;
+    const ends = await sha256Hex(await countsEnds(wanted.blob));
+    const key = `${wanted.key} ${ends}`;
     const held = loaded.counts;
     if (held?.key === key) {
-      return { name: wanted.name, size: held.info.size, sha256: held.info.sha256, retained: true, loadMs: 0 };
+      return { name: wanted.name, size: held.info.size, sha256: held.info.sha256, ends, retained: true, loadMs: 0 };
     }
     this.releaseCounts(loaded, use);
     const started = performance.now();
     const info = await this.loadCounts(loaded, wanted, key, use);
-    return { name: wanted.name, size: info.size, sha256: info.sha256, retained: false, loadMs: Math.round(performance.now() - started) };
+    return { name: wanted.name, size: info.size, sha256: info.sha256, ends, retained: false, loadMs: Math.round(performance.now() - started) };
   }
 
   private releaseCounts(loaded: Loaded, use: InstanceUse | undefined): void {
@@ -598,7 +608,7 @@ export class EngineRuntime {
     const abi = loaded.instance.abi;
     if (this.retains(loaded, given, dataLoaders)) return loaded.retained!;
     this.releaseRetained(loaded);
-    const registered = abi.register(program, ROLE_SUBJECT, dataLoaders, false, given.bytes);
+    const registered = fromPieces([given], (source) => abi.register(program, ROLE_SUBJECT, dataLoaders, false, source));
     loaded.retained = { key: given.key, dataLoaders, handle: registered.handle, records: registered.records };
     return loaded.retained;
   }
@@ -654,6 +664,19 @@ export class EngineRuntime {
 /** Whether a serial instance was loaded by a check and has run nothing and holds no subject, counts file or warm-up since. */
 function unused(loaded: Loaded): boolean {
   return loaded.checkOnly && loaded.runs === 0 && loaded.ran.size === 0 && loaded.retained === undefined && loaded.counts === undefined;
+}
+
+/**
+ * Registers inputs from the pieces that the run's message moved here (none: an empty input), and gives their memory back, so
+ * that no input is held a second time during the search.
+ */
+function fromPieces<T>(inputs: ReadonlyArray<WorkerInput | undefined>, register: (...sources: PieceSource[]) => T): T {
+  const sources = inputs.map((input) => new PieceSource(input?.pieces ?? []));
+  try {
+    return register(...sources);
+  } finally {
+    for (const source of sources) source.free();
+  }
 }
 
 /** A runtime that the Gateway ends starts nothing and makes no call into its threaded instance. */
@@ -746,21 +769,4 @@ function failedWithFiles(error: unknown, chunks: readonly Uint8Array[], start: S
     return failed;
   }
   return runFiles.length === 0 ? failed : withRunFiles(failed, runFiles);
-}
-
-/** Bytes at each end of a counts file that its key includes (`edgeDigest`). */
-export const COUNTS_EDGE_BYTES = 64 * 1024;
-
-/**
- * The SHA-256 of the first and the last `COUNTS_EDGE_BYTES` of a file, in hex: with the name, size
- * and last-modified time, the key that tells a held counts file from another one without reading
- * it whole (the SHA-256 of the whole file is known only after the engine read it). The ends hold
- * the counts' metadata and parameters, and the end of their last table.
- */
-export async function edgeDigest(blob: Blob): Promise<string> {
-  const head = blob.slice(0, COUNTS_EDGE_BYTES);
-  const tail = blob.slice(Math.max(COUNTS_EDGE_BYTES, blob.size - COUNTS_EDGE_BYTES));
-  const bytes = await new Blob([head, tail]).arrayBuffer();
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

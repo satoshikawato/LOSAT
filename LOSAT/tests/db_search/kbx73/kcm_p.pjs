@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "kcm_p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "kcm_p",
+  "number-of-letters": 120,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-05T18:07:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49517,
+  "bytes-to-cache": 218,
+  "files": [
+    "kcm_p.pdb",
+    "kcm_p.phr",
+    "kcm_p.pin",
+    "kcm_p.pog",
+    "kcm_p.pos",
+    "kcm_p.pot",
+    "kcm_p.psq",
+    "kcm_p.ptf",
+    "kcm_p.pto"
+  ]
+}

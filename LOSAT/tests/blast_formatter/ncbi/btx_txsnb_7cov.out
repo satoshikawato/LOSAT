@@ -1,0 +1,5 @@
+# TBLASTX 2.17.0+
+# Query: q1 query one
+# Database: User specified sequence set (Input: )
+# Fields: subject id, % query coverage per subject
+# 23 hits found

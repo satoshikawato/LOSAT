@@ -16,7 +16,7 @@
 //!    pool's work its own scratch).
 //! 2. A chunk's init list is the k-way merge of its units' sorted lists (`x_kway`) in a Vec of their
 //!    total length: the smallest head by the comparator, ties to the lower unit. No sort of the
-//!    chunk list.
+//!    chunk list. A subject without an init HSP returns before any chunk is merged (`x_merge`).
 //! 3. The conversion runs the ported loop (`convert_init_hsps_unsorted`); its final sort is a stable
 //!    sort of each maximal run of HSPs equal in K1 = (score desc, subject start asc, subject end
 //!    desc), the first three keys of `ScoreCompareHSPs` (`x_sort_k1_runs`). A list that is not in
@@ -127,7 +127,13 @@ impl XRecord for XUnitHsp {
 }
 
 /// A unit's list, sorted in its task (item 1).
-pub(super) trait XUnitSort {
+pub(super) trait XUnitSort: Default {
+    // No NCBI counterpart: a vector used again, to which nothing is added but its capacity.
+    /// The vector of unit lists that `taker`'s scratch keeps from the worker's last subject
+    /// (`XSubjectUnits::keep_lists`), or an empty one.
+    fn x_kept(_taker: &mut XTaker) -> Vec<Self> {
+        Vec::new()
+    }
     /// The sort of the tests (`slice::sort_by`), also that of an uncompacted list in its task.
     fn x_sort(&mut self);
     /// The sort of the unit's task, which may use the task's scratch as its buffer.
@@ -149,11 +155,15 @@ impl XUnitSort for Vec<InitHSP> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310
 // The compact records of a unit are its list twice when its task ends: the exact copy the task
-// returns and the scratch vector it was copied from (`run_unit_compact`; the scratch, one per split
-// of the pool's work, is cleared at the start of its next unit). In the task the stable sort runs
+// returns and the scratch vector it was copied from (`run_unit_compact`; the scratch, one per
+// taker of units, is cleared at the start of its next unit). In the task the stable sort runs
 // between the two (`x_stable_sort_with`), so it allocates nothing; `slice::sort_by` allocates a
 // buffer of up to the list's length in each of the pool's tasks at once.
 impl XUnitSort for Vec<XUnitHsp> {
+    fn x_kept(taker: &mut XTaker) -> Vec<Self> {
+        XScratch::kept(taker).map_or_else(Vec::new, |kept| std::mem::take(&mut kept.outputs))
+    }
+
     fn x_sort(&mut self) {
         self.sort_by(<XUnitHsp as XRecord>::cmp);
     }
@@ -321,7 +331,9 @@ fn x_sort_k1_runs(hits: &mut [UngappedHit]) {
         }
         start = end;
     }
-    KM_TIE_RUNS.fetch_add(runs, AtomicOrdering::Relaxed);
+    if counting() {
+        KM_TIE_RUNS.fetch_add(runs, AtomicOrdering::Relaxed);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2758-2766
@@ -364,11 +376,16 @@ fn x_merge_frame(combined: &mut Vec<UngappedHit>, mut frame: Vec<UngappedHit>) {
 /// `combined_ungapped_hits` of one subject from its units' sorted lists (items 2-4); adds the init
 /// HSPs to the `[X_STATS] PAIRPAR` counter.
 fn x_merge<R: XRecord + Send>(
-    frame_chunks: &[Vec<SubjectChunk>],
+    frame_chunks: &XFrameChunks,
     units: &[XUnit],
     lists: Vec<Vec<R>>,
     inp: &XSubject<'_>,
 ) -> Vec<UngappedHit> {
+    // No NCBI counterpart: a subject without an init HSP has an empty list. Most short subjects end
+    // here, without the frames' lists and without a visit to the board.
+    if lists.iter().all(Vec::is_empty) {
+        return Vec::new();
+    }
     // The lists of each frame's units, in unit order (the units are listed frame by frame).
     let mut per_frame: Vec<Vec<Vec<R>>> = (0..frame_chunks.len()).map(|_| Vec::new()).collect();
     let mut lists = lists.into_iter();
@@ -411,7 +428,7 @@ fn x_merge<R: XRecord + Send>(
                     .expect("a frame is merged once");
                 let frame = x_merge_one_frame(
                     f,
-                    &frame_chunks[f],
+                    frame_chunks.frame(f),
                     &units[first_unit[f]..first_unit[f] + frame_lists.len()],
                     frame_lists,
                     inp,
@@ -436,7 +453,7 @@ fn x_merge<R: XRecord + Send>(
         let n = frame_lists.len();
         let frame = x_merge_one_frame(
             f,
-            &frame_chunks[f],
+            frame_chunks.frame(f),
             &units[first_unit[f]..first_unit[f] + n],
             frame_lists,
             inp,
@@ -468,7 +485,9 @@ fn x_merge_one_frame<R: XRecord>(
         }
         let init_hsps = x_kway(chunk_lists, &unit);
         chunks_merged += 1;
-        INIT_HSPS.fetch_add(init_hsps.len() as u64, AtomicOrdering::Relaxed);
+        if counting() {
+            INIT_HSPS.fetch_add(init_hsps.len() as u64, AtomicOrdering::Relaxed);
+        }
         let mut hits = if init_hsps.is_empty() {
             Vec::new()
         } else {
@@ -495,7 +514,9 @@ fn x_merge_one_frame<R: XRecord>(
             frame_subject_besthit(&mut frame_ungapped_hits);
         }
     }
-    KM_CHUNKS.fetch_add(chunks_merged, AtomicOrdering::Relaxed);
+    if counting() {
+        KM_CHUNKS.fetch_add(chunks_merged, AtomicOrdering::Relaxed);
+    }
     // The frame's own sort of `x_merge_frame` (a no-op when sorted), here so that it runs with the
     // frame on the board.
     if !frame_ungapped_hits.is_empty()
@@ -507,6 +528,18 @@ fn x_merge_one_frame<R: XRecord>(
     frame_ungapped_hits
 }
 
+// No NCBI counterpart: counts; it does not change any value NCBI computes.
+/// Counts a subject whose units saved `records` init HSPs; the chunks of one with any are counted
+/// where its frames are merged (`x_merge_one_frame`).
+pub(super) fn count_subject(frame_chunks: &XFrameChunks, records: u64) {
+    if on() {
+        KM_SUBJECTS.fetch_add(1, AtomicOrdering::Relaxed);
+        if records == 0 {
+            KM_CHUNKS.fetch_add(frame_chunks.chunks.len() as u64, AtomicOrdering::Relaxed);
+        }
+    }
+}
+
 /// `XPairPar::merge_subject` with the switch on (the units sorted their lists).
 pub(super) fn merge_subject(x_units: XSubjectUnits, inp: &XSubject<'_>) -> Vec<UngappedHit> {
     let t_merge = timing().then(Instant::now);
@@ -515,21 +548,9 @@ pub(super) fn merge_subject(x_units: XSubjectUnits, inp: &XSubject<'_>) -> Vec<U
         units,
         outputs,
     } = x_units;
-    SUBJECTS.fetch_add(1, AtomicOrdering::Relaxed);
-    UNITS.fetch_add(units.len() as u64, AtomicOrdering::Relaxed);
-    KM_SUBJECTS.fetch_add(1, AtomicOrdering::Relaxed);
     let combined = match outputs {
         XUnitOutputs::Full(lists) => x_merge(&frame_chunks, &units, lists, inp),
-        XUnitOutputs::Compact(records) => {
-            // The LOSAT_X_SEEDCOMPACT counters of `merge_subject_compact`.
-            SC_SUBJECTS.fetch_add(1, AtomicOrdering::Relaxed);
-            SC_UNITS.fetch_add(units.len() as u64, AtomicOrdering::Relaxed);
-            SC_RECORDS.fetch_add(
-                records.iter().map(|r| r.len() as u64).sum::<u64>(),
-                AtomicOrdering::Relaxed,
-            );
-            x_merge(&frame_chunks, &units, records, inp)
-        }
+        XUnitOutputs::Compact(records) => x_merge(&frame_chunks, &units, records, inp),
     };
     add_ns(&NS_MERGE, t_merge);
     combined

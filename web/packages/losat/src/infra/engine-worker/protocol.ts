@@ -1,13 +1,13 @@
 // Messages between the main thread (gateway.ts), the Engine worker (engine-worker.ts), its
 // thread workers (thread-worker.ts), the keeper of their shared memory (memory-keeper.ts) and
 // the module loader (module-loader.ts).
-// Every message of the Engine worker carries the runtime generation it belongs to; the main
-// thread drops messages of an older one.
-import type { RecordKey, ShownIds } from '../../domain/dataset.js';
+// Every message of the Engine worker but `unread` carries the runtime generation it belongs to; the
+// main thread drops messages of an older one.
+import type { RecordKeys, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
-import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
-import type { ToolFrame } from '../../domain/tool-frames.js';
-import type { EnginePhase, ToolValidation } from '../../ports/engine.js';
+import type { DirectoryFile, MessagePlace, RegistryFile, RunFile, StrategyFile } from '../../domain/run-files.js';
+import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
+import type { EngineDownloadProgress, EnginePhase, ToolValidation } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
 import type { ReactorAsset } from '../reactor/assets.js';
@@ -28,10 +28,13 @@ export interface LoaderCommand {
 }
 
 /**
- * The loader's answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then
- * fetches and compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
+ * What the loader says: that its script runs, before any command (module-loader.ts starts the next loader then); how much of
+ * the file came, while it downloads (`LoadOptions.onProgress`); and its answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then fetches and
+ * compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
  */
 export type LoaderAnswer =
+  | { readonly type: 'started' }
+  | { readonly type: 'progress'; readonly progress: EngineDownloadProgress }
   | { readonly type: 'loaded'; readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
   | { readonly type: 'checked' }
   | { readonly type: 'failed'; readonly name: string; readonly message: string };
@@ -71,14 +74,15 @@ export interface WorkerThreads {
 }
 
 export interface WorkerInput {
-  readonly bytes: Uint8Array;
-  readonly records: readonly RecordKey[];
+  /** The input's bytes, in pieces whose buffers the message moves (input-pieces.ts): they are taken once, by the search. */
+  readonly pieces: readonly Uint8Array[];
+  readonly records: RecordKeys;
   /**
    * Program, SHA-256 and dataset revisions of the input. A subject whose key equals the
    * one the worker holds is not registered again (plan §4.6 R1).
    */
   readonly key: string;
-  /** Whether `bytes` was assembled from parts (`EngineInput.assembled`, line WQA's D17). */
+  /** Whether the input was assembled from parts (`EngineInput.assembled`, line WQA's D17). */
   readonly assembled?: boolean;
 }
 
@@ -91,7 +95,7 @@ export interface WorkerCounts {
   /** The value of `-window_masker_db` in the argv; for `-window_masker_taxid`, windowmasker/<taxid>/wmasker.obinary. */
   readonly name: string;
   readonly blob: Blob;
-  /** Name, size and last-modified time of the file (counts-key); the runtime adds the SHA-256 of its ends (`edgeDigest`). */
+  /** Name, size and last-modified time of the file (counts-key); the runtime adds the SHA-256 of its ends (`countsEnds`). */
   readonly key: string;
 }
 
@@ -118,6 +122,8 @@ export interface WorkerRun {
    * validated and released after the run; no later search of the instance reads it.
    */
   readonly conffile?: RegistryFile;
+  /** The search strategy file of `-import_search_strategy` (EngineRunRequest.strategy): held as the registry file is. */
+  readonly strategy?: StrategyFile;
 }
 
 /**
@@ -134,6 +140,8 @@ export interface WorkerTool {
   readonly files?: readonly DirectoryFile[];
   /** The `BLASTDB` of the tool's command line (ToolRunOptions.blastdb). */
   readonly blastdb?: string;
+  /** The names of the files whose share read is told with `tool-input-read` (ToolRunOptions.input); none is told without it. */
+  readonly input?: readonly string[];
   /**
    * The counter of the bytes that the worker has posted and the page has not taken (tool-credit.ts): the worker waits in the
    * engine's call while it is above the limit. Absent where the page cannot share memory with the worker: nothing waits then.
@@ -226,9 +234,11 @@ export interface WorkerRunResult {
   readonly printed?: Uint8Array;
   /** Records read at `register` for an assembled input when they differ from the per-file table (`RuntimeInfo.readRecords`). */
   readonly readRecords?: {
-    readonly query?: readonly RecordKey[];
-    readonly subject?: readonly RecordKey[];
+    readonly query?: RecordKeys;
+    readonly subject?: RecordKeys;
   };
+  /** A run of `-db`: whether its list restricted the database, as the engine said (`RuntimeInfo.databaseListApplied`). */
+  readonly databaseListApplied?: boolean;
 }
 
 /** The end of a tool run that the engine ran to its exit status (`tool-done`). */
@@ -256,6 +266,8 @@ export interface WorkerError {
 }
 
 export type EngineEvent =
+  /** The worker could not read a command (isUnread, or its `messageerror`), whichever it was: also `init`, so it names no generation. */
+  | { readonly type: 'unread' }
   /**
    * The worker started: its script loaded and took `init`. An error before this is a worker that could not start (line
    * WQA's sweep, D1); an error after it, a worker that stopped.
@@ -287,6 +299,10 @@ export type EngineEvent =
     }
   /** A frame of a file that a tool writes (stream 12), posted as it arrives, with its bytes transferred. */
   | { readonly type: 'tool-file'; readonly generation: number; readonly runId: string; readonly frame: ToolFrame }
+  /** A frame of a file that a tool writes in its directory (run-directory.ts), posted as it is filled, with its bytes transferred. */
+  | { readonly type: 'tool-directory-file'; readonly generation: number; readonly runId: string; readonly frame: DirectoryFrame }
+  /** A new whole percent of a tool run's input read (`WorkerTool.input`), posted by the read that reaches it. */
+  | { readonly type: 'tool-input-read'; readonly generation: number; readonly runId: string; readonly percent: number }
   /**
    * The answer to a `tool-validate`: the verdict, or the error that stopped the check (a stopped instance sets `stopped`: the
    * Gateway ends the worker and posts the checks that are still pending to the next one).

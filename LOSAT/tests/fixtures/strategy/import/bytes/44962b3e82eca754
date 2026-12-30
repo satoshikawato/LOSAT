@@ -1,0 +1,33 @@
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastp] Overriding database/subject in saved strategy"
+    },
+    {
+      code 1,
+      message "Warning: [blastp] Overriding query in saved strategy"
+    },
+    {
+      code 1,
+      message "Warning: [blastp] The parameter -num_descriptions is ignored
+ for output formats > 4 . Use -max_target_seqs to control output"
+    },
+    {
+      code 1,
+      message "Warning: [blastp] Examining 5 or more matches is recommended"
+    },
+    {
+      code 2,
+      message "Command line argument error: Argument ""subject"". File is not
+ accessible: `nosuch_s.fa'"
+    }
+  }
+}

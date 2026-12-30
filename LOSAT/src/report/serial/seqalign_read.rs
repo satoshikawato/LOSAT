@@ -7,11 +7,14 @@
 //! `seqalign`, which writes them; the one reader of the archive path (line RG item F3).
 //!
 //! What NCBI reads of a form that BLAST's archives do not hold (a Dense-seg of other than two
-//! rows, vectors of other sizes than its segments', a row without letters, a Std-seg location
-//! that is neither an interval nor empty, a Std-seg of more rows than the first) reads memory the
-//! archive does not decide or is not modelled: it is LOSAT's refusal by name
-//! ([`ReadStop::Unsupported`]). NCBI's own exceptions of the conversions and ranges are
-//! [`Stop::Exception`]s with NCBI's texts.
+//! rows, vectors of other sizes than its segments', a Dense-seg's or Dense-diags' row without
+//! letters, a Std-seg location that is neither an interval nor empty, a Std-seg of more rows than
+//! the first) reads memory the archive does not decide or is not modelled: it is LOSAT's refusal
+//! by name ([`ReadStop::Unsupported`]). NCBI's own exceptions of the conversions and ranges are
+//! [`Stop::Exception`]s with NCBI's texts, a Std-seg's row without letters among them where a
+//! report reads it (`ReadAlign::converted_dense_seg`, `PairDenseg::rows_with_letters`).
+
+use std::borrow::Cow;
 
 use crate::core::subject_pos::{
     int4_cells, AlignRow, StoredStarts, SubjectPos, WidePositions, NARROW_ESCAPE, NARROW_NONE,
@@ -23,6 +26,7 @@ use crate::report::serial::asn_types::{Value, M};
 use crate::report::serial::seqalign::{
     row_range_exception, seq_align_exception, RowRangeError, Strand,
 };
+use crate::report::use_this_seq::{converts, gi_of_name};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
 
@@ -142,6 +146,38 @@ impl<'a> ReadAlign<'a> {
     }
 }
 
+/// LOSAT's reason where NCBI's conversion of a `gi:` score name throws.
+const GI_THROWS: &str =
+    "a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it throws";
+
+/// Whose list of a Seq-align [`ReadAlign::use_this_seq`] gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListReads {
+    /// `GetAlnScores`' (outfmt 0's heading, the organism report).
+    Scores,
+    /// `GetSeqAlignSetCalcParamsFromASN`'s (the description table's).
+    Table,
+}
+
+/// What a read of a Seq-align's scores says of its "use this seqid" list
+/// ([`ReadAlign::use_this_seq`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Listed {
+    /// It has none.
+    No,
+    /// No score names a GI: the list is that of the `ext`, if any ([`ReadAlign::ext_list`]).
+    Ext,
+    /// A score names a GI.
+    Scores,
+}
+
+impl Listed {
+    /// Whether the Seq-align may have a list.
+    pub(crate) fn may(self) -> bool {
+        self != Self::No
+    }
+}
+
 /// What `GetAlnScores` reads (align_format_util.cpp:811-848): each -1 where the list has none
 /// (`comp_adjustment_method` 0).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,11 +189,12 @@ pub(crate) struct AlnScores {
     /// The "sum_n" score: the size of the HSP's linked set (the number in parentheses after
     /// "Expect" in outfmt 0).
     pub(crate) sum_n: i64,
-    /// The "comp_adjustment_method" score (outfmt 0's `Method:`).
-    pub(crate) comp_adjustment_method: i64,
-    /// Whether the list holds a "use_this_gi" score (the GIs the description lines show).
-    pub(crate) use_this_gi: bool,
+    /// The "comp_adjustment_method" score (outfmt 0's `Method:`; -1 for one past `i32`).
+    pub(crate) comp_adjustment_method: i32,
+    /// Whether the Seq-align may have a "use this seqid" list, and what tells it.
+    pub(crate) listed: Listed,
 }
+const _: () = assert!(std::mem::size_of::<AlnScores>() == 48);
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4470-4525
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
@@ -257,6 +294,13 @@ pub(crate) struct PairDenseg {
     /// length is NCBI's wrapped `TSeqPos` (`std_dense_seg`): the row's stop is then NCBI's
     /// (`AlignRow::seq_stop`).
     pub(crate) wrapped: [bool; 2],
+    /// Whether the segments of a Std-seg's Dense-seg do not cover a row's intervals
+    /// (`std_dense_seg`): in a segment whose length no width decided, a row whose letters are not
+    /// that length in its width, as a translated row's nucleotides past its last whole codon,
+    /// which NCBI's conversion (`CreateDensegFromStdseg`) drops. The row's ends in the Dense-seg
+    /// (`CAlnMap`'s, which the alignment display shows) are then not its range as stored
+    /// (`GetSeqRange`, which the sorts and the query cover read: `ReadAlign::row_range_of`).
+    pub(crate) truncated: bool,
 }
 
 impl PairDenseg {
@@ -302,6 +346,7 @@ impl PairDenseg {
             translated: false,
             first_minus: false,
             wrapped: [false; 2],
+            truncated: false,
         }
     }
 
@@ -332,6 +377,39 @@ impl PairDenseg {
     pub(crate) fn has_letters(&self, cell: usize) -> bool {
         debug_assert!(cell < 2 * self.numseg());
         self.cells[cell] != NARROW_NONE
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
+    /// Whether each row has letters in a segment (a start that is not NCBI's -1): the one owner
+    /// of a row without letters, whose `CAlnMap` reads throw (`Row <row> contains gaps only`:
+    /// `x_GetSeqLeftSeg`, `x_GetSeqRightSeg`) where NCBI's report reads its range
+    /// (`tabular_seqalign::RowPlan::gaps_only_read`; the XML and JSON reports read a Std-seg's
+    /// own range first, which throws "Row is empty"), refused where NCBI reads it otherwise
+    /// ([`PairDenseg::with_letters`]).
+    #[inline]
+    pub(crate) fn rows_with_letters(&self) -> [bool; 2] {
+        let mut has = [false, false];
+        for pair in self.cells[..2 * self.numseg()].chunks_exact(2) {
+            has[0] |= pair[0] != NARROW_NONE;
+            has[1] |= pair[1] != NARROW_NONE;
+            if has[0] && has[1] {
+                break;
+            }
+        }
+        has
+    }
+
+    /// The Dense-seg where each row has letters (`rows_with_letters`), else LOSAT's refusal: the
+    /// Dense-seg of a Dense-seg or Dense-diags Seq-align, whose rows' ranges NCBI's reports read
+    /// through `CDense_seg` (not modelled), and the Dense-seg of Std-segs that `ReadAlign::dense_seg`
+    /// gives to the reports that read a row of gaps only otherwise (the pairwise report).
+    #[inline]
+    pub(crate) fn with_letters(self) -> Result<Self, ReadStop> {
+        if self.rows_with_letters() == [true, true] {
+            Ok(self)
+        } else {
+            Err(ReadStop::Unsupported("an alignment row without letters"))
+        }
     }
 
     /// The starts in the order of their cells (two per segment, -1 for a gap).
@@ -519,9 +597,154 @@ impl<'a> ReadAlign<'a> {
     /// `sum_e` those of its first segment (a Dense-diag's, a Std-seg's or the Dense-seg's) read
     /// on top of the values already found. A score without an id is NCBI's unset member (`GetId()`), a value of the
     /// other kind its `CInvalidChoiceSelection`; the `use_this_gi` scores are not read by the
-    /// tabular formats, but a `gi:` score that is no number throws there and is refused.
+    /// tabular formats, but a `gi:` score that is no number throws there and is refused, as is a
+    /// string of the `ext`'s list that does not convert (`ext_gis_convert`).
     pub(crate) fn scores(&self) -> Result<AlnScores, ReadStop> {
+        if self.has_ext() {
+            return self.ext_scores();
+        }
         self.scores_of::<false>(&mut TableValues::default())
+    }
+
+    /// Whether the Seq-align has an `ext` (most have none), whose strings a read of the scores
+    /// converts (`ext_gis_convert`).
+    #[inline(always)]
+    fn has_ext(&self) -> bool {
+        self.align.member(member::seq_align::EXT.index()).is_some()
+    }
+
+    /// [`Self::scores`] of a Seq-align with an `ext`.
+    #[cold]
+    #[inline(never)]
+    fn ext_scores(&self) -> Result<AlnScores, ReadStop> {
+        let scores = self.display_scores()?;
+        // A list of the scores is of GIs alone, which convert.
+        if scores.listed == Listed::Ext {
+            strings_convert(&self.ext_list(), ListReads::Scores)?;
+        }
+        Ok(scores)
+    }
+
+    /// [`Self::table_checked_scores`] of a Seq-align with an `ext`.
+    #[cold]
+    #[inline(never)]
+    fn ext_table_scores(&self, table: &mut TableValues) -> Result<AlnScores, ReadStop> {
+        let mut scores = self.scores_of::<true>(table)?;
+        if scores.listed == Listed::Scores {
+            // The table's list may still be the `ext`'s (GIs of the first segment's scores).
+            self.ext_gis_convert(ListReads::Table)?;
+        } else {
+            scores.listed = Listed::Ext;
+            // Both lists are the `ext`'s; the table converts each string that the scores do.
+            strings_convert(&self.ext_list(), ListReads::Table)?;
+        }
+        Ok(scores)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1957-1968
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:992-995
+    /// [`Self::scores`] as the alignment display and the organism report read them: by the `GetAlnScores` that keeps the
+    /// strings of the `ext`'s list as they are, so one that does not convert stops nothing here
+    /// (the lines that are matched with the list convert them: `PlannedQuery::lists_choose_lines`,
+    /// `ParsedSubject::tax_deflines`).
+    pub(crate) fn display_scores(&self) -> Result<AlnScores, ReadStop> {
+        let mut scores = self.scores_of::<false>(&mut TableValues::default())?;
+        if scores.listed == Listed::No && self.has_ext() {
+            scores.listed = Listed::Ext;
+        }
+        Ok(scores)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:862-905
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4487-4515
+    /// The Seq-align's "use this seqid" list as `reads` reads it (`use_this_seq::shows`): the GIs
+    /// of its scores named `use_this_gi` or `gi:N` (its own list's, then its first segment's where
+    /// the own list does not end the read), as `gi:N`; where it has none, the strings of its `ext`
+    /// ([`Self::ext_list`]). Empty where it has neither. A score that does not read is
+    /// [`Self::scores`]' and [`Self::table_values`]' to refuse.
+    pub(crate) fn use_this_seq(&self, reads: ListReads) -> Result<Vec<Cow<'a, [u8]>>, ReadStop> {
+        let mut gis = Vec::new();
+        let ends = match self.own_scores() {
+            Some(list) => listed_gis(list, reads, &mut gis)?,
+            None => false,
+        };
+        if !ends {
+            if let Some(list) = self.segment_scores()? {
+                listed_gis(list, reads, &mut gis)?;
+            }
+        }
+        if gis.is_empty() {
+            return Ok(self.ext_list());
+        }
+        Ok(gis
+            .into_iter()
+            .map(|gi| Cow::Owned(format!("gi:{gi}").into_bytes()))
+            .collect())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4417-4443
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4517-4522
+    /// Refuses a list whose strings NCBI's conversion to GIs throws on: a `gi:` string that is no
+    /// number, for the table also a number without a prefix. Asked of a Seq-align with an `ext`
+    /// alone (`has_ext`).
+    #[cold]
+    #[inline(never)]
+    fn ext_gis_convert(&self, reads: ListReads) -> Result<(), ReadStop> {
+        strings_convert(&self.use_this_seq(reads)?, reads)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4446-4467
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3170-3204
+    /// `CAlignFormatUtil::GetUseThisSequence`: where the first `ext` user object's type is the
+    /// string `use_this_seqid`, the strings of each of its fields labelled `SEQIDS` whose data are
+    /// strings, in order (`gi:N` or `seqid:ID`); none otherwise, nor for a piece of an ungapped
+    /// Seq-align (`PrepareBlastUngappedSeqalign` makes it without an `ext`).
+    /// [`Self::use_this_seq`] of either read where no score names a GI ([`Listed::Ext`]).
+    pub(crate) fn ext_list(&self) -> Vec<Cow<'a, [u8]>> {
+        let mut seqids = Vec::new();
+        if self.piece.is_some() {
+            return seqids;
+        }
+        let Some(Value::List(ext)) = self.align.member(member::seq_align::EXT.index()) else {
+            return seqids;
+        };
+        let Some(user) = ext.first() else {
+            return seqids;
+        };
+        if user
+            .member(member::user_object::TYPE.index())
+            .and_then(crate::writedb::deflines::object_id_str)
+            != Some(b"use_this_seqid".as_slice())
+        {
+            return seqids;
+        }
+        let Some(Value::List(fields)) = user.member(member::user_object::DATA.index()) else {
+            return seqids;
+        };
+        for field in fields {
+            if field
+                .member(member::user_field::LABEL.index())
+                .and_then(crate::writedb::deflines::object_id_str)
+                != Some(b"SEQIDS".as_slice())
+            {
+                continue;
+            }
+            let Some(Value::Choice(at, data)) = field.member(member::user_field::DATA.index())
+            else {
+                continue;
+            };
+            if *at != member::user_field::data::STRS.at {
+                continue;
+            }
+            if let Value::List(strs) = data.as_ref() {
+                seqids.extend(strs.iter().filter_map(|text| match text {
+                    Value::Str(text) => Some(Cow::Borrowed(text.as_slice())),
+                    _ => None,
+                }));
+            }
+        }
+        seqids
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
@@ -534,10 +757,13 @@ impl<'a> ReadAlign<'a> {
         &self,
         table: &mut TableValues,
     ) -> Result<AlnScores, ReadStop> {
+        if self.has_ext() {
+            return self.ext_table_scores(table);
+        }
         self.scores_of::<true>(table)
     }
 
-    /// [`Self::scores`]; with `TABLE`, the scores that `table_scores` reads too, of the own list
+    /// [`Self::scores`] without the `ext`'s list; with `TABLE`, the scores that `table_scores` reads too, of the own list
     /// and, where it has no score of a string id, of the first segment's, into `table`.
     #[inline(always)]
     fn scores_of<const TABLE: bool>(&self, table: &mut TableValues) -> Result<AlnScores, ReadStop> {
@@ -548,7 +774,7 @@ impl<'a> ReadAlign<'a> {
             num_ident: -1,
             sum_n: -1,
             comp_adjustment_method: 0,
-            use_this_gi: false,
+            listed: Listed::No,
         };
         let mut named = false;
         if let Some(list) = self.own_scores() {
@@ -652,7 +878,7 @@ impl<'a> ReadAlign<'a> {
             num_ident: -1,
             sum_n: -1,
             comp_adjustment_method: 0,
-            use_this_gi: false,
+            listed: Listed::No,
         };
         let (lists, segment_list) = self.sam_lists();
         let mut has_score = false;
@@ -722,6 +948,15 @@ impl<'a> ReadAlign<'a> {
     /// ([`Self::table_hsp_num`]'s reads), and no other score: where their `hsp_num` is not 0, all
     /// that the description table reads of the subject's run.
     pub(crate) fn table_values(&self) -> Result<TableValues, ReadStop> {
+        let table = self.table_scores_alone()?;
+        if self.has_ext() {
+            self.ext_gis_convert(ListReads::Table)?;
+        }
+        Ok(table)
+    }
+
+    /// [`Self::table_values`] without the conversion of the list's strings.
+    fn table_scores_alone(&self) -> Result<TableValues, ReadStop> {
         let mut table = TableValues::default();
         if let Some(list) = self.own_scores() {
             if table_scores(list, &mut table)? {
@@ -732,6 +967,14 @@ impl<'a> ReadAlign<'a> {
             table_scores(list, &mut table)?;
         }
         Ok(table)
+    }
+
+    /// Whether [`Self::table_hsp_num`] reads and is not 0: the list's strings are converted only
+    /// where the scores give a number.
+    pub(crate) fn gives_hsp_num(&self) -> bool {
+        self.table_scores_alone()
+            .is_ok_and(|table| table.hsp_num != 0)
+            && (!self.has_ext() || self.ext_gis_convert(ListReads::Table).is_ok())
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:520-592
@@ -783,11 +1026,13 @@ impl<'a> ReadAlign<'a> {
     /// `CreateTranslatedDensegFromNADenseg`), a Dense-diag Seq-align's or the Dense-seg
     /// (`pair_dense_seg`). Of discontinuous segments, `GetDenseg()` of the segments' CHOICE
     /// throws NCBI's `CInvalidChoiceSelection` (also in `GetAlignmentLength`, which the
-    /// pairwise report's description table reads).
+    /// pairwise report's description table reads). Each row has letters
+    /// ([`PairDenseg::with_letters`]); `converted_dense_seg` gives a Std-seg's also where a row
+    /// has none.
     #[inline]
     pub(crate) fn dense_seg(&self, both_nucleotide: bool) -> Result<PairDenseg, ReadStop> {
         match self.segs_variant {
-            SegsVariant::Std => self.std_dense_seg::<true>(both_nucleotide),
+            SegsVariant::Std => self.std_dense_seg(both_nucleotide)?.with_letters(),
             SegsVariant::Disc => Err(ReadStop::Stop(Stop::InvalidSelection {
                 module: "NCBI-Seqalign",
                 type_name: "Seq-align.segs",
@@ -795,6 +1040,25 @@ impl<'a> ReadAlign<'a> {
                 current: "disc",
             })),
             _ => self.pair_dense_seg(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:913-941
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:170-180
+    /// `dense_seg` as NCBI converts it, a Std-seg's (`CreateDensegFromStdseg`, which reads no
+    /// row's letters) also where a row has no letters (the Seq-align of a gap's Std-seg that
+    /// `PrepareBlastUngappedSeqalign` makes of a TBLASTX HSP): for the reports whose reads of
+    /// that row are NCBI's exceptions, the tabular formats' `CAlnMap` reads
+    /// (`tabular_seqalign::RowPlan::gaps_only_read`) and the XML and JSON reports' `GetSeqRange`
+    /// of the Std-seg ("Row is empty"), read before any other of the row.
+    #[inline]
+    pub(crate) fn converted_dense_seg(
+        &self,
+        both_nucleotide: bool,
+    ) -> Result<PairDenseg, ReadStop> {
+        match self.segs_variant {
+            SegsVariant::Std => self.std_dense_seg(both_nucleotide),
+            _ => self.dense_seg(both_nucleotide),
         }
     }
 
@@ -806,7 +1070,7 @@ impl<'a> ReadAlign<'a> {
     /// a gap's Std-seg that `PrepareBlastUngappedSeqalign` makes, whose `GetSeqRange` of that row
     /// throws only where the description table reads it).
     pub(crate) fn std_alignment_length(&self) -> Result<usize, ReadStop> {
-        let ds = self.std_dense_seg::<false>(false)?;
+        let ds = self.std_dense_seg(false)?;
         Ok(ds.lens().iter().fold(0u32, |n, &len| n.wrapping_add(len)) as usize)
     }
 
@@ -866,8 +1130,8 @@ impl<'a> ReadAlign<'a> {
             [1, 1],
         );
         pair.first_minus = first(0) == Some(2);
-        check_pair::<true>(pair.stored_starts(), pair.lens(), pair.widths)?;
-        Ok(pair)
+        check_pair(pair.stored_starts(), pair.lens(), pair.widths)?;
+        pair.with_letters()
     }
 
     /// `pair_dense_seg` of Dense-diags (`CreateDensegFromDendiag`): each Dense-diag a segment, its
@@ -921,8 +1185,8 @@ impl<'a> ReadAlign<'a> {
             [1, 1],
         );
         pair.first_minus = first(0) == Some(2);
-        check_pair::<true>(pair.stored_starts(), pair.lens(), pair.widths)?;
-        Ok(pair)
+        check_pair(pair.stored_starts(), pair.lens(), pair.widths)?;
+        pair.with_letters()
     }
 
     /// The Std-segs of a Std-seg Seq-align: the piece's, else every one.
@@ -947,11 +1211,8 @@ impl<'a> ReadAlign<'a> {
     /// lengths, TBLASTX's). NCBI's exceptions (`CSeqalignException::eInvalidInputAlignment`) are
     /// its own; a location of another kind, which NCBI reads through a null Seq-id, and a
     /// Std-seg of more rows than the first, read past NCBI's vectors, are refused. A row may have
-    /// no letters when `CHECK_LETTERS` is false (`std_alignment_length`): `dense_seg` passes true.
-    fn std_dense_seg<const CHECK_LETTERS: bool>(
-        &self,
-        both_nucleotide: bool,
-    ) -> Result<PairDenseg, ReadStop> {
+    /// no letters (`PairDenseg::rows_with_letters`), as in NCBI's conversion.
+    fn std_dense_seg(&self, both_nucleotide: bool) -> Result<PairDenseg, ReadStop> {
         let thrown = |line: u32, message: String| -> ReadStop {
             Stop::Exception(seq_align_exception(
                 line,
@@ -1132,18 +1393,29 @@ impl<'a> ReadAlign<'a> {
             }
         }
         // The lengths of the segments that no width decided, from their first row with letters.
-        let (mut failure, mut success) = (false, false);
+        // Each row with letters in such a segment has its first's letters (above): where the
+        // length in the row's width is not those letters, the Dense-seg does not cover the row's
+        // interval (`PairDenseg::truncated`; a nucleotide row's letters past its last whole
+        // codon, which NCBI drops). A segment that a width decided covers each row exactly, or
+        // throws (`lengths_not_accurate(889)`).
+        let (mut failure, mut success, mut truncated) = (false, false, false);
         for seg in 0..lens.len() {
             if determined[seg] {
                 success = true;
                 continue;
             }
             if let Some(row) = (0..dim).find(|&row| cells[seg * dim + row] != NARROW_NONE) {
+                let letters = u64::from(lens[seg]);
                 match rows[row].width {
                     3 => lens[seg] /= 3,
                     0 => failure = true,
                     _ => {}
                 }
+                truncated |= (0..dim).any(|row| {
+                    cells[seg * dim + row] != NARROW_NONE
+                        && rows[row].width > 0
+                        && u64::from(lens[seg]) * u64::from(rows[row].width) != letters
+                });
             }
         }
         let has_widths = match (failure, success) {
@@ -1192,7 +1464,7 @@ impl<'a> ReadAlign<'a> {
             pair_widths = [rows[0].width, rows[1].width];
         }
         check_counts(lens.len(), cells.len())?;
-        check_pair::<CHECK_LETTERS>(
+        check_pair(
             StoredStarts {
                 cells: &cells,
                 wide: &wide,
@@ -1209,6 +1481,7 @@ impl<'a> ReadAlign<'a> {
         );
         pair.translated = true;
         pair.wrapped = [rows[0].wrapped, rows[1].wrapped];
+        pair.truncated = truncated;
         Ok(pair)
     }
 }
@@ -1250,18 +1523,13 @@ fn check_counts(numseg: usize, starts: usize) -> Result<(), ReadStop> {
 /// segment by segment the query row's (0) start from -1 to 2^31 - 1 (NCBI's `TSignedSeqPos`) and
 /// the subject row's from -1 (a start of 2^31 or more is a long subject's true position, which a
 /// BLAST archive's subject row holds: `Storage::Position`) with the segment's letters ending
-/// below 2^63; and, where `CHECK_LETTERS` (`ReadAlign::std_alignment_length` reads none),
-/// letters in each row (`CAlnMap`'s rows of gaps only throw in NCBI's report: not modelled). The
-/// first start outside its row's range names the refusal. The one check of a Dense-seg's, a
+/// below 2^63 (a row's letters are `PairDenseg::rows_with_letters`). The first start outside its
+/// row's range names the refusal. The one check of a Dense-seg's, a
 /// Dense-diag's (`ReadAlign::pair_dense_seg`) and a Std-seg's (`ReadAlign::std_dense_seg`)
 /// rows, read in their cells (`subject_pos::narrow`) before or once they are the Dense-seg's: by
 /// reference, so that a Std-seg's cells are checked where they are made, without a copy.
 #[inline]
-fn check_pair<const CHECK_LETTERS: bool>(
-    starts: StoredStarts<'_>,
-    lens: &[u32],
-    widths: [u32; 2],
-) -> Result<(), ReadStop> {
+fn check_pair(starts: StoredStarts<'_>, lens: &[u32], widths: [u32; 2]) -> Result<(), ReadStop> {
     if lens.iter().any(|&len| len >= i32::MAX as u32) {
         return Err(ReadStop::Unsupported(
             "a segment length outside 0 to 2^31 - 2",
@@ -1287,25 +1555,7 @@ fn check_pair<const CHECK_LETTERS: bool>(
             }
         }
     }
-    if CHECK_LETTERS && !cells_have_letters(starts.cells) {
-        return Err(ReadStop::Unsupported("an alignment row without letters"));
-    }
     Ok(())
-}
-
-/// Whether each row of the checked start cells `cells` (two per segment) has letters in a
-/// segment (a start that is not NCBI's -1, `NARROW_NONE`).
-#[inline]
-fn cells_have_letters(cells: &[u32]) -> bool {
-    let mut has = [false, false];
-    for pair in cells.chunks_exact(2) {
-        has[0] |= pair[0] != NARROW_NONE;
-        has[1] |= pair[1] != NARROW_NONE;
-        if has[0] && has[1] {
-            return true;
-        }
-    }
-    false
 }
 
 /// A Dense-seg's or Dense-diag's rows: two (`dim`, 2 by default) and two ids.
@@ -1314,6 +1564,18 @@ fn check_rows(value: V<'_>, dim: M, ids: M) -> Result<(), ReadStop> {
         return Err(ReadStop::Unsupported("an alignment of other than two rows"));
     }
     Ok(())
+}
+
+/// Refuses the strings `list` of a "use this seqid" list where NCBI's conversion to GIs throws on
+/// one that `reads` converts ([`ReadAlign::ext_gis_convert`]).
+fn strings_convert(list: &[Cow<'_, [u8]>], reads: ListReads) -> Result<(), ReadStop> {
+    let read = |string: &&Cow<'_, [u8]>| reads == ListReads::Table || string.starts_with(b"gi:");
+    if list.iter().filter(read).all(|string| converts(&[string])) {
+        return Ok(());
+    }
+    Err(ReadStop::Unsupported(
+        "a use_this_seqid string that NCBI BLAST+ cannot convert to a GI, where it throws",
+    ))
 }
 
 /// `s_GetBlastScore` of `list` into `scores`: whether it has an `e_value` or `sum_e`.
@@ -1373,8 +1635,9 @@ fn read_scores_of<const TABLE: bool>(
                 has_score = true;
             }
             b"use_this_gi" => {
+                // `use_this_seq` lists it.
                 int()?;
-                scores.use_this_gi = true;
+                scores.listed = Listed::Scores;
             }
             b"sum_n" => {
                 scores.sum_n = int()?;
@@ -1382,15 +1645,15 @@ fn read_scores_of<const TABLE: bool>(
                     table.sum_n = scores.sum_n;
                 }
             }
-            b"comp_adjustment_method" => scores.comp_adjustment_method = int()?,
+            b"comp_adjustment_method" => {
+                scores.comp_adjustment_method = i32::try_from(int()?).unwrap_or(-1);
+            }
             b"num_ident" => scores.num_ident = int()?,
             text if text.starts_with(b"gi:") => {
                 if gi_of_name(text).is_none() {
-                    return Err(ReadStop::Unsupported(
-                        "a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it \
-                         throws",
-                    ));
+                    return Err(ReadStop::Unsupported(GI_THROWS));
                 }
+                scores.listed = Listed::Scores;
             }
             b"seq_evalue" | b"seq_bit_score" | b"seq_total_bit_score" | b"seq_align_totlen"
                 if TABLE =>
@@ -1451,9 +1714,7 @@ fn table_scores(list: V<'_>, table: &mut TableValues) -> Result<bool, ReadStop> 
             }
             b"seq_percent_identity" => table.set(name.str(), value),
             text if text.starts_with(b"gi:") && gi_of_name(text).is_none() => {
-                return Err(ReadStop::Unsupported(
-                    "a gi: score whose name NCBI BLAST+ cannot convert to a GI, where it throws",
-                ));
+                return Err(ReadStop::Unsupported(GI_THROWS));
             }
             _ => {}
         }
@@ -1461,39 +1722,32 @@ fn table_scores(list: V<'_>, table: &mut TableValues) -> Result<bool, ReadStop> 
     Ok(has_score)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:262-266
-// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:3370-3384
-// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:868-940
-/// The GI of a `gi:` score's name as `s_GetBlastScore` converts it: every `gi:` removed
-/// (`NStr::Replace`, which looks again at the place of each removal), then `StringToNumeric<TGi>`
-/// (an `Int8` in base 10 without flags: one optional sign, at least one digit and nothing else,
-/// within the `Int8` range). `None` where the conversion throws.
-pub(crate) fn gi_of_name(name: &[u8]) -> Option<i64> {
-    let mut text = name.to_vec();
-    let mut at = 0;
-    while let Some(found) = text[at..].windows(3).position(|window| window == b"gi:") {
-        at += found;
-        text.drain(at..at + 3);
-    }
-    let (negative, digits) = match text.split_first() {
-        Some((b'-', rest)) => (true, rest),
-        Some((b'+', rest)) => (false, rest),
-        _ => (false, &text[..]),
-    };
-    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let mut value: i64 = 0;
-    for &digit in digits {
-        let digit = i64::from(digit - b'0');
-        value = value.checked_mul(10)?;
-        value = if negative {
-            value.checked_sub(digit)?
-        } else {
-            value.checked_add(digit)?
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:246-266
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4400-4410
+/// The GIs of the scores of `list` named `use_this_gi` or `gi:N`, into `gis`: whether the list
+/// ends the reads of `reads` (an `e_value` or `sum_e`; for the table any score with a string id),
+/// so that the first segment's is not read.
+fn listed_gis(list: V<'_>, reads: ListReads, gis: &mut Vec<i64>) -> Result<bool, ReadStop> {
+    let mut ends = false;
+    for score in list.items() {
+        let Some(("str", name)) = score.get(member::score::ID).map(|id| id.choice()) else {
+            continue;
         };
+        ends |= reads == ListReads::Table;
+        match name.str() {
+            b"e_value" | b"sum_e" => ends = true,
+            b"use_this_gi" => {
+                if let ("int", gi) = score.field(member::score::VALUE).choice() {
+                    gis.push(i64::from(gi.int() as u32));
+                }
+            }
+            text if text.starts_with(b"gi:") => {
+                gis.push(gi_of_name(text).ok_or(ReadStop::Unsupported(GI_THROWS))?);
+            }
+            _ => {}
+        }
     }
-    Some(value)
+    Ok(ends)
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:147-170
@@ -1528,8 +1782,9 @@ fn denseg_range(ds: &PairDenseg, row: usize) -> (u64, u64) {
 }
 
 /// `CRange<TSeqPos>`'s empty range as `seq_range` gives it: from 4294967295 to 4294967294
-/// (`GetEmptyFrom`, `GetEmptyToOpen` less 1), 64-bit as `denseg_range`'s.
-const EMPTY_RANGE: (u64, u64) = (u32::MAX as u64, u32::MAX as u64 - 1);
+/// (`GetEmptyFrom`, `GetEmptyToOpen` less 1), 64-bit as `denseg_range`'s; the HSP sorts and the
+/// query cover read it (`hit_sort::master_range`, `hit_sort`'s `subject_sort_start`).
+pub(crate) const EMPTY_RANGE: (u64, u64) = (u32::MAX as u64, u32::MAX as u64 - 1);
 
 impl<'a> ReadAlign<'a> {
     /// The whole Seq-align `align` as the formatter reads it (a sub-alignment of discontinuous
@@ -1543,13 +1798,25 @@ impl<'a> ReadAlign<'a> {
     /// Seq-align's (`std_range`), that of discontinuous segments (`disc_range`), else that of its
     /// Dense-seg (`seq_range`).
     pub(crate) fn row_range(&self, row: usize) -> Result<(u64, u64), ReadStop> {
+        self.row_range_of(row, None)
+    }
+
+    /// `row_range` of `row`, where `ds` is this Seq-align's Dense-seg (`dense_seg`) when a reader
+    /// has it already, so that a Dense-seg or Dense-diag Seq-align is not read twice; the range of
+    /// a Std-seg or of discontinuous segments reads the Seq-align as stored, not `ds`.
+    pub(crate) fn row_range_of(
+        &self,
+        row: usize,
+        ds: Option<&PairDenseg>,
+    ) -> Result<(u64, u64), ReadStop> {
         match self.segs_variant {
-            SegsVariant::Std => return self.std_range(row),
-            SegsVariant::Disc => return self.disc_range(row),
-            _ => {}
+            SegsVariant::Std => self.std_range(row),
+            SegsVariant::Disc => self.disc_range(row),
+            _ => Ok(match ds {
+                Some(ds) => self.seq_range(ds, row),
+                None => self.seq_range(&self.dense_seg(false)?, row),
+            }),
         }
-        let ds = self.dense_seg(false)?;
-        Ok(self.seq_range(&ds, row))
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:233-240

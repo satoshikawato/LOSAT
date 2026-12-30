@@ -8,7 +8,7 @@ import { splitOptions } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import { countsName } from '../domain/counts';
 import type { FieldValue, FormValues } from '../domain/parameters';
-import { buildWindowMaskerArgv, checkArgvWithoutInput, handedOverName, runFileNames } from '../domain/tool-argv';
+import { buildWindowMaskerArgv, checkArgvWithoutInput, handedOverName, runFileNames, toolOptionsSet } from '../domain/tool-argv';
 import { defaultCountsOutName, stageOptionParameters, type WindowMaskerStage } from '../domain/tools';
 import type { DataGateway } from '../ports/data';
 import type { ToolDirectoryFile, ToolRequest } from './coordinator';
@@ -246,6 +246,11 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
   /** Whether the WindowMasker tab holds user inputs or files that a reload would lose. */
   holdsInputs(state: ToolDraftState = this.state.get()): boolean {
     return this.holdsFastaInputs(state) || state.ustatSource.kind !== 'none' || state.convertSource.kind !== 'none';
+  }
+
+  holdsOptions(state: ToolDraftState = this.state.get()): boolean {
+    const { stage, values, extra, outEdited, description } = state;
+    return this.holdsInputName(state) || STAGES.some((each) => outEdited[each] || toolOptionsSet(values[each], extra[each], each === stage ? description : undefined));
   }
 
   // --- what the core asks -----------------------------------------------------------------

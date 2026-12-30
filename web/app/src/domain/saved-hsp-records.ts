@@ -1,27 +1,31 @@
 // The HSP records of a run loaded from a session file: they are checked as the JSON values that the file holds, before
 // domain/hsp-table.ts makes typed arrays of them, which would wrap a number that is too large.
-import { MOST_HSP_RECORDS, quoted, searchedQueries, type SessionRun } from './saved-session';
+import { MOST_HSP_RECORDS, quoted, searchedRecords, type SessionManifest, type SessionRun } from './saved-session';
 
 /** What the HSP records of a loaded run may name: its records and outputs, as the manifest gives them. */
 export interface HspRecordBounds {
   /** HSP records of the run (`result.hitCount`). */
   readonly count: number;
-  /** Query records that the run searched. */
-  readonly queries: number;
-  /** Subject records that the run searched; absent for a database, whose OIDs the records name. */
+  /** Query records that the run searched; absent where a search strategy file gave them. */
+  readonly queries?: number;
+  /** Subject records that the run searched; absent for a database, whose OIDs the records name, and where a search strategy file gave them. */
   readonly subjects?: number;
   /** Bytes of the run's outfmt 0 and outfmt 6. */
   readonly out0: number;
   readonly out6: number;
 }
 
-export const hspRecordBounds = (run: SessionRun): HspRecordBounds => ({
-  count: run.result.hitCount,
-  queries: searchedQueries(run),
-  ...(run.database === undefined ? { subjects: (run.record.readRecords?.subject ?? run.subject.records).id.length } : {}),
-  out0: run.blocks.out0,
-  out6: run.blocks.out6,
-});
+export function hspRecordBounds(manifest: SessionManifest, run: SessionRun): HspRecordBounds {
+  const queries = searchedRecords(manifest, run, 'query');
+  const subjects = searchedRecords(manifest, run, 'subject');
+  return {
+    count: run.result.hitCount,
+    ...(queries === undefined ? {} : { queries }),
+    ...(subjects === undefined ? {} : { subjects }),
+    out0: run.blocks.out0,
+    out6: run.blocks.out6,
+  };
+}
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const isFrame = (value: unknown) => value === null || (typeof value === 'number' && Number.isInteger(value) && value !== 0 && Math.abs(value) <= 3);
@@ -47,7 +51,7 @@ export class HspRecordCheck {
 
   /** Why the next record (the parsed JSON of its line) is not one that the run can have, or undefined. */
   next(value: unknown): string | undefined {
-    const { count, queries, subjects, out0, out6 } = this.bounds;
+    const { count, out0, out6 } = this.bounds;
     const where = `HSP record ${++this.records}`;
     if (this.records > count) return `there are more HSP records than the ${count} that the manifest gives`;
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return `${where} is not a JSON object`;
@@ -58,12 +62,8 @@ export class HspRecordCheck {
     const [index, q, s, rank] = [record.index, record.q_idx, record.s_idx, record.rank] as number[];
     if (index! >= count || this.seen[index!] === 1) return `${where} has an index that is outside 0 to ${count - 1} or repeated`;
     this.seen[index!] = 1;
-    if (q! >= queries) return `${where} names query record ${q}, but the run has ${queries} query records`;
-    if (subjects === undefined ? s! > MOST_HSP_RECORDS : s! >= subjects) {
-      return subjects === undefined
-        ? `${where} names subject ${s} of the database, which no database has`
-        : `${where} names subject record ${s}, but the run has ${subjects} subject records`;
-    }
+    const outside = beyond(this.bounds, q!, s!);
+    if (outside !== undefined) return `${where} ${outside}`;
     const round = record.round ?? 0;
     if (record.round !== undefined && record.round !== null && (!isCount(round) || round === 0 || round > MOST_HSP_RECORDS)) {
       return wrong('round', 'a round (a whole number of 1 or more)');
@@ -109,6 +109,33 @@ export class HspRecordCheck {
     }
     return undefined;
   }
+}
+
+/** Why no record of the run is of query `q` and subject `s`, or undefined. */
+function beyond({ queries, subjects }: HspRecordBounds, q: number, s: number): string | undefined {
+  if (q >= (queries ?? MOST_HSP_RECORDS)) return `names query record ${q}, but the run has ${queries ?? 'no such'} query records`;
+  if (subjects === undefined) return s > MOST_HSP_RECORDS ? `names subject ${s} of the database, which no database has` : undefined;
+  return s >= subjects ? `names subject record ${s}, but the run has ${subjects} subject records` : undefined;
+}
+
+const VALUES = ['max_score', 'total_score', 'query_cover', 'e_value', 'percent_identity'];
+
+/** Why the parsed JSON of line `line` of stream 15 is not the values of a subject of the run (docs/web/abi_v2.md §8), or undefined. */
+export function subjectScoresProblem(value: unknown, line: number, bounds: HspRecordBounds): string | undefined {
+  const where = `subject line ${line}`;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return `${where} is not a JSON object`;
+  const row = value as Record<string, unknown>;
+  const wrong = (field: string, of: unknown, expected: string) => (of === undefined ? `${where} has no ${field}` : `${where} has ${field} ${shown(of)}, not ${expected}`);
+  for (const field of ['q_idx', 's_idx']) if (!isCount(row[field])) return wrong(field, row[field], 'a whole number of 0 or more');
+  const outside = beyond(bounds, row.q_idx as number, row.s_idx as number);
+  if (outside !== undefined) return `${where} ${outside}`;
+  for (const field of ['round', 'occurrence']) if (row[field] !== undefined && (!isCount(row[field]) || row[field] === 0)) return wrong(field, row[field], 'a whole number of 1 or more');
+  for (const field of VALUES) if (row[field] !== null && (typeof row[field] !== 'number' || !Number.isFinite(row[field]))) return wrong(field, row[field], 'null or a number');
+  if (row.text === null) return undefined;
+  if (typeof row.text !== 'object' || Array.isArray(row.text)) return wrong('text', row.text, 'null or a JSON object');
+  const text = row.text as Record<string, unknown>;
+  for (const field of VALUES) if (typeof text[field] !== 'string') return wrong(`text.${field}`, text[field], 'text');
+  return undefined;
 }
 
 /** A JSON value in a message: its first 40 characters. */

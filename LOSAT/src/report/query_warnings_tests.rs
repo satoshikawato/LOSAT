@@ -252,9 +252,13 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     let mut sink = log.clone();
     report.write_all(b"{0}\n").unwrap();
     let mut posts = HitPosts::new(false);
-    posts.mark(2, 1, |texts| texts.write_all(b"T1\n")).unwrap();
-    posts.mark(2, 2, |_| Ok(())).unwrap();
-    posts.mark(2, 3, |texts| texts.write_all(b"T3\n")).unwrap();
+    posts
+        .mark(2, 1, None, |texts| texts.write_all(b"T1\n"))
+        .unwrap();
+    posts.mark(2, 2, None, |_| Ok(())).unwrap();
+    posts
+        .mark(2, 3, None, |texts| texts.write_all(b"T3\n"))
+        .unwrap();
     posts
         .write(
             b",\n{1}\n",
@@ -275,8 +279,12 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_subject_reads(&reads);
     let mut posts = HitPosts::new(warnings.reads_with_texts(0));
-    posts.mark(0, 5, |texts| texts.write_all(b"P5\n")).unwrap();
-    posts.mark(4, 6, |texts| texts.write_all(b"P6\n")).unwrap();
+    posts
+        .mark(0, 5, None, |texts| texts.write_all(b"P5\n"))
+        .unwrap();
+    posts
+        .mark(4, 6, None, |texts| texts.write_all(b"P6\n"))
+        .unwrap();
     write_hit_posts(b"<H5><H6>", &posts, 0, &mut report, Some(&mut warnings)).unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
@@ -290,7 +298,7 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
         "{lost}"
     );
     let mut marks = HitPosts::new(true);
-    marks.mark(0, 5, |_| Ok(())).unwrap();
+    marks.mark(0, 5, None, |_| Ok(())).unwrap();
     let mut alone = Vec::new();
     write_hit_posts(b"<H5><H6>", &marks, 0, &mut alone, None).unwrap();
     assert_eq!(alone, b"<H5><H6>");
@@ -355,6 +363,73 @@ fn a_hits_title_read_posts_after_its_load_and_before_its_lookups() {
     assert_eq!(text, format!("A\n{t5}P5\n<H5><H6><H7>{t7}<H7>"));
 }
 
+// Line RL4 item xml-hitposts-stream (review 2 of #2056, finding N1): the marks of a query's `Hit`s
+// hold no text of their reads' posts, which a long title with k bytes that NCBI replaces makes k
+// of, each as long as the title; each is made where it is written, one at a time and in its own
+// write, as the other formats write a read's posts (`TitleDecodes::write_read`) and as NCBI posts
+// each (objistr.cpp:1884). The writer's own texts stay where it made them.
+#[test]
+fn a_hits_title_posts_are_made_one_at_a_time_where_they_are_written() {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let title: std::sync::Arc<[u8]> = std::sync::Arc::from(&[b'a'; 4096][..]);
+    let posts = ReplacedPosts::new(
+        "blastn",
+        (20..28)
+            .map(|byte| ReplacedChar {
+                trace: "Blast-def-line-set.E.title".to_string(),
+                byte: 0xE9,
+                position: StreamPosition::Byte(byte),
+                string: title.clone(),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let texts: Vec<Vec<u8>> = posts.texts().collect();
+    assert!(texts.iter().all(|text| text.len() > 4096));
+    let mut decodes = TitleDecodes::default();
+    decodes.insert(3, posts);
+    let hit = crate::report::blast_xml::XmlHit {
+        id: b"gnl|BL_ORD_ID|3",
+        title: b"t",
+        accession: b"3",
+        len: 10,
+        taxid: 0,
+        taxonomy: crate::report::blast_xml::records::UNNAMED,
+        descriptions: &[],
+        defline_thrown: false,
+        unloaded: false,
+        lookup_throws: None,
+    };
+    let mut marks = HitPosts::new(false);
+    marks.hit(0, &hit, 3, Some(&decodes), |_| Ok(())).unwrap();
+    marks
+        .hit(4, &hit, 4, Some(&decodes), |texts| texts.write_all(b"L4\n"))
+        .unwrap();
+    marks.hit(8, &hit, 5, Some(&decodes), |_| Ok(())).unwrap();
+    assert_eq!(
+        marks.texts, b"L4\n",
+        "the marks hold no text of a read's posts"
+    );
+    /// Each write that the diagnostics take.
+    #[derive(Default)]
+    struct Writes(Vec<Vec<u8>>);
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let (mut report, mut sink) = (Vec::new(), Writes::default());
+    write_posts_to(b"<H3><H4><H5>", &marks, 0, &mut report, &mut sink, None).unwrap();
+    assert_eq!(report, b"<H3><H4><H5>");
+    let mut want = texts;
+    want.push(b"L4\n".to_vec());
+    assert_eq!(sink.0, want, "one write for each text, in order");
+}
+
 /// A JSON report that raised an exception its report function catches (line DBID pfoff-1: the
 /// `Hit` of a subject whose lookup throws): the separator before it stays, the texts of the
 /// loads of the `Hit`s before it come after it, the read of the subject that throws and those
@@ -370,7 +445,9 @@ fn the_post_of_a_caught_exception_follows_the_loads_before_it() {
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_subject_reads(&reads);
     let mut posts = HitPosts::new(warnings.reads_with_texts(0));
-    posts.mark(2, 1, |texts| texts.write_all(b"T1\n")).unwrap();
+    posts
+        .mark(2, 1, None, |texts| texts.write_all(b"T1\n"))
+        .unwrap();
     posts.document(crate::report::blast_xml::DocumentPosts {
         cut: true,
         ..Default::default()
@@ -541,6 +618,8 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
         vec![(1, prefetch)],
         false,
         |query| [0, 3][query],
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -609,6 +688,8 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
         vec![(1, prefetch.clone())],
         false,
         |_| 0,
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -673,6 +754,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |query| reader[query],
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -699,6 +782,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |_| 0,
+        |_| 0,
+        &[],
         None,
         None,
     );
@@ -714,6 +799,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -728,6 +815,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -745,6 +834,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
         true,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -762,6 +853,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         Some((0, Posts::cerr(vec![b"C0\n".to_vec()]))),
     );
@@ -777,6 +870,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         false,
         |q| reader[q],
+        |_| 0,
+        &[],
         header(),
         None,
     );
@@ -960,8 +1055,9 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q"),
         title: b"q",
-        letters: b"MKV",
+        letters: crate::report::archive::bioseq::BioseqLetters::Ascii(b"MKV"),
         protein: true,
+        hist: false,
     }];
     let req = RequestInputs {
         queries: RequestQueries::Bioseqs(&query),
@@ -1085,4 +1181,132 @@ fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts
     );
     let text = String::from_utf8(posts.text()).unwrap();
     (posts, text)
+}
+
+// NCBI BLAST+ 2.17.0 (probe A1.1 of line LIB-API's item query-messages, `-parse_deflines`, `>q1 a`
+// of 41 letters then `>q1 b` of 82): the second query's warning with the messages of its batch.
+// blastp and tblastn `-matrix IDENTITY`: a batch of valid queries, one with a query of X too, and
+// one of X only; an id list that empties the database adds its message last.
+#[test]
+fn a_read_past_the_earlier_record_is_placed_about_identitys_reset_as_ncbi_sorts_them() {
+    use crate::blastinput::query_batch::RepeatQuery;
+    let query = FastaRecord::new("q1", b"a", b"MKV");
+    let repeat = RepeatQuery {
+        past_end: Some(41),
+        first_input: 0,
+        first_length: 41,
+    };
+    let read = "CSeqVector_CI: cannot locate segment at 41";
+    let reset = IDENTITY_CBS_RESET_MESSAGE;
+    let empty = EMPTY_DATABASE_MESSAGE;
+    let of = |identity, empty_database| {
+        let messages = messages_of(
+            query.seq(),
+            QueryRead::Protein,
+            Some(repeat),
+            false,
+            identity,
+            empty_database,
+        );
+        sorted_query_messages(&messages)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    use IdentityReset::{Searched, SearchedWithInvalid, Skipped};
+    assert_eq!(of(Some(Searched), false), [read, reset, read]);
+    assert_eq!(of(Some(SearchedWithInvalid), false), [read, reset]);
+    assert_eq!(of(Some(Skipped), false), [reset, read]);
+    assert_eq!(of(None, false), [read]);
+    assert_eq!(of(Some(Searched), true), [read, reset, read, empty]);
+    assert_eq!(of(Some(SearchedWithInvalid), true), [read, reset, empty]);
+    assert_eq!(of(None, true), [read, empty]);
+}
+
+// No NCBI counterpart: `replaced_o_message` first tests all letters for an O at once; its answer is
+// that of the list of the places alone, for every length around a vector's and every byte.
+#[test]
+fn the_o_message_is_that_of_the_places_of_the_o_letters() {
+    let of_places = |sequence: &[u8]| {
+        let positions: Vec<usize> = (0..sequence.len())
+            .filter(|&place| matches!(sequence[place], b'O' | b'o'))
+            .collect();
+        let list = residue_positions(&positions)?;
+        Some(format!(
+            "One or more O characters replaced by X for alignment score calculations at positions {list}"
+        ))
+    };
+    for length in 0..=70 {
+        let plain = vec![b'M'; length];
+        assert_eq!(replaced_o_message(&plain), None, "{length} letters");
+        for letter in [b'O', b'o'] {
+            for place in 0..length {
+                let mut one = plain.clone();
+                one[place] = letter;
+                let message = replaced_o_message(&one);
+                assert!(message.is_some(), "{length} letters, O at {place}");
+                assert_eq!(message, of_places(&one));
+            }
+            let mut ends = plain.clone();
+            if let [first, .., last] = &mut ends[..] {
+                (*first, *last) = (letter, letter);
+            }
+            assert_eq!(replaced_o_message(&ends), of_places(&ends), "{length}");
+            let all = vec![letter; length];
+            assert_eq!(replaced_o_message(&all), of_places(&all), "{length}");
+        }
+    }
+    for byte in 0..=u8::MAX {
+        assert_eq!(
+            replaced_o_message(&[byte]).is_some(),
+            matches!(byte, b'O' | b'o'),
+            "byte {byte}"
+        );
+    }
+}
+
+/// `KeptMessages`: a query's messages are replaced, or removed by none; those of the queries that
+/// are not reported are dropped; the observer gets each query's, an empty list for a query without
+/// messages, in the order and the words of the warning.
+#[test]
+fn the_kept_messages_are_handed_over_by_query() {
+    #[derive(Default)]
+    struct Told(Vec<(usize, Vec<String>)>);
+    impl crate::api::local_blast::FormatObserver for Told {
+        fn hsp_begin(&mut self, _: usize, _: usize) {}
+        fn hsp_end(&mut self, _: usize, _: usize) {}
+        fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
+            let texts = messages.into_iter().map(|message| message.text).collect();
+            self.0.push((q_idx, texts));
+        }
+    }
+    let texts = |texts: &[&str]| -> Vec<String> { texts.iter().map(|&t| t.to_owned()).collect() };
+    let mut kept = KeptMessages::default();
+    kept.set(0, texts(&[]));
+    kept.set(1, texts(&["b", "a", "b"]));
+    kept.set(4, texts(&["c"]));
+    kept.set(7, texts(&["d"]));
+    kept.set(9, texts(&["e"]));
+    // Again, for queries that repeat an earlier record's id: other messages, none, a first one.
+    kept.set(4, texts(&["f"]));
+    kept.set(7, texts(&[]));
+    kept.set(2, texts(&[EMPTY_DATABASE_MESSAGE, "g"]));
+    kept.set(3, texts(&[]));
+    assert_eq!(kept.get(1), texts(&["b", "a", "b"]));
+    assert_eq!(kept.get(4), texts(&["f"]));
+    assert!(kept.get(0).is_empty() && kept.get(7).is_empty() && kept.get(12).is_empty());
+    kept.truncate(9);
+    let mut told = Told::default();
+    kept.hand_over(6, &mut told);
+    let expected = [
+        (0, texts(&[])),
+        (1, texts(&["a", "b"])),
+        (2, texts(&["g", EMPTY_DATABASE_MESSAGE])),
+        (3, texts(&[])),
+        (4, texts(&["f"])),
+        (5, texts(&[])),
+    ];
+    assert_eq!(told.0, expected);
+    kept.truncate(4);
+    assert!(kept.get(4).is_empty() && !kept.get(2).is_empty());
 }

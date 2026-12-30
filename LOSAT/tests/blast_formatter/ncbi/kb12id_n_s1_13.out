@@ -1,0 +1,109 @@
+
+@OUT@/o.json 51
+{
+	"BlastJSON": [
+		{"File": "o.json_1.json" }
+	]
+}
+@OUT@/o_1.json 3052
+{
+  "BlastOutput2": {
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "AB12",
+          "AB12"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "q1",
+            "query_title": "unnamed protein product",
+            "query_len": 26,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb||AB12",
+                    "accession": "AB12",
+                    "title": "name rec"
+                  }
+                ],
+                "len": 26,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 50.0618,
+                    "score": 118,
+                    "evalue": 1.07843e-16,
+                    "identity": 26,
+                    "positive": 26,
+                    "query_from": 1,
+                    "query_to": 26,
+                    "hit_from": 1,
+                    "hit_to": 26,
+                    "align_len": 26,
+                    "gaps": 0,
+                    "qseq": "MKVLAAGIVGLLLAAPALAQEKTPEQ",
+                    "hseq": "MKVLAAGIVGLLLAAPALAQEKTPEQ",
+                    "midline": "MKVLAAGIVGLLLAAPALAQEKTPEQ"
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
+                  {
+                    "id": "gb||AB12",
+                    "accession": "AB12",
+                    "title": "name rec"
+                  }
+                ],
+                "len": 26,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 50.0618,
+                    "score": 118,
+                    "evalue": 1.07843e-16,
+                    "identity": 26,
+                    "positive": 26,
+                    "query_from": 1,
+                    "query_to": 26,
+                    "hit_from": 1,
+                    "hit_to": 26,
+                    "align_len": 26,
+                    "gaps": 0,
+                    "qseq": "MKVLAAGIVGLLLAAPALAQEKTPEQ",
+                    "hseq": "MKVLAAGIVGLLLAAPALAQEKTPEQ",
+                    "midline": "MKVLAAGIVGLLLAAPALAQEKTPEQ"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 0,
+              "eff_space": 1352,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+}

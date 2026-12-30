@@ -63,7 +63,7 @@ fn context_of(letters: &[u8]) -> QueryContext {
     QueryContext {
         q_idx: 0,
         frame: 0,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: letters.len(),
         orig_len: letters.len(),

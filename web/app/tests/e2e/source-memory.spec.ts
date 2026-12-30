@@ -1,13 +1,17 @@
 // A removed source gives its memory back (SURVEY #15): the Data worker used to keep every
 // source and record table until the tab closed, so adding and removing a large input again
-// and again made the tab grow without end. The test opens a FASTA of 100,000 records (32 MB)
-// and removes it ten times, and compares the JavaScript heap of the page and of the Data worker
+// and again made the tab grow without end. The test opens a FASTA of 300,000 records (37 MB)
+// and removes it ten times, and compares the JavaScript memory of the page and of the Data worker
 // (Chrome DevTools Protocol, once the page has drawn a frame, after a garbage collection) after
 // the first round and after the last: over the nine rounds, the page and the Data worker each
 // grow by less than a tenth of what one source takes (before the fix: one source a round, the
 // Data worker's table and the draft's cached checks). The same file opens again each round, as
-// a removed source is brought back. The V8 heap does not count the bytes of a Blob (a pasted
-// text, an inflated .gz), so a File kept by mistake is not seen here; the unit tests see it.
+// a removed source is brought back. The record table is typed arrays, whose bytes lie outside the
+// V8 heap, so the memory read here is the heap in use and the backing storage of the array
+// buffers. The records are many and short so that the table is large beside the 1 MB that the
+// page's heap grows by in ten rounds whatever the source. Neither figure counts the bytes of a
+// Blob (a pasted text, an inflated .gz), so a File kept by mistake is not seen here; the unit
+// tests see it.
 // Chromium only (the protocol).
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,18 +22,19 @@ import { openSearch, program } from './support/search';
 test.skip(({ browserName }) => browserName !== 'chromium', 'the heap is read with the Chrome DevTools Protocol');
 test.setTimeout(600_000);
 
-const RECORDS = 100_000;
+const RECORDS = 300_000;
+const LENGTH = 100;
 const ROUNDS = 10;
 const EVIDENCE = process.env['LOSAT_WEB_EVIDENCE'] || undefined;
 
-/** RECORDS records of 300 nucleotides (a fixed pseudo-random sequence). */
+/** RECORDS records of LENGTH nucleotides (a fixed pseudo-random sequence). */
 function largeFasta(): Buffer {
   const letters = 'ACGT';
   let state = 7;
   const lines: string[] = [];
   for (let i = 0; i < RECORDS; i++) {
     let sequence = '';
-    for (let j = 0; j < 300; j++) {
+    for (let j = 0; j < LENGTH; j++) {
       state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
       sequence += letters[state >>> 29]!;
     }
@@ -39,21 +44,22 @@ function largeFasta(): Buffer {
 }
 
 interface Memory {
-  /** The JavaScript heap of the page and of the Data worker, after a garbage collection. */
+  /** The JavaScript heap and the array buffers of the page and of the Data worker, after a garbage collection. */
   readonly total: number;
   readonly dataWorker: number;
 }
 
-/** Collects the garbage and reads the heap in use of a target (Chrome DevTools Protocol). */
 type Call = (method: string, params?: object) => Promise<unknown>;
 
-async function heapUsed(call: Call): Promise<number> {
+/** Collects the garbage and reads the heap in use and the array buffers of a target (Chrome DevTools Protocol). */
+async function memoryUsed(call: Call): Promise<number> {
   await call('HeapProfiler.collectGarbage');
-  return ((await call('Runtime.getHeapUsage')) as { usedSize: number }).usedSize;
+  const { usedSize, backingStorageSize } = (await call('Runtime.getHeapUsage')) as { usedSize: number; backingStorageSize: number };
+  return usedSize + backingStorageSize;
 }
 
 /**
- * The page's heap and the Data worker's, which a browser session reaches by attaching to the
+ * The page's memory and the Data worker's, which a browser session reaches by attaching to the
  * worker's target and passing it messages (Chromium's `measureUserAgentSpecificMemory` is not
  * available in its headless shell).
  */
@@ -92,13 +98,13 @@ async function memoryProbe(page: Page): Promise<() => Promise<Memory>> {
     // Chromium keeps the transition of a removed element in the document's animation timeline until
     // it next updates the animations, in the next frame. Until then the transition holds the removed
     // button, whose Vue click handler holds its card, the card its source and the source its record
-    // table: 24.3 to 24.8 MB of the page's 29 MB here. On CI that frame sometimes came after the
-    // heap was read (2 of 41 CI jobs on 2026-11-15/16 failed with the last round 24.8 MB up; in their
+    // table (24.3 to 24.8 MB of the page's 29 MB when the table was objects). On CI that frame
+    // sometimes came after the heap was read (2 of 41 CI jobs on 2026-11-15/16 failed with the last round 24.8 MB up; in their
     // traces it came 46 to 58 ms after the click in every round that read high, and within the
     // reading in every round that read low).
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const dataWorker = await heapUsed(workerCall);
-    return { total: (await heapUsed(pageCall)) + dataWorker, dataWorker };
+    const dataWorker = await memoryUsed(workerCall);
+    return { total: (await memoryUsed(pageCall)) + dataWorker, dataWorker };
   };
 }
 
@@ -115,7 +121,7 @@ test('adding and removing a large source ten times does not make the tab grow', 
     // Not openFiles: its 30 s wait for the index is too short for this file on a loaded machine.
     await page.getByTestId('query-files').setInputFiles({ name: 'large.fa', mimeType: 'text/plain', buffer: fasta });
     await expect(page.getByTestId('query-source-0')).toHaveAttribute('data-status', 'ready', { timeout: 120_000 });
-    await expect(page.getByTestId('query-source-0-summary')).toHaveText('100,000 records · 30,000,000 nt');
+    await expect(page.getByTestId('query-source-0-summary')).toHaveText('300,000 records · 30,000,000 nt');
     await expect(page.getByTestId('query-source-0-check')).toHaveAttribute('data-check', 'ok', { timeout: 120_000 });
     const held = await memory();
     await page.getByTestId('query-source-0-remove').click();

@@ -1,0 +1,9 @@
+P69905.2	gnl|db|tag7	N/A	N/A	0	RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Macaca fuscata fuscata]	142
+P69905.2	gi|4504347|ref|NP_000549.1|	N/A	N/A	0	RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Homo sapiens]	142
+P69905.2	my_seq1	N/A	N/A	0	RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=Alpha-1-globin; AltName: Full=Hemoglobin alpha-1 chain; Contains: RecName: Full=Hemopressin [Hylobates lar]	142
+P69905.2	Query_1	9606	Homo sapiens	9606	N/A	142
+P69905.2	sp|P01966.2|	N/A	N/A	0	RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Saguinus oedipus]	141
+P69905.2	gb|AAA12345.1|	N/A	N/A	0	RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Mus musculus]	142
+P69905.2	sp|P01942.2|HBA_MOUSE	N/A	N/A	0	RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Gorilla gorilla gorilla]	141
+P69905.2	emb|CAA01234.1|	N/A	N/A	0	RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltName: Full=Hemoglobin alpha chain; Contains: RecName: Full=Hemopressin [Bos taurus]	142
+P69905.2	pdb|1ABC|A	N/A	N/A	0	RecName: Full=Hemoglobin subunit alpha-3; AltName: Full=Alpha-3-globin; AltName: Full=Hemoglobin alpha-2 chain [Pan troglodytes]	141

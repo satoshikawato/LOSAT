@@ -14,7 +14,7 @@ pub mod utilities;
 // preliminary greedy windows).
 pub(crate) mod x_fence;
 // No NCBI counterpart: the preliminary greedy alignment on a window of the packed subject, one
-// base per byte, or on a one-byte copy of the whole subject (see its doc for the NCBI references).
+// base per byte, or on a one-byte copy of the whole chunk (see its doc for the NCBI references).
 pub mod x_greedy_prelim;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:385-390

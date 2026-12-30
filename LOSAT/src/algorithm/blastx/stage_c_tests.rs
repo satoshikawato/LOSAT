@@ -190,7 +190,7 @@ fn invalid_statistics_keep_fixed_space_with_zero_adjustment() {
 fn statistical_validity_is_distinct_from_preparation_validity() {
     let (_, mut full, _) = fixture("S06_seed.fna");
     assert!(full.contexts.iter().all(|c| c.is_valid));
-    full.sequence_start.fill(0);
+    full.sequence_start = vec![0; full.sequence_start.len()].into();
     let p = score_block(&full);
     assert!(p.iter().all(|p| !p.valid));
     assert!(full.contexts.iter().all(|c| c.is_valid));
@@ -284,7 +284,7 @@ fn active_ncbi_lookup_overflow_u16_boundary_preserves_all_offsets() {
         let c = QueryContext {
             q_idx: 0,
             frame: 1,
-            aa_seq: vec![0; len + 2],
+            aa_seq: vec![0; len + 2].into(),
             aa_seq_nomask: None,
             aa_len: len,
             orig_len: len * 3,
@@ -376,4 +376,26 @@ fn short_subject_cutoff_uses_adapter_minimum_ten() {
     // Pinned NCBI CALL0 context0: qlen6468, subject8, min length10 -> max cutoff18.
     assert_eq!(p[0].hit_cutoff_max, 18);
     assert_eq!(p[0].word_cutoff, 18);
+}
+
+#[test]
+fn the_redo_reads_the_contexts_letters_in_the_batch_buffer() {
+    let (mut records, full, o) = fixture("S06_seed.fna");
+    // A query of 4 letters: its frames 3 and -3 have no letters, the second at the buffer's end.
+    records.truncate(1);
+    records[0].sequence.truncate(4);
+    let short = prepare_queries(&records, &o).unwrap();
+    for (batch, empty) in [(&full, 0), (&short, 2)] {
+        let infos = crate::algorithm::blastx::kappa::query_infos(batch, &score_block(batch));
+        assert_eq!(infos.len(), batch.contexts.len());
+        let lengths = batch.contexts.iter().map(|c| c.length);
+        assert_eq!(lengths.filter(|&length| length == 0).count(), empty);
+        for (info, context) in infos.iter().zip(&batch.contexts) {
+            assert_eq!(info.seq.data().len(), context.length);
+            if context.length > 0 {
+                let letters = &batch.sequence_start[1 + context.offset..][..context.length];
+                assert_eq!(info.seq.data().as_ptr(), letters.as_ptr());
+            }
+        }
+    }
 }

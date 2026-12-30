@@ -3,7 +3,7 @@
    white groups on a grey-blue page, with Okabe–Ito's accent and status colours. */
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-400-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-400-normal.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -12,7 +12,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-500-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-500-normal.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -21,7 +21,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-600-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-600-normal.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -30,7 +30,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-700-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-700-normal.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -39,7 +39,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-ext-400-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-ext-400-normal.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -48,7 +48,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-ext-500-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-ext-500-normal.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -57,7 +57,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-ext-600-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-ext-600-normal.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -66,7 +66,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/inter/inter-latin-ext-700-normal.woff2') format('woff2');
+  src: url('./fonts/inter/inter-latin-ext-700-normal.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -210,6 +210,12 @@ summary:focus-visible {
   outline-offset: 1px;
 }
 
+/* A place that holds the focus that its button left (holdFocus: a Range's label, the Results heading, a notice, an
+   input's card) keeps the browser's ring, off its letters and its border: with no offset it touched them (WA2-AX-04). */
+[data-held-focus]:focus-visible {
+  outline-offset: 2px;
+}
+
 button.link {
   display: inline-flex;
   align-items: center;
@@ -314,6 +320,27 @@ input[type='radio'] {
 
 .app-header .tagline {
   color: var(--header-muted);
+}
+
+/* "Getting started", at the right end of the logo's row at every width. */
+.app-header button.link {
+  margin-left: auto;
+  color: var(--header-fg);
+}
+
+.app-header button.link:hover {
+  color: var(--header-muted);
+}
+
+.app-header button.link:focus-visible {
+  outline-color: var(--header-fg);
+}
+
+@media (max-width: 800px) {
+  .app-header .tagline {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 
 /* The logo (DW-43) in place of the heading's word, 24 px high. The header's row centres it on the
@@ -511,6 +538,122 @@ input[type='radio'] {
   box-shadow: none;
 }
 
+/* A new version of LOSAT (UpdateNotice.vue): its words, then its buttons, on one line where they fit. */
+.update-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 8px 0;
+}
+
+/* The version, use without a network and the licenses, under the page. */
+.page-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 24px;
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.88em;
+}
+
+.page-footer > p {
+  margin: 0;
+  min-width: 0;
+}
+
+.page-footer ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+/* What a button of the header or the footer opens beside the tabs: "Getting started", "Test this browser". */
+.page-part {
+  margin: 16px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--group);
+}
+
+.page-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.page-part h2 {
+  margin: 0;
+}
+
+.page-part ol {
+  margin: 6px 0 0;
+  padding-left: 1.6em;
+}
+
+.page-part li {
+  margin: 4px 0;
+}
+
+.page-part p {
+  margin: 8px 0;
+}
+
+/* Not flush with the window's edge when it is scrolled into view. */
+.self-test-controls {
+  scroll-margin-bottom: 10px;
+}
+
+.self-test-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.self-test-summary {
+  font-weight: 600;
+}
+
+.page-part .warning {
+  margin-bottom: 12px;
+}
+
+.page-part .warning p {
+  margin-top: 0;
+}
+
+.self-test-cases {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.self-test-cases :is(th, td) {
+  padding: 4px 12px 4px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+/* The outcomes take the rest of the row, and a failure's message wraps in it. */
+.self-test-cases :is(th, td):last-child {
+  width: 100%;
+  padding-right: 0;
+  white-space: normal;
+}
+
+.page-part pre {
+  margin: 8px 0 0;
+  font-family: var(--mono);
+  font-size: 0.88em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* One column, as NCBI's pages: the search form or the results take the width, and LOSAT's
    notes (leaving the tab, temporary storage) are a row under them (the queue's column went
    with the queue, Owner 2026-11-02). */
@@ -638,10 +781,28 @@ input[type='radio'] {
 .example-sets li {
   display: flex;
   flex-wrap: wrap;
-  /* The height a row keeps while its Delete runs (ExampleLine.vue, keptHeight) stays below its rows, as in .counts-line. */
+  /* The height a row keeps while it waits for its next answer (ExampleLine.vue, kept) stays below its rows, as in
+     .counts-line. */
   align-content: flex-start;
   align-items: baseline;
   gap: 4px 10px;
+}
+
+/* A set's words and links are items of its row, beside its button. */
+.example-answer {
+  display: contents;
+}
+
+/* The words' first line is as high as a link (button.link: this empty box has its height and its font size, which .hint
+   makes 0.88 times), beside one or not: they stay where they are as Cancel, or Save and Delete, come and go on their row
+   (3.8 px on a phone). The second `content` gives the box an empty text for screen readers. */
+.example-answer > .hint::before {
+  content: '\200b';
+  content: '\200b' / '';
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-size: calc(1em / 0.88);
 }
 
 .example-line > .error,
@@ -1469,7 +1630,18 @@ details > summary {
   flex-wrap: wrap;
 }
 
-.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint) {
+/* A file option's row outside Algorithm parameters (PSIBLAST's PHI pattern in Task Selection) wraps as it
+   does there: the box with its "?", or, when checked, the box and the file chosen beside it. In the one
+   column of `.param-control` the box and its "?" each took a line. */
+.param-row[data-kind='file'] .param-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+/* In either place the file's hint sentence and its "?" take a line of their own below the file. */
+.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint),
+.param-row[data-kind='file'] .param-control > span:has(> .param-hint) {
   flex: 1 0 100%;
 }
 
@@ -1479,6 +1651,16 @@ details > summary {
   align-items: center;
   gap: 4px 8px;
   min-width: 0;
+}
+
+/* What a chosen file does, under it (NamedFileRow.vue): the row's label stays beside the file. */
+.parameter-form .param-control > p.param-hint {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.parameter-form .param-row:has(> .param-control > p.param-hint) {
+  align-items: baseline;
 }
 
 .file-name,
@@ -1493,7 +1675,7 @@ details > summary {
   display: flex;
   flex: 1 0 100%;
   flex-wrap: wrap;
-  /* The height kept while a typed ID is looked up (CountsLine.vue, keptHeight) stays below the rows: stretched rows moved
+  /* The height kept while a typed ID is looked up (CountsLine.vue, keptBox) stays below the rows: stretched rows moved
      the sentence down 10 px at 390 px. A line with no kept height has no room to give. */
   align-content: flex-start;
   align-items: baseline;
@@ -1507,9 +1689,23 @@ details > summary {
   margin: 0;
 }
 
+/* A counts line or an Example set's row that waits for its next answer keeps its sentence, and the links after it, on
+   the row under the button where the last answer had it (answer-box.ts, sentenceWrapped). */
+.counts-line > .own-row,
+.example-sets li > .own-row {
+  flex-basis: 100%;
+}
+
+.example-sets li > .own-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: inherit;
+}
+
 /* While the storage looks a typed ID up, the button of the line's last answer (Download or Continue) is not offered but
    keeps its place, so that the sentence after it does not move as each digit is typed (CountsLine.vue, kept; the line
-   keeps its height too, keptHeight). Hidden, it can be neither pressed nor focused. */
+   keeps its height too, keptBox). Hidden, it can be neither pressed nor focused. */
 .counts-line > .counts-place {
   visibility: hidden;
 }
@@ -1557,6 +1753,31 @@ details > summary {
   justify-content: space-between;
   gap: 6px 12px;
   margin: 8px 0 0;
+}
+
+.parameters-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+/* What "Load settings…" and "Edit Search" say (SettingsMessage). */
+.settings-message {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.search-panel > .settings-message {
+  margin: 0 0 10px;
+}
+
+.settings-message > p {
+  margin: 0;
+}
+
+.settings-message > ul {
+  margin: 2px 0 0;
+  padding-left: 20px;
 }
 
 .parameters-note {
@@ -1641,6 +1862,7 @@ details > summary {
   border: 1px solid var(--accent-line);
   border-radius: var(--radius-sm);
   background: var(--accent-bg);
+  container-type: inline-size;
 }
 
 .run-status[data-status='queued'] {
@@ -1670,6 +1892,23 @@ details > summary {
 .run-status-actions > button:not(.link) {
   font-size: 0.88em;
   padding: 3px 10px;
+}
+
+/* A line too narrow for the words beside the time (the longest, with Cancel the group, need about 840 px): they take a
+   row of their own under it, so that Cancel stays where it is when they come. */
+@container (max-width: 850px) {
+  .run-status-time {
+    display: contents;
+  }
+
+  .run-status-dot {
+    display: none;
+  }
+
+  .run-status-more {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 
 .run-inputs {
@@ -1791,6 +2030,12 @@ pre.output {
   padding: 0 0 16px;
 }
 
+/* A new run scrolls to this heading (ResultsPanel.vue, showHeading). It stops below the window's edge, within the heading's own
+   margin: Chromium and WebKit round the scroll to a whole pixel, which cut a heading at a part of a pixel at the edge itself. */
+.results > h2 {
+  scroll-margin-top: 8px;
+}
+
 /* The results' groups: the header block, Filter Results, the sections of Hits and the other views. */
 .results-summary,
 .result-filters,
@@ -1807,9 +2052,10 @@ pre.output {
 }
 
 /* The Outputs view lays out a block of lines only near the view (src/domain/output-chunks.ts). A
-   block out of view has the height of its lines and the width of the view; a block near the view
-   has the width of its longest line (`max-content`), so the view scrolls sideways as far as the
-   lines near it reach. A browser without content-visibility lays them all out. */
+   block not laid out yet has the height of its lines and the width of the view; a block laid out
+   near the view has the width of its longest line (`max-content`), which Chromium keeps when the
+   block is far from the view again, so the view scrolls sideways as far as the lines laid out
+   reach. A browser without content-visibility lays them all out. */
 .output-chunk {
   display: block;
   width: max-content;
@@ -1917,6 +2163,27 @@ label.inline {
   color: var(--accent-hover);
 }
 
+/* The file with flanks (FastaDownload): the lengths under its button, in line with its words. A box holds 7 digits, so
+   that both boxes and the unit are on one line in a window of 390 px. */
+.flank-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 0 12px 6px;
+}
+
+.flank-boxes input {
+  box-sizing: border-box;
+  margin-left: 4px;
+  width: calc(7ch + 18px);
+}
+
+.download-flanks .error {
+  margin: 0;
+  padding: 0 12px 6px;
+}
+
 /* An output being made from the run's archive for "Download All" (FormatProgress): in the same place as the list. */
 .results-run > .format-progress {
   flex-basis: 100%;
@@ -1953,7 +2220,7 @@ label.inline {
   background: var(--panel);
 }
 
-.verification-badge {
+.development-build {
   font-size: 0.82em;
   font-weight: 500;
   padding: 2px 10px;
@@ -1961,23 +2228,6 @@ label.inline {
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
-}
-
-.verification-badge[data-level='certified'] {
-  color: var(--ok);
-  background: var(--ok-bg);
-  border-color: #8fd6bf;
-}
-
-.verification-badge[data-level='outside'] {
-  color: var(--warn-fg);
-  background: var(--warn-bg);
-  border-color: var(--warn-line);
-}
-
-.verification ul {
-  margin: 4px 0 8px;
-  padding-left: 20px;
 }
 
 .hits-view h3 {
@@ -1998,7 +2248,8 @@ label.inline {
 }
 
 /* The Dot Plot's section before its plot is shown (ResultsPanel): about as tall as its plot with the tools and the legend
-   on a phone, so that the page does not end at its heading, and what a taller plot adds comes below it. */
+   on a phone, so that the page does not end at its heading. What a taller plot adds comes below it, unless the reader is
+   at what follows the section (ResultsPanel's readBelow). */
 .dotplot-placeholder {
   min-height: 45rem;
 }
@@ -2071,7 +2322,15 @@ label.inline {
   margin: 0;
 }
 
+/* PHI-BLAST's round: a description table per pattern occurrence, one under the other (ResultsPanel). Each occurrence's
+   heading band stands apart from the table above it, which it touched. */
+.subject-table + .subject-table {
+  margin-top: 16px;
+}
+
 .result-notices .notice {
+  /* Its height is held as its box's (keep-in-place.ts). */
+  box-sizing: border-box;
   margin: 6px 0;
 }
 
@@ -2173,12 +2432,14 @@ label.inline {
   box-shadow: inset 3px 0 var(--accent);
 }
 
-/* The subject and HSP tables (S13 screen review H1, M1, M2). Their columns are sized in ch
-   for the values they show (BLAST+'s longest E value and bit score are 9 characters, such
-   as 1.02e-129 and 1.213e+06), at the tables' type size; a header label wraps to a second line
-   where it needs to, and a value that its column cuts ends in an ellipsis and has its full text
-   in its title. The one track of .table-scroll is at least as wide as the header's columns
-   (its min-content), so the table scrolls sideways only when its pane is narrower. */
+/* The subject and HSP tables (S13 screen review H1, M1, M2). On a wide screen their columns of
+   numbers keep widths in ch, at the tables' type size, as minimums, and grow to the widest of their
+   values and their header's words (--w-<column>, measured by useColumnWidths on each table's own
+   .table-scroll), so that no number is cut. A header label wraps to a second line where it needs
+   to, and a text that its column cuts (a Description, a long Subject ID) ends in an ellipsis and
+   has its full text in its title. The one track of .table-scroll is at least as wide as the
+   header's columns (its min-content), so the table scrolls sideways only when its pane is
+   narrower. */
 .table-scroll {
   display: grid;
   grid-template-columns: minmax(min-content, 1fr);
@@ -2209,15 +2470,87 @@ label.inline {
   align-items: center;
 }
 
-/* The E value columns are 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
+/* The HSPs' E value column is at least 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
    wide, wider than the 8.25ch that fitted the system font, and it ran past its header. */
 
-/* NCBI's order (W4b): #, Description, Score (bits), E value, HSPs, Length, Subject ID. The Subject
-   ID column is as wide as its longest value (--id-width, measured by SubjectTable), within 10ch
-   and 24ch, and starts 12 px further from the right-aligned lengths; the Description has the rest
-   (W4b screen review L8). */
+/* The mark (24 px: every run's subjects have check boxes, SubjectTable), then NCBI's order: #,
+   Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length, Subject ID. Each
+   column of numbers keeps its width in ch and grows to the widest of the values listed (the chosen query and round, after the filters; in a PHI-BLAST round, each table's own
+   pattern occurrence's subjects) and of its header's words (--w-<column>,
+   measured by useColumnWidths), so that no number is cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
+   (--w-sseqid), within 10ch and 24ch, and starts 12 px further from the right-aligned lengths; the
+   Description has the rest (W4b screen review L8). */
 .subject-grid {
-  grid-template-columns: 4ch minmax(12ch, 1fr) 9ch 9.5ch 7ch 8.25ch calc(clamp(10ch, var(--id-width, 24ch), 24ch) + 12px);
+  grid-template-columns:
+    24px max(var(--w-order, 0px), 4ch) minmax(12ch, 1fr) max(var(--w-maxscore, 0px), 9.5ch) max(var(--w-totalscore, 0px), 9.5ch)
+    max(var(--w-querycover, 0px), 7ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch) max(var(--w-length, 0px), 8.25ch)
+    calc(clamp(10ch, var(--w-sseqid, 24ch), 24ch) + 12px);
+}
+
+/* The hidden copy of the header's labels and of a row's cells in which a results table measures
+   its columns (useColumnWidths): their type (as children of .table-head and .table-row), each text at its own width,
+   clipped in a box of 0 x 0 that takes no room on the page, and not shown. Each table also keeps one in its scroller
+   holding a text "0" in the cells' type and one in the labels' type (.head-sample, set by the labels' rule below), whose
+   sizes it watches (useColumnWidths). */
+.column-probe {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.column-probe span {
+  display: block;
+  width: max-content;
+  white-space: nowrap;
+}
+
+/* The mark of a row: a target of 24 px (WCAG 2.5.8) whose focus ring is not cut. */
+.table-row > [data-field='mark'] {
+  overflow: visible;
+}
+
+.row-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.row-mark input {
+  flex: none;
+  margin: 0;
+}
+
+/* What the marked subjects are for: "select all", their count, and "Download", whose open list goes under them. */
+.band-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+/* A check box and its words: a target of 24 px (WCAG 2.5.8). */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.check input {
+  flex: none;
+  margin: 0;
+}
+
+/* A FASTA file being written, and what its result says (FastaFileStatus). */
+.fasta-status p,
+.fasta-status ul,
+.fasta-status details {
+  margin: 6px 0 0;
 }
 
 .subject-grid > [data-col='sseqid'],
@@ -2226,22 +2559,34 @@ label.inline {
 }
 
 /* #, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query, Subject, [Frames],
-   Orientation, outfmt 0. The columns are 5 px apart (W4b). Identity holds "100.000" and
-   Orientation "Not in the record" (13.3ch in Inter's italic) whole; the ranges give them the room
-   (WA2-OP-01: they were cut to "100.0…" and "Not in the …"). A table with frames has no "Not in
-   the record", so its Orientation stays 9.5ch. */
+   Orientation. The columns are 5 px apart (W4b). The columns of numbers keep their
+   former widths in ch as minimums (they hold 3-digit HSP numbers, the E value 1.02e-129 and
+   "100.000") and grow to the widest of the HSPs listed and of their header's words (--w-<column>,
+   measured by useColumnWidths): fixed, # at 3.5ch cut HSP 1000 to "1…", Bit score at 9ch the bit
+   score 1.213e+06, Length at 6ch a 7-digit length, Gap opens at 5.25ch a 5-digit gap count. The
+   ranges take the room left, at least 11ch.
+   Orientation holds "Not in the record" (13.3ch in Inter's italic) whole (WA2-OP-01: it was cut to
+   "Not in the …"); a table with frames has no "Not in the record", so its Orientation stays 9.5ch.
+   Orientation keeps a fixed width: its texts are a fixed set that fits. */
 .hsp-grid {
   column-gap: 5px;
-  grid-template-columns: 3.5ch 9ch 9.5ch 8ch 6ch 9.75ch 5.25ch minmax(11ch, 1fr) minmax(11ch, 1fr) 14ch 8.25ch;
+  grid-template-columns:
+    max(var(--w-rank, 0px), 3.5ch) max(var(--w-bitscore, 0px), 9ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch)
+    max(var(--w-length, 0px), 6ch) max(var(--w-mismatch, 0px), 9.75ch) max(var(--w-gapopen, 0px), 5.25ch)
+    minmax(max(var(--w-query, 0px), 11ch), 1fr) minmax(max(var(--w-subject, 0px), 11ch), 1fr) 14ch;
 }
 
 .hsp-grid.framed {
-  grid-template-columns: 3.5ch 9ch 9.5ch 8ch 6ch 9.75ch 5.25ch minmax(11ch, 1fr) minmax(11ch, 1fr) 6ch 9.5ch 8.25ch;
+  grid-template-columns:
+    max(var(--w-rank, 0px), 3.5ch) max(var(--w-bitscore, 0px), 9ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch)
+    max(var(--w-length, 0px), 6ch) max(var(--w-mismatch, 0px), 9.75ch) max(var(--w-gapopen, 0px), 5.25ch)
+    minmax(max(var(--w-query, 0px), 11ch), 1fr) minmax(max(var(--w-subject, 0px), 11ch), 1fr) max(var(--w-frames, 0px), 6ch) 9.5ch;
 }
 
 /* The header's columns are the rows' columns: the same borders, and room for the rows'
    scroll bar (--row-gutter, measured by VirtualRows). The grid keeps the tables' type size
-   and weight, so that its ch are the rows' ch; the labels are set smaller and bold. */
+   and weight, so that its ch are the rows' ch; the labels are set smaller and bold, and so is
+   the hidden sample of their type that useColumnWidths watches (.column-probe > .head-sample). */
 .table-head {
   border: 1px solid var(--border);
   border-bottom: none;
@@ -2252,7 +2597,8 @@ label.inline {
   align-items: end;
 }
 
-.table-head > * {
+.table-head > *,
+.column-probe > .head-sample {
   min-width: 0;
   font-size: 0.86em;
   font-weight: 600;
@@ -2297,18 +2643,31 @@ label.inline {
   overflow-anchor: none;
 }
 
+/* "Subject N of M" sits on the line of the buttons' words (their first baseline), also while the list of "Download"
+   is open under them: centred on the buttons and the list, it went down by half the list's height. */
 .alignments-nav {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: center;
+  align-items: baseline;
   gap: 6px 12px;
 }
 
+/* Previous, Next and "Download" on their row. */
 .alignments-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* The open list of "Download" (FastaDownload `listIn`) has a line of the band to itself, as its margin and its width are
+   the band's width together: the buttons stay where they are when it opens and while one of its items is pressed
+   (press-hold.ts keeps the pressed item at least as wide as it is). It is under the buttons at the band's right, wide
+   enough for each item on one line, and as wide as the band where that is narrower. */
+.alignments-nav > .download-list {
+  box-sizing: border-box;
+  flex-basis: min(100%, 22em);
+  margin-left: max(0px, 100% - 22em);
 }
 
 pre.subject-heading {
@@ -2331,7 +2690,6 @@ pre.subject-heading {
 .range-block {
   border-top: 1px solid var(--border);
   padding: 8px 0 4px;
-  scroll-margin-top: 8px;
 }
 
 .range-block.selected {
@@ -2347,9 +2705,11 @@ pre.subject-heading {
   gap: 4px 16px;
 }
 
+/* The label of the Range that is moved to stops 8 px below the window's edge, inside its own block (AlignmentsView.vue, reveal). */
 .range-label {
   margin: 0;
   font-size: 0.95em;
+  scroll-margin-top: 8px;
 }
 
 .range-buttons {
@@ -2573,10 +2933,28 @@ pre.range-text > .output-chunk {
   }
 
   /* The key values first (S13 screen review M2): the header's cells and the rows' cells take
-     the same order. Subjects: #, Subject, Score (bits), E value, HSPs, Length, Description. The
-     Subject column keeps 12ch, so that IDs with a common prefix stay apart (second screen review). */
-  .subject-grid {
-    grid-template-columns: 4ch minmax(12ch, 1fr) 9ch 9.5ch 6ch 8.25ch minmax(16ch, 2fr);
+     the same order. Subjects: the mark, #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
+     Score, Length, Description. With the check boxes (24 px) that every run's subjects have, the key values still fit
+     a phone (wpub-s14's form): the columns are 4 px apart, the rows start 4 px in, the columns of numbers are as wide
+     as their values and their header's words, without the wide screen's widths in ch, and the Subject ID column keeps
+     12ch, so that IDs with a common prefix stay apart (second screen review), where the table's box has that much
+     beside the mark, #, Max Score and E value (100cqi, the width of the table's box, less their columns, the gaps, the
+     border and the padding); else it has what is left, down to 8ch, so that the E value is in view. With 6 px gaps,
+     8 px padding and a 4ch # the E value ended 15 px past the edge of a 390 px screen in Firefox and WebKit (5 px in
+     Chromium). Per. Ident is in view where the columns before it leave it room (the Subject ID gives up its width only
+     for the E value), else the table scrolls sideways to it; a value is never cut. */
+  .table-scroll.marks {
+    container-type: inline-size;
+  }
+
+  .table-scroll.marks .subject-grid {
+    gap: 4px;
+    padding-left: 4px;
+    grid-template-columns:
+      24px var(--w-order, 4ch)
+      minmax(clamp(8ch, 100cqi - 24px - var(--w-order, 4ch) - var(--w-maxscore, 9.5ch) - var(--w-evalue, 9.5ch) - 4 * 4px - 4px - 1px, 12ch), 1fr)
+      var(--w-maxscore, 9.5ch) var(--w-evalue, 9.5ch) var(--w-pident, 8ch) var(--w-querycover, 7ch) var(--w-totalscore, 9.5ch)
+      var(--w-length, 8.25ch) minmax(16ch, 2fr);
   }
 
   .subject-grid > [data-col='sseqid'],
@@ -2589,8 +2967,8 @@ pre.range-text > .output-chunk {
     order: 1;
   }
 
-  .subject-grid > [data-col='bitscore'],
-  .subject-grid > [data-field='bitscore'] {
+  .subject-grid > [data-col='maxscore'],
+  .subject-grid > [data-field='maxscore'] {
     order: 2;
   }
 
@@ -2599,30 +2977,46 @@ pre.range-text > .output-chunk {
     order: 3;
   }
 
-  .subject-grid > [data-col='hsps'],
-  .subject-grid > [data-field='hsps'] {
+  .subject-grid > [data-col='pident'],
+  .subject-grid > [data-field='pident'] {
     order: 4;
+  }
+
+  .subject-grid > [data-col='querycover'],
+  .subject-grid > [data-field='querycover'] {
+    order: 5;
+  }
+
+  .subject-grid > [data-col='totalscore'],
+  .subject-grid > [data-field='totalscore'] {
+    order: 6;
   }
 
   .subject-grid > [data-col='length'],
   .subject-grid > [data-field='length'] {
-    order: 5;
+    order: 7;
   }
 
   .subject-grid > [data-col='description'],
   .subject-grid > [data-field='description'] {
-    order: 6;
+    order: 8;
   }
 
   /* HSPs: #, Bit score, E value, [Frames], Query, Subject, Orientation, Identity, Length,
-     Mismatches, Gap opens, outfmt 0. The frames come before the ranges, so that a phone shows
-     them (W4 screen review middle 2: the screen ended inside the subject range). */
+     Mismatches, Gap opens. The frames come before the ranges, so that a phone shows
+     them (W4 screen review middle 2: the screen ended inside the subject range). The columns of
+     numbers are as wide as the HSPs listed and their header's words, without the wide screen's
+     widths in ch; a value is never cut, so the table scrolls sideways. */
   .hsp-grid {
-    grid-template-columns: 3.5ch 9ch 9.5ch 11ch 11ch 14ch 8ch 6ch 9.75ch 5.25ch 8.25ch;
+    grid-template-columns:
+      var(--w-rank, 3.5ch) var(--w-bitscore, 9ch) var(--w-evalue, 9.5ch) var(--w-query, 11ch) var(--w-subject, 11ch) 14ch
+      var(--w-pident, 8ch) var(--w-length, 6ch) var(--w-mismatch, 9.75ch) var(--w-gapopen, 5.25ch);
   }
 
   .hsp-grid.framed {
-    grid-template-columns: 3.5ch 9ch 9.5ch 6ch 11ch 11ch 9.5ch 8ch 6ch 9.75ch 5.25ch 8.25ch;
+    grid-template-columns:
+      var(--w-rank, 3.5ch) var(--w-bitscore, 9ch) var(--w-evalue, 9.5ch) var(--w-frames, 6ch) var(--w-query, 11ch)
+      var(--w-subject, 11ch) 9.5ch var(--w-pident, 8ch) var(--w-length, 6ch) var(--w-mismatch, 9.75ch) var(--w-gapopen, 5.25ch);
   }
 
   .hsp-grid > [data-col='frames'],
@@ -2663,11 +3057,6 @@ pre.range-text > .output-chunk {
   .hsp-grid > [data-col='gapopen'],
   .hsp-grid > [data-field='gapopen'] {
     order: 10;
-  }
-
-  .hsp-grid > [data-col='outfmt0'],
-  .hsp-grid > [data-field='outfmt0'] {
-    order: 11;
   }
 }
 
@@ -3006,6 +3395,11 @@ body {
 
 .db-conflict-note .link {
   margin-left: 8px;
+}
+
+/* An option's name stays whole: a line does not end after its leading hyphen. */
+.db-conflict-note code {
+  white-space: nowrap;
 }
 
 .parameter-form .param-row[data-kind='database'] {

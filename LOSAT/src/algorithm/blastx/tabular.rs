@@ -38,8 +38,8 @@ use crate::report::serial::seqalign::{
     row_range_exception, std_seg_lengths_not_accurate, AlignRow,
 };
 use crate::report::tabular::{
-    coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
-    TabularHsp, TabularKind, TabularQuery, TabularRows, TabularSpec, TabularSubject,
+    coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
+    TabularField, TabularHsp, TabularKind, TabularQuery, TabularRows, TabularSpec, TabularSubject,
     TabularTaxonomy, TabularWriter,
 };
 
@@ -322,9 +322,14 @@ fn subject_values<'a>(
                     gi: 0,
                     all_ids: std::borrow::Cow::Borrowed(&[]),
                     titles: None,
-                    length: parsed.thrown_length(subject.placement().length),
+                    // No domain database in blastx's scope.
+                    length: parsed.thrown_length(subject.placement().length, None),
                     taxonomy: no_taxonomy,
-                    failed: Some(FailedValues::thrown(parsed, exception)),
+                    failed: Some(FailedValues::thrown(
+                        parsed,
+                        exception,
+                        parsed.throw_keeps_length(),
+                    )),
                 };
             }
             // No ids where the lookup fails (`ReportedSubjects::tabular_ids`).
@@ -591,7 +596,6 @@ pub(super) fn write_blastx_tabular(
                 // The HSPs of the subjects that follow one in its hit are of its group of
                 // `InsertSubjectScores` (`report::tabular::subject_coverage`).
                 let coverage = if needs.qcovs {
-                    let parsed = shown.parsed_subjects();
                     crate::report::tabular::subject_coverage(
                         listed,
                         |list| {
@@ -600,12 +604,7 @@ pub(super) fn write_blastx_tabular(
                                 .any(|hsp| has_seqalign(hsp, options.gapped))
                                 .then_some(list.oid)
                         },
-                        |previous, oid| {
-                            crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid)
-                        },
-                        |previous, oid| {
-                            crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
-                        },
+                        shown.parsed_subjects(),
                     )
                 } else {
                     Vec::new()
@@ -702,8 +701,10 @@ pub(super) fn write_blastx_tabular(
                                     (start.min(end) as u64 - 1, start.max(end) as u64 - 1)
                                 }));
                             }
-                            group_qcovs =
-                                coverage_percent(union_length(&mut query_ranges), query_length);
+                            group_qcovs = coverage_percent(
+                                subject_covered_length(&mut query_ranges),
+                                query_length,
+                            );
                             group_qcovs
                         }
                         Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
@@ -879,6 +880,7 @@ pub(super) fn write_blastx_tabular(
                                 accession_version: &catch_ids.ids[2],
                                 gi: catch_ids.gi,
                                 length: query_length,
+                                caught: true,
                             };
                             catch_subject = TabularSubject {
                                 length: if spec.reads_subject_bioseq() {
@@ -1156,6 +1158,7 @@ fn write_blastx_tax_report(
         options.is_html,
         Some(&seen),
         &[],
+        None,
     )?;
     let mut q_idx = 0;
     for batch in batches {

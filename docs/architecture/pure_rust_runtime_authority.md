@@ -33,10 +33,12 @@ Two of its statements no longer describe `dev` (checked at `8a5656f7f`,
   `qsort_blastn_hsps_by`) call Rust's `sort_by`.
 - `LOSAT/build.rs` exists since `c0e123d77` (2026-09-13), against the
   "Build-time native-code dependency" row below. For the WASI targets
-  (`wasm32-wasip1`, `wasm32-wasip1-threads`) it links the reactor start file of
-  Rust's own toolchain into the library and sets the cfg `losat_wasi_threads`;
-  it adds no native algorithm or NCBI code. The checker accepts that file only with its reviewed
-  SHA-256 (`_is_reviewed_wasi_crt` in
+  (`wasm32-wasip1`, `wasm32-wasip1-threads`) it linked the reactor start file of
+  Rust's own toolchain into the library, and it sets the cfg `losat_wasi_threads`;
+  it adds no native algorithm or NCBI code. Since 2026-12-29 it links nothing: the scripts that build
+  the reactors (`LOSAT/tests/build_wasi_artifacts.py`, `web/adapter/tools/build_reactors.py`) pass
+  that start file to their own link. The checker accepts the build script only with its reviewed
+  SHA-256 (`_is_reviewed_engine_script` in
   `LOSAT/tests/check_pure_rust_runtime_boundary.py`).
 - `LOSAT/src` has one direct libc call since 2026-11-30, against the
   "Production subprocess/dynamic load" row below: on Unix,

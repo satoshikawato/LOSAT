@@ -127,7 +127,7 @@ fn subject_split_state_keeps_short_subjects_as_single_chunk() {
 #[test]
 fn a_hard_masked_frame_lists_its_chunks_cut_at_the_frame() {
     let ranges = [(0, 300), (390, 1200)];
-    let frame = |frame: i8, aa_len: usize| QueryFrame {
+    let frame = |frame: i8, aa_len: usize| OwnedFrame {
         frame,
         aa_seq: Vec::new(),
         aa_seq_nomask: None,
@@ -723,8 +723,12 @@ fn run_as(running: &str, options: &[&str]) -> TblastxArgs {
     ];
     argv.extend_from_slice(options);
     let cli = crate::cli::try_parse_from(argv).unwrap();
-    let command =
-        crate::report::archive::read::import::apply(cli.command, None, &mut Vec::new()).unwrap();
+    let command = crate::report::archive::read::import::apply(
+        cli.command,
+        crate::report::archive::read::import::Source::File,
+        &mut Vec::new(),
+    )
+    .unwrap();
     let crate::cli::Commands::Tblastx(args) = command else {
         panic!("{running} running a tblastx strategy");
     };
@@ -732,23 +736,42 @@ fn run_as(running: &str, options: &[&str]) -> TblastxArgs {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2947-2989
-// The formatting handler's warnings of blastn (and of blastx) running a tblastx strategy carry the
-// running application's name.
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3831
+// The warnings of blastn (and of blastx) running a tblastx strategy carry the running application's
+// name: the formatting handler's, which the run of an import writes before the database arguments,
+// then those of the options that the strategy replaces, after them. The expected lines are what
+// the official NCBI BLAST+ 2.17.0 wrote for this command line on 2026-12-21; each comes once.
 #[test]
 fn the_warnings_of_another_applications_run_carry_its_name() {
-    for running in ["blastn", "blastx"] {
+    let replaced: [(&str, &[&str]); 2] = [
+        ("blastn", &["mt_mode"]),
+        (
+            "blastx",
+            &[
+                "mt_mode",
+                "seg",
+                "soft_masking",
+                "soft_masking",
+                "task",
+                "task",
+            ],
+        ),
+    ];
+    for (running, replaced) in replaced {
         let args = run_as(running, &["-max_target_seqs", "2"]);
         assert_eq!(args.app().ncbi_name(), running);
         let mut posted = Vec::new();
+        crate::report::archive::read::import::before_database(&args, &mut posted, None).unwrap();
+        let handler = format!("Warning: [{running}] Examining 5 or more matches is recommended\n");
+        assert_eq!(String::from_utf8_lossy(&posted), handler);
         check_ncbi_options(&args, &cli_outfmts(&args).unwrap(), &mut posted).unwrap();
-        let posted = String::from_utf8(posted).unwrap();
-        assert!(
-            posted.contains(&format!(
-                "Warning: [{running}] Examining 5 or more matches is recommended\n"
-            )),
-            "{running}: {posted}"
-        );
-        assert!(!posted.contains("[tblastx]"), "{running}: {posted}");
+        let mut expected = handler;
+        for option in replaced {
+            expected.push_str(&format!(
+                "Warning: [{running}] {option} cannot be overridden when using a search strategy\n"
+            ));
+        }
+        assert_eq!(String::from_utf8_lossy(&posted), expected);
     }
 }
 
@@ -1086,4 +1109,74 @@ fn held_results_are_split_into_the_batches_the_stream_takes() {
         }
     }
     assert!(SearchedBatches::default().into_batches().is_empty());
+}
+
+// The letters of a chunk's soft scan reach the furthest right of its ranges: with masks stored out
+// of order in a chunked frame, a range before the last can run further into the frame than the
+// chunk plus a word, and NCBI scans the frame's letters there (blast_aascan.c:76-77). The frame
+// here: 100 residues between its sentinels; the chunk: residues [10, 30).
+#[test]
+fn soft_scan_letters_reach_the_furthest_range() {
+    let subject_full: Vec<u8> = (0..102u8).collect();
+    let chunk = SubjectChunk {
+        offset: 10,
+        length: 20,
+        overlap: DBSEQ_CHUNK_OVERLAP,
+        ncbi_length: 20,
+        overlap_past_list: false,
+    };
+    let subject = &subject_full[11..31];
+    let ranges = [(0, 50), (5, 20)];
+    let (letters, lead) = x_soft_scan_letters(Some(&ranges), subject, &subject_full, &chunk, 3);
+    assert_eq!(lead, 0);
+    assert_eq!(letters, &subject_full[11..61]);
+    // In order, to the word past the chunk (two letters for a word of 3).
+    let (letters, _) = x_soft_scan_letters(Some(&[(0, 20)]), subject, &subject_full, &chunk, 3);
+    assert_eq!(letters, &subject_full[11..33]);
+    // A range before the chunk: the letters start there; past the frame: to its end sentinel.
+    let (letters, lead) = x_soft_scan_letters(
+        Some(&[(-4, 10), (0, 95)]),
+        subject,
+        &subject_full,
+        &chunk,
+        3,
+    );
+    assert_eq!(lead, 4);
+    assert_eq!(letters, &subject_full[7..102]);
+    // Without soft ranges: the chunk alone.
+    assert_eq!(
+        x_soft_scan_letters(None, subject, &subject_full, &chunk, 3),
+        (subject, 0)
+    );
+}
+
+// The set-up's checks of a `-db` whose sequences cannot be read, in NCBI's order (NCBI 2.17.0,
+// probe `tx.nqh` of line DBID dlz-alias-sl: `NSEQ 100`, `LENGTH 72` over a volume without its
+// `.nsq`): an average length of 0 fails with the length error before the search's read; a
+// positive one with the read's error; without totals the setup's read of OID 0's length fails.
+#[test]
+fn unreadable_subjects_meet_the_average_length_check_first() {
+    let numbers = |total: i64, count: i64| SubjectSetNumbers {
+        total,
+        count,
+        link_total: total,
+        average: None,
+        dbsize: None,
+        searchsp: None,
+        statistics: None,
+        program: "tblastx",
+    };
+    let short = subject_setup_checks(Subjects::Unreadable, &numbers(72, 100), "TBLASTX")
+        .expect_err("an average length of 0 fails the set-up");
+    assert!(!short.is::<SubjectsUnreadable>());
+    let failure = short
+        .downcast_ref::<ErrorAfterBatchReports>()
+        .expect("the length error comes after the reports of the batches before");
+    assert!(format!("{:#}", failure.error).contains(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT));
+    let read = subject_setup_checks(Subjects::Unreadable, &numbers(72, 1), "TBLASTX")
+        .expect_err("the search's read fails");
+    assert!(read.is::<SubjectsUnreadable>());
+    let oid0 = subject_setup_checks(Subjects::Unreadable, &numbers(0, 0), "TBLASTX")
+        .expect_err("the read of OID 0's length fails");
+    assert!(oid0.is::<SubjectsUnreadable>());
 }

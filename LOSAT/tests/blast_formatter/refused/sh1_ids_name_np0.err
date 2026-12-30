@@ -1,0 +1,1 @@
+Error: the Seq-id 'gb||NAMEB' of the BLAST archive is not in the database '../db_search/sh1_ids/t'; NCBI BLAST+ then asks NCBI's servers for its sequence, which is not supported by LOSAT's BLAST_FORMATTER

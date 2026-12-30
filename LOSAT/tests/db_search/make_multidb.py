@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds tests/db_search/multidb/: the databases of the rows db.mdb.* (DI-8f: -db with several names).
 
-Usage: make_multidb.py [--ordsl-only | --mixdb2-only | --mixtax-only | --mixsfx-only | --loadord-only | --loadord2-only | --loadord3-only | --loadord4-only | --loadord5-only | --loadord6-only | --loadord7-only | --v4late-only | --pfoff-only | --pfoff2-only | --pfoff3-only | --rf1-only | --rf2-only] MAKEBLASTDB   (writes multidb/*.fa, multidb/*.map and the databases below)
+Usage: make_multidb.py [--ordsl-only | --mixdb2-only | --mixtax-only | --mixsfx-only | --loadord-only | --loadord2-only | --loadord3-only | --loadord4-only | --loadord5-only | --loadord6-only | --loadord7-only | --v4late-only | --pfoff-only | --pfoff2-only | --pfoff3-only | --rf1-only | --rf2-only | --hlbtax-only] MAKEBLASTDB   (writes multidb/*.fa, multidb/*.map and the databases below)
 
 The records are those of taxfilter/tfp.faa (23 protein globins) and taxfilter/tfn.fna (16 globin cDNAs); the definition
 lines (some records carry a second one) stay as they are, the taxids come from taxfilter/tfp.map and tfn.map.
@@ -185,6 +185,14 @@ lines (some records carry a second one) stay as they are, the taxids come from t
   MAKEBLASTDB` builds only these, and the queries `rf1_rps.faa` and `rf1_rps.fna` (line DBID rf-1 review 1 L3; rpsblast's
   and rpstblastn's rows db.rf1.rps.*, db.rf1.rpst.*): `q0_nohit`, then `../../fasta/rps/q649.faa`'s YP_009220649.1
   (back-translated in the `.fna`), which hits a profile of each volume of the taxid copy of `rps_mini3v`.
+- `xpP` / `vpP` (line DBID hlb, the rows db.hlb.*.o2.*): version 5 protein, one record each, the database sequence
+  `xpP.fa`'s `gi|5201|ref|NP_100001.1|` (the default title `xpP.fa`) and `vpP.fa`'s `ref|NP_100001|` (`-title vpP`),
+  both `-parse_seqids`, one accession, so that in a list of both the reports of some query batches write one's record
+  for the other (`pq_12.faa`, `pq_21.faa`). They predate this script (built by hand with those options; `.pjs` kept).
+- `xpT` / `vpT` (line DBID hlb 2c-tax, the rows db.hlb.*.o2t.*): `xpP` and `vpP` with taxids, from `xpT.fa` (= `xpP.fa`,
+  `-parse_seqids -taxid 10090`, the default title `xpT.fa`) and `vpT.fa` (= `vpP.fa`, `-parse_seqids -taxid 9606 -title
+  vpT`), so that the taxonomy names and the organism report of a batch's holder differ from the subject's own.
+  `make_multidb.py --hlbtax-only MAKEBLASTDB` builds only these.
 
 `.pjs` and `.njs` (the metadata with the build's paths and dates; no search reads them) are dropped.
 """
@@ -912,6 +920,18 @@ def main(binary):
         f.write("".join(acc + "\n" for acc in firsts))
 
 
+def make_hlbtax(binary):
+    """Builds xpT and vpT from copies of xpP.fa and vpP.fa with taxids (line DBID hlb 2c-tax)."""
+    for name, source, options in (("xpT", "xpP.fa", ["-parse_seqids", "-taxid", "10090"]),
+                                  ("vpT", "vpP.fa", ["-parse_seqids", "-taxid", "9606", "-title", "vpT"])):
+        with open(os.path.join(HERE, source)) as f:
+            records = f.read()
+        with open(os.path.join(HERE, name + ".fa"), "w") as f:
+            f.write(records)
+        makeblastdb(binary, "-in", name + ".fa", "-dbtype", "prot", "-out", name, *options, "-blastdb_version", "5")
+        os.remove(os.path.join(HERE, name + ".pjs"))
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--ordsl-only":
         make_ordsl(sys.argv[2])
@@ -947,6 +967,8 @@ if __name__ == "__main__":
         make_rf1(sys.argv[2])
     elif sys.argv[1] == "--rf2-only":
         make_rf2(sys.argv[2])
+    elif sys.argv[1] == "--hlbtax-only":
+        make_hlbtax(sys.argv[2])
     else:
         main(sys.argv[1])
         make_ordsl(sys.argv[1])
@@ -966,3 +988,4 @@ if __name__ == "__main__":
         make_pfoff3(sys.argv[1])
         make_rf1(sys.argv[1])
         make_rf2(sys.argv[1])
+        make_hlbtax(sys.argv[1])

@@ -262,7 +262,7 @@ pub(crate) fn process_mask_data(
 
         let mut algo_id: Option<i32> = None;
         loop {
-            let next = reader.next_info();
+            let next = reader.noting(db.classes_mut(), MaskFileReader::next_info);
             write_posts(&mut reader, warn, db.utf8_once());
             let Some(first_obj) = next? else {
                 break;
@@ -315,7 +315,7 @@ pub(crate) fn process_mask_data(
                     break;
                 }
 
-                let next = reader.next_list();
+                let next = reader.noting(db.classes_mut(), MaskFileReader::next_list);
                 write_posts(&mut reader, warn, db.utf8_once());
                 masks = next?;
             }

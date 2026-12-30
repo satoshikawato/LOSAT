@@ -410,8 +410,8 @@ fn a_held_report_made_later_writes_the_bytes_of_a_rounds_report_for_equal_answer
 }
 
 // The writer refuses a report whose answers do not cover its `Hit`s (the checks of each answer's
-// record are the walk's, `BlastpDatabase::check_held_in`); a report without answers (a run whose
-// formats refuse a lookup that throws, `HitLoads::held_unordered`) writes its `Hit`s as kept.
+// record are the walk's, `BlastpDatabase::check_held_in`); a report without answers (one made
+// with no walk of its `Hit`s, as the epilog's in `report_write`) writes its `Hit`s as kept.
 #[test]
 fn a_held_report_refuses_answers_that_do_not_cover_its_hits() {
     let search = search(false);
@@ -803,6 +803,7 @@ fn a_carried_hit_that_the_arrival_s_scope_finds_writes_the_found_query_s_record(
         title: b"query one",
         length: 5,
         letters: b"MKVLA",
+        source: None,
     };
     let found = MadeRecord::of_found(
         (0, HeldKey::Carried(1), 1),
@@ -859,6 +860,41 @@ fn the_carries_hand_each_format_s_kept_searches_to_the_next_call() {
     );
     assert!(carries.take_kept(1).is_empty());
     assert_eq!(carries.take_kept(0)[0].id, b"Query_3");
+}
+
+// Line PS (deltablast -show_domain_hits with rounds): the walk of a call goes to its failure where
+// the rest of the call's prefetch fails (`WalkOnFailure` dropped); a prefetch that ends well
+// forgets the guard and hands nothing on.
+#[test]
+fn a_call_hands_its_walk_on_only_where_it_fails() {
+    let made = [HeldMade {
+        at: 0,
+        hits: Vec::new(),
+        answers: Vec::new(),
+        thrown: None,
+        exception: None,
+        made_first: true,
+    }];
+    let records = [holder_made(1)];
+    let call = |fails: bool| {
+        let mut carried = None;
+        let on_failure = WalkOnFailure {
+            made: &made,
+            records: &records,
+            carried: &mut carried,
+        };
+        if fails {
+            drop(on_failure);
+        } else {
+            std::mem::forget(on_failure);
+        }
+        carried
+    };
+    let walk = call(true).expect("the failed call's walk");
+    assert_eq!(walk.made, made);
+    assert_eq!(walk.records.len(), 1);
+    assert_eq!(walk.records[0].hit, HeldKey::Carried(1));
+    assert!(call(false).is_none());
 }
 
 // Line PS, PS15b-7 S3b2b: a `Search` that a call kept and handed on is made by a later call whose

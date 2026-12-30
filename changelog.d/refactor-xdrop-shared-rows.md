@@ -1,0 +1,1 @@
+- Internal refactor: the AVX2, NEON and main 128-bit X-drop kernels take their row loop from one definition, and the 8-bit and 16-bit blocks of each come from one. Results, speed and memory do not change.

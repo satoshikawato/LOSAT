@@ -157,3 +157,74 @@ fn x_scan_bf_equals_ncbi_scan_on_random_subjects() {
     assert!(compared > 100_000, "{compared} pairs compared");
     assert!(stops > 100, "{stops} capacity stops");
 }
+
+// No NCBI counterpart: no translated frame or database sequence holds a letter code above 27
+// (ncbistdaa has 28); the branch-free scan gives the reference scan's pairs and `s_range[1]` for
+// any bytes, a word's masked index reading its presence entry in bounds (`XScanCells`).
+#[test]
+fn x_scan_bf_equals_ncbi_scan_on_letters_past_the_alphabet() {
+    let mut rng = XorShift(0x0bad_5eed_1234_5678);
+    let mut compared = 0usize;
+    for word_length in [3, 2, 4] {
+        let queries: Vec<Vec<u8>> = (0..3)
+            .map(|_| (0..300).map(|_| AMINO[rng.below(AMINO.len())]).collect())
+            .collect();
+        let lookup = lookup_for(&queries, 11, word_length);
+        let longest = lookup.longest_chain.max(1) as usize;
+        for top_only in [true, false] {
+            let subject: Vec<u8> = (0..2_000)
+                .map(|_| {
+                    if top_only {
+                        28 + rng.below(228) as u8
+                    } else {
+                        rng.below(256) as u8
+                    }
+                })
+                .collect();
+            let range = (0, (subject.len() - word_length) as i32);
+            for array_size in [longest, 4096 + longest] {
+                let want = calls(&lookup, &subject, range, array_size, false);
+                let got = calls(&lookup, &subject, range, array_size, true);
+                assert_eq!(got, want, "word {word_length} array_size {array_size}");
+                compared += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
+            }
+        }
+    }
+    assert!(compared > 1_000, "{compared} pairs compared");
+}
+
+/// One call of the branch-free scan of a one-protein table on `subject` over `range`.
+fn bf_once(lookup: &BlastAaLookupTable, subject: &[u8], range: (i32, i32)) -> i32 {
+    let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BF_SLACK];
+    let mut scan_range = [0, range.0, range.1];
+    x_scan_one_range_bf(lookup, subject, &mut pairs, 8, &mut scan_range)
+}
+
+// No NCBI counterpart: the scan checks its range as the reference scan does
+// (`assert_scan_range_bounds`), where it read past the subject before.
+#[test]
+#[should_panic(expected = "subject scan range exceeds subject slice")]
+fn x_scan_bf_stops_on_a_range_past_the_subject() {
+    let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11, 3);
+    // The word at 8 ends at letter 10, past a subject of 10 letters.
+    bf_once(&lookup, &[1u8; 10], (0, 8));
+}
+
+#[test]
+#[should_panic(expected = "negative subject scan offset")]
+fn x_scan_bf_stops_on_a_negative_range() {
+    let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11, 3);
+    bf_once(&lookup, &[1u8; 10], (-1, 3));
+}
+
+// No NCBI counterpart: a presence vector short of the mask's words (a broken table) stops the
+// scan before any read, as it stops the reference scan.
+#[test]
+#[should_panic(expected = "does not cover the lookup mask")]
+fn x_scan_bf_stops_on_a_presence_vector_short_of_the_mask() {
+    let mut lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11, 3);
+    lookup
+        .pv
+        .truncate((lookup.mask as usize) >> crate::algorithm::tblastx::lookup::PV_ARRAY_BTS);
+    bf_once(&lookup, &[1u8; 10], (0, 7));
+}

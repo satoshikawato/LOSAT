@@ -1,0 +1,15 @@
+# BLASTP 2.17.0+
+# Query: qc chimera
+# Database: tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+qc	DUP00005.1	100.000	120	0	0	1	120	1	120	7.00e-94	257
+qc	DUP00005.1	100.000	120	0	0	1	120	1	120	7.00e-94	257
+qc	DUP00005.1	0.000	0	0	0	0	0	0	0	4.68e-53	153
+# BLASTP 2.17.0+
+# Query: PIG:x001 other query
+# Database: tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+PIG:x001	PIG:x001	100.000	120	0	0	1	120	1	120	2.95e-94	254
+# BLAST processed 2 queries

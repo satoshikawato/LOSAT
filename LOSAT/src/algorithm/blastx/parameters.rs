@@ -36,7 +36,7 @@ pub(crate) fn ka_once_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXKAONCE"))
 }
 
-/// The BLOSUM62 ideal Karlin block of the standard composition against itself, as `score_block`
+/// The BLOSUM62 ideal Karlin block of the standard composition against itself, as `score_block_in`
 /// computes it for each call without `LOSAT_X_BXKAONCE`.
 fn ideal_block_computed(std: &[f64; crate::utils::matrix::BLASTAA_SIZE]) -> KarlinParams {
     let ideal_profile =
@@ -53,7 +53,7 @@ fn ideal_block() -> KarlinParams {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2776-2801
-/// `score_block` with the search's matrix: BLOSUM62's is `score_block`, another matrix's
+/// The contexts' blocks of the search's matrix: BLOSUM62's are `score_block_in`'s, another matrix's
 /// `score_block_of`.
 pub fn score_block_for(
     batch: &PreparedQueryBatch,
@@ -63,11 +63,14 @@ pub fn score_block_for(
 }
 
 /// `score_block_for`; with `on_pool` (a reader batch searched whole, which is left the threads of
-/// its places, `search::x_bx_mem::whole_batch_threads`, or a lone unit prepared ahead on the batch
-/// flow's pool, `reader_batch::prepare_lone_unit`) the contexts' blocks are computed on the pool
-/// this thread runs on. Each block reads its own context alone, and the blocks are collected
-/// in context order, so the values and their order are those of the loop. No NCBI counterpart of
-/// its own (scheduling only): NCBI fills the contexts' blocks one after another in this loop.
+/// its places, `search::x_bx_mem::whole_batch_threads`, a lone unit prepared ahead on the batch
+/// flow's pool, `reader_batch::prepare_lone_unit`, or a query chunk's setup in BLASTX's flow across
+/// chunks whose lookup table is built in parts, `x_subject_flow.rs`) the contexts' blocks are
+/// computed on the pool this thread runs on, or, where this thread builds on a build board (that
+/// chunk's setup), by the board's joiners with this thread. Each block reads its own context
+/// alone, and the blocks are collected in context order, so the values and their order are those
+/// of the loop. No NCBI counterpart of its own (scheduling only): NCBI fills the contexts' blocks
+/// one after another in this loop.
 pub(crate) fn score_block_for_in(
     batch: &PreparedQueryBatch,
     matrix: ScoringMatrix,
@@ -81,12 +84,22 @@ pub(crate) fn score_block_for_in(
 }
 
 /// No NCBI counterpart (scheduling only): `block` of each context of `batch`, in context order;
-/// on the pool this thread runs on where `on_pool` (`score_block_for_in`).
+/// where `on_pool`, on this thread's build board where it builds on one, else on the pool this
+/// thread runs on (`score_block_for_in`).
 fn context_blocks(
     batch: &PreparedQueryBatch,
     on_pool: bool,
     block: impl Fn(&QueryContext) -> ContextParameters + Sync + Send,
 ) -> Vec<ContextParameters> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if on_pool {
+        if let Some(blocks) = x_blocks_on_board(batch, &block) {
+            return blocks;
+        }
+    }
     // The contexts' blocks are taken by this thread in context order and by the pool's idle
     // threads (`utils::xitems::x_map`): this thread runs no other job of the pool meanwhile.
     #[cfg(feature = "parallel")]
@@ -99,10 +112,56 @@ fn context_blocks(
     batch.contexts.iter().map(block).collect()
 }
 
-/// `score_block` with another matrix than BLOSUM62: the contexts' score profiles over the
+/// No NCBI counterpart (scheduling only, item M8-FIX-DPPX7 of line RG-X): `block` of each context
+/// of `batch` as one pass on this thread's build board (`x_clut_par.rs` `XBuildBoard`), taken by
+/// this thread and the threads that wait on the board for the chunk's setup, which are idle
+/// until its lookup table's passes come (6 contexts: 0.35 ms on one thread at each chunk of
+/// BLASTX's flow across chunks, ws, 16 threads); `None` (nothing run) outside a board. Each block
+/// is made once, of its own context alone, and stored at its context's index. A block runs no
+/// pass of the pool and depends only on its context, as the board's items must.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_blocks_on_board(
+    batch: &PreparedQueryBatch,
+    block: &(dyn Fn(&QueryContext) -> ContextParameters + Sync),
+) -> Option<Vec<ContextParameters>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let n = batch.contexts.len();
+    let blocks: Vec<std::sync::OnceLock<ContextParameters>> =
+        (0..n).map(|_| std::sync::OnceLock::new()).collect();
+    let next = AtomicUsize::new(0);
+    // The pass's item loop: takes contexts until none is left; returns whether it took one.
+    let take = || {
+        let mut took = false;
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= n {
+                return took;
+            }
+            took = true;
+            let made = blocks[index].set(block(&batch.contexts[index]));
+            debug_assert!(made.is_ok(), "each context taken once");
+        }
+    };
+    // The pass has ended (every block made, by this thread or a joiner it waited for) when it
+    // returns true.
+    if !crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_take_on_board(&take) {
+        return None;
+    }
+    Some(
+        blocks
+            .into_iter()
+            .map(|made| made.into_inner().expect("each block made in the pass"))
+            .collect(),
+    )
+}
+
+/// `score_block_in` with another matrix than BLOSUM62: the contexts' score profiles over the
 /// matrix's score range (`sbp->loscore`, `sbp->hiscore`) and its ideal block
 /// (`ideal_karlin_params_of`, the block TBLASTN's and BLASTP's searches with that matrix take).
-/// Not inlined, so that BLOSUM62's `score_block` keeps its code.
+/// Not inlined, so that BLOSUM62's `score_block_in` keeps its code.
 #[cold]
 #[inline(never)]
 fn score_block_of(
@@ -145,11 +204,13 @@ fn score_block_of(
     })
 }
 
-pub fn score_block(batch: &PreparedQueryBatch) -> Vec<ContextParameters> {
+/// `score_block_for` with BLOSUM62, for the unit tests.
+#[cfg(test)]
+pub(crate) fn score_block(batch: &PreparedQueryBatch) -> Vec<ContextParameters> {
     score_block_in(batch, false)
 }
 
-/// `score_block`, on the pool where `on_pool` (`score_block_for_in`).
+/// BLOSUM62's blocks, on the pool where `on_pool` (`score_block_for_in`).
 fn score_block_in(batch: &PreparedQueryBatch, on_pool: bool) -> Vec<ContextParameters> {
     let std = compute_std_aa_composition();
     let ideal = if ka_once_on() {
@@ -406,19 +467,17 @@ pub(crate) fn subject_checks(options: &ResolvedOptions, numbers: SubjectNumbers)
         gumbel_block_used,
         options.app.name(),
     )?;
-    let Some(n) = crate::stats::setup::setup_subject_length(
+    let length = crate::stats::setup::setup_subject_length(
         db_length,
         db_count,
         gumbel_block_used.then_some((shortest, false)),
-    ) else {
-        bail!(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:759-760 (cited at
-    // `stats::setup::hit_saving_parameters_fail`)
-    if crate::stats::setup::hit_saving_parameters_fail(options.sum_stats, options.gapped, n) {
-        bail!(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
+    );
+    if let Some(text) =
+        crate::stats::setup::subject_length_error(length, options.sum_stats, options.gapped)
+    {
+        bail!(text);
     }
-    Ok(n)
+    Ok(length.expect("a length that passes the checks"))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-220 and

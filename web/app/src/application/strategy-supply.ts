@@ -45,10 +45,8 @@ export async function strategyAnswer(ask: (named: readonly InputRole[]) => Promi
   if (both.ok) return answerOf(both.inputs, {});
   const query = await ask(['subject']);
   const subject = await ask(['query']);
-  const refused = {
-    ...(query.ok ? {} : { query: subject.ok ? query.message : both.message }),
-    ...(subject.ok ? {} : { subject: query.ok ? subject.message : both.message }),
-  };
+  // The message of the first answer: the others warn of an input that `ask` named, not the user.
+  const refused = { ...(query.ok ? {} : { query: both.message }), ...(subject.ok ? {} : { subject: both.message }) };
   return answerOf({ ...(query.ok ? query.inputs : {}), ...(subject.ok ? subject.inputs : {}) }, refused);
 }
 

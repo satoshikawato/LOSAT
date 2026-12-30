@@ -391,7 +391,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
   it('takes the database of a file whose query LOSAT cannot read, with the query of the form', async () => {
     await form('blastn.pd');
     const { refused, databases } = draft.supply()!;
-    expect(refused).toEqual({ query: expect.stringContaining('not supported') });
+    expect(refused).toEqual({ query: "a search strategy whose queries are a list of sequence locations is not supported by LOSAT's BLASTN" });
     expect([draft.readiness(), draft.state.get().subjectSource, databases.length]).toEqual([refused.query, 'database', 1]);
     draft.setPaste('query', OWN);
     const files = databaseFiles('arch_snucl');

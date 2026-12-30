@@ -14,27 +14,28 @@
 //! (HsG_p1 x hsap_dna `-db`, n1) the scan was still 55-58 % of the cycles, 5.38 cycles per word,
 //! with the rolling index a chain from word to word (line F probe P3, v4-F/REPORT.md).
 //!
-//! For a table of word size 3 and 5-bit letters (tblastn's, `fits`) the index of the word at `s`
-//! is `(subject[s] << 10 | subject[s + 1] << 5 | subject[s + 2]) & 0x7fff`: the rolled index is
+//! For a table of word size 3 and 5-bit letters (tblastn's, `fits`) the index of the word at `s` is
+//! `(subject[s] << 10 | subject[s + 1] << 5 | subject[s + 2]) & 0x7fff`: the rolled index is
 //! `((index << 5) | letter) & mask`, and the letters before `s` are shifted past bit 14 and masked
 //! away, so both give the same number for any bytes. Here each block's indexes are made from the
-//! letters directly, 16 at a time with AVX2 (or by a plain loop), with no chain between words. Its
-//! candidates are listed from `presence`, the presence vector with one byte per index (1 where
-//! `pv` has the bit, 0 elsewhere, 32 KB for the 15-bit index space), so the test is one load
+//! letters directly, 16 at a time by the vector forms (or by a plain loop), with no chain between
+//! words. Its candidates are listed from `presence`, the presence vector with one byte per index (1
+//! where `pv` has the bit, 0 elsewhere, 32 KB for the 15-bit index space), so the test is one load
 //! instead of a load, a shift and a mask. Indexes past the backbone read 0 and are never
 //! candidates.
 //!
 //! The copy then takes the block's candidates in position order, as NCBI's loop does, each once.
 //! While three hits for every candidate left in the block fit in the offset array (one test, made
 //! again only after a cell of more hits), the hits of a cell of up to `AA_HITS_PER_CELL` are
-//! written without the capacity test, as three pairs of one 8-byte store each (with AVX2 four pairs
-//! in one 32-byte store: the cell broadcast, one `vpermd`, one `vpblendd` with the subject offset)
-//! of which the first `num_used` count. A cell of more hits, and every candidate met while the
-//! block could fill the array, takes NCBI's test; a larger cell's hits are then written four pairs
-//! at a time from the overflow array. When a word's hits do not fit, `s_range[1]` is that word's
+//! written without the capacity test, as three pairs of one 8-byte store each (by the vector forms
+//! four pairs, 32 bytes: with AVX2 the cell broadcast, one `vpermd`, one `vpblendd` with the
+//! subject offset and one store; with NEON one `ext` and two `zip`s with it and two stores) of
+//! which the first `num_used` count. A cell of more hits, and every candidate met while the block
+//! could fill the array, takes NCBI's test; a larger cell's hits are then written four pairs at a
+//! time from the overflow array. When a word's hits do not fit, `s_range[1]` is that word's
 //! position and the scan returns, so the next call resumes there. The offset pairs and the
-//! `s_range` values of every call are NCBI's (the words after the stop were looked at but not
-//! used; the next call looks at them again, as with the branch-free scan).
+//! `s_range` values of every call are NCBI's (the words after the stop were looked at but not used;
+//! the next call looks at them again, as with the branch-free scan).
 //!
 //! EXPERIMENT (LOSAT_X_TBNSCANRESUME): the unit path keeps the block where a call stops (its
 //! indexes, its candidates and the word that did not fit, `XScanHeldOf`), and the next call of the
@@ -44,52 +45,55 @@
 //! (`search_seed.rs` `x_scan_unit`; `lookup_wrap.c:264-266`; at most the plan's size), instead of
 //! `LOSAT_X_TBNPAIRCAP`'s 32768 + it. The pairs and the `s_range` of every call are still NCBI's.
 //!
-//! EXPERIMENT (LOSAT_X_CHAINRUN): with the AVX2 forms, a cell of more than `AA_HITS_PER_CELL` hits
-//! (a chain in the overflow array) is written as one run of `X_CHAIN_RUN` pairs, six 32-byte stores
-//! with no test between them, when the overflow array holds `X_CHAIN_RUN` query offsets from the
-//! chain's start; the chain's hits after the run are written four pairs at a time, as before, and a
-//! chain nearer the array's end takes the copy before. The copy before loops over every chain four
-//! pairs at a time, and the end of that loop, set by the cell's hit count, which changes from
-//! candidate to candidate, is a mispredicted branch for most chains: on BUSCO's eukaryota
-//! ancestral variants x the yeast genome (`-db`, one thread; 1.26 G candidate words of 11.9 hits on
-//! average, 84 % of them chains, 76 % of at most 16 hits) 69 % of the search's 2.48 G mispredicted
-//! branches were in the copy, which took 31 % of the cycles at 1.1 instructions per cycle. The run
-//! covers 88 % of the chains there. A cell of up to `AA_HITS_PER_CELL` hits keeps its one store, so
-//! a table whose candidates are such cells (one protein x the human genome: 99.9 % of 1.23 G
-//! candidates) runs the copy before. The pairs past a cell's hits are not part of the result, as
-//! before, and every call returns the same pairs and `s_range` (unit test
-//! `x_scan_byte_equals_ncbi_scan_on_random_subjects`). On a CPU without AVX2 or POPCNT and with
-//! the plain loops nothing changes. `LOSAT_X_CHAINRUN=0` runs the copy before.
+//! EXPERIMENT (LOSAT_X_CHAINRUN): with the vector forms, a cell of more than `AA_HITS_PER_CELL`
+//! hits (a chain in the overflow array) is written as one run of `X_CHAIN_RUN` pairs, four at a
+//! time (AVX2: six 32-byte stores) with no test between them, when the overflow array holds
+//! `X_CHAIN_RUN` query offsets from the chain's start; the chain's hits after the run are written
+//! four pairs at a time, as before, and a chain nearer the array's end takes the copy before. The
+//! copy before loops over every chain four pairs at a time, and the end of that loop, set by the
+//! cell's hit count, which changes from candidate to candidate, is a mispredicted branch for most
+//! chains: on BUSCO's eukaryota ancestral variants x the yeast genome (`-db`, one thread; 1.26 G
+//! candidate words of 11.9 hits on average, 84 % of them chains, 76 % of at most 16 hits) 69 % of
+//! the search's 2.48 G mispredicted branches were in the copy, which took 31 % of the cycles at 1.1
+//! instructions per cycle. The run covers 88 % of the chains there. A cell of up to
+//! `AA_HITS_PER_CELL` hits keeps its one store, so a table whose candidates are such cells (one
+//! protein x the human genome: 99.9 % of 1.23 G candidates) runs the copy before. The pairs past a
+//! cell's hits are not part of the result, as before, and every call returns the same pairs and
+//! `s_range` (unit test `x_scan_byte_equals_ncbi_scan_on_random_subjects`). With the plain loops
+//! nothing changes. `LOSAT_X_CHAINRUN=0` runs the copy before.
 //!
-//! EXPERIMENT (LOSAT_X_LISTSTEP): with the AVX2 forms, the candidate list of a block is written
+//! EXPERIMENT (LOSAT_X_LISTSTEP): with the vector forms, the candidate list of a block is written
 //! `X_LIST_STEP` words a step by masks (`list_mask`) instead of a word a step (`list`). `list`
 //! writes each word's position at the entry pointer and moves the pointer on by the word's presence
 //! byte: per word a presence load, a store and a pointer add that the next store's address waits
 //! for, a chain of one add per word through the whole block. `list_mask` reads the eight presence
 //! bytes of a step and sums them into the step's mask (bit `j` = word `j`), reads the positions of
 //! the mask's set bits from a table of 256 rows (`X_MASK_POS`, 2 KiB), writes the step's eight
-//! entries (the step's first position plus those positions) in one 16-byte store at the entry
-//! pointer, and moves the pointer on by the mask's population count: per step the eight presence
-//! loads stay (summed into the mask by adds off the pointer's chain), and one table load, one
-//! store, one POPCNT and one pointer add replace eight stores and eight dependent pointer adds, at
-//! any density of candidates. The entries past a step's set bits are written too; they lie inside
-//! `cand` (a step's entries end at most at its last word) and are overwritten by the next steps'
-//! entries or lie past the block's count, which bounds every read of the list (`n`: the copy stage
-//! reads `cand[..n]`). Empty `asm!`s (no instruction; `opaque_entry`, `opaque_bits`) keep every
-//! store's address the pointer alone (unrolled, LLVM folds the adds into the next stores'
-//! addresses, which the workstation's Ice Lake cores issue as two µops instead of one) and the mask
-//! two sums of four bytes. The count takes POPCNT, which every CPU with AVX2 has: the AVX2 forms
-//! run where the CPU has both (`avx2_detected`). The candidates and their order are those of `list`
-//! (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
-//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops (every other CPU) keep
-//! `list`. `LOSAT_X_LISTSTEP=0` takes `list` with the AVX2 forms too. Before the
-//! mask form (2026-11-23 to 2026-12) the switch wrote a step's words one store and one pointer add
-//! each (`list_steps`); one protein x the human genome (`-db`, one core, ws A/B against dev
-//! a46dc6c07b) takes cycles x0.979 (instructions x0.951) of that form by masks.
+//! entries (the step's first position plus those positions) at once at the entry pointer (as
+//! subject offsets, LOSAT_X_COPYHOLD, one 32-byte store with AVX2 and two of 16 bytes with NEON;
+//! as positions one 16-byte store), and moves the pointer on by the count of the mask's set bits:
+//! per step the eight presence loads stay (summed into the mask by adds off the pointer's chain),
+//! and one table load, that store, one count and one pointer add replace eight stores and eight
+//! dependent pointer adds, at any density of candidates. The entries past a step's set bits are
+//! written too; they lie inside `cand` (a step's entries end at most at its last word) and are
+//! overwritten by the next steps' entries or lie past the block's count, which bounds every read
+//! of the list (`n`: the copy stage reads `cand[..n]`). Empty `asm!`s (no instruction;
+//! `opaque_entry`, `opaque_bits`) keep every store's address the pointer alone (unrolled, LLVM
+//! folds the adds into the next stores' addresses, which the workstation's Ice Lake cores issue as
+//! two µops instead of one) and the mask two sums of four bytes. The count takes POPCNT on x86-64,
+//! which every CPU with AVX2 has (the vector forms run where the CPU has both, `vector_detected`),
+//! and a table of the 256 masks' counts on aarch64 (Neoverse-N2 and V3: less time than NEON's
+//! `cnt`, which takes the mask to a vector register and back). The candidates and their order are
+//! those of `list` (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
+//! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops keep `list`.
+//! `LOSAT_X_LISTSTEP=0` takes `list` with the vector forms too. Before the mask form (2026-11-23
+//! to 2026-12) the switch wrote a step's words one store and one pointer add each (`list_steps`);
+//! one protein x the human genome (`-db`, one core, ws A/B against dev a46dc6c07b) takes cycles
+//! x0.979 (instructions x0.951) of that form by masks.
 //!
-//! EXPERIMENT (LOSAT_X_COPYHOLD): with the AVX2 forms, a block's candidate list holds the words'
+//! EXPERIMENT (LOSAT_X_COPYHOLD): with the vector forms, a block's candidate list holds the words'
 //! subject offsets (`XOff`, a `u32`) instead of their positions in the block (`u16`), in both list
-//! forms, and the AVX2 copy stage (`copy_block_hold`) holds its pointers through the whole block:
+//! forms, and the vector copy stage (`copy_block_hold`) holds its pointers through the whole block:
 //! `c` the next candidate's entry and `d` the next pair, with the end of the list and the end of
 //! the offset array as pointers set once. NCBI's two tests become pointer differences of the same
 //! values (the room of `room_for_rest` is `AA_HITS_PER_CELL * (end - c) <= lim - d`, the test of a
@@ -98,27 +102,33 @@
 //! reads its index through the index array moved back by the block's first offset (`at_s`) and
 //! broadcasts its pairs' subject offset from the list entry (`write_cell_hold`); a larger cell (a
 //! chain) is tested and written on the same pointers, and the loop goes on from the next candidate
-//! with no count made or read. The copy before (`copy_block` with the AVX2 writes) runs its cells
+//! with no count made or read. The copy before (`copy_block` with the vector writes) runs its cells
 //! of up to `AA_HITS_PER_CELL` hits on counts, makes the pair's address from the total and the
 //! subject offset from the block's first offset for every candidate, and computes the room again
 //! after each chain; a form that ran the small cells on pointers but turned them back into counts
 //! at each chain and made them again after it (probe a8727e2f69) cost 15 instructions a chain (40
 //! BUSCO proteins x the yeast genome, `-db`, one core: cycles +2.8 %). Every block, cell and chain
-//! takes the same code whatever the table or subject. One core on the workstation, against the
-//! copy before (probe 2fe72f2b18, warm-up + 5 rounds): one protein x the human genome (`-db`)
-//! cycles -3.85 %, the 40 BUSCO proteins -0.46 %, the other cases within the copy's spread. The
+//! takes the same code whatever the table or subject. One core on the workstation, against the copy
+//! before (probe 2fe72f2b18, warm-up + 5 rounds): one protein x the human genome (`-db`) cycles
+//! -3.85 %, the 40 BUSCO proteins -0.46 %, the other cases within the copy's spread. The
 //! candidates, their order, the pairs and `s_range` of every call, the word where a full offset
 //! array stops the call and the resumption of its block are those of the copy before (unit tests
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit`,
 //! `list_forms_equal_the_presence_bytes_at_every_density`, which run both list entries in one
-//! build). The plain loops (every CPU without AVX2 or POPCNT) keep the positions and
-//! the copy before. `LOSAT_X_COPYHOLD=0` takes the copy before with the AVX2 forms too. The list
-//! entry is chosen where a held block is made (`x_list_offsets`): once per unit in the tblastn
-//! unit path (`search_seed.rs` `x_scan_unit_of`), once per call of `x_scan_one_range_byte`. The
-//! block is made in place, as a variable of its entry's type (`XScanHeldOf<u16>` or
-//! `XScanHeldOf<XOff>`), so no held block is moved or copied, and each entry's scan is code of
-//! its own (`XScanHeldRef`, `x_scan_one_range_held`).
+//! build). The plain loops keep the positions and the copy before. `LOSAT_X_COPYHOLD=0` takes the
+//! copy before with the vector forms too. The list entry is chosen where a held block is made
+//! (`x_list_offsets`): once per unit in the tblastn unit path (`search_seed.rs` `x_scan_unit_of`),
+//! once per call of `x_scan_one_range_byte`. The block is made in place, as a variable of its
+//! entry's type (`XScanHeldOf<u16>` or `XScanHeldOf<XOff>`), so no held block is moved or copied,
+//! and each entry's scan is code of its own (`XScanHeldRef`, `x_scan_one_range_held`).
+//!
+//! The vector forms (`x_scan_byte_vector.rs`) are one code for two targets: x86-64 with AVX2 and
+//! POPCNT, and little-endian aarch64 with NEON, which every such CPU has. What differs is in the
+//! lane operations (`x_scan_byte_lanes.rs`): the instructions, the bytes left past a cell's hits,
+//! which are no part of the result, and the count of a mask's bits, POPCNT or a table of 256 bytes.
+//! Other targets (WebAssembly, big-endian aarch64) and x86-64 CPUs without both run the plain
+//! loops.
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
@@ -129,31 +139,30 @@
 //! `exp/f2-tbn-scan` ff918e61: HsG_p1 x hsap_dna `-db` n1 whole-run cycles x0.703 of dev, with
 //! the offset pairs and `s_range` of every call and the output equal.
 //!
-//! Both stages have an AVX2 form and a plain-loop form (the same values; the plain index loop is
+//! Both stages have a vector form and a plain-loop form (the same values; the plain index loop is
 //! left to the compiler's vectorizer). On the workstation (one core, the scan before this switch =
-//! the branch-free scan) the AVX2 forms take x0.75 of the time of one protein x the human genome
+//! the branch-free scan) the vector forms take x0.75 of the time of one protein x the human genome
 //! and x0.98-0.99 where most words are candidates (many proteins x a genome, 55 proteins x 16S);
 //! the plain loops take x0.79 and x0.83 (the LOSAT Web serial reactor, one protein x E. coli) of
 //! the time where few words are candidates, but x1.01-1.06 where most are: their copy of a cell's
-//! hits costs more than the copy before. So by default the switch takes the AVX2 forms where the
-//! CPU has AVX2 and POPCNT, and elsewhere the plain loops for sparse tables only: those where at
-//! most three tenths of the backbone cells have hits (`X_SPARSE_TENTHS`; decided from
-//! `pv` before any presence bytes are built). The first k proteins of AP027131 x E. coli (one core): the plain loops against
-//! the scan before took x0.84-0.95 in the LOSAT Web serial reactor and cycles x0.84-0.90 on x86-64
-//! at a fill of 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), and x1.02-1.03 and
-//! x0.99-1.00 at 0.42-0.46.
+//! hits costs more than the copy before. So by default the switch takes the vector forms where the
+//! CPU has them (`vector_detected`), and elsewhere the plain loops for sparse tables only: those
+//! where at most three tenths of the backbone cells have hits (`X_SPARSE_TENTHS`; decided from `pv`
+//! before any presence bytes are built). The first k proteins of AP027131 x E. coli (one core): the
+//! plain loops against the scan before took x0.84-0.95 in the LOSAT Web serial reactor and cycles
+//! x0.84-0.90 on x86-64 at a fill of 0.09-0.24 (k = 1-8), x1.00 and x0.95 at 0.34 (k = 16), and
+//! x1.02-1.03 and x0.99-1.00 at 0.42-0.46.
 //!
 //! The switch is read once. It is in the strict set (`utils/xswitch.rs`): on unless
-//! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the AVX2 forms of both stages on x86-64 with AVX2 and
-//! POPCNT and the plain loops for sparse tables on every other CPU (on aarch64, Neoverse-N2, one
-//! protein x the fly genome `-db` took x0.84 of the cycles). `LOSAT_X_TBNSCANBYTE=2` takes the plain
-//! loops on any CPU for every table, `=3` the plain loops for sparse tables on any CPU. A table of
-//! another shape, and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the
-//! branch-free scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
-//! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` (the units scanned this way,
-//! their scan calls, whether the AVX2 forms ran, and the calls that wrote chains as runs,
-//! LOSAT_X_CHAINRUN, listed by masks, LOSAT_X_LISTSTEP, and listed subject offsets and copied on
-//! held pointers, LOSAT_X_COPYHOLD).
+//! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the vector forms of both stages for every table on x86-64
+//! with AVX2 and POPCNT and on little-endian aarch64, and the plain loops for sparse tables on
+//! every other CPU. `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU for every table, `=3`
+//! the plain loops for sparse tables on any CPU. A table of another shape, and without the vector
+//! forms a table that is not sparse, is scanned as before (the branch-free scan of
+//! `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNSCANBYTE units=
+//! calls= vector= runs= steps= holds=` (the units scanned this way, their scan calls, whether the
+//! vector forms ran, and the calls that wrote chains as runs, LOSAT_X_CHAINRUN, listed by masks,
+//! LOSAT_X_LISTSTEP, and listed subject offsets and copied on held pointers, LOSAT_X_COPYHOLD).
 //!
 //! EXPERIMENT (LOSAT_X_BXSCANBYTE): blastx's direct seed loop (`blastx/x_seed_scan.rs`) scans its
 //! standard table (word size 3, 5-bit letters: every one `fits`) with `x_scan_one_range_byte` too,
@@ -169,6 +178,22 @@ use crate::algorithm::tblastx::lookup::{
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
+#[path = "x_scan_byte_vector.rs"]
+pub(crate) mod vector;
+#[cfg(not(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+)))]
+mod vector {
+    /// No vector forms on this target: they need nothing of a list entry.
+    pub(super) trait VectorCand: Copy {}
+    impl<T: Copy> VectorCand for T {}
+}
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): subject words whose indexes are made before their hits are
 /// copied.
@@ -203,60 +228,18 @@ pub(crate) struct XOff(u32);
 
 // No NCBI counterpart: the type of a list entry; the candidates and their order are NCBI's.
 /// An entry of a block's candidate list: the word's position in its block (`u16`; the plain loops,
-/// and the AVX2 forms with `LOSAT_X_COPYHOLD=0`) or its subject offset (`XOff`; the AVX2 forms,
+/// and the vector forms with `LOSAT_X_COPYHOLD=0`) or its subject offset (`XOff`; the vector forms,
 /// LOSAT_X_COPYHOLD).
-trait XCand: Copy {
-    /// The list by masks: the entries of a step's eight words, in one vector.
-    #[cfg(target_arch = "x86_64")]
-    type Lanes: Copy;
+trait XCand: vector::VectorCand {
     /// The entry of word `k` of the block that starts at `block_first`.
     fn of(k: usize, block_first: usize) -> Self;
     /// The word's position in the block that starts at `block_first`.
     fn word(self, block_first: usize) -> usize;
     /// The word's subject offset (its block starts at `block_first`).
     fn s_off(self, block_first: usize) -> u32;
-    /// The list by masks: the lanes of the first step of the block that starts at `block_first`
-    /// (the entries of its first word, `X_LIST_STEP` of them).
-    ///
-    /// # Safety
-    /// AVX2 must be there.
-    #[cfg(target_arch = "x86_64")]
-    unsafe fn lanes(block_first: usize) -> Self::Lanes;
-    /// The list by masks: the lanes of the next step (`X_LIST_STEP` words on).
-    ///
-    /// # Safety
-    /// AVX2 must be there.
-    #[cfg(target_arch = "x86_64")]
-    unsafe fn lanes_on(lanes: Self::Lanes) -> Self::Lanes;
-    /// The list by masks: writes at `out` the eight entries `lanes + at[j]` in one store.
-    ///
-    /// # Safety
-    /// `out` has eight entries to write; `at` is a row of `X_MASK_POS`; AVX2 must be there.
-    #[cfg(target_arch = "x86_64")]
-    unsafe fn put_lanes(out: *mut Self, lanes: Self::Lanes, at: *const [u8; X_LIST_STEP]);
-    /// The AVX2 copy stage of this entry: `copy_avx2` (`copy_avx2_run` when `RUN`) for `u16`,
-    /// `copy_hold_avx2` (`copy_hold_avx2_run`) for `XOff`.
-    ///
-    /// # Safety
-    /// As `copy_block`; AVX2 must be there.
-    #[cfg(target_arch = "x86_64")]
-    #[allow(clippy::too_many_arguments)]
-    unsafe fn copy_avx2_of<const RUN: bool>(
-        table: &Table,
-        dest: *mut BlastOffsetPair,
-        index: &[MaybeUninit<u16>; X_BLOCK],
-        cand: &[MaybeUninit<Self>; X_BLOCK],
-        n: usize,
-        first: usize,
-        block_first: usize,
-        totalhits: i32,
-        array_size: i32,
-    ) -> (i32, Option<u32>);
 }
 
 impl XCand for u16 {
-    #[cfg(target_arch = "x86_64")]
-    type Lanes = std::arch::x86_64::__m128i;
     #[inline(always)]
     fn of(k: usize, _block_first: usize) -> u16 {
         k as u16
@@ -269,65 +252,9 @@ impl XCand for u16 {
     fn s_off(self, block_first: usize) -> u32 {
         (block_first + self as usize) as u32
     }
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    unsafe fn lanes(_block_first: usize) -> Self::Lanes {
-        std::arch::x86_64::_mm_set1_epi16(0)
-    }
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    unsafe fn lanes_on(lanes: Self::Lanes) -> Self::Lanes {
-        use std::arch::x86_64::*;
-        _mm_add_epi16(lanes, _mm_set1_epi16(X_LIST_STEP as i16))
-    }
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    unsafe fn put_lanes(out: *mut u16, lanes: Self::Lanes, at: *const [u8; X_LIST_STEP]) {
-        put_lanes16(out, lanes, at)
-    }
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    unsafe fn copy_avx2_of<const RUN: bool>(
-        table: &Table,
-        dest: *mut BlastOffsetPair,
-        index: &[MaybeUninit<u16>; X_BLOCK],
-        cand: &[MaybeUninit<u16>; X_BLOCK],
-        n: usize,
-        first: usize,
-        block_first: usize,
-        totalhits: i32,
-        array_size: i32,
-    ) -> (i32, Option<u32>) {
-        if RUN {
-            return copy_avx2_run(
-                table,
-                dest,
-                index,
-                cand,
-                n,
-                first,
-                block_first,
-                totalhits,
-                array_size,
-            );
-        }
-        copy_avx2(
-            table,
-            dest,
-            index,
-            cand,
-            n,
-            first,
-            block_first,
-            totalhits,
-            array_size,
-        )
-    }
 }
 
 impl XCand for XOff {
-    #[cfg(target_arch = "x86_64")]
-    type Lanes = std::arch::x86_64::__m256i;
     #[inline(always)]
     fn of(k: usize, block_first: usize) -> XOff {
         XOff((block_first + k) as u32)
@@ -340,62 +267,6 @@ impl XCand for XOff {
     fn s_off(self, _block_first: usize) -> u32 {
         self.0
     }
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    unsafe fn lanes(block_first: usize) -> Self::Lanes {
-        lanes32(block_first as u32)
-    }
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    unsafe fn lanes_on(lanes: Self::Lanes) -> Self::Lanes {
-        lanes32_on(lanes)
-    }
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    unsafe fn put_lanes(out: *mut XOff, lanes: Self::Lanes, at: *const [u8; X_LIST_STEP]) {
-        put_lanes32(out.cast::<u32>(), lanes, at)
-    }
-    #[cfg(target_arch = "x86_64")]
-    #[inline(always)]
-    unsafe fn copy_avx2_of<const RUN: bool>(
-        table: &Table,
-        dest: *mut BlastOffsetPair,
-        index: &[MaybeUninit<u16>; X_BLOCK],
-        cand: &[MaybeUninit<XOff>; X_BLOCK],
-        n: usize,
-        first: usize,
-        block_first: usize,
-        totalhits: i32,
-        array_size: i32,
-    ) -> (i32, Option<u32>) {
-        // SAFETY: `XOff` is `repr(transparent)` over `u32`: the same list, read as `u32`.
-        let cand =
-            &*(cand as *const [MaybeUninit<XOff>; X_BLOCK]).cast::<[MaybeUninit<u32>; X_BLOCK]>();
-        if RUN {
-            return copy_hold_avx2_run(
-                table,
-                dest,
-                index,
-                cand,
-                n,
-                first,
-                block_first,
-                totalhits,
-                array_size,
-            );
-        }
-        copy_hold_avx2(
-            table,
-            dest,
-            index,
-            cand,
-            n,
-            first,
-            block_first,
-            totalhits,
-            array_size,
-        )
-    }
 }
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): how the unit path scans a table that `fits`.
@@ -403,8 +274,8 @@ impl XCand for XOff {
 pub(crate) enum XScanByte {
     /// As before the switch (the branch-free scan of `tblastx/x_aascan_bf.rs`).
     Off,
-    /// `x_scan_one_range_byte`; `avx2` = the AVX2 forms of both stages.
-    On { avx2: bool },
+    /// `x_scan_one_range_byte`; `vector` = the vector forms of both stages.
+    On { vector: bool },
     /// `x_scan_one_range_byte` with the plain loops for a sparse table (`presence_bytes`), as
     /// before for the others.
     Sparse,
@@ -417,11 +288,11 @@ impl XScanByte {
     }
 }
 
-// No NCBI counterpart: reads LOSAT_X_TBNSCANBYTE once and detects AVX2 and POPCNT; it does not
+// No NCBI counterpart: reads LOSAT_X_TBNSCANBYTE once and detects CPU features; it does not
 // change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan of the unit path. LOSAT_X_TBNSCANBYTE is a switch of
-/// the strict set, on unless it is `0`. On, it takes the AVX2 forms where the CPU has AVX2 and
-/// POPCNT, and elsewhere the plain loops for sparse tables only (the plain loops lose where most
+/// the strict set, on unless it is `0`. On, it takes the vector forms where the CPU has
+/// them, and elsewhere the plain loops for sparse tables only (the plain loops lose where most
 /// words are candidates, see the module text); `2` takes the plain loops on any CPU and table, `3`
 /// the plain loops for sparse tables on any CPU.
 pub(crate) fn x_scan_byte() -> XScanByte {
@@ -429,16 +300,16 @@ pub(crate) fn x_scan_byte() -> XScanByte {
     *MODE.get_or_init(|| x_mode("LOSAT_X_TBNSCANBYTE"))
 }
 
-// No NCBI counterpart: reads a switch and detects AVX2 and POPCNT; it does not change any value
-// NCBI computes.
+// No NCBI counterpart: reads a switch and detects CPU features; it does not change any value NCBI
+// computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE, LOSAT_X_TBXSCANBYTE): the scan that the
 /// strict-set switch `name` (one of these three) asks for on this CPU, read now (the callers keep
-/// it): `x_scan_byte`'s values.
+/// it): `x_scan_byte`'s values (tblastx leaves out the vector forms on aarch64, `x_tbx_scan_byte`).
 pub(crate) fn x_mode(name: &str) -> XScanByte {
     let value = crate::utils::xswitch::value(name, 1..=3, 1);
-    let avx2 = !matches!(value, Some(2 | 3)) && avx2_detected();
-    if value == Some(2) || (value.is_some() && avx2) {
-        XScanByte::On { avx2 }
+    let vector = !matches!(value, Some(2 | 3)) && vector_detected();
+    if value == Some(2) || (value.is_some() && vector) {
+        XScanByte::On { vector }
     } else if value.is_some() {
         XScanByte::Sparse
     } else {
@@ -447,17 +318,18 @@ pub(crate) fn x_mode(name: &str) -> XScanByte {
 }
 
 // No NCBI counterpart: detects CPU features; it does not change any value NCBI computes.
-/// Whether this machine has AVX2 and POPCNT, which the AVX2 forms take (`list_mask` counts a step's
-/// candidates with POPCNT; every CPU with AVX2 has it, so a CPU with AVX2 and without POPCNT takes
-/// the forms of one without AVX2). Always false off x86-64.
-pub(crate) fn avx2_detected() -> bool {
+/// Whether this CPU has the vector forms (`x_scan_byte_vector.rs`): on x86-64 AVX2 and POPCNT
+/// (`list_mask` counts a step's candidates with POPCNT; every CPU with AVX2 has it, so a CPU with
+/// AVX2 and without POPCNT takes the forms of one without AVX2), on little-endian aarch64 always
+/// (NEON), on other targets never.
+pub(crate) fn vector_detected() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        false
+        cfg!(all(target_arch = "aarch64", target_endian = "little"))
     }
 }
 
@@ -647,9 +519,9 @@ pub(crate) fn x_table_presence(mode: XScanByte, lookup: &BlastAaLookupTable) -> 
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
-/// Units scanned by `x_scan_one_range_byte`, their scan calls, the calls whose AVX2 copy wrote
-/// chains as runs (`[0]`, `[1]`, `[2]`; LOSAT_X_CHAINRUN), the calls whose AVX2 candidate stage
-/// listed by masks (`[3]`, `steps=`; LOSAT_X_LISTSTEP), and the calls whose AVX2 forms listed
+/// Units scanned by `x_scan_one_range_byte`, their scan calls, the calls whose vector copy wrote
+/// chains as runs (`[0]`, `[1]`, `[2]`; LOSAT_X_CHAINRUN), the calls whose vector candidate stage
+/// listed by masks (`[3]`, `steps=`; LOSAT_X_LISTSTEP), and the calls whose vector forms listed
 /// subject offsets and copied on held pointers (`[4]`, `holds=`; LOSAT_X_COPYHOLD).
 static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
@@ -659,10 +531,10 @@ pub(crate) fn x_count_unit(calls: u64) {
     if crate::algorithm::tblastx::x_aascan_bf::x_stats() {
         COUNTS[0].fetch_add(1, Ordering::Relaxed);
         COUNTS[1].fetch_add(calls, Ordering::Relaxed);
-        if x_scan_byte() == (XScanByte::On { avx2: true }) && x_chain_run() {
+        if x_scan_byte() == (XScanByte::On { vector: true }) && x_chain_run() {
             COUNTS[2].fetch_add(calls, Ordering::Relaxed);
         }
-        if x_scan_byte() == (XScanByte::On { avx2: true }) && x_list_step() {
+        if x_scan_byte() == (XScanByte::On { vector: true }) && x_list_step() {
             COUNTS[3].fetch_add(calls, Ordering::Relaxed);
         }
         if x_list_offsets(x_scan_byte()) {
@@ -682,9 +554,9 @@ pub fn print_summary() {
     let [units, calls, runs, steps, holds] = COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed));
     let mode = x_scan_byte_if_read();
     if units > 0 {
-        let avx2 = matches!(mode, Some(XScanByte::On { avx2: true }));
+        let vector = matches!(mode, Some(XScanByte::On { vector: true }));
         crate::report::ostream::diag_line!(
-            "[X_STATS] TBNSCANBYTE units={units} calls={calls} avx2={avx2} runs={runs} \
+            "[X_STATS] TBNSCANBYTE units={units} calls={calls} vector={vector} runs={runs} \
              steps={steps} holds={holds}"
         );
     }
@@ -761,8 +633,8 @@ pub(crate) fn x_scan_one_range_byte_at<B: XScanBase>(
 /// `s_range[2]`, `s_range[1]` the word that did not fit). Same result and `s_range` as NCBI's
 /// scan. A new `held` holds nothing. The list entry of `held` (LOSAT_X_COPYHOLD, chosen when its
 /// block was made: `x_list_offsets`) chooses the code of the call, `scan::<u16>` or
-/// `scan::<XOff>`; both give the same values with every form (a `held` made for the AVX2 forms and
-/// scanned with the plain loops runs their code on its subject offsets).
+/// `scan::<XOff>`; both give the same values with every form (a `held` made for the vector forms
+/// and scanned with the plain loops runs their code on its subject offsets).
 #[inline(always)]
 pub(crate) fn x_scan_one_range_held(
     mode: XScanByte,
@@ -798,11 +670,11 @@ fn x_scan_one_range_held_at<B: XScanBase>(
     held: &mut XScanHeldRef<'_, '_>,
     base: B,
 ) -> i32 {
-    let avx2 = mode == XScanByte::On { avx2: true };
+    let vector = mode == XScanByte::On { vector: true };
     match (mode, held) {
         (XScanByte::Off, _) => unreachable!("x_scan_one_range_byte with the switch off"),
         (_, XScanHeldRef::Positions(held)) => scan::<u16, B>(
-            avx2,
+            vector,
             x_chain_run(),
             x_list_step(),
             subject,
@@ -813,7 +685,7 @@ fn x_scan_one_range_held_at<B: XScanBase>(
             base,
         ),
         (_, XScanHeldRef::Offsets(held)) => scan::<XOff, B>(
-            avx2,
+            vector,
             x_chain_run(),
             x_list_step(),
             subject,
@@ -894,26 +766,26 @@ pub(crate) struct XScanHeldOf<'a, T> {
 }
 
 /// EXPERIMENT (LOSAT_X_COPYHOLD): a held block of a scan (`XScanHeldOf`), by reference, with its
-/// list entry: the words' positions (`u16`), or their subject offsets (`XOff`) for the AVX2 forms
+/// list entry: the words' positions (`u16`), or their subject offsets (`XOff`) for the vector forms
 /// with LOSAT_X_COPYHOLD on (`x_list_offsets`; module text). Each is scanned by code of its own
 /// (`x_scan_one_range_held`). The caller owns the block, a variable of its entry's type made in
 /// place (`XScanHeldOf::new`), so choosing the entry moves no block (an enum of the blocks
 /// themselves was made in a temporary and copied where it was kept: 1,568 bytes per tblastn unit,
 /// a cost on `-db` searches of many short subjects).
 pub(crate) enum XScanHeldRef<'h, 'a> {
-    /// The list of the plain loops, and of the AVX2 forms with `LOSAT_X_COPYHOLD=0`.
+    /// The list of the plain loops, and of the vector forms with `LOSAT_X_COPYHOLD=0`.
     Positions(&'h mut XScanHeldOf<'a, u16>),
-    /// The list of the AVX2 forms with LOSAT_X_COPYHOLD (the copy of `copy_block_hold`).
+    /// The list of the vector forms with LOSAT_X_COPYHOLD (the copy of `copy_block_hold`).
     Offsets(&'h mut XScanHeldOf<'a, XOff>),
 }
 
 // No NCBI counterpart: chooses LOSAT's list entry; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_COPYHOLD): whether the held blocks of the scans of `mode` list subject
-/// offsets (`XScanHeldOf<XOff>`): `mode` takes the AVX2 forms and LOSAT_X_COPYHOLD is on. Else
+/// offsets (`XScanHeldOf<XOff>`): `mode` takes the vector forms and LOSAT_X_COPYHOLD is on. Else
 /// they list positions (`XScanHeldOf<u16>`).
 #[inline(always)]
 pub(crate) fn x_list_offsets(mode: XScanByte) -> bool {
-    mode == (XScanByte::On { avx2: true }) && x_copy_hold()
+    mode == (XScanByte::On { vector: true }) && x_copy_hold()
 }
 
 impl<'a, T: Copy> XScanHeldOf<'a, T> {
@@ -943,7 +815,7 @@ pub(crate) fn x_scan_resume() -> bool {
 }
 
 // No NCBI counterpart: reads LOSAT_X_CHAINRUN once; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_CHAINRUN): whether the AVX2 copy writes a chain as one run of
+/// EXPERIMENT (LOSAT_X_CHAINRUN): whether the vector copy writes a chain as one run of
 /// `X_CHAIN_RUN` pairs (module text). A switch of the strict set, on unless it is `0`.
 fn x_chain_run() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -951,7 +823,7 @@ fn x_chain_run() -> bool {
 }
 
 // No NCBI counterpart: reads LOSAT_X_LISTSTEP once; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_LISTSTEP): whether the AVX2 candidate stage lists by masks (`list_mask`,
+/// EXPERIMENT (LOSAT_X_LISTSTEP): whether the vector candidate stage lists by masks (`list_mask`,
 /// module text). A switch of the strict set, on unless it is `0`.
 fn x_list_step() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -959,24 +831,24 @@ fn x_list_step() -> bool {
 }
 
 // No NCBI counterpart: reads LOSAT_X_COPYHOLD once; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_COPYHOLD): whether the AVX2 forms list subject offsets and copy on pointers
-/// held through the block (`copy_block_hold`, module text). A switch of the strict set, on unless
-/// it is `0`.
+/// EXPERIMENT (LOSAT_X_COPYHOLD): whether the vector forms list subject offsets and copy on
+/// pointers held through the block (`copy_block_hold`, module text). A switch of the strict set,
+/// on unless it is `0`.
 fn x_copy_hold() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_COPYHOLD"))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-127
-/// The scan of one call (module text), with the AVX2 forms when `avx2` (and their chain runs when
-/// `run`, LOSAT_X_CHAINRUN; their list by masks when `step`, LOSAT_X_LISTSTEP) on the table and
+/// The scan of one call (module text), with the vector forms when `vector` (and their chain runs
+/// when `run`, LOSAT_X_CHAINRUN; their list by masks when `step`, LOSAT_X_LISTSTEP) on the table and
 /// presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`, and
 /// copied on from there when this call resumes it. `T` is the list entry (`XCand`;
 /// LOSAT_X_COPYHOLD). `base` is added once a block to the subject offset of its first word, from
 /// which both stages name the block's words, so no candidate and no hit pays for it.
 #[allow(clippy::too_many_arguments)]
 fn scan<T: XCand, B: XScanBase>(
-    avx2: bool,
+    vector: bool,
     run: bool,
     step: bool,
     subject: &[u8],
@@ -994,10 +866,9 @@ fn scan<T: XCand, B: XScanBase>(
         "offset array of {} entries for array_size {array_size}",
         offset_pairs.len()
     );
-    #[cfg(target_arch = "x86_64")]
     debug_assert!(
-        !avx2 || avx2_detected(),
-        "AVX2 forms without AVX2 and POPCNT"
+        !vector || vector_detected(),
+        "vector forms on a CPU without them"
     );
     // NCBI's loop reads `subject[s + 2]` for every `s <= s_last`. The callers keep every word in
     // `subject`: TBLASTN's `x_scan_unit` does not scan a raised first-range word past it
@@ -1030,7 +901,7 @@ fn scan<T: XCand, B: XScanBase>(
         if first == 0 {
             let letters = &subject[block_first..block_last + 3];
             held.n = candidates_any(
-                avx2,
+                vector,
                 step,
                 letters,
                 presence,
@@ -1045,11 +916,11 @@ fn scan<T: XCand, B: XScanBase>(
         // `held.cand[..held.n]` and the indexes of the block's words. Presence bytes are 1 only
         // below the backbone length of the table they were made from (`build_presence`),
         // `cells`, at most this table's (`XByteTable::new`), so every candidate's cell is inside
-        // the backbone; `dest` has `array_size + X_SCAN_BYTE_SLACK` entries; AVX2 only when the
-        // caller detected it.
+        // the backbone; `dest` has `array_size + X_SCAN_BYTE_SLACK` entries; the vector forms
+        // only when the caller detected them.
         let (total, stop) = unsafe {
             copy_any(
-                avx2,
+                vector,
                 run,
                 &table,
                 dest,
@@ -1097,13 +968,13 @@ fn held_at(subject: &[u8], s_range: &[i32; 3]) -> (usize, usize, i32, i32) {
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
 // (cited at `candidates`).
-/// The candidate stage of a block (`candidates`, or `candidates_avx2` when `avx2`, listing by
+/// The candidate stage of a block (`candidates`, or `candidates_vector` when `vector`, listing by
 /// masks when `step` too). The list form is chosen here, once per block and before the stage, so
-/// each form is code of its own (`candidates_avx2::<T, true>`, `candidates_avx2::<T, false>`). `T`
-/// is the list entry of the block that starts at `block_first` (`XCand`; LOSAT_X_COPYHOLD).
+/// each form is code of its own (`candidates_vector::<T, true>`, `candidates_vector::<T, false>`).
+/// `T` is the list entry of the block that starts at `block_first` (`XCand`; LOSAT_X_COPYHOLD).
 #[inline(always)]
 fn candidates_any<T: XCand>(
-    avx2: bool,
+    vector: bool,
     step: bool,
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
@@ -1111,32 +982,35 @@ fn candidates_any<T: XCand>(
     cand: &mut [MaybeUninit<T>; X_BLOCK],
     block_first: usize,
 ) -> usize {
-    #[cfg(target_arch = "x86_64")]
-    if avx2 {
-        // SAFETY: AVX2 and POPCNT only when the caller detected them (`avx2_detected`); every
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
+    if vector {
+        // SAFETY: the vector forms only when the caller detected them (`vector_detected`); every
         // presence byte is 0 or 1 (as at `candidates`' call of `list`).
         return unsafe {
             if step {
-                candidates_avx2::<T, true>(letters, presence, index, cand, block_first)
+                vector::candidates_vector::<T, true>(letters, presence, index, cand, block_first)
             } else {
-                candidates_avx2::<T, false>(letters, presence, index, cand, block_first)
+                vector::candidates_vector::<T, false>(letters, presence, index, cand, block_first)
             }
         };
     }
-    let _ = (avx2, step);
+    let _ = (vector, step);
     candidates(letters, presence, index, cand, block_first)
 }
 
-/// The copy stage of `held`'s block from its candidate `first` (`copy`, or `copy_avx2` when
-/// `avx2`, `copy_avx2_run` when `run` too; for a list of subject offsets the copies that hold their
-/// pointers, `copy_hold_avx2` and `copy_hold_avx2_run`: `XCand::copy_avx2_of`, LOSAT_X_COPYHOLD).
+/// The copy stage of `held`'s block from its candidate `first` (`copy`, or `copy_vector` when
+/// `vector`, `copy_vector_run` when `run` too; for a list of subject offsets the copies that hold
+/// their pointers, `copy_hold` and `copy_hold_run`: `VectorCand::copy_of`, LOSAT_X_COPYHOLD).
 ///
 /// # Safety
-/// As `copy_block`; AVX2 must be there when `avx2`.
+/// As `copy_block`; the CPU has the vector forms when `vector`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 unsafe fn copy_any<T: XCand>(
-    avx2: bool,
+    vector: bool,
     run: bool,
     table: &Table,
     dest: *mut BlastOffsetPair,
@@ -1146,9 +1020,12 @@ unsafe fn copy_any<T: XCand>(
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    #[cfg(target_arch = "x86_64")]
-    if avx2 && run {
-        return T::copy_avx2_of::<true>(
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
+    if vector && run {
+        return T::copy_of::<true>(
             table,
             dest,
             &held.index,
@@ -1160,9 +1037,12 @@ unsafe fn copy_any<T: XCand>(
             array_size,
         );
     }
-    #[cfg(target_arch = "x86_64")]
-    if avx2 {
-        return T::copy_avx2_of::<false>(
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
+    if vector {
+        return T::copy_of::<false>(
             table,
             dest,
             &held.index,
@@ -1174,7 +1054,7 @@ unsafe fn copy_any<T: XCand>(
             array_size,
         );
     }
-    let _ = (avx2, run);
+    let _ = (vector, run);
     copy(
         table,
         dest,
@@ -1278,272 +1158,6 @@ unsafe fn list<T: XCand>(
     unsafe { out.offset_from_unsigned(start) }
 }
 
-// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
-// (cited at `candidates`)
-/// The AVX2 candidate stage: `candidates` with the indexes made 16 at a time (three shifted loads
-/// of 16 letters each), listed by masks when `MASK` (`list_mask`, LOSAT_X_LISTSTEP), else by
-/// `list`; the same values. One function per list form (`candidates_any` chooses once per block),
-/// so neither form's loop holds the other's code. `T` is the list entry of the block that starts
-/// at `block_first` (`XCand`; LOSAT_X_COPYHOLD).
-///
-/// # Safety
-/// AVX2 and POPCNT must be there (`avx2_detected`), and every byte of `presence` is 0 or 1 (as
-/// `list`).
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,popcnt")]
-#[inline(never)]
-unsafe fn candidates_avx2<T: XCand, const MASK: bool>(
-    letters: &[u8],
-    presence: &[u8; X_MASK + 1],
-    index: &mut [MaybeUninit<u16>; X_BLOCK],
-    cand: &mut [MaybeUninit<T>; X_BLOCK],
-    block_first: usize,
-) -> usize {
-    use std::arch::x86_64::*;
-    let words = letters.len() - 2;
-    let l = letters.as_ptr();
-    let ixp = index.as_mut_ptr().cast::<u16>();
-    let mask = _mm256_set1_epi16(X_MASK as i16);
-    let mut k = 0usize;
-    // Words k .. k + 16 read the letters k .. k + 18 (the last load ends at k + 18).
-    while k + 16 <= words {
-        let a = _mm256_cvtepu8_epi16(_mm_loadu_si128(l.add(k) as *const __m128i));
-        let b = _mm256_cvtepu8_epi16(_mm_loadu_si128(l.add(k + 1) as *const __m128i));
-        let c = _mm256_cvtepu8_epi16(_mm_loadu_si128(l.add(k + 2) as *const __m128i));
-        let v = _mm256_or_si256(
-            _mm256_or_si256(_mm256_slli_epi16::<10>(a), _mm256_slli_epi16::<5>(b)),
-            c,
-        );
-        _mm256_storeu_si256(ixp.add(k) as *mut __m256i, _mm256_and_si256(v, mask));
-        k += 16;
-    }
-    while k < words {
-        let v = (*l.add(k) as u16) << 10 | (*l.add(k + 1) as u16) << 5 | *l.add(k + 2) as u16;
-        *ixp.add(k) = v & X_MASK as u16;
-        k += 1;
-    }
-    // SAFETY: the indexes of the block's `words` words were written above, each masked with
-    // `X_MASK` (the vector loop's `mask`, the tail's `&`); every presence byte is 0 or 1, and AVX2
-    // and POPCNT are there (caller).
-    let index = written(&index[..words]);
-    if MASK {
-        return list_mask(index, presence, cand, block_first);
-    }
-    list(index, presence, cand, block_first)
-}
-
-// No NCBI counterpart: how many words `list_mask` takes at a time; NCBI tests one word at a time.
-/// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_mask` (the bits of a step's mask, the
-/// bytes of a row of `X_MASK_POS`; the block lister of `lookup::x_clut_scan` asserts it is 8).
-#[cfg(target_arch = "x86_64")]
-pub(crate) const X_LIST_STEP: usize = 8;
-
-// No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
-/// `entry`, with how it was computed hidden from the compiler (an empty `asm!`), so that the add
-/// that made it stays an add and is not folded into the next store's address (module text).
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-// The block reads and writes no memory: the pointer only passes through a register (`nomem` holds).
-#[allow(clippy::pointers_in_nomem_asm_block)]
-fn opaque_entry<P>(mut entry: *mut P) -> *mut P {
-    // SAFETY: no instruction (an assembler comment that names the register): the register keeps
-    // the pointer; no memory, stack or flags are touched.
-    unsafe {
-        std::arch::asm!(
-            "/* {entry} */",
-            entry = inout(reg) entry,
-            options(pure, nomem, nostack, preserves_flags),
-        );
-    }
-    entry
-}
-
-// No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
-/// `bits`, with how it was computed hidden from the compiler (an empty `asm!`, as
-/// `opaque_entry`), so that `list_mask`'s mask is made as two sums of four bytes (three `lea`
-/// each) and one shift and add, not regrouped into eight shifted terms.
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-fn opaque_bits(mut bits: usize) -> usize {
-    // SAFETY: no instruction (an assembler comment that names the register); no memory, stack or
-    // flags are touched.
-    unsafe {
-        std::arch::asm!(
-            "/* {bits} */",
-            bits = inout(reg) bits,
-            options(pure, nomem, nostack, preserves_flags),
-        );
-    }
-    bits
-}
-
-// No NCBI counterpart: a table of bit positions; the candidates and their order are NCBI's.
-/// EXPERIMENT (LOSAT_X_LISTSTEP, LOSAT_X_CLUTBLOCK): for each mask of a step's presence bytes
-/// (bit `j` = word `j` of the step), the positions of its set bits in ascending order, then zeros
-/// (`list_mask`; the block lister of the compressed tables, `lookup::x_clut_scan`); 2 KiB, on
-/// cache-line boundaries.
-#[cfg(target_arch = "x86_64")]
-#[repr(C, align(64))]
-pub(crate) struct MaskPositions(pub(crate) [[u8; X_LIST_STEP]; 1 << X_LIST_STEP]);
-
-/// EXPERIMENT (LOSAT_X_LISTSTEP, LOSAT_X_CLUTBLOCK): `MaskPositions`, made when the crate is
-/// compiled.
-#[cfg(target_arch = "x86_64")]
-pub(crate) static X_MASK_POS: MaskPositions = MaskPositions(mask_positions());
-
-// No NCBI counterpart: builds `X_MASK_POS` when the crate is compiled.
-/// The positions of the set bits of each eight-bit mask, ascending, then zeros.
-#[cfg(target_arch = "x86_64")]
-const fn mask_positions() -> [[u8; X_LIST_STEP]; 1 << X_LIST_STEP] {
-    let mut table = [[0u8; X_LIST_STEP]; 1 << X_LIST_STEP];
-    let mut mask = 0;
-    while mask < 1 << X_LIST_STEP {
-        let mut set = 0;
-        let mut j = 0;
-        while j < X_LIST_STEP {
-            if (mask >> j) & 1 == 1 {
-                table[mask][set] = j as u8;
-                set += 1;
-            }
-            j += 1;
-        }
-        mask += 1;
-    }
-    table
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90 (cited at `list`)
-/// EXPERIMENT (LOSAT_X_LISTSTEP): `list` with `X_LIST_STEP` words a step and no store or pointer
-/// move per word (module text): the step's presence bytes read first and summed into the step's
-/// mask (bit `j` = word `j`), the positions of its set bits read from `X_MASK_POS`, the eight
-/// entries `k + X_MASK_POS[mask][j]` of the step of word `k` written in one store at the entry
-/// pointer (`put_lanes16`), and the pointer moved on by the mask's population count through
-/// `opaque_entry`; the words after the last whole step one by one, as `list`. The same candidates
-/// in the same order: a step's entries past its set bits are written too, but the next step (or
-/// word) writes from the first of them, and those the last write leaves lie at and after the count
-/// returned, which bounds every read of `cand` (`cand[..n]`). The entries are the list's `T`
-/// (`XCand`: the step's lanes and store; as `XOff`s the words' subject offsets in the block that
-/// starts at `block_first`, eight in one 32-byte store).
-///
-/// # Safety
-/// As `list`: every index of `index` is at most `X_MASK` and every byte of `presence` is 0 or 1.
-/// AVX2 and POPCNT must be there.
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-unsafe fn list_mask<T: XCand>(
-    index: &[u16],
-    presence: &[u8; X_MASK + 1],
-    cand: &mut [MaybeUninit<T>; X_BLOCK],
-    block_first: usize,
-) -> usize {
-    const _: () = assert!(X_LIST_STEP == 8 && X_BLOCK <= u16::MAX as usize);
-    let start = cand.as_mut_ptr().cast::<T>();
-    let mut out = start;
-    let p = presence.as_ptr();
-    let at = X_MASK_POS.0.as_ptr();
-    let (steps, rest) = index.as_chunks::<X_LIST_STEP>();
-    // The entry of the step's first word in every lane: word 0's, then `X_LIST_STEP` more a step.
-    let mut lanes = T::lanes(block_first);
-    for w in steps {
-        debug_assert!(w.iter().all(|&ix| ix as usize <= X_MASK));
-        // SAFETY: (caller) every index is at most `X_MASK`, the last index of `presence` (its type
-        // has `X_MASK + 1` bytes); every presence byte is 0 or 1, so the mask is below 256 (a row
-        // of `X_MASK_POS`) and `out` is `start + n` with `n` at most the words before the step: the
-        // step's eight entries end at most at its last word, at most `index.len() <= X_BLOCK`,
-        // inside `cand`. AVX2 and POPCNT (caller).
-        unsafe {
-            debug_assert!(
-                out.offset_from_unsigned(start) <= w.as_ptr().offset_from_unsigned(index.as_ptr())
-            );
-            let b = w.map(|ix| *p.add(ix as usize) as usize);
-            let low = b[0] + 2 * b[1] + 4 * b[2] + 8 * b[3];
-            let high = opaque_bits(b[4] + 2 * b[5] + 4 * b[6] + 8 * b[7]);
-            let mask = low + 16 * high;
-            debug_assert!(mask < 1 << X_LIST_STEP);
-            T::put_lanes(out, lanes, at.add(mask));
-            out = opaque_entry(out.add(mask.count_ones() as usize));
-            lanes = T::lanes_on(lanes);
-        }
-    }
-    let mut k = steps.len() * X_LIST_STEP;
-    for &ix in rest {
-        debug_assert!(ix as usize <= X_MASK);
-        // SAFETY: as `list`: `out` is `start + n` with `n` at most the words before word `k`.
-        unsafe {
-            let bit = *p.add(ix as usize) as usize;
-            out.write(T::of(k, block_first));
-            out = out.add(bit);
-        }
-        k += 1;
-    }
-    // SAFETY: `out` was moved on from `start` inside `cand`, never back.
-    unsafe { out.offset_from_unsigned(start) }
-}
-
-// No NCBI counterpart: writes list entries; the candidates and their order are NCBI's.
-/// `list_mask`'s store of a step: the eight entries `lanes + at[j]` (`at[j]` widened to 16 bits)
-/// in one 16-byte store at `out`.
-///
-/// # Safety
-/// `out` has eight entries to write; `at` is a row of `X_MASK_POS`; AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn put_lanes16(
-    out: *mut u16,
-    lanes: std::arch::x86_64::__m128i,
-    at: *const [u8; X_LIST_STEP],
-) {
-    use std::arch::x86_64::*;
-    let positions = _mm_cvtepu8_epi16(_mm_loadl_epi64(at as *const __m128i));
-    _mm_storeu_si128(out as *mut __m128i, _mm_add_epi16(lanes, positions));
-}
-
-// No NCBI counterpart: list entries of a step; the candidates and their order are NCBI's.
-/// EXPERIMENT (LOSAT_X_COPYHOLD): `XCand::lanes` of `XOff`, the subject offset `first` in every
-/// lane.
-///
-/// # Safety
-/// AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn lanes32(first: u32) -> std::arch::x86_64::__m256i {
-    std::arch::x86_64::_mm256_set1_epi32(first as i32)
-}
-
-// No NCBI counterpart: list entries of a step; the candidates and their order are NCBI's.
-/// EXPERIMENT (LOSAT_X_COPYHOLD): `XCand::lanes_on` of `XOff` (`X_LIST_STEP` more in every lane).
-///
-/// # Safety
-/// AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn lanes32_on(lanes: std::arch::x86_64::__m256i) -> std::arch::x86_64::__m256i {
-    use std::arch::x86_64::*;
-    _mm256_add_epi32(lanes, _mm256_set1_epi32(X_LIST_STEP as i32))
-}
-
-// No NCBI counterpart: writes list entries; the candidates and their order are NCBI's.
-/// EXPERIMENT (LOSAT_X_COPYHOLD): `XCand::put_lanes` of `XOff`: the eight entries `lanes + at[j]`
-/// (`at[j]` widened to 32 bits) in one 32-byte store at `out`.
-///
-/// # Safety
-/// As `put_lanes16`.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn put_lanes32(
-    out: *mut u32,
-    lanes: std::arch::x86_64::__m256i,
-    at: *const [u8; X_LIST_STEP],
-) {
-    use std::arch::x86_64::*;
-    let positions = _mm256_cvtepu8_epi32(_mm_loadl_epi64(at as *const __m128i));
-    _mm256_storeu_si256(out as *mut __m256i, _mm256_add_epi32(lanes, positions));
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,100
 /// Whether three hits for each of the `left` candidates fit after `totalhits` (then no candidate
 /// of up to `AA_HITS_PER_CELL` hits can stop the scan): NCBI's test of the copy stage made once
@@ -1588,88 +1202,23 @@ unsafe fn copy<T: XCand>(
     )
 }
 
-/// The AVX2 copy stage (`copy_block` with the AVX2 writes).
-///
-/// # Safety
-/// As `copy`; AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-unsafe fn copy_avx2(
-    table: &Table,
-    dest: *mut BlastOffsetPair,
-    index: &[MaybeUninit<u16>; X_BLOCK],
-    cand: &[MaybeUninit<u16>; X_BLOCK],
-    n: usize,
-    first: usize,
-    block_first: usize,
-    totalhits: i32,
-    array_size: i32,
-) -> (i32, Option<u32>) {
-    copy_block::<u16, true, false>(
-        table,
-        dest,
-        index,
-        cand,
-        n,
-        first,
-        block_first,
-        totalhits,
-        array_size,
-    )
-}
-
-/// The AVX2 copy stage with the chain runs (`copy_block` with `write_avx2`'s runs,
-/// LOSAT_X_CHAINRUN).
-///
-/// # Safety
-/// As `copy`; AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-unsafe fn copy_avx2_run(
-    table: &Table,
-    dest: *mut BlastOffsetPair,
-    index: &[MaybeUninit<u16>; X_BLOCK],
-    cand: &[MaybeUninit<u16>; X_BLOCK],
-    n: usize,
-    first: usize,
-    block_first: usize,
-    totalhits: i32,
-    array_size: i32,
-) -> (i32, Option<u32>) {
-    copy_block::<u16, true, true>(
-        table,
-        dest,
-        index,
-        cand,
-        n,
-        first,
-        block_first,
-        totalhits,
-        array_size,
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:91-123
 /// The copy stage for the candidates `cand[first..n]` of the block that starts at `block_first`
 /// (NCBI's statements above, in NCBI's order): the new total, and the subject offset of the word
 /// at which the offset array has no room, if one has none. While three hits for every candidate
 /// left fit, a cell of up to `AA_HITS_PER_CELL` hits is written without NCBI's test (after it they
 /// still fit); a larger cell takes the test, and the room is computed again after it. A candidate
-/// met without that room takes the test whatever its size. `AVX2` = the AVX2 writes (`write`),
-/// `RUN` their chain runs (LOSAT_X_CHAINRUN). `T` is the list entry (`XCand`; with the AVX2 writes
-/// `u16`: a list of `XOff` takes `copy_block_hold`, LOSAT_X_COPYHOLD).
+/// met without that room takes the test whatever its size. `VECTOR` = the vector writes (`write`),
+/// `RUN` their chain runs (LOSAT_X_CHAINRUN). `T` is the list entry (`XCand`; with the vector
+/// writes `u16`: a list of `XOff` takes `copy_block_hold`, LOSAT_X_COPYHOLD).
 ///
 /// # Safety
 /// `cand[..n]` and the indexes of the words they name are written (the candidate stage), and
 /// those indexes are those of backbone cells of `table`; `dest` has `array_size +
-/// X_SCAN_BYTE_SLACK` entries; AVX2 must be there when `AVX2`.
+/// X_SCAN_BYTE_SLACK` entries; the CPU has the vector forms when `VECTOR`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn copy_block<T: XCand, const AVX2: bool, const RUN: bool>(
+unsafe fn copy_block<T: XCand, const VECTOR: bool, const RUN: bool>(
     table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
@@ -1698,7 +1247,7 @@ unsafe fn copy_block<T: XCand, const AVX2: bool, const RUN: bool>(
                 if numhits as usize > AA_HITS_PER_CELL {
                     break (e, cell, numhits);
                 }
-                write_cell::<AVX2>(dest.add(totalhits as usize), cell, e.s_off(block_first));
+                write_cell::<VECTOR>(dest.add(totalhits as usize), cell, e.s_off(block_first));
                 totalhits += numhits;
                 i += 1;
                 if i == n {
@@ -1711,7 +1260,7 @@ unsafe fn copy_block<T: XCand, const AVX2: bool, const RUN: bool>(
                 return (totalhits, Some(s_off));
             }
             let d = dest.add(totalhits as usize);
-            write_chain::<AVX2, RUN>(table, d, cell, numhits as usize, s_off);
+            write_chain::<VECTOR, RUN>(table, d, cell, numhits as usize, s_off);
             totalhits += numhits;
         } else {
             let e = *cand.add(i);
@@ -1724,210 +1273,12 @@ unsafe fn copy_block<T: XCand, const AVX2: bool, const RUN: bool>(
                 return (totalhits, Some(s_off));
             }
             let d = dest.add(totalhits as usize);
-            write::<AVX2, RUN>(table, d, cell, numhits as usize, s_off);
+            write::<VECTOR, RUN>(table, d, cell, numhits as usize, s_off);
             totalhits += numhits;
         }
         i += 1;
     }
     (totalhits, None)
-}
-
-/// EXPERIMENT (LOSAT_X_COPYHOLD): the AVX2 copy stage of a list of subject offsets that holds its
-/// pointers through the block (`copy_block_hold`).
-///
-/// # Safety
-/// As `copy`; AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-unsafe fn copy_hold_avx2(
-    table: &Table,
-    dest: *mut BlastOffsetPair,
-    index: &[MaybeUninit<u16>; X_BLOCK],
-    cand: &[MaybeUninit<u32>; X_BLOCK],
-    n: usize,
-    first: usize,
-    block_first: usize,
-    totalhits: i32,
-    array_size: i32,
-) -> (i32, Option<u32>) {
-    copy_block_hold::<false>(
-        table,
-        dest,
-        index,
-        cand,
-        n,
-        first,
-        block_first,
-        totalhits,
-        array_size,
-    )
-}
-
-/// EXPERIMENT (LOSAT_X_COPYHOLD): `copy_hold_avx2` with the chain runs (LOSAT_X_CHAINRUN).
-///
-/// # Safety
-/// As `copy`; AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-unsafe fn copy_hold_avx2_run(
-    table: &Table,
-    dest: *mut BlastOffsetPair,
-    index: &[MaybeUninit<u16>; X_BLOCK],
-    cand: &[MaybeUninit<u32>; X_BLOCK],
-    n: usize,
-    first: usize,
-    block_first: usize,
-    totalhits: i32,
-    array_size: i32,
-) -> (i32, Option<u32>) {
-    copy_block_hold::<true>(
-        table,
-        dest,
-        index,
-        cand,
-        n,
-        first,
-        block_first,
-        totalhits,
-        array_size,
-    )
-}
-
-// No NCBI counterpart: a view of LOSAT's scratch (`XScanHeldOf`); it computes nothing.
-/// The index array of a block moved back by the block's first subject offset `block_first`:
-/// `at_s.wrapping_add(s)` is the index of the word at subject offset `s` (the same array), hidden
-/// from the compiler (`opaque_entry`) so that the move stays out of the copy's loops.
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-fn at_s(index: &[MaybeUninit<u16>; X_BLOCK], block_first: usize) -> *const u16 {
-    opaque_entry(
-        index
-            .as_ptr()
-            .cast::<u16>()
-            .wrapping_sub(block_first)
-            .cast_mut(),
-    )
-    .cast_const()
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:91-123 (cited at
-// `copy_block`)
-/// EXPERIMENT (LOSAT_X_COPYHOLD): `copy_block` with the AVX2 writes for a list of subject offsets
-/// (`cand[first..n]`, of the block that starts at `block_first`), in NCBI's order with the same
-/// tests, total and stopping word, on pointers held through the whole block: `c` the next
-/// candidate's entry, `end` the end of the list, `d` the next pair (`dest` plus the total) and
-/// `lim` the end of the offset array (`dest + array_size`), `end` and `lim` set once. NCBI's test
-/// of a cell (`numhits > array_size - totalhits`) is `numhits > lim - d`, and the room of
-/// `room_for_rest` (`totalhits + AA_HITS_PER_CELL * (n - i) <= array_size`) is
-/// `AA_HITS_PER_CELL * (end - c) <= lim - d`: the same values, since `d - dest` is the total and
-/// `end - c` the candidates left (`n - i`). A cell of up to `AA_HITS_PER_CELL` hits reads its index
-/// through `at_s` and writes its pairs by `write_cell_hold`, `d` moved on through `opaque_entry`; a
-/// larger cell is tested and written on the same pointers, and the loop goes on from the next
-/// candidate with no count made or read. The total is made from `d` only where the copy returns.
-///
-/// `d` never passes `lim` (so `lim - d` is never negative, and `d` stays in the offset array):
-/// it starts at the total, at most `array_size`; a cell written under the room adds at most
-/// `AA_HITS_PER_CELL` hits, and the room holds that many for every candidate left; any other cell
-/// is written only after NCBI's test, so its hits fit before `lim`. The writes past a cell's hits
-/// (a cell's four pairs, a chain's run) lie in the slack after `lim`, as in `copy_block`.
-///
-/// # Safety
-/// As `copy_block` with `AVX2`.
-#[cfg(target_arch = "x86_64")]
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-unsafe fn copy_block_hold<const RUN: bool>(
-    table: &Table,
-    dest: *mut BlastOffsetPair,
-    index: &[MaybeUninit<u16>; X_BLOCK],
-    cand: &[MaybeUninit<u32>; X_BLOCK],
-    n: usize,
-    first: usize,
-    block_first: usize,
-    totalhits: i32,
-    array_size: i32,
-) -> (i32, Option<u32>) {
-    debug_assert!(first <= n && n <= X_BLOCK && 0 <= totalhits && totalhits <= array_size);
-    let cand = cand.as_ptr().cast::<u32>();
-    let at_s = at_s(index, block_first);
-    let end = cand.add(n);
-    let mut c = cand.add(first);
-    let mut d = dest.add(totalhits as usize);
-    let lim = dest.add(array_size as usize);
-    while c != end {
-        debug_assert!(d <= lim && c < end);
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,100 (as
-        // `room_for_rest`: `d <= lim`, above, so the difference is the room left).
-        if AA_HITS_PER_CELL * end.offset_from_unsigned(c) <= lim.offset_from_unsigned(d) {
-            // As `copy_block`: the cells of up to `AA_HITS_PER_CELL` hits, up to the next larger
-            // cell (`c != end` here), which leaves the loop with its cell and hit count.
-            let (cell, numhits) = loop {
-                let cell = table.backbone.add(*at_s.wrapping_add(*c as usize) as usize);
-                let numhits = (*cell).num_used;
-                if numhits as usize > AA_HITS_PER_CELL {
-                    break (cell, numhits);
-                }
-                write_cell_hold(d, cell, c);
-                d = opaque_entry(d.add(numhits as usize));
-                c = c.add(1);
-                if c == end {
-                    return (d.offset_from_unsigned(dest) as i32, None);
-                }
-            };
-            let s_off = *c;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
-            if numhits > lim.offset_from_unsigned(d) as i32 {
-                return (d.offset_from_unsigned(dest) as i32, Some(s_off));
-            }
-            write_chain::<true, RUN>(table, d, cell, numhits as usize, s_off);
-            d = opaque_entry(d.add(numhits as usize));
-        } else {
-            let s_off = *c;
-            let cell = table
-                .backbone
-                .add(*at_s.wrapping_add(s_off as usize) as usize);
-            let numhits = (*cell).num_used;
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
-            // (cited above)
-            if numhits > lim.offset_from_unsigned(d) as i32 {
-                return (d.offset_from_unsigned(dest) as i32, Some(s_off));
-            }
-            write::<true, RUN>(table, d, cell, numhits as usize, s_off);
-            d = d.add(numhits as usize);
-        }
-        c = c.add(1);
-    }
-    (d.offset_from_unsigned(dest) as i32, None)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:100-102,110-114 (cited at
-// `write_cell`)
-/// EXPERIMENT (LOSAT_X_COPYHOLD): `write_cell_avx2` with the subject offset broadcast from its list
-/// entry `at` (one `vpbroadcastd` from memory: no move from a general register and no shuffle; an
-/// `asm!` line, because the compiler takes the offset loaded for the index and broadcasts the
-/// register), then the same store (`write_cell_lanes`).
-///
-/// # Safety
-/// As `write_cell`; `at` points at the word's list entry; AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn write_cell_hold(d: *mut BlastOffsetPair, cell: *const BackboneCell, at: *const u32) {
-    use std::arch::x86_64::__m256i;
-    let s: __m256i;
-    // SAFETY: (caller) `at` is the address of an initialized entry; the instruction reads its
-    // four bytes and nothing else, and touches no stack or flags.
-    std::arch::asm!(
-        "vpbroadcastd {s}, dword ptr [{at}]",
-        s = out(ymm_reg) s,
-        at = in(reg) at,
-        options(pure, readonly, nostack, preserves_flags),
-    );
-    write_cell_lanes(d, cell, s);
 }
 
 /// One offset pair as the 8 bytes it is in memory (`q_off`, then `s_off`: `BlastOffsetPair` is
@@ -1948,7 +1299,7 @@ fn pair_bits(q_off: u32, s_off: u32) -> u64 {
 /// # Safety
 /// As `write_chain` for a larger cell, as `write_cell` for the others.
 #[inline(always)]
-unsafe fn write<const AVX2: bool, const RUN: bool>(
+unsafe fn write<const VECTOR: bool, const RUN: bool>(
     table: &Table,
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
@@ -1956,29 +1307,32 @@ unsafe fn write<const AVX2: bool, const RUN: bool>(
     s_off: u32,
 ) {
     if numhits <= AA_HITS_PER_CELL {
-        write_cell::<AVX2>(d, cell, s_off);
+        write_cell::<VECTOR>(d, cell, s_off);
     } else {
-        write_chain::<AVX2, RUN>(table, d, cell, numhits, s_off);
+        write_chain::<VECTOR, RUN>(table, d, cell, numhits, s_off);
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:100-102,110-114
 /// Writes the hits of `cell`, a cell of up to `AA_HITS_PER_CELL` hits (subject offset `s_off`), at
-/// `d` as `AA_HITS_PER_CELL` pairs (with AVX2 `AA_HITS_PER_CELL + 1` in one store), of which the
+/// `d` as `AA_HITS_PER_CELL` pairs (the vector form `AA_HITS_PER_CELL + 1`), of which the
 /// first `num_used` are the hits; the others are not part of the result.
 ///
 /// # Safety
 /// `cell` is a backbone cell of up to `AA_HITS_PER_CELL` hits; `d` has room for its hits and
-/// `X_SCAN_BYTE_SLACK` entries more; AVX2 must be there when `AVX2`.
+/// `X_SCAN_BYTE_SLACK` entries more; the CPU has the vector forms when `VECTOR`.
 #[inline(always)]
-unsafe fn write_cell<const AVX2: bool>(
+unsafe fn write_cell<const VECTOR: bool>(
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
     s_off: u32,
 ) {
-    #[cfg(target_arch = "x86_64")]
-    if AVX2 {
-        return write_cell_avx2(d, cell, s_off);
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
+    if VECTOR {
+        return vector::write_cell_vector(d, cell, s_off);
     }
     let d = d.cast::<u64>();
     for j in 0..AA_HITS_PER_CELL {
@@ -1991,15 +1345,15 @@ unsafe fn write_cell<const AVX2: bool>(
 /// Writes the `numhits` hits of `cell`, a cell of more than `AA_HITS_PER_CELL` (its `num_used`;
 /// subject offset `s_off`), at `d` from the overflow array, four pairs at a time. The pairs past
 /// the cell's hits are not part of the result; it writes at most three of them (with `RUN` and
-/// AVX2, at most `X_CHAIN_RUN - 4` when it has fewer hits than that), and reads past its query
+/// `VECTOR`, at most `X_CHAIN_RUN - 4` when it has fewer hits than that), and reads past its query
 /// offsets only while they stay inside the overflow array (else its last pairs are written one by
 /// one).
 ///
 /// # Safety
 /// `cell` is a backbone cell of `table` of `numhits > AA_HITS_PER_CELL` hits; `d` has room for
-/// them and `X_SCAN_BYTE_SLACK` entries more; AVX2 must be there when `AVX2`.
+/// them and `X_SCAN_BYTE_SLACK` entries more; the CPU has the vector forms when `VECTOR`.
 #[inline(always)]
-unsafe fn write_chain<const AVX2: bool, const RUN: bool>(
+unsafe fn write_chain<const VECTOR: bool, const RUN: bool>(
     table: &Table,
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
@@ -2007,9 +1361,12 @@ unsafe fn write_chain<const AVX2: bool, const RUN: bool>(
     s_off: u32,
 ) {
     debug_assert!(numhits == (*cell).num_used as usize && numhits > AA_HITS_PER_CELL);
-    #[cfg(target_arch = "x86_64")]
-    if AVX2 {
-        return write_chain_avx2::<RUN>(table, d, cell, numhits, s_off);
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
+    if VECTOR {
+        return vector::write_chain_vector::<RUN>(table, d, cell, numhits, s_off);
     }
     let d = d.cast::<u64>();
     let cursor = (*cell).cursor();
@@ -2049,97 +1406,6 @@ fn chain_whole(table: &Table, cursor: usize, numhits: usize) -> usize {
         numhits.next_multiple_of(4)
     } else {
         numhits & !3
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:100-102,110-114 (cited at
-// `write_cell`)
-/// `write_cell` with AVX2: one 32-byte store (`[e0, s, e1, s, e2, s, e2, s]` from the cell
-/// `[num_used, e0, e1, e2]`; `write_cell_lanes`).
-///
-/// # Safety
-/// As `write_cell`.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn write_cell_avx2(d: *mut BlastOffsetPair, cell: *const BackboneCell, s_off: u32) {
-    write_cell_lanes(d, cell, std::arch::x86_64::_mm256_set1_epi32(s_off as i32));
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:100-102,110-114 (cited at
-// `write_cell`)
-/// The store of `write_cell_avx2` and `write_cell_hold`: the 32 bytes `[e0, s, e1, s, e2, s, e2,
-/// s]` from the cell `[num_used, e0, e1, e2]` and `s`, the subject offset in every 32-bit lane.
-///
-/// # Safety
-/// As `write_cell`; AVX2 must be there.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn write_cell_lanes(
-    d: *mut BlastOffsetPair,
-    cell: *const BackboneCell,
-    s: std::arch::x86_64::__m256i,
-) {
-    use std::arch::x86_64::*;
-    const _: () = assert!(std::mem::size_of::<BackboneCell>() == 16 && AA_HITS_PER_CELL == 3);
-    const _: () =
-        assert!(std::mem::size_of::<BlastOffsetPair>() == 8 && cfg!(target_endian = "little"));
-    let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 3, 0);
-    let c = _mm256_broadcastsi128_si256(_mm_loadu_si128(cell as *const __m128i));
-    let v = _mm256_blend_epi32::<0xAA>(_mm256_permutevar8x32_epi32(c, order), s);
-    _mm256_storeu_si256(d as *mut __m256i, v);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:103-105,110-114 (cited at
-// `write_chain`)
-/// `write_chain` with AVX2: 32-byte stores of four query offsets widened to 64 bits with `s_off`
-/// in the high halves. With `RUN` (LOSAT_X_CHAINRUN), a chain that has `X_CHAIN_RUN` query
-/// offsets inside the overflow array from its start writes its first `X_CHAIN_RUN` pairs without
-/// reading its hit count, and loops only past them.
-///
-/// # Safety
-/// As `write_chain`.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-#[inline]
-unsafe fn write_chain_avx2<const RUN: bool>(
-    table: &Table,
-    d: *mut BlastOffsetPair,
-    cell: *const BackboneCell,
-    numhits: usize,
-    s_off: u32,
-) {
-    use std::arch::x86_64::*;
-    const _: () =
-        assert!(std::mem::size_of::<BlastOffsetPair>() == 8 && cfg!(target_endian = "little"));
-    let cursor = (*cell).cursor();
-    let src = table.overflow.add(cursor);
-    let high = _mm256_set1_epi64x((s_off as i64) << 32);
-    let mut j = 0;
-    if RUN && cursor + X_CHAIN_RUN <= table.overflow_len {
-        // A fixed count: the loop is unrolled and has no branch on `numhits`.
-        while j < X_CHAIN_RUN {
-            let q = _mm256_cvtepu32_epi64(_mm_loadu_si128(src.add(j) as *const __m128i));
-            _mm256_storeu_si256(d.add(j) as *mut __m256i, _mm256_or_si256(q, high));
-            j += 4;
-        }
-        if numhits <= X_CHAIN_RUN {
-            return;
-        }
-    }
-    let whole = chain_whole(table, cursor, numhits);
-    while j < whole {
-        let q = _mm256_cvtepu32_epi64(_mm_loadu_si128(src.add(j) as *const __m128i));
-        _mm256_storeu_si256(d.add(j) as *mut __m256i, _mm256_or_si256(q, high));
-        j += 4;
-    }
-    while j < numhits {
-        *d.add(j) = BlastOffsetPair {
-            q_off: *src.add(j) as u32,
-            s_off,
-        };
-        j += 1;
     }
 }
 

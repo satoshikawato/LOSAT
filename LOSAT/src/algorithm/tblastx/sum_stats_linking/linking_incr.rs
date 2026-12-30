@@ -188,8 +188,6 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::OnceLock;
 
-use rustc_hash::FxHashMap;
-
 use crate::algorithm::tblastx::chaining::UngappedHit;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::stats::sum_statistics::{
@@ -465,6 +463,78 @@ impl IncrStats {
         self.clamped += o.clamped;
         self.max_num = self.max_num.max(o.max_num);
         self.max_pass_sum = self.max_pass_sum.max(o.max_pass_sum);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:702-745
+// No counterpart: finds the HSPs of a cell for the grid walk of the index-0 scan.
+/// The grid of the index-0 scan (module documentation, "Index 0"): its cells in increasing order
+/// of their keys, and a hash table of their numbers. All of it lies in the group's block.
+struct Grid<'b> {
+    /// The cells' keys.
+    keys: &'b [u64],
+    /// Per cell, where its HSPs start in `items`; one entry more, their end.
+    starts: &'b [u32],
+    /// The HSPs of the cells, one cell after the other, each by increasing list index.
+    items: &'b [u32],
+    /// The number of a cell in the first free slot from its hash on; `NONE` in the others.
+    slots: &'b [u32],
+}
+
+impl<'b> Grid<'b> {
+    /// The slots of a table of `cells` cells: a power of two, and at least one slot stays free.
+    const fn slots(cells: usize) -> usize {
+        (2 * cells + 1).next_power_of_two()
+    }
+
+    /// The grid of the first `cells` of `keys` and `starts`.
+    fn new(
+        keys: &'b [u64],
+        starts: &'b [u32],
+        items: &'b [u32],
+        cells: usize,
+        room: &mut XRoom<'b>,
+    ) -> Self {
+        let keys = &keys[..cells];
+        let slots = room.array(Self::slots(cells), |_| NONE);
+        for (number, &key) in keys.iter().enumerate() {
+            let mut slot = Self::first_slot(key, slots.len());
+            while slots[slot] != NONE {
+                slot = (slot + 1) & (slots.len() - 1);
+            }
+            slots[slot] = number as u32;
+        }
+        Self {
+            keys,
+            starts: &starts[..=cells],
+            items,
+            slots,
+        }
+    }
+
+    /// Where the search for `key` starts: the upper half of a product with an odd constant (2^64
+    /// over the golden ratio), on which every bit of the subject's half of the key and the low
+    /// bits of the query's act.
+    #[inline]
+    fn first_slot(key: u64, slots: usize) -> usize {
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & (slots - 1)
+    }
+
+    /// The HSPs of the cell `key`, none for a cell without one.
+    #[inline]
+    fn cell(&self, key: u64) -> &'b [u32] {
+        let mut slot = Self::first_slot(key, self.slots.len());
+        loop {
+            let number = self.slots[slot];
+            if number == NONE {
+                return &[];
+            }
+            let number = number as usize;
+            if self.keys[number] == key {
+                return &self.items[self.starts[number] as usize..self.starts[number + 1] as usize];
+            }
+            slot = (slot + 1) & (self.slots.len() - 1);
+        }
     }
 }
 
@@ -838,7 +908,11 @@ fn link_group<'g, K: LinkKey>(
             + 2 * x_words::<i16>(n)
             + 12 * x_words::<u32>(n)
             + 6 * x_words::<bool>(n)
+            // Per HSP in the grid: its place there; the cells' keys, starts and slots.
             + x_words::<u32>(in_grid)
+            + x_words::<u64>(in_grid)
+            + x_words::<u32>(in_grid + 1)
+            + x_words::<u32>(Grid::slots(in_grid))
             + 2 * x_words::<u32>(in_sweep)
             + x_words::<K>(in_sweep + 1)
             + MaxTree::<K>::words(n),
@@ -905,8 +979,10 @@ fn link_group<'g, K: LinkKey>(
     let cell_of = |q: i32, s: i32| -> u64 {
         (((q.div_euclid(w)) as u32 as u64) << 32) | ((s.div_euclid(w)) as u32 as u64)
     };
-    let mut grid_index: FxHashMap<u64, (u32, u32)> = FxHashMap::default();
     let grid_items = room.array(in_grid, |_| 0u32);
+    let cell_keys = room.array(in_grid, |_| 0u64);
+    let cell_starts = room.array(in_grid + 1, |_| 0u32);
+    let mut cell_count = 0usize;
     if !ignore_small_gaps {
         let mut scratch = room.scratch();
         let mut eligible = (0..n).filter(|&i| score[i] > c[0]);
@@ -915,17 +991,17 @@ fn link_group<'g, K: LinkKey>(
             (cell_of(qo[i], so[i]), i as u32)
         });
         cells.sort_unstable();
-        grid_index.reserve(cells.chunk_by(|a, b| a.0 == b.0).count());
-        let mut start = 0usize;
-        for cell in cells.chunk_by(|a, b| a.0 == b.0) {
-            let end = start + cell.len();
-            for (item, &(_, i)) in grid_items[start..end].iter_mut().zip(cell) {
-                *item = i;
+        for (k, &(cell, i)) in cells.iter().enumerate() {
+            grid_items[k] = i;
+            if k == 0 || cell_keys[cell_count - 1] != cell {
+                cell_keys[cell_count] = cell;
+                cell_starts[cell_count] = k as u32;
+                cell_count += 1;
             }
-            grid_index.insert(cell[0].0, (start as u32, end as u32));
-            start = end;
         }
+        cell_starts[cell_count] = in_grid as u32;
     }
+    let grid = Grid::new(cell_keys, cell_starts, grid_items, cell_count, &mut room);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:827-861
     // The structures of the index-1 scan: the orders, ranks and Fenwick tree of the sweep (module
@@ -965,10 +1041,12 @@ fn link_group<'g, K: LinkKey>(
     let fen = room.array(msz + 1, |_| K::default());
 
     let mut tree = MaxTree::<K>::new(n, &mut room);
-    // Every word of the block is cut but those of equal `so` values, which have one rank.
+    // Every word of the block is cut but those of equal `so` values, which have one rank, and those
+    // of the grid's slots, which are for its cells.
     debug_assert_eq!(
         room.words_left(),
-        x_words::<K>(in_sweep + 1) - x_words::<K>(msz + 1)
+        x_words::<K>(in_sweep + 1) - x_words::<K>(msz + 1) + x_words::<u32>(Grid::slots(in_grid))
+            - x_words::<u32>(Grid::slots(cell_count))
     );
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:584-589
@@ -1015,8 +1093,7 @@ fn link_group<'g, K: LinkKey>(
             addback_hsps: &mut addback_hsps,
             removed: &mut removed,
             heap: &mut heap,
-            grid_index: &grid_index,
-            grid_items: &*grid_items,
+            grid: &grid,
             qorder: &mut *qorder,
             iorder: &mut *iorder,
             q_left: &mut q_left,
@@ -1088,8 +1165,7 @@ struct LinkRounds<'r, 'b, K> {
     addback_hsps: &'r mut Vec<u32>,
     removed: &'r mut Vec<u32>,
     heap: &'r mut BinaryHeap<Reverse<u32>>,
-    grid_index: &'r FxHashMap<u64, (u32, u32)>,
-    grid_items: &'r [u32],
+    grid: &'r Grid<'b>,
     qorder: &'r mut [u32],
     iorder: &'r mut [u32],
     q_left: &'r mut usize,
@@ -1155,8 +1231,7 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
             addback_hsps,
             removed,
             heap,
-            grid_index,
-            grid_items,
+            grid,
             qorder,
             iorder,
             q_left,
@@ -1391,27 +1466,25 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                             for cq in (h_qe + 1).div_euclid(w)..=h_qe_gap.div_euclid(w) {
                                 for cs in (h_se + 1).div_euclid(w)..=h_se_gap.div_euclid(w) {
                                     let cell = ((cq as u32 as u64) << 32) | (cs as u32 as u64);
-                                    if let Some(&(a, b)) = grid_index.get(&cell) {
-                                        for &j in &grid_items[a as usize..b as usize] {
-                                            let j = j as usize;
-                                            if j >= x {
-                                                break;
-                                            }
-                                            if !alive[j] {
-                                                continue;
-                                            }
-                                            let (qj, sj) = (qo[j], so[j]);
-                                            if qj <= h_qe
-                                                || sj <= h_se
-                                                || qj > h_qe_gap
-                                                || sj > h_se_gap
-                                            {
-                                                continue;
-                                            }
-                                            let s = sum[0][j];
-                                            if s > 0 {
-                                                bestk = bestk.max(K::new(s, j));
-                                            }
+                                    for &j in grid.cell(cell) {
+                                        let j = j as usize;
+                                        if j >= x {
+                                            break;
+                                        }
+                                        if !alive[j] {
+                                            continue;
+                                        }
+                                        let (qj, sj) = (qo[j], so[j]);
+                                        if qj <= h_qe
+                                            || sj <= h_se
+                                            || qj > h_qe_gap
+                                            || sj > h_se_gap
+                                        {
+                                            continue;
+                                        }
+                                        let s = sum[0][j];
+                                        if s > 0 {
+                                            bestk = bestk.max(K::new(s, j));
                                         }
                                     }
                                 }
@@ -1716,6 +1789,9 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
     }
 }
 
+#[cfg(test)]
+#[path = "linking_incr_grid_tests.rs"]
+mod grid_tests;
 #[cfg(test)]
 #[path = "linking_incr_tree_tests.rs"]
 mod tree_tests;

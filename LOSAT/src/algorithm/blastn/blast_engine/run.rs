@@ -3924,14 +3924,27 @@ fn merge_prelim_hit_lists(
         });
     }
 
-    Ok(append_prelim_hit_list(combined, incoming))
+    Ok(combine_prelim_hits_by_score(combined, incoming))
 }
 
 /// NCBI's `s_BlastHSPListsCombineByScore` when every HSP is kept (`hsp_num_max` is
 /// `INT4_MAX`): the HSPs of the second list follow those of the first, then the list is sorted
-/// by score. `Blast_HSPListAppend` is this alone.
+/// by score, also when the merge left nothing of the second list: its swaps and the scores
+/// it raised have changed the order of the first.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2757-2766
+fn combine_prelim_hits_by_score(
+    combined: &mut Vec<PrelimHit>,
+    mut incoming: Vec<PrelimHit>,
+) -> Vec<PrelimHit> {
+    combined.append(&mut incoming);
+    sort_prelim_hits_by_score(combined);
+    incoming
+}
+
+/// NCBI's `Blast_HSPListAppend`: an empty second list changes nothing.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2805-2852
 fn append_prelim_hit_list(
     combined: &mut Vec<PrelimHit>,
     mut incoming: Vec<PrelimHit>,
@@ -3943,9 +3956,7 @@ fn append_prelim_hit_list(
         combined.append(&mut incoming);
         return incoming;
     }
-    combined.append(&mut incoming);
-    sort_prelim_hits_by_score(combined);
-    incoming
+    combine_prelim_hits_by_score(combined, incoming)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1414-1435

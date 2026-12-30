@@ -14,6 +14,7 @@ import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
 import { runInputRecords } from '../domain/run';
+import { rangeText } from './strategy-input';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
@@ -131,7 +132,7 @@ const inputs = computed(() => {
           <dt>{{ role }}</dt>
           <dd :data-testid="`run-input-${key}`">
             {{ input.name }}: {{ formatCount(records.count) }} {{ records.count === 1 ? 'record' : 'records' }},
-            {{ formatBytes(input.bytes.length) }}
+            {{ formatBytes(input.bytes.length) }}{{ key === 'query' ? rangeText(snapshot.supplied?.queryRange, records.count) : '' }}
             <!-- The file of the command is not the user's as given: what it is made of, and which records it leaves out (line WQA's D22, 2026-11-23). -->
             <template v-if="worthSaying(input.from)"><br /><span :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span></template>
             <!-- Reading an assembled input as one file differed from the per-file tables (line WQA's D17). -->

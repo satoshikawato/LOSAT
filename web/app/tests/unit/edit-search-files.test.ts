@@ -58,7 +58,7 @@ interface FileOption {
   readonly read: (run: RunSnapshot) => string | undefined;
   /** What the message of "Edit Search" says of the file that has to be chosen again. */
   readonly asks: { readonly text: string; readonly notApplied: readonly string[] };
-  /** The form puts the run's file back, as long as it can be read. */
+  /** The form puts the run's file back: the page has a copy of it. */
   readonly comesBack?: true;
 }
 
@@ -171,7 +171,9 @@ describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, c
     await form.draft.idle();
     expect(await edit(form, run)).toBeUndefined();
     expect(message(form)).toBeUndefined();
-    expect(chosen(form, flag)).toBe(copy);
+    // The page holds the bytes of a strategy file once (`SearchDraft.setStrategy`).
+    if (comesBack) expect(read(await search(form, 'second'))).toBe(read(run));
+    else expect(chosen(form, flag)).toBe(copy);
   });
 
   it('asks for its file, or puts it back, where the form has it under another name', async () => {
@@ -185,13 +187,18 @@ describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, c
     else expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
   });
 
-  it('asks for its file where the one of the form cannot be read any more', async () => {
+  it('asks for its file, or puts its copy back, where the one of the form cannot be read any more', async () => {
     const form = await opened();
     const mine = file('9606');
     choose(form, mine);
     const run = await search(form, 'first');
     mine.arrayBuffer = () => Promise.reject(new Error('The requested file could not be read'));
     await edit(form, run);
+    if (comesBack) {
+      expect(message(form)).toBeUndefined();
+      expect(read(await search(form, 'second'))).toBe(read(run));
+      return;
+    }
     expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
     expect(chosen(form, flag)).toBeUndefined();
   });

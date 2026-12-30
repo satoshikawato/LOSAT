@@ -20,8 +20,8 @@ import {
   WINDOW_MASKER_TAXID_FLAG,
   type DirectoryFile,
   type FastaReader,
-  type PrintedKind,
   type InputRole,
+  type PrintedKind,
   type ProgramId,
   runFileOption,
   type RunFile,
@@ -71,6 +71,7 @@ import {
   type CountsSnapshot,
   type DatabaseSnapshot,
   type InputPart,
+  isSupplied,
   type InputSnapshot,
   type NamedFileSnapshot,
   type OptionFileSnapshot,
@@ -78,6 +79,7 @@ import {
   type RunRecord,
   type RunSnapshot,
   type RunStatus,
+  type SuppliedInputs,
   type ToolFileOrigin,
   type ToolOutputEntry,
   type ToolRunRecord,
@@ -188,11 +190,8 @@ export interface SearchRequest {
   readonly conffile?: File;
   /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
   readonly strategy?: File;
-  /**
-   * The inputs of `query`, `subject` or `database` that `strategy` supplies (`EngineGateway.strategyInputs`): the argv does not
-   * name them, and the engine reads them from the file, as `program`, the file's, reads its inputs.
-   */
-  readonly supplied?: { readonly roles: readonly InputRole[]; readonly program: ProgramId };
+  /** The inputs of `query`, `subject` or `database` that `strategy` supplies. */
+  readonly supplied?: SuppliedInputs;
 }
 
 export interface ToolDirectoryFile {
@@ -875,7 +874,7 @@ export class Coordinator {
       let subject: InputSnapshot;
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
       const reader = (role: InputRole): FastaReader => ({
-        program: request.supplied?.roles.includes(role) === true ? request.supplied.program : request.program,
+        program: isSupplied(request, role) ? request.supplied!.program : request.program,
         role,
         dataLoaders,
         parseDeflines,
@@ -916,6 +915,7 @@ export class Coordinator {
           ...(windowMasker === undefined ? {} : { windowMasker }),
           ...(conffile === undefined ? {} : { conffile: conffile.snapshot }),
           ...(strategy === undefined ? {} : { strategy: strategy.snapshot }),
+          ...(request.supplied === undefined || prints !== null ? {} : { supplied: request.supplied }),
           ...(dryRun ? { dryRun: true as const } : {}),
           ...(prints === null ? {} : { prints }),
           queuedAt,

@@ -219,9 +219,9 @@ const region = computed(() => {
   return props.draft.region(props.role);
 });
 
-/** Whether this panel is showing the local BLAST database picker (`-db`) instead of FASTA inputs. */
 /** What the search takes from its search strategy file for the role, or searches in its place (`state` for its changes). */
 const strategyInput = computed(() => (props.state.supply === undefined ? undefined : strategyInputText(props.draft, props.role)));
+/** Whether this panel is showing the local BLAST database picker (`-db`) instead of FASTA inputs. */
 const isDatabase = computed(() => props.role === 'subject' && props.state.subjectSource === 'database');
 /** Query input sources supported by the current program (`fasta`, plus `msa`/`pssm` for psiblast, `pssm` for tblastn). */
 const querySources = computed(() => (props.role === 'query' ? querySourcesOf(props.state.program) : []));

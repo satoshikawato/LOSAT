@@ -1,5 +1,8 @@
 // What the file of `-import_search_strategy` supplies to the form's search, as the engine reads it (`EngineGateway.strategyInputs`).
-import type { StrategyInputs } from 'losat/ports';
+import type { InputRole, ProgramId, SequenceKind } from 'losat/domain';
+import type { StrategyInputs, StrategyInputsResult } from 'losat/ports';
+import { normalizeRunPath } from '../domain/blast-db';
+import { seqdbNames } from '../domain/list-flags';
 import type { DraftSource } from './draft';
 
 /** An input of the file: its FASTA as a source, which a run takes as it takes a file that the user opened. */
@@ -9,14 +12,75 @@ export interface SuppliedInput {
   readonly titles: readonly string[];
 }
 
-export interface StrategySupply extends Pick<StrategyInputs, 'program' | 'queryRange' | 'database'> {
-  /** The file chosen, and what the answer was asked with (`supplyKey`): it is for these and no others. */
+/**
+ * What a search strategy file supplies in the form of a program, whatever else the form holds. Which of it the next search takes
+ * is `SearchDraft.giver`.
+ */
+export interface StrategySupply extends Pick<StrategyInputs, 'program' | 'queryRange'> {
+  /** The page's copy of the file (`SearchDraft.setStrategy`), and the reader settings that the answer is for. */
   readonly file: File;
   readonly key: string;
-  /** Why the engine does not import the file, which then supplies nothing. */
-  readonly refused?: string;
   readonly query?: SuppliedInput;
   readonly subject?: SuppliedInput;
+  /** The databases that the file names in place of a subject: a list, as `-db` takes one (`seqdbNames`). */
+  readonly databases: readonly string[];
+  /** Why the engine takes no input of the role from the file. */
+  readonly refused: Readonly<Partial<Record<InputRole, string>>>;
+  /** Why the file, which the page has no copy of, could not be read when it was chosen: no search starts with it. */
+  readonly unread?: string;
+}
+
+/** The answer of the engine for a file, for each role alone. */
+export interface StrategyAnswer extends Omit<StrategyInputs, 'program' | 'database'>, Pick<StrategySupply, 'databases' | 'refused'> {
+  /** Undefined where the engine does not import the file. */
+  readonly program?: ProgramId;
+}
+
+/**
+ * Asks what the file supplies; `ask` gives the engine an argv that names the inputs of `named`. The engine refuses a whole file
+ * for one input that it cannot read, but takes the other of it where the argv names that one: then each is asked for alone.
+ */
+export async function strategyAnswer(ask: (named: readonly InputRole[]) => Promise<StrategyInputsResult>): Promise<StrategyAnswer> {
+  const both = await ask([]);
+  if (both.ok) return answerOf(both.inputs, {});
+  const query = await ask(['subject']);
+  const subject = await ask(['query']);
+  const refused = {
+    ...(query.ok ? {} : { query: subject.ok ? query.message : both.message }),
+    ...(subject.ok ? {} : { subject: query.ok ? subject.message : both.message }),
+  };
+  return answerOf({ ...(query.ok ? query.inputs : {}), ...(subject.ok ? subject.inputs : {}) }, refused);
+}
+
+function answerOf({ database, ...inputs }: Partial<StrategyInputs>, refused: StrategyAnswer['refused']): StrategyAnswer {
+  return { ...inputs, databases: database === undefined ? [] : seqdbNames(database), refused };
+}
+
+/** The one database that the file names; undefined for none, and for a list of several, as a search here takes one database. */
+export function databaseOf(supply: StrategySupply | undefined): string | undefined {
+  return supply?.databases.length === 1 ? supply.databases[0] : undefined;
+}
+
+/** "the database a" or "the databases a and b", for a file that names one; `kind` before the word. */
+export function databasesText({ databases }: StrategySupply, kind?: SequenceKind): string {
+  const of = kind === undefined ? 'the' : `the ${kind}`;
+  if (databases.length === 1) return `${of} database ${databases[0]!}`;
+  return `${of} databases ${databases.slice(0, -1).join(', ')} and ${databases.at(-1)!}`;
+}
+
+/** What a search does not take of the file where another database is searched than the file's. */
+export const WITHOUT_LISTS = 'without the lists and masks that the file may have for its own';
+
+/**
+ * How to give the search the databases that the file names. The page names a database by the files chosen: `a/b/db` where the
+ * folder `a` was chosen, `db` where its files were, so a path of the disk (`/data/db`, `../db`) is the name of none.
+ */
+export function chooseDatabaseText({ databases }: StrategySupply): string {
+  if (databases.length !== 1) return `a search here takes one: choose the folder or files of a database, which is searched ${WITHOUT_LISTS}.`;
+  const [name] = databases as readonly [string];
+  if (normalizeRunPath(name) !== name) return `the page cannot open that path: choose the folder or files of the database, which is searched ${WITHOUT_LISTS}.`;
+  const [folder, ...rest] = name.split('/');
+  return rest.length === 0 ? 'choose its files.' : `choose the folder ${folder!}, which holds it.`;
 }
 
 const MOST_TITLES = 3;

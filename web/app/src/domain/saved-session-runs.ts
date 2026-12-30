@@ -57,6 +57,7 @@ export const SNAPSHOT_FIELDS = {
   windowMasker: 'another form', // COUNTS_FIELDS
   conffile: 'another form', // with its bytes, which the formats made of the run read
   strategy: 'as it is',
+  supplied: 'as it is',
   dryRun: 'as it is',
   prints: 'as it is',
   queuedAt: 'as it is',

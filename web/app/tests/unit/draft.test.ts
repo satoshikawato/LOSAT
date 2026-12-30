@@ -2412,7 +2412,9 @@ describe('SearchDraft submit', () => {
     await draft.idle();
     expect(given.at(-1)).toEqual([undefined, { name: 's.asn', file: chosen }]);
     expect((await draft.submit()).ok).toBe(true);
-    expect(requests.at(-1)![0]!.strategy).toBe(chosen);
+    // The run reads the page's copy, whatever happens to the file on the disk.
+    const copy = requests.at(-1)![0]!.strategy!;
+    expect([copy === chosen, copy.name, await copy.text()]).toEqual([false, 'saved.asn', 'Blast4-request']);
     // `-` is the command line's standard input: it names no file.
     draft.setExtra('-import_search_strategy -');
     await draft.idle();

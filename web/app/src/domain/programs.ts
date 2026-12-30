@@ -830,9 +830,22 @@ export function printSummaryParts(
 export function searchSummaryParts(
   program: ProgramDescriptor,
   task: string | undefined,
-  database?: { readonly name?: string },
-  queryFile?: { readonly flag: '-in_pssm' | '-in_msa'; readonly name?: string },
-): ReadonlyArray<{ readonly text: string; readonly strong?: true }> {
+  database?: SummaryDatabase,
+  queryFile?: SummaryQueryFile,
+): SummaryParts {
+  return [...summaryStart(program, task, database, queryFile), { text: '.' }];
+}
+
+/** The same line for a search with a search strategy file, whose `program` searches with the file's options, the task among them. */
+export function strategySummaryParts(program: ProgramDescriptor, database?: SummaryDatabase, queryFile?: SummaryQueryFile): SummaryParts {
+  return [...summaryStart(program, undefined, database, queryFile), { text: ', as the search strategy file says.' }];
+}
+
+type SummaryDatabase = { readonly name?: string };
+type SummaryQueryFile = { readonly flag: '-in_pssm' | '-in_msa'; readonly name?: string };
+type SummaryParts = ReadonlyArray<{ readonly text: string; readonly strong?: true }>;
+
+function summaryStart(program: ProgramDescriptor, task: string | undefined, database?: SummaryDatabase, queryFile?: SummaryQueryFile): SummaryParts {
   const queryLabel =
     queryFile === undefined
       ? program.queryNote
@@ -851,6 +864,5 @@ export function searchSummaryParts(
     { text: target, strong: true },
     { text: ' with ' },
     { text: `${program.label}${query}${taskText}`, strong: true },
-    { text: '.' },
   ];
 }

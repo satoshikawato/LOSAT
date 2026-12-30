@@ -30,7 +30,7 @@ import { buildArgv } from './argv';
 import { isCountsMadeMeta, parseTaxid, type CountsOrigin } from './counts';
 import { MAX_FASTA_BYTES } from './dataset';
 import { PROGRAMS } from './programs';
-import type { DatabaseSnapshot, InputPart, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunRecord, RunSnapshot } from './run';
+import type { DatabaseSnapshot, InputPart, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunRecord, RunSnapshot, SuppliedInputs } from './run';
 import { shown } from './settings-file';
 
 export const SESSION_CONTAINER = 'LOSAT-WEB-SESSION';
@@ -195,6 +195,7 @@ export interface SessionRun
   /** `held`: the file has its bytes (block `conffile` of the run), as the session keeps them for the formats made of the run. */
   readonly conffile?: NamedFileSnapshot & { readonly held: boolean };
   readonly strategy?: NamedFileSnapshot;
+  readonly supplied?: SuppliedInputs;
   readonly record: SessionRunRecord;
   readonly result: SessionResult;
   /** Bytes of each stored stream of the run. */
@@ -406,25 +407,32 @@ function checkRun(f: Fields, value: unknown, where: string, shared: SharedLists)
     value,
     where,
     ['number', 'program', 'argv', 'requestedThreads', 'queuedAt', 'query', 'subject', 'record', 'result', 'blocks', 'files'],
-    ['task', 'title', 'dryRun', 'prints', 'group', 'queryFile', 'database', 'filteringDb', 'windowMasker', 'optionFiles', 'conffile', 'strategy', 'printed', 'madeOutputs'],
+    ['task', 'title', 'dryRun', 'prints', 'group', 'queryFile', 'database', 'filteringDb', 'windowMasker', 'optionFiles', 'conffile', 'strategy', 'supplied', 'printed', 'madeOutputs'],
   );
   const at = (key: string) => `${where}.${key}`;
   const program = f.oneOf(run.program, at('program'), PROGRAM_IDS);
   const argv = f.list(run.argv, at('argv'), f.word);
-  const query = checkInput(f, run.query, at('query'), 'query', program, shared);
-  const subject = checkInput(f, run.subject, at('subject'), 'subject', program, shared);
+  const strategy = f.optional(run, where, 'strategy', (v, w) => checkNamedFile(f, v, w));
+  const supplied = f.optional(run, where, 'supplied', (v, w) => checkSupplied(f, v, w));
+  const { roles, program: supplier } = supplied.supplied ?? { roles: [], program };
+  if (roles.length > 0 && (strategy.strategy === undefined || Object.hasOwn(run, 'prints') || (roles.includes('query') && Object.hasOwn(run, 'queryFile')))) {
+    f.fail(at('supplied'), 'is given for a run that took no such input from a search strategy file');
+  }
+  const inputOf = (role: InputRole) => checkInput(f, run[role], at(role), role, roles.includes(role) ? supplier : program, shared);
+  const [query, subject] = [inputOf('query'), inputOf('subject')];
   const queryFile = f.optional(run, where, 'queryFile', (v, w): QueryFileSnapshot => {
     const file = checkOptionFile(f, v, w);
     return { ...file, flag: f.oneOf(file.flag, `${w}.flag`, ['-in_pssm', '-in_msa'] as const) };
   }).queryFile;
   const database = f.optional(run, where, 'database', (v, w) => checkDatabase(f, v, w, shared)).database;
-  // The run's command, Edit Search and the names of its files read the first words of its argv by their places.
+  // The run's command, Edit Search and the names of its files read the first words of its argv (`argvParts`).
   let layout: readonly string[] = [];
   try {
     layout = buildArgv({
       program,
       ...(queryFile === undefined ? { queryName: query.name } : { queryFile }),
       ...(database === undefined ? { subjectName: subject.name } : { databaseName: database.name }),
+      supplied: roles,
       parameters: [],
     });
   } catch {
@@ -472,7 +480,8 @@ function checkRun(f: Fields, value: unknown, where: string, shared: SharedLists)
       const { held, ...file } = f.object(v, w, ['name', 'fileName', 'size', 'sha256', 'held']);
       return { ...checkNamedFile(f, file, w), held: f.boolean(held, `${w}.held`) };
     }),
-    ...f.optional(run, where, 'strategy', (v, w) => checkNamedFile(f, v, w)),
+    ...strategy,
+    ...supplied,
     record: checkRecord(f, run.record, at('record'), tables, { query: recordsOf(query), subject: recordsOf(subject) }),
     result: checkResult(f, run.result, at('result'), checkedBlocks),
     blocks: checkedBlocks,
@@ -687,6 +696,21 @@ function keysTable(f: Fields, value: unknown, where: string, tables: readonly Se
   const at = f.position(value, where, tables.length, 'record tables');
   if (!tables[at - 1]!.lengths) f.fail(where, `is ${at}, a table without the lengths of its records`);
   return at;
+}
+
+/** The inputs that the run's search strategy file supplied, which its argv does not name (`RunSnapshot.supplied`). */
+function checkSupplied(f: Fields, value: unknown, where: string): SuppliedInputs {
+  const { roles, program, ...range } = f.object(value, where, ['roles', 'program'], ['queryRange']);
+  const given = f.list(roles, `${where}.roles`, (v, w) => f.oneOf(v, w, ['query', 'subject'] as const));
+  if (given.length === 0 || new Set(given).size !== given.length) f.fail(`${where}.roles`, 'is not one or both of the inputs');
+  return {
+    roles: given,
+    program: f.oneOf(program, `${where}.program`, PROGRAM_IDS),
+    ...f.optional(range, where, 'queryRange', (v, w) => {
+      const letters = f.object(v, w, ['from'], ['to']);
+      return { from: f.positive(letters.from, `${w}.from`), to: letters.to === undefined ? undefined : f.positive(letters.to, `${w}.to`) };
+    }),
+  };
 }
 
 function checkInput(f: Fields, value: unknown, where: string, inputRole: InputRole, program: ProgramId, { inputs, tables }: SharedLists): SessionInput {

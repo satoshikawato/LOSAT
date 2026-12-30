@@ -3,10 +3,9 @@
 // search; what the form could not take is said with the reason.
 import { failureText, type InputRole } from 'losat/domain';
 import { isUnavailable } from 'losat/ports';
-import { argvParts } from '../domain/argv';
 import { DB_FLAG } from '../domain/blast-db';
 import { leftOutIds } from '../domain/input-parts';
-import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
+import { isSupplied, type DatabaseSnapshot, type RunSnapshot } from '../domain/run';
 import {
   readSettings,
   settingsFileName,
@@ -74,9 +73,10 @@ export interface SearchSettingsDeps {
 }
 
 /** The settings of a run; a database that its search strategy file named, which the argv does not name, is the form's as one of `-db` is. */
-function settingsOfRun({ program, argv, database, requestedThreads }: RunSnapshot): SearchSettings {
+function settingsOfRun(run: RunSnapshot): SearchSettings {
+  const { program, argv, database, requestedThreads } = run;
   const settings = settingsOfArgv(program, argv, requestedThreads);
-  if (database === undefined || argvParts(argv).subject !== undefined) return settings;
+  if (database === undefined || !isSupplied(run, 'subject')) return settings;
   return { ...settings, options: [DB_FLAG, seqdbNameList(DB_FLAG, [database.name]), ...settings.options] };
 }
 

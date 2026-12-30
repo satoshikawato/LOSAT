@@ -26,6 +26,7 @@ import {
   programById,
   PSIBLAST_ALGORITHM_LABEL,
   searchSummaryParts,
+  strategySummaryParts,
 } from '../domain/programs';
 import { threadLimit } from '../domain/settings-file';
 import { announceMessages } from './announcer';
@@ -131,6 +132,9 @@ const summaryParts = computed(() => {
           ...(state.value.queryFile.file === undefined ? {} : { name: state.value.queryFile.file.name }),
         }
       : undefined;
+  // The search takes its program and its task from the search strategy file.
+  const strategy = props.draft.supply();
+  if (strategy !== undefined && Object.keys(strategy.refused).length < 2) return strategySummaryParts(programById(strategy.program), database, queryFile);
   return searchSummaryParts(program.value, effectiveValue('-task', values.value, options.value), database, queryFile);
 });
 /**

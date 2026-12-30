@@ -59,13 +59,13 @@ test('a search strategy file that names a database searches the database of that
   const subject = page.getByTestId('subject-strategy');
   const names = 'The search strategy file names the database tests/db_search/arch_snucl';
   await expect(page.getByTestId('subject-source-database')).toBeChecked();
-  await expect(subject).toHaveText(`${names}: choose its folder or files.`);
+  await expect(subject).toHaveText(`${names}: choose the folder tests, which holds it.`);
   // Files alone have no folder in their name: this database is another one, and it is said.
   const files = readdirSync(DATABASES)
     .filter((name) => name.startsWith('arch_snucl.n'))
     .map((name) => ({ name, mimeType: 'application/octet-stream', buffer: readFileSync(join(DATABASES, name)) }));
   await page.getByTestId('subject-db-files-input').setInputFiles(files);
-  await expect(subject).toHaveText(`${names}, which is not in the files chosen: arch_snucl is searched instead.`);
+  await expect(subject).toHaveText(`${names}, which is not in the files chosen: arch_snucl is searched instead, without the lists and masks that the file may have for its own.`);
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);

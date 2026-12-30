@@ -2,9 +2,9 @@
 // docs/web/session_file.md): every program with every set of outputs, and every field that a run can have.
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
-import { recordKeys, type RecordIds, type RecordKeys } from 'losat/domain';
+import { recordKeys, type InputRole, type RecordIds, type RecordKeys } from 'losat/domain';
 import { PROGRAMS } from '../../src/domain/programs';
-import type { InputSnapshot, RunRecord, RunSnapshot } from '../../src/domain/run';
+import type { InputSnapshot, RunRecord, RunSnapshot, SuppliedInputs } from '../../src/domain/run';
 import { writeSession, type SessionBlocks } from '../../src/domain/saved-session';
 import { openSession, type SessionSink } from '../../src/domain/saved-session-open';
 import { COUNTS_FIELDS, DATABASE_FIELDS, INPUT_FIELDS, loadedResult, loadedRuns, notInFile, RECORD_FIELDS, RESULT_FIELDS, savedSession, sessionToSave, SNAPSHOT_FIELDS, type SavedRun } from '../../src/domain/saved-session-runs';
@@ -75,7 +75,7 @@ async function fullRun(): Promise<SavedRun> {
     queryFile: undefined as never, optionFiles: [{ flag: '-phi_pattern', ...mark }], subject: await input('subject.fa', ''),
     database, filteringDb: { ...database, name: 'rep' }, requestedThreads: 3,
     windowMasker: { name: 'w', file: new Blob(['xyz']), size: 3, lastModified: 8, ends: SHA, origin },
-    conffile: { fileName: 'c', ...mark, sha256: await sha256Hex(bytesOf('cfg')) }, strategy: { fileName: 's', ...mark }, dryRun: true, prints: 'help', queuedAt: 11, group: { groupId: 'g', position: 2, size: 2 },
+    conffile: { fileName: 'c', ...mark, sha256: await sha256Hex(bytesOf('cfg')) }, strategy: { fileName: 's', ...mark }, supplied: undefined as never, dryRun: true, prints: 'help', queuedAt: 11, group: { groupId: 'g', position: 2, size: 2 },
   };
   const record: Omit<Required<RunRecord>, 'error' | 'diagnostics'> = {
     runtimePath: 'threaded', threads: 3, fallbackReason: 'x', engineBuild: 'e', program: 'blastn', runtimeGeneration: 2, memory: { linearBytesBefore: 1, linearBytesAfter: 2, instanceRuns: 3 },
@@ -93,7 +93,33 @@ const plain = async (program: RunSnapshot['program'], over: Partial<SavedRun> = 
   record: {}, result: { hitCount: 0, failed: [] }, blocks: blocksOf(), ...over,
 });
 
+/** A TBLASTX run whose search strategy file, of BLASTX, supplied the inputs of `roles`: its argv does not name them. */
+async function ofStrategy(roles: readonly InputRole[], over: Partial<SuppliedInputs> = {}, database?: RunSnapshot['database']): Promise<SavedRun> {
+  const run = await plain('tblastx');
+  const { query, subject } = run.snapshot;
+  const inputs = { query: roles.includes('query') ? [] : ['-query', query.name], subject: roles.includes('subject') ? [] : database === undefined ? ['-subject', subject.name] : ['-db', database.name] };
+  const by = (role: InputRole, of: InputSnapshot) => (roles.includes(role) ? { ...of, ...reader('blastx', role) } : of);
+  return {
+    ...run,
+    snapshot: {
+      ...run.snapshot, argv: ['tblastx', ...inputs.query, ...inputs.subject, '-import_search_strategy', 's.ss'],
+      query: by('query', query), ...(database === undefined ? { subject: by('subject', subject) } : { database, subject: await input('s.fa', '') }),
+      strategy: { name: 's.ss', fileName: 'my.ss', size: 3, sha256: SHA }, supplied: { roles, program: 'blastx', ...over },
+    },
+  };
+}
+
 describe('the runs of a session file', () => {
+  it('are those that were saved, also where a search strategy file supplied their inputs', async () => {
+    const database = { name: 'dbs/nr', folder: 'dbs', kind: 'protein', fileCount: 1, totalBytes: 9, files: [{ name: 'dbs/nr.psq', size: 9, lastModified: 4 }], taxdb: false, sqlite: false } as const;
+    const runs = await Promise.all([
+      ofStrategy(['query', 'subject'], { queryRange: { from: 2, to: undefined } }), ofStrategy(['query']), ofStrategy(['subject']), ofStrategy(['query', 'subject'], {}, database), ofStrategy(['query'], {}, database),
+    ]);
+    const loaded = await open(await fileOf(runs));
+    expect(loaded.map(kept)).toEqual(runs.map(kept));
+    expect(loaded.map(({ snapshot }) => snapshot.supplied)).toEqual(runs.map(({ snapshot }) => snapshot.supplied));
+  });
+
   it.each(PROGRAMS.map(({ id }) => id))('are those that were saved: %s, with every set of outputs', async (program) => {
     const sets: Partial<SessionBlocks>[] = [{}, { arch: 4 }, { outcustom: 3 }, { outcustom: 3, arch: 4 }];
     const runs = await Promise.all(sets.map((set) => plain(program, { blocks: blocksOf(set) })));
@@ -108,15 +134,16 @@ describe('the runs of a session file', () => {
     const full = await fullRun();
     const alignment = await plain('psiblast', {});
     const msa: SavedRun = { ...alignment, snapshot: { ...alignment.snapshot, argv: ['psiblast', '-in_msa', 'm', '-subject', 's.fa'], query: await input('query.fa', ''), queryFile: { flag: '-in_msa', name: 'm', size: 3, sha256: SHA } } };
-    const loaded = await open(await fileOf([full, msa]));
-    expect(loaded.map(kept)).toEqual([full, msa].map(kept));
+    const supplied = await ofStrategy(['query', 'subject'], { queryRange: { from: 2, to: 3 } });
+    const loaded = await open(await fileOf([full, msa, supplied]));
+    expect(loaded.map(kept)).toEqual([full, msa, supplied].map(kept));
     const leftOut = (rules: Readonly<Record<string, string>>) => Object.keys(rules).filter((key) => rules[key] === 'not in the file');
     expect([SNAPSHOT_FIELDS, INPUT_FIELDS, COUNTS_FIELDS, DATABASE_FIELDS, RECORD_FIELDS].map(leftOut)).toEqual([
       ['kind', 'runId'], ['revisionIds', 'recordStarts', 'recordEnds'], ['file'], ['madeBy'], ['error', 'diagnostics'],
     ]);
     // Every field with a value is in the test, so that none is lost without a word.
-    const present = Object.keys(full.snapshot).filter((key) => key !== 'queryFile' && full.snapshot[key as keyof RunSnapshot] !== undefined);
-    expect([...present, 'queryFile'].sort()).toEqual(Object.keys(SNAPSHOT_FIELDS).sort());
+    const present = Object.keys(full.snapshot).filter((key) => key !== 'queryFile' && key !== 'supplied' && full.snapshot[key as keyof RunSnapshot] !== undefined);
+    expect([...present, 'queryFile', 'supplied'].sort()).toEqual(Object.keys(SNAPSHOT_FIELDS).sort());
     expect([...Object.keys(full.record), 'error', 'diagnostics'].sort()).toEqual(Object.keys(RECORD_FIELDS).sort());
   });
 

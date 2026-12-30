@@ -626,12 +626,13 @@ fn a_profile_with_score_0_alone_may_have_the_id_of_a_query() {
 #[test]
 fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
-    let dir = tempfile::tempdir().expect("a directory");
-    let query = dir.path().join("q.fa");
-    std::fs::write(&query, ">q\nMYTTTMMTMTNTTTMWTTTQTTWSMMTETTETTTTPTATS\n").expect("writes");
+    let dir = std::env::temp_dir().join(format!("losat-score0-delta-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let query = dir.join("q.fa");
+    std::fs::write(&query, ">q\nMYTTTMMTMTNTTTMWTTTQTTWSMMTETTETTTTPTATS\n").unwrap();
     let domains = root.join("deltatest");
     let text = format!("TITLE t\nDBLIST {}\nLAST_OID 2\n", domains.display());
-    std::fs::write(dir.path().join("range.pal"), text).expect("writes");
+    std::fs::write(dir.join("range.pal"), text).unwrap();
     let expected = [
         "BDT63086.1 45 0.31",
         "BDT63125.1 43 0.65",
@@ -662,7 +663,7 @@ fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
         "BDT63542.1 26 242",
         "BDT61758.1 22 756",
     ];
-    for domains in [domains, dir.path().join("range")] {
+    for domains in [domains, dir.join("range")] {
         let output = losat("deltablast")
             .arg("-query")
             .arg(&query)
@@ -673,13 +674,14 @@ fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
             .args(["-domain_inclusion_ethresh", "1e6", "-evalue", "1e3"])
             .args(["-outfmt", "6 sseqid score evalue"])
             .output()
-            .expect("runs losat");
+            .unwrap();
         let what = domains.display();
         let errors = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{what}: {errors}");
         let got = String::from_utf8_lossy(&output.stdout).replace('\t', " ");
         assert_eq!(got.lines().collect::<Vec<_>>(), expected, "{what}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,

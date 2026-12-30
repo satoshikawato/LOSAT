@@ -423,6 +423,8 @@ fn sequences_with_cutoffs_of_their_own_give_the_same_search() {
     let db = fasta.with_file_name("own");
     let args = ["-task", "blastn-short", "-evalue", "0.01"];
     check_on(few_queries(), ("-db", &db), &args, &[1, 2], By::Batch);
+    // The same on the diagonal hash, at 4 threads also without the history of the one-thread table.
+    check_on(queries(), ("-db", &db), &args, &[1, 4], By::Batch);
     let report = blastn(few_queries(), ("-db", &db), &args, 1, &[]).0;
     let gapped = String::from_utf8(report)
         .unwrap()
@@ -497,6 +499,18 @@ fn database_sequences_scanned_a_second_time_give_the_same_search() {
     }
     let db = make_database(&write_file("history_db.fa", &text), "history_db");
     check_history(queries(), &db, By::Both, false);
+    // Two hits: a worker's hash lacks the history too, and decides alike without it.
+    let args = [
+        "-task",
+        "blastn-short",
+        "-window_size",
+        "40",
+        "-evalue",
+        "10",
+    ];
+    check_on(queries(), ("-db", &db), &args, &[1, 4], By::Both);
+    let report = |threads| blastn(queries(), ("-db", &db), &args, threads, &[]).0;
+    assert!(report(4) == report(1), "two hits: one thread's report");
 }
 
 /// The hit-dense queries and sequences of `tests/blastn_diag_history.rs`: the second sequence's

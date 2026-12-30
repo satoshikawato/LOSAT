@@ -13,8 +13,8 @@
 //! extension, the cutoff test and the save of the initial hit. A seed goes through these steps as
 //! the scan finds it (no batch of offset pairs) and has no word extension (the word is the lookup
 //! word). On a worker's one-hit diagonal hash, which is searched without the history of the
-//! one-thread table (`diag_spec.rs`), each hit's decision and insert are kept for the check in
-//! ordinal order.
+//! one-thread table (`diag_spec.rs`), the table keeps, per bucket, what the check in ordinal order
+//! needs to know of the hits' decisions and inserts.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684 (the loop of
 //! `BlastNaWordFinder`, :1597-1695), where `scansub` is a scanner of
@@ -573,9 +573,10 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
     }
 }
 
-/// The diagonal table of `word_hits`: NCBI's array, NCBI's hash with the history of the one-thread
-/// table (every hash at one thread), or a one-hit hash searched without it, whose hits and inserts
-/// are kept for the check in ordinal order (`DiagHashTable::is_spec`, `diag_spec.rs`).
+/// The diagonal table of `word_hits`: NCBI's array, NCBI's hash, or a one-hit hash searched without
+/// the history of the one-thread table, which keeps per bucket what the check in ordinal order
+/// needs (`DiagHashTable::is_spec`). A worker's array and its two-hit hash lack that history too;
+/// they give the same decisions without it (`diag_spec.rs`), so they need no form of their own.
 const ARRAY: u8 = 0;
 const HASH: u8 = 1;
 const HASH_SPEC: u8 = 2;
@@ -587,9 +588,9 @@ const HASH_SPEC: u8 = 2;
 /// The time of the ungapped extensions is taken off the scan's time (`scan_pause_ns`), which
 /// LOSAT_TIMING adds up at the end.
 ///
-/// The loop is compiled for each table and window that a search has: a hash without the one-thread
-/// history takes one hit only (`subject_passes.rs`, `prelim_subject.rs`: `unordered_hash`), and the
-/// array has no history. A run with diagnostics, one that counts, traces or times what the scan does
+/// The loop is compiled for each table and window that a search has: the hash that is checked for
+/// the one-thread decisions (`HASH_SPEC`) is a one-hit hash only (`subject_passes.rs`,
+/// `prelim_subject.rs`: `unordered_hash`). A run with diagnostics, one that counts, traces or times what the scan does
 /// (the debug counters and window, LOSAT_TRACE_BLASTN_*, LOSAT_TIMING, the seed counts of
 /// LOSAT_X_STATS), takes the same steps through a call per word, in one scan for all of them;
 /// without them no word and no hit reads or tests any of that.
@@ -605,7 +606,6 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         (false, false) => HASH,
         (false, true) => HASH_SPEC,
     };
-    debug_assert!(table != HASH_SPEC || !scan.two_hits);
     if scan.diagnostics
         || scan.timing_enabled
         || scan.seed_bound.is_some_and(SeedBound::counts_seeds)
@@ -618,7 +618,8 @@ pub(super) fn scan_na_lookup(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>) 
         (ARRAY, true) => scan_words::<ARRAY, true, false>(x, state, NOT_HANDED_OVER),
         (HASH, false) => scan_words::<HASH, false, false>(x, state, NOT_HANDED_OVER),
         (HASH, true) => scan_words::<HASH, true, false>(x, state, NOT_HANDED_OVER),
-        _ => scan_words::<HASH_SPEC, false, false>(x, state, NOT_HANDED_OVER),
+        (HASH_SPEC, false) => scan_words::<HASH_SPEC, false, false>(x, state, NOT_HANDED_OVER),
+        _ => unreachable!("a checked hash takes one hit"),
     }
 }
 
@@ -640,7 +641,8 @@ fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, tabl
         (ARRAY, true) => word_hits::<ARRAY, true, true>,
         (HASH, false) => word_hits::<HASH, false, true>,
         (HASH, true) => word_hits::<HASH, true, true>,
-        _ => word_hits::<HASH_SPEC, false, true>,
+        (HASH_SPEC, false) => word_hits::<HASH_SPEC, false, true>,
+        _ => unreachable!("a checked hash takes one hit"),
     };
     // One scan for all the forms: with `DIAGNOSTICS` it reads neither of the other two constants.
     scan_words::<ARRAY, false, true>(x, state, word_hits);
@@ -662,7 +664,8 @@ fn scan_with_diagnostics(x: &NaScanInputs<'_>, state: &mut NaScanState<'_>, tabl
 /// The words of the chunk in scan order, each with its lookup hits given to `word_hits`: with
 /// `DIAGNOSTICS` to `form`, a call per word, without them to the form for `TABLE` and `TWO_HITS`,
 /// named here. That form handed over as a value of a generic `Fn` type gave the same steps with
-/// 3 to 5 % more instructions in two searches in two-hit mode.
+/// 3.5 % more instructions in two searches in two-hit mode, 1.3 % more on the diagonal array and
+/// 0.9 % fewer in a blastn-short search of many queries.
 fn scan_words<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,

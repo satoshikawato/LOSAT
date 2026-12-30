@@ -615,7 +615,8 @@ impl RoundFiles {
 
     /// The end of the run's rounds, after its reports and the stop of its last batch: `Err`
     /// (`BLAST failed to write output`, exit status 6) where a save of the run failed and the run
-    /// went on (`pssm_save::AsciiStream::failure`).
+    /// went on (`pssm_save::AsciiStream::failure`); `Ok` in a batch of the library's batches, whose
+    /// run's end gives the error (`AsciiStream::of_batches`).
     pub(crate) fn end(&self) -> Result<()> {
         self.ascii_stream.failure()
     }

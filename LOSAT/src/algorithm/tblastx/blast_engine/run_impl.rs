@@ -2762,52 +2762,9 @@ fn write_tblastx_outputs(
     } else {
         Vec::new()
     };
-    // LOSAT's refusals of these records in outfmt 0 to 4, and those of the records that NCBI's
-    // scope takes for one where it looks them up one by one (`db_subject::refuse_weak_batches`),
-    // each such format's (`FormatRefusal`): of each query batch of these (`run.archive_spans`)
-    // whose prefetch is off (`shared::BatchPrefetch`, of the batch's Seq-aligns; a record's
-    // prefetch never fails, `ParsedSubject::of_record`), of the records with hits in that batch,
-    // against those of the run's earlier batches (`TblastxReportRun::record_hits`, the earlier
-    // calls'). The batches before were written (`BatchReports::queries_written`), as before the
-    // stream's other refusals.
+    // LOSAT's refusals of these records in outfmt 0 to 4, each such format's (`FormatRefusal`).
     if !records_parsed.is_empty() {
-        let believed: Vec<_> = run
-            .subjects
-            .iter()
-            .map(|record| record.believed())
-            .collect();
-        // The hits are in report order, queries in input order (`write_tblastx_outputs`'s
-        // pairwise reports), so each batch's Seq-aligns and their reads in NCBI's order are those
-        // of its queries' hits (`database::subject_hsps`, one for each subject of each query: the
-        // search is ungapped).
-        debug_assert!(hits.is_sorted_by_key(|hsp| hsp.hit.q_idx));
-        let of_queries =
-            |queries: std::ops::Range<usize>| super::super::database::query_hits(&hits, queries);
-        let batches_of = |format| {
-            crate::algorithm::common::database::BatchPrefetch::of(
-                format,
-                run.queries.len(),
-                0,
-                run.archive_spans,
-                |span| super::super::database::seq_aligns_of(of_queries(span)),
-                |_| false,
-            )
-        };
-        let prefetch = batches_of(super::super::database::prefetch_format(&outputs.formats));
-        // Each format's batches as its own command line's run prefetches them, a later format's
-        // where it answers otherwise than the first (`common::database::FormatBatches`; review 3
-        // of the s7dl merge, S1: an archive after outfmt 6).
-        let format_batches = crate::algorithm::common::database::FormatBatches::of(
-            &output_formats
-                .iter()
-                .map(|format| format.prefetch_format())
-                .collect::<Vec<_>>(),
-            prefetch.limit(),
-            batches_of,
-        );
-        for (index, (format, output_format)) in
-            outputs.formats.iter_mut().zip(&output_formats).enumerate()
-        {
+        for (format, output_format) in outputs.formats.iter_mut().zip(&output_formats) {
             if output_format.is_pairwise() {
                 format
                     .refusal
@@ -5152,7 +5109,6 @@ fn run_batch_loop(
         }
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();
-            let loads_format = super::super::database::loads_format(&outputs.formats);
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report
             // reads their letters, else their lengths alone (the index and the last byte of each):
@@ -5341,25 +5297,16 @@ fn run_batch_loop(
                                     reads[index] = texts;
                                     Vec::new()
                                 } else {
-                                    // A subject that the scope finds as a query loads nothing
-                                    // (`HitLoads::found`).
                                     super::super::database::prefetch_messages(
                                         database,
-                                        shown.into_iter().filter(|hsp| {
-                                            !loads.found(0, hsp.hit.s_idx as usize)
-                                        }),
+                                        shown,
                                         &reports.titles.borrow(),
                                     )?
                                 });
-                                // Only a row whose subject a report loads looks a name up: a row
-                                // whose load throws keeps the names of the rows before (review 1 of
-                                // line DBID pfoff-2, H1).
                                 super::super::database::open_for_rows(
                                     database,
                                     row_lookups,
-                                    ordered[from..to]
-                                        .iter()
-                                        .filter(|hsp| loads.loaded(hsp.hit.s_idx as usize)),
+                                    &ordered[from..to],
                                     &reports.titles.borrow(),
                                 )?;
                             }
@@ -5770,9 +5717,7 @@ impl BatchReports<'_> {
                 None,
             ),
             ShownSubjects::Database {
-                database,
-                pairwise,
-                stream,
+                database, pairwise, ..
             } => {
                 let formats: Vec<report::TblastxOutputFormat> = outputs
                     .formats

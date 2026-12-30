@@ -41,7 +41,6 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
 use crate::report::pairwise::PairwiseDatabase;
-use crate::report::tabular::SubjectFetch;
 use crate::seqdb::{SeqDb, SeqType};
 use crate::sequence::packed_subject::PackedNucleotide;
 
@@ -822,8 +821,8 @@ pub(crate) fn batch_prefetch(
     shared::batch_prefetch(
         &database.db,
         &database.taxdb,
-        std::iter::empty(),
-        prefetch_subjects(ordered, titles).collect(),
+        std::iter::empty::<(usize, shared::PrefetchSubject<'_>)>(),
+        prefetch_subjects(ordered, titles),
         database.program,
         queries,
     )

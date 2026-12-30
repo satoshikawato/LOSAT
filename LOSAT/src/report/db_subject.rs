@@ -140,7 +140,7 @@ pub struct ParsedSubject {
 // allocation of a request Bioseq's two titles), which every database subject pays without holding
 // a title: one per reported database subject with parsed Seq-ids of a query batch (at most the
 // database's sequences, and at most the batch's queries times `-max_target_seqs`). `described_id`
-// takes 8 bytes on 64-bit targets.
+// takes 8 bytes on 64-bit targets; `own` takes 8 bytes until every program sets it.
 const _: () = assert!(
     std::mem::size_of::<Option<crate::report::defline::BioseqTitles>>()
         == 2 * std::mem::size_of::<usize>()
@@ -148,9 +148,9 @@ const _: () = assert!(
             == 2 * std::mem::size_of::<usize>()
 );
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 704);
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 712);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 416);
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 424);
 
 /// A `-subject` record ([`ParsedSubject::of_record`]), in one field of its subject.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5827,6 +5827,7 @@ impl ParsedSubject {
             scope_finds_none: false,
             own_build: OwnBuild::Built,
             sequence: holder.sequence,
+            own: None,
             show_gis: holder.show_gis,
             source: holder.source.clone(),
             record: None,
@@ -6178,7 +6179,7 @@ impl ParsedSubject {
     }
 
     /// The record of [`ParsedSubject::as_own`].
-    pub fn own(&self) -> Option<u32> {
+    pub fn own_record(&self) -> Option<u32> {
         self.own
     }
 
@@ -13272,7 +13273,6 @@ impl HitLoads {
                                     _ if subject.empty_handle() => return None,
                                     HitLoad::Loaded | HitLoad::Placed => AnchoredRow::Own {
                                         sequence: None,
-                                        own: None,
                                         line: NO_LINE,
                                         target: subject.target,
                                     },

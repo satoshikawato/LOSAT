@@ -5595,21 +5595,21 @@ pub(crate) fn note_copies(
                 continue;
             };
             if first == ordinal
-                || earlier.own() == subject.own()
+                || earlier.own_record() == subject.own_record()
                 || (crate::report::db_subject::joins_as_copy(&earlier, &subject)
                     && same_sequence_letters(db, first, ordinal, program)?)
             {
-                copied = Some(earlier.own());
+                copied = Some(earlier.own_record());
                 break;
             }
         }
         match copied {
             None => alike.push(ordinal),
             // The copies of `ordinal` that earlier batches found are copies of `first` too.
-            Some(record) if record != subject.own() => {
+            Some(record) if record != subject.own_record() => {
                 for title in titles.values_mut() {
                     if let ReportedHeader::Parsed(copy) = title {
-                        if copy.own() == subject.own() {
+                        if copy.own_record() == subject.own_record() {
                             let own = std::sync::Arc::unwrap_or_clone(std::sync::Arc::clone(copy));
                             *copy = std::sync::Arc::new(own.as_own(record.unwrap_or(ordinal)));
                         }

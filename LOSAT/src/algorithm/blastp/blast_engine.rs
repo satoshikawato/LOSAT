@@ -5336,6 +5336,7 @@ fn read_cli_subjects(
         &mut subject_source,
         subject_range.as_ref(),
         args.lcase_masking,
+        files.keeps_deflines(),
         &mut |message: &[u8]| std::io::Write::write_all(&mut *diagnostics, message),
     )?;
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);

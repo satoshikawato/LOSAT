@@ -271,13 +271,15 @@ impl CodedOnce {
 /// The protein subjects of `source`, read as `fasta_reader::read_subjects` reads them: each record
 /// is cut to `range` (`-subject_loc`) and its letters are coded as soon as it has been read. The
 /// records keep their names and no letters (`FastaSubjects` gives them), so the letters of the set
-/// are not held beside their codes; only a cut record whose reports need the whole one keeps it in
-/// its source (`FastaRecord::cut_in_place`). With `keep_case` (`-lcase_masking`) the codes keep the
-/// lower-case runs. The records' placements are empty without a range.
+/// are not held beside their codes. With `keep_case` (`-lcase_masking`) the codes keep the
+/// lower-case runs. The records' placements are empty without a range; with one, a record keeps its
+/// whole letters in its source where a report reads them: the outfmt 0 rows with `keep_case`, the
+/// archive and the search strategy (`archived`).
 pub(crate) fn read_coded_subjects<R: std::io::Read>(
     source: &mut FastaInputSource<R>,
     range: Option<&SequenceRange>,
     keep_case: bool,
+    archived: bool,
     warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
 ) -> anyhow::Result<(Vec<FastaRecord>, CodedOnce, Placements)> {
     let mut coded = CodedSubjects::default();
@@ -290,6 +292,9 @@ pub(crate) fn read_coded_subjects<R: std::io::Read>(
                 record.source.get_or_insert_with(Default::default);
             }
             placements.push(cut_subject_in_place(&mut record, range)?);
+            if let Some(source) = record.source.as_mut().filter(|_| !keep_case && !archived) {
+                source.uncut = None;
+            }
         }
         coded.push(record.seq(), keep_case);
         record.sequence = Vec::new();

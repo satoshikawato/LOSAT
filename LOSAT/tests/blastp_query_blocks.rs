@@ -203,11 +203,12 @@ fn assert_block_rows(query: &Path, subject: &[&OsStr], cases: &[(&[&str], u32, &
 
 // The rows of the block search are the rows of the search of all queries. One case per path (CI
 // time): each lookup table (exact blastp here, blastp-fast's compressed table below), one thread
-// and four (the pool computes the contexts' Karlin blocks), blocks of one batch (`1`) and of several (`TWO_BLOCKS`).
-// Each combination of the three runs once: with `-subject` here and below, and with `-db` in
-// `database_blocks_write_the_rows_of_the_search_of_all_queries`. NCBI's default batches (10,000
-// letters) take the same paths with fewer blocks (the default test: the fixture's queries split
-// none of them, a split needs a batch of at least 19,800 letters, `calculate_num_chunks`).
+// and four (the pool computes the contexts' Karlin blocks), blocks of one batch (`1`) and of
+// several (`TWO_BLOCKS`). Each combination of the three runs once: with `-subject` here and below,
+// and with `-db` in `database_blocks_write_the_rows_of_the_search_of_all_queries`. NCBI's default
+// batches (10,000 letters) take the same paths with fewer blocks (the default test: the fixture's
+// queries split none of them, a split needs a batch of at least 19,800 letters,
+// `calculate_num_chunks`).
 #[test]
 fn blocks_write_the_rows_of_the_search_of_all_queries() {
     let subject = fixture("MejoMJNV.faa");

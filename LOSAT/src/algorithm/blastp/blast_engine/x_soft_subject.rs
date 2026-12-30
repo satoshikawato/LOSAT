@@ -26,10 +26,10 @@ use crate::report::pairwise::PairwiseHit;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:817-826
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:211-213
-/// The scan ranges of a subject of `length` letters as it is searched (cut to `-subject_loc`), whose
-/// lower-case runs are `runs`: `(left, right)`, one more than the runs. The array of pairs is read one place along, so each
-/// range runs from the last letter of a run (inclusive) to the first letter of the next. Empty
-/// without lower-case letters.
+/// The scan ranges of a subject of `length` letters as it is searched (cut to `-subject_loc`),
+/// whose lower-case runs are `runs`: `(left, right)`, one more than the runs. The array of pairs is
+/// read one place along, so each range runs from the last letter of a run (inclusive) to the first
+/// letter of the next. Empty without lower-case letters.
 fn scan_ranges(runs: impl Iterator<Item = (i32, i32)>, length: usize) -> Vec<(i32, i32)> {
     let mut ranges = Vec::new();
     let mut left = 0;

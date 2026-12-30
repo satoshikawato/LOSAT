@@ -129,7 +129,7 @@ fn both_readers(
     let source =
         || FastaInputSource::from_bytes(fasta, ReaderConfig::subject("BLASTP", true, false));
     let mut messages = (Vec::new(), Vec::new());
-    let coded = read_coded_subjects(&mut source(), range, keep_case, &mut |message| {
+    let coded = read_coded_subjects(&mut source(), range, keep_case, false, &mut |message| {
         messages.0.extend_from_slice(message);
         Ok(())
     });
@@ -186,6 +186,24 @@ fn records_coded_as_they_are_read_keep_no_letters_and_give_those_of_the_whole_re
                     || whole.windows(cut.seq().len()).any(|part| part == cut.seq())));
             }
         }
+    }
+}
+
+#[test]
+fn a_cut_record_keeps_its_whole_letters_only_where_a_report_reads_them() {
+    use crate::blastinput::fasta_reader::ReaderConfig;
+    let range = SequenceRange { from: 2, to: 5 };
+    for (keep_case, archived) in [(false, false), (true, false), (false, true)] {
+        let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(b">lcl|a first\nMKTAYIAK\n", config);
+        let warn = &mut |_: &[u8]| Ok(());
+        let (records, ..) =
+            read_coded_subjects(&mut source, Some(&range), keep_case, archived, warn).unwrap();
+        let source = records[0].source.as_ref().expect("the record's ids");
+        assert!(source.believed.is_some());
+        assert_eq!((source.cut_from, source.uncut_length), (2, 8));
+        let whole = (keep_case || archived).then_some(&b"MKTAYIAK"[..]);
+        assert_eq!(source.uncut_letters(), whole);
     }
 }
 

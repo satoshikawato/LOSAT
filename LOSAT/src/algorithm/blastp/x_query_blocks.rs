@@ -774,11 +774,12 @@ impl XBlockSubjects {
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the store of SEG-masked subject ranges that the blocks' redos
 /// share (`x_redo_par.rs` `x_redo`, which empties it after a block as LOSAT_X_BPSEGWIN empties it
 /// after a window), where the redo's `subjects` are the set's coded subjects, which every block
-/// reads (`XBlockSubjects` holds their address and count); `None` outside the block search and for other subjects. The store's key
-/// names a subject by its index in the redo's subjects (`kappa.rs` `BlastpKappaSubjectRangeCache`),
-/// the same subject in every block only there: a `-db` search's redo names a
-/// subject by its rank among the block's listed subjects (`x_redo_subjects.rs`), another subject in
-/// another block, so each block of a `-db` search keeps its own store, as the search of all queries.
+/// reads (`XBlockSubjects` holds their address and count); `None` outside the block search and for
+/// other subjects. The store's key names a subject by its index in the redo's subjects (`kappa.rs`
+/// `BlastpKappaSubjectRangeCache`), the same subject in every block only there: a `-db` search's
+/// redo names a subject by its rank among the block's listed subjects (`x_redo_subjects.rs`),
+/// another subject in another block, so each block of a `-db` search keeps its own store, as the
+/// search of all queries.
 pub(crate) fn x_block_seg_store(
     pool: &SearchPool<'_>,
     subjects: super::x_redo_subjects::XRedoSubjects<'_>,

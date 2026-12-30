@@ -170,9 +170,10 @@ fn search(
     let subjects = read_fasta(Program::Blastn, Role::Subject, &subject).unwrap();
     let command = ["losat", "blastn", "-query", "q", "-subject", "s"];
     let cli = crate::cli::try_parse_from(command.iter().chain(options)).unwrap();
-    let crate::cli::Commands::Blastn(args) = cli.command else {
+    let crate::cli::Commands::Blastn(mut args) = cli.command else {
         panic!("a BLASTN command")
     };
+    args.one_query_batch = true;
     let (mut counts, mut report, mut diagnostics) = (Counts::default(), Vec::new(), Vec::new());
     EACH_QUERY_A_BATCH.with(|split| split.set(each_a_batch));
     let result = run_local_blastn(
@@ -207,8 +208,7 @@ fn search(
 // extended and saved again. Ten copies, whose ends lie at different places of the scan's stride.
 #[test]
 fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
-    // Two queries below NCBI's first batch size (10,000 letters), each above the 8,000 letters of a
-    // diagonal array with both its strands.
+    // Each query is above the 8,000 letters of a diagonal array with both its strands.
     const QUERY: usize = 7_000;
     let mut letters = Letters(7);
     let a = letters.take(QUERY);

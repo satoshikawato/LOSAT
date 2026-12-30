@@ -1,0 +1,92 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/ids/psort_hr"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 0.001,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "JHT00001.1",
+              "query_title": "record one",
+              "query_len": 320,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gb|JHT00001.1|",
+                      "accession": "JHT00001",
+                      "title": "record one"
+                    }
+                  ],
+                  "len": 160,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 194.897,
+                      "score": 494,
+                      "evalue": 7.50227e-67,
+                      "identity": 9,
+                      "positive": 16,
+                      "query_from": 56,
+                      "query_to": 150,
+                      "hit_from": 46,
+                      "hit_to": 140,
+                      "align_len": 95,
+                      "gaps": 0,
+                      "qseq": "CATEWEDVTSQIPHQWVCDCGACTTIMTMTCYCKPNKGPFHWRFPFLMPFEWIDFPCGFILVTNAGILLKSGPWYLKINWIGENSTVELMWGASP",
+                      "hseq": "EGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTIMTMTCYCKPNKGPFHWRFPFLMPFEWIDFPCGFILVTNAGILLKSGPWYLKINWIGENS",
+                      "midline": "  +  ED  +                +     C        +  P   PF W           +             +   G         G + "
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 131.339,
+                      "score": 329,
+                      "evalue": 4.59747e-42,
+                      "identity": 3,
+                      "positive": 14,
+                      "query_from": 1,
+                      "query_to": 63,
+                      "hit_from": 21,
+                      "hit_to": 83,
+                      "align_len": 63,
+                      "gaps": 0,
+                      "qseq": "EWEKKILIVEHMRDTSTIVVMSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDV",
+                      "hseq": "MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTIMT",
+                      "midline": "        V       +I         ++  +    + + +++  +   +      A      "
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 2,
+                "db_len": 320,
+                "hsp_len": 27,
+                "eff_space": 77938,
+                "kappa": 0.041,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

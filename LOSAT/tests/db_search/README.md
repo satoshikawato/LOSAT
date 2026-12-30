@@ -1300,11 +1300,11 @@ of `ids/make_sortjoin_fasta.py`):
   not find stands between `gb|JHT00001|` and `gb|JHT00001.1|` in the second round's hits. NCBI splits the hits into the
   two parts of the table and then joins the lines of each part by the ids, so the two are one line of the first part,
   though their records are not copies.
-- Row `db.sortjoin.psiblast.found.dropped.15.reject` (`psort_hr`; `psort_q1.faa`; `-parse_deflines`): NCBI drops the query
+- Row `db.sortjoin.psiblast.found.dropped.15` (`psort_hr`; `psort_q1.faa`; `-parse_deflines`): NCBI drops the query
   from its scope before it makes an outfmt 13 to 16 report, so it reads the query's id from the database, whose sequence
-  it then writes for both sequences of the hit. LOSAT refuses the report.
-- Row `db.sortjoin.psiblast.found.dropped.pf0.15.reject` (`psort_h2`; `psort_qo.faa`; `-parse_deflines`; the prefetch off):
-  the same with a query whose id the lookup gives another sequence for, whose names NCBI writes. LOSAT refuses the report.
+  it then writes for both sequences of the hit, and LOSAT too since line WQA D63-presort-join.
+- Row `db.sortjoin.psiblast.found.dropped.pf0.15` (`psort_h2`; `psort_qo.faa`; `-parse_deflines`; the prefetch off):
+  the same with a query whose id the lookup gives another sequence for, whose names NCBI writes.
 - Row `db.sortjoin.deltablast.found.held.15` (`psort_hr`; `psort_qh.faa`, two queries; `-parse_deflines`): NCBI makes the
   first query's outfmt 13 to 16 report before it drops the queries and joins the two sequences by the ids, and LOSAT
   writes it since line WQA D63-presort-join.

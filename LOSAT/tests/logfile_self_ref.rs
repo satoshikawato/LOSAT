@@ -1760,6 +1760,70 @@ fn symlinks_and_hardlinks_to_inputs_are_refused() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:490-491
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1388
+// These three tools open the file of `-logfile` by its name as written, besides the application's
+// opening of the name that its path rules make of it: `link/../x` and ` x` are two files, and NCBI
+// 2.17.0's makeprofiledb and blastdbcheck empty the first. Every other program opens the second
+// alone.
+#[cfg(unix)]
+#[test]
+fn a_logfile_whose_name_as_written_is_an_input_is_refused_where_the_tool_opens_it() {
+    let dir = fresh_dir("raw-name");
+    let cwd = dir.join("cwd");
+    let data = dir.join("data");
+    fs::create_dir_all(&cwd).unwrap();
+    fs::create_dir_all(data.join("x")).unwrap();
+    std::os::unix::fs::symlink("../data/x", cwd.join("link")).unwrap();
+    let profile =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    fs::copy(&profile, cwd.join("a.smp")).unwrap();
+    fs::copy(&profile, data.join("b.smp")).unwrap();
+    fs::write(cwd.join("l.lst"), b"a.smp ../data/b.smp\n").unwrap();
+    fs::write(cwd.join(" s.lst"), b"a.smp\n").unwrap();
+    fs::write(data.join("p.fa"), PROT_FASTA).unwrap();
+    let build = "makeblastdb -in ../data/p.fa -dbtype prot -out ../data/db -logfile mk.log";
+    let build = run_in(&cwd, &build.split(' ').collect::<Vec<_>>(), &[]);
+    assert_eq!(build.status.code(), Some(0));
+
+    // The command line before `-logfile`, the log, the input that it is, and the file that the
+    // application's path rules make of it.
+    #[rustfmt::skip]
+    let rows: [(&[&str], &str, PathBuf, &str); 5] = [
+        (&["makeblastdb", "-in", "../data/p.fa", "-dbtype", "prot", "-out", "o"],
+         "link/../p.fa", data.join("p.fa"), "p.fa"),
+        (&["makeprofiledb", "-in", "l.lst", "-out", "o"],
+         "link/../b.smp", data.join("b.smp"), "b.smp"),
+        (&["makeprofiledb", "-in", " s.lst", "-out", "o"], " s.lst", cwd.join(" s.lst"), "s.lst"),
+        (&["blastdbcheck", "-db", "../data/db", "-dbtype", "prot"],
+         "link/../db.psq", data.join("db.psq"), "db.psq"),
+        (&["blastdbcheck", "-dir", "../data", "-dbtype", "prot"],
+         "link/../db.pin", data.join("db.pin"), "db.pin"),
+    ];
+    for (words, log, input, normalized) in rows {
+        let label = format!("{words:?} -logfile {log:?}");
+        let before = snapshot(&input);
+        let out = run_in(&cwd, &[words, &["-logfile", log]].concat(), &[]);
+        assert_refused_and_unchanged(&out, &[(&input, &before)], &label);
+        assert!(!cwd.join(normalized).exists(), "{label}: {normalized} made");
+    }
+
+    let input = cwd.join(" n.fa");
+    fs::write(&input, NUCL_FASTA).unwrap();
+    let before = snapshot(&input);
+    let out = run_in(
+        &cwd,
+        &["dustmasker", "-in", " n.fa", "-logfile", " n.fa"],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "dustmasker: {stderr}");
+    assert_eq!(snapshot(&input), before, "dustmasker changed its input");
+    assert!(cwd.join("n.fa").exists(), "dustmasker made no log");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Copies NCBI's strategy exports of `tests/fixtures/strategy/import/ss/` and the databases that
 /// they name (`tests/db_search/<name>.*`) into `dir`, at the paths that the strategies name.
 fn strategy_inputs(dir: &Path, strategies: &[&str], databases: &[&str]) {

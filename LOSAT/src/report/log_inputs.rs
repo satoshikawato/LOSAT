@@ -455,12 +455,24 @@ pub(crate) fn disk_log_name(log_name: Option<&OsStr>) -> Option<&OsStr> {
     log_name.filter(|_| special_log_target(log_name).is_none())
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:490-491
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1388
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2229-2235
+/// Whether the run of `program` opens the file of `-logfile` by its name as written (its own
+/// `AsOutputFile` of the key: `OpenFiles::log_output`, `Args::output_file`, `Args::output_device`),
+/// besides the application's opening of the name that NCBI's path rules make of it. The argument
+/// tables cannot tell: every program has the key, from the application where it adds none.
+fn opens_log_as_written(program: &str) -> bool {
+    matches!(program, "makeblastdb" | "makeprofiledb" | "blastdbcheck")
+}
+
 /// The filesystem paths that opening `-logfile raw_name` on `Disk` would open or create for
 /// writing:
 /// - NCBI's `log_file_name` path (when its checked directory exists and the path is not a
 ///   directory, matching `ncbi_environment::open_log_file`);
-/// - for `makeblastdb`, also the raw `raw_name` path of its log (`OpenFiles::log_output`, which opens
-///   the raw OS path directly in addition to `diag_target`).
+/// - for a program that opens its log itself too ([`opens_log_as_written`]), also the raw
+///   `raw_name` path.
 fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     let cwd = ncbi_cwd();
@@ -480,7 +492,7 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
             }
         }
     }
-    if program == "makeblastdb" && !raw_name.is_empty() && raw_name != "-" {
+    if opens_log_as_written(program) && !raw_name.is_empty() && raw_name != "-" {
         let raw = PathBuf::from(raw_name);
         let parent_ok = raw
             .parent()

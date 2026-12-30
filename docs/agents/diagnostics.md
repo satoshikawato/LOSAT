@@ -3301,7 +3301,7 @@ Rebuilding less:
   comparator that is a total preorder has one result, so the index order is the same at any number of
   threads; the comparators are NCBI's four, each a lexicographic comparison of integer fields. With one thread, in a
   build without the `parallel` feature and on wasm32 without `wasm-threads` every sort is the serial
-  one (`sort_ascending`: in place, ties by the index). The old statements in `x_hsp_inplace.rs` (an index `sort_by` and two stable
+  one (`sort_serial`: stable, its scratch mapped from 1 MiB on). The old statements in `x_hsp_inplace.rs` (an index `sort_by` and two stable
   sorts) and the shadow went; the reference linking body of `LOSAT_DEBUG_CUTOFFS` / `LOSAT_DIAGNOSTICS`
   keeps its own two sorts of references.
   `LOSAT_X_STATS=1` prints
@@ -3414,7 +3414,7 @@ Rebuilding less:
   the search ended with batch 0's self pair (AP027131 x AP027131: groups of 165,637, 161,243, 131,690 and
   122,349 HSPs) linking on one thread after every unit had run. Its units run the same function on the
   same unit and are kept by unit index, groups are disjoint slices whose kernels read their group only, a
-  stable sort has one order (equal chunks sorted with `sort_ascending`, then two-way merges that take the left
+  stable sort has one order (equal chunks sorted with `sort_serial`, then two-way merges that take the left
   element on ties), and frames are put together in frame order as before, so every list is the same. With
   `LOSAT_X_TBXPIPE`, the next batch starts when every unit of the batch before has been taken (not at its
   seed-stage end) while the HSPs held by the batches past their seed stage are below TBXPIPE's limit,

@@ -7,12 +7,12 @@
 		{"File": "o_3.json" }
 	]
 }
-@OUT@/o_1.json 4475
+@OUT@/o_1.json 4479
 {
   "BlastOutput2": {
     "report": {
       "program": "blastx",
-      "version": "BLASTX (LOSAT 0.2.0)",
+      "version": "BLASTX (LOSAT {version})",
       "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
       "search_target": {
         "db": "../db_search/paja"
@@ -155,12 +155,12 @@
   }
 }
 
-@OUT@/o_2.json 14435
+@OUT@/o_2.json 14439
 {
   "BlastOutput2": {
     "report": {
       "program": "blastx",
-      "version": "BLASTX (LOSAT 0.2.0)",
+      "version": "BLASTX (LOSAT {version})",
       "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
       "search_target": {
         "db": "../db_search/paja"
@@ -604,12 +604,12 @@
   }
 }
 
-@OUT@/o_3.json 7029
+@OUT@/o_3.json 7033
 {
   "BlastOutput2": {
     "report": {
       "program": "blastx",
-      "version": "BLASTX (LOSAT 0.2.0)",
+      "version": "BLASTX (LOSAT {version})",
       "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
       "search_target": {
         "db": "../db_search/paja"

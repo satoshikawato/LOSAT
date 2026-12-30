@@ -1,8 +1,8 @@
-# BLASTP (LOSAT 0.2.0)
+# BLASTP (LOSAT {version})
 # Query: AB000011 ps251_290 residues 251-290 of YP_009220601.1 TK-TMK
 # Database: User specified sequence set (Input: )
 # 0 hits found
-# BLASTP (LOSAT 0.2.0)
+# BLASTP (LOSAT {version})
 # Query: AB000011.1 nt251_290 residues 251-290 of YP_009220601.1 TK-TMK
 # Database: User specified sequence set (Input: )
 # Fields: query id, query gi, query acc., query acc.ver, query length, subject id, subject length, q. start, q. end, s. start, s. end, query seq, subject seq, evalue, bit score, score, alignment length, % identity, identical, mismatches, positives, gap opens, gaps, % positives, query/sbjct frames, query frame, sbjct frame, BTOP, subject strand, % query coverage per subject, % query coverage per hsp, % query coverage per uniq subject

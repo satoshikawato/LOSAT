@@ -6,12 +6,12 @@
 		{"File": "o_2.json" }
 	]
 }
-@OUT@/o_1.json 2254
+@OUT@/o_1.json 2258
 {
   "BlastOutput2": {
     "report": {
       "program": "blastn",
-      "version": "BLASTN (LOSAT 0.2.0)",
+      "version": "BLASTN (LOSAT {version})",
       "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
       "search_target": {
         "subjects": [
@@ -78,12 +78,12 @@
   }
 }
 
-@OUT@/o_2.json 1009
+@OUT@/o_2.json 1013
 {
   "BlastOutput2": {
     "report": {
       "program": "blastn",
-      "version": "BLASTN (LOSAT 0.2.0)",
+      "version": "BLASTN (LOSAT {version})",
       "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
       "search_target": {
         "subjects": [

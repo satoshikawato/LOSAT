@@ -8,7 +8,7 @@
   <report>
     <Report>
       <program>psiblast</program>
-      <version>PSIBLAST (LOSAT 0.2.0)</version>
+      <version>PSIBLAST (LOSAT {version})</version>
       <reference>Alejandro A. Sch&amp;auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), &quot;Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements&quot;, Nucleic Acids Res. 29:2994-3005.</reference>
       <search-target>
         <Target>
@@ -708,7 +708,7 @@
   <report>
     <Report>
       <program>psiblast</program>
-      <version>PSIBLAST (LOSAT 0.2.0)</version>
+      <version>PSIBLAST (LOSAT {version})</version>
       <reference>Alejandro A. Sch&amp;auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), &quot;Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements&quot;, Nucleic Acids Res. 29:2994-3005.</reference>
       <search-target>
         <Target>

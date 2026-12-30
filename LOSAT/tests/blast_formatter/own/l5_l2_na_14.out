@@ -9,7 +9,7 @@ xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_
 	<xi:include href="o_1.xml"/>
 </BlastXML2>
 
-@OUT@/o_1.xml 3726
+@OUT@/o_1.xml 3730
 <?xml version="1.0" encoding="US-ASCII"?>
 <BlastOutput2
     xmlns="http://www.ncbi.nlm.nih.gov"
@@ -19,7 +19,7 @@ xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_
   <report>
     <Report>
       <program>blastn</program>
-      <version>BLASTN (LOSAT 0.2.0)</version>
+      <version>BLASTN (LOSAT {version})</version>
       <reference>Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), &quot;A greedy algorithm for aligning DNA sequences&quot;, J Comput Biol 2000; 7(1-2):203-14.</reference>
       <search-target>
         <Target>

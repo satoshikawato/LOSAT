@@ -1,10 +1,10 @@
-# BLASTN (LOSAT 0.2.0)
+# BLASTN (LOSAT {version})
 # Query: AB000011 query one
 # Database: in/vdb/v
 # Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
 # 1 hits found
 AB000011	AB000011.1	97.333	300	8	0	1	300	1	300	4.86e-149	510
-# BLASTN (LOSAT 0.2.0)
+# BLASTN (LOSAT {version})
 # Query: query two
 # Database: in/vdb/v
 # Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score

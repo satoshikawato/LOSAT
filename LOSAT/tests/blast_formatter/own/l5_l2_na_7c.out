@@ -1,8 +1,8 @@
-# BLASTN (LOSAT 0.2.0)
+# BLASTN (LOSAT {version})
 # Query: AB000011 q1 query one
 # Database: User specified sequence set (Input: )
 # 0 hits found
-# BLASTN (LOSAT 0.2.0)
+# BLASTN (LOSAT {version})
 # Query: AB000011.1 q1 query one
 # Database: User specified sequence set (Input: )
 # Fields: query id, query gi, query acc., query acc.ver, query length, subject id, subject length, q. start, q. end, s. start, s. end, query seq, subject seq, evalue, bit score, score, alignment length, % identity, identical, mismatches, positives, gap opens, gaps, % positives, query/sbjct frames, query frame, sbjct frame, BTOP, subject strand, % query coverage per subject, % query coverage per hsp, % query coverage per uniq subject

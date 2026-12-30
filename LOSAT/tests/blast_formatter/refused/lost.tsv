@@ -411,7 +411,6 @@ of7_loc_db_rqb_c_p0	LostSequence
 of6_loc_db_rql2_tx_c	LostSequence
 of6_loc_db_rql2_tx_c_p0	LostSequence
 of7_loc_db_rql2_c_p0	LostSequence
-of6_loc_db_rql2q_tx_c	LostSequence
 of6_loc_db_rql2q_tx_c_p0	LostSequence
 of7_loc_db_rql2q_c_p0	LostSequence
 of6_loc_2db_g	LostSequence
@@ -434,7 +433,6 @@ of6_loc_2db_h1g2_lc_p0	LostSequence
 of6_loc_2db_h1g2_emb	LostSequence
 of6_loc_2db_h1g2_emb_p0	LostSequence
 of6_loc_2db_h1g2_lc_ids	LostSequence
-of6_loc_db_mixalt_e2_sall	LostSequence
 of6_loc_db_mixalt_e2_sall_p0	LostSequence
 of6_m3_gg	LostSequence
 of6_m3_gg_p0	LostSequence
@@ -443,7 +441,6 @@ of7_m3_gg_p0	LostSequence
 of6_m3_gg_h	LostSequence
 of6_m3_gg_h_p0	LostSequence
 of7_m3_gx	LostSequence
-of7_m3_xg	LostSequence
 kbx73_bn_ownref2_np_0	LostSequence
 kbx73_bn_ownref2_np_0h	LostSequence
 kbx73_bn_ownref2_np_0g	LostSequence
@@ -493,7 +490,6 @@ l5_loc_db_av4_17	LostSequence
 l5_loc_db_av4_17sqsr	LostSequence
 l5_loc_db_av4_5	LostSequence
 6hd_l81_0	LostSequence
-nb_aba_x4_1	LostSequence
 kbd4c_tn_mix_0	LostSequence
 kbd4c_tn_mix_1	LostSequence
 kbd4c_tn_mix_3	LostSequence
@@ -614,8 +610,6 @@ e6_bx_x_3	LostSequence
 6i_tnloc_2	LostSequence
 6i_tnloc_3	LostSequence
 6i_tnloc_4	LostSequence
-nb_aba_x4_2na3	LostSequence
-nb_aba_x4_2sh1na2	LostSequence
 scope_before_6	LostSequence
 scope_location_10	LostSequence
 scope_later_6	LostSequence
@@ -626,3 +620,4 @@ scope_unread_6	LostSequence
 scope_release_6	LostSequence
 scope_local_6	LostSequence
 scope_located_6	LostSequence
+of7_m3_xg	LostSequence

@@ -8,7 +8,7 @@
   <report>
     <Report>
       <program>blastp</program>
-      <version>BLASTP (LOSAT 0.2.0)</version>
+      <version>BLASTP (LOSAT {version})</version>
       <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
       <search-target>
         <Target>

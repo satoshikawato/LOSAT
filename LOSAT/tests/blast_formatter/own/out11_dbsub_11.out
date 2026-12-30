@@ -1,6 +1,6 @@
 Blast4-archive ::= {
   request {
-    ident "LOSAT 0.2.0",
+    ident "LOSAT {version}",
     body queue-search {
       program "blastn",
       service "megablast",
@@ -244,7 +244,7 @@ Blast4-archive ::= {
 }
 Blast4-archive ::= {
   request {
-    ident "LOSAT 0.2.0",
+    ident "LOSAT {version}",
     body queue-search {
       program "blastn",
       service "megablast",

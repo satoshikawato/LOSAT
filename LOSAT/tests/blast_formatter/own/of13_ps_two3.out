@@ -6,12 +6,12 @@
 		{"File": "ps_two3.json_2.json" }
 	]
 }
-@OUT@/ps_two3_1.json 26689
+@OUT@/ps_two3_1.json 26693
 {
   "BlastOutput2": {
     "report": {
       "program": "psiblast",
-      "version": "PSIBLAST (LOSAT 0.2.0)",
+      "version": "PSIBLAST (LOSAT {version})",
       "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
       "search_target": {
         "db": "../db_search/paja"
@@ -689,12 +689,12 @@
   }
 }
 
-@OUT@/ps_two3_2.json 26716
+@OUT@/ps_two3_2.json 26720
 {
   "BlastOutput2": {
     "report": {
       "program": "psiblast",
-      "version": "PSIBLAST (LOSAT 0.2.0)",
+      "version": "PSIBLAST (LOSAT {version})",
       "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
       "search_target": {
         "db": "../db_search/paja"

@@ -11,7 +11,7 @@ xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_
 	<xi:include href="o_3.xml"/>
 </BlastXML2>
 
-@OUT@/o_1.xml 6266
+@OUT@/o_1.xml 6270
 <?xml version="1.0" encoding="US-ASCII"?>
 <BlastOutput2
     xmlns="http://www.ncbi.nlm.nih.gov"
@@ -21,7 +21,7 @@ xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_
   <report>
     <Report>
       <program>blastx</program>
-      <version>BLASTX (LOSAT 0.2.0)</version>
+      <version>BLASTX (LOSAT {version})</version>
       <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
       <search-target>
         <Target>
@@ -174,7 +174,7 @@ xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_
   </report>
 </BlastOutput2>
 
-@OUT@/o_2.xml 19117
+@OUT@/o_2.xml 19121
 <?xml version="1.0" encoding="US-ASCII"?>
 <BlastOutput2
     xmlns="http://www.ncbi.nlm.nih.gov"
@@ -184,7 +184,7 @@ xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_
   <report>
     <Report>
       <program>blastx</program>
-      <version>BLASTX (LOSAT 0.2.0)</version>
+      <version>BLASTX (LOSAT {version})</version>
       <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
       <search-target>
         <Target>
@@ -638,7 +638,7 @@ xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_
   </report>
 </BlastOutput2>
 
-@OUT@/o_3.xml 9487
+@OUT@/o_3.xml 9491
 <?xml version="1.0" encoding="US-ASCII"?>
 <BlastOutput2
     xmlns="http://www.ncbi.nlm.nih.gov"
@@ -648,7 +648,7 @@ xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_
   <report>
     <Report>
       <program>blastx</program>
-      <version>BLASTX (LOSAT 0.2.0)</version>
+      <version>BLASTX (LOSAT {version})</version>
       <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
       <search-target>
         <Target>

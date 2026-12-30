@@ -741,18 +741,11 @@ const OIDLIST_ROWS: &[(&str, &str, &str, &str)] = &[
 /// The `OIDLIST` value of `tests/db_search/oidlist/{n,p}_miss{,l}` (make_oidlist.py `MISSING`).
 const MISSING_OIDLIST: &str = "/losat-oidlist-fixture-missing/none.msk";
 
-/// The bytes of a file of `refused/`, whose `(LOSAT {version})` stands for this LOSAT's version.
+/// The bytes of a file of `refused/` or `own/`, whose `LOSAT {version}` stands for this LOSAT's
+/// version.
 fn of_this_version(bytes: Vec<u8>) -> Vec<u8> {
-    const MARK: &[u8] = b"(LOSAT {version})";
-    match bytes.windows(MARK.len()).position(|word| word == MARK) {
-        Some(at) => [
-            &bytes[..at],
-            losat::wording::REPORT_VERSION.as_bytes(),
-            &bytes[at + MARK.len()..],
-        ]
-        .concat(),
-        None => bytes,
-    }
+    let version = losat::wording::REPORT_VERSION.trim_matches(['(', ')']);
+    replaced(&bytes, b"LOSAT {version}", version.as_bytes())
 }
 
 /// NCBI's stdout, stderr and exit status for the row `name` of `program`, as frozen; the standard
@@ -798,11 +791,11 @@ fn own_row(program: &str, name: &str) -> Option<Streams> {
     let status = fs::read_to_string(file("rc")).ok()?;
     let losat = format!("\tCL:{} blast_formatter ", env!("CARGO_BIN_EXE_losat"));
     let out = map_sections(&fs::read(file("out")).unwrap(), |part| {
-        replaced(part, b"\tCL:@BLAST_FORMATTER@ ", losat.as_bytes())
+        of_this_version(replaced(part, b"\tCL:@BLAST_FORMATTER@ ", losat.as_bytes()))
     });
     Some((
         out,
-        fs::read(file("err")).unwrap(),
+        of_this_version(fs::read(file("err")).unwrap()),
         status.trim().parse().unwrap(),
     ))
 }
@@ -1803,6 +1796,14 @@ static REFUSED_ROWS: &[RefusedRow] = &[
     // two) and the first of a later hit, at -outfmt 1: NCBI's `CAlnMix` makes one sequence of it
     // whichever hit shows it, whose first row is its longer segment (the later hit's), where
     // LOSAT's rows are per hit (line DBID #1936 fix 17, review 17 B1).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "nb_aba_x4_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
+    },
     RefusedRow {
         program: "blast_formatter",
         name: "nb_aba_jh2_1",

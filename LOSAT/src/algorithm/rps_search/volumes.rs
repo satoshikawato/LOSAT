@@ -6,6 +6,8 @@
 //! for, the merge of the volumes' results and their ordinal ids for the reports. One owner for
 //! both programs (review A of PS12a, N3).
 
+use std::sync::Arc;
+
 use anyhow::{bail, Result};
 
 use crate::algorithm::blastp::hsp::BlastpHitList;

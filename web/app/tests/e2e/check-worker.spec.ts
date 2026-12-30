@@ -212,8 +212,11 @@ for (const isolated of [true, false]) {
 test('200 files given together are all checked, and one worker is left', async ({ page, site }) => {
   site.release();
   await open(page, site.origin);
-  await openFiles(page, 'subject', Array.from({ length: 200 }, (_, i) => ({ name: `s${i}.fna`, text: `>s${i}\n${'ACGTTGCA'.repeat(125)}\n` })));
-  await expect(page.locator('[data-testid^="subject-source-"][data-check="ok"]')).toHaveCount(200);
+  const files = Array.from({ length: 200 }, (_, i) => ({ name: `s${i}.fna`, mimeType: 'text/plain', buffer: Buffer.from(`>s${i}\n${'ACGTTGCA'.repeat(125)}\n`) }));
+  await page.getByTestId('subject-files').setInputFiles(files);
+  // One wait for all: `openFiles` asks the page three times for each file, which took longer than the checks did on a loaded computer.
+  const accepted = page.locator('[data-testid^="subject-source-"][data-check="ok"]');
+  await withStepTime(2 * SOURCE_READ_TIMEOUT, () => expect(accepted).toHaveCount(files.length, { timeout: 2 * SOURCE_READ_TIMEOUT }));
   await expect.poll(() => checkWorkers(page)).toHaveLength(1);
 });
 

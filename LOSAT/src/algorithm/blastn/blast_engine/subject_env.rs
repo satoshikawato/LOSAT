@@ -453,8 +453,9 @@ fn subject_schedule(inputs: &ScheduleInputs<'_>) -> SubjectSchedule {
     // EXPERIMENT (LOSAT_X_BNFEWSUBJ, x_few_subj.rs): whether the seed stage's strips would take a
     // chunk (masked or not) of this search that one subject's owner searches on this thread's
     // pool, and with it which subjects are searched alone, in the shape of a one-subject search
-    // (all of them: `use_parallel` false, the subjects one at a time). A batch split into query chunks has no lookup table
-    // here (its traceback only), so it keeps its shape; each query chunk's call decides for itself.
+    // (all of them: `use_parallel` false, the subjects one at a time). A batch split into query
+    // chunks has no lookup table here (its traceback only), so it keeps its shape; each query
+    // chunk's call decides for itself.
     // Not a database searched with a MegaBLAST index, whose seeds take the place of the scan, nor
     // one with `-db_hard_mask`, whose chunks are the ranges between the masks: the lengths of its
     // sequences say nothing of them.

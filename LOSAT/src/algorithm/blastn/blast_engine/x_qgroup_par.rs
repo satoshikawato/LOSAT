@@ -30,7 +30,7 @@
 //!
 //! With the switch on and a search pool of two or more threads (`subject_env`'s `x_qgroup_batch`):
 //! - Preliminary stage of a subject that its owner searches while the other threads have nothing to
-//!   do (`!use_parallel`: one subject, or several one at a time under LOSAT_X_BNFEWSUBJ; one chunk
+//!   do (`!use_parallel`: one subject, or one searched alone under LOSAT_X_BNFEWSUBJ; one chunk
 //!   at a time): per query from its first hit. `prelim_hsp_list::sort_ungapped_hits_for_gapped`
 //!   splits the chunk's ungapped hits by query in the order the seed stage saved them;
 //!   `prelim_hsp_list::gapped_hsp_list` sorts each query's hits with the batch's comparator
@@ -40,7 +40,7 @@
 //!   after it (unchanged) gives the serial `chunk_prelim_hits` element for element: the merge of a
 //!   subject's chunks and `-subject_besthit` see the same list.
 //! - Every other preliminary stage, with LOSAT_X_BNQGANY (on unless `=0`): the subjects that the
-//!   pool searches in parallel (`use_parallel`: several sequences or records, none dominant) and the
+//!   pool searches in parallel (`use_parallel`: of several sequences or records) and the
 //!   chunks of a long subject searched as tasks. The stage asks for a thread of the pool that has
 //!   nothing to do (`x_ask.rs`), first while it numbers its hits, before it sorts them: when one
 //!   came by then, the stage runs per query from its first hit, as above. Otherwise it is the owner

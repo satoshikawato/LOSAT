@@ -30,7 +30,7 @@
 //! megablast table (one or two templates), `window_size > 0` (two hits), the diagonal hash
 //! (query block longer than 8000), `scan_range == 0`, no small-query word extension, no debug,
 //! trace or window diagnostics, a subject searched by the owner of a pool of two threads or
-//! more by itself (one subject, or several one at a time under LOSAT_X_BNFEWSUBJ), or with
+//! more by itself (one subject, or one searched alone under LOSAT_X_BNFEWSUBJ), or with
 //! LOSAT_X_BNDCONE by a search on one thread (no pool: the strips are scanned and folded in
 //! order on that thread). A masked subject is scanned in its `seq_ranges` as the reference
 //! scans it, the words of each range with that range's `s_range`. A contiguous table in

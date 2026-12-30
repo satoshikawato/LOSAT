@@ -34,7 +34,7 @@
 //! (query longer than 8000), `window_size == 0` (one hit), `scan_range == 0`, a contiguous
 //! megablast table, no small-query word extension, no debug, trace or window diagnostics, a
 //! subject (masked or not: the strips cover its scan ranges, `plan_strips`) searched by the owner of a pool of two threads or more by itself
-//! (one subject, or several one at a time under LOSAT_X_BNFEWSUBJ).
+//! (one subject, or one searched alone under LOSAT_X_BNFEWSUBJ).
 //! A chunk with a discontiguous megablast table goes to the child module `disc`
 //! (`x_pair_seed_disc.rs`, LOSAT_X_PAIRPARDISC: the two-hit stage of dc-megablast on the same
 //! strips, with its own switches; LOSAT_X_PAIRPARDISCARR: the same with the diagonal array).
@@ -493,8 +493,8 @@ pub(super) fn wants(
 /// stage never runs): `chunk_free_scope` for a contiguous table, with LOSAT_X_PAIRPARDISC on for
 /// a discontiguous table, or for a discontiguous
 /// table with the diagonal array the scope of `disc::in_scope_array` with LOSAT_X_PAIRPARDISCARR
-/// on. LOSAT_X_BNFEWSUBJ (`x_few_subj.rs`) reads it before it gives a search the shape of a
-/// one-subject search. (A chunk without a pool is not asked here: for a discontiguous table
+/// on. LOSAT_X_BNFEWSUBJ (`x_few_subj.rs`) reads it before it asks which subjects to
+/// search alone. (A chunk without a pool is not asked here: for a discontiguous table
 /// LOSAT_X_BNDCONE decides in `disc::run` and `disc::run_array`.)
 pub(super) fn takes_owner_chunks(
     two_stage: Option<&TwoStageLookup>,
@@ -1557,7 +1557,7 @@ fn seed_stage_of(
     // partition: `PART_AHEAD_PER_THREAD` of `PART_STRIPS_PER_THREAD` strips per thread, 1/32 of a
     // chunk's seeds (as `disc`), where 2 of 8 per thread held a quarter (blastn of the Sakai
     // genome against MG1655, 30 M seeds, at 4 threads: about +70 MiB over the search without
-    // strips; LOSAT_X_BNFEWSUBJ gives that shape to searches of two subjects or more).
+    // strips; LOSAT_X_BNFEWSUBJ gives that shape to subjects among others too).
     let strips_per_thread = if fold_part.is_some() {
         PART_STRIPS_PER_THREAD
     } else {

@@ -468,7 +468,7 @@ impl Db {
 }
 
 /// LC738868 in four records of 76,502 letters (a `-subject` file): near-equal lengths, so that at
-/// 4 threads the pool searches them in parallel (not one at a time under LOSAT_X_BNFEWSUBJ).
+/// 4 threads the pool searches them in parallel (none alone under LOSAT_X_BNFEWSUBJ).
 fn four_records() -> Queries {
     let genome = letters("LC738868.fasta");
     let records: Vec<(String, Vec<u8>)> = genome

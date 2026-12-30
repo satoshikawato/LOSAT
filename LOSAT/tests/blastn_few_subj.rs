@@ -22,9 +22,10 @@
 //! bases: two chunks of `MAX_DBSEQ_LEN`), written per call.
 //!
 //! The databases (`dominant_database`, `sequences_apart`) hold one or two long sequences and short
-//! ones, and are searched with the hit-dense queries of `tests/fixtures/diag_history/` too, on which a sequence searched
-//! by a worker of the pool makes other decisions than the one-thread table's and is searched again
-//! (`tests/blastn_diag_history.rs`): the searches without the switch take that path.
+//! ones, and are searched with the hit-dense queries of `tests/fixtures/diag_history/` too, on which
+//! a sequence searched by a worker of the pool makes other decisions than the one-thread table's and
+//! is searched again (`tests/blastn_diag_history.rs`): the searches without the switch take that
+//! path.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -253,9 +254,9 @@ fn check(subject: &Path, task: &str, threads_and_strips: &[(u32, bool)]) {
     assert_eq!(strip_chunks(&stderr), 0, "{task} threads {most} {OFF:?}");
 }
 
-// Two subjects of about 300 kb each (the longest unit 306,008 of 606,010 letters): the subjects one
-// at a time from 4 threads on (Ŝ(4) 2.5 for dc-megablast, 2.0 for megablast, 2.9 for blastn); at 2
-// and 3 threads (Ŝ(2) 1.7 and 1.5) they stay tasks of the pool.
+// Two subjects of about 300 kb each (the longest unit 306,008 of 606,010 letters): the longest
+// alone from 4 threads on (Ŝ(4) 2.5 for dc-megablast, 2.0 for megablast, 2.9 for blastn), and then
+// the other, the last one left; at 2 and 3 threads (Ŝ(2) 1.7 and 1.5) both stay tasks of the pool.
 #[test]
 fn two_subjects_dc_megablast() {
     check(
@@ -306,7 +307,7 @@ fn lowercase_stretches(letters: &str) -> String {
 
 // With `-lcase_masking` the rule gives masked subjects the shape too (the strips cover a masked
 // chunk's scan ranges): lowercase stretches in both subjects, which change the report, and at 4
-// threads the subjects one at a time with strips and the one-thread report, as without the switch.
+// threads each subject alone with strips and the one-thread report, as without the switch.
 #[test]
 fn lowercase_masking_takes_the_shape_too() {
     let subject = subject_file(&[
@@ -379,7 +380,7 @@ fn a_short_query_takes_the_shape_with_the_diagonal_array() {
 }
 
 // Both shapes in one search: the 5.2 Mb record (two chunks) and LC738869, three units: at 4 threads
-// the subjects one at a time and the long subject's chunks one at a time, every chunk with strips;
+// each subject alone and the long subject's chunks one at a time, every chunk with strips;
 // each later chunk's partitioned fold starts from the diagonal hash that the chunks before it
 // filled (one scratch for the whole loop, as at one thread).
 #[test]

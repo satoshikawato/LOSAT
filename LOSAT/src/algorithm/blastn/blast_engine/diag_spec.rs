@@ -124,9 +124,9 @@
 //! segment starts when every sequence before it has been handed over, so the lengths there are
 //! known. A sequence that is searched alone is a segment of its own, so it is always searched on the
 //! one-thread table, as the strips folds of its seed stage need it, and the next segment's checks go
-//! on from the lengths after it. For the same reason the first chunk of a long subject's chunk batch is searched on the history of the
-//! subject's own table, when that table has it. Both hand over the lengths after them
-//! (`HandOver::After`).
+//! on from the lengths after it. For the same reason the first chunk of a long subject's chunk
+//! batch is searched on the history of the subject's own table, when that table has it. Both
+//! hand over the lengths after them (`HandOver::After`).
 //!
 //! A worker's long sequence is checked at the merge of its first chunk batch already, when every
 //! sequence before it has been handed over by then (`HandedOver`, `take_over`): the merge goes on
@@ -163,8 +163,8 @@
 //! Where it is used: the sequences of a database and the subjects of a subject set that the pool's
 //! workers search (`subject_passes.rs`, `OrdinalOwner`; one that LOSAT_X_BNFEWSUBJ's rule,
 //! `x_few_subj.rs`, searches alone is handed over with them, from the one-thread table; a search
-//! whose subjects are all alone is the one-thread loop and hands nothing over), and the chunk batches of a long
-//! subject (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
+//! whose subjects are all alone is the one-thread loop and hands nothing over), and the chunk
+//! batches of a long subject (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
 //! batches' chunks over with its own (`append_spec_chunks`) when it did not take the history over
 //! (`take_over`). A second scan and a search again run on the thread that hands over, chunk after
 //! chunk. The one-hit strips folds (`x_pair_seed.rs`, `x_pair_seed_na.rs`, `x_pair_seed_part.rs`)

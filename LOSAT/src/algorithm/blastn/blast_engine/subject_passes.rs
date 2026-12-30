@@ -1014,7 +1014,8 @@ impl SubjectPasses<'_> {
             state
         };
         // The segment's first sequence is searched on the one-thread table, which is known
-        // there (`DiagHashTable::begin_first`), unless the database index leaves it out: no search of it runs.
+        // there (`DiagHashTable::begin_first`), unless the database index leaves it out: no search
+        // of it runs.
         let is_first = |ordinal: u32| {
             ordinal == span.first
                 && self
@@ -1204,7 +1205,7 @@ impl SubjectPasses<'_> {
             }
             SubjectSource::Database(database) => {
                 // The listed sequences are tasks of the pool in every parallel search, also where the
-                // preliminary stage took the sequences one at a time (LOSAT_X_BNFEWSUBJ,
+                // preliminary stage searched sequences alone (LOSAT_X_BNFEWSUBJ,
                 // `x_few_subj.rs`): the traceback reads no diagonal table and has no strips.
                 let (parallel_pool, parallel) = (
                     self.prelim_batch.parallel_pool,

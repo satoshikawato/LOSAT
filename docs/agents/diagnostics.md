@@ -1853,33 +1853,37 @@ Rebuilding less:
   the new binary and its `=0`). Callgrind of mlst's search: the steps of the pairs 708 M -> 489 M instructions.
 - `LOSAT_X_BNFEWSUBJ=1` (BLASTN `-subject` and `-db`, every task whose seed stage has strips (PAIRPAR,
   `LOSAT_X_PAIRPARDISC`, `LOSAT_X_PAIRPARDISCARR`), speed; in the strict set from the pull request that added it
-  (perf/bn-few-subj, evidence at the end of this entry): on unless it is `0`;
-  acts only on a pool of 2+ threads) a search whose longest work unit is a large part of its letters searches
-  its subjects one at a time on the whole pool, and a subject's batch of chunks the same way its chunks one at a time, so
-  that the seed stage scans each chunk in strips (`blastn/blast_engine/x_few_subj.rs`, exactness argument in its
-  header). Without it a search of two subjects or more searches each subject as one task of the pool, and a subject of
-  two 5 Mb chunks or more (`MAX_DBSEQ_LEN`) its chunks as tasks, both without strips: the Sakai genome against MG1655 and
-  its 92 kb plasmid scanned MG1655 on one thread. The rule: the longest unit's letters x S^(p) > all the letters, the
-  unit a subject up to 5 Mb (subjects) or a chunk with its overlap (a batch), S^(p) per kind of table at the largest of
-  2 / 4 / 8 / 16 threads not above p: dc-megablast 1.7 / 2.5 / 3.2 / 3.4, blastn 1.7 / 2.9 / 4.1 / 4.7, any other
-  task 1.5 / 2.0 / 2.5 / 2.7 (the lowest one-thread / new-shape wall the probe below measured, floored to tenths;
-  integers in tenths). A masked subject (`-lcase_masking`, `-db_soft_mask`) follows the same rule. A database counts the
-  sequences that the search includes, with lengths from its index; it keeps the pool's tasks with `-db_hard_mask` (its
-  work units are the ranges between the masks) and with a MegaBLAST index (its seeds take the place of the scan), and its
-  traceback stays a task of the pool per listed sequence. For a database the shape also spares the second search of a
-  sequence whose diagonal decisions the hand-over refuses (`diag_spec.rs`). The
-  new shape is the one of a one-subject search (strips, `LOSAT_X_QGROUPPAR`, the speculative traceback), and the
-  subjects reach `sink` in OID order in both shapes. It has no shadow of its own (it only chooses between
-  two shapes with the same bytes). Memory: the shape holds one chunk's seed stage on
-  the whole pool. The pull request that added the switch also cut the one-hit strips of `LOSAT_X_PAIRPARFOLD` to 64
-  per thread with a look-ahead of 2 per thread (about 1/32 of a chunk's seeds, as dc-megablast's; before 8 / 2, a
-  quarter), for every search and not under this switch (`=0` keeps them). That also lowers one-subject blastn (Sakai
-  against MG1655 alone at 16 threads 282 -> 213 MiB median, at 4 threads 193 -> 151; NCBI 192 MiB) at x0.95-1.00 of
-  the time. Test: `LOSAT/tests/blastn_few_subj.rs`.
+  (perf/bn-few-subj, evidence at the end of this entry): on unless it is `0`; acts only on a pool of 2+ threads) a
+  subject whose longest work unit is a large part of the letters of the subjects no longer than it is searched alone on
+  the whole pool, and a subject's batch of chunks the same way its chunks one at a time, so that the seed stage scans
+  each chunk in strips (`blastn/blast_engine/x_few_subj.rs`, exactness argument in its header); the other subjects stay
+  tasks of the pool. Without it a search of two subjects or more searches each subject as one task of the pool, and a
+  subject of two 5 Mb chunks or more (`MAX_DBSEQ_LEN`) its chunks as tasks, both without strips: the Sakai genome
+  against MG1655 and its 92 kb plasmid scanned MG1655 on one thread. The rule, asked of the longest subject first, then
+  of the next longest among those left, until it fails: the longest unit's letters x S^(p) > all the letters left (a
+  batch of chunks is asked once), the unit a subject up to 5 Mb (subjects) or a chunk with its overlap (a batch), S^(p)
+  per kind of table at the largest of 2 / 4 / 8 / 16 threads not above p: dc-megablast 1.7 / 2.5 / 3.2 / 3.4, blastn 1.7
+  / 2.9 / 4.1 / 4.7, any other task 1.5 / 2.0 / 2.5 / 2.7 (the lowest one-thread / new-shape wall the probe below
+  measured, floored to tenths; integers in tenths). A masked subject (`-lcase_masking`, `-db_soft_mask`) follows the
+  same rule. A database counts the sequences that the search includes, with lengths from its index; it keeps the pool's
+  tasks with `-db_hard_mask` (its work units are the ranges between the masks) and with a MegaBLAST index (its seeds
+  take the place of the scan), and its traceback stays a task of the pool per listed sequence, as does that of a subject
+  set with tasks beside the subjects searched alone. The preliminary stage runs in segments, in ordinal order: the tasks
+  before a subject that is searched alone, that subject, the tasks after it. A subject searched alone starts from the
+  one-thread diagonal table, so it is never searched a second time for the hand-over's check (`diag_spec.rs`). Its
+  search is that of a one-subject search (strips, `LOSAT_X_QGROUPPAR`; with every subject alone the speculative
+  traceback too), and the subjects reach `sink` in OID order in every shape. It has no shadow of its own (it only
+  chooses between two shapes with the same bytes). Memory: the shape holds one chunk's seed stage on the whole pool. The
+  pull request that added the switch also cut the one-hit strips of `LOSAT_X_PAIRPARFOLD` to 64 per thread with a
+  look-ahead of 2 per thread (about 1/32 of a chunk's seeds, as dc-megablast's; before 8 / 2, a quarter), for every
+  search and not under this switch (`=0` keeps them). That also lowers one-subject blastn (Sakai against MG1655 alone at
+  16 threads 282 -> 213 MiB median, at 4 threads 193 -> 151; NCBI 192 MiB) at x0.95-1.00 of the time. Test:
+  `LOSAT/tests/blastn_few_subj.rs`.
   Measured on the workstation (node 1; 16 / 8 / 4 / 2 booked cores with their siblings idle, a 3 s warm-up before each
   run, rotated order; every output equal to NCBI 2.17.0 `-subject`; line G `results/g4probe/ab.tsv` (the shape forced
   for any 2+ subjects or chunks, exp/bn-few-subj-force 80fca36a, 3 timed pairs) and `results/g4conf2/ab.tsv` (this
-  binary, 8 timed pairs)), the Sakai genome (5.5 Mb) as the query, with the switch against `LOSAT_X_BNFEWSUBJ=0`:
+  binary, 8 timed pairs)), when the rule was asked once per search and gave every subject the same shape, the Sakai
+  genome (5.5 Mb) as the query, with the switch against `LOSAT_X_BNFEWSUBJ=0`:
   against MG1655 + pO157 dc-megablast 1.88 -> 0.51 s at 16 threads (x0.271; NCBI 8.55 s), x0.330 / 0.485 / 0.716 at 8 /
   4 / 2; blastn 4.66 -> 1.40 s (x0.303; NCBI 22.17 s), x0.349 / 0.476 at 8 / 4; megablast 0.34 -> 0.25 s (x0.735; NCBI
   1.41 s), x0.911 at 2; against EDL933 (5.53 Mb, two chunks) dc-megablast x0.423 / 0.456 / 0.565 / 0.778 at 16 / 8 / 4 /
@@ -4436,7 +4440,7 @@ Scheduling (each value computed by one thread with the original function; order 
   counts or `BLEMIR_DEBUG`; the serial `in_pool == false` branch of the fill stays for the unit
   tests). (2) The one-hit seed stage of a subject chunk with the diagonal hash (query block over 8000
   letters, `window_size` 0, `scan_range` 0, contiguous megablast table, unmasked subject, one
-  subject at a time on the owner (several one at a time under `LOSAT_X_BNFEWSUBJ`), no small-query
+  subject at a time on the owner (one subject, or one searched alone under `LOSAT_X_BNFEWSUBJ`), no small-query
   word extension, no debug or trace): the subject scan grid is cut into strips that the pool threads
   scan (lookup chains and word extension), and the owner thread folds the strips in scan order
   through a copy of the diagonal-hash code (`blastn/blast_engine/x_pair_seed.rs`). Anything else
@@ -5906,7 +5910,7 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.922, of 31,168 x0.949 / x0.974; max RSS within 3 MiB.
 - `LOSAT_X_QGROUPPAR=1` (in the strict set since 2026-10-19 (perf/bn-query-groups, evidence at the end of this entry): on unless it is `0`)
   BLASTN, every task, two or more threads, a subject that its owner searches while the pool has nothing else (one
-  subject, or several one at a time under `LOSAT_X_BNFEWSUBJ`; every other subject: `LOSAT_X_BNQGANY` below): the
+  subject, or one searched alone under `LOSAT_X_BNFEWSUBJ`; every other subject: `LOSAT_X_BNQGANY` below): the
   preliminary gapped loop of a subject chunk and the traceback of the subject run per query on the search pool instead
   of on the thread
   that owns the subject over all queries in one order (`blastn/blast_engine/x_qgroup_par.rs`, dispatched in

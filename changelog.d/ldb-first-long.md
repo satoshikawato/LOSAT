@@ -1,3 +1,4 @@
-- `blastn`, `megablast` and `dc-megablast` searches with two threads or more against a database in which one sequence
-  holds most of the letters (a genome and its plasmids, a chromosome and a few short contigs) are faster: all threads
-  now work on the long sequence together, where one thread searched it, sometimes twice. Reports do not change.
+- `blastn`, `megablast` and `dc-megablast` searches with two threads or more are faster where a few sequences hold most
+  of the letters of the database (a genome and its plasmids, a chromosome and many short contigs): all threads now work
+  on each long sequence together, where one thread searched it, sometimes twice, and then share out the short ones. A
+  `-subject` search of a long record beside many short ones is faster too. Reports do not change.

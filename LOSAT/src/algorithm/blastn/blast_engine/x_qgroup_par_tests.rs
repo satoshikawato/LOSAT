@@ -898,8 +898,8 @@ mod whole_searches {
 
     const CUTS: [usize; 8] = [BEFORE_SORT, 0, 1, 2, 7, 31, 32, 33];
 
-    /// `-subject` with four records that the pool searches in parallel (near-equal lengths, so not
-    /// one at a time under LOSAT_X_BNFEWSUBJ, whose stages are never cut).
+    /// `-subject` with four records that the pool searches in parallel (near-equal lengths, so none
+    /// is searched alone under LOSAT_X_BNFEWSUBJ, whose stages are never cut).
     #[test]
     fn subjects_searched_in_parallel_cut_at_any_hit_give_one_threads_report() {
         let (queries, subjects) = queries_and_subjects();

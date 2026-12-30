@@ -51,7 +51,10 @@ pub(crate) struct RpsTraceback<'a> {
     pub(crate) x_drop_final: i32,
     /// The set-ups of the batches that read a moved one (`RpsRun::traceback_set_ups`).
     pub(crate) set_ups: Vec<MovedSetUp>,
-    /// `kbp_gap_std` (BLOSUM62 11/1's table values), whose K each list replaces.
+    /// The `.aux` matrix (`RpsRun::matrix`).
+    pub(crate) matrix: crate::config::ScoringMatrix,
+    /// `kbp_gap_std` (the table's values of the `.aux` matrix and gap costs), whose K each list
+    /// replaces.
     pub(crate) gapped: KarlinParams,
     /// `hit_options->expect_value`.
     pub(crate) expect_value: f64,
@@ -406,8 +409,7 @@ impl RpsTraceback<'_> {
                         gap_extend: self.gap_extend,
                         x_drop_final,
                         contained_before: true,
-                        // rpsblast's and rpstblastn's databases are BLOSUM62's (the others are refused).
-                        matrix: crate::config::ScoringMatrix::Blosum62,
+                        matrix: self.matrix,
                         reads: Some(&reads),
                     },
                     hsps,
@@ -418,7 +420,10 @@ impl RpsTraceback<'_> {
             } else {
                 let profile_rows = profile.rows(self.rows, self.row_after(), self.alphabet)?;
                 if !rps_rescale_pssm(
-                    self.scale,
+                    (
+                        crate::stats::lookup_protein_params_ungapped(self.matrix).lambda,
+                        self.scale,
+                    ),
                     &probabilities,
                     &profile_rows,
                     self.alphabet,
@@ -441,8 +446,7 @@ impl RpsTraceback<'_> {
                         gap_extend: self.gap_extend,
                         x_drop_final,
                         contained_before: false,
-                        // rpsblast's and rpstblastn's databases are BLOSUM62's (the others are refused).
-                        matrix: crate::config::ScoringMatrix::Blosum62,
+                        matrix: self.matrix,
                         reads: Some(&reads),
                     },
                     hsps,

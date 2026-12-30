@@ -153,6 +153,14 @@ impl Default for PssmVersions {
 }
 
 impl PssmVersions {
+    /// The streams of the library's batches (`pssm_save::AsciiStream::of_batches`).
+    pub(crate) fn of_batches() -> Self {
+        Self {
+            ascii_stream: super::pssm_save::AsciiStream::of_batches(),
+            ..Self::default()
+        }
+    }
+
     /// The deletion of the run's `-out_ascii_pssm` stream by the command line's application
     /// object after a run that ended without an error (`pssm_save::AsciiStream::end`): `Err`
     /// (`BLAST failed to write output`, exit status 6) where a save of the run failed.

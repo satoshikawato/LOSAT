@@ -116,7 +116,7 @@ rules are in `LOSAT/tests/check_review_record.py`; it can be run from a branch:
   marking the PR ready starts the whole set on its head) when a changed path matches the `pattern` of
   its `changes` job (`web/**`, the engine's sources and build inputs, and the Web tests' inputs; its
   `adapter` job also on `LOSAT/tests/**`). `rust` takes 10-12 minutes (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
-  `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` 12-14, `fast output regressions`
+  `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` about 42 (2026-12-29/30), `fast output regressions`
   up to about 13 with all programs, the others less. To run the Web jobs on a draft or on a
   branch without a PR: `gh workflow run web.yml --ref <branch>` (the branch must
   contain dev of 2026-11-12 or later, whose web.yml has that trigger). A PR into
@@ -159,8 +159,12 @@ rules are in `LOSAT/tests/check_review_record.py`; it can be run from a branch:
 - The promotion PR (`promote/<date>` to `main`) is opened as a draft, and the Owner marks it ready;
   it merges by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or
   more files, a maintainer merges it or dispatches Auto-merge).
-- A PR that changes agent instructions, skills, settings, product decisions (`docs/product_decisions/`),
-  or `AGENTS.md` waits for the Owner's merge.
+- A PR that changes agent instructions, skills, settings or `AGENTS.md` waits for the Owner's merge.
+  So does one whose entry in `docs/product_decisions/` decides what the Owner has not decided: a
+  non-identical mode, a speed switch under a rule, a change of an Owner's decision on a named case
+  that the records on dev do not mark as superseded, or a bug of NCBI's that the reviewer doubts.
+  An entry that records what is decided, or a proven bug of NCBI's (`AGENTS.md` rule 3), merges by
+  auto-merge.
 
 ## After the merge
 

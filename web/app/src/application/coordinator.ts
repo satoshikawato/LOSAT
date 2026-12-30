@@ -13,6 +13,7 @@
 // included records with their IDs and lengths, which the engine checks at `register`.
 import {
   ARCHIVE_STREAM,
+  countsEnds,
   failureText,
   recordKeys,
   WINDOW_MASKER_FLAG,
@@ -47,6 +48,7 @@ import {
   type ValidationResult,
 } from 'losat/ports';
 import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv, type CommandInputs } from '../domain/argv';
+import { changedFileMessage } from '../domain/chosen-file';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
 import {
   archiveFileName,
@@ -65,10 +67,12 @@ import {
 } from '../domain/output-format';
 import {
   isTerminal,
-  type ConffileSnapshot,
+  type CountsSnapshot,
   type DatabaseSnapshot,
   type InputPart,
   type InputSnapshot,
+  type NamedFileSnapshot,
+  type OptionFileSnapshot,
   type QueryFileSnapshot,
   type RunRecord,
   type RunSnapshot,
@@ -77,6 +81,7 @@ import {
   type ToolOutputEntry,
   type ToolRunRecord,
   type ToolRunSnapshot,
+  searchedProgram,
 } from '../domain/run';
 import { databaseFilesHaveIds, primaryBlastDb } from '../domain/blast-db';
 import {
@@ -94,6 +99,7 @@ import {
   type DatabaseSequences,
   type MadeFile,
 } from '../domain/database-letters';
+import { programOfReport } from '../domain/programs';
 import { tarArchive } from '../domain/tar';
 import { negativeList } from '../domain/made-seqids';
 import {
@@ -112,7 +118,7 @@ import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
-import { registryName, unreadableConffile } from './conffile';
+import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyName, unreadableFile } from './conffile';
 import { BlastdbcmdRefusal, BlastdbcmdTooLarge, readDatabaseRuns, type DatabaseOutput } from './database-reading';
 import { archiveOf, formatSourceOf, isToolRun, keptOutputOf, type ArchiveProblem, type RunArchive } from './run-kept';
 import type { SessionFiles } from './session-files';
@@ -149,6 +155,8 @@ export interface SearchRequest {
   readonly query?: SequenceInput;
   /** File-based query metadata (`-in_pssm` or `-in_msa`); when present, `query` is omitted and `files` mounts the query file. */
   readonly queryFile?: QueryFileSnapshot;
+  /** Metadata of the files of the program's own options (`-phi_pattern`), which `files` mounts. */
+  readonly optionFiles?: readonly OptionFileSnapshot[];
   /** FASTA subject input (`-subject`); omitted when searching a local BLAST database (`database`). */
   readonly subject?: SequenceInput;
   /** Local BLAST database metadata (`-db`); when present, `subject` is omitted and `files` mounts the database folder. */
@@ -177,6 +185,8 @@ export interface SearchRequest {
    * the name that the engine's start reads of the argv. Not used by an argv without `-conffile`.
    */
   readonly conffile?: File;
+  /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
+  readonly strategy?: File;
 }
 
 export interface ToolDirectoryFile {
@@ -270,9 +280,21 @@ export interface MaskDataHandover {
 export interface SessionArchiveEntry {
   readonly runId: string;
   readonly runNumber: number;
-  readonly program: ProgramId;
+  /** The program that searched (`searchedProgram`); undefined where nothing tells it. */
+  readonly program: ProgramId | undefined;
   readonly name: string;
 }
+
+/**
+ * What the engine says of the -outfmt of the program that searched in `run` (`searchedProgram`), once it is read. While nothing
+ * tells that program, or for a run that named none, the argv's program stands for it.
+ */
+export function outfmtsOfRun(outfmts: AppState['outfmts'], run: RunView): ProgramOutfmts | undefined {
+  return outfmts?.[searchedProgram(run) ?? run.snapshot.program];
+}
+
+/** The bytes of a report in which `programOfReport` looks for the program: past the head of a page of -html. */
+const REPORT_START_BYTES = 1024;
 
 /**
  * What blast_formatter is given beside the archive of a search (WUX-3 design §5.2), under the names that the search gave
@@ -293,8 +315,8 @@ export function sessionArchiveOf(run: AnyRunView): SessionArchiveEntry | undefin
   const archive = archiveOf(run);
   // A lost archive is not offered, as a failed output is not (WUX-3 design §5.3), nor one that blast_formatter cannot read.
   if (archive === undefined || !('output' in archive)) return undefined;
-  const { runId, number, program } = run.snapshot;
-  return { runId, runNumber: number, program, name: archiveFileName(run.snapshot) };
+  const { runId, number } = run.snapshot;
+  return { runId, runNumber: number, program: searchedProgram(run), name: archiveFileName(run.snapshot) };
 }
 
 /**
@@ -510,7 +532,7 @@ export class Coordinator {
   private readonly queue: string[] = [];
   private readonly cancelRequested = new Set<string>();
   /**
-   * Run inputs of dataset revisions, by the revisions (snapshotInput). An entry outlives the
+   * Run inputs of dataset revisions, by the revisions (runInput). An entry outlives the
    * sources of its revisions and shares its bytes with the snapshots that use it; an operation
    * that removes runs must remove the entries that no run uses.
    */
@@ -523,6 +545,8 @@ export class Coordinator {
    * name, the size and the SHA-256.
    */
   private readonly conffiles = new Map<string, Blob>();
+  /** The bytes of the search strategy file of each queued or running run whose argv has `-import_search_strategy`, by run. */
+  private readonly strategies = new Map<string, Blob>();
   /**
    * Read-only directory files of search runs (`-db`, filter lists, `-filtering_db`): held while a run is queued or running,
    * and kept with a completed run that keeps its archive for the outputs made from it (`format`; WUX-3 design §5.2),
@@ -719,7 +743,7 @@ export class Coordinator {
     const queuedAt = this.deps.now();
     // The engine's description of a program, asked once for the requests of this press (a group has one program).
     const descriptions = new Map<ProgramId, Promise<ProgramDescription | undefined>>();
-    // Each registry file read once, with its SHA-256, for the requests of a group that share it.
+    // Each registry or search strategy file read once, with its SHA-256, for the requests of a group that share it.
     const reads = new Map<File, Promise<{ readonly file: Blob; readonly sha256: string }>>();
     for (const [index, request] of requests.entries()) {
       // The number that the run will have (numbers are given on success only, so that a request that fails leaves no gap) and its time.
@@ -740,8 +764,10 @@ export class Coordinator {
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
-        task = await this.taskOfArgv(request.program, probe, descriptions);
-        const run = { number, program: request.program, ...(task === undefined ? {} : { task }), queuedAt };
+        // A search strategy file gives the search its task: the argv's does not count, and the run has none to say.
+        task = strategyName(probe) === undefined ? await this.taskOfArgv(request.program, probe, descriptions) : undefined;
+        const strategy = strategyName(probe);
+        const run = { number, program: request.program, ...(task === undefined ? {} : { task }), ...(strategy === undefined ? {} : { strategy }), queuedAt };
         if (request.queryFile !== undefined) {
           queryName = request.queryFile.name;
         } else {
@@ -775,24 +801,30 @@ export class Coordinator {
         return uncheckedOptions(error);
       }
       if (!start.ok) return { ok: false, reason: 'argv', message: start.message };
-      let conffile: Prepared['conffile'];
+      let conffile: NamedFile | undefined;
+      let strategy: NamedFile | undefined;
       const { dryRun, prints } = start.start;
       // The file chosen for the argv's -conffile, under its name (`registryName`: none for `-conffile=`).
-      const conffileName = registryName(start.start);
-      if (conffileName !== undefined && request.conffile !== undefined) {
-        const chosen = request.conffile;
-        let read = reads.get(chosen);
-        if (read === undefined) reads.set(chosen, (read = this.readConffile(chosen)));
+      const read = async (flag: string, name: string | undefined, chosen: File | undefined): Promise<NamedFile | undefined> => {
+        if (name === undefined || chosen === undefined) return undefined;
+        let bytes = reads.get(chosen);
+        if (bytes === undefined) reads.set(chosen, (bytes = this.readNamedFile(chosen)));
         try {
-          const { file, sha256 } = await read;
-          conffile = { snapshot: Object.freeze({ name: conffileName, fileName: chosen.name, size: file.size, sha256 }), file };
+          const { file, sha256 } = await bytes;
+          return { snapshot: Object.freeze({ name, fileName: chosen.name, size: file.size, sha256 }), file };
         } catch (error) {
-          return { ok: false, reason: 'argv', message: unreadableConffile(conffileName, chosen.name, error) };
+          throw new Error(unreadableFile(flag, name, chosen.name, error));
         }
+      };
+      try {
+        conffile = await read(CONFFILE_FLAG, registryName(start.start), request.conffile);
+        strategy = await read(STRATEGY_FLAG, strategyName(argv), request.strategy);
+      } catch (error) {
+        return { ok: false, reason: 'argv', message: failureText(error).message };
       }
       let validation: ValidationResult;
       try {
-        validation = await this.deps.engine.validate(argv, conffile === undefined ? undefined : { name: conffile.snapshot.name, file: conffile.file });
+        validation = await this.deps.engine.validate(argv, givenFile(conffile), givenFile(strategy));
       } catch (error) {
         return uncheckedOptions(error);
       }
@@ -806,6 +838,7 @@ export class Coordinator {
         queryName,
         subjectName,
         conffile,
+        strategy,
         dryRun,
         prints,
         dataLoaders: validation.dataLoaders,
@@ -828,10 +861,8 @@ export class Coordinator {
 
   private async freeze(prepared: readonly Prepared[], made: Made): Promise<EnqueueAllResult> {
     const snapshots: RunSnapshot[] = [];
-    /** The bytes of the registry file of each snapshot, in their order. */
-    const conffiles: Array<Blob | undefined> = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
-    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
+    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, strategy, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
       let query: InputSnapshot;
       let subject: InputSnapshot;
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
@@ -852,19 +883,8 @@ export class Coordinator {
         return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: failureText(error).message };
       }
       const title = request.title?.trim();
-      // The run reads the file under the name that its argv gives the option.
-      const taxid = parseTaxid(optionValue(argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
-      const name = optionValue(argv, WINDOW_MASKER_FLAG) ?? (taxid === undefined ? undefined : countsName(taxid));
-      const windowMasker =
-        request.windowMasker === undefined || name === undefined
-          ? undefined
-          : Object.freeze({
-              name,
-              file: request.windowMasker,
-              size: request.windowMasker.size,
-              lastModified: request.windowMasker.lastModified,
-              ...(taxid === undefined || request.windowMaskerOrigin?.taxid !== taxid ? {} : { origin: request.windowMaskerOrigin }),
-            });
+      const windowMasker = await this.countsSnapshot(request, argv);
+      if (windowMasker !== undefined && 'refused' in windowMasker) return windowMasker.refused;
       snapshots.push(
         Object.freeze({
           runId: this.deps.newRunId(),
@@ -875,19 +895,20 @@ export class Coordinator {
           argv,
           query,
           ...(request.queryFile === undefined ? {} : { queryFile: request.queryFile }),
+          ...(request.optionFiles === undefined ? {} : { optionFiles: request.optionFiles }),
           subject,
           ...(request.database === undefined ? {} : { database: request.database }),
           ...(request.filteringDb === undefined ? {} : { filteringDb: request.filteringDb }),
           requestedThreads: request.requestedThreads,
           ...(windowMasker === undefined ? {} : { windowMasker }),
           ...(conffile === undefined ? {} : { conffile: conffile.snapshot }),
+          ...(strategy === undefined ? {} : { strategy: strategy.snapshot }),
           ...(dryRun ? { dryRun: true as const } : {}),
           ...(prints === null ? {} : { prints }),
           queuedAt,
           ...(groupId === undefined ? {} : { group: Object.freeze({ groupId, position: index + 1, size: prepared.length }) }),
         }),
       );
-      conffiles.push(conffile?.file);
     }
     const refused = await this.holdCounts(
       snapshots.flatMap((snapshot, index) => {
@@ -905,14 +926,46 @@ export class Coordinator {
       ...numbered.map((snapshot): RunView => ({ snapshot, status: 'queued', record: {} })),
     ]);
     for (const [index, snapshot] of numbered.entries()) {
-      const file = conffiles[index];
-      if (file !== undefined) this.conffiles.set(snapshot.runId, file);
+      const { conffile, strategy } = prepared[index]!;
+      if (conffile !== undefined) this.conffiles.set(snapshot.runId, conffile.file);
+      if (strategy !== undefined) this.strategies.set(snapshot.runId, strategy.file);
       const directory = prepared[index]!.request.files;
       if (directory !== undefined && directory.length > 0) this.runDirectories.set(snapshot.runId, directory);
       this.queue.push(snapshot.runId);
     }
     this.pump();
     return { ok: true, runIds: numbered.map((snapshot) => snapshot.runId) };
+  }
+
+  /** The WindowMasker counts of a run, with their ends as they are now, or why it cannot be queued: the browser reads the file no more. */
+  private async countsSnapshot(
+    { windowMasker: file, windowMaskerOrigin: from }: SearchRequest,
+    argv: readonly string[],
+  ): Promise<CountsSnapshot | { readonly refused: EnqueueAllResult } | undefined> {
+    // The run reads the file under the name that its argv gives the option.
+    const taxid = parseTaxid(optionValue(argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
+    const name = optionValue(argv, WINDOW_MASKER_FLAG) ?? (taxid === undefined ? undefined : countsName(taxid));
+    if (file === undefined || name === undefined) return undefined;
+    const origin = taxid === undefined || from?.taxid !== taxid ? undefined : from;
+    let ends: Uint8Array;
+    try {
+      ends = await countsEnds(file);
+    } catch {
+      return {
+        refused:
+          origin === undefined
+            ? { ok: false, reason: 'argv', message: changedFileMessage(file.name) }
+            : { ok: false, reason: 'counts', message: replacedCounts(origin.taxid) },
+      };
+    }
+    return Object.freeze({
+      name,
+      file,
+      size: file.size,
+      lastModified: file.lastModified,
+      ends: await this.deps.digest(ends),
+      ...(origin === undefined ? {} : { origin }),
+    });
   }
 
   /**
@@ -934,6 +987,7 @@ export class Coordinator {
     if (queuedIndex >= 0) {
       this.queue.splice(queuedIndex, 1);
       this.conffiles.delete(runId);
+      this.strategies.delete(runId);
       this.runDirectories.delete(runId);
       this.toolDirectories.delete(runId);
       this.deps.sessionFiles?.release(`run:${runId}`);
@@ -1163,7 +1217,8 @@ export class Coordinator {
    * its columns (`servedNow`), so a value that is served once they are read is never made (PR #2072 review round 4, R4-1).
    */
   async format(runId: string, value: string): Promise<FormatServed> {
-    const program = this.findSearch(runId)?.snapshot.program;
+    const asked = this.findSearch(runId);
+    const program = asked === undefined ? undefined : (searchedProgram(asked) ?? asked.snapshot.program);
     if (program !== undefined) await this.programOutfmts(program);
     const now = this.servedNow(runId, value);
     if (now instanceof Error) throw now;
@@ -1231,7 +1286,7 @@ export class Coordinator {
   private servedNow(runId: string, value: string): FormatServed | Error | undefined {
     const view = this.findSearch(runId);
     if (view?.result === undefined) return new NotMadeError('run has no outputs');
-    const fields = this.state.get().outfmts?.[view.snapshot.program]?.fields;
+    const fields = outfmtsOfRun(this.state.get().outfmts, view)?.fields;
     const kept = keptOutputOf(view, value, fields);
     if (kept !== undefined) return { kind: 'stored', output: kept };
     const archive = storedArchive(view, (run) => formatSourceOf(run, value, fields));
@@ -1390,10 +1445,10 @@ export class Coordinator {
   }
 
   /**
-   * Reads the file chosen for `-conffile` once: its bytes as a Blob (a copy that the file's later
+   * Reads the file chosen for `-conffile` or `-import_search_strategy` once: its bytes as a Blob (a copy that the file's later
    * changes do not reach), the run's input, and their SHA-256.
    */
-  private async readConffile(chosen: File): Promise<{ readonly file: Blob; readonly sha256: string }> {
+  private async readNamedFile(chosen: File): Promise<{ readonly file: Blob; readonly sha256: string }> {
     const bytes = new Uint8Array(await chosen.arrayBuffer());
     return { file: new Blob([bytes]), sha256: await this.deps.digest(bytes) };
   }
@@ -1419,6 +1474,20 @@ export class Coordinator {
     // Without the engine's default task the name has none; the file is still saved.
     const description = await asked;
     return runTask(argv, description?.parameters ?? []);
+  }
+
+  /**
+   * The program that a run with a search strategy file ran (`RunRecord.program`): the one that its report names, outfmt 7's
+   * first line, else outfmt 0's, where the run wrote them. Undefined for any other run, and where neither names one (a dry run).
+   */
+  private async programOfRun(snapshot: RunSnapshot, result: ResultSetRef | undefined): Promise<ProgramId | undefined> {
+    if (snapshot.strategy === undefined || result === undefined) return undefined;
+    for (const output of [7, 0] as const) {
+      const start = await this.deps.data.readOutputRange(snapshot.runId, output, 0, Math.min(REPORT_START_BYTES, result.byteLengths[output])).catch(() => undefined);
+      const program = start === undefined ? undefined : programOfReport(new TextDecoder().decode(start));
+      if (program !== undefined) return program;
+    }
+    return undefined;
   }
 
   /** Opens one output of a run that kept its outputs without reading it (a binary one, which is not shown): rejects as `readOutput` when it cannot be read. */
@@ -1458,6 +1527,15 @@ export class Coordinator {
   }
 
   /**
+   * The run input that a search of these dataset revisions takes: the one that a run of the session took already, else one
+   * built from their sources as they are now. The two can differ: a browser may read a file that changed on the disk after it
+   * was opened as it is now (Firefox).
+   */
+  runInput(revisionIds: readonly string[]): Promise<RunInput> {
+    return this.runInputs.get(runInputKey(revisionIds)) ?? this.deps.data.buildRunInput(revisionIds);
+  }
+
+  /**
    * Freezes the run input of an input. Dataset inputs use the revisions as they are; text
    * and files first become a source with a record table, which `made` lists to be dropped. The
    * run input of the same dataset revisions is built once and shared by the snapshots that
@@ -1478,15 +1556,12 @@ export class Coordinator {
       if ('dataset' in input) {
         plainName = input.dataset.plainName;
         revisionIds = Object.freeze([...input.dataset.revisionIds]);
-        const key = JSON.stringify(revisionIds);
-        const cached = this.runInputs.get(key);
-        if (cached === undefined) {
-          runInput = this.deps.data.buildRunInput(revisionIds);
+        const key = runInputKey(revisionIds);
+        runInput = this.runInput(revisionIds);
+        if (!this.runInputs.has(key)) {
           this.runInputs.set(key, runInput);
           made.runInputs.push(key);
           runInput.catch(() => this.runInputs.delete(key));
-        } else {
-          runInput = cached;
         }
       } else {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });
@@ -1540,7 +1615,7 @@ export class Coordinator {
       const release = await locks.holdShared(taxid);
       if (release === undefined) return refuse(`The saved counts for ${taxid} are being written or removed. Run again when that ends.`);
       taken.push({ runId, release });
-      if (!(await readable(file))) return refuse(`The saved counts for ${taxid} were replaced or removed after they were chosen. Run again.`);
+      if (!(await readable(file))) return refuse(replacedCounts(taxid));
     }
     for (const { runId, release } of taken) {
       const before = this.countsHolds.get(runId);
@@ -1591,6 +1666,7 @@ export class Coordinator {
     }
     const { snapshot } = view;
     const conffile = this.conffiles.get(runId);
+    const strategy = this.strategies.get(runId);
     const files = this.runDirectories.get(runId);
     let staged = false;
     const startedAt = this.deps.now();
@@ -1627,6 +1703,7 @@ export class Coordinator {
           requestedThreads: snapshot.requestedThreads,
           ...(snapshot.windowMasker === undefined ? {} : { windowMasker: snapshot.windowMasker }),
           ...(snapshot.conffile === undefined || conffile === undefined ? {} : { conffile: { name: snapshot.conffile.name, file: conffile } }),
+          ...(snapshot.strategy === undefined || strategy === undefined ? {} : { strategy: { name: snapshot.strategy.name, file: strategy } }),
         },
         output,
         (phase) => this.onPhase(runId, phase),
@@ -1640,8 +1717,8 @@ export class Coordinator {
       runFiles = runtime.runFiles;
       if (stop !== undefined) throw stop;
       this.update(runId, { status: 'finalizing' });
-      const commit = this.deps.data.commitRun(runId);
-      const result = await Promise.race([commit, stopped]).catch((error: unknown) => {
+      const commit = this.deps.data.commitRun(runId).then(async (result) => ({ result, program: await this.programOfRun(snapshot, result) }));
+      const { result, program } = await Promise.race([commit, stopped]).catch((error: unknown) => {
         // Results that the commit makes after the run ended are deleted, also where its answer was lost on the way.
         const drop = () => this.deps.data.deleteRun(runId);
         void commit.then(drop, drop).catch(() => undefined);
@@ -1654,6 +1731,7 @@ export class Coordinator {
           endedAt: this.deps.now(),
           runtimePath: runtime.path,
           threads: runtime.threads,
+          ...(program === undefined ? {} : { program }),
           engineBuild: runtime.engineBuild,
           ...(runtime.fallbackReason === undefined ? {} : { fallbackReason: runtime.fallbackReason }),
           ...(runtime.runtimeGeneration === undefined ? {} : { runtimeGeneration: runtime.runtimeGeneration }),
@@ -1704,6 +1782,7 @@ export class Coordinator {
       // run, a lost one, or one that blast_formatter cannot read). The snapshot keeps the registry's name, size and SHA-256.
       // A completed search of a database keeps both whatever its archive, for the letters of its subjects (`lettersTurn`),
       // which blastdbcmd reads with them (`archiveReads`).
+      this.strategies.delete(runId);
       const ended = this.findSearch(runId);
       const archive = ended === undefined ? undefined : archiveOf(ended);
       if ((archive === undefined || !('output' in archive)) && (ended?.status !== 'completed' || ended.snapshot.database === undefined)) {
@@ -2259,6 +2338,17 @@ function madeKey(runId: string, value: string): string {
   return `${runId}\n${value}`;
 }
 
+/** A file that an option of the argv names, read from the file chosen for it: what the snapshot keeps of it, and its bytes. */
+interface NamedFile {
+  readonly snapshot: NamedFileSnapshot;
+  readonly file: Blob;
+}
+
+/** The file as the engine takes it, under the argv's name. */
+function givenFile(named: NamedFile | undefined): { readonly name: string; readonly file: Blob } | undefined {
+  return named === undefined ? undefined : { name: named.snapshot.name, file: named.file };
+}
+
 /** The key of the results screen's outfmt 0 text of a run (`Coordinator.alignments`): its id, which has no line break, as every `madeKey` has. */
 function alignmentsKey(runId: string): string {
   return runId;
@@ -2280,8 +2370,10 @@ interface Prepared {
   readonly argv: readonly string[];
   readonly queryName: string;
   readonly subjectName: string;
-  /** The registry file of the argv's `-conffile`, read from the chosen file: what the snapshot keeps of it, and its bytes. */
-  readonly conffile: { readonly snapshot: ConffileSnapshot; readonly file: Blob } | undefined;
+  /** The registry file of the argv's `-conffile`. */
+  readonly conffile: NamedFile | undefined;
+  /** The search strategy file of the argv's `-import_search_strategy`, in the same way. */
+  readonly strategy: NamedFile | undefined;
   readonly dryRun: boolean;
   /** What the run prints in place of a search, as the engine's start says; null for a search. */
   readonly prints: PrintedKind | null;
@@ -2289,6 +2381,11 @@ interface Prepared {
   readonly dataLoaders: boolean;
   /** Whether the run parses Seq-ids from deflines (the validation's verdict: `-parse_deflines`). */
   readonly parseDeflines: boolean;
+}
+
+/** The key of a run input that is kept (`Coordinator.runInputs`): its dataset revisions, in order. */
+function runInputKey(revisionIds: readonly string[]): string {
+  return JSON.stringify(revisionIds);
 }
 
 /** What one enqueueAll made: sources of text and files, and the cached run inputs of dataset revisions. */
@@ -2346,6 +2443,11 @@ function uncheckedOptions(error: unknown): Refusal {
 function unavailableRefusal(error: unknown): Refusal | undefined {
   if (!isUnavailable(error)) return undefined;
   return { ok: false, reason: 'unavailable', message: failureSentence(error), problem: failureText(error).message };
+}
+
+/** Why a run cannot read the saved counts that it was given for a taxonomy ID. */
+function replacedCounts(taxid: number): string {
+  return `The saved counts for ${taxid} were replaced or removed after they were chosen. Run again.`;
 }
 
 /**

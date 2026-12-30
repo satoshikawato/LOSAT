@@ -235,14 +235,21 @@ fn run_until(
         _ => 16,
     };
     crate::utils::threading::with_search_pool(threads, "blastn", |pool| match how {
-        Loop::OneThread => {
-            search_blocks_of(database, pool, false, cut, 2, &|| 0u32, &kernel, &mut merge)
-        }
+        Loop::OneThread => search_blocks_of(
+            database,
+            pool,
+            false,
+            cut,
+            2,
+            &|_| 0u32,
+            &kernel,
+            &mut merge,
+        ),
         #[cfg(feature = "parallel")]
-        Loop::Rounds => search_rounds(database, pool, cut, 2, &|| 0u32, &kernel, &mut merge),
+        Loop::Rounds => search_rounds(database, pool, cut, 2, &|_| 0u32, &kernel, &mut merge),
         #[cfg(feature = "parallel")]
         Loop::Window => {
-            x_db_stream::x_search_blocks_stream(database, pool, cut, &|| 0u32, &kernel, &mut merge)
+            x_db_stream::x_search_blocks_stream(database, pool, cut, &|_| 0u32, &kernel, &mut merge)
         }
     })
     .map_err(|error| format!("{error:#}"))?;
@@ -663,7 +670,7 @@ fn a_subjects_bytes_at_any_range_are_the_whole_reads() {
             false,
             BlockCut::all(BLOCK_BYTES),
             2,
-            &|| 0u32,
+            &|_| 0u32,
             &kernel,
             &mut |_, _| {},
         )

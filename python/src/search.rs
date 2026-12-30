@@ -17,7 +17,7 @@ use self_cell::self_cell;
 
 use crate::table::{of_records, HspTable, SubjectRow};
 use crate::table_row::TableRow;
-use crate::{exception, Failure, Written};
+use crate::{exception, message_list, Failure, Written};
 
 /// A FASTA input: its bytes, or the name of a file.
 #[derive(FromPyObject)]
@@ -233,15 +233,16 @@ fn slices<'py>(
     PyList::new(py, slices)
 }
 
-/// `(reports, hsps, query stats, rounds, diagnostics)` of a search, which `_api.py` turns into an
-/// `Outcome`. The reports need one call of the engine (`run_collect_written`). Without reports the
-/// search runs one query batch at a time, which gives the same records (`run_batches_written`),
-/// and a signal stops it between two batches. `phi_pattern`: psiblast's PHI-BLAST pattern file,
-/// its bytes. `subject_rows`: whether the search hands over the values of each subject's row in
-/// NCBI's description table (`api::Inputs::subject_rows`), which the table of the HSPs then holds
-/// (`table_rows`); without it the search makes none. An error carries what the call wrote before
-/// it (`Written`): its diagnostics, and with reports the bytes of each requested format's report,
-/// empty for an error before the search (an input that is not read).
+/// `(reports, hsps, query stats, rounds, query messages, diagnostics)` of a search, which `_api.py`
+/// turns into an `Outcome`. The reports need one call of the engine (`run_collect_written`).
+/// Without reports the search runs one query batch at a time, which gives the same records
+/// (`run_batches_written`), and a signal stops it between two batches. `phi_pattern`: psiblast's
+/// PHI-BLAST pattern file, its bytes. `subject_rows`: whether the search hands over the values of
+/// each subject's row in NCBI's description table (`api::Inputs::subject_rows`), which the table of
+/// the HSPs then holds (`table_rows`); without it the search makes none. An error carries what the
+/// call wrote before it (`Written`): its diagnostics, the queries' messages, and with reports the
+/// bytes of each requested format's report, empty for an error before the search (an input that is
+/// not read).
 #[pyfunction]
 #[pyo3(signature = (program, argv, query, subject, formats, phi_pattern=None, subject_rows=false))]
 #[allow(clippy::too_many_arguments)]
@@ -300,6 +301,7 @@ pub fn run<'py>(
         table,
         stats_rows(&outcome.query_stats),
         rounds_rows(&outcome.rounds),
+        message_list(py, &outcome.query_messages)?,
         PyBytes::new(py, &outcome.diagnostics),
     )
         .into_pyobject(py)
@@ -368,7 +370,7 @@ fn run_tool<'py>(
         let written = Written {
             diagnostics,
             output,
-            reports: Vec::new(),
+            ..Written::default()
         };
         return Err(exception(Failure { error, written }));
     }
@@ -464,9 +466,10 @@ pub fn blast_formatter<'py>(
     run_tool(py, argv, input, api::run_blast_formatter)
 }
 
-/// `run` without reports. An error carries the diagnostics of the batches before it and what its
-/// own batch wrote before it (`Batches::failed_diagnostics`); a signal between two batches
-/// (`KeyboardInterrupt`) carries nothing.
+/// `run` without reports. An error carries the diagnostics and the queries' messages of the batches
+/// before it and those that its own batch gave before it (`Batches::failed_diagnostics`,
+/// `Batches::failed_query_messages`); a signal between two batches (`KeyboardInterrupt`) carries
+/// nothing.
 fn run_typed<'py>(
     py: Python<'py>,
     loaded: &Loaded,
@@ -477,6 +480,7 @@ fn run_typed<'py>(
     let mut hsps: Vec<HspRecord> = Vec::new();
     let mut stats = Vec::new();
     let mut rounds = Vec::new();
+    let mut query_messages = Vec::new();
     let mut diagnostics = Vec::new();
     let mut rows = subject_rows.then(Vec::new);
     loop {
@@ -488,8 +492,10 @@ fn run_typed<'py>(
             Ok(batch) => batch,
             Err(error) => {
                 diagnostics.extend_from_slice(batches.failed_diagnostics());
+                query_messages.extend_from_slice(batches.failed_query_messages());
                 let written = Written {
                     diagnostics,
+                    query_messages,
                     ..Written::default()
                 };
                 return Err(exception(Failure { error, written }));
@@ -506,6 +512,7 @@ fn run_typed<'py>(
         hsps.append(&mut batch.hsps);
         stats.append(&mut batch.query_stats);
         rounds.append(&mut batch.rounds);
+        query_messages.append(&mut batch.query_messages);
         diagnostics.append(&mut batch.diagnostics);
     }
     let table = py.detach(|| HspTable::with_subject_rows(of_records(&hsps), rows));
@@ -515,6 +522,7 @@ fn run_typed<'py>(
         table,
         stats_rows(&stats),
         rounds_rows(&rounds),
+        message_list(py, &query_messages)?,
         PyBytes::new(py, &diagnostics),
     )
         .into_pyobject(py)
@@ -533,20 +541,23 @@ self_cell!(
     }
 );
 
-/// `(first query, end of the queries, hsps, query stats, rounds, diagnostics)` of a batch.
+/// `(first query, end of the queries, hsps, query stats, rounds, query messages, diagnostics)` of a
+/// batch.
 type BatchRow = (
     usize,
     usize,
     HspTable,
     Vec<Option<StatsRow>>,
     Vec<RoundsRow>,
+    Vec<api::QueryMessage>,
     Vec<u8>,
 );
 
 /// The search of one query batch at a time. Each `next` searches a batch with the GIL released;
 /// dropping the object stops the search, and a signal stops it before the next batch. An error
-/// of a batch carries what its own batch wrote before it (`Batches::failed_diagnostics`), not the
-/// diagnostics of the batches before, which each of them gave (the call's are those of the batches
+/// of a batch carries what its own batch wrote before it (`Batches::failed_diagnostics`) and its
+/// queries' messages given before it (`Batches::failed_query_messages`), not the diagnostics and
+/// messages of the batches before, which each of them gave (the call's are those of the batches
 /// it returned and then the error's; holding them here would keep the bytes of every batch for the
 /// life of the object).
 #[pyclass(frozen, module = "pylosat._pylosat")]
@@ -610,6 +621,7 @@ impl Batches {
                     Err(error) => {
                         let written = Written {
                             diagnostics: batches.failed_diagnostics().to_vec(),
+                            query_messages: batches.failed_query_messages().to_vec(),
                             ..Written::default()
                         };
                         Some(Err(Failure { error, written }))
@@ -619,10 +631,13 @@ impl Batches {
             .transpose()
             .map_err(exception)?;
         batch
-            .map(|(start, end, table, stats, rounds, diagnostics)| {
-                let diagnostics = PyBytes::new(py, &diagnostics);
-                (start, end, table, stats, rounds, diagnostics).into_pyobject(py)
-            })
+            .map(
+                |(start, end, table, stats, rounds, messages, diagnostics)| {
+                    let messages = message_list(py, &messages)?;
+                    let diagnostics = PyBytes::new(py, &diagnostics);
+                    (start, end, table, stats, rounds, messages, diagnostics).into_pyobject(py)
+                },
+            )
             .transpose()
     }
 }
@@ -637,6 +652,7 @@ fn batch_row(batch: api::Batch, subject_rows: bool) -> BatchRow {
         HspTable::with_subject_rows(of_records(&batch.hsps), rows),
         stats_rows(&batch.query_stats),
         rounds_rows(&batch.rounds),
+        batch.query_messages,
         batch.diagnostics,
     )
 }

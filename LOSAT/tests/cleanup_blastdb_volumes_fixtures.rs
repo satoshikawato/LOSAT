@@ -430,7 +430,10 @@ fn version_prints_ncbis_line_and_losats_version() {
         assert!(out.stderr.is_empty(), "{flag}");
     }
     // `-version` wraps with `COLUMNS` like `argparse.HelpFormatter` (Python 3.13's argparse
-    // printed these texts with `version='%(prog)s 1.0 compatible (LOSAT 0.2.0)'`).
+    // printed these texts with `version='%(prog)s 1.0 compatible (LOSAT 0.2.0)'`; a version of as
+    // many characters wraps alike).
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(version.len(), "0.2.0".len(), "the wraps below");
     for (columns, text) in [
         (
             "31",
@@ -452,7 +455,11 @@ fn version_prints_ncbis_line_and_losats_version() {
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(0), "{columns}");
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), text, "{columns}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            text.replace("0.2.0", version),
+            "{columns}"
+        );
     }
     let _ = fs::remove_dir_all(&dir);
 }

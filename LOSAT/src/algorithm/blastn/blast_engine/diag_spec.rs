@@ -215,8 +215,25 @@
 //! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)
 
 use super::{DiagHashTable, OffsetPair, DIAGHASH_NUM_BUCKETS};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// The counters of the summary line `print_summary` (LOSAT_X_STATS): the sequences and chunks that a
+/// hand-over scanned a second time, and those of them that it searched again.
+static X_SECOND_SCANS: AtomicU64 = AtomicU64::new(0);
+static X_SEARCHED_AGAIN: AtomicU64 = AtomicU64::new(0);
+
+/// The summary line `main` prints at exit under LOSAT_X_STATS, when a second scan ran.
+pub(super) fn print_summary() {
+    let scans = X_SECOND_SCANS.load(Ordering::Relaxed);
+    if crate::utils::xstats::on() && scans > 0 {
+        crate::report::ostream::diag_line!(
+            "[X_STATS] DIAGSPEC second_scans={} again={}",
+            scans,
+            X_SEARCHED_AGAIN.load(Ordering::Relaxed)
+        );
+    }
+}
 
 /// The bucket of a diagonal (na_ungapped.c:368, 403; run.rs `retrieve`, `insert_inl`).
 #[inline(always)]
@@ -971,6 +988,7 @@ impl OrdinalCheck {
         mut search: impl FnMut(&mut S) -> Result<R, E>,
     ) -> Result<Option<R>, E> {
         let first_search = found.counts();
+        X_SECOND_SCANS.fetch_add(1, Ordering::Relaxed);
         table(state).begin_verify(self.lengths.clone(), found);
         let scanned = search(state);
         let (after, second_scan) = table(state).end_verify();
@@ -981,6 +999,7 @@ impl OrdinalCheck {
             return Ok(None);
         }
         take_back(first_search);
+        X_SEARCHED_AGAIN.fetch_add(1, Ordering::Relaxed);
         self.begin_again(table(state));
         let found = search(state)?;
         self.lengths.take_table(table(state));
@@ -1457,8 +1476,9 @@ impl DiagHashTable {
     /// rejected hit is noted for the check (`at_rejected_hit`); in the second scan (module doc) the
     /// largest level rejects the hits that are not looked at. `level` itself on any other table.
     ///
-    /// The caller asked once for all its hits: `HISTORY`, that the table has the history (`is_spec`
-    /// is false: no test), and `verify`, whether it is in the second scan (`is_verify`).
+    /// The caller asked before its hits: `HISTORY`, that the table has the history (`is_spec` is
+    /// false: no test), once for a chunk or a batch of pairs, and `verify`, whether it is in the second
+    /// scan (`is_verify`), for the batch or for a subject word (`na_scan::word_hits`).
     #[inline(always)]
     pub(super) fn decided<const HISTORY: bool>(
         &mut self,

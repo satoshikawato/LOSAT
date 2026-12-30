@@ -4987,7 +4987,8 @@ reported sequence found as a query by its own or weak id shows that query's whol
 - `sp_lcname.fa`: the letters of `sp_sevd_one.fa` as `>gi|603|gb|KCW91004.1|nmx subj named` and `>lcl|kco subj found`.
   `qpp_lcname.faa`: its residues 11-150 as `>lcl|kco found`, `>gb|KCW91004.1|NMX upper` and `>gb|KCW91004.1|nmx lower`;
   `qpp_lcname_rev.faa`: the last two in the other order. NCBI writes the name in the letters that its process read first
-  (rows `db.qlo.bp.sub.{lcname,lcname.rev}.loc.f6.reject`).
+  (rows `db.qlo.bp.sub.lcname.loc.f6.reject` and, where the reports show the repeat by the first one's name,
+  `db.qlo.bp.sub.lcname.rev.loc.f6`).
 - `sp_twotypes.fa`: the letters of `sp_sevd_one.fa` as `>gb||KCNN subj one` and 160 random ones as `>lcl|x subj two`.
   `qpp_twotypes.faa`: residues 6-155 of the first as `>emb||KCNN first` and of the second as `>gb||KCNN second` (rows
   `db.qlo.bp.sub.twotypes.{loc.f5,f15}`).

@@ -452,7 +452,7 @@ fn run_inner(
     // refusal of two queries with one id comes where the loop takes the batch of the second, after the
     // reports of the batches before and before the batch's request and search (line WQA D10).
     let strand = super::local::query_strand(std::slice::from_ref(&options));
-    let query_scopes_of = |met| {
+    let query_scopes_of = || {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
             database.is_none(),
@@ -464,7 +464,6 @@ fn run_inner(
                 .named(program.refusal)
                 .with_query_range(query_range)
                 .with_subject_ids(id_scope.as_deref())
-                .reads_twice(met)
                 .with_strand(strand)
         })
     };
@@ -531,7 +530,7 @@ fn run_inner(
             query_range.as_ref(),
             holds_back,
             xml_matrix.is_none(),
-            &|met| Some(query_scopes_of(met)?.with_xml_matrix_failure(xml_matrix)),
+            query_scopes_of().map(|scopes| scopes.with_xml_matrix_failure(xml_matrix)),
             subject_records.as_ref(),
         )?;
         query_file = file;
@@ -804,7 +803,7 @@ fn run_inner(
         }
         error
     };
-    let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(|| query_scopes_of(None)));
+    let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(query_scopes_of));
     // The requests of the archives (outfmt 11), with every `-subject` record, made once for every
     // batch at the first batch's archive, after the loop took that batch: with the first batch's
     // found queries in their records' places (`SubjectRecords::archived_queries`, line RG-XT item

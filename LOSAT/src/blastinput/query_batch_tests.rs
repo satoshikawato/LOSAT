@@ -2687,13 +2687,13 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
     }
 }
 
-// Line RG-XT item qloc-ownid, review RVQP P2: of the queries of a run that notes its ids, those alone are
-// listed that have an id of an earlier one of their scope, with the first that has it, whether the caller
-// holds the records of the batches before (`add_batch_of`, `add_batch_apart`) or reads its input a second
-// time for them (`reads_twice`).
+// Line RG-XT item qloc-ownid, reviews RVQP P2 and RVQR S7: of the queries of a run that notes its ids, those
+// alone are read that have an id of an earlier one of their scope, with the first that has it, whether the
+// caller holds the records of the batches before (`add_batch_of`, `add_batch_apart`) or its read before the
+// search leaves them to the search, which reads them again (`add_deferred`).
 #[test]
-fn the_ids_of_a_scopes_queries_are_listed_where_one_repeats_another() {
-    use super::{QueryScopeSpan, QueryScopes};
+fn the_ids_of_a_scopes_queries_are_read_where_one_repeats_another() {
+    use super::{give_query, QueryScopeSpan, QueryScopes};
     use crate::blastinput::query_batch::RefusedFormats;
     use crate::blastinput::seq_range::SequenceRange;
     let range = Some(SequenceRange { from: 0, to: 1 });
@@ -2702,10 +2702,10 @@ fn the_ids_of_a_scopes_queries_are_listed_where_one_repeats_another() {
     enum Caller {
         Input,
         Apart,
-        Twice,
+        Ahead,
     }
-    // The queries' ids, by batch; the number listed.
-    for (span, batches, listed, refused) in [
+    // The queries' ids, by batch; the number read.
+    for (span, batches, read, refused) in [
         (batch, "lcl|a lcl|b | lcl|a lcl|c", 0, false),
         (run, "lcl|a lcl|b | lcl|c lcl|d", 0, false),
         (batch, "gb|A00001.1|N lcl|b | gb|A00001.1| lcl|c", 0, false),
@@ -2728,11 +2728,18 @@ fn the_ids_of_a_scopes_queries_are_listed_where_one_repeats_another() {
             2,
             false,
         ),
-        // The third shows in the letters of the second, and is listed after it.
+        // A repeat of one batch after one that meets a batch before.
+        (
+            run,
+            "lcl|a | lcl|a | gb|A00001.1|N gb|A00001.1| | lcl|d",
+            4,
+            true,
+        ),
+        // The third shows in the letters of the second, and is read after it.
         (
             run,
             "gb|A00001.1| | lcl|b gb|A00001.1|N | gb|A00001.1|N lcl|b",
-            5,
+            6,
             true,
         ),
     ] {
@@ -2747,45 +2754,96 @@ fn the_ids_of_a_scopes_queries_are_listed_where_one_repeats_another() {
                 .note_find(RefusedFormats::Every)
                 .refuses_every()
         };
-        // The scopes of the batches, and whether one of them is refused.
-        let read = |caller: Caller, find_first: bool, ahead: Option<Vec<usize>>| {
-            let mut scopes = QueryScopes::new(span, "TBLASTX")
-                .with_query_range(range)
-                .reads_twice(ahead);
-            let mut shown = find_first && find(&scopes);
-            let mut start = 0;
-            for batch in batches.split(" | ") {
-                let of_batch = start..start + batch.split(' ').count();
-                let own = &records[of_batch.clone()];
-                let added = match caller {
-                    Caller::Input => {
-                        scopes.add_batch_of((&records, &skipped), of_batch.clone(), start)
-                    }
-                    Caller::Apart => scopes.add_batch(own, &skipped[of_batch.clone()], start),
-                    Caller::Twice => {
-                        scopes.add_batch_ids(own.iter().map(|record| (record.believed(), 4)), start)
-                    }
-                };
-                shown |= added.is_err();
-                start = of_batch.end;
-            }
-            (scopes, shown)
-        };
-        for caller in [Caller::Input, Caller::Apart, Caller::Twice] {
+        for caller in [Caller::Input, Caller::Apart, Caller::Ahead] {
             for find_first in [true, false] {
                 let context = format!("{span:?} {batches} {caller:?} {find_first}");
-                let (mut scopes, mut shown) = read(caller, find_first, None);
-                let ahead = scopes.listed_ahead();
-                assert!(caller == Caller::Twice || ahead.is_empty(), "{context}");
-                if !ahead.is_empty() {
-                    (scopes, shown) = read(caller, find_first, Some(ahead));
-                    assert!(scopes.listed_ahead().is_empty(), "{context}");
+                let mut scopes = QueryScopes::new(span, "TBLASTX").with_query_range(range);
+                let mut shown = find_first && find(&scopes);
+                let mut each = Vec::new();
+                for batch in batches.split(" | ") {
+                    let start = each
+                        .last()
+                        .map_or(0, |before: &std::ops::Range<usize>| before.end);
+                    each.push(start..start + batch.split(' ').count());
+                }
+                for of_batch in each.clone() {
+                    let own = &records[of_batch.clone()];
+                    let start = of_batch.start;
+                    let added = match caller {
+                        Caller::Input => scopes.add_batch_of((&records, &skipped), of_batch, start),
+                        Caller::Apart => scopes.add_batch(own, &skipped[of_batch], start),
+                        Caller::Ahead => scopes
+                            .add_batch_ids(own.iter().map(|record| (record.believed(), 4)), start),
+                    };
+                    shown |= added.is_err();
+                }
+                if caller == Caller::Ahead {
+                    scopes = scopes.read_ahead(Vec::new());
+                    for of_batch in each {
+                        let start = of_batch.start;
+                        let own = records[of_batch].iter();
+                        let added = scopes.add_batch_records(
+                            own.map(|record| (record.believed(), 4, true)),
+                            start,
+                            Some(&|items, list| {
+                                assert!(items.iter().all(|&item| item < start), "{context}");
+                                items
+                                    .iter()
+                                    .for_each(|&item| give_query(&records[item], list));
+                            }),
+                        );
+                        shown |= added.is_err();
+                    }
                 }
                 assert_eq!(shown || find(&scopes), refused, "{context}");
                 let count = scopes.ids_under_range().unwrap().listed();
-                assert_eq!(count, listed, "{context}");
+                assert_eq!(count, read, "{context}");
             }
         }
+    }
+}
+
+// Line RG-XT item qloc-ownid, review RVQR S7: the XML family shows a later query of an id as the first one of
+// its batch, whichever queries the range skips before it, and wherever that one stands: found by the scope's
+// key of a repeat's id, else among all those before it.
+#[test]
+fn a_later_query_of_an_id_shows_as_the_first_of_its_batch() {
+    use super::{QueryScopeSpan, QueryScopes};
+    for (span, batches, wanted) in [
+        ("batch", "a b b a a", &[(2, 1), (3, 0), (4, 0)][..]),
+        ("run", "a b | b c b a b a", &[(4, 2), (6, 2), (7, 5)]),
+        // Skipped by the range (`-`): it is no result, so the number of one is that among the others.
+        ("run", "-a b -c a d a", &[(3, 1)]),
+        ("run", "-x b c b", &[(2, 0)]),
+        ("run", "b -a | -a c a d a", &[(4, 2)]),
+        // Another form of an id.
+        ("run", "x gb||N emb||N gb||N", &[(2, 1), (3, 1)]),
+        (
+            "run",
+            "x gb|A00001| gb|A00001.1| gb|A00001.1|",
+            &[(2, 1), (3, 1)],
+        ),
+    ] {
+        let span = match span {
+            "run" => QueryScopeSpan::Run,
+            _ => QueryScopeSpan::Batch,
+        };
+        let mut scopes = QueryScopes::new(span, "TBLASTX");
+        let mut searched = 0;
+        for batch in batches.split(" | ") {
+            let ids: Vec<&str> = batch.split(' ').collect();
+            let fasta: String = (ids.iter())
+                .map(|id| format!(">{} x\nACGT\n", id.trim_start_matches('-')))
+                .collect();
+            let records = parsed_records(fasta.as_bytes());
+            let skipped: Vec<bool> = ids.iter().map(|id| id.starts_with('-')).collect();
+            let _ = scopes.add_batch(&records, &skipped, searched);
+            searched += skipped.iter().filter(|&&skipped| !skipped).count();
+        }
+        let labels: Vec<(usize, usize)> = (scopes.held.labels.iter())
+            .map(|label| (label.query, label.shown))
+            .collect();
+        assert_eq!(labels, wanted, "{batches}");
     }
 }
 

@@ -2056,7 +2056,8 @@ fn a_record_that_no_report_shows_refuses_the_formats_that_look_it_up_alone() {
 
 // Line RG-XT item qloc-ownid, review RVQR S6: the `-subject` archive shows a record that a later batch's
 // query finds as itself, so two queries that LOSAT shows as one in a batch after that refuse the call's
-// other formats alone (`query_batch::RefusedFormats::ButArchive`).
+// other formats alone (`query_batch::RefusedFormats::ButArchive`). NCBI BLAST+ 2.17.0 writes this archive as
+// the command line of the archive alone does (2026-12-30).
 #[test]
 fn a_find_that_the_archive_shows_as_itself_leaves_it_to_a_later_batch() {
     use super::support::{fixture_letters, TempFasta};
@@ -2064,26 +2065,31 @@ fn a_find_that_the_archive_shows_as_itself_leaves_it_to_a_later_batch() {
     if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
-    let subject = "tests/db_search/qlo/sn_sevd.fa";
-    let letters = fixture_letters(subject);
+    let letters = fixture_letters("tests/db_search/qlo/sn_sevd.fa");
     let (own, half) = (&letters[..300], &letters[..200]);
+    let subjects = [
+        ("gb|K12345.1|", own),
+        ("gi|5|gb|K12345|", &letters[150..450]),
+    ];
+    let subject = TempFasta::new("pair_of_records.fna", &subjects);
     let query = TempFasta::new(
         "pair_after_find.fna",
         &[
             ("lcl|r", own),
-            ("gb|AAQ00004.1|", own),
+            ("gb|K12345.1|", own),
             ("gb|KCW91010.1|KCNA", own),
             ("gb|KCW91010.1|", half),
         ],
     );
     let path = query.0.display().to_string();
+    let subject = subject.0.display().to_string();
     let argv = [
         "losat",
         "blastn",
         "-query",
         &path,
         "-subject",
-        subject,
+        &subject,
         "-parse_deflines",
         "-evalue",
         "1e-5",

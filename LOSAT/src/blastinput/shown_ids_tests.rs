@@ -39,9 +39,10 @@ fn keys_of(query: &BelievedIds) -> Vec<u64> {
 fn note(shown: &ShownIds, ids: &str, read: ReadAs) {
     let query = query(ids);
     let keys = keys_of(&query);
+    let item = shown.listed();
     let mut notes = shown.of_queries();
     notes.note_spellings(&query, read.repeats, &keys);
-    notes.note(&query, read, &keys);
+    notes.note(item, &query, read, &keys);
 }
 
 /// Notes the queries `queries` (ids, in the order read; after a `-` skipped by the range) of one
@@ -50,50 +51,62 @@ fn note_all(shown: &ShownIds, queries: &str) {
     note_each(shown, queries, false);
 }
 
-/// [`note_all`]; with `late`, the queries are listed once all are read, where one has an id of an earlier
-/// one, as `query_batch::QueryScopes::add_records` lists them.
-fn note_each(shown: &ShownIds, queries: &str, late: bool) {
-    let mut held = std::collections::HashSet::new();
-    let mut read = Vec::new();
-    for text in queries.split_whitespace() {
+/// [`note_all`]; with `batches`, each query is a batch of its own, of which those alone are read that have an
+/// id of an earlier one, after the first ones with it given again, as `query_batch::MetQueries` does.
+fn note_each(shown: &ShownIds, queries: &str, batches: bool) {
+    let mut holders = std::collections::HashMap::new();
+    let mut read: Vec<(BelievedIds, Vec<u64>)> = Vec::new();
+    for (item, text) in queries.split_whitespace().enumerate() {
         let query = query(text.trim_start_matches('-'));
         let keys = keys_of(&query);
-        let known = keys.iter().filter(|key| held.contains(*key)).count();
+        let held = keys.iter().filter_map(|key| holders.get(key).copied());
+        let mut firsts: Vec<usize> = held.collect();
         let read_as = ReadAs {
             contents: 0,
             searched: !text.starts_with('-'),
-            met: known > 0,
-            repeats: known == keys.len(),
+            repeats: firsts.len() == keys.len(),
         };
         let mut notes = shown.of_queries();
         notes.note_spellings(&query, read_as.repeats, &keys);
-        if !late {
-            notes.note(&query, read_as, &keys);
+        if batches && !firsts.is_empty() {
+            firsts.sort_unstable();
+            firsts.dedup();
+            for first in firsts {
+                let (query, keys) = &read[first];
+                let again = ReadAs {
+                    contents: 0,
+                    searched: false,
+                    repeats: false,
+                };
+                notes.note(first, query, again, keys);
+            }
+            notes.note(item, &query, read_as, &keys);
+            notes.end_batch();
+        } else if !batches {
+            notes.note(item, &query, read_as, &keys);
         }
-        held.extend(keys.iter().copied());
-        read.push((query, read_as, keys));
-    }
-    let any_met = read.iter().any(|(_, read_as, _)| read_as.met);
-    for (query, read_as, keys) in read.iter().filter(|_| late && any_met) {
-        shown.of_queries().note(query, *read_as, keys);
+        for &key in &keys {
+            holders.entry(key).or_insert(item);
+        }
+        read.push((query, keys));
     }
 }
 
 /// Whether a run with a find is refused beside the queries `queries` ([`note_all`]) and, before them,
 /// the sequences or records `sequences`: in a table, in a Seq-annot and in SAM.
 fn refused(sequences: &str, queries: &str) -> [bool; 3] {
-    let refused = [false, true].map(|late| refused_where(sequences, queries, late));
+    let refused = [false, true].map(|batches| refused_where(sequences, queries, batches));
     assert_eq!(refused[0], refused[1], "{sequences}; {queries}");
     refused[0]
 }
 
 /// [`refused`] by the notes of [`note_each`].
-fn refused_where(sequences: &str, queries: &str, late: bool) -> [bool; 3] {
+fn refused_where(sequences: &str, queries: &str, batches: bool) -> [bool; 3] {
     let shown = ShownIds::default();
     for sequence in sequences.split_whitespace() {
         shown.note_record(&query(sequence).ids);
     }
-    note_each(&shown, queries, late);
+    note_each(&shown, queries, batches);
     // Without a find no batch is refused.
     assert!(!shown.verdict().refuses_some());
     let refused = shown.note_find(RefusedFormats::Every);
@@ -260,7 +273,6 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     let read = ReadAs {
         contents: 0,
         searched: true,
-        met: false,
         repeats: false,
     };
     let shown = ShownIds::default();
@@ -278,7 +290,6 @@ fn an_id_after_the_find_is_refused_where_it_comes() {
     note(&shown, "gb|KCW91010.1|", read);
     assert_eq!(find(&shown), NONE);
     let repeat = ReadAs {
-        met: true,
         repeats: true,
         ..read
     };
@@ -311,7 +322,6 @@ fn a_find_that_the_archive_does_not_write_does_not_refuse_it() {
             let read = ReadAs {
                 contents: 0,
                 searched: true,
-                met: repeats,
                 repeats,
             };
             note(&shown, id, read);
@@ -400,7 +410,6 @@ fn a_find_of_the_description_lines_refuses_their_formats_alone() {
                 let read = ReadAs {
                     contents: contents_of(b"title", letters.as_bytes()),
                     searched,
-                    met: repeats,
                     repeats,
                 };
                 note(&shown, id, read);
@@ -467,7 +476,6 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
     let read = ReadAs {
         contents: 0,
         searched: true,
-        met: false,
         repeats: false,
     };
     // `q`: a query of a scope of its own, `s`: a sequence.
@@ -541,6 +549,11 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
     };
     let name = "gb||abcdefghijklmnopqrstu";
     let last = "gb||abcdefghijklmnopqrstU";
+    // The letter `other` of `count` is a capital.
+    let of_letters = |count: usize, other: usize| -> String {
+        let letter = |at| if at == other { 'A' } else { 'a' };
+        "gb||".chars().chain((1..=count).map(letter)).collect()
+    };
     let tag = |end| format!("gnl|DB|{}{end}", "a".repeat(80));
     let (tag, other_tag) = (tag("b"), tag("B"));
     for (ids, wanted) in [
@@ -562,6 +575,7 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         (&[(name, Id), (name, Id)], false),
         (&[(name, Id), (last, Id)], true),
         (&[("pat|US|5|1", Typed), ("pat|US|5|1", Typed)], false),
+        (&[("pat|US|5|1", Typed), ("pat|us|5|1", Typed)], true),
         (&[("pat|US|5|1", Typed), ("pat|US|5|1", Id)], true),
         (&[(&tag, Id), (&tag, Id)], false),
         (&[(&tag, Id), (&other_tag, Id)], true),
@@ -569,6 +583,21 @@ fn two_spellings_of_a_name_are_told_whatever_the_hash() {
         let long = &mut LongSpellings::default();
         let unread = ids.iter().map(|&(id, of)| named(id, of, long)).collect();
         assert_eq!(misread(unread), wanted, "{ids:?}");
+    }
+    // Longer than one step of the numbers (64 letters), a letter of each step or none a capital.
+    for count in [64, 65, 128, 129, 200] {
+        let others = [0, 1, 64, 65, 128, 129, 200].into_iter();
+        let others: Vec<usize> = others.filter(|&other| other <= count).collect();
+        for (&first, &second) in others
+            .iter()
+            .flat_map(|a| others.iter().map(move |b| (a, b)))
+        {
+            let [a, b] = [first, second].map(|other| of_letters(count, other));
+            let context = format!("{count} letters, capital {first} and {second}");
+            let long = &mut LongSpellings::default();
+            let apart = misread(vec![named(&a, Id, long), named(&b, Id, long)]);
+            assert_eq!(apart, first != second, "{context}");
+        }
     }
     // Every two spellings of a name of at most 20 letters differ in the bits, and longer names of one form
     // share a number.

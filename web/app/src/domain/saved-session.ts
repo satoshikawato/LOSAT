@@ -66,7 +66,7 @@ export interface SessionLimits {
   /**
    * Bytes of the manifest block, which is held and parsed before the page is asked for the memory of the file. Lists of any
    * length are blocks or in the file once, so that a hundred runs of a million records take some 100 kB; parsed, the most of
-   * a file made by hand takes some 0.6 GB of heap (a manifest of 320 MiB ended the tab).
+   * a file made by hand takes some 0.6 GB of heap (a manifest of 320 MiB ended Node at a heap of 4 GB).
    */
   readonly manifestBytes: number;
   /** Bytes of one input: no search has more. */

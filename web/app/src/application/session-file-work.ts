@@ -149,11 +149,12 @@ async function open(deps: SessionFileDeps, file: File, progress: SessionProgress
     };
     opened = await coordinator.addOpened(make, { name: file.name, savedAt: parts.manifest.savedAt });
   } catch (error) {
-    // At once, and again for what a call that was still on its way began or committed.
+    // At once, and again for what a call that was still on its way began or committed. The page says why the file was not
+    // opened, not that a removal failed; what is left to remove is removed all the same.
     const drop = async (): Promise<void> => {
-      await deps.data.discardSavedRuns(runIds);
+      await deps.data.discardSavedRuns(runIds).catch(() => undefined);
       await last();
-      for (const runId of runIds) await deps.data.deleteRun(runId);
+      for (const runId of runIds) await deps.data.deleteRun(runId).catch(() => undefined);
     };
     // Behind the screen after a Cancel, which waits for nothing.
     await untilAborted(drop(), signal).catch(() => undefined);

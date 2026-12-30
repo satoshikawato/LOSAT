@@ -19,22 +19,17 @@ const CLASSES = { info: 'note', partial: 'notice', error: 'error' } as const;
 const buttons = ref<HTMLElement>();
 const field = ref<HTMLInputElement>();
 // Cancel and Close leave with the line that they are on: the button that started the work has the focus again.
-const started = ref('session-open');
 useKeepFocus(
   (focus) => (focus.closest('[data-session-line]') === null ? undefined : true),
-  () => (buttons.value?.querySelector<HTMLElement>(`[data-testid="${started.value}"]`) ?? buttons.value?.querySelector('button'))?.focus(),
+  () => (buttons.value?.querySelector<HTMLElement>(`[data-testid="session-${state.value.started}"]`) ?? buttons.value?.querySelector('button'))?.focus(),
 );
 
 function onSave(): void {
-  if (busy.value) return;
-  started.value = 'session-save';
-  void props.session.save();
+  if (!busy.value) void props.session.save();
 }
 
 function onOpen(): void {
-  if (busy.value) return;
-  started.value = 'session-open';
-  field.value?.click();
+  if (!busy.value) field.value?.click();
 }
 
 function onFile(): void {

@@ -238,7 +238,7 @@ describe('Save session and Open session', () => {
       expect(two.file.state.get().work, step).toBeDefined();
       two.file.cancel();
       await ended;
-      expect(two.file.state.get(), step).toEqual({});
+      expect(two.file.state.get(), step).toEqual({ started: saving ? 'save' : 'open' });
       answer();
       await vi.waitFor(() => expect(two.store.usage(), step).toBe(stored));
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -261,7 +261,7 @@ describe('Save session and Open session', () => {
     expect(two.file.state.get().work?.text).toBe('Opening cloud.gz');
     two.file.cancel();
     await opening;
-    expect(two.file.state.get()).toEqual({});
+    expect(two.file.state.get()).toEqual({ started: 'open' });
     await vi.waitFor(() => expect(cancelled).toBe(true));
   });
 
@@ -272,6 +272,27 @@ describe('Save session and Open session', () => {
     await two.file.open(file1);
     expect(message(two)?.text).toBe(`${NAME} was not opened. no`);
     expect(two.store.usage()).toBe(0);
+  });
+
+  it.each(['discardSavedRuns', 'deleteRun'] as const)('remove the other stored runs where %s fails once', async (step) => {
+    const { file1 } = await savedOne();
+    const two = session();
+    const stored: number[] = [];
+    // The runs are committed, or the last of them is not whole.
+    if (step === 'deleteRun') two.coordinator.addOpened = () => (stored.push(two.store.usage()), Promise.reject(new Error('no')));
+    else two.data.takeSavedRuns = () => (stored.push(two.store.usage()), Promise.reject(new Error('no')));
+    const deleted = vi.spyOn(two.data, 'deleteRun');
+    const removal = vi.spyOn(two.data, step).mockRejectedValueOnce(new Error('the browser refused'));
+    await two.file.open(file1);
+    // Why the file was not opened is what the page says.
+    expect(message(two)?.text).toBe(`${NAME} was not opened. no`);
+    expect(removal).toHaveBeenCalled();
+    expect(deleted).toHaveBeenCalledTimes(2);
+    // The run whose own removal failed stays stored; no other does.
+    const left = (two.data as unknown as { runs: Map<string, unknown> }).runs.size;
+    expect(left).toBe(step === 'deleteRun' ? 1 : 0);
+    expect(two.store.usage()).toBeLessThan(stored[0]!);
+    if (step === 'discardSavedRuns') expect(two.store.usage()).toBe(0);
   });
 
   it('count a piece of the file once it is stored, and the reading of the texts, and reach the end with the runs', async () => {
@@ -415,8 +436,13 @@ describe('Save session and Open session', () => {
     expect(lackLines(many.flatMap((k) => [...lacks({ what: 'sequences', role: 'query', name: `q${k}`, size: 1 }, k), ...lacks({ ...db, name: `db${k}`, madeBy: 40 }, k), ...lacks({ what: 'files', files: [{ flag: '-in_pssm', name: `${k}` }] }, k), ...lacks({ what: 'made-outputs', count: 2 }, k)]))).toEqual([
       'the sequences of 30 inputs of Runs 1 to 30',
       'the 30 databases of Runs 1 to 30 (made on this page: download their files to keep them), which other output formats and the letters of the sequences need',
-      'the files of Runs 1 to 30 that searching again needs, such as those of -in_pssm or an ID list',
+      'the files of Runs 1 to 30 that searching again needs: those of -in_pssm',
       '60 outputs that blast_formatter made of Runs 1 to 30',
+    ]);
+    // Their options are named, each once.
+    const flags = ['-gilist', '-window_masker_taxid', '-gilist', '-conffile', '-gilist', '-gilist'];
+    expect(lackLines(flags.flatMap((flag, k) => lacks({ what: 'files', files: [{ flag, name: `${k}` }] }, k + 1)))).toEqual([
+      'the files of Runs 1 to 6 that searching again needs: those of -gilist, -window_masker_taxid and -conffile',
     ]);
   });
 
@@ -466,7 +492,8 @@ describe('Save session and Open session', () => {
     await new Promise((resolve) => setTimeout(resolve));
     expect(told.status.value.key).toBe(before + 2);
     file.dismiss();
-    expect(file.state.get()).toEqual({});
+    // The page gives the focus to the button of what was started, also after the panel came back.
+    expect(file.state.get()).toEqual({ started: 'save' });
     await file.open(new File([], 'x.gz'));
     await vi.waitFor(() => expect(told.alert.value.text).toBe('x.gz was not opened. damaged'));
     scope.stop();

@@ -789,9 +789,8 @@ export class DataService implements DataGateway {
 
   async getOutputFile(runId: string, output: StoredOutput, fileName: string, type: string): Promise<File> {
     const length = this.committed(runId, output);
-    const { path, start, whole } = placeOf(this.runs.get(runId) as CommittedRun, output);
-    const file = await this.storage.store.readFile(path, fileName, type);
-    return whole ? file : new File([file.slice(start, start + length)], fileName, { type, lastModified: file.lastModified });
+    const { path, start } = placeOf(this.runs.get(runId) as CommittedRun, output);
+    return this.storage.store.readFile(path, fileName, type, { offset: start, length });
   }
 
   async readOutputRange(runId: string, format: RunOutput, start: number, end: number): Promise<Uint8Array> {
@@ -1462,9 +1461,9 @@ function runPrefix(token: string): string {
 /** The block of a run of a session file: all its streams, in the order of SESSION_STREAMS. */
 const savedPath = (token: string): string => `${runPrefix(token)}/saved`;
 
-/** Where the bytes of a stream of a committed run start, and whether its block has nothing else. */
-const placeOf = ({ token, starts }: CommittedRun, stream: OutputStream): { readonly path: string; readonly start: number; readonly whole: boolean } =>
-  starts === undefined ? { path: blockPath(token, stream), start: 0, whole: true } : { path: savedPath(token), start: starts[stream]!, whole: false };
+/** The block that has a stream of a committed run, and where the stream starts in it. */
+const placeOf = ({ token, starts }: CommittedRun, stream: OutputStream): { readonly path: string; readonly start: number } =>
+  starts === undefined ? { path: blockPath(token, stream), start: 0 } : { path: savedPath(token), start: starts[stream]! };
 
 /** The next bytes of a loading run belong to its next block. */
 function nextLoaded(run: LoadingRun): void {

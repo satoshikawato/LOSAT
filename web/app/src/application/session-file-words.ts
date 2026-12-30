@@ -83,7 +83,7 @@ export function lackLines(lacks: readonly Lack[]): readonly string[] {
     const all = [...things.values()];
     const runs = runsText(all.flatMap(({ numbers }) => numbers));
     if (kind === 'made-outputs') return [`${counted(lacks.reduce((sum, { item }) => sum + (item.what === 'made-outputs' ? item.count : 0), 0), 'output')} that blast_formatter made of ${runs}`];
-    if (all.length > MOST_LINES) return [manyText(all[0]!.item, all.length, runs)];
+    if (all.length > MOST_LINES) return [manyText(all.map(({ item }) => item), runs)];
     return all.map(({ item, numbers }) => lackText(item, runsText(numbers)));
   });
 }
@@ -107,8 +107,10 @@ function lackText(item: NotInFile, runs: string): string {
   }
 }
 
-/** `item`: the first of the `count` things of the kind. */
-function manyText(item: NotInFile, count: number, runs: string): string {
+/** `items`: the things of one kind. */
+function manyText(items: readonly NotInFile[], runs: string): string {
+  const count = items.length;
+  const item = items[0]!;
   switch (item.what) {
     case 'sequences':
       return `the sequences of ${count} inputs of ${runs}${item.why === undefined ? '' : `, the first of them: ${item.why}`}`;
@@ -116,7 +118,9 @@ function manyText(item: NotInFile, count: number, runs: string): string {
       const made = item.madeBy === undefined ? '' : ' (made on this page: download their files to keep them)';
       return item.repeats === true ? `the ${count} repeats databases of ${runs}${made}, which searching again needs` : `the ${count} databases of ${runs}${made}, ${DATABASE_NEED}`;
     }
-    default:
-      return `the files of ${runs} that searching again needs, such as those of -in_pssm or an ID list`;
+    default: {
+      const flags = [...new Set(items.flatMap((one) => (one.what === 'files' ? one.files.map(({ flag }) => flag) : [])))];
+      return `the files of ${runs} that searching again needs: those of ${flags.length === 1 ? flags[0] : `${flags.slice(0, -1).join(', ')} and ${flags.at(-1)}`}`;
+    }
   }
 }

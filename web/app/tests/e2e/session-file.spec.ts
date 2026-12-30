@@ -103,6 +103,12 @@ test('a saved session opens after a reload with the same results, downloads and 
   await expect(page.getByTestId('session-open')).toBeFocused();
   await save(page);
   await said(page, 'with Runs 1 to 4.');
+  // Also after another tab: the focus goes to the button that started it.
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('tab-results').click();
+  await page.getByTestId('session-message-close').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('session-save')).toBeFocused();
   await editSearch(page, 3, 1);
   await submit(page);
   await waitStatus(page, 5, 'completed');

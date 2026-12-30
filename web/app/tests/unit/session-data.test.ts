@@ -1,7 +1,7 @@
 // The runs of session files in the Data worker (ports/data.ts SavedRunStore, infra/data/data-service.ts; the format:
 // docs/web/session_file.md): a run's stored streams are read for a file, and the runs of a file, opened by `openSession`
 // (domain/saved-session-open.ts), are stored and committed all or none. What the blocks say is not read here.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT } from 'losat/domain';
 import { DIAGNOSTICS_STREAM, HITS_STREAM, SUBJECT_SCORES_STREAM, type OutputStream } from 'losat/ports';
@@ -175,6 +175,29 @@ describe('loading the runs of a session file', () => {
     await data.deleteRun(one!);
     expect(store.usage()).toBe(before - SESSION_STREAMS.reduce((sum, stream) => sum + (RUN_1.blocks[stream] ?? 0), 0));
     await expectNoRun(data, one!);
+  });
+
+  it('takes the bytes of one output for its file, not those of the whole run, where results are in memory', async () => {
+    const data = service();
+    const blocks = { out0: 5 * MiB, out6: 0, out7: 0, arch: 5, hits: 0, scores: 0, diagnostics: 0 } as SessionBlocks;
+    await data.openSavedRuns([{ runId: 'big', blocks }]);
+    await data.appendSavedRun('big', 'out0', new Uint8Array(5 * MiB));
+    await data.appendSavedRun('big', 'arch', bytesOf('Blast'));
+    await data.takeSavedRuns(['big']);
+    // What each File made is a copy of.
+    const taken: number[] = [];
+    vi.stubGlobal('File', class extends File {
+      constructor(parts: BlobPart[], name: string, options?: FilePropertyBag) {
+        super(parts, name, options);
+        taken.push(this.size);
+      }
+    });
+    try {
+      expect(await (await data.getOutputFile('big', ARCHIVE_STREAM, 'a.asn', 'text/plain')).text()).toBe('Blast');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(taken).toEqual([5]);
   });
 
   it('keeps a run that is being loaded out of every other method until it is taken', async () => {

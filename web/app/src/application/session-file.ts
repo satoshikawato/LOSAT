@@ -14,6 +14,8 @@ export interface SessionMessage {
 }
 
 export interface SessionFileState {
+  /** Which of the two started last: its button has the focus again once Cancel or Close has left the page. */
+  readonly started?: 'save' | 'open';
   /** What is being done, in words ("Saving the session"), and how far it is. */
   readonly work?: { readonly text: string; readonly percent: number; /** Bytes of the session, once known. */ readonly size?: number };
   readonly message?: SessionMessage;
@@ -37,11 +39,11 @@ export class SessionFile {
   constructor(private readonly load: () => Promise<SessionFileWork>) {}
 
   save(): Promise<void> {
-    return this.run('Saving the session', 'The session was not saved.', (work, progress, signal) => work.save(progress, signal));
+    return this.run('save', 'Saving the session', 'The session was not saved.', (work, progress, signal) => work.save(progress, signal));
   }
 
   open(file: File): Promise<void> {
-    return this.run(`Opening ${file.name}`, `${file.name} was not opened.`, (work, progress, signal) => work.open(file, progress, signal));
+    return this.run('open', `Opening ${file.name}`, `${file.name} was not opened.`, (work, progress, signal) => work.open(file, progress, signal));
   }
 
   /** Ends the saving or the opening, and leaves the session as it was. */
@@ -51,13 +53,19 @@ export class SessionFile {
 
   /** Takes the message away: the user closed it, or started a search. */
   dismiss(): void {
-    if (this.state.get().message !== undefined) this.state.set({});
+    const { message, ...rest } = this.state.get();
+    if (message !== undefined) this.state.set(rest);
   }
 
-  private async run(text: string, failed: string, start: (work: SessionFileWork, progress: SessionProgress, signal: AbortSignal) => Promise<SessionMessage>): Promise<void> {
+  private async run(
+    started: 'save' | 'open',
+    text: string,
+    failed: string,
+    start: (work: SessionFileWork, progress: SessionProgress, signal: AbortSignal) => Promise<SessionMessage>,
+  ): Promise<void> {
     if (this.stop !== undefined) return;
     const { signal } = (this.stop = new AbortController());
-    this.state.set({ work: { text, percent: 0 } });
+    this.state.set({ started, work: { text, percent: 0 } });
     let message: SessionMessage | undefined;
     try {
       const loading = this.load().catch(() => {
@@ -68,7 +76,7 @@ export class SessionFile {
         (done, of, size) => {
           const percent = Math.min(100, Math.floor((100 * done) / Math.max(1, of)));
           const { work } = this.state.get();
-          if (work?.percent !== percent || work.size !== size) this.state.set({ work: { text, percent, size } });
+          if (work?.percent !== percent || work.size !== size) this.state.set({ started, work: { text, percent, size } });
         },
         signal,
       );
@@ -76,6 +84,6 @@ export class SessionFile {
       if (!signal.aborted) message = { kind: 'error', text: `${failed} ${failureText(error).message}`, lists: [] };
     }
     this.stop = undefined;
-    this.state.set(message === undefined ? {} : { message });
+    this.state.set(message === undefined ? { started } : { started, message });
   }
 }

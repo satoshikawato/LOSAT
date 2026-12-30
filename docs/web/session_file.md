@@ -210,7 +210,7 @@ The limits are what a search or a browser cannot have more of. Names, IDs, words
 
 | Item | Limit |
 |---|---|
-| manifest block | 16,777,216 bytes (16 MiB), refused from the header line, before the block is read. It is parsed before the page is asked for the memory of the file; the most of a file made by hand takes some 0.6 GB then. What grows with the records of a run is in blocks: 100 runs of 10,000 records take 0.12 MB, and 100 runs on a database of 3,000 files 0.35 MB |
+| manifest block | 16,777,216 bytes (16 MiB), refused from the header line, before the block is read. It is parsed before the browser is asked for the memory of the file; the most of a file made by hand takes some 0.6 GB then. What grows with the records of a run is in blocks: 100 runs of 10,000 records take 0.12 MB, and 100 runs on a database of 3,000 files 0.35 MB |
 | the text of one input | 2,145,000,000 bytes, the most that the page searches |
 | what the page keeps in memory (texts, record tables, `conffile`, `printed`, `file<k>`) | no fixed one: the browser must give all of it at once, before the first block; where it cannot, the file is refused in a plain sentence with the size. The page does not ask |
 | stored outputs | no fixed limit: they are compared with the free storage before the first is stored |

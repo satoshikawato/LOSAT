@@ -389,6 +389,14 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
             db: b"db".to_vec(),
             tag: ObjectId::Id(12),
         }),
+        ParsedSeqId::General(Dbtag {
+            db: b"db".to_vec(),
+            tag: ObjectId::Id(-5),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: b"db".to_vec(),
+            tag: str_tag("-5"),
+        }),
         ParsedSeqId::Patent(PatentSeqId {
             seqid: 3,
             cit: IdPat {
@@ -462,8 +470,20 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
                 }
             }
         }
-        if !matches!(id, ParsedSeqId::Pdb(_)) && id.textseq().is_none() {
-            want_scope = want_match.clone();
+        // The handle alone where NCBI's `FindMatch` adds none that `CSeq_id::Match` takes for it
+        // (seq_id_tree.cpp:2743-2766, 3074-3146): a patent's kind of number, a tag below 0.
+        let handle = || crate::seqid::mask_handle::mask_handle_key(id);
+        match id {
+            ParsedSeqId::Pdb(_) => {}
+            ParsedSeqId::Patent(_) => {
+                want_scope.push(hash(&[b"patent", &handle().unwrap().unwrap()]));
+            }
+            ParsedSeqId::General(Dbtag {
+                tag: ObjectId::Id(..0),
+                ..
+            }) => want_scope.push(hash(&[b"general", &handle().unwrap().unwrap()])),
+            _ if id.textseq().is_none() => want_scope = want_match.clone(),
+            _ => {}
         }
         let (mut scope, mut matched) = (Vec::new(), Vec::new());
         scope_keys(id, &mut scope);

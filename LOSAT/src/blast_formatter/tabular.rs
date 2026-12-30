@@ -1171,6 +1171,7 @@ pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
             index.reserve_alike(SAMPLE, subjects.len() - SAMPLE);
         }
     }
+    index.sort_pairs();
     index
 }
 
@@ -1545,13 +1546,16 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3116-3147
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:818-831
-    /// The Seq-ids of `bioseq`, one of the request's, as NCBI's title maker reads them: those of
+    /// The Seq-ids `ids` of a Bioseq of the request as NCBI's title maker reads them: those of
     /// its handles. A patent's handle keeps the letters of the first id that made it
     /// ([`handle_seq_id`]), here the first among the query Bioseqs' and then the `-subject` ones':
     /// `pat|us|1234|1` before `pat|US|1234|1` gives both the title `Sequence 1 from Patent us 1234`.
     /// The id of a query location has a handle only once its Bioseq is asked for, after the
     /// `-subject` Bioseqs' (c++/src/app/blast/blast_formatter.cpp:196-205, 238-246, 397-406).
-    pub(super) fn title_ids(&self, bioseq: Bioseq<'_>) -> Vec<ParsedSeqId> {
+    pub(super) fn title_ids<'i>(&self, ids: &'i [ParsedSeqId]) -> Cow<'i, [ParsedSeqId]> {
+        if !(ids.iter()).any(|id| matches!(id, ParsedSeqId::Patent(_))) {
+            return Cow::Borrowed(ids);
+        }
         let patent = |id: &ParsedSeqId| match id {
             ParsedSeqId::Patent(_) => mask_info_key(id).ok().flatten(),
             _ => None,
@@ -1573,8 +1577,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             let first = self.patents.get_or_init(firsts).get(&patent(id)?)?;
             Some(handle_seq_id(first, id))
         };
-        let ids = bioseq.ids();
-        ids.map(|id| of_handle(id).unwrap_or_else(|| id.clone()))
+        (ids.iter())
+            .map(|id| of_handle(id).unwrap_or_else(|| id.clone()))
             .collect()
     }
 
@@ -5484,7 +5488,7 @@ impl BioseqRecords {
             };
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-            let make_titles = || bioseq_titles(bioseq, &scope.title_ids(bioseq));
+            let make_titles = || bioseq_titles(bioseq, &scope.title_ids(&ids));
             let mut titles = made.then(make_titles);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,808-861
             // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the

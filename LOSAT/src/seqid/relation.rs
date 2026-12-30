@@ -901,6 +901,7 @@ pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
 /// `defline_set::compare` finds the same (`Sic::Yes`) with different `scope_keys` share the
 /// accession (`version_keys`) or the molecule and differ in the form: ids of one form match only
 /// where they are equal there (one accession with one version, one molecule with the same chains).
+/// The two forms of a general tag below 0 are not told: the FASTA reader makes one of them.
 pub(crate) fn match_form(id: &ParsedSeqId) -> u8 {
     match id {
         ParsedSeqId::Pdb(pdb) => {
@@ -976,7 +977,7 @@ pub(crate) struct ScopeIndex {
     /// another.
     name_releases: u8,
     /// The Bioseqs that have a key alike, each with the first that has it; `None` where nobody asks
-    /// ([`Self::noting_pairs`]).
+    /// ([`Self::noting_pairs`]), in order once all are added ([`Self::sort_pairs`]).
     pairs: Option<Vec<(usize, usize)>>,
 }
 
@@ -1264,6 +1265,13 @@ impl ScopeIndex {
         }
     }
 
+    /// Puts the pairs of the Bioseqs, all added, in the order that [`Self::sharers`] looks them up.
+    pub(crate) fn sort_pairs(&mut self) {
+        if let Some(pairs) = &mut self.pairs {
+            pairs.sort_unstable();
+        }
+    }
+
     /// Makes room for `more` Bioseqs with as many keys each as the `held` ones have on average, or
     /// with four where they have more.
     pub(crate) fn reserve_alike(&mut self, held: usize, more: usize) {
@@ -1296,7 +1304,7 @@ impl ScopeIndex {
     /// The Bioseqs, in order, that have an id with an accession or a name of one of `ids`, whatever
     /// its alternative, version and release and whichever of the two it is there, or another id by
     /// which a data source finds one of `ids`: a superset, of an index made by
-    /// [`Self::noting_pairs`]. `None` where the keys do not tell, for a PDB id that another one can
+    /// [`Self::noting_pairs`], its pairs sorted. `None` where the keys do not tell, for a PDB id that another one can
     /// match under another own key ([`pdb_kind_bits`]).
     pub(crate) fn sharers<'i>(
         &self,
@@ -1344,10 +1352,12 @@ impl ScopeIndex {
                 }
             }
         }
-        if !several.is_empty() {
-            let pairs = self.pairs.iter().flatten();
-            sharers
-                .extend(pairs.filter_map(|(first, item)| several.contains(first).then_some(item)));
+        // Each asks for its own pairs alone: the callers ask level by level (`reached_subjects`).
+        let pairs = self.pairs.as_deref().unwrap_or_default();
+        debug_assert!(pairs.is_sorted());
+        for first in several {
+            let own = &pairs[pairs.partition_point(|pair| pair.0 < first)..];
+            sharers.extend((own.iter().take_while(|pair| pair.0 == first)).map(|pair| pair.1));
         }
         sharers.sort_unstable();
         sharers.dedup();

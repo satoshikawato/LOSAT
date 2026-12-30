@@ -580,13 +580,17 @@ pub(crate) fn held_by_own_lines(
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67, 163-184
 /// Whether `id` has the form that NCBI's databases give an id of its alternative, in which two ids
 /// that `compare` finds the same have one [`scope_keys`] key: an accession with a version, a PIR
-/// or PRF name alone, a PDB chain as `SetChainIdentifiers` sets it (`chain` where `chain-id` is
+/// or PRF name alone, a general tag whose number is not below 0, a PDB chain as `SetChainIdentifiers` sets it (`chain` where `chain-id` is
 /// one character) without a date, which is also the Seq-id of its handle
 /// (`mask_handle::pdb_handle_seq_id`). No local id has it, which the label of an id of another
 /// alternative can match ([`local_form`]).
 fn usual_form(id: &ParsedSeqId) -> bool {
     match id {
         ParsedSeqId::Local(_) => false,
+        ParsedSeqId::General(Dbtag {
+            tag: ObjectId::Id(number),
+            ..
+        }) => *number >= 0,
         ParsedSeqId::Pdb(pdb) => {
             let chain = match pdb.chain_id.as_deref() {
                 Some(&[chain]) if chain.is_ascii() => Some(i32::from(chain)),
@@ -1348,9 +1352,13 @@ fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
 // A patent's `number` and `app-number` are two handles that do not match, as are the two forms of a
 // general tag below 0 (`id -5` and `str "-5"`; probes `pt1`, `pt3`, `gn5`, `gn6`), so these ids are
 // their handles too.
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2941
+// A `giim` id has no key: no lookup finds the handle of an equal one (`x_FindInfo` takes one of the
+// number that is not `Equals`), and what NCBI finds by another is refused as a find of none.
 /// Adds to `keys` the keys of `id` as NCBI's scope finds a sequence by it: two ids that the scope
 /// finds as one share a key. Other than `match_keys`, a version, a PDB chain and a patent's kind of
-/// number tell ids apart, and a name alone keeps its alternative, version and release.
+/// number tell ids apart, a name alone keeps its alternative, version and release, and a `giim` id
+/// has none.
 pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     scope_keys_with(id, |key| keys.push(key));
 }
@@ -1365,6 +1373,7 @@ pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
         emit(hasher.finish());
     };
     let by_handle = match id {
+        ParsedSeqId::Giim(_) => return,
         ParsedSeqId::Pdb(_) => Some(b"pdb".as_slice()),
         ParsedSeqId::Patent(_) => Some(b"patent".as_slice()),
         ParsedSeqId::General(Dbtag {

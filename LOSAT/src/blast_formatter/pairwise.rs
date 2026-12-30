@@ -2588,7 +2588,9 @@ pub(super) fn print_object(
                 &query_masks,
                 (view, rows),
                 &codes,
-                formatting.show_gis,
+                formatting
+                    .show_gis
+                    .then(|| RowGis::of(pq, (table, display))),
                 of_query(&unread_rows, q).map_or(&[][..], |ends| ends.ends.as_slice()),
             ))
         } else {
@@ -6463,6 +6465,43 @@ struct AnchoredSubjectCache<'r> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4545-4572
+/// The Seq-ids by which the merged view under `-show_gis` first reached the Bioseqs of a query's
+/// section: a row shows its own id where that is a GI (`CAlnVec::GetSeqId`), else the first GI of
+/// its Bioseq (`fill_seqid`).
+struct RowGis<'a> {
+    /// The query row's.
+    query: Option<&'a ParsedSeqId>,
+    /// Each run's ([`merged_row_ids`]).
+    runs: Vec<Option<&'a ParsedSeqId>>,
+}
+
+impl<'a> RowGis<'a> {
+    /// Those of `pq`'s section: `table` and `display` as in [`HitReads::of`].
+    fn of(
+        pq: &PlannedQuery<'a>,
+        ((sort, tblastx, _), (num_alignments, ..)): (
+            (ReportSort, bool, usize),
+            (usize, PairwiseView, bool),
+        ),
+    ) -> Self {
+        let order = shown_aligns(pq, &HitOrder::of(pq, (sort, tblastx)), num_alignments);
+        let query = order.iter().find_map(|&i| {
+            // A Seq-align's query row comes before its subject row, which can be the query's Bioseq.
+            let row = match pq.hsp_queries.get(i).copied().unwrap_or(SeqKey::Query) {
+                SeqKey::Query => 0,
+                _ if pq.self_runs.get(pq.subject_of(i) as usize) == Some(&true) => 1,
+                _ => return None,
+            };
+            pq.aligns[i].seq_id(row).ok()
+        });
+        RowGis {
+            query,
+            runs: merged_row_ids(pq, (&order, tblastx)),
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4545-4572
 /// The sequences of one query's query-anchored report (outfmt 1 to 4,
 /// `query_anchored::ReportSequences`), holding only that query's letters and reading subject
 /// letters and labels on demand (matching NCBI's per-query formatting so undisplayed subjects take
@@ -6516,7 +6555,8 @@ struct QueryArchiveSequences<'a, 'r> {
     /// (`other_rows`). NCBI's display sets both for every program (showalign.cpp:2100-2101);
     /// their tables are built at the first translated row.
     codes: &'a GeneticCodes,
-    show_gis: bool,
+    /// Under `-show_gis`.
+    row_gis: Option<RowGis<'a>>,
     /// Whether NCBI's scope finds each subject's Bioseq a protein, by subject index
     /// (`section_found_proteins`, `ReportSequences::subject_proteins`).
     found: &'a [bool],
@@ -6620,7 +6660,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         query_masks: &'a [Vec<(i32, i32, i8)>],
         (view, translated): (PairwiseView, Option<Translated>),
         codes: &'a GeneticCodes,
-        show_gis: bool,
+        row_gis: Option<RowGis<'a>>,
         group_ends: &'a [(usize, GroupEnd)],
     ) -> Self {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
@@ -6658,7 +6698,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             query_framed,
             rebased: matches!(translated, Some(Translated::Blastx | Translated::Tblastn)),
             codes,
-            show_gis,
+            row_gis,
             found,
         }
     }
@@ -6686,7 +6726,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         if !self.reads_letters {
             return (HeldLetters::Whole(Vec::new()), Vec::new());
         }
-        anchored_query_sequence(entry, self.db, self.show_gis)
+        anchored_query_sequence(entry, self.db, self.row_gis.is_some())
             .unwrap_or_else(|error| panic!("{what} letters validated in pre-pass: {error}"))
     }
 }
@@ -6855,6 +6895,20 @@ impl QueryArchiveSequences<'_, '_> {
         debug_assert_eq!(q_idx, if self.rebased { 0 } else { self.query_idx });
     }
 
+    /// Writes the GI of the row's own Seq-id, `id` of the rows' (`RowGis`), where the row shows it;
+    /// whether it does.
+    fn wrote_own_gi(
+        &self,
+        id: impl Fn(&RowGis<'_>) -> Option<&ParsedSeqId>,
+        out: &mut Vec<u8>,
+    ) -> bool {
+        let gi = (self.row_gis.as_ref()).and_then(|rows| id(rows)?.gi().filter(|&gi| gi > 0));
+        if let Some(gi) = gi {
+            out.extend_from_slice(gi.to_string().as_bytes());
+        }
+        gi.is_some()
+    }
+
     /// Calls `f` with the letters of subject `s_idx` (`subject_letters`, `subject_size`), read
     /// into the one-entry cache first.
     fn subject_read<R>(&self, s_idx: u32, f: impl FnOnce(LettersRead<'_>) -> R) -> R {
@@ -6939,7 +6993,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn row_label(&self, row: u32, out: &mut Vec<u8>) {
-        if let Some((_, label)) = self.row(row) {
+        let id = |_: &RowGis<'_>| self.row_ids.get(&(row as usize)).copied();
+        if let (false, Some((_, label))) = (self.wrote_own_gi(id, out), self.row(row)) {
             out.extend_from_slice(label);
         }
     }
@@ -7009,10 +7064,16 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
         self.check_query(q_idx);
-        out.extend_from_slice(&self.query().1);
+        if !self.wrote_own_gi(|rows| rows.query, out) {
+            out.extend_from_slice(&self.query().1);
+        }
     }
 
     fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+        if self.wrote_own_gi(|rows| *rows.runs.get(s_idx as usize)?, out) {
+            return;
+        }
+        let show_gis = self.row_gis.is_some();
         let at = self.q_runs[s_idx as usize] as usize;
         match self.sources[at] {
             SubjectSource::Database { .. } => crate::report::query_anchored::database_label(
@@ -7022,7 +7083,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
             ),
             SubjectSource::Bioseq(bioseq) => {
                 let ids: Vec<ParsedSeqId> = self.subject_bioseqs[bioseq].ids().cloned().collect();
-                fill_seqid(&ids, self.show_gis, out);
+                fill_seqid(&ids, show_gis, out);
             }
             SubjectSource::Query(query) => {
                 let ids: Vec<ParsedSeqId> = self.queries[query]
@@ -7031,7 +7092,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
                     .ids()
                     .cloned()
                     .collect();
-                fill_seqid(&ids, self.show_gis, out);
+                fill_seqid(&ids, show_gis, out);
             }
             // Left out of the sections (`report::pairwise::section_hsps`): its Seq-align id.
             SubjectSource::NoBioseq(ref subject) => out.extend_from_slice(subject.skipped_id()),
@@ -7817,7 +7878,7 @@ fn bioseq_record(
     what: &str,
 ) -> Result<Arc<ParsedSubject>> {
     let ids: Vec<_> = bioseq.ids().cloned().collect();
-    let titles = super::tabular::bioseq_titles(bioseq, &scope.title_ids(bioseq))
+    let titles = super::tabular::bioseq_titles(bioseq, &scope.title_ids(&ids))
         .map_err(|why| refused(&format!("{what} {why}")))?;
     let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
         ids,

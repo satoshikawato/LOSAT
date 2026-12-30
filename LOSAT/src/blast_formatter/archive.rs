@@ -1906,9 +1906,8 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
 /// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
 /// and the title are those of the first added Bioseq that holds it (`AddedHandles::first_holder`;
-/// itself where no two share an id, [`handles_repeat`], and for a best id without a handle
-/// here, a `giim` id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5:
-/// unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence
+/// itself where no two share an id, [`handles_repeat`]). A best id that is a `giim` id, by which
+/// NCBI's scope finds no Bioseq, is refused: NCBI ends the run (`Cannot resolve gim|5: unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence
 /// contains no data` (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the
 /// found one's first title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or
 /// JSON document has the one formatter of its first object, and sets up no subject of the objects
@@ -1956,6 +1955,9 @@ fn setup_subjects(
         AddedHandles::new(ids, ids_of)
     });
     for (index, &bioseq) in bioseqs.iter().enumerate() {
+        if let Some(ParsedSeqId::Giim(_)) = bioseq.best_id() {
+            return Err(Refusal::SubjectSetup("a giim id as its best Seq-id".to_string()).into());
+        }
         let first =
             (added.as_ref()).and_then(|added| added.first_holder(bioseq.best_id()?, ids_of));
         let found = bioseqs[first.unwrap_or(index)];

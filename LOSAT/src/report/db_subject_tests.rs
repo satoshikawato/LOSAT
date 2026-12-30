@@ -568,13 +568,18 @@ fn random_id(kind: usize, odd: usize, below: &mut impl FnMut(usize) -> usize) ->
             seqid: 1 + below(2) as i32,
             cit: IdPat {
                 country: bytes(["US", "us"][below(2)]),
-                id: PatentNumber::Number(bytes("1")),
+                id: [PatentNumber::Number, PatentNumber::AppNumber][below(2)](bytes("1")),
                 doc_type: None,
             },
         }),
         _ => ParsedSeqId::General(Dbtag {
             db: bytes(["a", "A", "b"][number - 1]),
-            tag: [ObjectId::Id(1), ObjectId::Str(bytes("1"))][below(2)].clone(),
+            tag: match member(0..3, 4) {
+                0 => ObjectId::Id(1),
+                1 => ObjectId::Str(bytes("1")),
+                2 => ObjectId::Str(bytes("-1")),
+                _ => ObjectId::Id(-1),
+            },
         }),
     }
 }

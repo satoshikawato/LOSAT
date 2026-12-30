@@ -106,7 +106,7 @@ fn ids_meet_where_one_id_can_match_two_unequal_bioseqs() {
 }
 
 /// Ids of every kind of key, several of them alike in one part.
-const ANY_IDS: [&str; 30] = [
+const ANY_IDS: [&str; 36] = [
     "genbank { accession \"AB000001\" }",
     GB_1,
     NAMED,
@@ -137,7 +137,35 @@ const ANY_IDS: [&str; 30] = [
     "patent { seqid 1, cit { country \"us\", id app-number \"7\", doc-type \"A1\" } }",
     "general { db \"DB\", tag id -5 }",
     "general { db \"DB\", tag str \"-5\" }",
+    "local id -5",
+    "local str \"-5\"",
+    "gibbsq 5",
+    "gibbmt 5",
+    "giim { id 5 }",
+    "giim { id 5, db \"x\" }",
 ];
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1893-1909, 2038-2058, 2722-2766
+/// Whether NCBI's `FindMatch` adds the handle of `held` to that of the local or general id `id`: a
+/// number and the string of its digits, of a general id only where it is not below 0. The trees of
+/// patents, GIs, gibbsq, gibbmt and giim ids match the handle alone.
+fn find_match_adds(id: &ParsedSeqId, held: &ParsedSeqId) -> bool {
+    use crate::seqid::model::ObjectId;
+    let forms = |a: &ObjectId, b: &ObjectId, least: i32| match (a, b) {
+        (ObjectId::Id(number), ObjectId::Str(text))
+        | (ObjectId::Str(text), ObjectId::Id(number)) => {
+            *number >= least && number.to_string().as_bytes() == &text[..]
+        }
+        _ => false,
+    };
+    match (id, held) {
+        (ParsedSeqId::Local(a), ParsedSeqId::Local(b)) => forms(a, b, i32::MIN),
+        (ParsedSeqId::General(a), ParsedSeqId::General(b)) => {
+            a.db.eq_ignore_ascii_case(&b.db) && forms(&a.tag, &b.tag, 0)
+        }
+        _ => false,
+    }
+}
 
 // Line RG-F3 item WKF-L3: whatever keys the index has for the Bioseqs, those that one id can find
 // are all of the scope (the walk over all pairs says the same, `debug_assert` of `ids_meet`).
@@ -170,14 +198,19 @@ fn no_id_finds_a_bioseq_that_ids_meet_leaves_out() {
         for &id in &asked {
             let name_alone = id.textseq().is_some_and(|text| text.accession.is_none());
             let met = ids_meet(&subjects, &index, || name_alone, |_| true).unwrap_or_default();
-            // NCBI's scope finds a PDB id by its tree's key, where `CSeq_id::Match` takes a `chain`
-            // for any `chain-id`.
+            // NCBI's scope finds an id's own handle and those that its tree matches.
+            let handle = |id| {
+                crate::seqid::mask_handle::mask_handle_key(id)
+                    .ok()
+                    .flatten()
+            };
             let finds = |held: &ParsedSeqId| match (id, held) {
                 (ParsedSeqId::Pdb(id), ParsedSeqId::Pdb(held)) => {
                     pdb_tree_key(id) == pdb_tree_key(held)
                 }
                 _ => {
-                    compare(id, held) == Sic::Yes
+                    handle(id).is_some_and(|own| handle(held) == Some(own))
+                        || find_match_adds(id, held)
                         || weak_match_holds_with(id, held, NameBlockers::Unknown)
                 }
             };
@@ -304,6 +337,29 @@ fn a_lookup_asks_the_bioseqs_found_before_first() {
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::Several));
     assert!(later.look(&request, &named, Read::Handle).is_some());
     assert_eq!(later.finds(&subjects, &xp), Some(Finds::One(1)));
+}
+
+// Review 3 of line RG-F3 item WKF-L3, M-2: each Bioseq shares an id with the next.
+#[test]
+fn a_chain_of_shared_ids_is_reached_to_its_end() {
+    let gb = |at: usize| format!("genbank {{ accession \"AB{at:06}\", version 1 }}");
+    let chain = |from: usize| (from..from + 200).map(|at| format!("{}, {}", gb(at), gb(at + 1)));
+    // Two chains, one listed from its end; ten Bioseqs of one id beside the first.
+    let mut ids: Vec<String> = chain(0).chain(chain(1000).rev()).collect();
+    ids.extend((0..10).map(|at| format!("{}, {}", gb(150), gb(2000 + at))));
+    let set = bioseq_set(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+    let subjects = bioseqs(&set);
+    let index = scope_index(&subjects);
+    for (asked, reached) in [("AB000000", true), ("AB001200", false)] {
+        let asked = id(&format!("gb|{asked}.1|"));
+        let found = reached_subjects(&[], (&subjects, &index), [&asked].into_iter());
+        let found = found.expect("ids whose keys tell");
+        for (at, &found) in found.iter().enumerate() {
+            assert_eq!(found, reached != (200..400).contains(&at), "{asked:?} {at}");
+        }
+        let met = ids_meet(&subjects, &index, || false, |at| found[at]).expect("shared ids");
+        assert_eq!(met.len(), if reached { 210 } else { 200 });
+    }
 }
 
 // The lookups of an object, with those of its description lines and the ids that its titles bind,
@@ -439,7 +495,8 @@ fn a_pick_that_no_row_shows_is_any_holder() {
 }
 
 // Review 7 of #2507 (NCBI BLAST+ 2.17.0, 2026-12-30): `number` and `app-number` of one patent are two
-// handles that do not match, nor do the forms of a general tag below 0; those of 5 do.
+// handles that do not match, nor do the forms of a general tag below 0; those of 5 do. No lookup
+// finds a giim id (NCBI: `Cannot resolve gim|5: unknown`, exit status 3).
 #[test]
 fn a_patent_number_does_not_find_the_application_number() {
     let general = |tag: &str| format!("general {{ db \"DB\", tag {tag} }}");
@@ -453,6 +510,8 @@ fn a_patent_number_does_not_find_the_application_number() {
         (&below_text, &below, None),
         (&five, &five_text, Some(Finds::One(1))),
         (&five_text, &five, Some(Finds::One(1))),
+        (ANY_IDS[34], ANY_IDS[34], None),
+        (ANY_IDS[34], ANY_IDS[35], None),
     ] {
         let set = bioseq_set(&[REF, held, asked]);
         let [other, held, asked] = bioseqs(&set)[..] else {

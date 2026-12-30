@@ -226,7 +226,10 @@ fn shared(one: Bioseq<'_>, other: Bioseq<'_>) -> Option<Shared> {
             let alike = match (a, b) {
                 (ParsedSeqId::Pdb(a), ParsedSeqId::Pdb(b)) => pdb_tree_key(a) == pdb_tree_key(b),
                 // The keys of the report's index.
-                _ => OwnKeys::of(a).keys() == OwnKeys::of(b).keys(),
+                _ => {
+                    let of_b = OwnKeys::of(b);
+                    (OwnKeys::of(a).keys().iter()).any(|key| of_b.keys().contains(key))
+                }
             };
             alike.then_some(Shared::Id)
         }

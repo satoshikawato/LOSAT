@@ -1109,3 +1109,53 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     });
   }
 });
+
+describe('a change before the press', () => {
+  /** A page whose observers the test runs, and how often it was laid out. */
+  function changing() {
+    const observing = new Set<() => void>();
+    let layouts = 0;
+    const view = Object.assign(new EventTarget(), {
+      MutationObserver: class {
+        constructor(private readonly callback: () => void) {}
+        observe() {
+          observing.add(this.callback);
+        }
+        disconnect() {
+          observing.delete(this.callback);
+        }
+      },
+    });
+    const documentElement = { getBoundingClientRect: () => ((layouts += 1), { height: 900 }) };
+    const document = Object.assign(new EventTarget(), { defaultView: view, documentElement }) as unknown as Document;
+    const stop = holdWhilePressed(() => undefined, undefined, document);
+    return {
+      stop,
+      over: (control: boolean) => {
+        const event = new Event('pointerover');
+        Object.defineProperty(event, 'target', { value: { closest: () => (control ? {} : null) } });
+        document.dispatchEvent(event);
+      },
+      /** The layouts that a change of the document brought. */
+      change: () => {
+        const before = layouts;
+        for (const callback of observing) callback();
+        return layouts - before;
+      },
+    };
+  }
+
+  // WebKit 27 took a press's place in the page before the layout whose scroll anchoring scrolled it (2026-12-31).
+  it('is laid out at once while the pointer is on a control, and only then', () => {
+    const p = changing();
+    expect(p.change()).toBe(0);
+    p.over(true);
+    expect(p.change()).toBe(1);
+    expect(p.change()).toBe(1);
+    p.over(false);
+    expect(p.change()).toBe(0);
+    p.over(true);
+    p.stop();
+    expect(p.change()).toBe(0);
+  });
+});

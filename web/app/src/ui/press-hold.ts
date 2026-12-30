@@ -24,9 +24,9 @@
 // with the same end (line WQA's D25 and D27, 2026-11-27): the inputs read again under -parse_deflines ("Reading the
 // records…" for a moment in place of each card, then "Checking…" in place of a card's warning) moved Run LOSAT up by
 // 35 to 175 px and back, and so did the warning that the query card's check adds as it ends; the label "Run LOSAT
-// (2 runs)" lost its count while the inputs were read, and the button became narrower. WebKit has no scroll anchoring,
-// and Chromium's and Firefox's do not act at the page's top, nor for a change between what they keep in place and the
-// control. So from a press until its click, while the pointer is over the pressed element, the page keeps that element
+// (2 runs)" lost its count while the inputs were read, and the button became narrower. The browsers' scroll anchoring
+// (WebKit's since 27) does not act at the page's top, nor for a change between what it keeps in place and the control.
+// So from a press until its click, while the pointer is over the pressed element, the page keeps that element
 // where it was in the window and at least as large: when the page's layout moves its top by more than half a px, the
 // page scrolls by as much. For an element in the held element, to a whole px (Chromium at a display scale such as 125 %
 // or 90 % lands on a device px near it, and scrolls once more where that is too far), and space above what the held
@@ -54,6 +54,12 @@
 // the page's other scrolls go on: when a section comes in above, the element's place moves, the keeping scrolls back by as much
 // first (its observer looks as the document changes), and keep-in-place.ts's keeping then finds what it keeps at its place and has
 // nothing to do; when the element does not move (the section comes in below it), keep-in-place.ts keeps it as without a press.
+//
+// A change just before the press lost it too, in WebKit 27 (line WPUB, 2026-12-31): WebKit turns the pointer into a place in
+// the page before it lays the page out for the press, and its scroll anchoring then scrolls the page, so the press went to
+// what was above the control and the release to the control. So while the pointer is on a control, each change of the
+// document is laid out at once, before a press can come. (A press where the pointer was not yet comes after a move, which
+// lays the page out itself.)
 
 /**
  * The padding and border of an element with `style` across its height (`height`) or across its width: what its box has
@@ -434,6 +440,13 @@ export function holdWhilePressed(
     return true;
   };
   const observer = view?.MutationObserver === undefined ? undefined : new view.MutationObserver(keep);
+  /** Lays the page out after each change while the pointer is on a control: a press then finds it where it is shown. */
+  const settle =
+    view?.MutationObserver === undefined ? undefined : new view.MutationObserver(() => void target.documentElement.getBoundingClientRect());
+  const onOver = (event: PointerEvent): void => {
+    if ((event.target as Element | null)?.closest?.(CONTROLS) == null) settle?.disconnect();
+    else settle?.observe(target.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  };
   const eachFrame = (): void => {
     frame = undefined;
     if (keep()) frame = view?.requestAnimationFrame(eachFrame);
@@ -555,6 +568,7 @@ export function holdWhilePressed(
   target.addEventListener('pointerup', onUp, capture);
   target.addEventListener('pointercancel', onCancel, capture);
   target.addEventListener('pointermove', onMove, capture);
+  target.addEventListener('pointerover', onOver, capture);
   target.addEventListener('keydown', onKey, capture);
   target.addEventListener('scroll', onScroll, capture);
   view?.addEventListener('click', onClick, capture);
@@ -564,6 +578,8 @@ export function holdWhilePressed(
     target.removeEventListener('pointerup', onUp, capture);
     target.removeEventListener('pointercancel', onCancel, capture);
     target.removeEventListener('pointermove', onMove, capture);
+    target.removeEventListener('pointerover', onOver, capture);
+    settle?.disconnect();
     target.removeEventListener('keydown', onKey, capture);
     target.removeEventListener('scroll', onScroll, capture);
     view?.removeEventListener('click', onClick, capture);

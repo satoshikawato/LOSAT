@@ -73,14 +73,14 @@ mod fold_reg;
 #[path = "x_dc_emit.rs"]
 mod emit;
 
-/// The context of a disc seed: looked up where it is read.
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-731
+/// The query context of a seed of a discontiguous table, looked up where a fold reads it: the block
+/// scan of LOSAT_X_DCEMITHOIST leaves `Seed::context` 0 (`x_dc_emit.rs`). It is the context
+/// `seed_of_pair` gives: a discontiguous word has no word extension, so `seed.q` is the pair's
+/// query offset.
 #[inline(always)]
 fn seed_context(x: &Inputs<'_>, seed: &Seed) -> usize {
-    if emit::DEFER {
-        x.query_context_index.context_for_offset(seed.q as usize)
-    } else {
-        seed.context as usize
-    }
+    x.query_context_index.context_for_offset(seed.q as usize)
 }
 
 /// No NCBI counterpart: reads LOSAT_X_PAIRPARDISC once (a strict-set switch since 2026-10-17: on

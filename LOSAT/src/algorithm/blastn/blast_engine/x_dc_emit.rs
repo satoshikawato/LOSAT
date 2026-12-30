@@ -1,8 +1,27 @@
-//! EXPERIMENT (LOSAT_X_DCEMITHOIST, prototype of DC-EMIT-CHAINS): the strips scan of a
-//! discontiguous table in blocks of words, one pair loop for every form of the table (`Cells`:
-//! chains of one or two templates, or CSR). Prototype: the text and the tests are step B.
+//! EXPERIMENT (LOSAT_X_DCEMITHOIST, a strict-set switch since 2026-11-26): the strips scan of a
+//! discontiguous table (`scan_strip_disc_from`) in blocks of words, one pair loop for every form of
+//! the table (`Cells`: the chains of one or of two templates, or the CSR of LOSAT_X_DCCSR).
 //!
-//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418,1428-1444,1456-1469
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1428-1444,1456-1469
+//! (a word's presence test, then the walk of its first template's chain and of its second's)
+//!
+//! `words_in_blocks` tests the presence bit of every word the scan kernel gives and writes the word
+//! into a buffer without a branch (the bit moves the buffer's end). For every `BLOCK` words `block`
+//! runs three short loops: prefetch the words' cells; read the cells, drop the empty ones and
+//! prefetch their pairs; walk the pairs and append their seeds. So a cell and its first pairs are in
+//! the cache when they are read, and the scan makes one call per block instead of one per word.
+//!
+//! Same seeds as the reference path (`=0`: a call of `seed_of_pair` per pair), in the same order:
+//! - The buffer keeps the scan's order: at each place the first template's word, then the second's
+//!   (its cell carries the mark `SECOND`), then the next place; and `Cells::each` walks a cell's
+//!   pairs in the chain's order. A piece's cut (LOSAT_X_SEEDPIECE) stops at the first pair the list
+//!   has no room for and resumes at that pair; the words left in the buffer are scanned again.
+//! - No pair fails `seed_of_pair`'s bounds test, so none is made here (`pair`, `scan`).
+//! - A discontiguous word has no word extension (`word_length == lut_word_length`, the template's
+//!   length), so the seed is the pair itself.
+//! - The seed's context stays 0: the folds look it up where they read it (`seed_context`), which is
+//!   for few of the seeds.
 
 use super::super::{Cut, Inputs, Resume, Seed, SeedOut, SeedRun, StripJob};
 use crate::algorithm::blastn::disc_lookup::{
@@ -11,34 +30,44 @@ use crate::algorithm::blastn::disc_lookup::{
 use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
 use crate::algorithm::blastn::lookup::{DiscTemplates, XPvView};
 
-const fn form() -> u8 {
-    match option_env!("DCFORM") {
-        Some(s) => s.as_bytes()[0] - b'0',
-        None => 3,
-    }
-}
-/// 1: block + context per pair; 2: + context left to the fold; 3: + no branch on presence.
-const FORM: u8 = form();
-pub(super) const DEFER: bool = FORM >= 2;
-const BRANCHLESS: bool = FORM >= 3;
-
-const BLOCK: usize = 64;
+/// No NCBI counterpart (scheduling only): how many words with hits go through `block` at once. A
+/// constant for every table and input: enough words to prefetch ahead of their use, few enough to
+/// keep the buffers on the stack and in the first cache.
+pub(super) const BLOCK: usize = 64;
+/// The buffers have twice `BLOCK` places, a power of two, so that the mask on an index drops its
+/// bounds check. A buffer holds at most `BLOCK + 1` words: a place adds two at most, and a buffer
+/// with `BLOCK` words goes to `block` before the next place.
 const MASK: usize = 2 * BLOCK - 1;
-/// The second template's mark in a word's cell (cells are below 4^12).
+const _: () = assert!(BLOCK.is_power_of_two());
+
+/// The second template's mark in a word's cell (a cell is below 4^12).
 const SECOND: u32 = 1 << 31;
 
-/// The cells of a table: where a cell's pairs start (`Head`) and the walk over them.
+/// No NCBI counterpart (the layout of the table only): the cells of a discontiguous table. `Head` is
+/// a place among a cell's pairs: where they start, or where a piece stopped.
 pub(super) trait Cells: Copy {
     type Head: Copy + Default;
+    /// Prefetches the cell.
     fn ahead(self, cell: u32);
+    /// The cell's first pair, and whether it has one (cells, and both templates, share presence bits).
     fn head(self, cell: u32) -> (Self::Head, bool);
+    /// Prefetches the pairs from `h` on.
     fn ahead_pairs(self, h: Self::Head);
-    /// The pairs from `h` on, while `f` (the place and its query offset) says so.
+    /// Hands `f` the pairs from `h` on, each with its place and its query offset (1-based), until it
+    /// returns `false`.
     fn each(self, h: Self::Head, f: impl FnMut(Self::Head, u32) -> bool);
+    /// The place in `cell`, whose first pair is `h`, where a piece goes on (`Resume::skip` and
+    /// `node`).
     fn resume(self, cell: u32, h: Self::Head, skip: u32, node: u32) -> Self::Head;
+    /// The `Resume` of a piece that stops before the pair at `h` of the word at `s`.
     fn stop(self, cell: u32, h: Self::Head, s: usize) -> Resume;
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418,1428-1444
+/// The chains of one template, or with `TWO` of two: each template's heads (`hashtable`,
+/// `hashtable2`) and links (`next_pos`, `next_pos2`). An element of a chain is its query offset
+/// (1-based), and 0 ends the chain. A `Head` is the element, with the mark `SECOND` in the second
+/// template's chain.
 #[derive(Clone, Copy)]
 pub(super) struct ChainCells<'a, const TWO: bool> {
     pub(super) heads: [&'a [u32]; 2],
@@ -46,6 +75,7 @@ pub(super) struct ChainCells<'a, const TWO: bool> {
 }
 
 impl<const TWO: bool> ChainCells<'_, TWO> {
+    /// The template and the cell (or element) without its mark.
     #[inline(always)]
     fn at(cell: u32) -> (usize, usize) {
         if TWO {
@@ -57,7 +87,6 @@ impl<const TWO: bool> ChainCells<'_, TWO> {
 }
 
 impl<const TWO: bool> Cells for ChainCells<'_, TWO> {
-    // (the element of the chain; the second template's mark on it)
     type Head = u32;
     #[inline(always)]
     fn ahead(self, cell: u32) {
@@ -109,6 +138,8 @@ impl<const TWO: bool> Cells for ChainCells<'_, TWO> {
     }
 }
 
+/// The table laid out as CSR (`lookup::x_dc_csr`, one template): a cell's pairs are a run of `qs` in
+/// the chain's order. A `Head` is the place of the pair in `qs` and the run's end.
 #[derive(Clone, Copy)]
 pub(super) struct CsrCells<'a> {
     pub(super) offsets: &'a [u32],
@@ -152,8 +183,11 @@ impl Cells for CsrCells<'_> {
     }
 }
 
-/// One block of words (those whose presence bit is set, in the scan's order) through the three
-/// stages: cells, heads, pairs. Returns whether the scan goes on (`PIECE`).
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418,1428-1444
+/// One block of words (place and cell of the words whose presence bit is set, in the scan's order)
+/// in three loops: the cells, their first pairs, the seeds of their pairs. Returns whether the scan
+/// goes on (`false` only with `PIECE`, where `out` has no room for a pair). Out of line: the scan
+/// keeps its registers, for one call per block.
 #[inline(never)]
 fn block<C: Cells, O: SeedOut, const PIECE: bool>(
     x: &Inputs<'_>,
@@ -176,7 +210,9 @@ fn block<C: Cells, O: SeedOut, const PIECE: bool>(
     }
     let mut heads = &mut heads[..m];
     if PIECE {
-        // (the word a piece starts at is the first with pairs)
+        // The scan starts at the word where the piece before stopped, whose pairs are the first of
+        // the first block; where it stopped in the second template's chain, that place's first
+        // template, if it has pairs, was done before the stop.
         let (skip, (node, second)) = (cut.skip.replace(0), cut.chain_start());
         if skip != 0 || node != 0 {
             if second && heads.first().is_some_and(|h| h.1 & SECOND == 0) {
@@ -211,6 +247,7 @@ fn block<C: Cells, O: SeedOut, const PIECE: bool>(
     true
 }
 
+/// The seeds of a block's words (`SeedOut::x_push_all`).
 struct Pairs<'r, 'a, C: Cells> {
     x: &'r Inputs<'a>,
     cells: C,
@@ -230,33 +267,29 @@ impl<C: Cells> SeedRun for Pairs<'_, '_, C> {
     }
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
+/// `seed_of_pair` for a pair of a discontiguous table, whose bounds test cannot fail. The
+/// subject's half holds for every word of a strip (`scan`). The query's half (`q` plus the word
+/// inside `q`'s context) holds for every pair of the table: `fill_disc_mb_tables` enters a word only
+/// from the letters of one unmasked range of one context, with the word's first letter as its
+/// query offset, so the word, as long as the template, ends inside that context.
 #[inline(always)]
 fn pair(x: &Inputs<'_>, q_off_1: u32, s: u32, s_range: u32, push: &mut impl FnMut(Seed)) {
     let q = q_off_1.wrapping_sub(1);
-    let word = x.two_stage.lut_word_length();
-    let context = if DEFER {
-        debug_assert!({
-            let ctx = &x.query_contexts[x.query_context_index.context_for_offset(q as usize)];
-            q as usize + word <= ctx.query_offset as usize + ctx.len
-        });
-        0
-    } else {
-        let context = x.query_context_index.context_for_offset(q as usize);
-        let ctx = &x.query_contexts[context];
-        if q as usize + word > ctx.query_offset as usize + ctx.len {
-            return;
-        }
-        context as u32
-    };
+    debug_assert!({
+        let ctx = &x.query_contexts[x.query_context_index.context_for_offset(q as usize)];
+        q as usize + x.two_stage.lut_word_length() <= ctx.query_offset as usize + ctx.len
+    });
     push(Seed {
-        context,
+        context: 0,
         q,
         s,
         s_range,
     });
 }
 
-/// `scan_strip_disc_from` in blocks.
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1456-1469
+/// `scan_strip_disc_from` in blocks (module comment), on the cells of the table's form.
 #[inline(never)]
 pub(super) fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     x: &Inputs<'_>,
@@ -284,8 +317,10 @@ pub(super) fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     cut.stop.get()
 }
 
-/// The words whose presence bit is set, in the scan's order, in blocks to `on_block`, until it says
-/// stop. One instance for every table and list (`on_block` is called once per `BLOCK` words).
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1456-1469
+/// The words of the scan of `range` whose presence bit is set, in the scan's order, in blocks to
+/// `on_block`, until it returns `false`. One instance for every table and list: `on_block` is a
+/// `dyn` call once per block.
 #[inline(never)]
 fn words_in_blocks(
     x: &Inputs<'_>,
@@ -305,25 +340,11 @@ fn words_in_blocks(
         disc.template_length as i32,
         range,
         &mut |s_off, index, index2| {
-            let hit = pv.has_hits(u64::from(index));
-            if BRANCHLESS {
-                words[n & MASK] = (s_off as u32, index);
-                n += usize::from(hit);
-                if let Some(index2) = index2 {
-                    words[n & MASK] = (s_off as u32, index2 | SECOND);
-                    n += usize::from(pv.has_hits(u64::from(index2)));
-                }
-            } else {
-                if hit {
-                    words[n & MASK] = (s_off as u32, index);
-                    n += 1;
-                }
-                if let Some(index2) = index2 {
-                    if pv.has_hits(u64::from(index2)) {
-                        words[n & MASK] = (s_off as u32, index2 | SECOND);
-                        n += 1;
-                    }
-                }
+            words[n & MASK] = (s_off as u32, index);
+            n += usize::from(pv.has_hits(u64::from(index)));
+            if let Some(index2) = index2 {
+                words[n & MASK] = (s_off as u32, index2 | SECOND);
+                n += usize::from(pv.has_hits(u64::from(index2)));
             }
             if n < BLOCK {
                 return true;

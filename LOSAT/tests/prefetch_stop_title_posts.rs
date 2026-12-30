@@ -749,7 +749,8 @@ fn tblastn_refuses_the_title_reads_of_a_batch_that_the_run_reaches() {
 /// in `tc_fam5_n tc_v5_n`; the prefetch loads the subjects of A before the stop at w1's lookup,
 /// and LOSAT does not model what such a load posts in a database with parsed Seq-ids (NCBI posts
 /// them and stops, exit status 2; ws probe `rgxt76dev_u10/p3`, cell `tn_s1_6t`, and the
-/// local NCBI BLAST+ 2.17.0 for TBLASTX's).
+/// local NCBI BLAST+ 2.17.0 for TBLASTX's). TBLASTX reads each hit's own record and has no such
+/// stop: it refuses the title of A alone.
 #[test]
 fn a_prefetch_stop_after_a_posting_load_is_refused() {
     let dir = temp_dir("stop-after-posting-load");
@@ -765,12 +766,18 @@ fn a_prefetch_stop_after_a_posting_load_is_refused() {
         std::fs::write(&query, format!("{two}>qas famA then w1\n{a}{w1}\n")).unwrap();
         let db = ["tchar/tc_fam5_n", "tchar/tc_v5_n"];
         let output = tchar_run(&dir, program, (&query, extra), &db, (&[], ROWS));
+        let prefetch = match program {
+            "tblastx" => "",
+            _ => {
+                ", in a query batch whose prefetch LOSAT does not model: the prefetch loads it \
+                 before its stop, and LOSAT does not model what such a load posts in a database \
+                 with parsed Seq-ids"
+            }
+        };
         let stderr = format!(
             "Error: database sequence 0 has a stored title with a byte outside ' ' to '~' (NCBI \
              BLAST+ shows it as '#' and writes an error message each time it reads the definition \
-             line), in a query batch whose prefetch LOSAT does not model: the prefetch loads it \
-             before its stop, and LOSAT does not model what such a load posts in a database with \
-             parsed Seq-ids; this is not supported by LOSAT's {}\n",
+             line){prefetch}; this is not supported by LOSAT's {}\n",
             program.to_ascii_uppercase()
         );
         check_cell(program, output, stderr.as_bytes(), b"", 1);

@@ -565,12 +565,14 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
         ("nucl_v5", "0", &messages[..], "none", 0),
         ("nucl_v5", "7", &refused[..], "none", 1),
         ("njoined", "6", &batches[..], "none", 0),
-        ("njoined", "0", &batches[..], "none", 1),
-        ("nrefuse_v5", "6", &batches[..], "none", 1),
+        // Two sequences with one Seq-id, and one whose first Seq-id NCBI's lookup does not find:
+        // each hit is its own record (line RG-ID E1).
+        ("njoined", "0", &batches[..], "none", 0),
+        ("nrefuse_v5", "6", &batches[..], "none", 0),
         // Formats 1 to 4 are written per batch as outfmt 0 (line RG T3c fix 1).
         ("nucl_v5", "1", &batches[..], "none", 0),
         ("nucl_v4", "4", &batches[..], "none", 0),
-        ("njoined", "2", &batches[..], "none", 1),
+        ("njoined", "2", &batches[..], "none", 0),
         ("nucl_v5", "5", &batches[..], "format", 0),
         (
             "nucl_v5",
@@ -591,8 +593,8 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
             assert!(streamed.stdout.len() > 1000, "{what}");
         }
     }
-    // The query without hits at -evalue 1 first: the subject that the reports refuse is reported
-    // by the second batch, whose refusal comes after the first batch's report.
+    // The query without hits at -evalue 1 first: the taxonomy record that LOSAT refuses is read for
+    // the second batch's subjects, and its refusal comes after the first batch's report.
     let dir = temp_dir("stream");
     let text = std::fs::read_to_string(&qnucl).unwrap();
     let second = text.find("\n>").unwrap() + 1;
@@ -600,21 +602,25 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
     std::fs::write(&reversed, format!("{}{}", &text[second..], &text[..second])).unwrap();
     let output = both(
         &reversed,
-        "nrefuse_v5",
+        "nucl_v5",
         "7",
         &["-evalue", "1"],
-        &[("BATCH_SIZE", "1")],
+        &[
+            ("BATCH_SIZE", "1"),
+            ("BLASTDB", "tests/seqdb/taxdb/btd_empty"),
+        ],
     );
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         format!(
             "# TBLASTX (LOSAT 0.2.0)\n# Query: qn2 unrelated nucleotide (no hits expected)\n# Database: {}\n# 0 hits found\n",
-            ids("nrefuse_v5")
+            ids("nucl_v5")
         )
     );
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("by which NCBI BLAST+'s formatters do not find the sequence"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let refusal = "unsupported database: the taxonomy record of taxid";
+    assert!(stderr.contains(refusal), "{stderr}");
     // The first batch two letters long (no valid context: NCBI's warning and a report without
     // hits), then a batch that LOSAT refuses: the window that only the second batch's concatenated
     // query takes past 2^30. The first batch's report, the batch's warning, then the refusal (a

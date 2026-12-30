@@ -14,7 +14,8 @@ import { describe, expect, it } from 'vitest';
 import type { DirectoryFile } from '../src/domain/run-files.ts';
 import { DISCARD_STREAM, ROLE_QUERY, ROLE_SUBJECT } from '../src/infra/reactor/abi.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
-import { RunDirectory, type BlobReader } from '../src/infra/reactor/run-directory.ts';
+import type { BlobReader } from '../src/infra/reactor/input-source.ts';
+import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
 
 const LOSAT = fileURLToPath(new URL('../../../../LOSAT', import.meta.url));
 const REACTORS = process.env['LOSAT_WEB_REACTORS'];

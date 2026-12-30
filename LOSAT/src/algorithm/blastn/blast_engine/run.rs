@@ -8,6 +8,7 @@ use crate::common::{evalue_comp, GapEditOp};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::wording::{ENGINE_ERROR, QUERY_OPTIONS_ERROR};
 use anyhow::Result;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::config::NuclScoringSpec;
@@ -104,6 +105,7 @@ use crate::report::pairwise::{
     BlastnPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseHit,
 };
 use crate::report::query_warnings::{query_warning, QueryReads};
+use crate::report::subject_titles::SubjectTitles;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::stats::KarlinParams;
 use crate::utils::dust::MaskedInterval;
@@ -164,6 +166,8 @@ mod other_answer;
 // not run (line RG item D5b).
 #[path = "mb_index.rs"]
 mod mb_index;
+#[cfg(losat_fuzz)]
+pub(crate) use mb_index::exercise_tests::load_index;
 // The index files that the loader reads, which `-logfile` must not name (`report::log_inputs`,
 // line WQA D26).
 pub(crate) use mb_index::{index_volume_names, old_style_names, volume_super_header};
@@ -383,6 +387,12 @@ pub fn x_tb_range_print_summary() {
     database::x_tb_range_print_summary();
 }
 
+/// LOSAT_X_STATS: the summary line of the second scans of `diag_spec.rs`, which `main` prints at exit.
+/// No NCBI counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_diag_spec_print_summary() {
+    diag_spec::print_summary();
+}
+
 /// EXPERIMENT (LOSAT_X_BNSORTINPLACE, LOSAT_X_STATS): the summary line `main` prints at exit. No
 /// NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_bn_sort_print_summary() {
@@ -418,17 +428,6 @@ pub fn x_query_drop_print_summary() {
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/ncbi_math.h:160-161
 const NCBIMATH_LN2: f64 = std::f64::consts::LN_2; // the same f64 as NCBI's literal
-
-/// The text of a query's outfmt 0 `Query=` line and outfmt 7 `# Query:` line: the record's
-/// title bytes (the local ID is not shown without `-parse_deflines`; the writers apply
-/// `TruncateSpaces`).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:732-734
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:633-635
-#[inline]
-fn record_title(record: &FastaRecord) -> Arc<[u8]> {
-    Arc::from(record.title.as_slice())
-}
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/gapinfo.h:43-61
 fn format_gap_edit_ops_for_trace(ops: &[GapEditOp]) -> String {
@@ -1066,12 +1065,12 @@ impl DiagHashTable {
     }
 
     /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch), on a table
-    /// that has the one-thread history (`is_spec` is false): the reference folds
-    /// (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup` for the
-    /// other tables; `insert_of`), which never read the memo (it lives in the strips stages of
-    /// dc-megablast only, made again at a stage's start after such a fold: `x_diag_lv.rs`), the
-    /// one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips
-    /// fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
+    /// that has the one-thread history (`is_spec` is false): the reference fold of a two-stage table
+    /// (`pair_extend::extend_offset_pairs`; `insert_of`), which never reads the memo (it lives in the
+    /// strips stages of dc-megablast only, made again at a stage's start after such a fold:
+    /// `x_diag_lv.rs`), the one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs`
+    /// `fold_na`), and the strips fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a
+    /// table without the memo.
     #[inline(never)]
     fn insert_history(
         &mut self,
@@ -1107,7 +1106,8 @@ impl DiagHashTable {
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
     /// The body of `insert_memo` (`MEMO`), `insert_plain` and `insert_history`, inlined into its
     /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
-    /// (`x_pair_seed_disc.rs` `fold_two_hit`).
+    /// (`x_pair_seed_disc.rs` `fold_two_hit`), and the reference fold of the tables that are not
+    /// two-stage always (`na_scan::word_hits`).
     /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
     /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
     #[inline(always)]
@@ -5613,7 +5613,7 @@ fn blastn_subject_scores(
 fn blastn_pairwise_report(
     report: &BlastnReportInputs<'_>,
     unsearched: Vec<bool>,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
 ) -> Result<(Vec<BlastnPairwiseQuery>, BlastnPairwiseReport)> {
     let context_karlin = report.context_karlin;
@@ -6069,9 +6069,9 @@ fn post_process_hits_and_write(
     query_lengths: &[usize],
     outputs: &mut ReportOutputs<'_>,
     verbose: bool,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     output_formats: &[BlastnOutputFormat],
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     timing: Option<&BlastnTiming>,
     report: &BlastnReportInputs<'_>,
@@ -6079,35 +6079,23 @@ fn post_process_hits_and_write(
     query_warnings: &[Posts],
     mut sam: Vec<Option<SamTarget<'_>>>,
 ) -> Result<()> {
+    // The HSPs of the lists, counted for the messages of `verbose` alone.
+    let total_hits = |hit_lists: &[Option<BlastnHitList>]| -> usize {
+        hit_lists
+            .iter()
+            .flatten()
+            .flat_map(|list| &list.hsplist_array)
+            .map(|list| list.hsps.len())
+            .sum()
+    };
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:183-187
     if verbose {
-        let total_hits: usize = hit_lists
-            .iter()
-            .filter_map(|list| list.as_ref())
-            .map(|list| {
-                list.hsplist_array
-                    .iter()
-                    .map(|l| l.hsps.len())
-                    .sum::<usize>()
-            })
-            .sum();
         crate::report::ostream::diag_line!(
             "[INFO] Received {} raw hits total, starting post-processing...",
-            total_hits
+            total_hits(&hit_lists)
         );
     }
     let chain_start = std::time::Instant::now();
-
-    let total_hits: usize = hit_lists
-        .iter()
-        .filter_map(|list| list.as_ref())
-        .map(|list| {
-            list.hsplist_array
-                .iter()
-                .map(|l| l.hsps.len())
-                .sum::<usize>()
-        })
-        .sum();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:877-893
     if let Some(timing) = timing {
@@ -6122,14 +6110,14 @@ fn post_process_hits_and_write(
             crate::report::ostream::diag_line!(
                 "[INFO] Post-processing done in {:.2}s, {} hits after filtering, writing output...",
                 post_elapsed.as_secs_f64(),
-                total_hits
+                total_hits(&hit_lists)
             );
         }
     } else if verbose {
         crate::report::ostream::diag_line!(
             "[INFO] Post-processing done in {:.2}s, {} hits after filtering, writing output...",
             chain_start.elapsed().as_secs_f64(),
-            total_hits
+            total_hits(&hit_lists)
         );
     }
     let write_start = std::time::Instant::now();
@@ -6336,19 +6324,7 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
     // The outfmt 0 descriptions and headings are made from the subjects' title bytes
     // (`report::defline::generate_defline`), by subject index.
-    // EXPERIMENT (LOSAT_X_RPTSTREAM): the same titles, made once for every batch.
-    let subject_titles: std::borrow::Cow<'_, [Arc<[u8]>]> =
-        if output_formats.iter().any(|format| format.is_pairwise()) {
-            match report
-                .subject_cache
-                .and_then(|cache| cache.titles.as_deref())
-            {
-                Some(titles) => std::borrow::Cow::Borrowed(titles),
-                None => report.subjects.records().iter().map(record_title).collect(),
-            }
-        } else {
-            std::borrow::Cow::Owned(Vec::new())
-        };
+    let subject_titles = SubjectTitles::Records(report.subjects.records());
     // The records that the pairwise report and the query-anchored formats (outfmt 0 to 4) write
     // in the places of the reported sequences whose Bioseq NCBI's scope finds as a query (line
     // RG item X7-3, `report_write::found_records`).
@@ -6366,7 +6342,7 @@ fn post_process_hits_and_write(
         report,
         &hit_lists,
         pairwise_hits.as_deref().map(Vec::as_slice),
-        &subject_titles,
+        subject_titles,
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
         (rows.as_ref(), found_records),
@@ -6541,7 +6517,7 @@ fn post_process_hits_and_write(
                         &config,
                         queries,
                         range,
-                        &subject_titles,
+                        subject_titles,
                         pairwise_report,
                         probe.as_mut(),
                         format_warnings.as_mut(),
@@ -6776,8 +6752,8 @@ fn write_custom_tabular(
     spec: &crate::report::tabular::TabularSpec,
     report: &BlastnReportInputs<'_>,
     hit_lists: &[Option<BlastnHitList>],
-    query_ids: &[Arc<[u8]>],
-    query_titles: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
+    query_titles: &[Cow<'_, [u8]>],
     query_lengths: &[usize],
     subject_title: &[u8],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
@@ -13511,14 +13487,9 @@ fn write_reports_untimed(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:482-496
     // The query ID of the tabular formats is the title's first word, or the local ID
     // (`FastaRecord::shown_id`).
-    let query_ids: Vec<Arc<[u8]>> = query_records
-        .iter()
-        .map(|record| Arc::from(record.shown_id()))
-        .collect();
-    let query_titles: Vec<Arc<[u8]>> = query_records
-        .iter()
-        .map(|record| Arc::from(record.query_line().as_ref()))
-        .collect();
+    let query_ids: Vec<&[u8]> = query_records.iter().map(FastaRecord::shown_id).collect();
+    let query_titles: Vec<Cow<'_, [u8]>> =
+        query_records.iter().map(FastaRecord::query_line).collect();
     // `User specified sequence set (Input: PATH)` for a subject set, the `-db` value for a
     // database (`ShownSubjects`).
     let subject_title = &subjects.shown.name;

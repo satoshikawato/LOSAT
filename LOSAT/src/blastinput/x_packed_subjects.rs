@@ -32,19 +32,13 @@ pub(crate) fn x_read_packed_subjects<R: std::io::Read>(
     Option<Vec<PackedNucleotide>>,
     crate::blastinput::seq_range::Placements,
 )> {
-    use crate::blastinput::seq_range::{record_cut, Placements, RecordPlacement};
+    use crate::blastinput::seq_range::{cut_subject_in_place, Placements};
     let mut placements = Vec::new();
-    // The record `cut_subjects` makes, cut in place (`FastaRecord::cut_in_place`). An interval that
-    // starts past the end has stopped the reading before (`read_subjects_map`).
+    // The record `cut_subjects` makes, cut in place. An interval that starts past the end has
+    // stopped the reading before (`read_subjects_map`).
     let mut cut = |mut record: crate::blastinput::fasta_reader::FastaRecord| {
         if let Some(range) = range {
-            let length = record.sequence.len();
-            let (from, to_exclusive) = record_cut(range, length)?;
-            record.cut_in_place(from, to_exclusive);
-            placements.push(RecordPlacement {
-                offset: from,
-                length,
-            });
+            placements.push(cut_subject_in_place(&mut record, range)?);
         }
         anyhow::Ok(record)
     };

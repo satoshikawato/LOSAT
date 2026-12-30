@@ -158,8 +158,8 @@ export interface DatasetStore {
    * the revisions' record tables without rescanning `bytes`; when assembled from multiple
    * sources or a record selection, `assembled` is true so the engine's `register` may report
    * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError when the parts
-   * hold more than MAX_FASTA_BYTES together: before any byte is read, or once they are read when only the newlines added
-   * between them pass it. Rejects with InputMemoryError when the page has no memory for the bytes or the records.
+   * hold more than MAX_FASTA_BYTES together: before any byte is read, or, when only the newlines added between them pass it,
+   * once the bytes that decide those newlines are read. Rejects with InputMemoryError when the page has no memory for the bytes or the records.
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**

@@ -1062,7 +1062,7 @@ impl BlastnDatabase {
     /// database with its list (`open_restricted`), BLASTN's mixer for its first size
     /// (`shared::open_for_total`). The formatter's opening of each name and its reads are made too
     /// (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         let database = Self::open_restricted(
             name.as_ref(),

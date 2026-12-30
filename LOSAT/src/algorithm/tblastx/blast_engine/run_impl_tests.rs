@@ -1069,10 +1069,11 @@ fn held_results_are_split_into_the_batches_the_stream_takes() {
         let mut start = 0;
         for (hits, searched) in &batches {
             let count = searched.len();
-            done.hits.extend(hits.iter().cloned().map(|mut hsp| {
-                hsp.hit.q_idx += start as u32;
-                hsp
-            }));
+            let (hits, first) = (hits.clone(), done.hits.is_empty());
+            let made = hits.as_ptr();
+            done.add_hits(hits, start);
+            // The first batch's vector is held, not a copy of it.
+            assert!(!first || done.hits.as_ptr() == made, "{counts:?}");
             done.query_stats
                 .extend((0..count).map(|query| TblastxQueryStats {
                     eff_searchsp: (start + query) as i64,

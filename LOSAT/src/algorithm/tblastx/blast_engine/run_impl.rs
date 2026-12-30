@@ -6106,10 +6106,7 @@ fn run_batch_loop(
             }
         } else {
             // The batch numbers its queries from 0.
-            done.hits.extend(batch.hits.into_iter().map(|mut hsp| {
-                hsp.hit.q_idx += start as u32;
-                hsp
-            }));
+            done.add_hits(batch.hits, start);
             done.query_stats.extend(batch.queries);
             done.searched
                 .extend(std::iter::repeat_n(batch.searched, end - start));
@@ -6169,6 +6166,20 @@ struct SearchedBatches {
 }
 
 impl SearchedBatches {
+    /// The final HSPs of the batch whose first query is `start` (the batch numbers its queries
+    /// from 0), after those of the batches before. The first batch with an HSP hands over its
+    /// vector: copied, the HSPs of a search of one batch would be held twice.
+    fn add_hits(&mut self, mut hits: Vec<TblastxHsp>, start: usize) {
+        for hsp in &mut hits {
+            hsp.hit.q_idx += start as u32;
+        }
+        if self.hits.is_empty() {
+            self.hits = hits;
+        } else {
+            self.hits.append(&mut hits);
+        }
+    }
+
     /// These results one batch at a time (`spans`, in order), each numbered from its first query
     /// as the batch made them (as the loop's stream takes them, `run_batch_loop`): the hits of a
     /// batch follow those of the batch before, numbered from the first span's start.

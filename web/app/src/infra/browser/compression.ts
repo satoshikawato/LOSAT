@@ -11,8 +11,18 @@ const OUT_BYTES = 1024 * 1024;
  */
 const IN_BYTES = 256 * 1024;
 
-/** The compressor works this long before the page may draw: a timer waits 4 ms or more, so not after every piece. */
+/** The page's thread works this long on a file before the page may draw: a timer waits 4 ms or more, so not after every piece. */
 const BUSY_MS = 16;
+
+/** What to await between two pieces of work on the page's thread: lets the page draw once BUSY_MS have passed. */
+function givingWay(): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since <= BUSY_MS) return;
+    await new Promise((resolve) => setTimeout(resolve));
+    since = performance.now();
+  };
+}
 
 export const browserCompression: Compression = {
   async *gzip(blocks) {
@@ -21,14 +31,11 @@ export const browserCompression: Compression = {
     const reader = stream.readable.getReader();
     let failure: { readonly error: unknown } | undefined;
     const feeding = (async () => {
-      let since = performance.now();
+      const giveWay = givingWay();
       try {
         for await (const block of blocks) {
           for (let at = 0; at < block.length; at += IN_BYTES) {
-            if (performance.now() - since > BUSY_MS) {
-              await new Promise((resolve) => setTimeout(resolve));
-              since = performance.now();
-            }
+            await giveWay();
             // A copy: a stream may keep a chunk after its write settles (Node's does), and the caller may use its block again.
             await writer.write(block.slice(at, at + IN_BYTES));
           }
@@ -66,17 +73,26 @@ export const browserCompression: Compression = {
       await feeding;
     }
   },
-  async *gunzip(file) {
+  async *gunzip(file, signal) {
+    signal?.throwIfAborted();
     const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+    // It ends a read in progress at once; what the file system still does for it, nobody waits for.
+    const stop = () => void reader.cancel().catch(() => undefined);
+    signal?.addEventListener('abort', stop, { once: true });
+    // What is done with a piece runs before the next one is asked for: its time counts too.
+    const giveWay = givingWay();
     try {
       for (;;) {
         const { done, value } = await reader.read();
+        signal?.throwIfAborted();
         if (done) return;
         yield value;
+        await giveWay();
       }
     } finally {
       // An iteration that stopped early (a refused file) stops reading it.
-      await reader.cancel().catch(() => undefined);
+      signal?.removeEventListener('abort', stop);
+      stop();
     }
   },
 };

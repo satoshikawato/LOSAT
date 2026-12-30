@@ -64,7 +64,7 @@ these are the steps around them.
    not, the session tells the maintainer before the next upload of step 6, with the outputs that the
    job's log names. Otherwise step 6 does not wait for this run. The rows `bioconda:` and `crates:`
    still show the version before this one, with a warning; the first weekly run after those channels
-   have this version checks their new files. For v0.2.1 this makes the macOS job fail, in its rows
+   have this version checks their new files. Until then the macOS job fails for v0.2.1, in its rows
    `bioconda:osx-arm64` and `bioconda:osx-64` alone, with `2 failures` each (the output
    `score.blastp.mat.chain.BLOSUM62.6` at 1 and 4 threads): v0.2.0 has frozen files whose names
    differ only in the case of letters, which macOS cannot keep apart.

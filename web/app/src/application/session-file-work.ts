@@ -118,7 +118,11 @@ async function open(
         runIds = ids;
         size = sessionBytes(manifest);
       },
-      store: (run, stream, bytes) => data.appendSavedRun(runIds[run - 1]!, stream, bytes.slice()),
+      store: (run, stream, bytes) => {
+        // One piece of a small file has the outputs of many runs.
+        signal.throwIfAborted();
+        return data.appendSavedRun(runIds[run - 1]!, stream, bytes.slice());
+      },
       scan: (reader, text) => untilAborted(data.indexInput(reader, new Blob([text])), signal),
     });
     signal.throwIfAborted();

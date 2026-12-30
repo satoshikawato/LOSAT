@@ -2462,7 +2462,7 @@ function inputName(input: SequenceInput, role: 'query' | 'subject', run: Paramet
   return inputFileName(run, role);
 }
 
-function engineInput(input: InputSnapshot): EngineInput {
+export function engineInput(input: InputSnapshot): EngineInput {
   if (input.notHeld !== undefined) throw new Error(`the sequences of ${input.name} are not in this session`);
   return {
     bytes: input.bytes,
@@ -2474,7 +2474,7 @@ function engineInput(input: InputSnapshot): EngineInput {
 }
 
 /** The counts file of a run as the engine reads it; a run of a session file only names it, and never starts. */
-function engineCounts({ file, ...counts }: CountsSnapshot): CountsFile {
+export function engineCounts({ file, ...counts }: CountsSnapshot): CountsFile {
   if (file === undefined) throw new Error(`the counts file ${counts.name} is not in this session`);
   return { ...counts, file };
 }

@@ -5,11 +5,13 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c
 
 use anyhow::{bail, Result};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ffi::c_void;
 use std::ops::{ControlFlow, Deref};
 use std::ptr::NonNull;
+use std::sync::OnceLock;
 
 use super::x_align_index::{x_add_distinct, x_contains, x_finish, XAlignIndexes};
 use crate::common::GapEditOp;
@@ -187,6 +189,9 @@ pub struct BlastCompoSequenceData<B = Vec<u8>> {
 /// A whole query, in the block it lies in: the query's frames, contexts and redo share it.
 pub type BlastCompoQuerySequence = BlastCompoSequenceData<SharedLetters>;
 
+/// The query letters of one window of the redo (`BlastCompoQueryInfo::redo_range`).
+pub type BlastCompoQueryRange<'q> = BlastCompoSequenceData<Cow<'q, [u8]>>;
+
 impl<B: Deref<Target = [u8]>> BlastCompoSequenceData<B> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:112-127
     pub fn from_ncbistdaa(seq: &[u8]) -> Self
@@ -240,31 +245,6 @@ impl BlastCompoQuerySequence {
 }
 
 impl BlastCompoSequenceData {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1704
-    pub fn copy_query_range_with_selenocysteine_fix(
-        orig_query: &BlastCompoQuerySequence,
-        query_range: &BlastCompoSequenceRange,
-    ) -> Self {
-        let begin = usize::try_from(query_range.begin)
-            .expect("NCBI blast_kappa.c requires non-negative query_range.begin");
-        let end = usize::try_from(query_range.end)
-            .expect("NCBI blast_kappa.c requires non-negative query_range.end");
-        let query_len = end.saturating_sub(begin);
-        let mut buffer = vec![0u8; query_len + 2];
-        for (dst, &src) in buffer[1..1 + query_len]
-            .iter_mut()
-            .zip(orig_query.data()[begin..end].iter())
-        {
-            *dst = if src == 24 { 3 } else { src };
-        }
-        Self {
-            buffer,
-            data_offset: 1,
-            length: i32::try_from(query_len)
-                .expect("NCBI blast_kappa.c query range length must fit in Int4"),
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1638-1646
     pub fn fit_protein_range_in_place(&mut self, range: &BlastCompoSequenceRange) {
         let begin = usize::try_from(range.begin)
@@ -342,6 +322,44 @@ pub struct BlastCompoQueryInfo {
     pub composition: BlastAminoAcidComposition,
     pub eff_search_space: f64,
     pub words: Option<Vec<u64>>,
+    /// `seq` with C for every U where it holds one, made by the first window that reads it
+    /// (`redo_range`).
+    pub without_selenocysteine: OnceLock<Option<BlastCompoQuerySequence>>,
+}
+
+impl BlastCompoQueryInfo {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1704
+    /// The query's letters in `range`, with C for U (Selenocysteine, 24). NCBI copies them for each
+    /// window; here a window of the whole query borrows them (the redo only reads them, and TBLASTN
+    /// holds the ranges of many windows at a time), and only a part of a query is copied.
+    pub fn redo_range(&self, range: &BlastCompoSequenceRange) -> BlastCompoQueryRange<'_> {
+        let whole = self
+            .without_selenocysteine
+            .get_or_init(|| {
+                let letters = self.seq.data();
+                letters.contains(&24).then(|| {
+                    let fixed: Vec<u8> = letters
+                        .iter()
+                        .map(|&letter| if letter == 24 { 3 } else { letter })
+                        .collect();
+                    BlastCompoQuerySequence::from_ncbistdaa(&fixed)
+                })
+            })
+            .as_ref()
+            .unwrap_or(&self.seq);
+        if range.begin == 0 && range.end == whole.length {
+            return BlastCompoSequenceData {
+                buffer: Cow::Borrowed(&whole.buffer),
+                data_offset: whole.data_offset,
+                length: whole.length,
+            };
+        }
+        let begin = usize::try_from(range.begin)
+            .expect("NCBI blast_kappa.c requires non-negative query_range.begin");
+        let end = usize::try_from(range.end)
+            .expect("NCBI blast_kappa.c requires non-negative query_range.end");
+        BlastCompoSequenceData::from_ncbistdaa(&whole.data()[begin..end])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:85-98
@@ -390,8 +408,8 @@ impl BlastRedoAlignParams {
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:214-236
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlastRedoRangeResult {
-    pub query: BlastCompoSequenceData,
+pub struct BlastRedoRangeResult<'q> {
+    pub query: BlastCompoQueryRange<'q>,
     pub subject: BlastCompoSequenceData,
     pub subject_maybe_biased: bool,
     /// `read_aa_composition(subject.data())`, computed once
@@ -425,7 +443,7 @@ impl Eq for XSubjectComposition {}
 // it (it was read from the same bytes by the same function),
 // otherwise read here.
 pub(crate) fn x_whole_subject_composition(
-    range: &BlastRedoRangeResult,
+    range: &BlastRedoRangeResult<'_>,
 ) -> BlastAminoAcidComposition {
     if let Some(stored) = &range.x_subject_composition {
         return stored.0.clone();
@@ -438,22 +456,21 @@ pub(crate) fn x_whole_subject_composition(
 // (blastp, blastx, tblastn) never set them, so the two fields and their function types are not
 // ported (P-V3b).
 pub type BlastCalcLambdaFn = fn(&[f64], i32, i32, f64) -> Result<f64>;
-pub type BlastGetRangeFn = for<'seq> fn(
+pub type BlastGetRangeFn = for<'seq, 'q> fn(
     &BlastCompoMatchingSequence<'seq>,
     &BlastCompoSequenceRange,
-    &BlastCompoQuerySequence,
+    &'q BlastCompoQueryInfo,
     &BlastCompoSequenceRange,
-    Option<&[u64]>,
     &BlastCompoAlignment,
     bool,
     bool,
     &BlastRedoAlignParams,
-) -> Result<BlastRedoRangeResult>;
+) -> Result<BlastRedoRangeResult<'q>>;
 pub type BlastRedoOneAlignmentFn = fn(
     &BlastCompoAlignment,
     EMatrixAdjustRule,
     Option<&AdjustedProteinMatrix>,
-    &BlastCompoSequenceData,
+    &BlastCompoQueryRange<'_>,
     &BlastCompoSequenceRange,
     i32,
     &BlastCompoSequenceData,
@@ -985,7 +1002,7 @@ pub(crate) fn windows_from_translated_query_aligns(
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:906-938
 pub(crate) fn translated_query_composition(
-    query: &BlastCompoSequenceData,
+    query: &BlastCompoQueryRange<'_>,
     range: &BlastCompoSequenceRange,
     align: &BlastCompoAlignment,
 ) -> Result<BlastAminoAcidComposition> {
@@ -1078,17 +1095,16 @@ fn mask_translated_subject_seg(translation: &mut [u8]) -> Result<bool> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1475-1552,1677-1704
-pub fn translated_subject_get_range<'seq>(
+pub fn translated_subject_get_range<'seq, 'q>(
     matching_seq: &BlastCompoMatchingSequence<'seq>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoQuerySequence,
+    query_info: &'q BlastCompoQueryInfo,
     query_range: &BlastCompoSequenceRange,
-    query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
     should_test_identical: bool,
     subject_maybe_biased: bool,
     params: &BlastRedoAlignParams,
-) -> Result<BlastRedoRangeResult> {
+) -> Result<BlastRedoRangeResult<'q>> {
     if !params.subject_is_translated || params.query_is_translated {
         bail!("TBLASTN translated range requires protein query and translated subject");
     }
@@ -1096,8 +1112,7 @@ pub fn translated_subject_get_range<'seq>(
         .genetic_code_id
         .ok_or_else(|| anyhow::anyhow!("TBLASTN translated range requires subject genetic code"))?;
     let genetic_code = GeneticCode::try_from_id(code_id).map_err(anyhow::Error::msg)?;
-    let query =
-        BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(orig_query, query_range);
+    let query = query_info.redo_range(query_range);
     let translated =
         translated_subject_window_sequence(matching_seq.nucleotides, subject_range, &genetic_code)?;
     let mut subject = BlastCompoSequenceData {
@@ -1112,9 +1127,9 @@ pub fn translated_subject_get_range<'seq>(
             || !test_near_identical(
                 &subject,
                 subject_range.begin,
-                &query,
+                query.data(),
                 query_range.begin,
-                query_words,
+                query_info.words.as_deref(),
                 align,
             ))
     {
@@ -1526,12 +1541,11 @@ fn x_find_num_identical_on_residues(
 pub fn test_near_identical(
     seq_data: &BlastCompoSequenceData,
     seq_offset: i32,
-    query_data: &BlastCompoSequenceData,
+    query: &[u8],
     query_offset: i32,
     query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
 ) -> bool {
-    let query = query_data.data();
     let middle = match near_identical_ends(seq_data, seq_offset, query, query_offset, align) {
         ControlFlow::Continue(middle) => middle,
         ControlFlow::Break(answer) => return answer,
@@ -1558,7 +1572,7 @@ pub fn test_near_identical(
 pub(crate) fn x_test_near_identical_on_residues(
     seq_data: &BlastCompoSequenceData,
     seq_offset: i32,
-    query_data: &BlastCompoSequenceData,
+    query_data: &BlastCompoQueryRange<'_>,
     query_offset: i32,
     query_context: &[u8],
     align: &BlastCompoAlignment,
@@ -1969,10 +1983,10 @@ struct XLaneRangeKey {
 
 // No NCBI counterpart: removes and returns the `get_range` result made ahead for this call, if any;
 // it does not change any value NCBI computes.
-fn x_take_lane_range(
-    ranges: &mut Vec<(XLaneRangeKey, BlastRedoRangeResult)>,
+fn x_take_lane_range<'q>(
+    ranges: &mut Vec<(XLaneRangeKey, BlastRedoRangeResult<'q>)>,
     key: XLaneRangeKey,
-) -> Option<BlastRedoRangeResult> {
+) -> Option<BlastRedoRangeResult<'q>> {
     let position = ranges.iter().position(|(stored, _)| *stored == key)?;
     Some(ranges.swap_remove(position).1)
 }
@@ -1998,15 +2012,15 @@ const X_LANES_PREFETCH_INPUTS: usize = 64;
 // computes.
 /// Returns the first window not covered.
 #[allow(clippy::too_many_arguments)]
-fn x_newton_lanes_prefetch_windows<'seq>(
+fn x_newton_lanes_prefetch_windows<'seq, 'q>(
     windows: &[WindowInfo],
     first_window: usize,
     params: &BlastRedoAlignParams,
     matching_seq: &BlastCompoMatchingSequence<'seq>,
-    query_infos: &[BlastCompoQueryInfo],
+    query_infos: &'q [BlastCompoQueryInfo],
     callbacks: &BlastRedoAlignCallbacks,
     composition_workspace: &BlastCompositionWorkspace,
-    ranges: &mut Vec<(XLaneRangeKey, BlastRedoRangeResult)>,
+    ranges: &mut Vec<(XLaneRangeKey, BlastRedoRangeResult<'q>)>,
 ) -> usize {
     let mut inputs = Vec::new();
     let mut shared_q = None;
@@ -2050,9 +2064,8 @@ fn x_newton_lanes_prefetch_windows<'seq>(
                 let Ok(next_range) = (callbacks.get_range)(
                     matching_seq,
                     &window.subject_range,
-                    &query_info.seq,
+                    query_info,
                     &window.query_range,
-                    query_info.words.as_deref(),
                     window_align_head,
                     near_identical,
                     subject_maybe_biased,
@@ -2174,7 +2187,7 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
         crate::utils::xreach::x_reach!("LOSAT_X_NEWTONLANES", x_lanes_on);
     }
     let mut x_next_prefetch = 0usize;
-    let mut x_lane_ranges: Vec<(XLaneRangeKey, BlastRedoRangeResult)> = Vec::new();
+    let mut x_lane_ranges: Vec<(XLaneRangeKey, BlastRedoRangeResult<'_>)> = Vec::new();
 
     for (window_index, window) in windows.iter().enumerate() {
         // No NCBI counterpart: Newton lanes prefetch (see above); it does not change any value NCBI
@@ -2207,7 +2220,7 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
         let Some(window_align_head) = window.align.as_deref() else {
             continue;
         };
-        let mut range_result: Option<BlastRedoRangeResult> = None;
+        let mut range_result: Option<BlastRedoRangeResult<'_>> = None;
         let mut old_near_identical = false;
         let mut subject_maybe_biased = true;
         let mut hsp_index = 0usize;
@@ -2254,9 +2267,8 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
                     (callbacks.get_range)(
                         matching_seq,
                         &window.subject_range,
-                        &query_info.seq,
+                        query_info,
                         &window.query_range,
-                        query_info.words.as_deref(),
                         window_align_head,
                         near_identical,
                         subject_maybe_biased,

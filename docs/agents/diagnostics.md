@@ -808,9 +808,9 @@ What runs per target:
   `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the lookup fill in batches (`LOSAT_X_MBFILL`) as on wasm32;
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
   the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units and of
-  blastx's direct loop and for tblastx's tables of the full backbone (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`,
-  `LOSAT_X_TBXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and `LOSAT_X_COPYHOLD`; little-endian only;
-  wasm32: the plain loops, for sparse tables);
+  blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and
+  `LOSAT_X_COPYHOLD`; little-endian only; wasm32: the plain loops, for sparse tables), but not for tblastx's tables of
+  the full backbone, which keep NCBI's loop as on wasm32 (`LOSAT_X_TBXSCANBYTE`);
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
@@ -7846,9 +7846,11 @@ Scheduling (each value computed by one thread with the original function; order 
   it, so every call returns NCBI's pairs and scan range (test
   `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
   `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
-  switch is on. CPUs with the vector forms only (`x_scan_byte::x_mode`: AVX2 and POPCNT; little-endian aarch64
-  since perf/spd-arm-scanbyte, 2026-12-31): elsewhere, and for the
-  tables the branch-free scan takes, the scan before. Timed on the workstation (ad-DT-5, line DT;
+  switch is on. CPUs with AVX2 and POPCNT only (`x_scan_bf::x_tbx_scan_byte`): elsewhere, and for the
+  tables the branch-free scan takes, the scan before. aarch64 has the vector forms but keeps NCBI's loop here: on Linux
+  arm64 runners (Neoverse-N2, one core, 2026-12-31, same output) searches with the vector forms took x1.02-1.03 of the
+  time with it on AP027131 x AP027133, x1.02 with gencode 4 and x1.01-1.02 on AP027131 x EDL933. Timed on the
+  workstation (ad-DT-5, line DT;
   one booked core of node 0, same output in every run): ViPTreeGen's `-num_threads 1` searches, wall
   time against dev 817cb3049 (warm-up and 5 rounds, arms alternating): Autographivirales.40 x0.970
   (48.95 s), Begomovirus.40 x0.964 (0.55 s); user-space cycles (perf stat, 3 rounds alternating, two

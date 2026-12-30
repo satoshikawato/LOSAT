@@ -272,7 +272,9 @@ fn reports_do_not_depend_on_the_held_copy() {
             assert_eq!(on.code, Some(0), "{case}: {}", on.stderr);
             assert!(!on.stdout.is_empty(), "{case}: no hits");
             if switch.is_some() && vector_forms() {
-                assert!(on.reached, "{case}: the scan on presence bytes did not run");
+                // tblastx's tables of the full backbone keep NCBI's loop on aarch64.
+                let taken = *program != "tblastx" || cfg!(target_arch = "x86_64");
+                assert_eq!(on.reached, taken, "{case}: the scan on presence bytes ran");
             }
             let mut env_off = env.clone();
             env_off.push(OFF);

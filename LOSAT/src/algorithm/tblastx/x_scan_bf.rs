@@ -68,11 +68,16 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
 // No NCBI counterpart: reads LOSAT_X_TBXSCANBYTE once (a switch of the strict set) and detects CPU
 // features.
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): how the unit path scans a group table of the full backbone
-/// (the tables NCBI's loop scanned): tblastn's scan on presence bytes (`x_scan_byte::x_mode`).
+/// (the tables NCBI's loop scanned): tblastn's scan on presence bytes (`x_scan_byte::x_mode`). Not
+/// its vector forms on aarch64: nearly every word of these tables is a candidate, and searches took
+/// x1.01-1.03 of the time with NCBI's loop, which stays (`Sparse`: no such table is sparse).
 pub(crate) fn x_tbx_scan_byte() -> crate::algorithm::tblastx::x_scan_byte::XScanByte {
-    static MODE: std::sync::OnceLock<crate::algorithm::tblastx::x_scan_byte::XScanByte> =
-        std::sync::OnceLock::new();
-    *MODE.get_or_init(|| crate::algorithm::tblastx::x_scan_byte::x_mode("LOSAT_X_TBXSCANBYTE"))
+    use crate::algorithm::tblastx::x_scan_byte::{x_mode, XScanByte};
+    static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match x_mode("LOSAT_X_TBXSCANBYTE") {
+        XScanByte::On { vector: true } if cfg!(target_arch = "aarch64") => XScanByte::Sparse,
+        mode => mode,
+    })
 }
 
 // No NCBI counterpart: chooses LOSAT's scan for a table, once per table.

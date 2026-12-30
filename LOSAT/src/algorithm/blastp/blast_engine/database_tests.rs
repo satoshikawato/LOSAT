@@ -2909,6 +2909,7 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
             db,
             name: b"sprot_tax".to_vec(),
             taxdb: shared::TaxdbRun::default(),
+            proto_scope: Default::default(),
             program: "BLASTP",
             rps_units: None,
             rps_state: Default::default(),

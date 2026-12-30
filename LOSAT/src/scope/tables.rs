@@ -30,6 +30,27 @@ pub(crate) struct QueryIn {
     pub(crate) skipped: bool,
 }
 
+/// The run's query records: a batch names them by number, and they are made only where a lookup or
+/// a key needs them.
+pub(crate) trait Queries {
+    /// Calls `each` with every id of the record `number`.
+    fn ids(&self, number: u32, each: &mut dyn FnMut(&[ParsedSeqId]));
+    /// The record `number`, `skipped` or not.
+    fn query(&self, number: u32, skipped: bool) -> QueryIn;
+}
+
+/// The keys of the ids `ids`, by which the ids of two records that a lookup may take for one
+/// another meet (whether the key is the id's own handle's); `None` for an id without one: its
+/// handle depends on the ids before it (seq_id_tree.cpp:2926-2941).
+pub(crate) fn each_key(ids: &[ParsedSeqId], mut each: impl FnMut(Option<(u64, bool)>)) {
+    for id in ids {
+        each(with_handle_key(id, hash_handle_bytes).map(|key| (key, true)));
+        for key in id.textseq().into_iter().flat_map(class_keys) {
+            each(Some((key, false)));
+        }
+    }
+}
+
 /// What a batch's lookups gave.
 pub(crate) struct Played {
     /// Of each query that is not skipped its number, the reader's length and the set-up.
@@ -49,17 +70,18 @@ pub(crate) struct HitIn {
 
 /// A query batch: its queries, and its reports' hits in their order.
 pub(crate) struct Batch {
-    pub(crate) queries: Vec<QueryIn>,
+    /// By number, each with whether a `-query_loc` range skips it.
+    pub(crate) queries: Vec<(u32, bool)>,
     pub(crate) hits: Vec<HitIn>,
     /// Whether `s_PreFetchSeqs` runs (c++/src/app/blast/blast_app_util.cpp:756-788).
     pub(crate) prefetches: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Owner {
-    Query(u32),
-    Oid(u32),
-}
+/// Whose key it is: a query's number, or a sequence's OID with the upper bit (`OID`).
+type Owner = u32;
+const OID: u32 = 1 << 31;
+/// No owner (two have the key), or no batch.
+const NONE: u32 = u32::MAX;
 
 struct Seen {
     batch: Batch,
@@ -70,11 +92,11 @@ struct Seen {
 
 /// A key that the batches of the window have.
 struct Key {
-    /// `None`: two sequences have it.
-    owner: Option<Owner>,
+    /// `NONE`: two sequences have it.
+    owner: Owner,
     /// The last batch with it, and the last whose prefetch makes the loader remember it.
-    last: usize,
-    remembered: Option<usize>,
+    last: u32,
+    remembered: u32,
 }
 
 /// The state of a run: NCBI's one scope with its loader, and the batches that the loader may still
@@ -105,50 +127,45 @@ impl Run {
 
     /// Takes `batch` into the window; whether one of its ids meets another sequence's, or the index
     /// gives a hit anything but itself.
-    fn meets(&mut self, batch: Batch) -> bool {
-        let number = self.first + self.seen.len();
-        let (mut meets, mut ids) = (false, 0);
-        let mut note = |key: u64, owner: Owner, remembered: bool| {
-            let entry = self.keys.entry(key).or_insert(Key {
-                owner: Some(owner),
+    fn meets(&mut self, records: &dyn Queries, batch: Batch) -> bool {
+        let number = (self.first + self.seen.len()) as u32;
+        let (mut meets, mut ids, mut unkeyed) = (false, 0, false);
+        let (keys, seen, first) = (&mut self.keys, &mut self.seen, self.first);
+        let mut note = |key: Option<(u64, bool)>, owner: Owner, remembered: bool| {
+            let Some((key, own)) = key else {
+                unkeyed = true;
+                return;
+            };
+            let entry = keys.entry(key).or_insert(Key {
+                owner,
                 last: number,
-                remembered: None,
+                remembered: NONE,
             });
-            if entry.owner != Some(owner) {
-                entry.owner = None;
+            if entry.owner != owner {
+                entry.owner = NONE;
                 meets = true;
             }
             entry.last = number;
-            if remembered && entry.remembered != Some(number) {
+            if remembered && own && entry.remembered != number {
                 ids += 1;
                 // A batch that left the window counts no more.
-                if let Some(before) = entry.remembered.replace(number) {
-                    if let Some(at) = before.checked_sub(self.first) {
-                        self.seen[at].ids -= 1;
+                let before = std::mem::replace(&mut entry.remembered, number);
+                if before != NONE {
+                    if let Some(at) = (before as usize).checked_sub(first) {
+                        seen[at].ids -= 1;
                     }
                 }
             }
         };
-        let queries = batch.queries.iter().map(|query| {
-            let lines = query.record.lines.deflines.as_slice();
-            (Owner::Query(query.number), lines, false)
-        });
+        for &(query, _) in &batch.queries {
+            records.ids(query, &mut |ids| {
+                each_key(ids, |key| note(key, query, false));
+            });
+        }
         // A load remembers every id of the record (BDB/cached_sequence.cpp:98-110).
-        let hits = batch.hits.iter().map(|hit| {
-            let lines = hit.subject.deflines();
-            (Owner::Oid(hit.oid), lines, batch.prefetches)
-        });
-        let mut unkeyed = false;
-        for (owner, lines, remembered) in queries.chain(hits) {
-            for id in lines.iter().flat_map(|line| &line.ids) {
-                match with_handle_key(id, hash_handle_bytes) {
-                    Some(key) => note(key, owner, remembered),
-                    // Its handle depends on the ids before it (seq_id_tree.cpp:2926-2941).
-                    None => unkeyed = true,
-                }
-                for key in id.textseq().into_iter().flat_map(class_keys) {
-                    note(key, owner, false);
-                }
+        for hit in &batch.hits {
+            for line in hit.subject.deflines() {
+                each_key(&line.ids, |key| note(key, hit.oid | OID, batch.prefetches));
             }
         }
         meets |= unkeyed
@@ -179,19 +196,24 @@ impl Run {
         }
         if self.first > first {
             let first = self.first;
-            self.keys.retain(|_, key| key.last >= first);
+            self.keys.retain(|_, key| key.last as usize >= first);
         }
     }
 
     /// The answers of `batch`; `None` where the gate leaves it out: every query and hit is itself.
-    pub(crate) fn batch(&mut self, db: &dyn Database, batch: Batch, gate: bool) -> Option<Played> {
-        let meets = self.meets(batch);
+    pub(crate) fn batch(
+        &mut self,
+        (db, records): (&dyn Database, &dyn Queries),
+        batch: Batch,
+        gate: bool,
+    ) -> Option<Played> {
+        let meets = self.meets(records, batch);
         let answers = if meets || !gate {
             self.played += 1;
             let mut seen = std::mem::take(&mut self.seen);
             let mut last = None;
             for seen in seen.iter_mut().filter(|seen| !seen.played) {
-                last = Some(self.play(db, &seen.batch));
+                last = Some(self.play(db, records, &seen.batch));
                 seen.played = true;
             }
             self.seen = seen;
@@ -206,20 +228,25 @@ impl Run {
 
     /// The lookups of a batch: the reader's length of each query as it is read, the set-up's
     /// letters of each, the prefetch of every hit, then the reports' rows or `Hit`s.
-    fn play(&mut self, db: &dyn Database, batch: &Batch) -> Played {
+    fn play(&mut self, db: &dyn Database, records: &dyn Queries, batch: &Batch) -> Played {
         let scopes = &mut self.scopes;
         let scope = *self.scope.get_or_insert_with(|| {
             let loader = scopes.add_loader();
             scopes.add_scope(&[(LOADER, loader)])
         });
-        let mut lengths = Vec::with_capacity(batch.queries.len());
-        for query in &batch.queries {
+        let queries: Vec<QueryIn> = batch
+            .queries
+            .iter()
+            .map(|&(number, skipped)| records.query(number, skipped))
+            .collect();
+        let mut lengths = Vec::with_capacity(queries.len());
+        for query in &queries {
             scopes.add_query(scope, query.number, query.record.clone());
             if !query.skipped {
                 lengths.push(scopes.peek_length(db, scope, &query.id));
             }
         }
-        let read = batch.queries.iter().filter(|query| !query.skipped);
+        let read = queries.iter().filter(|query| !query.skipped);
         let queries = read
             .zip(lengths)
             .map(|(query, length)| {

@@ -573,8 +573,23 @@ pub(crate) struct QueryScope {
 struct ProtoQueries {
     scopes: crate::scope::Scopes,
     scope: Option<crate::scope::ScopeId>,
+    /// The keys of the records so far, each with the record that has it, and what the module was
+    /// not asked yet: no id meets another record's until `plays`, so every record reads itself.
+    keys: rustc_hash::FxHashMap<u64, u32>,
+    waiting: Vec<ProtoWaiting>,
+    plays: bool,
     /// What the run's one state told of the reads ([`ProtoReads`]).
     reads: Option<Arc<std::sync::Mutex<ProtoReads>>>,
+}
+
+/// A step that [`ProtoQueries`] has not asked the module: a record that joins the scope, or a
+/// set-up of a record that joined it.
+#[derive(Clone, Debug)]
+enum ProtoWaiting {
+    Joins(u32, u32, Vec<crate::seqid::ParsedSeqId>),
+    SetUp(crate::seqid::ParsedSeqId),
+    /// The set-up of the records from .. to, each by its one id.
+    SetUps(u32, u32),
 }
 
 /// A read of a query's id: the reader's length of it, or its set-up.
@@ -671,10 +686,72 @@ impl ProtoQueries {
         length: usize,
         skipped: bool,
     ) -> Meets {
+        if !self.meets_earlier(number as u32, &believed.ids) {
+            let ids = believed.ids.clone();
+            self.waiting
+                .push(ProtoWaiting::Joins(number as u32, length as u32, ids));
+            return Meets::New;
+        }
+        self.join(number as u32, length as u32, believed.ids.clone());
+        if skipped {
+            return Meets::New;
+        }
+        let scope = self.scope.expect("joined above");
+        let answer = self
+            .scopes
+            .peek_length(&NoDatabase, scope, &believed.best);
+        Self::meets(number, answer)
+    }
+
+    /// Whether one of the ids `ids` of the record `number` meets an earlier record's, now or
+    /// before: then the module has played every step so far. The keys are those of the gate of
+    /// the reports (`scope::tables::Run`).
+    fn meets_earlier(&mut self, number: u32, ids: &[crate::seqid::ParsedSeqId]) -> bool {
+        if self.plays {
+            return true;
+        }
+        let mut meets = false;
+        let keys = &mut self.keys;
+        crate::scope::tables::each_key(ids, |key| match key {
+            Some((key, _)) => meets |= *keys.entry(key).or_insert(number) != number,
+            None => meets = true,
+        });
+        if meets {
+            self.plays = true;
+            self.keys = Default::default();
+            let mut own: Vec<(u32, crate::seqid::ParsedSeqId)> = Vec::new();
+            for step in std::mem::take(&mut self.waiting) {
+                let scope = self.scope;
+                match step {
+                    ProtoWaiting::Joins(number, length, ids) => {
+                        if let [id] = &ids[..] {
+                            own.push((number, id.clone()));
+                        }
+                        self.join(number, length, ids);
+                    }
+                    ProtoWaiting::SetUp(id) => {
+                        self.scopes
+                            .resolve(&NoDatabase, scope.expect("a record joined"), &id);
+                    }
+                    ProtoWaiting::SetUps(from, to) => {
+                        let first = own.partition_point(|(number, _)| *number < from);
+                        for (_, id) in own[first..].iter().take_while(|(number, _)| *number < to) {
+                            self.scopes
+                                .resolve(&NoDatabase, scope.expect("a record joined"), id);
+                        }
+                    }
+                }
+            }
+        }
+        meets
+    }
+
+    /// The record `number` joins the module's scope.
+    fn join(&mut self, number: u32, length: u32, ids: Vec<crate::seqid::ParsedSeqId>) {
         let scopes = &mut self.scopes;
         let scope = *self.scope.get_or_insert_with(|| scopes.add_scope(&[]));
         let line = crate::seqid::defline_set::BlastDefline {
-            ids: believed.ids.clone(),
+            ids,
             ..Default::default()
         };
         let record = crate::scope::Record {
@@ -682,18 +759,28 @@ impl ProtoQueries {
                 deflines: vec![line],
                 ..Default::default()
             }),
-            length: length as u32,
+            length,
         };
-        scopes.add_query(scope, number as u32, record);
-        if skipped {
-            return Meets::New;
-        }
-        let answer = scopes.peek_length(&NoDatabase, scope, &believed.best);
-        Self::meets(number, answer)
+        scopes.add_query(scope, number, record);
     }
 
     /// Which record the set-up reads for the record `number`, once its batch is in the scope.
     fn set_up(&mut self, number: usize, believed: &BelievedIds) -> Meets {
+        if !self.plays {
+            let at = number as u32;
+            match (self.waiting.last_mut(), &believed.ids[..]) {
+                (Some(ProtoWaiting::SetUps(_, to)), [id]) if *to == at && *id == believed.best => {
+                    *to = at + 1;
+                }
+                (_, [id]) if *id == believed.best => {
+                    self.waiting.push(ProtoWaiting::SetUps(at, at + 1));
+                }
+                _ => self
+                    .waiting
+                    .push(ProtoWaiting::SetUp(believed.best.clone())),
+            }
+            return self.told(ProtoRead::SetUp, number, Meets::New);
+        }
         let scope = self.scope.expect("the record was added");
         let answer = self.scopes.resolve(&NoDatabase, scope, &believed.best);
         self.told(ProtoRead::SetUp, number, Self::meets(number, answer))

@@ -23,7 +23,7 @@ use crate::report::db_subject::{
     PlayedLoad, ShownBy, ShownInstead,
 };
 use crate::report::query_bioseq::QueryRecordRef;
-use crate::scope::tables::{Batch, HitIn, QueryIn, Run};
+use crate::scope::tables::{Batch, HitIn, Queries, QueryIn, Run};
 use crate::scope::{Answer, Found, Index, Origin, Record, Records, Throw, ThrowKind};
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqid::defline_set::{BlastDefline, DeflineSet};
@@ -185,12 +185,53 @@ impl Records for Db<'_> {
     }
 }
 
+/// The run's input records, borrowed: `search_as_told` drops the state that has them before it
+/// returns, and its caller holds them longer. (The real PR passes them down the call instead.)
+struct RunRecords(&'static [FastaRecord]);
+
+impl RunRecords {
+    fn of(records: &[FastaRecord]) -> Self {
+        // SAFETY: as above; no state outlives `search_as_told`.
+        Self(unsafe { std::slice::from_raw_parts(records.as_ptr(), records.len()) })
+    }
+}
+
+impl std::ops::Deref for RunRecords {
+    type Target = [FastaRecord];
+    fn deref(&self) -> &[FastaRecord] {
+        self.0
+    }
+}
+
+/// The records as the module asks them, and the number of the first in the run's `Query_N`.
+struct Told<'a>(&'a [FastaRecord], usize);
+
+impl Queries for Told<'_> {
+    fn ids(&self, number: u32, each: &mut dyn FnMut(&[ParsedSeqId])) {
+        let source = self.0[number as usize].source.as_ref();
+        match source.and_then(|source| source.believed.as_deref()) {
+            Some(believed) => each(&believed.ids),
+            None => each(&[generated(self.1 + number as usize)]),
+        }
+    }
+
+    fn query(&self, number: u32, skipped: bool) -> QueryIn {
+        let at = number as usize;
+        query(&self.0[at], at, (self.1, skipped))
+    }
+}
+
+/// `lcl|Query_N` of the record `number`, from 0.
+fn generated(number: usize) -> ParsedSeqId {
+    ParsedSeqId::Local(ObjectId::Str(format!("Query_{}", number + 1).into_bytes()))
+}
+
 /// The run's one state: the lookups of its queries and of its reports.
 pub(crate) struct State {
     run: Run,
     /// The run's input records as they were read: a call's hold the views of the queries that
     /// NCBI sets up as earlier ones (`repeat_view_queries`).
-    records: Vec<FastaRecord>,
+    records: RunRecords,
     /// How the search of all batches read its queries, and what this state told of it.
     reads: Arc<Mutex<ProtoReads>>,
     /// Whether a query reads otherwise than the search assumed: the run starts again.
@@ -233,7 +274,7 @@ pub(super) fn search_as_told(
     loop {
         *state(database) = Some(State {
             run: Run::new(xml),
-            records: records.to_vec(),
+            records: RunRecords::of(records),
             reads: reads.clone(),
             again: false,
             kept: VecDeque::new(),
@@ -276,8 +317,7 @@ fn query(record: &FastaRecord, number: usize, (first, skipped): (usize, bool)) -
     let (ids, id) = match source.and_then(|source| source.believed.as_deref()) {
         Some(believed) => (believed.ids.clone(), believed.best.clone()),
         None => {
-            let name = format!("Query_{}", first + number + 1);
-            let id = ParsedSeqId::Local(ObjectId::Str(name.into_bytes()));
+            let id = generated(first + number);
             (vec![id.clone()], id)
         }
     };
@@ -360,12 +400,11 @@ pub(super) fn play(
             .filter(|(_, entry)| entry.asked(prefetches))
             .filter_map(|(query, entry)| Some((query, hit(entry)?)))
             .collect();
-        let records = &state.records;
         let queries = batch.input.clone().map(|at| {
             let skipped = ranges.query_input.skipped.get(at) == Some(&true);
-            let before = scopes.args.first_query_ordinal;
-            query(&records[base + at], base + at, (before, skipped))
+            ((base + at) as u32, skipped)
         });
+        let told = Told(&state.records, scopes.args.first_query_ordinal);
         let played = Batch {
             queries: queries.collect(),
             hits: hits.iter().map(|(_, hit)| hit.clone()).collect(),
@@ -376,7 +415,7 @@ pub(super) fn play(
             listed: listed.iter().map(|hit| (hit.oid, &*hit.subject)).collect(),
             lookup: OnceCell::new(),
         };
-        let mut played = state.run.batch(&db, played, gate);
+        let mut played = state.run.batch((&db, &told), played, gate);
         if let Some(played) = &mut played {
             for (number, length, set_up) in &mut played.queries {
                 for answer in [length, set_up] {

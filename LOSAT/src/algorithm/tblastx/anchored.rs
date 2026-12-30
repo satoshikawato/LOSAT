@@ -29,8 +29,7 @@ use super::seqalign::SeqalignSubjects;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
 use crate::report::query_anchored::{
-    database_label, query_record_letters, record_label, subject_is_query_record, Mask,
-    ReportSequences,
+    database_label, query_record_letters, record_label, Mask, ReportSequences,
 };
 
 /// What the sections of a TBLASTX report read (module doc).
@@ -51,20 +50,18 @@ pub(crate) struct AnchoredSequences<'a> {
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
-    /// A `-subject` record read with `-parse_deflines` that is the query's record
-    /// (`subject_is_query_record`, as BLASTN's): its HSPs with the query are one `CAlnMixSeq` of
-    /// both rows (`query_anchored::aln_mix`, `fForceTranslation`). A database sequence is its own
-    /// record alone (`ParsedSubject::into_own`).
-    fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        match self.names {
-            SeqalignSubjects::Records { .. } => {
-                match (self.queries.get(q_idx), self.subjects.get(s_idx as usize)) {
-                    (Some(query), Some(subject)) => subject_is_query_record(query, subject, None),
-                    _ => false,
-                }
-            }
-            SeqalignSubjects::Database { .. } => false,
-        }
+    /// A subject is its own record alone, also a `-subject` record that repeats the query's
+    /// (`PD-LOSAT-NCBI-DEFECTS`): NCBI BLAST+ takes the two for one sequence (`CAlnMixSeq`), whose
+    /// one row leaves out the subject's.
+    fn subject_is_query(&self, _q_idx: usize, _s_idx: u32) -> bool {
+        false
+    }
+
+    /// The query's masks lie on the query's rows alone, whatever id a subject has
+    /// (`PD-LOSAT-NCBI-DEFECTS`): NCBI BLAST+ reads their positions in the subject's record where
+    /// the ids match.
+    fn rows_match_by_id(&self) -> bool {
+        false
     }
 
     fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
@@ -152,11 +149,6 @@ impl ReportSequences for AnchoredSequences<'_> {
 /// title is the reported sequence's own, whatever query NCBI's scope finds by its display id
 /// (`ParsedSubject::into_own`). With the stream of `report_stream` a call is one query batch, so the
 /// refusal comes after the reports of the batches before (line RG series D, D-SO-5).
-///
-/// A query whose own record is one of its `-subject` records (`-parse_deflines`) has no refusal
-/// here: its section is NCBI's (`query_anchored::aln_mix`), also where NCBI's merge throws, which
-/// ends the report after the query's description table with NCBI's exception
-/// (`query_anchored::write_section`, `cli::NativeError::of_writer`).
 pub(crate) fn refuse_pairwise_reports(
     run: &super::blast_engine::TblastxReportRun<'_>,
     hits: &[super::blast_engine::TblastxHsp],

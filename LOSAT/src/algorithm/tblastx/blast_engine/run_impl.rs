@@ -3133,7 +3133,6 @@ fn write_tblastx_outputs(
                                 &run.ranges.input.placements,
                                 run.query_lengths,
                                 run.ranges.subject_placements,
-                                || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
                             );
                             // The final list is in report order, queries in input order: each batch's
                             // lists come in query order (`HitCollector::finish`, `culled_hit_order`)
@@ -3569,7 +3568,6 @@ fn report_counts<S: TbxScore>(
                     &run.ranges.input.placements,
                     run.query_lengths,
                     run.ranges.subject_placements,
-                    || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 ),
                 pairwise_masks.as_mut(),
             ),
@@ -3585,7 +3583,6 @@ fn report_counts<S: TbxScore>(
                 &run.ranges.input.placements,
                 run.query_lengths,
                 run.ranges.subject_placements,
-                || report::row_pairs(hits, run.queries, &seqalign_subjects(run)),
                 pairwise_masks.as_mut(),
             ),
         });

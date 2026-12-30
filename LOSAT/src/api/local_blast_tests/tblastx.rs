@@ -1114,6 +1114,82 @@ fn a_subject_record_with_the_querys_display_id_is_shown_as_itself() {
     assert_pairwise_title(&argv, "\nkcd8 kc12c disp subject ");
 }
 
+/// The outfmt 0 to 4 reports of the search `argv` of the query file `query` are those of the same
+/// search whose query has the id `other` in place of `id`, a subject's: that id apart, byte for
+/// byte. Gives the outfmt 0 report.
+fn assert_pairwise_reports_as_of_another_id(
+    argv: &[&str],
+    query: &str,
+    (id, other): (&str, &str),
+) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(query);
+    let records = std::fs::read_to_string(path).expect(query);
+    assert_eq!(id.len(), other.len());
+    let reports = [id, other].map(|shown| {
+        let file = TempFasta(super::support::temp_path("another_id.fna"));
+        std::fs::write(&file.0, records.replace(id, shown)).expect("write the query");
+        let mut argv = argv.to_vec();
+        argv.extend(["-parse_deflines", "-query", file.0.to_str().unwrap()]);
+        let formats = ["0", "1", "2", "3", "4"].map(|outfmt| (outfmt, false));
+        let (result, sinks, _) = super::support::search_refusing(&argv, &formats);
+        assert_eq!(result, Ok(()), "{argv:?}");
+        (sinks.into_iter())
+            .map(|sink| {
+                String::from_utf8(sink)
+                    .expect("UTF-8 report")
+                    .replace(other, id)
+            })
+            .collect::<Vec<_>>()
+    });
+    for (outfmt, (report, expected)) in reports[0].iter().zip(&reports[1]).enumerate() {
+        assert_eq!(report, expected, "{argv:?}: outfmt {outfmt}");
+    }
+    reports[0][0].clone()
+}
+
+// TBLASTX: a query's masks lie on its own letters. The query's lower-case nucleotides 301 to 360 lie
+// past its alignment (1 to 300 with 151 to 450 of the subject of its Seq-id); NCBI BLAST+ 2.17.0 reads
+// 301 to 360 in the subject's record there and writes the query's residues 51 to 70 in lower case
+// (row db.kb12d.tblastx.V.ap.lc.f0), but not where the ids differ.
+#[test]
+fn a_querys_masks_are_not_read_in_a_subject_with_its_seq_id() {
+    let query = "tests/db_search/kb12d/q_tblastx_V_ap_lc.fa";
+    for (option, subjects) in [
+        ("-db", "tests/db_search/kb12d/db_tblastx"),
+        ("-subject", "tests/db_search/kb12d/db_tblastx.fa"),
+    ] {
+        let argv = [
+            "losat",
+            "tblastx",
+            option,
+            subjects,
+            "-evalue",
+            "1e-5",
+            "-lcase_masking",
+        ];
+        let ids = ("KCW92025", "KCW92095");
+        let report = assert_pairwise_reports_as_of_another_id(&argv, query, ids);
+        let row = "Query  1    PYATHKSWSAFFTRFSVCSCKMQDNDHHNVPAPHNINGFVMTSKNRRAEPPLCIFRAALC  180";
+        assert!(report.contains(row), "{option}: {report}");
+    }
+}
+
+// TBLASTX: a `-subject` record that repeats the query's (one id, title and letters) has rows of its
+// own in the query-anchored formats, as with another id; NCBI BLAST+ 2.17.0 merges the two sequences
+// into one and writes no subject row (row db.of1.tx.gap.l2.f1).
+#[test]
+fn a_subject_that_repeats_the_query_has_its_own_query_anchored_rows() {
+    let argv = [
+        "losat",
+        "tblastx",
+        "-subject",
+        "tests/db_search/of1/txgapq2.fa",
+    ];
+    let query = "tests/db_search/of1/txgapq.fa";
+    let report = assert_pairwise_reports_as_of_another_id(&argv, query, ("gap1", "gap2"));
+    assert!(report.contains("\nSbjct  1  "), "{report}");
+}
+
 // TBLASTX: a `-subject` record with the Seq-id of a shorter query (lcl|kco1, 360 and 300 letters, row
 // `db.x76.tblastx.short.f5.reject`) keeps its own length and title in BLAST XML, whose hit NCBI BLAST+
 // 2.17.0 reads from the query.

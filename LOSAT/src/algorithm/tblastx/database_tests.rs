@@ -251,7 +251,6 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &placements,
         &[],
         &placements,
-        Default::default,
         None,
     );
     let titles = DatabaseTitles::new();

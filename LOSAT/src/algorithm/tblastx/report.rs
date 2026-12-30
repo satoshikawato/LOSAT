@@ -817,10 +817,11 @@ pub(crate) fn xml_query_masks(
 /// (and outfmt 0, which gets no lists, `query_anchored::output_seq`). `false` when no mask meets
 /// the row. With `-query_loc` a mask's label is the frame of the searched letters, which can differ
 /// from the frame the record gives the same letters: NCBI then shows a mask of another frame on the
-/// row (`locFrame` equal to `frame`), and so does LOSAT. `subject` is the subject's row where its
-/// Seq-id matches the query's (`seqid::relation::RowPairs`): a mask that misses the query's row and
-/// meets the subject's range goes to the subject row's columns (`x_FillLocList` takes the first row
-/// whose id matches, line RG-KB item 12d).
+/// row (`locFrame` equal to `frame`), and so does LOSAT. `subject` is the subject's row where
+/// blast_formatter places a mask through it (`seqid::relation::RowPairs`): a mask that misses the
+/// query's row and meets the subject's range goes to the subject row's columns (`x_FillLocList`
+/// takes the first row whose id matches, line RG-KB item 12d). A search gives none: a query's masks
+/// lie on the query's rows alone, whatever id the subject has (`PD-LOSAT-NCBI-DEFECTS`).
 ///
 /// The scan of a frame's ranges (`MaskSeek::for_each_meeting`; graduated 2026-10-27, the switch
 /// was `LOSAT_X_TBXMASKSEEK`) starts at the first range whose end, or the end of a range before
@@ -907,7 +908,6 @@ pub(crate) fn pairwise_hits(
     query_placements: &Placements,
     query_lengths: &[usize],
     subject_placements: &Placements,
-    pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
     let rows = PairwiseRows::new(
@@ -920,7 +920,6 @@ pub(crate) fn pairwise_hits(
         query_placements,
         query_lengths,
         subject_placements,
-        pairs,
     );
     debug_assert!(seqalign_identities.is_none_or(|identities| identities.len() == hits.len()));
     let mut window = Vec::new();
@@ -998,21 +997,6 @@ pub(crate) fn set_row_positives(hits: &mut [PairwiseHit], matrix: ScoringMatrix)
     }
 }
 
-/// The pairs of the HSPs `hits` whose rows' Seq-ids match (`seqid::relation::RowPairs`: the query's
-/// record and the subject's Seq-align id, `subjects`), whose query masks `x_FillLocList` may
-/// place through the subject's row (`query_row_masks`).
-pub(crate) fn row_pairs(
-    hits: &[TblastxHsp],
-    queries: &[FastaRecord],
-    subjects: &super::seqalign::SeqalignSubjects<'_>,
-) -> crate::seqid::relation::RowPairs {
-    crate::seqid::relation::RowPairs::of(
-        hits.iter().map(|hsp| (hsp.hit.q_idx, hsp.hit.s_idx)),
-        |q_idx| queries[q_idx as usize].seq_id(),
-        |s_idx| subjects.seq_id(s_idx as usize),
-    )
-}
-
 /// The subject's row of an HSP whose Seq-ids match (`query_row_masks`): its letters, its first and
 /// last nucleotide (0-based, in the record) and its strand.
 #[derive(Clone, Copy)]
@@ -1080,7 +1064,8 @@ impl FrameMasks {
 /// One row's step of the pairwise rows' masks, as TBLASTX's search (`PairwiseRows::hit`) and
 /// blast_formatter take it: the query row `row` of the record positions `ends` (`q_start`,
 /// `q_end`) on `frame`, its nucleotides `[low, high]` on the plus strand, with its masks in lower
-/// case (`query_row_masks`, through the subject's row `subject` where the rows' Seq-ids match). The
+/// case (`query_row_masks`, in blast_formatter through the subject's row `subject` where the rows'
+/// Seq-ids match). The
 /// rows' one `HspMasks` is never cleared: the lists are left to the next row
 /// (`query_anchored::output_seq`). `frames` are the row's frame, which gives its strand, and the
 /// frame the report shows of it, whose masks `x_OutputSeq` takes (the row's frame but on a minus
@@ -1114,9 +1099,6 @@ pub(crate) struct PairwiseRows<'a> {
     /// length).
     query_lengths: &'a [usize],
     subject_placements: &'a Placements,
-    /// The pairs whose rows' Seq-ids match (`query_row_masks`; none asked when no query shows a
-    /// mask).
-    pairs: crate::seqid::relation::RowPairs,
 }
 
 impl<'a> PairwiseRows<'a> {
@@ -1131,7 +1113,6 @@ impl<'a> PairwiseRows<'a> {
         query_placements: &'a Placements,
         query_lengths: &'a [usize],
         subject_placements: &'a Placements,
-        pairs: impl FnOnce() -> crate::seqid::relation::RowPairs,
     ) -> Self {
         let query_masks: Vec<Vec<FrameMasks>> = query_stats
             .iter()
@@ -1148,11 +1129,6 @@ impl<'a> PairwiseRows<'a> {
                 .collect()
             })
             .collect();
-        let pairs = if query_masks.iter().all(Vec::is_empty) {
-            Default::default()
-        } else {
-            pairs()
-        };
         Self {
             queries,
             subjects,
@@ -1163,7 +1139,6 @@ impl<'a> PairwiseRows<'a> {
             query_placements,
             query_lengths,
             subject_placements,
-            pairs,
         }
     }
 
@@ -1195,26 +1170,18 @@ impl<'a> PairwiseRows<'a> {
         let (mut query_row, subject_row) =
             subject_letters.rows(hsp, query.seq(), query_code, db_code, window);
         let (identities, positives) = row_counts(Blosum62Score, &query_row, &subject_row);
-        let (q_idx, s_idx) = (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize);
         let Placed {
             mut hit,
             query_frame,
             subject_frame,
             subject_length,
         } = self.placed(hsp);
-        let subject_loc = self.pairs.matches(q_idx as u32, s_idx as u32).then(|| {
-            SubjectRow::new(
-                &subject_row,
-                (hit.s_start, hit.s_end),
-                hsp.subject_frame > 0,
-            )
-        });
         lower_row_masks(
             &mut query_row,
             (query_frame, query_frame),
             (hit.q_start, hit.q_end),
-            &self.query_masks[q_idx],
-            subject_loc,
+            &self.query_masks[hsp.hit.q_idx as usize],
+            None,
             row_masks,
         );
         hit.num_ident = identities;

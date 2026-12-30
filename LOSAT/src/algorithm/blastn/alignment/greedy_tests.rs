@@ -1539,3 +1539,31 @@ fn a_greedy_score_past_int4_is_the_mark_and_one_below_it_is_right() {
         }
     }
 }
+
+// No NCBI counterpart: rewards 1 (doubled, as every odd one) and 2 stay in the 32-bit code for a
+// chunk of 5,000,000 letters and for a chromosome of 250,000,000 on both sides.
+#[test]
+fn ordinary_greedy_calls_stay_in_int4() {
+    for letters in [5_000_000, 250_000_000] {
+        for max_dist in [1_000, 1 << 20] {
+            for (reward, mismatch) in [(1, 1), (1, 2), (1, 5), (2, 3), (2, 7)] {
+                let odd = 1 + reward % 2;
+                let (matched, step) = (reward * odd, (reward + mismatch) * odd);
+                let what = format!("{letters} {max_dist} {reward}/-{mismatch}");
+                assert!(
+                    !greedy_scores_leave_int4(letters, max_dist, matched, step, 1_000),
+                    "{what}"
+                );
+                assert!(
+                    !greedy_sparse::dense_affine_overflows(
+                        letters, max_dist, 500, reward, mismatch, 5, 2
+                    ),
+                    "{what}"
+                );
+            }
+        }
+    }
+    // Reward 2 leaves it between these two lengths.
+    assert!(!greedy_scores_leave_int4(1_073_740_000, 1_000, 2, 5, 1_000));
+    assert!(greedy_scores_leave_int4(1_073_741_000, 1_000, 2, 5, 1_000));
+}

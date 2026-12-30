@@ -1771,3 +1771,63 @@ fn deltablast_subject_set_rows_show_each_records_parsed_ids_for_each_query() {
         );
     }
 }
+
+/// The same with a subject that the scope finds as a query (line RG-XT item X7-6, row
+/// `db.x76.deltablast.split.p2.f6` with a second query): query `s1` has the id of subject `s1`, so
+/// the pair is shown with the found query's Bioseq, and the second query's results of the set
+/// have none. NCBI BLAST+ 2.17.0's and LOSAT's (dev's) rows are the same.
+#[test]
+fn deltablast_subject_set_with_a_found_subject_and_two_queries_writes_the_rows_of_dev() {
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = temp_dir("deltablast_set_found");
+    let fixtures = tests_dir.join("db_search/x76");
+    let letters = |text: &str| -> String { text.lines().skip(1).collect() };
+    let first = std::fs::read_to_string(fixtures.join("qpp_split.faa")).unwrap();
+    let subjects = std::fs::read_to_string(fixtures.join("sp_split.fa")).unwrap();
+    let records: Vec<&str> = subjects
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .collect();
+    let queries = dir.path().join("q.fa");
+    std::fs::write(
+        &queries,
+        format!(
+            "{}\n>q2 second query\n{}\n",
+            first.trim_end(),
+            letters(records[0])
+        ),
+    )
+    .unwrap();
+    let set = dir.path().join("s.fa");
+    std::fs::write(
+        &set,
+        format!(
+            "{}\n>s3 third unrelated\nMKVLAAGIVGLLLAQWERTYHKDENPSTCWFGRRKLMDEVQ\n",
+            subjects.trim_end()
+        ),
+    )
+    .unwrap();
+    let expected = "s1\ts2\t100.000\t359\t0\t0\t1\t359\t1\t359\t2.32e-109\t312\n\
+                    s1\ts1\t5.234\t363\t333\t7\t3\t358\t10\t368\t1.77e-129\t364\n\
+                    q2\ts2\t100.000\t359\t0\t0\t1\t359\t1\t359\t2.32e-109\t312\n\
+                    q2\ts1\t5.234\t363\t333\t7\t3\t358\t10\t368\t1.77e-129\t364\n";
+    for threads in ["1", "4"] {
+        let output = losat()
+            .current_dir(&tests_dir)
+            .args(["deltablast", "-query"])
+            .arg(&queries)
+            .arg("-subject")
+            .arg(&set)
+            .args(["-rpsdb", "db_search/delta/deltatest", "-parse_deflines"])
+            .args(["-evalue", "1e-10", "-num_threads", threads, "-outfmt", "6"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{threads} threads: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{threads} threads"
+        );
+    }
+}

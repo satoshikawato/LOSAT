@@ -47,8 +47,11 @@ export interface InputSnapshot {
   readonly bytes: Uint8Array;
   /** Lower-case hex SHA-256 of `bytes`. */
   readonly sha256: string;
-  /** Of a run of a session file saved without its sequences: `bytes` is empty, and this input of `sha256` had so many. */
-  readonly notHeld?: { readonly size: number };
+  /**
+   * Of a run of a session file that gives it no sequences: `bytes` is empty, and this input of `sha256` had so many. `why`: the
+   * file has them, but this LOSAT Web reads other records in them than the run searched.
+   */
+  readonly notHeld?: { readonly size: number; readonly why?: string };
   /**
    * Dataset revisions whose included records made up `bytes`, in order: ids only (the engine's
    * retained-subject key). The data layer may have dropped them since (SURVEY #15); `bytes` and

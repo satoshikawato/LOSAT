@@ -3,7 +3,7 @@
 // owner of these rules: `sessionToSave` asks them of a run's outputs before a file is written, `openSession` of every block
 // of a file, both from the bytes as they pass, so that no block is held for it.
 import { failureText } from 'losat/domain';
-import { MOST_HSP_RECORDS, MOST_TEXT, searchedRecords, SessionFileError, type PlacedBlock, type SessionManifest, type SessionRun } from './saved-session';
+import { MOST_HSP_RECORDS, MOST_TEXT, searchedRecords, searchedTable, SessionFileError, type PlacedBlock, type SessionManifest, type SessionRun } from './saved-session';
 import { shown } from './settings-file';
 import { Sha256 } from './sha256';
 
@@ -50,11 +50,21 @@ function blockCheck(manifest: SessionManifest, { block, length }: PlacedBlock): 
     case 'ids':
       return idsCheck(manifest.tables[block.at - 1]!.records, length);
     case 'lengths':
-      return lengthsCheck();
+      return numbersCheck((length, at) => (Number.isSafeInteger(length) && length >= 0 ? undefined : `gives record ${at} the length ${length}`));
     case 'stream': {
       const run = manifest.runs[block.run - 1]!;
       if (block.stream === 'hits') return hspRecords(manifest, run);
       return block.stream === 'scores' ? subjectScores(manifest, run) : undefined;
+    }
+    case 'found': {
+      const run = manifest.runs[block.run - 1]!;
+      const subjects = manifest.tables[searchedTable(run, 'subject') - 1]!.records;
+      let last = -1;
+      return numbersCheck((position, at) => {
+        if (!Number.isInteger(position) || position <= last || position >= subjects) return `gives subject ${at} the position ${position}, not one of the ${subjects} subject records after those before it`;
+        last = position;
+        return undefined;
+      });
     }
     case 'printed':
     case 'file':
@@ -85,8 +95,8 @@ function idsCheck(records: number, length: number): BlockCheck {
   };
 }
 
-/** A 64-bit little-endian floating-point number for each record. */
-function lengthsCheck(): BlockCheck {
+/** 64-bit little-endian floating-point numbers: `problem` says why one, the `at`th from 1, is not one that the block can have. */
+function numbersCheck(problem: (value: number, at: number) => string | undefined): BlockCheck {
   const one = new DataView(new ArrayBuffer(8));
   let at = 0;
   return {
@@ -94,8 +104,8 @@ function lengthsCheck(): BlockCheck {
       for (const byte of bytes) {
         one.setUint8(at++ % 8, byte);
         if (at % 8 !== 0) continue;
-        const length = one.getFloat64(0, true);
-        if (!Number.isSafeInteger(length) || length < 0) return `gives record ${at / 8} the length ${length}`;
+        const wrong = problem(one.getFloat64(0, true), at / 8);
+        if (wrong !== undefined) return wrong;
       }
       return undefined;
     },
@@ -160,8 +170,8 @@ function wrongField(row: Readonly<Record<string, unknown>>, rules: Readonly<Reco
   return undefined;
 }
 
-const COORDINATE = 'a coordinate (a whole number of 0 or more)';
-const ORDINAL = 'a whole number of 1 or more';
+const COORDINATE = `a coordinate (a whole number from 0 to ${MOST_HSP_RECORDS})`;
+const ORDINAL = `a whole number from 1 to ${MOST_HSP_RECORDS}`;
 const NUMBER = 'null or a number';
 
 /** The rules of `q_idx` and `s_idx`: records that the run searched; those of a database are its OIDs. */
@@ -220,7 +230,7 @@ function hspRecords(manifest: SessionManifest, run: SessionRun): BlockCheck {
         occurrence: [isOrdinal(record.occurrence), ORDINAL],
         occurrences: [
           absent(record.occurrences) || (Array.isArray(record.occurrences) && record.occurrences.every((position) => isCount(position, MOST_HSP_RECORDS))),
-          'a list of positions in the query',
+          `a list of positions in the query (whole numbers from 0 to ${MOST_HSP_RECORDS})`,
         ],
       });
       if (problem !== undefined) return problem;

@@ -7,8 +7,9 @@ import { PROGRAMS } from '../../src/domain/programs';
 import type { InputSnapshot, RunRecord, RunSnapshot } from '../../src/domain/run';
 import { writeSession, type SessionBlocks } from '../../src/domain/saved-session';
 import { openSession, type SessionSink } from '../../src/domain/saved-session-open';
-import { COUNTS_FIELDS, DATABASE_FIELDS, INPUT_FIELDS, loadedResult, loadedRuns, notInFile, RECORD_FIELDS, savedSession, sessionToSave, SNAPSHOT_FIELDS, type SavedRun } from '../../src/domain/saved-session-runs';
+import { COUNTS_FIELDS, DATABASE_FIELDS, INPUT_FIELDS, loadedResult, loadedRuns, notInFile, RECORD_FIELDS, RESULT_FIELDS, savedSession, sessionToSave, SNAPSHOT_FIELDS, type SavedRun } from '../../src/domain/saved-session-runs';
 import { browserCompression } from '../../src/infra/browser/compression';
+import type { ResultSetRef } from '../../src/ports/data';
 import { bytesOf, hsp, lines, SHA } from './saved-session-cases';
 
 const keys = (...ids: string[]): RecordKeys => recordKeys(ids.map((id) => ({ id, length: 4 })));
@@ -154,16 +155,124 @@ describe('the runs of a session file', () => {
     await expect(changed('\x10\x40', '\x10\xc0')).rejects.toThrow('gives record 1 the length -4');
   });
 
-  it('are refused where a text is not the one of its place', async () => {
+  /** `runs` in a file, opened with a count of the scans; `change` edits the container. */
+  const reopened = async (runs: readonly SavedRun[], change: (text: string) => string = (text) => text, scan: SessionSink['scan'] = sink.scan) => {
+    const text = change(new TextDecoder('latin1').decode(await fileOf(runs)));
+    const readers: string[] = [];
+    const parts = await openSession(pieces(Uint8Array.from(text, (c) => c.charCodeAt(0))), {
+      ...sink,
+      scan: (by, bytes) => (readers.push(`${by.program} ${by.role}`), scan(by, bytes)),
+    });
+    let id = 0;
+    return { parts, readers, loaded: loadedRuns(parts, () => `new-${++id}`), lacks: parts.manifest.runs.map((run) => notInFile(parts.manifest, run, parts)) };
+  };
+
+  it('open without a text that does not give their records, and say so', async () => {
     const run = await plain('blastn');
-    const text = new TextDecoder('latin1').decode(await fileOf([run]));
-    const file = text.replace(/"text":1/, '"text":0').replace(/"text":2/, '"text":1').replace('"text":0', '"text":2');
-    expect(file).not.toBe(text);
-    await expect(open(Uint8Array.from(file, (c) => c.charCodeAt(0)))).rejects.toThrow('input2 is not the query of runs[0]: record 1 is "q" (length 4) in the record table');
-    // The same IDs with other lengths are another table: a second run of the text with it is refused too.
+    // The subject's place names the query's text, as a file made by hand can.
+    const { loaded, lacks } = await reopened([run], (text) => text.replace('"text":2', '"text":1'));
+    const why = 'record 1 is "s" (length 4) in the record table, but the engine read "q" (length 4)';
+    const { query, subject } = loaded[0]!.snapshot;
+    expect(new TextDecoder().decode(query.bytes)).toBe('>q\nACGT\n');
+    expect(query.notHeld).toBeUndefined();
+    expect(subject).toMatchObject({ bytes: new Uint8Array(), notHeld: { size: 8, why }, records: { count: 1 } });
+    expect(subject.recordStarts).toBeUndefined();
+    expect(lacks).toEqual([[{ what: 'sequences', role: 'subject', name: 's.fa', size: 8, why }]]);
+    // Saved again, the file has the text of the query, and it is not the subject's still.
+    const [again] = await open(await fileOf(loaded));
+    expect(again!.snapshot.subject.notHeld).toEqual({ size: 8, why });
+  });
+
+  it('open beside a run whose text does not give its records, in any order, with one scan of each text', async () => {
+    const run = await plain('blastn');
     const other = { ...run, snapshot: { ...run.snapshot, number: 9, query: { ...run.snapshot.query, records: recordKeys([{ id: 'q', length: 5 }]) } } };
-    expect(savedSession([run, other], { app, savedAt: 1, sequences: true }).manifest.tables.length).toBe(3);
-    await expect(open(await fileOf([run, other]))).rejects.toThrow('is not the query of runs[1]');
+    const third = { ...other, snapshot: { ...other.snapshot, number: 10 } };
+    for (const runs of [[run, other, third], [other, third, run]]) {
+      const { loaded, readers } = await reopened(runs);
+      expect(loaded.map(({ snapshot }) => [snapshot.number, snapshot.query.notHeld?.why, snapshot.query.bytes.length, snapshot.subject.bytes.length])).toEqual(
+        runs.map(({ snapshot }) => [snapshot.number, ...(snapshot.number === run.snapshot.number ? [undefined, 8] : ['record 1 is "q" (length 5) in the record table, but the engine read "q" (length 4)', 0]), 8]),
+      );
+      expect(readers).toEqual(['blastn query', 'blastn subject']);
+    }
+  });
+
+  it('open without a text that the reader refuses, but not when the reading itself failed', async () => {
+    const run = await plain('blastn');
+    const failing = (name: string): SessionSink['scan'] => (by, text) =>
+      by.role === 'query' ? Promise.reject(Object.assign(new Error('no FASTA'), { name })) : sink.scan(by, text);
+    const { loaded } = await reopened([run], undefined, failing('EngineCallError'));
+    expect(loaded[0]!.snapshot.query.notHeld).toEqual({ size: 8, why: 'no FASTA' });
+    expect(loaded[0]!.snapshot.subject.notHeld).toBeUndefined();
+    // Saved again, the text is one that the session does not have.
+    const [again] = await open(await fileOf(loaded));
+    expect(again!.snapshot.query.notHeld).toEqual({ size: 8 });
+    for (const name of ['AbortError', 'EngineAllocationError', 'Error']) await expect(reopened([run], undefined, failing(name))).rejects.toThrow('no FASTA');
+  });
+
+  it('have their texts read by the program that searched, which a search strategy file names', async () => {
+    const run = await plain('blastn');
+    expect((await reopened([{ ...run, record: { program: 'tblastx' } }])).readers).toEqual(['tblastx query', 'tblastx subject']);
+  });
+
+  it('have no places for records that the engine read otherwise than the input lists them', async () => {
+    const run = await plain('blastn');
+    const assembled = { ...run.snapshot.query, assembled: true as const, records: keys('part1') };
+    const { loaded } = await reopened([{ ...run, snapshot: { ...run.snapshot, query: assembled }, record: { readRecords: { query: keys('q') } } }]);
+    expect(loaded[0]!.snapshot.query).toMatchObject({ records: { count: 1 }, bytes: { length: 8 } });
+    expect(loaded[0]!.snapshot.query.recordStarts).toBeUndefined();
+    expect(loaded[0]!.snapshot.subject.recordStarts).toEqual(new Float64Array([0]));
+  });
+
+  it('keep the subjects that they found as queries, and the manifest no list that grows with a run', async () => {
+    const run = await plain('blastp');
+    const ids = Array.from({ length: 5000 }, (_, k) => `s${k}`);
+    const subject = await input('s.fa', ids.map((id) => `>${id}\nACGT\n`).join(''), reader('blastp', 'subject'));
+    const files = Array.from({ length: 3000 }, (_, k) => ({ name: `nt.${k}.nsq`, size: k, lastModified: k }));
+    const database = { name: 'nt', kind: 'nucleotide', fileCount: 3000, totalBytes: 9, files, taxdb: false, sqlite: false } as const;
+    const foundIn = (positions: readonly number[], number: number): SavedRun => ({
+      ...run,
+      snapshot: { ...run.snapshot, number, subject },
+      record: { shownIds: { query: idsOf('q'), subject: idsOf(...ids), foundIds: Object.fromEntries(positions.map((at) => [at, `é${at}`])), subjectLengths: Object.fromEntries(positions.map((at) => [at, at + 7])) } },
+    });
+    const runs = [foundIn([2, 4999], 1), foundIn(ids.map((_, k) => k), 2)];
+    expect((await open(await fileOf(runs))).map(kept)).toEqual(runs.map(kept));
+    const size = (list: readonly SavedRun[]) => JSON.stringify(savedSession(list, { app, savedAt: 1, sequences: true }).manifest).length;
+    expect(size([runs[1]!]) - size([runs[0]!])).toBeLessThan(20);
+    const searched = await Promise.all([1, 2, 3].map(async (number): Promise<SavedRun> => ({
+      ...run, snapshot: { ...run.snapshot, number, argv: ['blastp', '-query', 'q.fa', '-db', 'nt'], subject: await input('subject.fa', ''), database: { ...database, files: [...files] }, filteringDb: { ...database, name: 'rep' } },
+    })));
+    expect(size(searched) - size(searched.slice(0, 1))).toBeLessThan(3000);
+    expect((await open(await fileOf(searched))).map(kept)).toEqual(searched.map(kept));
+  });
+
+  it('are refused with found subjects at positions that they do not have', async () => {
+    const run = await plain('blastp');
+    const found = { ...run, record: { shownIds: { query: idsOf('q'), subject: idsOf('s'), foundIds: { 0: 'x' }, subjectLengths: { 0: 9 } } } };
+    const at = 'run1.found 8\n';
+    const position = (bytes: string) => reopened([found], (text) => text.replace(at + '\0'.repeat(8), () => at + bytes));
+    await expect(position('\0'.repeat(8))).resolves.toBeDefined();
+    // 1, 0.5 and -1.
+    for (const [bytes, value] of [['\0\0\0\0\0\0\xf0\x3f', '1'], ['\0\0\0\0\0\0\xe0\x3f', '0.5'], ['\0\0\0\0\0\0\xf0\xbf', '-1']] as const) {
+      await expect(position(bytes)).rejects.toThrow(`block "run1.found" gives subject 1 the position ${value}, not one of the 1 subject records`);
+    }
+    const { shownIds } = found.record;
+    const halved = { ...found, record: { shownIds: { query: shownIds.query, subject: shownIds.subject, foundIds: { 0: 'x' } } } };
+    const { leftOut } = await sessionToSave([halved], { app, savedAt: 1, sequences: true }, () => Promise.reject(new Error('not read')));
+    expect(leftOut).toEqual([{ number: run.snapshot.number, message: `Run ${run.snapshot.number} cannot be saved in a session file: its subject record 0 was found as a query without its length` }]);
+  });
+
+  it('keep the IDs of a table whose memory has more bytes than its records', async () => {
+    const run = await plain('blastn');
+    const { count, lengths, idBytes, idEnds } = run.snapshot.query.records;
+    const wider = { count, lengths, idBytes: new Uint8Array([...idBytes, 1, 2, 3]), idEnds };
+    const [loaded] = await open(await fileOf([{ ...run, snapshot: { ...run.snapshot, query: { ...run.snapshot.query, records: wider } } }]));
+    expect(loaded!.snapshot.query.records.idBytes).toEqual(idBytes);
+  });
+
+  it('are given by a result of the Data worker whose every field the file has', () => {
+    // A field that is added to `ResultSetRef` and not to RESULT_FIELDS does not compile here.
+    const rules: Record<Exclude<keyof ResultSetRef, 'runId' | 'byteLengths' | 'archiveByteLength'>, string> = RESULT_FIELDS;
+    expect(Object.keys(rules).sort()).toEqual(['archiveLost', 'failed', 'hitCount']);
   });
 
   it('are not there before the whole file is read, the checksum of gzip included', async () => {
@@ -178,6 +287,11 @@ describe('the runs of a session file', () => {
     wrong[wrong.length - 8]! ^= 1;
     for (const bytes of [wrong, whole.slice(0, -1), whole.slice(0, -4), whole.slice(0, -8), bytesOf('>q\nACGT\n')]) {
       await expect(load(bytes)).rejects.toThrow('is not a LOSAT Web session file, or it is damaged or incomplete');
+    }
+    // A container that ends early inside whole gzip data, at any of its last blocks.
+    const container = await fileOf([run]);
+    for (const end of [container.length - 1, container.length - 40, container.length >> 1]) {
+      await expect(open(container.slice(0, end)), `${end} bytes`).rejects.toThrow('The session file is incomplete');
     }
   });
 
@@ -194,6 +308,8 @@ describe('the runs of a session file', () => {
     const manifest = /manifest (\d+)/.exec(huge)![1]!;
     const file = lying.replace(manifest, String(Number(manifest) + lying.length - huge.length));
     await expect(open(bytesOf(file))).rejects.toThrow('the browser has no memory for the');
+    // The page is asked first.
+    await expect(open(bytesOf(file), no)).rejects.toThrow('too large');
   });
 
   it('are named and left out when they would not open again, and the others are saved', async () => {
@@ -212,6 +328,16 @@ describe('the runs of a session file', () => {
       { number: scored.snapshot.number, message: `Run ${scored.snapshot.number} cannot be saved in a session file: its scores has a line 1 that has no q_idx` },
       { number: named.snapshot.number, message: `Run ${named.snapshot.number} cannot be saved in a session file: its argv[2] is "x", not "q.fa", as the run's program and inputs give it` },
     ]);
+  });
+
+  it('are left out where the storage has fewer HSP records than the run counted, and no saving goes on after a cancel', async () => {
+    const hits = lines([hsp({ query_aligned: 'A'.repeat(500) })]);
+    const short = await plain('blastn', { result: { hitCount: 2, failed: [] }, blocks: blocksOf({ hits: hits.length }) });
+    const options = { app, savedAt: 1, sequences: true };
+    const { session, leftOut } = await sessionToSave([short], options, (_, __, start, end) => Promise.resolve(bytesOf(hits).slice(start, end)));
+    expect([session, leftOut.map(({ message }) => message.split(': ')[1])]).toEqual([undefined, ['its hits has 1 HSP records, but the manifest gives 2']]);
+    const cancelled = Object.assign(new Error('cancelled'), { name: 'AbortError' });
+    await expect(sessionToSave([short, await plain('blastn')], options, () => Promise.reject(cancelled))).rejects.toBe(cancelled);
   });
 
   it('keep their numbers and their groups, but for a number that the session has', async () => {

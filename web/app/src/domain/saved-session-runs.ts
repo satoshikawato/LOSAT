@@ -1,7 +1,18 @@
 // The runs of a session as a manifest of a session file (`savedSession`), and the runs of a file as those of a session
 // (`loadedRuns`). The tables of fields below say of every field of a run whether the file has it: one that is added to a run
 // and not to them does not compile.
-import { failureName, failureText, type OutputFormat, type RecordIds, type RecordKeys } from 'losat/domain';
+import {
+  failureName,
+  failureText,
+  recordKeyAt,
+  recordKeys,
+  withFoundSubjects,
+  type InputRole,
+  type OutputFormat,
+  type RecordIds,
+  type RecordKeys,
+  type ShownIds,
+} from 'losat/domain';
 import type { CountsSnapshot, DatabaseSnapshot, InputSnapshot, RunRecord, RunSnapshot } from './run';
 import {
   checkManifest,
@@ -82,7 +93,7 @@ export const DATABASE_FIELDS = {
   kind: 'as it is',
   fileCount: 'as it is',
   totalBytes: 'as it is',
-  files: 'as it is',
+  files: 'another form', // a list, once for all the runs
   taxdb: 'as it is',
   sqlite: 'as it is',
   blastdbEnv: 'as it is',
@@ -100,7 +111,7 @@ export const RECORD_FIELDS = {
   memory: 'as it is',
   subjectRetained: 'as it is',
   messages: 'as it is',
-  shownIds: 'another form', // its IDs as tables
+  shownIds: 'another form', // its IDs as tables, and the positions of the found subjects as a block
   windowMasker: 'as it is',
   runFiles: 'another form', // blocks
   printed: 'another form', // a block
@@ -198,6 +209,7 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
   const texts: { readonly text: SessionText; readonly bytes: Uint8Array }[] = [];
   const textAt = new Map<string, number>();
   const tables: { readonly table: SessionTable; readonly idBytes: Uint8Array; readonly lengths: Uint8Array | undefined }[] = [];
+  const files = new Map<string, number>();
   const groups = new Map<string, number>();
 
   const textOf = ({ sha256, bytes, notHeld }: InputSnapshot): number => {
@@ -225,6 +237,12 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
     return tables.length;
   };
   const keysOf = (keys: RecordKeys) => tableOf(keys, keys.lengths);
+  const databaseOf = (database: DatabaseSnapshot): SessionDatabase => {
+    const list = JSON.stringify(database.files);
+    if (!files.has(list)) files.set(list, files.size + 1);
+    return { ...(asItIs(database, DATABASE_FIELDS) as Omit<SessionDatabase, 'files'>), files: files.get(list)! };
+  };
+  const found = runs.map(({ record }) => foundSubjects(record.shownIds));
   const inputOf = (input: InputSnapshot): SessionInput => {
     const { assembled, ...kept } = asItIs(input, INPUT_FIELDS);
     return { ...kept, ...(assembled === true ? { assembled } : {}), text: textOf(input), records: keysOf(input.records) };
@@ -235,7 +253,7 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
     schema: SESSION_SCHEMA,
     app: options.app,
     savedAt: options.savedAt,
-    runs: runs.map(({ snapshot, record, result, blocks, conffile, madeOutputs }): SessionRun => {
+    runs: runs.map(({ snapshot, record, result, blocks, conffile, madeOutputs }, k): SessionRun => {
       const { database, filteringDb, windowMasker, group } = snapshot;
       const { shownIds, readRecords, runFiles = [], printed } = record;
       if (group !== undefined && !groups.has(group.groupId)) groups.set(group.groupId, groups.size + 1);
@@ -244,8 +262,8 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
         ...(group === undefined ? {} : { group: { index: groups.get(group.groupId)!, position: group.position, size: group.size } }),
         query: inputOf(snapshot.query),
         subject: inputOf(snapshot.subject),
-        ...(database === undefined ? {} : { database: asItIs(database, DATABASE_FIELDS) as SessionDatabase }),
-        ...(filteringDb === undefined ? {} : { filteringDb: asItIs(filteringDb, DATABASE_FIELDS) as SessionDatabase }),
+        ...(database === undefined ? {} : { database: databaseOf(database) }),
+        ...(filteringDb === undefined ? {} : { filteringDb: databaseOf(filteringDb) }),
         ...(windowMasker === undefined ? {} : { windowMasker: asItIs(windowMasker, COUNTS_FIELDS) }),
         ...(snapshot.conffile === undefined ? {} : { conffile: { ...snapshot.conffile, held: conffile !== undefined } }),
         record: {
@@ -258,7 +276,15 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
                   ...(readRecords.subject === undefined ? {} : { subject: keysOf(readRecords.subject) }),
                 },
               }),
-          ...(shownIds === undefined ? {} : { shownIds: { ...shownIds, query: tableOf(shownIds.query), subject: tableOf(shownIds.subject) } }),
+          ...(shownIds === undefined
+            ? {}
+            : {
+                shownIds: {
+                  query: tableOf(shownIds.query),
+                  subject: tableOf(shownIds.subject),
+                  ...(found[k] === undefined ? {} : { found: { records: keysOf(found[k].shown), count: found[k].shown.count } }),
+                },
+              }),
         },
         result: asItIs(result, RESULT_FIELDS),
         blocks,
@@ -269,6 +295,7 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
     }),
     inputs: [],
     tables: [],
+    databaseFiles: [],
   };
   const bytesOf = ({ name, block }: PlacedBlock): Uint8Array => {
     switch (block.kind) {
@@ -278,6 +305,8 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
         return tables[block.at - 1]!.idBytes;
       case 'lengths':
         return tables[block.at - 1]!.lengths!;
+      case 'found':
+        return found[block.run - 1]!.at;
       case 'conffile':
         return runs[block.run - 1]!.conffile!;
       case 'printed':
@@ -289,9 +318,28 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
     }
   };
   return {
-    manifest: { ...manifest, inputs: texts.map(({ text }) => text), tables: tables.map(({ table }) => table) },
+    manifest: {
+      ...manifest,
+      inputs: texts.map(({ text }) => text),
+      tables: tables.map(({ table }) => table),
+      databaseFiles: [...files.keys()].map((list) => JSON.parse(list) as DatabaseSnapshot['files']),
+    },
     read: (block, start, end) => bytesOf(block).subarray(start, end),
   };
+}
+
+/** The subjects that a run found as a query, by rising position: the bytes of their positions, and the IDs and lengths in the outputs. */
+function foundSubjects({ foundIds = {}, subjectLengths = {} }: Partial<ShownIds> = {}): { readonly at: Uint8Array; readonly shown: RecordKeys } | undefined {
+  const positions = Object.keys({ ...foundIds, ...subjectLengths }).map(Number);
+  if (positions.length === 0) return undefined;
+  const shown = recordKeys(
+    positions.map((at) => {
+      const [id, length] = [foundIds[at], subjectLengths[at]];
+      if (id === undefined || length === undefined) throw new Error(`its subject record ${at} was found as a query without its ${id === undefined ? 'ID' : 'length'}`);
+      return { id, length };
+    }),
+  );
+  return { at: new Uint8Array(Float64Array.from(positions).buffer), shown };
 }
 
 /**
@@ -299,19 +347,30 @@ export function savedSession(runs: readonly SavedRun[], options: SaveOptions): S
  * unless the session has a run of that number already (`taken`): it then gets the next one after all of both.
  */
 export function loadedRuns(parts: SessionParts, newId: () => string, taken: ReadonlySet<number> = new Set()): readonly SavedRun[] {
-  const { inputs, runs } = parts.manifest;
+  const { inputs, databaseFiles, runs } = parts.manifest;
   const groups = new Map<number, string>();
   let last = [...taken, ...runs.map(({ number }) => number)].reduce((most, number) => Math.max(most, number), 0);
-  const inputOf = (run: SessionRun, role: 'query' | 'subject'): InputSnapshot => {
+  const databaseOf = (database: SessionDatabase): DatabaseSnapshot => Object.freeze({ ...database, files: databaseFiles[database.files - 1]! });
+  const shownIdsOf = ({ query, subject, found }: NonNullable<SessionRun['record']['shownIds']>, position: number): ShownIds => {
+    const shown = Object.freeze({ query: parts.ids(query), subject: parts.ids(subject) });
+    if (found === undefined) return shown;
+    const keys = parts.keys(found.records);
+    return withFoundSubjects(shown, Array.from(parts.foundAt(position), (index, i) => {
+      const { id, length } = recordKeyAt(keys, i);
+      return { index, shownId: id, length };
+    }));
+  };
+  const inputOf = (run: SessionRun, role: InputRole): InputSnapshot => {
     const { text, records, ...kept } = run[role];
     const { sha256, size } = inputs[text - 1]!;
-    const bytes = parts.text(text);
+    const why = parts.misread(run, role);
+    const bytes = why === undefined ? parts.text(text) : undefined;
     const reader = readerOf(run, role);
     const places = reader === undefined ? undefined : parts.placesOf(text, reader);
     return Object.freeze({
       ...kept,
       bytes: bytes ?? new Uint8Array(),
-      ...(bytes === undefined ? { notHeld: Object.freeze({ size }) } : {}),
+      ...(bytes === undefined ? { notHeld: Object.freeze({ size, ...(why === undefined ? {} : { why }) }) } : {}),
       sha256,
       revisionIds: Object.freeze([]),
       records: parts.keys(records),
@@ -330,8 +389,8 @@ export function loadedRuns(parts: SessionParts, newId: () => string, taken: Read
         number: taken.has(run.number) ? ++last : run.number,
         query: inputOf(run, 'query'),
         subject: inputOf(run, 'subject'),
-        ...(database === undefined ? {} : { database }),
-        ...(filteringDb === undefined ? {} : { filteringDb }),
+        ...(database === undefined ? {} : { database: databaseOf(database) }),
+        ...(filteringDb === undefined ? {} : { filteringDb: databaseOf(filteringDb) }),
         ...(conffile === undefined ? {} : { conffile: withoutHeld(conffile) }),
         ...(group === undefined ? {} : { group: Object.freeze({ groupId: groups.get(group.index)!, position: group.position, size: group.size }) }),
         ...(windowMasker === undefined ? {} : { windowMasker: Object.freeze({ ...windowMasker, file: new Blob() }) }),
@@ -346,7 +405,7 @@ export function loadedRuns(parts: SessionParts, newId: () => string, taken: Read
                 ...(readRecords.subject === undefined ? {} : { subject: parts.keys(readRecords.subject) }),
               }),
             }),
-        ...(shownIds === undefined ? {} : { shownIds: Object.freeze({ ...shownIds, query: parts.ids(shownIds.query), subject: parts.ids(shownIds.subject) }) }),
+        ...(shownIds === undefined ? {} : { shownIds: shownIdsOf(shownIds, k + 1) }),
         ...(files.length === 0 ? {} : { runFiles: Object.freeze(files.map(({ name, option }, i) => Object.freeze({ name, ...(option === undefined ? {} : { option }), bytes: parts.ofRun(k + 1, `file${i + 1}`)! }))) }),
         ...(printed === undefined ? {} : { printed: parts.ofRun(k + 1, 'printed')! }),
       }),
@@ -362,8 +421,11 @@ const withoutHeld = ({ name, fileName, size, sha256 }: NonNullable<SessionRun['c
 
 /** What a run of a session file is without, which its session had or could have: the page says it on saving and on opening. */
 export type NotInFile =
-  /** The sequences of an input: no letters beyond the alignments. */
-  | { readonly what: 'sequences'; readonly role: 'query' | 'subject'; readonly name: string; readonly size: number }
+  /**
+   * The sequences of an input: no letters beyond the alignments. `why`: the file has them, but this LOSAT Web reads other
+   * records in them than the run searched.
+   */
+  | { readonly what: 'sequences'; readonly role: InputRole; readonly name: string; readonly size: number; readonly why?: string }
   /** Its database: no other output formats, no letters of its sequences, and no titles beyond those in the outputs. */
   | { readonly what: 'database'; readonly name: string }
   /** The -conffile that the session no longer had. */
@@ -371,12 +433,14 @@ export type NotInFile =
   /** Outputs that blast_formatter had made of the run. */
   | { readonly what: 'made-outputs'; readonly count: number };
 
-export function notInFile({ inputs }: Pick<SessionManifest, 'inputs'>, run: SessionRun): readonly NotInFile[] {
+/** `opened`: what `openSession` gave, of a file that was opened. */
+export function notInFile({ inputs }: Pick<SessionManifest, 'inputs'>, run: SessionRun, opened?: Pick<SessionParts, 'misread'>): readonly NotInFile[] {
   const { database, conffile, madeOutputs } = run;
   return [
     ...(['query', 'subject'] as const).flatMap((role): NotInFile[] => {
       const { size, held } = inputs[run[role].text - 1]!;
-      return held ? [] : [{ what: 'sequences', role, name: run[role].name, size }];
+      const why = opened?.misread(run, role);
+      return held && why === undefined ? [] : [{ what: 'sequences', role, name: run[role].name, size, ...(why === undefined ? {} : { why }) }];
     }),
     ...(database === undefined ? [] : [{ what: 'database' as const, name: database.name }]),
     ...(conffile === undefined || conffile.held ? [] : [{ what: 'conffile' as const, name: conffile.name }]),

@@ -50,7 +50,8 @@ use super::args::ResolvedOptions;
 use super::empty_rows::{reported_rows_range, rows_empty, SubjectLoc};
 use super::input::FastaRecord;
 use super::report::{
-    display_query_residue, has_seqalign, query_endpoints, query_messages, reported, ShownSubjects,
+    display_query_residue, has_seqalign, query_endpoints, query_may_warn, query_messages, reported,
+    ShownSubjects,
 };
 use super::results::Hsp;
 use super::runtime::BatchResults;
@@ -201,11 +202,18 @@ fn gapped_karlin(options: &ResolvedOptions) -> crate::stats::tables::KarlinParam
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
 /// Hands the observer the statistics of every query of `batches`, the values of the XML reports,
-/// each query numbered among the run's queries (`queries_before` queries before `batches`).
+/// and its messages (`report::query_messages`; an empty list where it has none), each query
+/// numbered among the run's queries (`queries_before` queries before `batches`, `queries` those of
+/// `batches`); `repeats` are the repeats of `queries`.
 pub(super) fn observe_query_stats(
     options: &ResolvedOptions,
     batches: &[BatchResults],
+    (queries, repeats): (
+        &[FastaRecord],
+        crate::blastinput::query_batch::RepeatSlice<'_>,
+    ),
     queries_before: usize,
     observer: &mut dyn crate::api::local_blast::FormatObserver,
 ) {
@@ -215,6 +223,24 @@ pub(super) fn observe_query_stats(
             observer.query_stats(
                 queries_before + batch.query_ordinal + qidx,
                 query_stats(batch, qidx, options.gapped, &karlin),
+            );
+            let absolute = batch.query_ordinal + qidx;
+            let query = &queries[absolute];
+            // RPSTBLASTN's merged volumes keep no warning (`report::query_warning_cold`).
+            let may_warn = !options.merged_volumes()
+                && query_may_warn(options, query, batch.search_skipped, !repeats.is_empty());
+            let messages = match may_warn {
+                true => query_messages(
+                    query,
+                    repeats.get(absolute),
+                    batch.search_skipped,
+                    options.filtered_empty,
+                ),
+                false => Vec::new(),
+            };
+            observer.search_messages(
+                queries_before + absolute,
+                crate::report::query_warnings::search_messages(&messages),
             );
         }
     }

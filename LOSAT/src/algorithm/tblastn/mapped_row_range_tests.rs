@@ -182,6 +182,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
                 identity_warned: 0,
                 filtered_empty: false,
                 pssm: false,
+                messages: None,
             },
             Default::default(),
             None,

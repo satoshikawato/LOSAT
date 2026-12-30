@@ -8397,7 +8397,8 @@ fn search_after_formatter(
     // through the options memento into the options that every query batch reuses: the first
     // batch resets the mode and warns its queries, and the later batches start in mode 0 without
     // the warning. These are the searched queries of the first batch.
-    let identity_warned = batches.identity_warned(args.identity_cbs_reset);
+    let identity_warned =
+        batches.identity_warned(args.identity_cbs_reset, args.first_query_ordinal);
     // When a single letter-window of a compressed table absorbs all queries during in-build
     // block closing (case 3a), Block 0's already-built lookup moves here so the single-call
     // search below uses it without rebuilding.
@@ -14231,6 +14232,8 @@ struct CallPrefetch<'a> {
     output_format_start: Option<Instant>,
     query_warning_lines: Vec<Vec<u8>>,
     kept: Option<Vec<Vec<u8>>>,
+    /// The queries' messages for the caller's observer (`report_prep::query_warning_lines`).
+    observed_messages: crate::report::query_warnings::KeptMessages,
     results_written: bool,
     phi_messages: Option<Vec<Vec<String>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
@@ -15825,7 +15828,8 @@ fn prefetch_call<'a>(
         gapped_params: &gapped_params,
         phi: phi_call.as_ref(),
     };
-    let (mut query_warning_lines, kept, results_written) = report_prep::query_warning_lines(&prep);
+    let (mut query_warning_lines, kept, results_written, observed_messages) =
+        report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.
     let phi_messages = phi_call
         .as_ref()
@@ -16351,6 +16355,7 @@ fn prefetch_call<'a>(
         output_format_start,
         query_warning_lines,
         kept,
+        observed_messages,
         results_written,
         phi_messages,
         phi_result_warnings,
@@ -16515,6 +16520,7 @@ fn report_call(
         output_format_start,
         mut query_warning_lines,
         kept,
+        observed_messages,
         results_written,
         phi_messages,
         phi_result_warnings,
@@ -16693,6 +16699,16 @@ fn report_call(
     if let Some(observer) = outputs.observer.as_deref_mut() {
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
             observer.query_stats(q_idx, stats);
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+        // The messages of each query's result: none where the search of the call's first batch
+        // throws (`subject_start_exception`), which has no result.
+        if subject_start_exception.is_none() {
+            report_prep::hand_over_messages(
+                (query_records.len(), &observed_messages),
+                phi_messages.as_deref(),
+                observer,
+            );
         }
     }
     let rps_request_spaces = rps_request_spaces(

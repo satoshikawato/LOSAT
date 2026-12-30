@@ -1,7 +1,7 @@
 // The page's side of the Data worker (data-worker/gateway.ts): the worker's messages beside its answers.
 import { afterEach, expect, it, vi } from 'vitest';
 import type { EngineDownloadPost } from '../../src/infra/data-worker/methods';
-import { startDataWorker } from '../../src/infra/data-worker/gateway';
+import { DATA_NOT_STARTED, DATA_START_LIMIT_MS, startDataWorker } from '../../src/infra/data-worker/gateway';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -35,4 +35,25 @@ it('hands on how much came of the engine file, and that the load has ended, apar
   send(null);
   worker.dispatchEvent(new MessageEvent('messageerror'));
   expect(told.mock.calls.slice(2)).toEqual([[{ bytes: 3, total: 8 }], [undefined], [undefined]]);
+});
+
+it('ends a worker whose script does not run in time, fails its calls and tells the page', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const terminate = vi.fn();
+    vi.stubGlobal('Worker', class extends EventTarget {
+      terminate = terminate;
+      postMessage() {}
+    });
+    const told = vi.fn();
+    const failure = startDataWorker(told).storageInfo().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(DATA_START_LIMIT_MS - 1);
+    expect(told).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await failure).toMatchObject({ name: 'UnavailableError', message: DATA_NOT_STARTED });
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(terminate).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

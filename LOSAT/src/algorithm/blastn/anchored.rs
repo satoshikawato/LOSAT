@@ -90,7 +90,8 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// (`pairwise::Rows::found_at`, line RG item X7-3).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         match self.names {
-            SubjectNames::Records(records) => {
+            SubjectNames::Records(_) | SubjectNames::Coded(_) => {
+                let records = self.names.records();
                 match (self.queries.get(q_idx), records.get(s_idx as usize)) {
                     (Some(query), Some(subject)) => {
                         subject_is_query_record(query, subject, self.found_at(q_idx, s_idx))
@@ -185,10 +186,12 @@ impl ReportSequences for AnchoredSequences<'_> {
             }
             // A `-subject` record: the found query's record where the scope of the query finds
             // one (line RG-XT item X7-6), else its own ids.
-            SubjectNames::Records(records) => match self.found.record(q_idx, s_idx) {
-                Some(found) => found.anchored_label(out),
-                None => record_label(&records[s_idx as usize], self.show_gis, out),
-            },
+            SubjectNames::Records(_) | SubjectNames::Coded(_) => {
+                match self.found.record(q_idx, s_idx) {
+                    Some(found) => found.anchored_label(out),
+                    None => record_label(&self.names.records()[s_idx as usize], self.show_gis, out),
+                }
+            }
         }
     }
 

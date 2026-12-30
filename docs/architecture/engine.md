@@ -229,7 +229,7 @@ gives the size of the largest cycle.
 | `-max_hsps`, `-qcov_hsp_perc`, `-culling_limit` | `core::blast_hits`, `core::hspfilter_culling` |
 | the preliminary hit list size, and its trim with `ADAPTIVE_CBS` (`BlastHSPCBSStreamClose`) | `blastn::hsp::get_prelim_hitlist_size`, `core::blast_hspstream` |
 | SEG, DUST, window masking, genetic codes | `utils::seg`, `utils::dust`, `utils::winmask`, `utils::genetic_code` |
-| X-drop SIMD kernels | `utils::xdrop_simd` (AVX2, 128-bit, NEON), `utils::x_xdrop_ntso` (blastn, score only, x86-64) |
+| X-drop SIMD kernels | `utils::xdrop_simd` (AVX2, 128-bit, NEON), `utils::x_xdrop_ntso` (blastn, score only, x86-64 and aarch64) |
 | threads | `utils::threading` |
 | speed-up switches | `utils::xswitch`, `utils::xreach` |
 | `-db` glue | `algorithm::common::database`, `algorithm::common::x_db_stream` |

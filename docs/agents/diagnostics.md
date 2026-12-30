@@ -169,7 +169,8 @@ LOSAT_X_NEWTONEXACT_PROF
   `search_sum` adds those intervals up, and `outside_search = since_start - search` is the run's fixed cost.
   The other fields add up the intervals the program's driver marks (on several threads at once their wall
   times add up): reading the FASTA query and subject files, encoding, translating the query (BLASTX,
-  TBLASTX), the query's SEG (DUST for BLASTN), building the lookup tables, writing the reports. Work done
+  TBLASTX), the query's SEG (DUST for BLASTN), building the lookup tables, writing the reports. The command
+  line codes a `-subject` set of blastp, psiblast and deltablast as it reads it: that is in `read_fasta`. Work done
   inside the search on its threads (per-subject translation, the lookup tables of BLASTX's parallel chunks and
   of TBLASTN's subject side) is in `search`; BLASTX's `read_fasta` is the `input` of its `blastx_run` line
   (`loop - search - render`), and BLASTN's streamed reports (`LOSAT_X_RPTSTREAM`) are in `search` too.
@@ -808,8 +809,8 @@ What runs per target:
   the megablast lookup fill in batches (`LOSAT_X_MBFILL`) instead of the prefetch, the Dekker product in
   the ErfC emulation (`DEKKER`, graduated); everything else is the same Rust as on x86_64
   without AVX2.
-- aarch64: the NEON X-drop DP (the two-register `DPNEON2` kernels, the `DPW128` kernels where
-  they decline; no 256-bit AVX2 kernel), the lookup fill in batches (`LOSAT_X_MBFILL`) as on wasm32;
+- aarch64: the NEON X-drop DP (blastn's score-only kernel `DPNTSO`, the two-register `DPNEON2` kernels, the
+  `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the lookup fill in batches (`LOSAT_X_MBFILL`) as on wasm32;
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
@@ -945,8 +946,8 @@ Same values, faster computation:
   (8; user x0.838), 4 threads x0.985 (6); D. melanogaster cDNAs x genome `-db` dc-megablast 16 threads
   x1.011 (4 pairs, 0.993-1.015; user x1.000, instructions x0.9995); blastp sp4 `-subject` x1.000 (6),
   yeast `-db` x1.001 (4); user-space instructions x0.970-0.9995 in every cell.
-- `LOSAT_X_DPNTSO=1` (x86-64 with SSSE3 and SSE4.1, speed; in the strict set from the pull request that
-  added it, 2026-12-27; `=0` returns to `xdrop_align`'s kernels) blastn's preliminary gapped stage
+- `LOSAT_X_DPNTSO=1` (x86-64 with SSSE3 and SSE4.1 and, since perf/spd-arm-ntso, 2026-12-30, aarch64; speed; in
+  the strict set from the pull request that added it, 2026-12-27; `=0` returns to `xdrop_align`'s kernels) blastn's preliminary gapped stage
   runs the score-only extension of a packed subject (`s_BlastAlignPackedNucl`) on its own 8-bit
   kernel (`utils/x_xdrop_ntso.rs`) in every task that extends by dynamic programming (blastn,
   blastn-short, rmblastn, dc-megablast, megablast with `-no_greedy`). The shared kernel sets up for
@@ -954,13 +955,20 @@ Same values, faster computation:
   buffers around each call, and one hit of this stage is two calls of a few dozen rows. This one
   updates one H row in place, loads the letters from the query, and leaves every lane outside the band
   0, so nothing is cleared. The lanes compute the same values (the argument is at the head of the
-  file); a unit test compares it with the scalar NCBI loop on both instances (SSE4.1, AVX2), and
+  file); a unit test compares it with the scalar NCBI loop on every instance (SSE4.1, AVX2, NEON), and
   `tests/blastn_dp_ntso.rs` compares whole reports with `=0`. `LOSAT_X_STATS=1` prints
   `[X_STATS] DPNTSO calls= declined=`: the calls it ran, and the calls it handed to `xdrop_align`
   after it began (none in a search). A call whose X-drop, gap costs or reward the 8-bit lanes cannot
   hold is refused before by a test of a few instructions and not counted. `LOSAT_X_DPNO8=1` turns
-  it off and `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
-  `LOSAT_X_DPCAPTURE` records its calls only with `LOSAT_X_DPNTSO=0`.
+  it off and, on x86-64, `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
+  `LOSAT_X_DPCAPTURE` records its calls only with `LOSAT_X_DPNTSO=0`. aarch64 runs the AVX2 instance's
+  blocks with 32 lanes in two registers (`utils/x_xdrop_ntso_lanes.rs` holds the lane operations of both
+  targets) and has no 16-lane instance. Tried on Neoverse-N2 and V3 and not taken (wall against dev, blastn AP027131 x
+  AP027133, where the form taken gives x0.92-0.93): 16-lane blocks only x1.01 (N2; on V3 x1.01
+  for Sakai x EDL933), blocks that start on multiples
+  of 32 lanes (each row loads what the last one stored) x1.01-1.03, the row gap in the form of
+  the DPW128 kernels (a carry of two operations) no change. The last two on x86-64 with AVX2 against the
+  kernel as it is: x1.06 (blocked store forwards x0.20, more blocks per row) and x1.00.
   Instructions against `=0` (same binary, one thread, reports equal): rmblastn of 800 queries against a
   synthetic nucleotide database x0.583; LvMJNV x MeenMJNV rmblastn x0.973, blastn x0.863, blastn 1/-2 x0.790,
   megablast (greedy, does not run it) x0.998.
@@ -1050,9 +1058,11 @@ Same values, faster computation:
   `utils/x_xdrop_w128.rs`; the kernel bodies are the ones x86_64 and wasm32 run). They always run
   on aarch64; there is no switch back to the scalar port, which stays for the calls the kernels
   decline. Platform checks no longer have the mode `noneon`; they hash the default (NEON) and, on
-  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the DPW128 NEON kernels).
+  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the DPW128 NEON kernels; blastn's
+  score-only calls run DPNTSO in both modes).
 - `LOSAT_X_DPNEON2=1` (aarch64 only, speed; in the strict set since 2026-10-24: on unless
-  `LOSAT_X_DPNEON2=0`, which runs the DPW128 NEON kernels)
+  `LOSAT_X_DPNEON2=0`, which runs the DPW128 NEON kernels; blastn's score-only calls that DPNTSO takes come to
+  neither)
   the X-drop DP kernels of the 256-bit AVX2 kernels on NEON, each
   256-bit vector in two registers (32 x i8 or 16 x i16 lanes per block, the same band steps, the
   row gap in the form of the DPW128 kernels): the same values and result as the 128-bit kernels; a
@@ -2330,8 +2340,8 @@ Rebuilding less:
   the listed subjects (every subject of the preliminary hit lists, `ListedSubjects`) from their stored residues and hold
   the titles of the reported subjects only (`blastp/blast_engine/database/x_listed_lean.rs`). Without it
   `ListedSubjects::read_titles` makes one record per listed subject, with its letters in ASCII and its title (empty for a
-  subject in no final hit list), and outfmt 0 and the `stitle` field each copy every title into an `Arc`. With it the
-  same titles are read in the same order with the same errors into one `Arc` per reported subject (the others share one
+  subject in no final hit list), and the `stitle` field copies every title into an `Arc` (outfmt 0 did so too
+  until #2553). With it the same titles are read in the same order with the same errors into one `Arc` per reported subject (the others share one
   empty title), outfmt 0 and `stitle` borrow them, and the two readers of letters (the recount of the HSPs with
   pyrrolysine, `recount_pyrrolysine_identities`, and the O of rendered rows, `restore_displayed_o`) read a stored residue
   as `ncbistdaa_to_ascii` gives it, which is how the records' letters are made (`blast_engine.rs` `ShownSubjects`), so
@@ -3705,8 +3715,9 @@ Rebuilding less:
   records; the title and name checks of every kind of report among the outputs run before the first block, the
   records are handed over once after the last block (each `q_idx` moved by the block's first query), the observer's
   HSP indices are moved past the blocks before, and a run that fails in a later block hands over no records. A
-  `-subject` search takes the block path only when no subject's tabular ID fails; the IDs and titles are then made
-  once for all blocks (`blast_engine/x_subject_meta.rs`, about 80 B per subject, freed when the block search ends).
+  `-subject` search takes the block path only when no subject's tabular ID fails; the IDs are then made
+  once for all blocks (`blast_engine/x_subject_meta.rs`, freed when the block search ends); the titles are read in the
+  records (`report/subject_titles.rs`).
   Evidence of the block search against the search of all queries (every report identical; ws, 2026-10-19 to
   2026-10-23, medians; the outfmt 15 / 16 and 11 rows local, WSL): sp4 3000 x Species6 (`-subject`) outfmt 0 at 16 threads 4.43 against 6.55 s, peak 36-58
   against 217-350 MiB; the yeast proteome against its own `-db` outfmt 0 24.63 against 34.40 s, peak 36-58 against
@@ -3726,8 +3737,8 @@ Rebuilding less:
   `LOSAT_X_BPFFILL=0`, the count of the query batches' words that closes the blocks of the compressed table
   runs on the pool before the first block (groups of consecutive batches, one counter per group; when it fails
   nothing has been written and the search of all queries runs; with `LOSAT_X_BPCLUT` and `LOSAT_X_BPFFILL` on,
-  each block's build closes it, so no count runs before); the subjects are
-  encoded once for all blocks (attached to the pool, `x_query_blocks::XBlockSubjects`); and with the
+  each block's build closes it, so no count runs before); the subject
+  set is coded once for all blocks (`blastinput/coded_subjects.rs`); and with the
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's
   block reads only its own letters, `x_context_karlin`).
@@ -6563,7 +6574,7 @@ Scheduling (each value computed by one thread with the original function; order 
   loop writes them (without the switch after none). Any other input that LOSAT does not refuse gives the
   same bytes either way; outfmt 17 writes its document only at the end, so a refused run writes none in
   both. ABI v1 callers, which are streamed, get the reports of the batches before a refusal, then the
-  error. With two or more batches a subject set's tabular ids (where LOSAT refuses none), outfmt 0 titles
+  error. With two or more batches a subject set's tabular ids (where LOSAT refuses none)
   and `-lcase_masking` masks are made once; with one batch (the first batch takes every query record) nothing is checked or made
   ahead. Otherwise the reports stay after the loop, and `off=` names why: `outputs` (hit records, a format
   observer, a file sink, or two or more formats, which the library API allows on one stream and the batch
@@ -9371,8 +9382,9 @@ Scheduling (each value computed by one thread with the original function; order 
   of its longest sequence. Each pass of the preliminary search over the database (a query chunk searched on one
   thread, a query chunk searched side by side) reads blocks of 256 KiB in ordinal order and drops each before the next; a task of
   `LOSAT_X_BXSUBJFLOW` reads its subjects with one read per volume, a wave of the pool reads its subjects before its
-  fork. The sink reads the lengths of the subjects in its order from the index (16,384 per read) and, for `-ungapped`,
-  their residues in blocks. The composition redo (speculated and serial), the traceback of `-comp_based_stats 0` and
+  fork. The statistics of a subject's preliminary HSPs read its length and, for `-ungapped`, its residues from the
+  block it was searched in (before the statistics moved to the searching threads, the sink read the lengths from the
+  index and the residues in blocks of its own). The composition redo (speculated and serial), the traceback of `-comp_based_stats 0` and
   the reports' records read each subject they need with one read. Every read gives the stored bytes of the copy, so
   every report is the same. Before it graduated, a shadow mode (`LOSAT_X_BXDBSTREAMSHADOW=1`) made the copy too and
   compared every block, window of lengths and read with it, and the check's error with the copy's; it went with the
@@ -9387,7 +9399,10 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.950 at 8 / 16, no pair above 1. Max RSS there: Swiss-Prot 15.6 / 31.3 / 38.4 MiB against 219.4 / 231.4 /
   239.9, `uniref50.03` 52.3 / 63.1 MiB against 2,825.7 / 2,835.7.
 - BXEVALEMPTY (graduated 2026-10-27, in the set from the pull request that added it, with BXDBSTREAM, 2026-10-22; no
-  variable, no `LOSAT_X_BXEVALEMPTYSHADOW` and no `[X_SHADOW] BXEVALEMPTY` line; always on) (BLASTX, speed): the gapped evaluation of a subject without
+  variable, no `LOSAT_X_BXEVALEMPTYSHADOW` and no `[X_SHADOW] BXEVALEMPTY` line; gone since the statistics moved to
+  the searching threads: a subject without preliminary HSPs no longer reaches the evaluation, and the preliminary
+  stage makes the lookups once per query batch, `statistics::GappedBlocks`; what follows describes it as it was)
+  (BLASTX, speed): the gapped evaluation of a subject without
   preliminary HSPs (`statistics::evaluate_gapped`, which the sink calls for every subject, and the composition redo
   and the traceback call for theirs) returns at once the list that both of its ways give for no input
   (`link_uneven`'s first lines, and its loop: no HSP, best e-value 0), without the Karlin and Gumbel lookups and the

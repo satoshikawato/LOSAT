@@ -16,6 +16,9 @@
 
 mod run;
 
+#[cfg(losat_fuzz)]
+pub(crate) use run::load_index;
+
 // Re-export the main run function
 pub(crate) use run::repeat_search_hits;
 pub use run::run;

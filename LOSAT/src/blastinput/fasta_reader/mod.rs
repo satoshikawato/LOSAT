@@ -13,6 +13,7 @@
 //! `-parse_deflines` (`fParseRawID`) is `believed`; `fSkipCheck` is not set by the BLAST programs.
 
 pub mod believed;
+mod input_bytes;
 pub(crate) mod reader;
 pub(crate) mod seq_id;
 pub(crate) mod stream;
@@ -22,6 +23,7 @@ mod tests;
 use std::borrow::Cow;
 use std::io::{Read, Seek};
 
+pub use input_bytes::{BytesReader, InputBytes};
 pub(crate) use stream::FastaStream;
 use stream::LineReader;
 
@@ -828,6 +830,13 @@ impl<'a> FastaInputSource<&'a [u8]> {
     }
 }
 
+impl<R: BytesReader> FastaInputSource<R> {
+    /// `from_bytes` of an input's bytes wherever they are (`InputBytes::reader`).
+    pub fn from_reader(reader: R, config: ReaderConfig) -> Self {
+        Self::from_stream(FastaStream::from_reader(reader), config)
+    }
+}
+
 #[cfg(test)]
 impl<'a> FastaInputSource<&'a [u8]> {
     /// `from_bytes` with LOSAT's bulk paths off: one byte at a time, the reference that
@@ -966,6 +975,24 @@ impl<R: Read> FastaInputSource<R> {
         Ok(record)
     }
 
+    /// `next_sequence`, the letters left in the reader (`held_letters`) and the record's `sequence`
+    /// empty.
+    fn next_sequence_held(
+        &mut self,
+        warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> Result<HeldRecord, ReadError> {
+        let mut warnings = Vec::new();
+        let mut record = self.reader.read_one_seq_held(&mut |message: &[u8]| {
+            warnings.extend_from_slice(message);
+            warn(message)
+        })?;
+        record.warnings = warnings;
+        Ok(HeldRecord {
+            record,
+            length: self.reader.held_letters().len(),
+        })
+    }
+
     /// `next_sequence`, keeping `sequence` in upper case and returning its lowercase mask
     /// intervals directly when `keep_masks` is set, without retaining the warnings already written
     /// to `warn` (for `algorithm::blastx::input_source`).
@@ -981,6 +1008,13 @@ impl<R: Read> FastaInputSource<R> {
 /// A FASTA record with upper-case letters and its lowercase mask intervals
 /// (`FastaInputSource::next_sequence_upper`).
 pub(crate) type UpperRecord = (FastaRecord, Vec<(i32, i32)>);
+
+/// A record whose letters the reader holds (`FastaInputSource::next_sequence_held`), and their
+/// number.
+struct HeldRecord {
+    record: FastaRecord,
+    length: usize,
+}
 
 /// All records of an input (`CBlastInput::GetAllSeqs`, the subjects): the messages go to
 /// `warn` as they are written; a reader error stops the reading.
@@ -1038,9 +1072,31 @@ pub fn read_subjects_map<R: Read, T>(
     source: &mut FastaInputSource<R>,
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
     warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
-    convert: impl FnMut(FastaRecord) -> anyhow::Result<T>,
+    mut convert: impl FnMut(FastaRecord) -> anyhow::Result<T>,
 ) -> anyhow::Result<Vec<T>> {
-    read_subjects_with(source, range, |source| source.next_sequence(warn), convert)
+    read_subjects_with(
+        source,
+        range,
+        |source| source.next_sequence(warn),
+        |_, record| convert(record),
+    )
+}
+
+/// `read_subjects_map`, with each record's letters given to `convert` where the reader holds them,
+/// beside the record, whose `sequence` is empty: a caller that keeps another form of the letters
+/// makes it from there, without a copy of them for each record.
+pub(crate) fn read_subjects_held<R: Read, T>(
+    source: &mut FastaInputSource<R>,
+    range: Option<&crate::blastinput::seq_range::SequenceRange>,
+    warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+    mut convert: impl FnMut(FastaRecord, &[u8]) -> anyhow::Result<T>,
+) -> anyhow::Result<Vec<T>> {
+    read_subjects_with(
+        source,
+        range,
+        |source| source.next_sequence_held(warn),
+        |source, held| convert(held.record, source.reader.held_letters()),
+    )
 }
 
 /// `read_subjects_map` reading each record with `FastaInputSource::next_sequence_upper` (upper-case
@@ -1056,7 +1112,7 @@ pub(crate) fn read_subjects_upper<R: Read, T>(
         source,
         range,
         |source| source.next_sequence_upper(keep_masks, warn),
-        |(record, masks)| convert(record, masks),
+        |_, (record, masks)| convert(record, masks),
     )
 }
 
@@ -1064,7 +1120,7 @@ fn read_subjects_with<R: Read, Raw, T>(
     source: &mut FastaInputSource<R>,
     range: Option<&crate::blastinput::seq_range::SequenceRange>,
     mut next: impl FnMut(&mut FastaInputSource<R>) -> Result<Raw, ReadError>,
-    mut convert: impl FnMut(Raw) -> anyhow::Result<T>,
+    mut convert: impl FnMut(&FastaInputSource<R>, Raw) -> anyhow::Result<T>,
 ) -> anyhow::Result<Vec<T>>
 where
     Raw: HasSequenceLen,
@@ -1081,7 +1137,7 @@ where
                         ));
                     }
                 }
-                records.push(convert(raw)?);
+                records.push(convert(source, raw)?);
             }
             Err(ReadError::Parse {
                 code: ParseErrorCode::Eof,
@@ -1100,6 +1156,12 @@ trait HasSequenceLen {
 impl HasSequenceLen for FastaRecord {
     fn sequence_len(&self) -> usize {
         self.sequence.len()
+    }
+}
+
+impl HasSequenceLen for HeldRecord {
+    fn sequence_len(&self) -> usize {
+        self.length
     }
 }
 

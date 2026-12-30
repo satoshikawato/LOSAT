@@ -165,6 +165,8 @@ mod other_answer;
 // not run (line RG item D5b).
 #[path = "mb_index.rs"]
 mod mb_index;
+#[cfg(losat_fuzz)]
+pub(crate) use mb_index::exercise_tests::load_index;
 // The index files that the loader reads, which `-logfile` must not name (`report::log_inputs`,
 // line WQA D26).
 pub(crate) use mb_index::{index_volume_names, old_style_names, volume_super_header};

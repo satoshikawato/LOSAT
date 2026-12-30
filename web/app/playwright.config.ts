@@ -25,8 +25,8 @@ const webkitExecutable = process.env.LOSAT_WEB_WEBKIT_EXECUTABLE || undefined;
 // forever and a search never finished.
 // On Linux, WebKit starts through tests/e2e/support/webkit-launcher.sh, which sets its core file limit to
 // 1 byte: a crash is then reported at once, instead of after the 20 to 60 s that the kernel spent piping the
-// core of a crashed web process to systemd-coredump on CI (WSL pipes it to wsl-capture-crash); see the
-// launcher. It starts LOSAT_WEB_WEBKIT_EXECUTABLE when that is set, else Playwright's own WebKit.
+// core of a crashed web process to systemd-coredump on CI (WSL pipes it to wsl-capture-crash). It also sets
+// the stack limit to 512 kB, what a Worker's thread has on macOS; see the launcher. It starts LOSAT_WEB_WEBKIT_EXECUTABLE when that is set, else Playwright's own WebKit.
 const webkitReal = process.platform === 'linux' ? (webkitExecutable ?? playwrightWebkit()) : undefined;
 const webkitLauncher =
   webkitReal === undefined ? undefined : fileURLToPath(new URL('./tests/e2e/support/webkit-launcher.sh', import.meta.url));

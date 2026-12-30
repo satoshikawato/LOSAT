@@ -132,7 +132,7 @@ pub struct BlastCompoAlignment {
 }
 
 // `Drop` and `Clone` walk the list in a loop: the ones that Rust derives call themselves once per
-// alignment, and WebKit on macOS gives a Worker 512 kB of stack, which about 700 alignments filled.
+// alignment, and about 700 calls filled the 512 kB of stack that WebKit gives a Worker on macOS.
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:126-144
 impl Drop for BlastCompoAlignment {
     fn drop(&mut self) {

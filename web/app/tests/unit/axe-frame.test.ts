@@ -12,13 +12,12 @@ it('axe reads the page after the frame that follows the last change', async () =
   let marked = false;
   const violation = { id: 'scrollable-region-focusable', impact: 'serious', nodes: [{ target: ['.range-text'] }] };
   vi.stubGlobal('window', { axe: { run: () => Promise.resolve({ violations: marked ? [] : [violation] }) } });
-  // A frame: its animation frame callbacks, then its layout and the observers of sizes, which mark the box.
-  vi.stubGlobal('requestAnimationFrame', (callback: () => void) =>
-    setTimeout(() => {
-      callback();
-      marked = true;
-    }),
-  );
+  // A frame: its animation frame callbacks and what they resolve, then its layout and the observers of sizes, which mark
+  // the box: a task of its own, so that a reading in the first frame's callbacks comes too early, as in a browser.
+  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
+    setTimeout(callback);
+    setTimeout(() => (marked = true));
+  });
   const page = { evaluate: (run: (arg: unknown) => unknown, arg: unknown) => Promise.resolve(run(arg)) } as unknown as Page;
   expect(await axeViolations(page, ['main'])).toEqual([]);
 });

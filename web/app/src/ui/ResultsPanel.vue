@@ -35,7 +35,7 @@ import { formatCount } from './format';
 import { runProgramText } from './run-phase';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
-import { jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -108,13 +108,15 @@ function stopDotPlotTriggers(): void {
 
 /**
  * Whether the reader is at what is below the section as its plot comes: the section's end is not below the window, and
- * its top is above the window or the focus is below it on the screen. That end is then kept in its place: a plot taller
- * than the placeholder pushed the footer, and the heading of "Test this browser" opened there, out of the window.
+ * its heading is out of the window, above it, or the focus is below the section on the screen. That end is then kept in
+ * its place: a plot taller than the placeholder pushed the footer, and the heading of "Test this browser" opened there,
+ * out of the window. With the heading on the screen and no focus below, the reader is at the section: it grows downwards.
  */
 function readBelow(section: HTMLElement): boolean {
-  const { top, bottom } = section.getBoundingClientRect();
+  const { bottom } = section.getBoundingClientRect();
+  const heading = section.querySelector('h3')!.getBoundingClientRect();
   const focus = document.activeElement?.getBoundingClientRect().top ?? 0;
-  return bottom < window.innerHeight && (top < 0 || (focus >= bottom && focus < window.innerHeight));
+  return bottom < window.innerHeight && (heading.bottom <= 0 || (focus >= bottom && focus < window.innerHeight));
 }
 
 // Two triggers mount it, whichever comes first. The window's scroll event (the reader scrolls down to the section) runs
@@ -132,7 +134,7 @@ watch(
     if (element == null || dotPlotMounted.value) return;
     const mount = () => {
       stopDotPlotTriggers();
-      void keepInPlace(readBelow(element) ? () => element.getBoundingClientRect().bottom : NOWHERE, () => (dotPlotMounted.value = true));
+      void keepInPlace(readBelow(element) ? () => endOf(element) : NOWHERE, () => (dotPlotMounted.value = true));
     };
     const near = new IntersectionObserver(
       (entries) => {

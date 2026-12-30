@@ -28,7 +28,7 @@ use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::defline_set::{
     compare, compare_ordered, general_id_match, local_str_match, object_id_number,
@@ -1288,6 +1288,67 @@ impl ScopeIndex {
             }));
         }
         pairs
+    }
+
+    /// The Bioseqs, in order, that have an id with an accession or a name of one of `ids`, whatever
+    /// its alternative, version and release and whichever of the two it is there, or another id by
+    /// which a data source finds one of `ids`: a superset, of an index made by
+    /// [`Self::noting_pairs`]. `None` where the keys do not tell, for a PDB id that another one can
+    /// match under another own key ([`pdb_kind_bits`]).
+    pub(crate) fn sharers<'i>(
+        &self,
+        ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    ) -> Option<Vec<usize>> {
+        let (mut sharers, mut several) = (Vec::new(), FxHashSet::default());
+        let mut ask = |key| {
+            if let Some(held) = self.get(key) {
+                let first = (held >> 1) as usize;
+                sharers.push(first);
+                if held & 1 == 1 {
+                    several.insert(first);
+                }
+            }
+        };
+        let releases = [
+            NameRelease::Any,
+            NameRelease::Is(SWISSPROT_RELEASES[0]),
+            NameRelease::Is(SWISSPROT_RELEASES[1]),
+            NameRelease::SwissprotWithout,
+        ];
+        for id in ids {
+            let Some(text) = id.textseq() else {
+                let pdb = pdb_kind_bits(id);
+                if pdb != 0 && (self.pdb_kinds | pdb) & 2 != 0 {
+                    return None;
+                }
+                OwnKeys::of(id).keys().iter().for_each(|&key| ask(key));
+                continue;
+            };
+            for part in [&text.accession, &text.name].into_iter().flatten() {
+                let mut buf = [0; KEY_PART];
+                let part = upper_part(part, &mut buf);
+                let accession = part_hasher(VERSION_KIND, &part);
+                [false, true]
+                    .into_iter()
+                    .for_each(|versioned| ask(part_key(&accession, versioned)));
+                if self.name_kinds == 0 {
+                    continue;
+                }
+                let name = part_hasher(NAME_KIND, &part);
+                for release in releases {
+                    ask(name_kind_key(&name, false, release));
+                    ask(name_kind_key(&name, true, release));
+                }
+            }
+        }
+        if !several.is_empty() {
+            let pairs = self.pairs.iter().flatten();
+            sharers
+                .extend(pairs.filter_map(|(first, item)| several.contains(first).then_some(item)));
+        }
+        sharers.sort_unstable();
+        sharers.dedup();
+        Some(sharers)
     }
 
     /// Whether names of several kinds of release were added, whose keys differ where the names are

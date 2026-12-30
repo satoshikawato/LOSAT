@@ -513,22 +513,85 @@ fn a_title_of_a_query_takes_an_id_of_a_later_query() {
 // rows ask it.
 #[test]
 fn a_title_can_bind_an_id_of_a_query() {
+    let meet_of = |queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]| {
+        titles_meet(queries, (subjects, &scope_index(subjects)), true)
+    };
     let set = bioseq_set(&[NAMED, REF, "genbank { accession \"AB000001\" }", CHAIN_A]);
     let all = bioseqs(&set);
     let meet = |queries: &[usize], subject: usize| {
         let queries: Vec<_> = queries.iter().map(|&at| all[at]).collect();
-        titles_meet(&queries, &[all[subject]], true)
+        meet_of(&queries, &[all[subject]])
     };
     let changed = bioseq_set(&[&format!("{REF}, {GB_1}")]);
     let other = bioseqs(&changed);
-    assert_eq!(titles_meet(&[all[1]], &other, true), Some(vec![0]));
+    assert_eq!(meet_of(&[all[1]], &other), Some(vec![0]));
     // Equal Bioseqs, no common id, and a subject whose PDB id gives its title.
     assert_eq!(meet(&[1], 1), None);
     assert_eq!(meet(&[0], 1), None);
-    assert_eq!(titles_meet(&[all[1]], &[all[3]], true), None);
+    assert_eq!(meet_of(&[all[1]], &[all[3]]), None);
     // The title of `AB000001.1` binds `AB000001` of the other query, not the reverse.
     assert_eq!(meet(&[0, 2], 1), Some(Vec::new()));
     assert_eq!(meet(&[0, 1], 3), None);
+}
+
+// The keys of the index give every `-subject` Bioseq that shares a key with a query, whatever the
+// ids: `titles_meet` is the walk over all pairs.
+#[test]
+fn titles_meet_as_the_walk_over_all_pairs_says() {
+    const CHAINS: [&str; 5] = [
+        "pdb { mol \"1ABC\", chain 66, chain-id \"A\" }",
+        "pdb { mol \"1ABC\", chain-id \"\" }",
+        "pdb { mol \"1ABC\" }",
+        "pdb { mol \"1ABC\", chain 65, rel str \"y\" }",
+        "swissprot { name \"NAMEX\", release \"unreviewed\" }",
+    ];
+    let mut state = 1u32;
+    let mut below = |end: usize| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 16) as usize % end
+    };
+    let (mut some, mut by_query) = (0, 0);
+    for _ in 0..3000 {
+        let mut ids = || -> Vec<String> {
+            let mut id = || *(ANY_IDS.iter().chain(&CHAINS)).nth(below(32)).unwrap();
+            let mut bioseq = |more: bool| [id(), id()][..1 + usize::from(more)].join(", ");
+            vec![bioseq(true), bioseq(false), bioseq(true), bioseq(false)]
+        };
+        let (queries, subjects) = (ids(), ids());
+        let texts =
+            |ids: &[String]| bioseq_set(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+        let (queries, subjects) = (texts(&queries[..1 + below(4)]), texts(&subjects));
+        let (queries, mut subjects) = (bioseqs(&queries), bioseqs(&subjects));
+        // One equal to the first, which the index leaves out.
+        subjects.push(subjects[0]);
+        let keys = |bioseq: Bioseq<'_>| {
+            let mut keys = Vec::new();
+            bioseq
+                .ids()
+                .for_each(|id| meeting_keys(id, |key| keys.push(key)));
+            keys
+        };
+        let binds = |bioseq: &Bioseq<'_>| {
+            let own = keys(*bioseq);
+            title_asks(*bioseq, true) != TitleAsks::Nothing
+                && (queries.iter()).any(|&query| {
+                    query.value().value != bioseq.value().value
+                        && keys(query).iter().any(|key| own.contains(key))
+                })
+        };
+        let walked: Vec<usize> = (0..4).filter(|&at| binds(&subjects[at])).collect();
+        let met = titles_meet(&queries, (&subjects, &scope_index(&subjects)), true);
+        let meet = !walked.is_empty() || queries.iter().any(binds);
+        some += usize::from(!walked.is_empty());
+        by_query += usize::from(walked.is_empty() && meet);
+        assert_eq!(met.is_some(), meet);
+        // Of Bioseqs that are equal, the first stands for the others.
+        let met = met.unwrap_or_default();
+        let value = |at: usize| subjects[at].value().value;
+        assert!(met.iter().all(|&at| binds(&subjects[at])));
+        assert!((walked.iter()).all(|&at| met.iter().any(|&held| value(held) == value(at))));
+    }
+    assert!(some > 100 && by_query > 10, "{some} {by_query}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3928-4060

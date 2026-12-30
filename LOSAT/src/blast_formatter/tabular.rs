@@ -1936,14 +1936,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
     /// The other Bioseq of the request whose title the description line of a hit shows: the one
     /// that the line's Seq-id ([`line_id`]) finds, where it is not the Bioseq `source` of the
-    /// request, which the hit's subject id `id` found. `align` is the hit's first Seq-align.
+    /// request, which the hit's subject id `id` found. `lines`: the definition lines of a Bioseq that
+    /// has some ([`Self::deflines_field`]) and the hit's first Seq-align.
     /// `None` also where the order of the lookups decides and LOSAT does not follow it. `Err`: what
     /// LOSAT refuses.
     pub(super) fn line_shows(
         &self,
         source: &SubjectSource,
         id: &ParsedSeqId,
-        align: &ReadAlign<'_>,
+        lines: Option<(DeflinesField<'r>, &ReadAlign<'_>)>,
     ) -> std::result::Result<Option<Bioseq<'r>>, Cow<'static, str>> {
         let bioseq = match *source {
             SubjectSource::Bioseq(at) => Some(self.subjects[at]),
@@ -1953,9 +1954,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let Some(bioseq) = bioseq.filter(|_| !self.order_unknown) else {
             return Ok(None);
         };
-        let Some(line) =
-            line_id(bioseq, self.deflines_field(source), align).filter(|line| **line != *id)
-        else {
+        let Some(line) = line_id(bioseq, lines).filter(|line| **line != *id) else {
             return Ok(None);
         };
         let own = OwnKeys::of(&line);
@@ -6661,7 +6660,7 @@ pub(super) fn lookup_plan<'p, 'a>(
     }
     let mut members = ids_meet(subjects, index, names_asked);
     if let ScopeRows::Pairwise(rows) = rows {
-        if let Some(titled) = titles_meet(&queries, subjects, !rows.headings) {
+        if let Some(titled) = titles_meet(&queries, (subjects, index), !rows.headings) {
             let members = members.get_or_insert_default();
             members.extend(titled);
             members.sort_unstable();

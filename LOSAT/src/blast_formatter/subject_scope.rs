@@ -95,72 +95,47 @@ pub(super) fn ids_meet(
 /// query Bioseq which is not equal answers ([`SubjectScope::title`]), or `Some` of none where only
 /// the title of a query Bioseq can bind an id of another one; `None` where no title decides a
 /// lookup. `description`: whether the report makes the titles of its description lines alone.
-/// One walk by the ids of the Bioseqs whose titles ask their annotations, over all query ids.
+/// `index` is the report's index of the `-subject` Bioseqs `subjects`: few of them have an id of a
+/// query's keys, and only of those is it asked what their titles read.
 pub(super) fn titles_meet(
     queries: &[Bioseq<'_>],
-    subjects: &[Bioseq<'_>],
+    (subjects, index): (&[Bioseq<'_>], &ScopeIndex),
     description: bool,
 ) -> Option<Vec<usize>> {
-    if queries.is_empty() {
+    let mut near = (index.sharers(queries.iter().flat_map(|query| query.ids())))
+        .unwrap_or_else(|| (0..subjects.len()).collect());
+    if queries.len() < 2 && near.is_empty() {
         return None;
     }
-    // The Bioseqs that bind an id of a key, and the first query of the key with one that is not
-    // equal to it: a Bioseq that is equal to both is none.
-    #[derive(Default)]
-    struct Holders {
-        binding: Vec<TitleSource>,
-        queries: [Option<usize>; 2],
-    }
-    let mut holders: FxHashMap<u64, Holders> = FxHashMap::default();
-    let queried = queries.iter().enumerate();
-    let sources = (queried.map(|(at, bioseq)| (TitleSource::Query(at), bioseq)))
-        .chain((subjects.iter().enumerate()).map(|(at, b)| (TitleSource::Subject(at), b)));
-    for (source, &bioseq) in sources {
-        if title_asks(bioseq, description) != TitleAsks::Nothing {
-            for id in bioseq.ids() {
-                meeting_keys(id, |key| {
-                    holders.entry(key).or_default().binding.push(source)
-                });
-            }
-        }
-    }
-    if holders.is_empty() {
-        return None;
-    }
-    let value = |at: usize| queries[at].value().value;
+    // The first query of each key, and whether one that is not equal to it has the key too.
+    let mut holders: FxHashMap<u64, (usize, bool)> = FxHashMap::default();
+    let query_value = |at: usize| queries[at].value().value;
+    let mut several = false;
     for (at, query) in queries.iter().enumerate() {
         for id in query.ids() {
             meeting_keys(id, |key| {
-                let Some(held) = holders.get_mut(&key) else {
-                    return;
-                };
-                match &mut held.queries {
-                    [first @ None, _] => *first = Some(at),
-                    [Some(first), other @ None] if value(*first) != value(at) => *other = Some(at),
-                    _ => {}
-                }
+                let (first, other) = holders.entry(key).or_insert((at, false));
+                *other = *other || query_value(*first) != query_value(at);
+                several |= *other;
             });
         }
     }
-    let (mut members, mut meet) = (Vec::new(), false);
-    for held in holders.values() {
-        let [Some(first), other] = held.queries else {
-            continue;
-        };
-        for source in &held.binding {
-            let (own, at) = match *source {
-                TitleSource::Subject(at) => (subjects[at].value().value, Some(at)),
-                TitleSource::Query(at) => (value(at), None),
-            };
-            if other.is_some() || own != value(first) {
-                meet = true;
-                members.extend(at);
-            }
+    // Whether the title of `bioseq` can bind an id that a query not equal to it answers.
+    let binds = |bioseq: Bioseq<'_>| {
+        let mut meets = false;
+        for id in bioseq.ids() {
+            meeting_keys(id, |key| {
+                meets = meets
+                    || (holders.get(&key)).is_some_and(|&(first, other)| {
+                        other || query_value(first) != bioseq.value().value
+                    });
+            });
         }
-    }
-    members.sort_unstable();
-    members.dedup();
-    meet.then_some(members)
+        meets && title_asks(bioseq, description) != TitleAsks::Nothing
+    };
+    near.retain(|&at| binds(subjects[at]));
+    let meet = !near.is_empty() || (several && queries.iter().any(|&query| binds(query)));
+    meet.then_some(near)
 }
 
 /// Calls `emit` with the keys of `id`: two ids of which one can find a Bioseq by the other have one
@@ -332,15 +307,14 @@ pub(super) struct PairwiseRows {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4793
 /// The Seq-id by which the description line of a hit looks its title up (`sdl->id`), where the
 /// hit's subject id found `bioseq`: the best id of the Bioseq, or of the one of its own definition
-/// lines (`field`) that the hit's first Seq-align `align` chooses. `None` where the lines or the
-/// Seq-align's list do not read, which the report refuses.
+/// lines that the hit's first Seq-align chooses (`lines`: both, of a Bioseq that has some). `None`
+/// where the lines or the Seq-align's list do not read, which the report refuses.
 pub(super) fn line_id<'b>(
     bioseq: Bioseq<'b>,
-    field: Option<DeflinesField<'b>>,
-    align: &ReadAlign<'_>,
+    lines: Option<(DeflinesField<'b>, &ReadAlign<'_>)>,
 ) -> Option<Cow<'b, ParsedSeqId>> {
     use crate::report::use_this_seq::shows;
-    if let Some(field) = field {
+    if let Some((field, align)) = lines {
         let set = (field.and_then(crate::writedb::deflines::decode_request_deflines)).ok()?;
         if !set.deflines.is_empty() {
             let list = match align.gives_hsp_num() {
@@ -975,7 +949,7 @@ impl SubjectScope {
                 let Some((source, bioseq)) = self.found_bioseq(request, id, found) else {
                     continue;
                 };
-                let line = line_id(bioseq, own_lines(bioseq), align);
+                let line = line_id(bioseq, own_lines(bioseq).map(|field| (field, align)));
                 let source = match line.filter(|line| **line != *id) {
                     Some(line) => {
                         let found = look(self, &line);

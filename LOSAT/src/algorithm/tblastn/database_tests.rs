@@ -498,7 +498,8 @@ fn a_batch_that_finds_the_sequence_as_a_query_neither_fails_its_prefetch_nor_thr
     let database = open_with_taxdb("t5/npig1", None, &crate::utils::test_dir::temp_dir());
     let hitlists = [hitlist(&[(0, 50)]), hitlist(&[(0, 40)])];
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    let read = (&mut titles, &mut Default::default());
+    read_titles(&database, &hitlists, 0, Default::default(), read).unwrap();
     let mut bytes = Vec::new();
     let formats = [crate::api::local_blast::FormatOutput {
         outfmt: b"0",

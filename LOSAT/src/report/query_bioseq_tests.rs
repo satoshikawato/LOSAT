@@ -3141,8 +3141,6 @@ fn the_check_of_a_generated_find_counts_the_gis_of_the_record_that_is_written() 
             writers: Some(&writers),
             shown: Default::default(),
             taxdb: false,
-            loads_found: false,
-            load_texts: false,
             found: &same,
             other_batches: None,
         };

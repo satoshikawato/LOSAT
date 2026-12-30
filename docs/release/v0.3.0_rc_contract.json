@@ -401,8 +401,8 @@
       "evidence_sets": [
         "web.yml E2E and V-ABI quick"
       ],
-      "claim": "preview",
-      "wording": "Preview: outside the release's NCBI parity claim (PD-LOSAT-WEB-APP-BOUNDARY)"
+      "claim": "supported",
+      "wording": "Supported: tested in CI, the same output as the losat command"
     }
   ],
   "smoke": [

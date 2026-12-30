@@ -369,7 +369,7 @@ class ContractTests(unittest.TestCase):
                 self.assertTrue(1 <= index <= 7)
             self.assertTrue(claim["wording"])
         self.assertEqual(
-            {claim["claim"] for claim in claims}, {"certified", "supported", "preview"}
+            {claim["claim"] for claim in claims}, {"certified", "supported"}
         )
 
     def test_public_wording_has_no_certification_words(self) -> None:
@@ -389,7 +389,9 @@ class ContractTests(unittest.TestCase):
             if claim["claim"] == "supported":
                 self.assertEqual(
                     claim["wording"],
-                    "Supported: tested in CI, outside the release's NCBI parity claim",
+                    "Supported: tested in CI, "
+                    + ("the same output as the losat command" if claim["platform"].startswith("Web GUI")
+                       else "outside the release's NCBI parity claim"),
                 )
 
     def test_load_contract_rejects_changed_contracts(self) -> None:

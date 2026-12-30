@@ -271,6 +271,9 @@ class ContractTests(unittest.TestCase):
         self.assertTrue(toolchain["locked"])
         self.assertEqual(set(toolchain["output_affecting_environment"]), set(release.OUTPUT_ENV_KEYS))
         self.assertTrue(all(v == "" for v in toolchain["output_affecting_environment"].values()))
+        # RUSTUP_TOOLCHAIN hides a difference between this file and the contract from the assembler.
+        channel = tomllib.loads((REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
+        self.assertEqual(channel, toolchain["rust"])
         # rustup must not add the components of rust-toolchain.toml in the middle of a build.
         self.assertIn(f"\n  RUSTUP_TOOLCHAIN: {toolchain['rust']}\n", WORKFLOW_PATH.read_text(encoding="utf-8"))
 

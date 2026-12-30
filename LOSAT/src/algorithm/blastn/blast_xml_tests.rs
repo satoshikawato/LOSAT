@@ -580,3 +580,81 @@ fn each_hsp_of_a_joined_hit_reads_its_own_subject() {
     assert_eq!(rows(0), [LETTERS, &two[..]]);
     assert_eq!(rows(1), [&one[..], LETTERS]);
 }
+
+/// A query, a sequence that lacks one of its letters, on both strands, and the query row that NCBI
+/// BLAST+ 2.17.0 writes for either (outfmt 15 and 16, `-task blastn`).
+struct MaskedRow {
+    options: &'static [&'static str],
+    query: &'static str,
+    plus: &'static str,
+    minus: &'static str,
+    ncbi: &'static str,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:200-210
+// The query row of a hit on the minus strand is masked over the reversed Dense-seg, as on the plus
+// strand: a mask that starts at the letter opposite the subject's one-letter gap, a segment of its
+// own, leaves that letter unmasked. With `-lcase_masking`, and with default options, whose DUST
+// masks two regions one letter apart there.
+#[test]
+fn a_minus_strand_hit_masks_the_query_row_by_the_segments_of_its_columns() {
+    use crate::api::{read_fasta, run, validate, Inputs, Program, Role};
+    let cases = [
+        MaskedRow {
+            options: &["-dust", "no", "-lcase_masking"],
+            query: "gggcatgggtgggggtgctggcccgtgatctggacctcctAcgtacagctcaTTGTACCG\
+                    AGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG",
+            plus: "GGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCTAGTACAGCTCATTGTACCGA\
+                   GTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG",
+            minus: "CGATTAGCACCTACACCGAAACAGAAACGCTATCTGGAAGGACAAGCCCCTCTCTACACT\
+                    CGGTACAATGAGCTGTACTAGGAGGTCCAGATCACGGGCCAGCACCCCCACCCATGCCC",
+            ncbi: "gggcatgggtgggggtgctggcccgtgatctggacctcctACgtacagctcaTTGTACCG\
+                   AGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCG",
+        },
+        MaskedRow {
+            options: &[],
+            query: "AAATTTTGGTGAGCAAAAGGTTGAACGGTCGGTCGGTCGGTCGGTCGGGCTCCCAGAGAG\
+                    AGAGAGAGAGAGAGAGACTTTTTTTTTTTTTTTTTTTTTTTGCATAGACTATCTAATTTG\
+                    AGAAGGGCAGATGATTAAGG",
+            plus: "AAATTTTGGTGAGCAAAAGGTTGAACGGTCGGTCGGTCGGTCGGTCGGGCTCCCAGAGAG\
+                   AGAGAGAGAGAGAGAGACTTTTTTTTTTTTTTTTTTTTTTGCATAGACTATCTAATTTGA\
+                   GAAGGGCAGATGATTAAGG",
+            minus: "CCTTAATCATCTGCCCTTCTCAAATTAGATAGTCTATGCAAAAAAAAAAAAAAAAAAAAA\
+                    AGTCTCTCTCTCTCTCTCTCTCTCTGGGAGCCCGACCGACCGACCGACCGACCGTTCAAC\
+                    CTTTTGCTCACCAAAATTT",
+            ncbi: "AAATTTTGGTGAGCAAAAGGTTGAAcggtcggtcggtcggtcggtcggGCTCCCagagag\
+                   agagagagagagagagaCTttttttttttttttttttttttGCATAGACTATCTAATTTG\
+                   AGAAGGGCAGATGATTAAGG",
+        },
+    ];
+    let record = |role, letters: &str| {
+        let fasta = format!(">id\n{letters}\n");
+        read_fasta(Program::Blastn, role, fasta.as_bytes()).unwrap()
+    };
+    for case in &cases {
+        let options = [&["-task", "blastn"][..], case.options].concat();
+        let search = validate(Program::Blastn, &options).unwrap();
+        let query = record(Role::Query, case.query);
+        for (strand, letters) in [("plus", case.plus), ("minus", case.minus)] {
+            let subject = record(Role::Subject, letters);
+            for (format, before) in [("15", "\"qseq\": \""), ("16", "<qseq>")] {
+                let mut report = Vec::new();
+                run(
+                    &search,
+                    Inputs::new(&query, &subject),
+                    &mut [(format, &mut report)],
+                    &mut Vec::new(),
+                )
+                .unwrap();
+                let report = String::from_utf8(report).unwrap();
+                let row = report.split(before).nth(1).unwrap_or(&report);
+                let row = row.split(['"', '<']).next();
+                assert_eq!(
+                    row,
+                    Some(case.ncbi),
+                    "{options:?}, {strand}, outfmt {format}"
+                );
+            }
+        }
+    }
+}

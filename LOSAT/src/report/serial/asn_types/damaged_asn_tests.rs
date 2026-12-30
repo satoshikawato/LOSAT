@@ -18,6 +18,9 @@ use crate::read_trace_tests::Trace;
 use crate::seqdb::damaged_files_tests::{cases_of, Damage, Rng};
 use crate::seqdb::exercise_tests::header_records;
 
+#[path = "../../../../tests/windows_text_mode_support/mod.rs"]
+mod windows_text_mode_support;
+
 /// The most cuts of a file, and its seeded rounds of damage: `ROUNDS`, then more until one gives a
 /// copy that still opens and reads differently, at most `MOST_ROUNDS` in all. Most bytes of an XML
 /// file are markup, whose damage a reader refuses: few rounds change a value alone.
@@ -142,13 +145,21 @@ fn damaged_pssm_files_never_panic() {
 
 /// One archive in each format of `blast_formatter::exercise_tests::FORMATS`, each with its subject
 /// sequences in it: a database that an archive names is not found from the tests' directory.
+/// On Windows LOSAT reads a binary archive only up to its first Ctrl-Z and refuses it, as NCBI does
+/// (`windows_text_mode_support`): there the test takes the text file of the same archive.
 #[test]
 fn damaged_archives_never_panic() {
+    let binary = include_bytes!("../../../../tests/blast_formatter/in/bn.asnb");
+    let bn = if windows_text_mode_support::refused_on_this_platform(binary) {
+        "blast_formatter/in/bn.asn"
+    } else {
+        "blast_formatter/in/bn.asnb"
+    };
     sweep(
         &[
-            ("blast_formatter/in/bn.asnb", 0),
+            (bn, 0),
             ("blast_formatter/in/6hd_la_b.asn", 1),
-            ("blast_formatter/in/bn.asnb", 2),
+            (bn, 2),
             ("blast_formatter/in/c_n_4na.asn", 3),
             ("blast_formatter/in/bn.asn", 4),
             ("blast_formatter/in/6hd_la_b.asn", 5),

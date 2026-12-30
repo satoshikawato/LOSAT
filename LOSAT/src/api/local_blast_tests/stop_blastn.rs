@@ -4,11 +4,11 @@
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
 
 use super::stop_support::{
-    part, step, stop_everywhere, stop_in_the_second_batch, stop_while_written, times_until_a_stop,
-    watched, Case,
+    part, step, stop_everywhere, stop_in_the_second_batch, stop_while_written,
+    times_from_a_stop_at, times_until_a_stop, watched, Case,
 };
 use super::support::{fixture_sequence, temp_path};
-use crate::api::{run_collect, Error, Program, Search, StopSignal};
+use crate::api::{read_fasta, run_collect, Error, Program, Role, Search, StopSignal};
 
 fn search(threads: usize, options: &[&str]) -> Search {
     super::stop_support::search(Program::Blastn, options, threads)
@@ -347,4 +347,187 @@ fn a_stop_in_a_batch_of_tracebacks_leaves_no_trace() {
             assert_eq!(signal.times("traceback after a batch"), 0, "{task}");
         }
     });
+}
+
+/// The sequences of a file of `tests/fixtures/diag_history` (`tests/blastn_diag_history.rs`): 20
+/// queries of 255 letters (`query.fa`; over both strands more than the 8,000 letters up to which the
+/// diagonals are an array) and two subjects (`db.fa`) of 100 copies of what the queries are copies of.
+/// The hits of one subject copy share a bucket of the one-hit diagonal hash, so a search of a subject
+/// without the history of the one-thread table makes other decisions than that table's, and the
+/// subject is searched again when it is handed over.
+fn dense(file: &str) -> Vec<Vec<u8>> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/diag_history")
+        .join(file);
+    let fasta = std::fs::read(path).expect("fixture");
+    let records = read_fasta(Program::Blastn, Role::Subject, &fasta).expect("records");
+    records.iter().map(|record| record.seq().to_vec()).collect()
+}
+
+/// A case of the queries of `dense`, with one report (their HSPs are many).
+fn dense_case(subjects: &[&[u8]]) -> Case {
+    let queries = dense("query.fa");
+    let queries: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
+    let mut case = case(&queries, subjects);
+    case.formats = &["6"];
+    case
+}
+
+/// `length` letters of a fixed random sequence with the two subjects of `dense` in the first two of
+/// its chunks, where their diagonals have the buckets, and the scan's steps the words, that they
+/// have at a chunk's start (`tests/blastn_diag_history.rs`, `long_sequence`).
+fn dense_chunks(length: usize) -> Vec<u8> {
+    let mut state = 0xd1b5_4a32_d192_ed03_u64;
+    let mut letters: Vec<u8> = (0..length)
+        .map(|_| {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            b"ACGT"[(state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 62) as usize]
+        })
+        .collect();
+    for (chunk, subject) in dense("db.fa").iter().enumerate() {
+        let at = chunk * (5_000_000 - 100) + 512 * 17 * 18;
+        letters[at..at + subject.len()].copy_from_slice(subject);
+    }
+    letters
+}
+
+/// A stop where a subject or a chunk is about to be searched again: neither its second scan nor its
+/// search on the one-thread table starts, and none of any other.
+fn nothing_is_searched_again(name: &str, search: &Search, case: &Case) {
+    let paths = ["second scan", "search again"];
+    let [scans, searches] = times_from_a_stop_at(search, case, "to search again", paths);
+    assert!(scans[0] > 0 && searches[0] > 0, "{name}: {scans:?}");
+    assert_eq!([scans[1], searches[1]], [0, 0], "{name}: after a stop");
+    let [searches] = times_from_a_stop_at(search, case, "second scan refused", ["search again"]);
+    assert_eq!(searches[1], 0, "{name}: searches after a second scan");
+}
+
+#[test]
+fn a_stop_before_a_subject_is_searched_again_leaves_no_trace() {
+    watched("blastn a_stop_before_a_subject_is_searched_again", || {
+        let dense = dense("db.fa");
+        // The first subject is searched on the one-thread table: it leaves no cell in it. The others
+        // are more than the threads, so that each is a task of its own.
+        let first = b"GCTTAACGGATCCATTGCAGTCAAGGTACCTTGACGATCA";
+        let mut subjects: Vec<&[u8]> = vec![first];
+        subjects.extend((0..8).map(|at| dense[at % 2].as_slice()));
+        let folder = temp_path("blastn_stop_again");
+        let cases = [
+            ("-subject", dense_case(&subjects)),
+            ("-db", dense_case(&subjects).of_database(&folder)),
+        ];
+        for (from, case) in &cases {
+            for options in [
+                &["-task", "megablast", "-window_size", "0"][..],
+                &["-task", "blastn", "-word_size", "7", "-evalue", "1e-10"][..],
+            ] {
+                for threads in [2, 4] {
+                    let name = &format!("{from} {options:?} -num_threads {threads}");
+                    let search = &search(threads, options);
+                    nothing_is_searched_again(name, search, case);
+                    stop_everywhere(name, search, case);
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    });
+}
+
+/// The chunks of one long subject, tasks of the pool: the merge of their lists searches the second
+/// one again, a database sequence's after a read of its bytes.
+#[test]
+fn a_stop_before_a_chunk_is_searched_again_leaves_no_trace() {
+    watched("blastn a_stop_before_a_chunk_is_searched_again", || {
+        let long = dense_chunks(10_400_000);
+        let folder = temp_path("blastn_stop_chunk_again");
+        let cases = [
+            ("-subject", dense_case(&[&long]), [0, 0]),
+            // (the three chunks, and the second one again)
+            ("-db", dense_case(&[&long]).of_database(&folder), [4, 3]),
+        ];
+        for (from, case, reads) in &cases {
+            for threads in [2, 4] {
+                let name = &format!("{from} -num_threads {threads}");
+                let search = &search(threads, &["-task", "megablast", "-window_size", "0"]);
+                nothing_is_searched_again(name, search, case);
+                let [read] =
+                    times_from_a_stop_at(search, case, "chunk to search again", ["deferred bytes"]);
+                assert_eq!(read, *reads, "{name}: reads");
+                let [lists] = times_from_a_stop_at(search, case, "chunks", ["chunk lists"]);
+                assert_eq!(lists, [1, 0], "{name}: merges of a batch's lists");
+                let took = stop_everywhere(name, search, case);
+                assert!(took.contains(&"chunks"), "{name}: {took:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    });
+}
+
+/// The hard ranges of a long database sequence: a task of the pool has a run of them, and one that a
+/// stop ended before a read has lists of a part of them only, which no merge may take for the lists of
+/// other ranges.
+#[test]
+fn a_stop_in_the_tasks_of_a_hard_masked_sequence_leaves_no_trace() {
+    watched(
+        "blastn a_stop_in_the_tasks_of_a_hard_masked_sequence",
+        || {
+            let folder = temp_path("blastn_stop_hard");
+            let case = dense_case(&[&dense_chunks(10_400_000)]).of_database(&folder);
+            let masks: Vec<String> = [
+                170_000, 1_000_000, 2_500_000, 4_000_000, 5_170_000, 7_000_000,
+            ]
+            .iter()
+            .map(|from| format!("{{ from {from}, to {}, id local id 1 }}", from + 25))
+            .collect();
+            let file = folder.join("masks.asnt").display().to_string();
+            let text = format!(
+                "Blast-db-mask-info ::= {{ algo-id 2, algo-program dust, algo-options \"long\", \
+             masks {{ masks {{ packed-int {{ {} }} }}, more FALSE }} }}\n",
+                masks.join(", ")
+            );
+            std::fs::write(&file, text).expect("mask file");
+            // The case's database again, of the same sequence with the masks' name for it.
+            let fasta = folder.join("subject.fa").display().to_string();
+            let sequence = std::fs::read(&fasta).expect("subject file");
+            let letters = sequence
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .expect("a line");
+            std::fs::write(&fasta, [b">1", &sequence[letters..]].concat()).expect("subject file");
+            let database = folder.join("db").display().to_string();
+            crate::api::run_makeblastdb(
+                &[
+                    "-in",
+                    &fasta,
+                    "-dbtype",
+                    "nucl",
+                    "-out",
+                    &database,
+                    "-mask_data",
+                    &file,
+                ],
+                &mut std::io::empty(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+            for threads in [2, 4] {
+                let name = &format!("-num_threads {threads}");
+                let search = &search(threads, &["-task", "megablast", "-db_hard_mask", "11"]);
+                for at in ["chunks", "deferred bytes"] {
+                    let [[whole, stopped]] =
+                        times_from_a_stop_at(search, &case, at, ["chunk lists"]);
+                    assert!(
+                        whole > 0 && stopped == 0,
+                        "{name}, {at}: {stopped} of {whole}"
+                    );
+                }
+                let took = stop_everywhere(name, search, &case);
+                assert!(took.contains(&"chunk to search again"), "{name}: {took:?}");
+            }
+            let _ = std::fs::remove_dir_all(&folder);
+        },
+    );
 }

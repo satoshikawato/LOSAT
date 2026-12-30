@@ -127,6 +127,7 @@ impl OrdinalOwner {
     /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of
     /// `OrdinalCheck::search_again`); else what `search` gives on the one-thread table at the
     /// sequence's start. `search` gets the owner's scratch and block buffer; its error is returned.
+    /// Once the caller asked to stop, nothing is searched again (`None`: the batch drops the lists).
     fn search_again<R>(
         &mut self,
         ordinal: usize,
@@ -142,6 +143,7 @@ impl OrdinalOwner {
         let again = match check.accepts(chunks) {
             Ok(()) => None,
             Err(found) => check.search_again(
+                batch.parallel_pool.stop(),
                 found,
                 self.state.get_or_insert_with(new_state),
                 |state| &mut state.1.diag_hash,

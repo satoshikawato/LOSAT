@@ -33,6 +33,9 @@ pub(crate) struct Signal {
     looks: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     at: usize,
+    /// The path whose first use sets the flag (`Stop::note`).
+    #[cfg(test)]
+    at_path: Option<&'static str>,
     /// The engine's paths that the search took, each with the looks before its first use and the
     /// number of its uses (`Stop::note`).
     #[cfg(test)]
@@ -61,6 +64,16 @@ impl StopSignal {
     pub(crate) fn at_look(look: usize) -> Self {
         StopSignal(Arc::new(Signal {
             at: look,
+            ..Signal::default()
+        }))
+    }
+
+    /// The signal that the engine's first use of `path` sets: the next look is the first to see it,
+    /// whatever the other threads do.
+    #[cfg(test)]
+    pub(crate) fn at_path(path: &'static str) -> Self {
+        StopSignal(Arc::new(Signal {
+            at_path: Some(path),
             ..Signal::default()
         }))
     }
@@ -142,6 +155,9 @@ impl<'a> Stop<'a> {
             let looks = signal.looks.load(Ordering::SeqCst);
             let mut took = signal.took.lock().expect("the paths");
             took.entry(path).or_insert((looks, 0)).1 += 1;
+            if signal.at_path == Some(path) {
+                signal.asked.store(true, Ordering::Relaxed);
+            }
         }
     }
 

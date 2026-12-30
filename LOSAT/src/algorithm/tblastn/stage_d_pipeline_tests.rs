@@ -3494,7 +3494,7 @@ fn x_batches_on_own_pools_run_for_the_call_that_started_them() {
         let _diag = MainDiag::enter(Some(diag.clone()));
         let _signal = crate::utils::stop::enter(Some(signal.clone()));
         x_search_batches(
-            &queries,
+            &subject_slices(&queries),
             SubjectLetters::Records(&[&subject]),
             vec![0..1, 1..2, 2..3],
             profile,

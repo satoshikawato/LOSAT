@@ -221,6 +221,27 @@ pub(super) fn times_until_a_stop(search: &Search, case: &Case, path: &str) -> [u
     [counting.times(path), signal.times(path)]
 }
 
+/// How many times `search` takes each of `paths`: in a whole run, and in one that is stopped where it
+/// first takes `at`, whatever its other threads do then.
+pub(super) fn times_from_a_stop_at<const N: usize>(
+    search: &Search,
+    case: &Case,
+    at: &'static str,
+    paths: [&str; N],
+) -> [[usize; 2]; N] {
+    let counting = StopSignal::at_look(0);
+    let whole = run_collect(search, case.inputs().stop(&counting), case.formats).expect("search");
+    step();
+    assert!(!whole.hsps.is_empty(), "{at}: hits");
+    let took = counting.took();
+    assert!(took.contains_key(at), "no {at}, but {took:?}");
+    let signal = StopSignal::at_path(at);
+    let result = run_collect(search, case.inputs().stop(&signal), case.formats);
+    step();
+    assert_eq!(result, Err(Error::Stopped), "{at}");
+    paths.map(|path| [counting.times(path), signal.times(path)])
+}
+
 /// Stops `run_batches` of `search` (of `threads` threads) in the second of the `count` batches of
 /// `case`: the first is whole, the second is `Stopped`, and there is no third.
 pub(super) fn stop_in_the_second_batch(search: &Search, case: &Case, threads: usize, count: usize) {

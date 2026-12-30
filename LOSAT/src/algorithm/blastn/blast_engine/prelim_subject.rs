@@ -1662,10 +1662,15 @@ pub(super) fn collect_subject_prelim<
                             .collect_into_vec(&mut chunk_results);
                     }
                     // Every job of the batch has ended; a failed read of a chunk's bytes ends
-                    // the subject before its lists are merged and before a later batch.
-                    if DEFERRED && deferred.is_some_and(StageBlock::x_failed) {
+                    // the subject before its lists are merged and before a later batch. So does a
+                    // stop: a job that it ended has fewer lists than chunks, or lists and records
+                    // for the check of a part of them.
+                    let stop = batch.parallel_pool.stop();
+                    if stop.asked() || (DEFERRED && deferred.is_some_and(StageBlock::x_failed)) {
                         return Vec::new();
                     }
+                    #[cfg(test)]
+                    stop.note("chunk lists");
                     // By now every subject before this one may have been handed over: then its
                     // table takes the history over, and these chunks are checked here. Else the
                     // owner of the subjects' hand-over checks them with the subject's others.
@@ -1686,8 +1691,10 @@ pub(super) fn collect_subject_prelim<
                             None => subject_scratch.diag_hash.append_spec_chunks(found),
                             Some(check) => {
                                 if let Err(found) = check.accepts(found) {
+                                    #[cfg(test)]
+                                    stop.note("chunk to search again");
                                     if DEFERRED && !again_held.has_chunk(chunk) {
-                                        match StageWindow::refill(&mut again_window, chunk) {
+                                        match StageWindow::refill(&mut again_window, chunk, stop) {
                                             Some(letters) => {
                                                 again_held = HeldLetters::new(subject, letters);
                                             }
@@ -1700,6 +1707,7 @@ pub(super) fn collect_subject_prelim<
                                         subject
                                     };
                                     let Ok(again) = check.search_again(
+                                        stop,
                                         found,
                                         &mut *subject_scratch,
                                         |scratch| &mut scratch.diag_hash,

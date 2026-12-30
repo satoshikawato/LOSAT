@@ -190,6 +190,7 @@ fn settle(
         Ok(()) => Settled::Passed,
         Err(found) => {
             let Ok(again) = check.search_again(
+                Stop::NONE,
                 found,
                 &mut table,
                 |table| table,

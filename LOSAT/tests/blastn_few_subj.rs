@@ -35,6 +35,9 @@ use temp_support::{unique_dir, TempFile, TempPath};
 const OFF: (&str, &str) = ("LOSAT_X_BNFEWSUBJ", "0");
 const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
+/// One query batch for every query (the mixer's batch sizes depend on the subjects' length): each
+/// batch searches every sequence, and the strips count its chunks again.
+const ONE_BATCH: (&str, &str) = ("BATCH_SIZE", "1000000");
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -541,23 +544,27 @@ fn dominant_database(place: usize) -> (TempPath, PathBuf, PathBuf) {
     (dir, query, db)
 }
 
-/// The searches of `db` with `args`: at each of `threads_and_chunks` the one-thread report and that
-/// many chunks taken by the strips; without the switch at the largest count the same report and no
-/// strips.
+/// The searches of `db` with `args`, every query in one batch: at each of `threads_and_chunks` the
+/// one-thread report and that many chunks taken by the strips; without the switch at the largest
+/// count the same report and no strips.
 fn check_database(query: &Path, db: &Path, args: &[&str], threads_and_chunks: &[(u32, u64)]) {
     let subjects = [OsStr::new("-db"), db.as_os_str()];
-    let (expected, _) = blastn_against(query, subjects, args, 1, &[]);
+    let (expected, _) = blastn_against(query, subjects, args, 1, &[ONE_BATCH]);
     assert!(!expected.is_empty(), "{args:?}: no hits");
-    for &(threads, chunks) in threads_and_chunks {
-        let (report, stderr) = blastn_against(query, subjects, args, threads, &[TIMING]);
+    let mut taken = Vec::new();
+    for &(threads, _) in threads_and_chunks {
+        let switches = [ONE_BATCH, TIMING];
+        let (report, stderr) = blastn_against(query, subjects, args, threads, &switches);
         assert!(
             report == expected,
             "{args:?} threads {threads}: the report differs from one thread's"
         );
-        assert_eq!(strip_chunks(&stderr), chunks, "{args:?} threads {threads}");
+        taken.push((threads, strip_chunks(&stderr)));
     }
+    assert_eq!(taken, threads_and_chunks, "{args:?}: (threads, chunks)");
     let most = threads_and_chunks.iter().map(|&(t, _)| t).max().unwrap();
-    let (report, stderr) = blastn_against(query, subjects, args, most, &[OFF, TIMING]);
+    let switches = [ONE_BATCH, OFF, TIMING];
+    let (report, stderr) = blastn_against(query, subjects, args, most, &switches);
     assert!(
         report == expected,
         "{args:?} threads {most}: the report differs with {OFF:?}"

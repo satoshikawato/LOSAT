@@ -36,6 +36,8 @@ use temp_support::{unique_dir, worker_log_if_unset, TempPath};
 const OFF: (&str, &str) = ("LOSAT_X_QGROUPPAR", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const QGANY_OFF: (&str, &str) = ("LOSAT_X_BNQGANY", "0");
+/// The chunks of a long subject as tasks of the pool, also where one chunk has most of its letters.
+const CHUNK_TASKS: (&str, &str) = ("LOSAT_X_BNFEWSUBJ", "0");
 /// One query batch for every query of a proof (the mixer's batch sizes depend on the subjects'
 /// length).
 const ONE_BATCH: (&str, &str) = ("BATCH_SIZE", "1000000");
@@ -689,9 +691,10 @@ fn a_long_subject_in_chunks_with_a_short_one() {
 
 // EXPERIMENT (LOSAT_X_BNQGANY): a database of the random subject of 5,100,000 letters alone, the
 // subject's targets as queries: megablast and dc-megablast give one thread's report. In one batch
-// at 4 threads the chunk tasks' preliminary stages could be cut for an idle thread by default
-// (`uncut=` and `cut=`; the switch's new side from the chunk tasks, its reference side from the one
-// subject searched on the owner) and not with `LOSAT_X_BNQGANY=0`, which marks no side.
+// at 4 threads, with the chunks as tasks (`CHUNK_TASKS`), their preliminary stages could be cut for
+// an idle thread by default (`uncut=` and `cut=`; the switch's new side from the chunk tasks, its
+// reference side from the one subject searched on the owner) and not with `LOSAT_X_BNQGANY=0`,
+// which marks no side.
 #[test]
 fn a_long_subject_alone_in_chunks() {
     let (long, targets) = long_subject();
@@ -710,7 +713,7 @@ fn a_long_subject_alone_in_chunks() {
         &args,
         "6",
         4,
-        &[ONE_BATCH, STATS, reach.var()],
+        &[ONE_BATCH, STATS, CHUNK_TASKS, reach.var()],
     );
     assert!(cuttable_stages(&stderr) > 0, "{stderr}");
     assert_eq!(reach.sides("LOSAT_X_BNQGANY"), (true, true));
@@ -721,7 +724,7 @@ fn a_long_subject_alone_in_chunks() {
         &args,
         "6",
         4,
-        &[ONE_BATCH, STATS, QGANY_OFF, reach.var()],
+        &[ONE_BATCH, STATS, CHUNK_TASKS, QGANY_OFF, reach.var()],
     );
     assert!(report == expected, "the report differs with the switch off");
     assert_eq!(stats_counts(&stderr).0, 0, "{stderr}");

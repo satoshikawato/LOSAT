@@ -519,23 +519,27 @@ fn a_query_of_another_handle_is_searched_with_its_own_letters() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:713-719
-/// The rows `db.ppn.bp.*.f5` (NCBI BLAST+ 2.17.0): a query searched with its own letters still shows
-/// the earlier query of its batch in outfmt 5 where `CSeq_id::Match` takes the earlier Seq-id for
-/// its own (another name, `gb|` and `dbj|`), not where it does not (`gb|` and `ref|`).
+/// A query of an earlier query's accession and version under another name or type shows its own title
+/// and length in outfmt 5 and 13 to 16 and has a report of its own, where NCBI BLAST+ 2.17.0 shows the
+/// first query of the batch that `CSeq_id::Match` takes for it (`PD-LOSAT-NCBI-DEFECTS #2558`).
 #[test]
-fn a_query_of_another_handle_shows_the_earlier_query_it_matches() {
+fn a_query_of_another_handle_shows_itself() {
     use super::QueryScopeSpan::{Batch, Run};
-    const NO: (Option<usize>, bool) = (None, false);
     for span in [Run, Batch] {
         for pair in [
             &b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1|KCNB second\nMK\n"[..],
             b">gb|KCW99999.1|KCNA first\nMKV\n>dbj|KCW99999.1|KCNB second\nMK\n",
             b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1| second\nMK\n",
+            b">gb|KCW99999.1| first\nMKV\n>ref|KCW99999.1| second\nMK\n",
         ] {
-            assert_eq!(xml_shows(span, pair, 2), (vec![NO, (Some(0), true)], 0));
+            for batch in [2, 1] {
+                assert_eq!(xml_shows(span, pair, batch), (vec![(None, false); 2], 1));
+            }
         }
-        let reft: &[u8] = b">gb|KCW99999.1| first\nMKV\n>ref|KCW99999.1| second\nMK\n";
-        assert_eq!(xml_shows(span, reft, 2), (vec![NO, NO], 1));
+        // One type to the scope: a repeat of the first.
+        let emb: &[u8] = b">gb|KCW99999.1| first\nMKV\n>emb|KCW99999.1| second\nMK\n";
+        let shows = vec![(None, false), (Some(0), true)];
+        assert_eq!(xml_shows(span, emb, 2), (shows, 0));
     }
 }
 

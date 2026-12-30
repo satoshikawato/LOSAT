@@ -820,7 +820,8 @@ fn a_subject_found_as_a_query_joins_the_hit_of_a_matching_one() {
 // A sequence past the cut (`zpApP`'s `ref|XP_000050.1|`) that also holds the Seq-id of the shown one
 // (`pP`'s `ref|NP_100001.1|`): the batch's prefetch loads both, so the report's lookup of the shown
 // Seq-id gives the other's record, in either order of the volumes. Not where a query of the batch
-// has the id of the one past the cut, which the prefetch then does not load.
+// has the id of the one past the cut, which the prefetch then does not load. The one past the cut
+// itself, which no report writes, is given no other record, though its lookup gives one.
 #[test]
 fn a_sequence_past_the_cut_that_holds_the_id_of_the_shown_one_is_written_for_it() {
     // What outfmt 0's run gives its batches: its reading, and that it writes what a load gives.
@@ -838,7 +839,7 @@ fn a_sequence_past_the_cut_that_holds_the_id_of_the_shown_one_is_written_for_it(
         crate::blastinput::app::Program::Blastx,
         false,
     );
-    let shown_title = |volumes: [&str; 2], (shown, past): (usize, usize), found: bool| {
+    let titles_of = |volumes: [&str; 2], (shown, past): (usize, usize), found: bool| {
         let name = volumes.map(|volume| fixture(&format!("../../db_search/multidb/{volume}")));
         let database =
             BlastxDatabase::open(name.join(" "), &ApplicationSettings::default()).unwrap();
@@ -890,10 +891,17 @@ fn a_sequence_past_the_cut_that_holds_the_id_of_the_shown_one_is_written_for_it(
         )
         .unwrap();
         let rank = usize::from(shown > past);
-        String::from_utf8(reported.records[rank].title.clone()).unwrap()
+        [rank, 1 - rank]
+            .map(|rank| String::from_utf8(reported.records[rank].title.clone()).unwrap())
+    };
+    let shown_title = |volumes, ids, found| {
+        let [shown, _] = titles_of(volumes, ids, found);
+        shown
     };
     let (own, held) = ("ptitle 1 of the protein set", "p4 first line");
     assert_eq!(shown_title(["pP", "zpApP"], (1, 2), false), held);
     assert_eq!(shown_title(["zpApP", "pP"], (2, 0), false), held);
     assert_eq!(shown_title(["pP", "zpApP"], (1, 2), true), own);
+    let [_, past] = titles_of(["pP", "zpApP"], (2, 1), false);
+    assert_eq!(past, own);
 }

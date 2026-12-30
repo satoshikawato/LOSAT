@@ -4812,7 +4812,7 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   above, with `X5` = `gb|HAA00005.1|`: `h1_past` = `Y hold own^AX5 hold shared` (L2+TAIL) and the filler, `s5_past` = `X5 subj own` (L0)
   and `lcl|tt third` (L1). NCBI's prefetch loads the ids in the order of their accession numbers, so the holder (1) comes before the
   subject (5) in either order of the volumes. In `yx_past` and `s_past` both numbers are 1: NCBI then orders the loads by the
-  addresses of the ids in memory, and LOSAT refuses the search (row `cut.tie.f0.reject`).
+  addresses of the ids in memory, and LOSAT refuses the search (row `cut.tie.f6s.reject`).
 
 ## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
 

@@ -258,7 +258,7 @@ struct Saves {
 /// write output`, exit status 6 (`cli::NativeError::write_failure`; Owner decision RGCUT-1,
 /// 2026-12-04, Q-RGCUT=A, and 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), after its reports
 /// (`failure`, `rounds::RoundFiles::end`), or where the failed write is the stream's deletion,
-/// after it (`end`).
+/// after it, or after the library's last batch (`end`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AsciiStream(std::sync::Arc<std::sync::Mutex<Saves>>);
 

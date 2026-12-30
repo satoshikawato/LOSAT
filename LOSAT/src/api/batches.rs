@@ -307,9 +307,10 @@ pub struct Batches<'a> {
 /// iterator: the batches before it stand, as the reports that the command line has written by
 /// then do. Where a PSSM save of psiblast's run failed and the command line's run goes on (an
 /// `-out_ascii_pssm` file that does not open or write, an `-out_pssm` file that fails only at its
-/// close), the batches go on too, and the last is followed by that error (`Error::Search`, `BLAST
-/// failed to write output`), as the command line ends such a run with exit status 6 after its
-/// reports. A batch in which the run ends with exit status 0 and no message (a database header
+/// close), the batches go on too, and that error (`Error::Search`, `BLAST failed to write output`)
+/// follows the last one, as the command line ends such a run with exit status 6 after its reports;
+/// not where a later batch fails or ends the run without a message, as there. A caller that stops
+/// before the iterator's end does not get it. A batch in which the run ends with exit status 0 and no message (a database header
 /// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
 /// batch, the run's own), what the command line writes to its standard error up to that end. A

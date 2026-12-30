@@ -122,12 +122,20 @@ pub(super) struct BlockSpan {
     pub(super) first: u32,
     pub(super) end: u32,
     /// The `end` of the whole search (`BlockCut::end`), of which the span can be a part
-    /// (`is_part`).
+    /// (`is_part`); read where the pool has threads, as only such a search has parts.
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
     pub(super) search_end: u32,
 }
 
 impl BlockSpan {
     /// Every sequence of a search that ends at `end`.
+    #[cfg(test)]
     pub(super) const fn whole(end: u32) -> Self {
         BlockSpan {
             first: 0,
@@ -138,6 +146,10 @@ impl BlockSpan {
 
     /// Whether the search has other sequences than these: a segment of a search with sequences
     /// that are searched alone (`x_few_subj::segments`).
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) const fn is_part(self) -> bool {
         self.first > 0 || self.end < self.search_end
     }

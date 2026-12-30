@@ -470,6 +470,42 @@ fn a_title_warns_of_a_synonym_that_is_another_records() {
     assert_eq!(found.warnings, lines, "at the run's end");
 }
 
+// A result that joins a held report is written under that report's first query. The log does not hold
+// a repeat of a query of a batch before: the title is the first one's then too, not that of the query
+// that joins (fuzz case atblastxcopy6 757: NCBI writes no line).
+#[test]
+fn a_result_that_joins_the_held_report_of_a_repeat_asks_for_no_title_of_its_own() {
+    let first = titled("gb|KCW99999.1|", 60, &[]);
+    let other = titled("lcl|o", 55, &[]);
+    let joining = untitled("gb|KCW99999.1|KCNA", 50, &[]);
+    let subjects = [titled("lcl|s", 70, &[])];
+    let warnings = |queries: &[Case]| read_subject(&[15], queries, &subjects).warnings;
+    let apart = [first.clone(), other.clone(), joining.clone()];
+    assert_eq!(warnings(&apart).lines().count(), 2);
+    let joined = [first.clone(), other.clone(), first, joining, other];
+    assert_eq!(warnings(&joined), "");
+    assert_eq!(warnings(&joined[..4]), "", "at the run's end");
+}
+
+// The handle that a title's synonyms made of the first query's accession without its name has that
+// query's type, by which NCBI writes the later one's (fuzz case s1g 2062).
+#[test]
+fn a_warning_writes_the_type_of_the_handle_that_synonyms_of_a_batch_before_made() {
+    let subjects = [titled("lcl|s", 70, &[])];
+    let line = |of: &str| {
+        format!(
+            "Warning: (1202.17) [tblastx] Seq-id synonyms: Bioseq[{of}]: id gb|KCW99999.1| is \
+             resolved to another Bioseq[gi|7 | gb|KCW99999.1|KCNA]\n"
+        )
+        .repeat(2)
+    };
+    let first = untitled("gi|7|gb|KCW99999.1|KCNA", 60, &[]);
+    let later = untitled("gi|8|dbj|KCW99999.1|KCNB", 50, &[]);
+    let found = read_subject(&[5], &two(first, later), &subjects);
+    assert_eq!((found.queries, found.refused), (vec![0, 1], None));
+    assert_eq!(found.warnings, line("gi|8 | dbj|KCW99999.1|KCNB"));
+}
+
 // The warning of a synonym that no record of the run holds: the id of a database sequence that a
 // query was found for, which NCBI's scope never loads.
 #[test]

@@ -294,3 +294,5 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `gi|5|gb|KCW99999.1|` (a b), `gi|5|gb|KCW99999.1|KCNB` without a title (c) and `gb|KCW99999.1|` (a c), records `lcl|r` (a c) and `lcl|r2` (b).
   `ntskipped` queries `gb|KCW99999.1|KCNA` without a title (c), `lcl|m` (a b c) and `gb|KCW99999.1|` (a b d c), records `sp_ntrange.faa` `lcl|r` (a)
   and `lcl|r2` (c b d a).
+- Added 2026-12-30 (random letters, Python `random.Random('ST3T samrepeat')`; segments a to d of 90 bases): `samrepeat` queries
+  `gi|5|gb|KCW99999.1|KCNA` (a b), `gb|KCW99999.1|KCNB` (c d) and the first again, record `lcl|r` (a b c d).

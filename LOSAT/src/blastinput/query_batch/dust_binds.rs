@@ -639,7 +639,6 @@ impl QueryScopes {
                     let read = (asks.earlier)(numbers, &|_| false).into_iter();
                     read.map(|query| Some(query?.ids)).collect()
                 },
-                nameless: &asked.nameless,
                 first_ids: !of_run && self.starts.is_empty(),
             };
             let mut failed = asked.failed;
@@ -1158,7 +1157,6 @@ pub(super) fn report_warnings(log: &ScopeLog, asked: Asked, program: &str) -> Ve
         log,
         records: Default::default(),
         read_earlier: &|_| Vec::new(),
-        nameless: &asked.nameless,
         first_ids: false,
     };
     let mut failed = asked.failed;

@@ -568,6 +568,13 @@ impl QueryScopes {
         }
     }
 
+    /// The query (its number in the scope) that the held report shows which the result of the searched
+    /// query `query` joins; `None` where it joins none.
+    fn joined(&self, query: usize) -> Option<usize> {
+        let joins = Self::xml_show(Some(self), query).joins_held;
+        joins.then(|| self.shown_number(self.held_first(query)))
+    }
+
     /// The first searched query of the held report that the result of `query` is in.
     fn held_first(&self, query: usize) -> usize {
         let joins = |&query: &usize| Self::xml_show(Some(self), query).joins_held;
@@ -591,7 +598,7 @@ impl QueryScopes {
             .map(|(query, number)| QueryResult {
                 query: number,
                 shown: self.shown_number(query),
-                joins: Self::xml_show(Some(self), query).joins_held,
+                joins: self.joined(query),
                 ..QueryResult::default()
             })
             .collect();
@@ -800,7 +807,7 @@ impl QueryScopes {
         QueryResult {
             query: self.item_of(HolderRecord::Searched(told.query)),
             shown: self.shown_number(told.query),
-            joins: Self::xml_show(Some(self), told.query).joins_held,
+            joins: self.joined(told.query),
             aligned: told.aligned,
             hits: told.hits.clone(),
         }

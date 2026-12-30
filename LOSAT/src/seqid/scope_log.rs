@@ -177,6 +177,8 @@ struct Peer {
     untitled: bool,
     /// The letters of a record that is no query ([`ScopeLog::note_letters`]).
     letters: Option<usize>,
+    /// The batch that added it (0: a `-subject` record).
+    batch: usize,
 }
 
 /// A handle that exists, of an accession that the log covers.
@@ -228,6 +230,9 @@ pub(crate) struct ScopeLog {
     deferred: Vec<(Option<usize>, Taken)>,
     /// What the synonyms asked since [`Self::take_asked`] did.
     asked: Asked,
+    /// The ids that synonyms took without their name, which makes a handle: each by the batch, its
+    /// record and its place among the ids.
+    nameless: Vec<(usize, Taken, usize)>,
     /// Each lookup (`R`) and each asking for synonyms (`S`), in order, for the tests of the order.
     #[cfg(test)]
     pub(crate) events: Vec<String>,
@@ -246,8 +251,6 @@ struct Made {
 pub(crate) struct Asked {
     /// The synonyms resolved to another record, in the order of NCBI's warnings of them.
     pub(crate) failed: Vec<FailedBind>,
-    /// The ids taken without their name, in order: each its record and its place among the ids.
-    pub(crate) nameless: Vec<(Taken, usize)>,
     /// Whether a synonym is one of which the log does not know whether a report of a batch before
     /// resolved it to the query that holds it.
     pub(crate) unexplained: bool,
@@ -272,6 +275,11 @@ impl ScopeLog {
     /// The batch `batch` (from 1) is read from now on.
     pub(crate) fn begin_batch(&mut self, batch: usize) {
         self.batch = batch;
+    }
+
+    /// The batch being read.
+    pub(crate) fn batch(&self) -> usize {
+        self.batch
     }
 
     /// Whether every record of the accession is in the log.
@@ -384,6 +392,7 @@ impl ScopeLog {
             asked: false,
             untitled,
             letters: None,
+            batch: self.batch,
         });
     }
 
@@ -424,6 +433,7 @@ impl ScopeLog {
             asked: false,
             untitled: false,
             letters: None,
+            batch: self.batch,
         });
         for id in forms.iter().filter_map(|form| AccessionForm::of(form)) {
             for form in [id.nameless(), id.versionless()].into_iter().flatten() {
@@ -699,7 +709,7 @@ impl ScopeLog {
                 }
             }
             if let Some(nameless) = nameless {
-                self.asked.nameless.push((of, place));
+                self.nameless.push((self.batch, of, place));
                 // A handle from now on, which a later record's ids reverse-match.
                 let at = Self::place_of(&mut handles, &nameless);
                 self.bind(&handles[at], of, Synonyms::Nameless(place));
@@ -1032,8 +1042,8 @@ impl ScopeLog {
         self.peers[*self.at.get(&taken)?].ids.as_deref()
     }
 
-    /// The Seq-id with the handle `form` of the first record at hand that has one, in the order of
-    /// [`Self::records`].
+    /// The Seq-id with the handle `form` of the first record at hand that has one: of the
+    /// `-subject` records, the queries, then the loaded sequences.
     pub(crate) fn first_id_of(&self, form: &[u8]) -> Option<&ParsedSeqId> {
         let holders = self.holders.get(form)?.iter().map(|&at| &self.peers[at]);
         let first = (holders.filter(|peer| peer.ids.is_some()))
@@ -1042,7 +1052,7 @@ impl ScopeLog {
         first.ids.as_ref()?.ids.get(place)
     }
 
-    /// The place of the record `taken` among [`Self::records`].
+    /// The place of the record `taken` among those of its batch ([`Self::records`]).
     fn order_of(taken: Taken) -> (u8, usize) {
         match taken {
             Taken::Record(index) => (0, index as usize),
@@ -1051,14 +1061,22 @@ impl ScopeLog {
         }
     }
 
-    /// The records of the log at hand with their ids: the `-subject` records, the queries, then the
-    /// loaded sequences, each in order.
-    pub(crate) fn records(&self) -> Vec<(Taken, &BelievedIds)> {
-        let mut records: Vec<(Taken, &BelievedIds)> = (self.peers.iter())
-            .filter_map(|peer| Some((peer.taken, peer.ids.as_deref()?)))
+    /// The records of the log at hand with their ids and the batch that added each (0: the `-subject`
+    /// records), batch by batch: its queries, then its loaded sequences, each in order.
+    pub(crate) fn records(&self) -> Vec<(usize, Taken, &BelievedIds)> {
+        let mut records: Vec<(usize, Taken, &BelievedIds)> = (self.peers.iter())
+            .filter_map(|peer| Some((peer.batch, peer.taken, peer.ids.as_deref()?)))
             .collect();
-        records.sort_by_key(|&(taken, _)| Self::order_of(taken));
+        records.sort_by_key(|&(batch, taken, _)| (batch, Self::order_of(taken)));
         records
+    }
+
+    /// The ids that synonyms took without their name, batch by batch in the order of the askings: each
+    /// by its batch, its record and its place among the record's ids.
+    pub(crate) fn nameless(&self) -> Vec<(usize, Taken, usize)> {
+        let mut nameless = self.nameless.clone();
+        nameless.sort_by_key(|&(batch, ..)| batch);
+        nameless
     }
 }
 

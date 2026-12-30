@@ -193,8 +193,9 @@ pub(crate) struct QueryResult {
     pub(crate) query: usize,
     /// The query that outfmt 5 and 13 to 16 show for it (`XmlShow::label`, else itself).
     pub(crate) shown: usize,
-    /// Whether it joins the held report before it (`XmlShow::joins_held`).
-    pub(crate) joins: bool,
+    /// The query that the held report before it shows, where it joins that one
+    /// (`XmlShow::joins_held`): the log may not hold the first query of that report.
+    pub(crate) joins: Option<usize>,
     /// Whether the query has a reported hit, one of `hits` or another.
     pub(crate) aligned: bool,
     /// The hits that the log follows, in the reports' order.
@@ -244,8 +245,7 @@ pub(crate) type SequenceIds<'i> = dyn Fn(u32) -> Option<LoadedIds> + 'i;
 #[derive(Clone, Debug)]
 pub(crate) struct Reports {
     lookups: Lookups,
-    /// The results held for a later one's making ([`Order::Structured`]), and the query that the
-    /// first of them shows.
+    /// The results held for a later one's making ([`Order::Structured`]).
     held: Vec<QueryResult>,
     /// Whether the run's archive looked the records up.
     archived: bool,
@@ -307,7 +307,7 @@ impl Reports {
                 Self::write_structured(log, result.shown, result, ids);
             }
             Order::Structured { held: true } => {
-                if !result.joins {
+                if result.joins.is_none() {
                     self.make_held(log, ids);
                 }
                 self.held.push(result.clone());
@@ -344,8 +344,8 @@ impl Reports {
                 let records = log.records();
                 let subjects = records
                     .iter()
-                    .filter(|(of, _)| matches!(of, Taken::Record(_)));
-                let best: Vec<ParsedSeqId> = subjects.map(|(_, ids)| ids.best.clone()).collect();
+                    .filter(|(_, of, _)| matches!(of, Taken::Record(_)));
+                let best: Vec<ParsedSeqId> = subjects.map(|(.., ids)| ids.best.clone()).collect();
                 for best in &best {
                     log.look_up(best);
                 }
@@ -356,10 +356,8 @@ impl Reports {
 
     /// The results held are written: by a result that does not join them, or at the run's end.
     pub(crate) fn make_held(&mut self, log: &mut ScopeLog, ids: &SequenceIds<'_>) {
-        let held = std::mem::take(&mut self.held);
-        let shown = held.first().map(|first| first.shown);
-        for result in &held {
-            Self::write_structured(log, shown.unwrap_or(result.shown), result, ids);
+        for result in std::mem::take(&mut self.held) {
+            Self::write_structured(log, result.joins.unwrap_or(result.shown), &result, ids);
         }
     }
 

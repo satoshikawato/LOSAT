@@ -1997,7 +1997,8 @@ const UNKNOWN_BIND_CHILD: &str = "LOSAT_TEST_UNKNOWN_BIND_CHILD";
 /// Line RG-XT item pp-names-distinct-bioseq (review RVS5 H6): SAM's header keeps the Seq-id of the
 /// first batch's query, a table does not (rows `db.ppn.bn.alonesam.db.b180.f6` and `.f17`), and that
 /// id decides whether DUST binds a sequence's to the second batch's masked query: a call of the two
-/// formats refuses the sequence that each alone writes.
+/// formats refuses the sequence that each alone writes. So it does where a report looks up another
+/// id of the sequence than its Seq-align id (`gi|6|gb|KCW55555|`: the description line and SAM).
 #[test]
 fn a_call_of_sam_beside_a_table_refuses_an_id_whose_bind_the_two_make_otherwise() {
     run_in_child(
@@ -2024,14 +2025,37 @@ fn run_with_an_unknown_bind_child() {
     let table = run_collect(&search, inputs, &["6"]).unwrap();
     assert!(table.reports[0].bytes == case.cli("6"));
     run_collect(&search, inputs, &["17"]).unwrap();
-    for formats in [["6", "17"], ["17", "6"]] {
-        let refusal = run_collect(&search, inputs, &formats).expect_err("the two: written");
+    let refused = |inputs, formats: &[&str]| {
+        let refusal = run_collect(&search, inputs, formats).expect_err("the two: written");
         let refusal = refusal.to_string();
         assert!(
             refusal.contains("its DUST filter bound the Seq-id to"),
-            "{refusal}"
+            "{formats:?}: {refusal}"
         );
-    }
+    };
+    refused(inputs, &["6", "17"]);
+    refused(inputs, &["17", "6"]);
+
+    // The first query again, then two versions of the accession of the fourth sequence of `alone`,
+    // with its first and its last 90 letters: DUST masks the first of them.
+    let sequences = std::fs::read_to_string(engine_tests("db_search/ppn/alone.fna")).unwrap();
+    let fourth = sequences.rsplit('>').next().unwrap();
+    let letters: String = fourth.lines().skip(1).collect();
+    let (first, last) = (&letters[..90], &letters[letters.len() - 90..]);
+    let masked = "AT".repeat(24);
+    let first_query = std::fs::read_to_string(&query_name).unwrap();
+    let first_query = first_query.split('>').nth(1).unwrap();
+    let text = format!(
+        ">{first_query}>gb|KCW55555.1| b\n{first}{masked}\n>gb|KCW55555.2| c\n{last}{masked}\n"
+    );
+    let (records, _) = read_inputs(&search, text.as_bytes(), b"").unwrap();
+    let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
+    run_collect(&search, inputs, &["0"]).unwrap();
+    run_collect(&search, inputs, &["6"]).unwrap();
+    run_collect(&search, inputs, &["6", "0"]).unwrap();
+    refused(inputs, &["0", "17"]);
+    refused(inputs, &["17", "0"]);
+    refused(inputs, &["11", "0"]);
 }
 
 /// The variable that runs [`run_archive_of_a_first_batch_find_child`] in its child process.

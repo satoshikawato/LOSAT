@@ -95,7 +95,7 @@ fn asked(
     let result = |query: usize| QueryResult {
         query,
         shown: query,
-        joins: false,
+        joins: None,
         aligned: true,
         hits: vec![hits(0), hits(1)],
     };
@@ -222,7 +222,7 @@ fn cut_joined_and_unsure_hits_ask_what_their_reports_do() {
         aligned: Described::Yes,
         included: true,
     };
-    let result = |query: usize, shown: usize, joins: bool, hits: Vec<Hit>| QueryResult {
+    let result = |query: usize, shown: usize, joins: Option<usize>, hits: Vec<Hit>| QueryResult {
         query,
         shown,
         joins,
@@ -236,13 +236,13 @@ fn cut_joined_and_unsure_hits_ask_what_their_reports_do() {
         reports.report(&mut log, results, &no_ids, (limit, 4));
         (reports, log)
     };
-    let cut = [result(0, 0, false, vec![hit(0, true), hit(1, false)])];
+    let cut = [result(0, 0, None, vec![hit(0, true), hit(1, false)])];
     assert_eq!(short(&report(6, None, &cut).1), "9 8 5 9 9 8");
     assert_eq!(short(&report(6, Some(1), &cut).1), "5 9 9 8");
 
     let pair = [
-        result(0, 0, false, vec![]),
-        result(1, 1, true, vec![hit(0, true)]),
+        result(0, 0, None, vec![]),
+        result(1, 1, Some(0), vec![hit(0, true)]),
     ];
     let (mut reports, mut log) = report(15, Some(1), &pair);
     assert_eq!(short(&log), "9", "the PSSM alone");
@@ -258,7 +258,7 @@ fn cut_joined_and_unsure_hits_ask_what_their_reports_do() {
         included: false,
         ..hit(0, true)
     }];
-    let (_, mut log) = report(0, Some(1), &[result(0, 0, false, unsure.to_vec())]);
+    let (_, mut log) = report(0, Some(1), &[result(0, 0, None, unsure.to_vec())]);
     assert_eq!(short(&log), "5");
     for id in ["gi|9", "gb|KCW91030.1|SA", "gb|KCW91030.1|"] {
         let best = believed(id).best.clone();
@@ -273,7 +273,7 @@ fn cut_joined_and_unsure_hits_ask_what_their_reports_do() {
         };
         let mut log = log_of(true);
         let mut reports = Reports::of(Lookups::of(0, call));
-        let results = [result(0, 0, false, hits)];
+        let results = [result(0, 0, None, hits)];
         reports.report(&mut log, &results, &no_ids, (Some(1), 4));
         log.look_up(&believed("gb|KCW91030.1|").best)
     };

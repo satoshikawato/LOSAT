@@ -102,12 +102,9 @@ pub(super) struct Texts<'r> {
     /// batch's: the `-subject` records and those of the batches before.
     pub(super) log: &'r ScopeLog,
     /// The records of `log` before the batch's (`Texts::of_log`), made where a line asks them.
-    pub(super) records: std::cell::OnceCell<Vec<(Taken, &'r BelievedIds)>>,
+    pub(super) records: std::cell::OnceCell<Vec<(usize, Taken, &'r BelievedIds)>>,
     /// The ids of the records asked of the batches before (`DustAsks::earlier`).
     pub(super) read_earlier: &'r dyn Fn(&[usize]) -> Vec<Option<Arc<BelievedIds>>>,
-    /// The ids that the synonyms asked for took without their name, in order: each its record and its
-    /// place among the record's ids.
-    pub(super) nameless: &'r [(Taken, usize)],
     /// Whether the batch's are the first Seq-ids of the run: the first batch of a database search.
     pub(super) first_ids: bool,
 }
@@ -130,7 +127,7 @@ impl<'r> Texts<'r> {
         if failed.is_empty() {
             return Some(lines);
         }
-        let infos = self.infos(self.of_log().map(|(_, ids)| ids));
+        let infos = self.infos(self.of_log().map(|(batch, _, ids)| (batch, ids)));
         let method = crate::wording::internal_names_text("CScope::GetSynonyms: ");
         for same in failed.chunk_by_mut(same_id) {
             same.sort_by_key(|bind| !packs(&bind.handle));
@@ -163,9 +160,10 @@ impl<'r> Texts<'r> {
             [] => Vec::new(),
             before => (self.read_earlier)(before),
         };
-        let subjects = (self.of_log()).filter(|(taken, _)| matches!(taken, Taken::Record(_)));
-        let before = before.iter().flatten().map(|ids| &**ids);
-        let infos = self.infos(subjects.map(|(_, ids)| ids).chain(before));
+        let subjects = (self.of_log()).filter(|(_, taken, _)| matches!(taken, Taken::Record(_)));
+        // Every order gives one text of an id that `sure` takes.
+        let before = before.iter().flatten().map(|ids| (0, &**ids));
+        let infos = self.infos(subjects.map(|(batch, _, ids)| (batch, ids)).chain(before));
         let sure = |id: &ParsedSeqId| {
             infos.one_text(id) && (self.first_ids || mask_handle::handle_fasta_is_own(id))
         };
@@ -183,31 +181,42 @@ impl<'r> Texts<'r> {
     }
 
     /// The records of the log before the batch's (`ScopeLog::records`).
-    fn of_log(&self) -> impl Iterator<Item = (Taken, &'r BelievedIds)> + '_ {
+    fn of_log(&self) -> impl Iterator<Item = (usize, Taken, &'r BelievedIds)> + '_ {
         let records = self.records.get_or_init(|| self.log.records());
-        records.iter().copied().filter(|&(taken, _)| match taken {
-            Taken::Record(_) | Taken::Sequence(_) => true,
-            Taken::Query(number) => number < self.before,
-        })
+        records
+            .iter()
+            .copied()
+            .filter(|&(_, taken, _)| match taken {
+                Taken::Record(_) | Taken::Sequence(_) => true,
+                Taken::Query(number) => number < self.before,
+            })
     }
 
-    /// The infos of the ids of the records `before` before the batch's, of the batch's, then of
-    /// those that DUST's synonyms took without their name.
-    fn infos<'i>(&self, before: impl Iterator<Item = &'i BelievedIds>) -> Infos {
+    /// The infos of the ids of the records `before` before the batch's, each with its batch, then of
+    /// the batch's, each behind those that the synonyms of the batches before it took without their
+    /// name.
+    fn infos<'i>(&self, before: impl Iterator<Item = (usize, &'i BelievedIds)>) -> Infos {
         let mut infos = Infos::default();
-        for ids in before {
+        let nameless = self.log.nameless();
+        let mut nameless = nameless.into_iter().peekable();
+        let mut note_nameless = |infos: &mut Infos, batch: usize| {
+            while let Some((_, record, at)) = nameless.next_if(|&(of, ..)| of < batch) {
+                let id = self.id_at(record, at);
+                if let Some(id) = id.and_then(|id| without_name(id, false)) {
+                    infos.note(&id);
+                }
+            }
+        };
+        for (batch, ids) in before {
+            note_nameless(&mut infos, batch);
             ids.ids.iter().for_each(|id| infos.note(id));
         }
+        note_nameless(&mut infos, self.log.batch());
         self.log.strays().iter().for_each(|id| infos.note(id));
         for ids in self.batch.iter().filter_map(FastaRecord::believed) {
             ids.ids.iter().for_each(|id| infos.note(id));
         }
-        for &(record, at) in self.nameless {
-            let id = self.id_at(record, at);
-            if let Some(id) = id.and_then(|id| without_name(id, false)) {
-                infos.note(&id);
-            }
-        }
+        note_nameless(&mut infos, usize::MAX);
         infos
     }
 

@@ -9733,8 +9733,6 @@ pub fn archive_listed(
         None => NameBlockers::Unknown,
     };
     let mut first_queries: Option<FirstQueries<'_>> = None;
-    // The records found as a query, which the scope has not read.
-    let mut unread: Vec<usize> = Vec::new();
     // The kind keys of every record with ids, each with its record, sorted: a key's records in
     // file order.
     let mut kinds: Vec<(u64, usize)> = Vec::new();
@@ -9777,9 +9775,7 @@ pub fn archive_listed(
                     .iter()
                     .take_while(|&&(held, read)| held == key && read < index)
                     .map(|&(_, read)| read)
-                    .filter(|&read| {
-                        listing.listed(read) == read && unread.binary_search(&read).is_err()
-                    }),
+                    .filter(|&read| listing.listed(read) == read),
             );
         }
         listing.finds_others |= finds_others;
@@ -9788,7 +9784,6 @@ pub fn archive_listed(
             match queries.found(&ids.best, blockers) {
                 FirstFind::None => {}
                 FirstFind::Query(query) => {
-                    unread.push(index);
                     // The record that the query is, whose Bioseq has the same contents.
                     let is_query = |&record: &usize| {
                         query.shared.is_some()

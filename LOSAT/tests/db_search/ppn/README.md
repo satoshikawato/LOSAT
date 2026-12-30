@@ -290,3 +290,7 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   queries `gb|KCW99999|KCNA` (a, 25 times AT, b), `gb|KCW99999|` (b) and `lcl|m` (a c), records `gb|KCW99999|` (b a) and `lcl|r` (d).
 - Added 2026-12-30 (random letters, Python `random.Random('ST3S late')`; segments a to d of 60 residues): `heldweak` queries
   `gi|5|gb|KCW99999.1|` (a b) and `gb|KCW99999.1|KCNB` (c d), records `gb|KCW99999.1|KCNA` (b d) and `lcl|r` (c).
+- Added 2026-12-30 (random letters, Python `random.Random('ST3S untitled')`; segments a to d of 60 residues): `ntrepeat` queries
+  `gi|5|gb|KCW99999.1|` (a b), `gi|5|gb|KCW99999.1|KCNB` without a title (c) and `gb|KCW99999.1|` (a c), records `lcl|r` (a c) and `lcl|r2` (b).
+  `ntskipped` queries `gb|KCW99999.1|KCNA` without a title (c), `lcl|m` (a b c) and `gb|KCW99999.1|` (a b d c), records `sp_ntrange.faa` `lcl|r` (a)
+  and `lcl|r2` (c b d a).

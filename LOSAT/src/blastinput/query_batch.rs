@@ -2422,22 +2422,17 @@ pub(crate) fn believed_queries(
 }
 
 /// The query (its number in the run's scope) that the list of the run's first archive finds for the
-/// `-subject` record of the Seq-id `id`: the one that the set-up of its batch resolved the id to
-/// (`QueryScopes::resolved_query`), else the first of `queries` with the id's own handle, else the
+/// `-subject` record of the Seq-id `id`: the first of `queries` with the id's own handle, else the
 /// one at which NCBI's walk of the handles that the id matches ends. `queries`: the queries read of
 /// a key by which the id is looked up, ascending, with the ids `ids_of`. `None` where LOSAT does
 /// not know which.
 fn listed_query<'q>(
-    scopes: Option<&QueryScopes>,
     id: &crate::seqid::ParsedSeqId,
     queries: impl Iterator<Item = usize>,
     ids_of: &impl Fn(usize) -> Option<&'q BelievedIds>,
 ) -> Option<usize> {
     use crate::seqid::relation::{weak_match_choice, weak_match_holds};
     use crate::seqid::scope_log::form_of;
-    if let Some(resolved) = scopes.and_then(|scopes| scopes.resolved_query(id)) {
-        return resolved;
-    }
     let own = form_of(id);
     let mut forms = rustc_hash::FxHashSet::default();
     let mut handles = Vec::new();
@@ -2919,7 +2914,7 @@ impl SubjectFinds {
                 let held = [&keys.own[..], &keys.weak[..]].concat();
                 let holders = holders();
                 let holding = holders.holding(&held, 0..read.start);
-                listed_query(scopes, subject.alignment_id(), holding, &ids_of)
+                listed_query(subject.alignment_id(), holding, &ids_of)
             });
             // Such a find of a later batch's query stays refused, and the hits of any in Seq-aligns
             // (`SubjectFinds::retyped`).
@@ -2969,9 +2964,6 @@ impl SubjectFinds {
             }
             if let Some(listed) = archived {
                 resolved.archived.push((index, listed));
-                resolved
-                    .queries
-                    .extend(archived.filter(|_| item != archived));
             }
         }
         match refusal {

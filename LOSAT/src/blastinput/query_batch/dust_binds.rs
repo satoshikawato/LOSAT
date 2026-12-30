@@ -33,7 +33,7 @@ use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{BatchCount, CountedBatch, Meets, QueryScope, QueryScopeSpan, QueryScopes};
-use super::{QueryMasks, RecordRead, SetUpRead};
+use super::{RecordRead, SetUpRead};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
@@ -977,8 +977,7 @@ impl QueryScopes {
                     };
                     // One read past the end of the record that it is has no hit, of which nothing
                     // is shown: it is searched as itself.
-                    let is_unshown = self.query_masks == QueryMasks::None
-                        && !asks.orders.iter().any(|order| order.shows_hitless())
+                    let is_unshown = !asks.orders.iter().any(|order| order.shows_hitless())
                         && letters.is_some_and(|letters| {
                             let first = Some((own, letters));
                             let read = self.reading.read(Meets::Repeat { first }, length, true);

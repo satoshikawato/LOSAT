@@ -10037,9 +10037,8 @@ fn tell_batch_scopes(
                 .is_some_and(|ids| ids.shared.is_some())
         };
         let written = hit_lists.iter().enumerate().filter_map(|(at, list)| {
-            let list = list.as_ref()?;
-            let reads = letters || is_record(at);
-            (!list.hsplist_array.is_empty()).then_some((start + at, reads))
+            list.as_ref()?;
+            Some((start + at, letters || is_record(at)))
         });
         scopes.refuse_named_queries(written)?;
     }

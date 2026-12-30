@@ -402,10 +402,10 @@ fn a_database_of_volumes_reports_with_the_window_are_the_reports_with_rounds() {
 // EXPERIMENT (LOSAT_X_BNQGANY): with the switch on (the default) and off, megablast, blastn and
 // dc-megablast at 2, 4 and 16 threads give one thread's report and the same standard error. The
 // pool searches the database's sequences in parallel, so the switch's own side runs at every
-// thread count above one; with `=0` it marks nothing. With three queries one of them always holds
-// more than a quarter of a sequence's HSPs, so each sequence's stages keep the owner loop
-// (`x_qgroup_par::choose`): what runs here is the gate inside the stream's blocks and the parallel
-// traceback (the per-query stages of subjects searched in parallel:
+// thread count above one; with `=0` it marks nothing. Inside the stream's blocks a sequence's
+// preliminary stage is cut only when a thread is idle, and with three queries one of them always
+// holds more than a quarter of a sequence's HSPs, so its traceback stage keeps the owner loop
+// (`x_qgroup_par::choose`; per-query stages of subjects searched in parallel:
 // `LOSAT/tests/blastn_qgroup_par.rs`).
 #[test]
 fn reports_with_every_subject_per_query_are_the_reports_without() {

@@ -5,7 +5,6 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c
 
 use anyhow::{bail, Result};
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ffi::c_void;
@@ -15,6 +14,7 @@ use std::ptr::NonNull;
 use super::x_align_index::{x_add_distinct, x_contains, x_finish, XAlignIndexes};
 use crate::common::GapEditOp;
 use crate::sequence::packed_subject::SubjectNt;
+use crate::sequence::shared_letters::SharedLetters;
 use crate::stats::karlin_calc::calc_lambda_of_score_probs;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::{aa_char_to_ncbistdaa, BLASTAA_SIZE};
@@ -158,8 +158,8 @@ pub struct BlastCompoSequenceData<B = Vec<u8>> {
     pub length: i32,
 }
 
-/// A whole query: borrowed from the block it lies in (blastp, tblastn), or owned (blastx's copy).
-pub type BlastCompoQuerySequence<'a> = BlastCompoSequenceData<Cow<'a, [u8]>>;
+/// A whole query, in the block it lies in: the query's frames, contexts and redo share it.
+pub type BlastCompoQuerySequence = BlastCompoSequenceData<SharedLetters>;
 
 impl<B: Deref<Target = [u8]>> BlastCompoSequenceData<B> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:112-127
@@ -195,18 +195,18 @@ impl<B: Deref<Target = [u8]>> BlastCompoSequenceData<B> {
     }
 }
 
-impl<'a> BlastCompoQuerySequence<'a> {
+impl BlastCompoQuerySequence {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
     /// A query's letters where they already are: `block` is the query with its sentinel byte (0)
-    /// on each side, borrowed as NCBI's `seq.data` points into the query block.
-    pub fn in_ncbistdaa_block(block: &'a [u8]) -> Self {
+    /// on each side, shared as NCBI's `seq.data` points into the query block.
+    pub fn in_ncbistdaa_block(block: SharedLetters) -> Self {
         let length = block
             .len()
             .checked_sub(2)
             .expect("a query block holds a sentinel byte on each side of its letters");
         debug_assert!(block[0] == 0 && block[length + 1] == 0);
         Self {
-            buffer: Cow::Borrowed(block),
+            buffer: block,
             data_offset: 1,
             length: i32::try_from(length).expect("a query length fits in Int4"),
         }
@@ -216,7 +216,7 @@ impl<'a> BlastCompoQuerySequence<'a> {
 impl BlastCompoSequenceData {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1704
     pub fn copy_query_range_with_selenocysteine_fix(
-        orig_query: &BlastCompoQuerySequence<'_>,
+        orig_query: &BlastCompoQuerySequence,
         query_range: &BlastCompoSequenceRange,
     ) -> Self {
         let begin = usize::try_from(query_range.begin)
@@ -310,9 +310,9 @@ impl<'a> BlastCompoMatchingSequence<'a> {
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:166-178
 #[derive(Debug, Clone, PartialEq)]
-pub struct BlastCompoQueryInfo<'a> {
+pub struct BlastCompoQueryInfo {
     pub origin: i32,
-    pub seq: BlastCompoQuerySequence<'a>,
+    pub seq: BlastCompoQuerySequence,
     pub composition: BlastAminoAcidComposition,
     pub eff_search_space: f64,
     pub words: Option<Vec<u64>>,
@@ -415,7 +415,7 @@ pub type BlastCalcLambdaFn = fn(&[f64], i32, i32, f64) -> Result<f64>;
 pub type BlastGetRangeFn = for<'seq> fn(
     &BlastCompoMatchingSequence<'seq>,
     &BlastCompoSequenceRange,
-    &BlastCompoQuerySequence<'_>,
+    &BlastCompoQuerySequence,
     &BlastCompoSequenceRange,
     Option<&[u64]>,
     &BlastCompoAlignment,
@@ -1054,7 +1054,7 @@ fn mask_translated_subject_seg(translation: &mut [u8]) -> Result<bool> {
 pub fn translated_subject_get_range<'seq>(
     matching_seq: &BlastCompoMatchingSequence<'seq>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoQuerySequence<'_>,
+    orig_query: &BlastCompoQuerySequence,
     query_range: &BlastCompoSequenceRange,
     query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,

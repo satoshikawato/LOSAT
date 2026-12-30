@@ -201,7 +201,7 @@ struct XCellEntry {
 // they do not change any value NCBI computes. Past a limit the index is dropped and the
 // tree walk answers.
 /// Grid cells at most (the per-cell heads take four bytes each).
-const X_MAX_CELLS: usize = 1 << 16;
+pub(crate) const X_MAX_CELLS: usize = 1 << 16;
 /// An HSP whose box overlaps more cells than this is kept in `overflow`.
 const X_MAX_CELLS_PER_HSP: usize = 1024;
 /// With more HSPs than this in `overflow` the index is abandoned.
@@ -218,10 +218,11 @@ const _: () = assert!(X_GRID_MAX_CELLS_FOR_HSPS <= X_MAX_CELLS);
 /// No NCBI counterpart: the grid limit (`BlastIntervalTree::reset_with_bounds_cells`) of a tree
 /// that holds at most one HSP per initial HSP, as the tree NCBI makes for each subject (BLASTX) or
 /// unit (TBLASTN) does: `X_GRID_CELLS_PER_HSP` cells per initial HSP, at most
-/// `X_GRID_MAX_CELLS_FOR_HSPS` (four bytes per cell, zeroed on the first HSP). Such a tree is made
-/// and dropped by each thread for each subject or unit; a grid of up to 256 KiB each time set how
-/// far each thread's glibc arena grew. The count only sizes the grid: a smaller grid lists more
-/// leaves per cell and answers the same, whatever the tree holds.
+/// `X_GRID_MAX_CELLS_FOR_HSPS` (four bytes per cell, zeroed on the first HSP). TBLASTN makes and
+/// drops such a tree for each unit, and BLASTX keeps one per worker (`blastx::preliminary::XGapped`);
+/// a grid of up to 256 KiB each time set how far each thread's glibc arena grew. The count only
+/// sizes the grid: a smaller grid lists more leaves per cell and answers the same, whatever the
+/// tree holds.
 pub(crate) fn x_grid_cells(initial_hsps: usize) -> usize {
     x_group_grid_cells(initial_hsps).min(X_GRID_MAX_CELLS_FOR_HSPS)
 }

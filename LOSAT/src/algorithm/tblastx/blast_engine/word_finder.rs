@@ -29,13 +29,13 @@ use super::{
     sort_init_hsps_by_score_ncbi, tblastx_scan_interiors, trace_hsp_target,
     trace_init_hsp_if_match, trace_match_target, x_scan_ranges, x_soft_chunk, x_soft_scan_letters,
     x_tbx_sent_frame, x_tbx_sent_subject, AtomicOrdering, AtomicU64, DiagStruct,
-    DiagnosticCounters, HashSet, InitHSP, Instant, OffsetPair, QueryBatch, QueryContext,
-    QueryFrame, SubjectChunk, TblastxChunkScanResult, TblastxChunkScanStats, TbxScore,
+    DiagnosticCounters, HashSet, InitHSP, Instant, OffsetPair, OwnedFrame, QueryBatch,
+    QueryContext, SubjectChunk, TblastxChunkScanResult, TblastxChunkScanStats, TbxScore,
     TranslatedChunk, UngappedHit,
 };
 use crate::algorithm::common::translated_chunks::ChunkLetters;
 use crate::algorithm::tblastx::blast_aascan::{
-    determine_scanning_offsets, x_pairs_at_chunk, ScanOrder,
+    determine_scanning_offsets, x_pairs_at_chunk, ScanOrder, XNoBase,
 };
 use crate::algorithm::tblastx::extension::OneHitAlone;
 use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
@@ -198,11 +198,11 @@ pub(super) struct FrameCx<'a> {
     pub(super) lookup_ref: &'a BlastAaLookupTable,
     pub(super) s_idx: usize,
     pub(super) s_len: usize,
-    pub(super) s_frames_listed: &'a [QueryFrame],
+    pub(super) s_frames_listed: &'a [OwnedFrame],
     pub(super) is_long_sequence: bool,
     pub(super) collect_hsp_saving_stats: bool,
     pub(super) s_f_idx: usize,
-    pub(super) s_frame: &'a QueryFrame,
+    pub(super) s_frame: &'a OwnedFrame,
     pub(super) subject_full: &'a [u8],
     pub(super) subject_all: &'a [u8],
     pub(super) x_soft_calls: Option<&'a [(TranslatedChunk, Vec<(i32, i32)>)]>,
@@ -362,6 +362,7 @@ pub(super) fn scan_next_hits(
         offset_pairs,
         offset_array_size,
         scan_range,
+        XNoBase,
     );
     if let Some(t0) = t0 {
         scan_ns.fetch_add(t0.elapsed().as_nanos() as u64, AtomicOrdering::Relaxed);
@@ -544,7 +545,7 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
         // NCBI uses masked sequence for extension; query->sequence is
         // sequence_start + 1, so offsets are 0-based in that buffer.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:311-315, c++/src/algo/blast/core/blast_util.c:112-116.
-        let query_full = &ctx.aa_seq;
+        let query_full = ctx.aa_seq.as_slice();
         let query = &query_full[1..query_full.len() - 1];
 
         // Reject pairs whose first hit lies before the start of the current query context.
@@ -654,7 +655,7 @@ pub(super) fn two_hit_one_hit<S: TbxScore>(
                 sc.sent_two_hit(
                     query_full,
                     in_batch,
-                    subject_full,
+                    subject_full.into(),
                     s_left_off as usize,
                     subject_offset as usize,
                     q_raw,
@@ -857,7 +858,7 @@ pub(super) fn finish_chunk_scan<L>(
     hsp_list: L,
 ) -> TblastxChunkScanResult
 where
-    L: FnOnce(Vec<InitHSP>, &[QueryContext], &[QueryFrame]) -> Vec<UngappedHit>,
+    L: FnOnce(Vec<InitHSP>, &[QueryContext], &[OwnedFrame]) -> Vec<UngappedHit>,
 {
     let &WordFinderCx {
         window,
@@ -1474,6 +1475,7 @@ fn scan_chunk_one_hit<S: TbxScore, const WIDE: bool, const AROUND: bool>(
                 offset_pairs,
                 offset_array_size,
                 &mut scan_range,
+                XNoBase,
             );
             if hits == 0 && scan_range[1] == prev_scan_left {
                 // The guard of `scan_chunk_plain`.

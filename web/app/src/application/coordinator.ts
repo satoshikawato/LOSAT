@@ -33,6 +33,7 @@ import {
   RunCancelledError,
   runFilesOf,
   runOutputFailedOf,
+  type EngineDownloadProgress,
   type EngineGateway,
   type EngineInput,
   type EnginePhase,
@@ -205,6 +206,8 @@ export interface SearchRunView {
   readonly snapshot: RunSnapshot;
   readonly status: RunStatus;
   readonly record: RunRecord;
+  /** How much came of the engine's files that the run waits for; none once it has them. */
+  readonly engineDownload?: EngineDownloadProgress | undefined;
   readonly result?: ResultSetRef;
 }
 
@@ -214,6 +217,8 @@ export interface ToolRunView {
   readonly record: ToolRunRecord;
   /** The share of the bytes of its input that the run has read, in whole percent; none for a run that has no true one (`toolInputNames`). */
   readonly inputRead?: number;
+  /** As a search's (`SearchRunView.engineDownload`). */
+  readonly engineDownload?: EngineDownloadProgress | undefined;
   readonly result?: undefined;
 }
 
@@ -1625,6 +1630,7 @@ export class Coordinator {
         },
         output,
         (phase) => this.onPhase(runId, phase),
+        (progress) => this.update(runId, { engineDownload: progress }),
       ).catch((error: unknown) => {
         runFiles = runFilesOf(error);
         outputFailed = runOutputFailedOf(error);
@@ -1737,6 +1743,7 @@ export class Coordinator {
       };
       const { status, summary } = await this.runStagedTool(runId, runId, snapshot.argv, directory, undefined, onPhase, {
         input,
+        onDownload: (progress) => this.updateTool(runId, { engineDownload: progress }),
         ...(snapshot.blastdb === undefined ? {} : { blastdb: snapshot.blastdb }),
       });
       const stdout: ToolOutputEntry = Object.freeze({
@@ -2063,7 +2070,7 @@ export class Coordinator {
     directory: readonly DirectoryFile[],
     madeFrom: string | undefined,
     phase: (phase: 'running' | 'finalizing') => void,
-    options: Pick<ToolRunOptions, 'blastdb' | 'input'> = {},
+    options: Pick<ToolRunOptions, 'blastdb' | 'input' | 'onDownload'> = {},
   ): Promise<{ readonly status: number; readonly summary: ToolOutputsSummary }> {
     let stop: Error | undefined;
     const stopped = new Promise<never>((_, reject) => {

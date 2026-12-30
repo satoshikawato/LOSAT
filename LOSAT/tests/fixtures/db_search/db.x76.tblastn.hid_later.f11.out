@@ -1,0 +1,19 @@
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 2,
+      message "Error: NCBI C++ Exception: T0 ""/opt/conda/conda-bld/blast_1787
+399212531/work/c++/src/objects/seq/seq_align_mapper_base.cpp"", line 478:
+ Error: (CAnnotMapperException::eBadAlignment)
+ ncbi::objects::CSeq_align_Mapper_Base::x_Init() - Segment lengths in std-seg
+ alignment are inconsistent with sequence types"
+    }
+  }
+}

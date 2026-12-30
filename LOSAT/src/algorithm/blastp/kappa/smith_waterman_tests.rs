@@ -65,7 +65,7 @@ fn params_in(
 fn whole_range<'seq>(
     matching_seq: &BlastCompoMatchingSequence<'seq>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoQuerySequence<'_>,
+    orig_query: &BlastCompoQuerySequence,
     query_range: &BlastCompoSequenceRange,
     _query_words: Option<&[u64]>,
     _align: &BlastCompoAlignment,
@@ -128,7 +128,7 @@ fn incoming(hsps: &[(i32, i32, i32, i32)]) -> Option<Box<BlastCompoAlignment>> {
     head
 }
 
-fn query_info(query: &[u8], searchsp: f64) -> BlastCompoQueryInfo<'static> {
+fn query_info(query: &[u8], searchsp: f64) -> BlastCompoQueryInfo {
     BlastCompoQueryInfo {
         origin: 0,
         seq: BlastCompoSequenceData::from_ncbistdaa(query),

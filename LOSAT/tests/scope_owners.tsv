@@ -60,6 +60,7 @@ not-a-site	FoundShown::keeps_scopes_apart	a getter: whether the call keeps the r
 not-a-site	FoundShown::views_read	a builder of the views (FoundFrom) of the notes that the reports of a walk read, one per scope that they keep (review rv2011b M1); asks nothing (the lookups made through the views count where they are made)	#2011
 not-a-site	FoundShown::first_reports	a getter of the run's first reports noted so far (FirstReports, decision KB-84-2011-B1), which a caller whose calls each hold a FoundShown of their own carries to the next call; asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
 not-a-site	FoundShown::with_first_reports	a setter that gives a call's FoundShown the run's first reports noted by the calls before (FirstReports, decision KB-84-2011-B1); asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
+not-a-site	FoundShown::line_written	a setter of whether NCBI writes the description line of the pair checked next (the lines of the call's reports, report_prep::described_subjects); asks no scope and decides no holder (the walks' lookups count where they are made)	fix/rg-kb-subject-skipped-title
 not-a-site	GeneratedQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
 not-a-site	BatchQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
@@ -75,6 +76,7 @@ not-a-site	FindsAtPrefetch::new	a constructor: it builds an owner, it asks nothi
 not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the batch's failed-prefetch warning; asks nothing	feature/ps-ps15b5
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
+not-a-site	ScopeWalk::prune_blobs	frees the blobs of the sequences that the data loader's ids no longer hold, where ScopeRecord::take_walk (#2201, LOSAT_X_BPQBLOCK) takes a finished walk's state for the next block; asks nothing	#2201
 not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the queries' ids from its caller; the walk and query index constructors count as scope_walk and query_index_new)	#1958
 not-a-site	ScopeBioseqs::of_object	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the object's loaders and the `load_names` of its database, queries and result sets, a test of their ids' text; line RG-KB item 12i-d2)	feature/rg-kb-12id2
 not-a-site	ScopeBioseqs::deflines_field	a getter of what the walk of one Bioseq of the scope found of its own definition lines, by the Bioseq's index (DeflinesHeld): it looks up no Seq-id and decides no holder	#2295
@@ -90,6 +92,7 @@ typed	held	BatchQueries::held (whether the refusal of a sequence found by a gene
 typed	note	QueryBioseqs::note (notes the query the scope finds for a database sequence); a common name of other types (about 70 calls in LOSAT/src)	-
 not-a-site	QueryScopesFrom::first	the index of a call's first query (a getter); std's name (about 320 calls)	-
 not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of other types	-
+not-a-site	QueryScopes::judged_together	whether two of the scope's numbers are both of the last batch added or both of those before it (a comparison of two numbers with a batch's start); it asks no scope and decides nothing (SubjectFinds::resolve decides with it)	fix/rg-kb-subject-later-query
 not-a-site	QueryScopes::read_items	the scope's numbers of the queries read, from the end of the run's first batch (a getter of a range); it decides nothing (SubjectFinds::resolve decides with it)	feature/rg-xt-x76
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
@@ -110,6 +113,7 @@ not-a-site	self.found	a non-owner type's own `found` (common/database.rs: the ta
 not-a-site	rows.found	the tabular report rows' own `found` (a row index)	-
 not-a-site	subject.found	ParsedSubject's record found instead, the walk's answer kept on the subject (the walk counts where it starts)	-
 not-a-site	seen.holds	SeenIds::holds, the FASTA readers' duplicate-id check (NCBI's reader refuses a repeated id before any scope); its query side's QueryIndex::holds counts in query_batch.rs	-
+not-a-site	paired.holds	SeenIds::holds of the subject records of one weak family (believed::SubjectPairs): LOSAT's refusal of an untitled query of such a pair, before SubjectFinds::resolve judges the finds; it decides no holder	#2247
 not-a-site	longer.holds	dustmasker's own `holds`	-
 not-a-site	window.holds	seqdb's volume window's own `holds`	-
 not-a-site	self.holds	a non-owner type's own `holds` (objmgr's annotation ranges)	-
@@ -127,11 +131,12 @@ not-a-site	shown.named	the shown record's own `named`	-
 not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
 not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
 not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
-not-a-site	showing_gis().after_calls	the search databases' own `after_calls` (BlastnDatabase, BlastpDatabase, BlastxDatabase, TblastnDatabase and TblastxDatabase: whether a later call's database record holds the taxdb loads of the calls before), counted by the name of QueryScopes::after_calls	feature/rg-xt-x76
 not-a-site	record.loaded_before	the load record's own `loaded_before` (db_subject.rs's LoadsBefore reads it)	-
 not-a-site	record_reads.numbered_from	a non-owner type's own `numbered_from` (report_prep.rs's RecordReads: a call's reads in the run's subject indices)	feature/dbid-s7dl
 not-a-site	first.numbered_from	a non-owner type's own `numbered_from` (report_prep.rs's FormatReads: the first format's RecordReads in the run's subject indices)	feature/dbid-s7dl
 not-a-site	reads.numbered_from	a non-owner type's own `numbered_from` (report_prep.rs's FormatReads: a later format's RecordReads in the run's subject indices)	feature/dbid-s7dl
 not-a-site	subjects.found	XmlSubjects::found (report/blast_xml/subjects.rs), the BLAST XML/XML2/JSON rows' read of the found query Bioseq that FoundFrom answers, counted where it reads FoundFrom (`found.queries.any`/`of`)	feature/rg-xt-x72c
 not-a-site	maker.found	ReportMaker::found (report/query_bioseq.rs), DroppedReport::hit's ask of the batch that makes a held XML2/JSON report, counted where it asks that batch's QueryFinds (`scope.found`)	feature/rg-xt-x72c
+not-a-site	caught.thrown	CaughtLengthRead::thrown (report/query_bioseq.rs): the length that NCBI reads after the catch of a load (domain database first, ParsedSubject::thrown_length), not HitLoads::thrown; the tabular slen of a subject whose load throws (blastp/tabular.rs TabularSubjects::values)	#2087
+not-a-site	HitLoads::prefetch_of_report	a getter: how one report of the call reads its subjects (its batch's prefetch, ReportRead, kept at walk_call); asks nothing (read by the tabular slen-only row of a subject whose load does not throw under deltablast -show_domain_hits, blastp/tabular.rs, and by the domain sections' and the -db report's reads of the other call's prefetch, blastp/blast_engine/psi_round.rs section_db_read and section_db_loads)	#2087
 not-a-site	batch_prefetch.prefetches	the batch prefetch's own `prefetches` (common::database::BatchPrefetch: whether PRE_FETCH_SEQS_LIMIT lets a query's batch prefetch run; database.rs's prefetch_runs for LoaderAsk::batch_load); asks nothing	feature/dbid-dlzpdb

@@ -67,30 +67,43 @@ def test_a_batch_that_fails_ends_the_search():
         next(batches)
 
 
-def test_a_weak_id_family_of_subjects_is_refused_by_each_search_of_another_format():
+def test_a_weak_id_family_of_subjects_is_read_by_each_search():
+    # Two subject records of one accession with and without a version under -parse_deflines
+    # (`gb|AAA00001|`, `gb|AAA00001.1|`, `x7s7/v_s1.fa`): every search reads them as NCBI's
+    # reader does, the batches' too (line DBID item s7v; dev refused them in a search of a format
+    # other than the archive). The table is NCBI BLAST+ 2.17.0's (row db.x7.s7.v.bp.f6).
+    x7s7 = FASTA.parent / "db_search" / "x7s7"
+    search = Search("blastp", parse_deflines=True, evalue=1e-5)
+    records = Sequences.from_fasta(x7s7 / "v_q.fa"), Sequences.from_fasta(x7s7 / "v_s1.fa")
+    frozen = FASTA.parent / "fixtures" / "db_search" / "db.x7.s7.v.bp.f6.out"
+    table = search.run(*records, outfmt="6 qseqid sseqid slen pident")
+    assert table.reports[0].bytes == frozen.read_bytes()
+    whole = search.run(*records)
+    hsps = [hsp for batch in search.batches(*records) for hsp in batch.hsps]
+    assert len(hsps) == 2
+    assert hsps == list(whole.hsps)
+    assert search.run(*records, outfmt="11").reports[0].bytes
+
+
+def test_a_weak_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles():
     from pylosat import SearchError
 
-    # Two subject records of one accession with and without a version under -parse_deflines
-    # (`gb|LOCUSV.1|`, `gb|LOCUSV.2|`, `gb|LOCUSV|`): the binding reads them as the command line's
-    # reader of a run that writes the archive (outfmt 11) does, and a search of another format,
-    # the batches' too, refuses them with the message of the command line's reader of that format
-    # (line DBID).
+    # Such a pair of which one record has no title (`gb|AAA00001| part A`, `gb|AAA00001.1|`,
+    # `x7s7/v_map_s.fa`): the pairwise report is refused as on the command line (row
+    # db.x7.s7.v.bp.map1.reject); the table and the batches show each record as itself.
     x7s7 = FASTA.parent / "db_search" / "x7s7"
-    search = Search("blastp", parse_deflines=True)
-    records = Sequences.from_fasta(x7s7 / "q.fa"), Sequences.from_fasta(x7s7 / "s_v3.fa")
-    refusal = (
-        "two subject records have the accession of gb|LOCUSV| with and without a version under "
-        "-parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by "
-        "LOSAT's BLASTP"
+    search = Search("blastp", parse_deflines=True, evalue=1e-3)
+    records = Sequences.from_fasta(x7s7 / "v_map_q.fa"), Sequences.from_fasta(x7s7 / "v_map_s.fa")
+    with pytest.raises(SearchError) as error:
+        search.run(*records, outfmt="0")
+    assert str(error.value) == (
+        "two subject records have the accession of gb|AAA00001.1| with and without a version "
+        "under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and "
+        "may then show one record in the other's place); this is not supported by LOSAT's BLASTP"
     )
-    with pytest.raises(SearchError) as reported:
-        search.run(*records, outfmt="6")
-    with pytest.raises(SearchError) as typed:
-        search.run(*records)
-    with pytest.raises(SearchError) as batches:
-        search.batches(*records)
-    assert [str(error.value) for error in (reported, typed, batches)] == [refusal] * 3
-    assert search.run(*records, outfmt="11").reports[0].bytes
+    table = search.run(*records, outfmt="6")
+    assert table.reports[0].bytes
+    assert [hsp for batch in search.batches(*records) for hsp in batch.hsps] == list(table.hsps)
 
 
 def test_ctrl_c_stops_between_two_batches(many_batches):

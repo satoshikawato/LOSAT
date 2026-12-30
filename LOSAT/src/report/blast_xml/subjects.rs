@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::db_subject::{HitDescription, ParsedSubject};
+use crate::report::query_bioseq::CaughtLengthRead;
 
 use super::names::{self, Refusal};
 use super::records::HitTaxonomy;
@@ -125,9 +126,12 @@ pub struct SubjectNames {
     /// decides what the `Hit` is (`XmlHit::lookup_throws`).
     pub lookup_throws: Option<crate::ncbi_exception::NcbiException>,
     /// The length that the `Hit` of XML2 and JSON writes in place of the record's own
-    /// (`XmlHit::of`): that of the sequence that the lookup of the Seq-align id gives, where its
-    /// Bioseq's build throws (`of_thrown`) or the scope gets no Bioseq of it for the id
-    /// (`of_parsed`; `ParsedSubject::given_length`); `None` for the others.
+    /// (`XmlHit::of`) where NCBI reads the length by the Seq-align id without the Bioseq, after
+    /// the `catch` of the load (`of_caught_load`) or of an empty handle (`XmlSubjects::hit_names`,
+    /// `of_parsed`): that of the domain database's sequence that its lookup gives for the id
+    /// (deltablast's `-show_domain_hits`), else that of `-db`'s sequence that the lookup gives
+    /// where that is another sequence whose Bioseq's build throws or whose Bioseq the scope does
+    /// not get for the id (`ParsedSubject::given_length`); `None` for the others.
     pub given_length: Option<usize>,
 }
 
@@ -217,23 +221,62 @@ impl SubjectNames {
     /// loads it (`exception`, `db_subject::HitLoad::Throws`): those of NCBI's `catch` of outfmt 5
     /// (`of_unknown`'s, of the Seq-align id's FASTA form, `ParsedSubject::alignment_fasta`). Where
     /// only `GetBioseqNoData` throws while `GetSequenceLength` succeeds
-    /// (`ParsedSubject::bioseq_load_throws`, line DBID pfoff-9), XML2 and JSON catch the load
+    /// (`ParsedSubject::throw_keeps_length`, line DBID pfoff-9), XML2 and JSON catch the load
     /// throw, succeed in `sequence::GetLength`, and write the `HitDescr` of the id alone with the
-    /// length that it reads (the record's own, or that of the sequence the lookup gives,
-    /// `given_length`) and caught HSPs (`unloaded: true`, `lookup_throws: None`), while outfmt 5
-    /// writes `Unknown`, `Hit_len` 0 and caught HSPs; otherwise XML2 and JSON raise `exception`
-    /// (`lookup_throws`).
+    /// length that it reads (`of_caught_load`: the domain database's of `caught`, asked first,
+    /// else the record's own or that of the sequence the lookup gives, `given_length`) and caught
+    /// HSPs (`unloaded: true`, `lookup_throws: None`), while outfmt 5 writes `Unknown`, `Hit_len`
+    /// 0 and caught HSPs (its writer asks no length: `caught` is `None` there); otherwise XML2
+    /// and JSON raise `exception` (`lookup_throws`). A length that LOSAT cannot tell is refused
+    /// (`program`'s words).
     pub fn of_thrown(
         subject: &ParsedSubject,
         exception: crate::ncbi_exception::NcbiException,
-    ) -> Self {
-        if subject.bioseq_load_throws() {
-            return SubjectNames {
-                given_length: subject.given_length(),
-                ..Self::of_unloaded(subject.alignment_fasta())
-            };
+        caught: Option<&dyn CaughtLengthRead>,
+        program: &str,
+    ) -> Result<Self> {
+        if subject.throw_keeps_length() {
+            return Self::of_caught_load(subject, caught, program);
         }
-        Self::of_lookup_throw(subject.alignment_fasta(), exception)
+        Ok(Self::of_lookup_throw(subject.alignment_fasta(), exception))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// The names and length that XML2's and JSON's `catch` writes for the `Hit` of the database
+    /// sequence `subject` where its scope gets no Bioseq for the Seq-align id and
+    /// `sequence::GetLength` then reads the length by that id: the `HitDescr` of the id alone and
+    /// caught HSPs (`of_unloaded`), with the length that the first of the scope's data loaders,
+    /// in its order, whose lookup gives a sequence for the id reads (`GetSequenceLength`): the
+    /// domain database's of deltablast's `-show_domain_hits` (`caught`, whose loader the scope
+    /// asks before `-db`'s: `ScopeDatabase::sequence_length`, whether that loader keeps the
+    /// sequence for the id or not; rows `db.fqb.o3.dl.doms.it1.15` and `.16`, a dropped query's
+    /// `Hit`, and `db.fqb.o3.dl.domn.pf0.it1.15` and `.16`, a `Hit` whose own load throws, NCBI
+    /// BLAST+ 2.17.0: `len` 200, the domain database's, for the `Hit` of `pdb|1AB1|A`, whose
+    /// record in `-db` is 220 long), else `-db`'s: that of the sequence that its lookup of the id
+    /// gives where that is another sequence whose Bioseq's build throws or whose Bioseq the scope
+    /// does not get for the id (`ParsedSubject::given_length`; the loader's `GetSequenceLength` of
+    /// the OID that `SeqidToOid` gives), else the record's own. The one form of the subject whose
+    /// own load throws (`of_thrown`), of the subject whose Bioseq handle is empty
+    /// (`XmlSubjects::hit_names`) and of the subject that a dropped query's report ties to the
+    /// query (`SubjectNameCache::make_dropped`, `DroppedHit::Caught`); `caught` is given where the
+    /// writer reads the length (XML2 and JSON), and a length that LOSAT cannot tell is refused
+    /// there (`program`'s words).
+    fn of_caught_load(
+        subject: &ParsedSubject,
+        caught: Option<&dyn CaughtLengthRead>,
+        program: &str,
+    ) -> Result<Self> {
+        let given_length = match caught {
+            Some(caught) => caught.given(subject, program)?,
+            None => subject.caught_length(None),
+        };
+        Ok(SubjectNames {
+            given_length,
+            ..Self::of_unloaded(subject.alignment_fasta())
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
@@ -610,13 +653,17 @@ impl HitNames {
 
     /// The names of the subject `key` of `loads` as its `Hit` shows them: those of NCBI's `catch`
     /// for a `Hit` that throws (`HitLoad::Throws`, `SubjectNames::of_thrown` of `parsed`, the
-    /// subject with parsed Seq-ids, which every subject whose lookup throws is), nothing for a
-    /// subject that no report loads (`HitLoad::Unread`), else the names `make` makes, whose error
-    /// (LOSAT's refusal of a title) is returned.
+    /// subject with parsed Seq-ids, which every subject whose lookup throws is, with the domain
+    /// database's length `caught` where the writer reads the caught `Hit`'s length: deltablast's
+    /// XML2 and JSON; a length that LOSAT cannot tell is refused in `program`'s words), nothing
+    /// for a subject that no report loads (`HitLoad::Unread`), else the names `make` makes, whose
+    /// error (LOSAT's refusal of a title) is returned.
     pub fn of(
         loads: &crate::report::db_subject::HitLoads,
         key: usize,
         parsed: Option<&ParsedSubject>,
+        caught: Option<&dyn CaughtLengthRead>,
+        program: &str,
         make: impl FnOnce() -> Result<SubjectNames>,
     ) -> Result<Self> {
         use crate::report::db_subject::HitLoad;
@@ -628,7 +675,9 @@ impl HitNames {
                 HitNames::Names(Box::new(SubjectNames::of_thrown(
                     subject,
                     exception.clone(),
-                )))
+                    caught,
+                    program,
+                )?))
             }
             (HitLoad::Unread, _) => HitNames::Unread,
             _ => HitNames::Names(Box::new(make()?)),
@@ -746,8 +795,16 @@ impl XmlSubjects<'_> {
     }
 
     /// `names` of subject `s_idx` as its `Hit` shows them (`HitNames::of`, by the database's
-    /// `loads`; the records of a subject set are always loaded).
-    pub fn hit_names(&self, s_idx: usize, program: &str) -> Result<HitNames> {
+    /// `loads`, with the domain database's length `caught` of a caught `Hit`: one whose load
+    /// throws, or one whose Bioseq handle is empty, `ParsedSubject::empty_handle`, whose length
+    /// NCBI's scope reads from the same loaders in the same order; the records of a subject set
+    /// are always loaded).
+    pub fn hit_names(
+        &self,
+        s_idx: usize,
+        caught: Option<&dyn CaughtLengthRead>,
+        program: &str,
+    ) -> Result<HitNames> {
         match self {
             XmlSubjects::Records { .. } => self
                 .names(s_idx, program)
@@ -756,7 +813,14 @@ impl XmlSubjects<'_> {
                 loads,
                 s_idx,
                 parsed.get(s_idx).and_then(Option::as_deref),
-                || self.names(s_idx, program),
+                caught,
+                program,
+                || match parsed.get(s_idx).and_then(Option::as_deref) {
+                    Some(subject) if subject.empty_handle() => {
+                        SubjectNames::of_caught_load(subject, caught, program)
+                    }
+                    _ => self.names(s_idx, program),
+                },
             ),
         }
     }
@@ -792,36 +856,84 @@ impl XmlSubjects<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:465-487
 // (XML2 and JSON: blastxml2_format.cpp:480-497, the same.)
 /// The HSP lists of a query's hit list `lists` that the XML, XML2 and JSON reports show as one
-/// `Hit` each, in order: ranges of the lists, each of a subject and the subjects that follow it
-/// whose hits it shows (`joins(first, subject)`, `XmlSubjects::joins`; a list of the first subject
-/// goes on its `Hit`, as an id matches itself). NCBI compares each Seq-align's id with that of the
-/// `Hit`'s first one (`current_id`), not with the one before it, as outfmt 0 to 4 do: ids that
-/// match one id need not match each other (`gb|X|` matches `gb|X.1|` and `gb|X.2|`). `subject_of`
-/// gives the subject of a list, `None` for a list without HSPs, which shows nothing (it can lie
-/// inside a range).
+/// `Hit` each, in order (`try_hit_ranges`): ranges of the lists, each of a subject and the
+/// subjects that follow it whose hits it shows (`joins(first, subject)`, `XmlSubjects::joins`; a
+/// list of the first subject goes on its `Hit`, as an id matches itself). NCBI compares each
+/// Seq-align's id with that of the `Hit`'s first one (`current_id`), not with the one before it, as
+/// outfmt 0 to 4 do. `subject_of` gives the subject of a list, `None` for a list without HSPs,
+/// which shows nothing (it can lie inside a range).
 pub fn hit_ranges<T>(
     lists: &[T],
     subject_of: impl Fn(&T) -> Option<usize>,
     joins: impl Fn(usize, usize) -> bool,
 ) -> Vec<std::ops::Range<usize>> {
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-    // The first subject of the last range.
-    let mut first: Option<usize> = None;
-    for (index, list) in lists.iter().enumerate() {
-        let Some(s_idx) = subject_of(list) else {
-            continue;
-        };
-        match (ranges.last_mut(), first) {
-            (Some(range), Some(first)) if first == s_idx || joins(first, s_idx) => {
-                range.end = index + 1
-            }
-            _ => {
-                ranges.push(index..index + 1);
-                first = Some(s_idx);
+    let ranges = try_hit_ranges(
+        lists,
+        |list| Ok::<_, std::convert::Infallible>(subject_of(list)),
+        |&first, &s_idx| Ok(first == s_idx || joins(first, s_idx)),
+    )
+    .collect::<Result<Vec<_>, _>>();
+    match ranges {
+        Ok(ranges) => ranges,
+        Err(never) => match never {},
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:477-484
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:616-628
+/// The groups of following items of `items` that NCBI's formatters take as the alignments of one
+/// subject, in order, made as they are read: a group is an item and the items after it whose
+/// subject id `joins` (`CSeq_id::Match`) the id of the group's FIRST item (`current_id` of the
+/// XML hits, `cur_id` of `CBlastFormatUtil::InsertSubjectScores`), not the one before it (Match
+/// of a weak family is not transitive: `gb|X|` matches `gb|X.1|` and `gb|X.2|`, which do not
+/// match each other). `key_of` gives an item's id (`None`: an item that shows nothing, which
+/// neither starts nor parts a group); an error of `key_of` or `joins` ends the groups with it,
+/// after the groups read before it, as NCBI's loops throw where they read the item.
+pub fn try_hit_ranges<'l, T, K, E>(
+    items: &'l [T],
+    mut key_of: impl FnMut(&T) -> Result<Option<K>, E> + 'l,
+    mut joins: impl FnMut(&K, &K) -> Result<bool, E> + 'l,
+) -> impl Iterator<Item = Result<std::ops::Range<usize>, E>> + 'l
+where
+    K: 'l,
+    E: 'l,
+{
+    let mut index = 0;
+    // The group being read: its items and its first item's id.
+    let mut open: Option<(std::ops::Range<usize>, K)> = None;
+    std::iter::from_fn(move || {
+        while index < items.len() {
+            let at = index;
+            index += 1;
+            let key = match key_of(&items[at]) {
+                Ok(Some(key)) => key,
+                Ok(None) => continue,
+                Err(error) => {
+                    index = items.len();
+                    open = None;
+                    return Some(Err(error));
+                }
+            };
+            let Some((range, first)) = open.as_mut() else {
+                open = Some((at..at + 1, key));
+                continue;
+            };
+            match joins(first, &key) {
+                Ok(true) => range.end = at + 1,
+                Ok(false) => {
+                    let done = std::mem::replace(range, at..at + 1);
+                    *first = key;
+                    return Some(Ok(done));
+                }
+                Err(error) => {
+                    index = items.len();
+                    open = None;
+                    return Some(Err(error));
+                }
             }
         }
-    }
-    ranges
+        open.take().map(|(range, _)| Ok(range))
+    })
 }
 
 /// The names of the subjects of a report, made once per subject (the definition line of a
@@ -836,6 +948,10 @@ pub struct SubjectNameCache<'s, 'a> {
     /// The catch's names of the subjects that a dropped query's held report ties to it, by
     /// subject, made before the first byte (`make_dropped`).
     caught: std::collections::HashMap<usize, HitNames>,
+    /// The domain database whose lookup gives the length of a `Hit` whose load the `catch` takes,
+    /// or gives an empty handle, first, its lookups opened once for the cache
+    /// (`with_caught_domain`; `None`: the scope has none, or the writer reads no length).
+    caught_length: Option<Box<dyn CaughtLengthRead + 's>>,
 }
 
 /// The names that a `SubjectNameCache` made (`SubjectNameCache::into_made`), for the cache of a
@@ -867,6 +983,26 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
             names,
             found: std::collections::HashMap::new(),
             caught: std::collections::HashMap::new(),
+            caught_length: None,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    /// The cache whose names of a `Hit` that NCBI's `catch` writes with the length that
+    /// `sequence::GetLength` reads (`SubjectNames::of_caught_load`: a `Hit` whose own load throws
+    /// or gives an empty handle, `HitNames::of`, and one that a dropped query's report ties to the
+    /// query, `make_dropped`) carry the length of `domain`'s domain database where its lookup gives a sequence for the
+    /// Seq-align id: deltablast's `-show_domain_hits` (`BlastpXml::caught_domain`, given for the
+    /// XML2 and JSON documents alone, whose `catch` reads the length; outfmt 5's writes `Hit_len`
+    /// 0).
+    pub(crate) fn with_caught_domain(self, domain: Option<&'s crate::seqdb::SeqDb>) -> Self {
+        let caught_length = domain.map(|domain| {
+            Box::new(crate::report::query_bioseq::CaughtLength::of(Some(domain)))
+                as Box<dyn CaughtLengthRead + 's>
+        });
+        Self {
+            caught_length,
+            ..self
         }
     }
 
@@ -928,20 +1064,30 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     }
 
     /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of
-    /// the dropped query `query` where it shows the catch's names (`caught`: its Seq-align id
-    /// alone, `SubjectNames::of_unknown`), which `held` reads where the report is made.
+    /// the dropped query `query` where it shows the catch's names and length (`caught`:
+    /// `SubjectNames::of_caught_load`, its Seq-align id alone and the length of the sequence that
+    /// the lookup of that id gives: first the domain database's of `with_caught_domain`, whose
+    /// lookup is opened for a caught subject alone, and which shares `-db`'s state of NCBI's
+    /// warning of a UTF8String, `SeqDb::share_utf8_post_of`), which `held` reads where the report
+    /// is made. A length
+    /// that LOSAT cannot tell is refused here (`program`'s words).
     pub(crate) fn make_dropped(
         &mut self,
         query: Option<&crate::report::query_bioseq::DroppedQuery>,
         s_idx: usize,
-    ) {
-        if let Some(subject) = self.caught(query, s_idx) {
-            self.caught.entry(s_idx).or_insert_with(|| {
-                HitNames::Names(Box::new(SubjectNames::of_unknown(
-                    subject.alignment_fasta(),
-                )))
-            });
+        program: &str,
+    ) -> Result<()> {
+        let Some(subject) = self.caught(query, s_idx) else {
+            return Ok(());
+        };
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.caught.entry(s_idx) {
+            slot.insert(HitNames::Names(Box::new(SubjectNames::of_caught_load(
+                subject,
+                self.caught_length.as_deref(),
+                program,
+            )?)));
         }
+        Ok(())
     }
 
     /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of
@@ -997,10 +1143,13 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     }
 
     /// `XmlSubjects::hit_names` of subject `s_idx`, made on first use (a refusal is the error;
-    /// the exception of a lookup is kept for the `Hit`, `SubjectNames::lookup_throws`).
+    /// the exception of a lookup is kept for the `Hit`, `SubjectNames::lookup_throws`), with the
+    /// cache's domain database (`with_caught_domain`).
     pub fn get(&mut self, s_idx: usize, program: &str) -> Result<&HitNames> {
         if self.names.get(s_idx).is_none_or(Option::is_none) {
-            let made = self.subjects.hit_names(s_idx, program)?;
+            let made = self
+                .subjects
+                .hit_names(s_idx, self.caught_length.as_deref(), program)?;
             *self
                 .names
                 .get_mut(s_idx)

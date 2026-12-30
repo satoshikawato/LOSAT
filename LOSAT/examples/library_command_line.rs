@@ -25,8 +25,8 @@
 //!
 //! `-outfmt_alone` (same use, with `-out`) gives a format that fails alone: the call is one
 //! `run_local` call of LOSAT Web's form, through the entries that LOSAT Web's adapter calls
-//! (`losat::web_adapter`: the program's `run_local_database_<program>` for `-db`, its
-//! `run_local_<program>` for records), its formats in the order of their words, each
+//! (`losat::web_adapter`: `run_database` for `-db`, else the program's `run_local_<program>` for
+//! records), its formats in the order of their words, each
 //! `-outfmt_alone` failing alone (`FormatRefusal::FailsAlone`) and each `-outfmt` failing the call
 //! (`FormatRefusal::FailsCall`: the argv's own format). The argv is parsed with the first
 //! `-outfmt`, or with `-outfmt_own` where the call does not write the argv's own format (LOSAT
@@ -394,8 +394,8 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`read_search_inputs`,
 /// the reader of the argv's own format `own`: the archive where it is 11, the search strategy of
 /// `-export_search_strategy`); then one call, in the run's pool, of the program's entry that the
-/// adapter calls (`run_local_database_<program>` for `-db`, else `run_local_<program>` with the
-/// records), whose formats fail alone or fail the call as `call` gives them. The BLAST archive
+/// adapter calls (`run_database` for `-db`, else `run_local_<program>` with the records), whose
+/// formats fail alone or fail the call as `call` gives them. The BLAST archive
 /// that the argv does not ask for (a `-outfmt_alone 11`, LOSAT Web's stream 13) is the adapter's
 /// (`run::record_files`, `run::search` of web/adapter): the records are read for it
 /// (`RecordFiles::unasked_archive`, wherever the argv's own format is not 11), and where it shares
@@ -419,10 +419,9 @@ fn web_call(
     call: WebCall<'_>,
 ) -> Result<(), Error> {
     use losat::web_adapter::{
-        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, AlonePosts, Commands,
-        FormatOutput, FormatRefusal, LaterPosts, OutputSink, PairwiseHit, ReportOutputs, RunFiles,
+        run_database, run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn,
+        run_local_tblastx, AlonePosts, Commands, FormatOutput, FormatRefusal, LaterPosts,
+        OutputSink, PairwiseHit, ReportOutputs, RunDatabases, RunFiles,
     };
     let name = program.name();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -485,6 +484,8 @@ fn web_call(
     let database = inputs.database;
     let command = call_command(command, &settings, &records)
         .map_err(|error| Error::Search(error_bytes(&error)))?;
+    // The database of the call's searches (below), opened once, as the adapter's run holds it.
+    let mut databases = RunDatabases::default();
     // The archive that the argv does not ask for (`-outfmt_alone 11`): its position where it shares
     // a psiblast search that makes a PSSM (`joined_archives_of`, the engine's one rule, which the
     // adapter asks too); the command of its run alone is made only where it stopped (`reparsed`, below).
@@ -549,22 +550,15 @@ fn web_call(
     // The `run_local` call of a command into outputs, as the adapter's `run::search` makes it: the
     // search of the call's formats, a format's run alone, and the joined archive's run alone
     // (below).
-    let run_search = |command: Commands, outputs: &mut ReportOutputs<'_>| match command {
-        Commands::Blastp(args) if database => {
-            run_local_database_blastp(args, query, end, settings.clone(), outputs)
-        }
-        Commands::Tblastn(args) if database => {
-            run_local_database_tblastn(args, query, end, settings.clone(), outputs)
-        }
-        Commands::Blastn(args) if database => {
-            run_local_database_blastn(args, query, end, settings.clone(), outputs)
-        }
-        Commands::Tblastx(args) if database => {
-            run_local_database_tblastx(args, query, end, settings.clone(), outputs)
-        }
-        Commands::Blastx(args) if database => {
-            run_local_database_blastx(args, query, end, settings.clone(), outputs)
-        }
+    let mut run_search = |command: Commands, outputs: &mut ReportOutputs<'_>| match command {
+        command if database => run_database(
+            command,
+            query,
+            end,
+            settings.clone(),
+            &mut databases,
+            outputs,
+        ),
         Commands::Blastp(args) => run_local_blastp(args, query, end, subject, "", "", outputs),
         Commands::Tblastn(args) => run_local_tblastn(args, query, end, subject, outputs),
         Commands::Blastn(args) => run_local_blastn(args, query, end, subject, outputs),

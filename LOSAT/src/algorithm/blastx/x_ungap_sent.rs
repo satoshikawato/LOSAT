@@ -56,7 +56,7 @@
 //!   are blastp's, with -128 for a sentinel against every code, both ways).
 //! * The two walks score distinct positions: the left walk those before `q_right_off` (already
 //!   moved by `right_d`; its steps inside the word are the word loop's sums, which it takes up one
-//!   letter before the word: `x_ungapped_sent.rs`, the left walk, for any `W`) and the right walk
+//!   letter before the word: `common/x_key_walk.rs`, for any `W`) and the right walk
 //!   those at and after it. So the walks' scores stay below
 //!   `M * len` for the largest score `M` (11, or at most 31 for another matrix), the word loop's
 //!   below `M * W`, and `M * (len + 4)` bounds all of them for `W <= 4` (within the bound of

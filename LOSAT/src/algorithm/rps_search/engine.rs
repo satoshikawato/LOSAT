@@ -24,6 +24,7 @@ use super::wordfinder::{RpsWordParams, RpsWordScratch};
 use super::{RpsPastRows, RpsRows, RPS_K_MULT};
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
+use crate::algorithm::pssm_search::redo1::x_frame_seg::FrameSeg;
 use crate::algorithm::pssm_search::redo1::{RedoRun, SCALING_FACTOR};
 use crate::seqdb::rps::RpsVolumeFiles;
 use crate::stats::setup::ContextEffLengths;
@@ -59,6 +60,9 @@ pub struct RpsSearch {
     /// refusals name `"DELTABLAST"`, and the one-time `.loo` hit check reads the overflow array
     /// through a 1 MiB sliding buffer so unused `.loo` pages are not faulted into the resident set.
     pub(crate) domain_search: bool,
+    /// Where NCBI looks for the file of an `.aux` matrix name that its tables do not have
+    /// (rpsblast and the domain search; rpstblastn's comes with its database).
+    pub(crate) matrix_search: crate::blastinput::ncbi_environment::MatrixSearch,
 }
 
 /// The contexts of a translated query.
@@ -107,6 +111,24 @@ pub(crate) struct RpsQuery<'a> {
     /// score block that the composition-based redo copies, which stays where the profile has no
     /// score frequencies.
     pub(crate) batch_kbp: KarlinParams,
+    /// The SEG intervals of the six frames, by context, for the composition-based redo
+    /// (`FrameSubject::segs`), from the batch's `RpsFrameSegs`. Empty for a protein query.
+    pub(crate) segs: &'a [FrameSeg],
+}
+
+/// The SEG intervals of a query batch's frames (`RpsQuery::segs`), six for each query, found when
+/// a redo first asks for them; the batch keeps them from volume to volume.
+pub(crate) struct RpsFrameSegs(Vec<FrameSeg>);
+
+impl RpsFrameSegs {
+    pub(crate) fn new(contexts: usize) -> Self {
+        Self(FrameSeg::for_contexts(contexts))
+    }
+
+    /// Those of the query `query` of the batch.
+    pub(crate) fn frames_of(&self, query: usize) -> &[FrameSeg] {
+        &self.0[query * NUM_FRAMES..][..NUM_FRAMES]
+    }
 }
 
 /// One context of a user query: a protein query's letters (frame 0) or one frame of a
@@ -127,7 +149,7 @@ pub(crate) struct RpsFrame<'a> {
     /// Whether its Karlin-Altschul parameters exist (an invalid context gets no HSP: its cutoffs
     /// are `INT4_MAX`, blast_parameters.c:916-919).
     pub(crate) valid: bool,
-    /// `kbp_std[context]`: the context's composition with BLOSUM62.
+    /// `kbp_std[context]`: the context's composition with the matrix.
     pub(crate) kbp_std: KarlinParams,
     /// `query_info->contexts[context].eff_searchsp` in this volume (NCBI's `Int8`): what the
     /// e-values and the hit cutoff read without the Gumbel block (`EvalueStats`), and the
@@ -209,7 +231,9 @@ pub(crate) struct RpsRun<'a> {
     /// hit cutoff with sum statistics (`sum_stats_cutoffs`) and of the traceback's set-up
     /// (`traceback_set_ups`) is the batch's.
     pub(crate) batches: &'a [usize],
-    /// `kbp_gap_std`: BLOSUM62 11/1's table values.
+    /// The matrix of the volumes' `.aux` (`RpsScoring`).
+    pub(crate) matrix: crate::config::ScoringMatrix,
+    /// `kbp_gap_std`: the table's values of the `.aux` matrix and gap costs.
     pub(crate) gapped: KarlinParams,
     /// `sbp->gbp`: none with `-searchsp` (at any value) or `OLD_FSC`.
     pub(crate) gumbel: Option<&'a BlastGumbelBlk>,
@@ -229,7 +253,7 @@ pub(crate) struct RpsRun<'a> {
     pub(crate) prelim_evalue: f64,
     /// The composition-based statistics mode the search runs (0 to 3).
     pub(crate) cbs: u8,
-    /// BLOSUM62's score block for the redo's matrix information (modes 1 to 3).
+    /// The matrix's score block for the redo's matrix information (modes 1 to 3).
     pub(crate) sbp: Option<&'a crate::core::psi::PsiScoreBlk>,
     pub(crate) hitlist_size: usize,
     pub(crate) prelim_hitlist_size: usize,
@@ -576,8 +600,10 @@ impl RpsRun<'_> {
 
     /// The gapped Lambda after NCBI's first e-value at the scale, which divides the stored Lambda
     /// by the scale and multiplies it back: one rounding step away from the table's at some scales
-    /// (0.267 at 531). Every later e-value repeats that step and leaves it there (0.267 at every
-    /// whole scale up to 2^31 - 1), so each reads Lambda over the scale as it was before.
+    /// (BLOSUM62 11/1's 0.267 at 531; BLOSUM45 19/1's at makeprofiledb's own 100). Every later
+    /// e-value repeats that step and leaves it there (0.267 at every whole scale up to 2^31 - 1,
+    /// every Lambda of the tables at 1 to 20,000), so each reads Lambda over the scale as it was
+    /// before.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1862-1895
     fn lambda_after(&self, scale: f64) -> f64 {
@@ -770,6 +796,7 @@ impl RpsRun<'_> {
         let redo = self.sbp.filter(|_| self.cbs > 0).map(|sbp| RpsRedoParams {
             files,
             sbp,
+            matrix: self.matrix,
             gap_open: files.aux.gap_open,
             gap_extend: files.aux.gap_extend,
             x_drop_final_bits: self.x_drop_final_bits,
@@ -791,6 +818,7 @@ impl RpsRun<'_> {
             gap_extend,
             x_drop_final,
             set_ups,
+            matrix: self.matrix,
             gapped: self.gapped,
             expect_value: self.evalue,
             hitlist_size: self.hitlist_size,

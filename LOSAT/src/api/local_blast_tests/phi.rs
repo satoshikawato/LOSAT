@@ -1,11 +1,11 @@
 //! psiblast's PHI-BLAST search (`-phi_pattern`; line PS item PS8b) in process: the HSP numbers
 //! that its formats give the observer.
 
-use super::support::{assert_tabular_ranges, field, reader_records, run_formats};
-use crate::api::local_blast::run_local_database_blastp;
+use super::support::{
+    assert_tabular_ranges, field, reader_records, run_formats, search_database_alone,
+};
 use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::ReaderConfig;
-use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{try_parse_from, Cli, Commands};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632
@@ -39,11 +39,10 @@ fn a_phi_search_reports_each_hsp_by_its_index_in_the_hit_list() {
         let Commands::Psiblast(args) = cli.command else {
             unreachable!("psiblast's arguments")
         };
-        run_local_database_blastp(
-            args.into_blastp_args()?,
+        search_database_alone(
+            Commands::Blastp(args.into_blastp_args()?),
             &records,
             &QueryEnd::Input,
-            ApplicationSettings::default(),
             outputs,
         )
     });

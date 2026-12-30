@@ -218,7 +218,7 @@ fn test_hit_list_to_seqalign_order_sorts_rounded_score_ties_below_evalue_epsilon
         ],
     ));
 
-    hit_list_to_seqalign_order(&mut hit_list);
+    hit_list_to_seqalign_order(&mut hit_list, |_, _| {});
 
     assert_eq!(hit_list.hsplist_count, 2);
     assert_eq!(
@@ -254,8 +254,10 @@ fn test_hit_list_to_seqalign_order_keeps_evalue_order_and_drops_score_zero() {
     hit_list.update(hsp_list_of(1, &[(0, 1, 5, 1, 5, 9.0)]));
     hit_list.update(hsp_list_of(2, &[(80, 1, 40, 1, 40, 1.0e-10)]));
 
-    hit_list_to_seqalign_order(&mut hit_list);
+    let mut left = Vec::new();
+    hit_list_to_seqalign_order(&mut hit_list, |place, oid| left.push((place, oid)));
 
+    assert_eq!(left, vec![(1, 1)]);
     assert_eq!(hit_list.hsplist_count, 2);
     assert_eq!(
         hsp_order(&hit_list.hsplist_array[0]),

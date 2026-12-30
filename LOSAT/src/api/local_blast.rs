@@ -22,19 +22,21 @@ use crate::report::PairwiseHit;
 
 /// What every program's `run_local` returns when its arguments name `-db` (no NCBI counterpart:
 /// the caller contract of LOSAT's entries). `run_local` searches the caller's subject records; a
-/// `-db` search runs through the program's `run_local_database` (or the command line's `run`).
+/// `-db` search runs through the program's `run_local_database` (`api::run::search_database`, or
+/// the command line's `run`).
 pub(crate) const RUN_LOCAL_DB_REFUSAL: &str =
     "-db (a database search) is run by run_local_database, not run_local";
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:106-111
 pub use crate::algorithm::tblastx::blast_engine::run_local as run_local_tblastx;
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119
-pub use crate::algorithm::tblastx::blast_engine::run_local_database as run_local_database_tblastx;
+pub(crate) use crate::algorithm::tblastx::blast_engine::run_local_database as run_local_database_tblastx;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:128-133
 pub use crate::algorithm::blastn::blast_engine::run_local as run_local_blastn;
+pub(crate) use crate::algorithm::blastn::blast_engine::run_local_letters as run_local_letters_blastn;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
-pub use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
+pub(crate) use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
 
 // Re-export the pool of a run of several searches (`run_local` calls of one argv), which they
 // share instead of building one each (no NCBI counterpart: NCBI's CLI searches once per run).
@@ -44,19 +46,19 @@ pub use crate::utils::threading::with_run_pool;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:167-299
 pub use crate::algorithm::blastp::blast_engine::run_local as run_local_blastp;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:194-199
-pub use crate::algorithm::blastp::blast_engine::run_local_database as run_local_database_blastp;
+pub(crate) use crate::algorithm::blastp::blast_engine::run_local_database as run_local_database_blastp;
 
 // Re-export the TBLASTN entry
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289-301
 pub use crate::algorithm::tblastn::run_local as run_local_tblastn;
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:189-193
-pub use crate::algorithm::tblastn::run_local_database as run_local_database_tblastn;
+pub(crate) use crate::algorithm::tblastn::run_local_database as run_local_database_tblastn;
 
 // Re-export BLASTX's shared entry (web ABI v2).
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
 pub use crate::algorithm::blastx::run_local as run_local_blastx;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
-pub use crate::algorithm::blastx::run_local_database as run_local_database_blastx;
+pub(crate) use crate::algorithm::blastx::run_local_database as run_local_database_blastx;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3441-3443
@@ -432,9 +434,8 @@ impl OutFile {
                 }
             },
             OutState::Made { .. } => Ok(()),
-            // A call that goes on after a first attempt failed (`run::refusal_end`'s probe) meets
-            // the same error again where its run makes the file: `create_out_file`'s, which is the
-            // same for every failure of it.
+            // After a failed attempt: `create_out_file`'s error again, which is the same for every
+            // failure of it.
             OutState::Failed => Err(crate::cli::inaccessible("out", &self.path)),
         }
     }
@@ -1112,6 +1113,11 @@ pub(crate) struct LaterReceivers<'s> {
     /// else its reports write goes here and not to the diagnostics (`ReportStderr::Apart`), with
     /// the queries' result warnings where it writes them (`query_warnings`), as a later format's.
     pub(crate) later_search_first: Option<&'s mut Vec<u8>>,
+    /// The caller has no receivers, and another format writes the search's posts: what the
+    /// format's reports write goes nowhere (`ReportStderr::Dropped`), as the diagnostics are the
+    /// first format's (`docs/decisions/OWNER_DECISIONS.d/2285.md`, the row of
+    /// `ReportOutputs::call_posts`).
+    pub(crate) dropped: bool,
 }
 
 impl<'s> LaterReceivers<'s> {
@@ -1136,13 +1142,17 @@ impl<'s> LaterReceivers<'s> {
     /// its batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
     /// format's (`common::database::FormatBatches::by_other`), whose reads' texts a later format's
     /// own lines write (`LaterLines::Own`); `None` where they prefetch as the first's.
+    ///
+    /// The last value gives the diagnostics back where the format's standard error goes nowhere
+    /// (`dropped`): the posts of a `-html` report go there at every format of a call
+    /// (`QueryWarnings::with_html_posts`), where the caller does not take them apart.
     pub(crate) fn stderr<'d>(
         self,
         diagnostics: &'d mut dyn Write,
         (archive, by_other): (bool, Option<usize>),
         shared_posts: &'d std::cell::Cell<bool>,
         handle: Option<&'d crate::report::archive::ArchiveHandle>,
-    ) -> (ReportStderr<'d>, LaterLines)
+    ) -> (ReportStderr<'d>, LaterLines, Option<&'d mut dyn Write>)
     where
         's: 'd,
     {
@@ -1157,6 +1167,7 @@ impl<'s> LaterReceivers<'s> {
                     shared_posts: Some(shared_posts),
                 },
                 LaterLines::None,
+                None,
             ),
             LaterReceivers {
                 own: Some(receiver),
@@ -1170,6 +1181,7 @@ impl<'s> LaterReceivers<'s> {
                     reads: !archive,
                     by_other,
                 },
+                None,
             ),
             LaterReceivers {
                 later_search_first: Some(receiver),
@@ -1186,8 +1198,16 @@ impl<'s> LaterReceivers<'s> {
                     true => LaterLines::Results,
                     false => LaterLines::None,
                 },
+                None,
             ),
-            _ => (ReportStderr::Diagnostics(diagnostics), LaterLines::None),
+            LaterReceivers { dropped: true, .. } => {
+                (ReportStderr::Dropped, LaterLines::None, Some(diagnostics))
+            }
+            _ => (
+                ReportStderr::Diagnostics(diagnostics),
+                LaterLines::None,
+                None,
+            ),
         }
     }
 }
@@ -1216,8 +1236,11 @@ pub(crate) enum LaterLines {
 
 /// Where a format's reports write their standard error (`LaterReceivers::stderr`).
 pub(crate) enum ReportStderr<'s> {
-    /// The diagnostics (no receiver: the command line, a caller without receivers).
+    /// The diagnostics (no receiver: the command line, the first format of a caller without
+    /// receivers).
     Diagnostics(&'s mut dyn Write),
+    /// Nowhere: a later format of a caller without receivers (`LaterReceivers::dropped`).
+    Dropped,
     /// The diagnostics, each byte written there also copied to the format's receiver, which notes
     /// it as a copy (`LaterPosts::copy`), except
     /// while `shared_posts` is on (the search's posts that the run of every format writes,
@@ -1245,6 +1268,7 @@ impl Write for ReportStderr<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             ReportStderr::Diagnostics(diagnostics) => diagnostics.write(buf),
+            ReportStderr::Dropped => Ok(buf.len()),
             ReportStderr::Copied {
                 diagnostics,
                 receiver,
@@ -1280,7 +1304,7 @@ impl Write for ReportStderr<'_> {
             ReportStderr::Diagnostics(diagnostics)
             | ReportStderr::Copied { diagnostics, .. }
             | ReportStderr::Apart { diagnostics, .. } => diagnostics.flush(),
-            ReportStderr::Own(_) => Ok(()),
+            ReportStderr::Own(_) | ReportStderr::Dropped => Ok(()),
         }
     }
 }
@@ -1303,6 +1327,7 @@ impl Write for ReportStderr<'_> {
 ///   line WUX, 2026-12-15, Owner-delegated: the queries' result warnings and the BLAST archive's
 ///   posts; the texts of its reads and its writer's lines went to the diagnostics, where the
 ///   caller counted them as every format's: line WQA's walk F2, L3, 2026-12-26).
+/// - `dropped`: without receivers, any format but `first`: its reports' standard error goes nowhere.
 ///
 /// One meaning for every program and format, the first one included (line WQA's walk F2, plan C',
 /// coordinator decision of 2026-12-24, Owner-delegated): before, a later format's receiver held the
@@ -1318,7 +1343,10 @@ pub(crate) fn later_receivers<'s>(
 ) -> LaterReceivers<'s> {
     use crate::blastinput::app::ReportFormat;
     let Some(place) = later.as_deref_mut().and_then(|later| later.get_mut(index)) else {
-        return LaterReceivers::default();
+        return LaterReceivers {
+            dropped: !first,
+            ..LaterReceivers::default()
+        };
     };
     match (first, later_search) {
         (true, false) => LaterReceivers {
@@ -1335,6 +1363,38 @@ pub(crate) fn later_receivers<'s>(
             own: Some(&mut place.own),
             ..LaterReceivers::default()
         },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+/// Where a part of the format at `index` that is no query's report (its prolog, its epilog,
+/// BLASTX's posts of a batch's reads) writes its standard error, such as the warning of the
+/// formatter that it makes (`x_CheckTaxDB`): as its reports, to the caller's receiver of the format
+/// (`later_receivers`), and for the call's `first` written format, not in a later search of the
+/// call, to the diagnostics too. Without receivers the first format's go to the diagnostics and a
+/// later one's nowhere.
+pub(crate) fn run_part_stderr<'s>(
+    (later, index, later_search): (&'s mut Option<&mut [LaterPosts]>, usize, bool),
+    first: bool,
+    diagnostics: &'s mut dyn Write,
+) -> ReportStderr<'s> {
+    // `None`: only the queries' warnings, which no such part writes, ask for the format.
+    let copies = first && !later_search;
+    match later_receivers(|| None, later, index, later_search, copies) {
+        LaterReceivers {
+            copy: Some(receiver),
+            ..
+        } => ReportStderr::Copied {
+            diagnostics,
+            receiver,
+            shared_posts: None,
+        },
+        LaterReceivers {
+            own: Some(receiver),
+            ..
+        } => ReportStderr::Own(receiver),
+        _ if first => ReportStderr::Diagnostics(diagnostics),
+        _ => ReportStderr::Dropped,
     }
 }
 
@@ -1508,6 +1568,23 @@ pub trait FormatObserver {
     /// outfmt 5 may show others.
     fn query_stats(&mut self, _q_idx: usize, _stats: XmlStats) {}
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+    // NCBI keeps the search messages of each query with its result (`CSearchResults::m_Errors`).
+    /// The search messages of query `q_idx` (counted as `query_stats`'), in the order and the
+    /// words of the query's warning, whichever formats were asked for and whether or not one
+    /// writes that warning; an empty list for a query without messages. The call comes once per
+    /// query of a call, as `query_stats`', so that the events of two searches of a call count alike
+    /// (`api::alone`), but for a search that throws before its queries' results, which gives none.
+    /// It comes before the query's reports are written, and only with an observer. Where a call
+    /// searches the formats of outfmt 5's scope apart (`ReportOutputs::search_spans_apart`), they
+    /// are those of the search whose events the observer gets, as `query_stats`.
+    fn search_messages(
+        &mut self,
+        _q_idx: usize,
+        _messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
     // What NCBI writes before this loop is written once for the run; a call of `run_local`
     // per query batch writes it again, and this event tells where it ends.
@@ -1575,9 +1652,10 @@ pub trait FormatObserver {
     // round driver makes one search call per round of a query (`blastp::blast_engine::psi_round`).
     /// psiblast's round driver starts round `round` (1-based, NCBI's `GetIterationNumber`) of the
     /// searched query `query` (the index that `Hit::q_idx` counts in a search without rounds):
-    /// the next hit list (`ReportOutputs::hits`), its HSP events, `query_stats` (whose `q_idx` is
-    /// 0, the round's only query) and `database_subjects` belong to that round, and its HSP
-    /// numbers start again at 0. A search without rounds never calls it.
+    /// the next hit list (`ReportOutputs::hits`), its HSP events, `query_stats` and
+    /// `search_messages` (whose `q_idx` is 0, the round's only query) and `database_subjects`
+    /// belong to that round, and its HSP numbers start again at 0. A search without rounds never
+    /// calls it.
     fn round_begin(&mut self, _query: usize, _round: u32) {}
 
     /// The search's `nth` round (from 0: the `nth` call of `round_begin`) begins again: the run
@@ -2430,4 +2508,4 @@ impl<'a> ReportOutputs<'a> {
 
 #[cfg(test)]
 #[path = "local_blast_tests/mod.rs"]
-mod local_blast_tests;
+pub(super) mod local_blast_tests;

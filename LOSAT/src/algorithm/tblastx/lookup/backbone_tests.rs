@@ -107,7 +107,8 @@ fn make_poly_a_query_frame() -> QueryFrame {
             ncbistdaa::A,
             ncbistdaa::A,
             0,
-        ],
+        ]
+        .into(),
         aa_seq_nomask: None,
         aa_len: 6,
         orig_len: 6,
@@ -122,7 +123,7 @@ fn make_query_frame(seq: Vec<u8>, seg_masks: Vec<(usize, usize)>) -> QueryFrame 
     aa_seq.push(0);
     QueryFrame {
         frame: 1,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: seq.len(),
         orig_len: seq.len(),

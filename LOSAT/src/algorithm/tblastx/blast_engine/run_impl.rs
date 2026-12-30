@@ -19,7 +19,9 @@ use crate::blastinput::fasta_reader::{
     read_queries, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
     ReaderConfig,
 };
-use crate::blastinput::query_batch::{BatchCount, LoopBatchSizes, QueryScopes};
+use crate::blastinput::query_batch::{
+    scope_of_input, BatchCount, LoopBatchSizes, QueryScopes, ScopeQueries,
+};
 use crate::blastinput::seq_range::{
     cut_queries, cut_subjects, parse_optional_range, subjects_read, Placements, QueryInput,
     RangeRole, SequenceRange,
@@ -341,8 +343,8 @@ fn clip_tblastx_seq_ranges_for_scan_interior(
 fn x_soft_subject_calls(
     subjects: Subjects<'_>,
     s_idx: usize,
-    frame: &QueryFrame,
-    frames: &[QueryFrame],
+    frame: &OwnedFrame,
+    frames: &[OwnedFrame],
 ) -> Option<Vec<(TranslatedChunk, Vec<(i32, i32)>)>> {
     let Subjects::Fasta(records) = subjects else {
         return None;
@@ -380,8 +382,8 @@ fn x_soft_subject_calls(
 fn x_db_mask_calls(
     ranges: &[(i32, i32)],
     hard: bool,
-    frame: &QueryFrame,
-    frames: &[QueryFrame],
+    frame: &OwnedFrame,
+    frames: &[OwnedFrame],
 ) -> Vec<(TranslatedChunk, Vec<(i32, i32)>)> {
     debug_assert_eq!(tblastx_max_dbseq_len_for_run(), MAX_DBSEQ_LEN);
     let negative_first_length = frames
@@ -1377,14 +1379,16 @@ pub fn check_options(args: &TblastxArgs) -> Result<()> {
 
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
-/// search without `-db`; `opened`: its opening made before, `library_batch_sizes_opened`, which
-/// the search takes, its error here too), and what the requested reports ask of it.
+/// search without `-db`; `held`: the run's database, `TblastxDatabase::open_held`, which an
+/// earlier search of the call opened, or the opening made for the mixer's size,
+/// `HeldTblastx::total_length`, which the search takes, its error here too), and what the
+/// requested reports ask of it.
 fn open_search_database(
     args: &mut TblastxArgs,
     list: Option<&crate::seqdb::DbList>,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
-    opened: Option<crate::algorithm::common::database::OpenedDatabase>,
+    held: &mut HeldTblastx,
 ) -> Result<Option<super::super::database::TblastxDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119
     // `-db`: the database opens after the options are processed, before `Query is Empty!`
@@ -1394,24 +1398,25 @@ fn open_search_database(
             let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
                 outputs.formats.first().map(|format| format.outfmt),
             );
-            let database = super::super::database::TblastxDatabase::open_restricted(
+            // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-194
+            // One opening per run (a library call: `held`), which every search of the run reads
+            // as NCBI's batches read the run's one `CLocalDbAdapter` (`TblastxDatabase::open_held`).
+            let database = super::super::database::TblastxDatabase::open_held(
+                held,
                 &name,
+                args.first_query_ordinal,
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(
-                    &mut *outputs.diagnostics,
-                    args.archive.as_ref(),
-                ),
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
                 args.app(),
-                opened,
             )?
             .reading_tax_names(
                 crate::algorithm::common::database::TaxNameReads::NONE
                     .of_formats(outputs.formats.iter().map(|format| format.outfmt)),
             )
             .showing_gis(args.show_gis)
-            .after_calls(args.first_query_ordinal > 0)
             .keeping_scope(
                 keeps_scope,
                 separate_xml2,
@@ -1525,7 +1530,14 @@ fn search_cli(
         check_ncbi_options(&args, &cli_outfmts(&args)?, outputs.diagnostics)?;
     args.report_counts = counts;
     args.html_links = html_links;
-    let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, None)?;
+    // The command line's run opens its database once (its own `HeldTblastx`).
+    let database = open_search_database(
+        &mut args,
+        list.as_ref(),
+        &settings,
+        outputs,
+        &mut HeldTblastx::default(),
+    )?;
     let source = match &database {
         Some(database) => SubjectSource::Database(database),
         None => SubjectSource::Fasta {
@@ -1699,7 +1711,7 @@ fn run_local_formats(
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:113-119,176-194
 /// Runs one TBLASTX search of the records `query_records` against the database of `args` and
 /// writes every requested output format from the same result (the library API's entry; the
 /// command line's is `run`). `settings` are the NCBI application settings, which find the
@@ -1708,19 +1720,22 @@ fn run_local_formats(
 /// ends as the command line's does (`ReportOutputs::finish_archive`).
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
-pub fn run_local_database(
+/// The searches of one run (a library call or a run of LOSAT Web) share their
+/// database (`held`, `api::held`): every search of the run reads the database that its first
+/// opened, or that the mixer's size of BLASTN's application running a TBLASTX strategy opened
+/// (`HeldTblastx::total_length`).
+pub(crate) fn run_local_database(
     args: TblastxArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastx,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
-    // meets an earlier batch's query (line RG-XT item X7-2h V1). The database that BLASTN's
-    // application running a TBLASTX strategy opened for its mixer's first size is the first
-    // search's, as BLASTN's own (`blastn::blast_engine::run_local_database`): the call opens it
-    // once more only for a later search.
-    let opened = std::cell::Cell::new(None);
+    // meets an earlier batch's query (line RG-XT item X7-2h V1). Every search reads the call's
+    // database (`held`), which the mixer's first size opened or the first search opens.
+    let held = std::cell::RefCell::new(held);
     outputs.search_spans_apart(
         (args, settings),
         |(args, settings)| {
@@ -1732,31 +1747,33 @@ pub fn run_local_database(
                     args.import.as_ref(),
                     args.query_loc.as_deref(),
                 ),
-                || {
-                    let (sizes, database) = library_batch_sizes_opened(args, &[], settings)?;
-                    opened.set(database);
-                    Ok(sizes)
-                },
+                || library_batch_sizes(args, &[], settings, &mut held.borrow_mut()),
             )
         },
         |(args, _)| {
             crate::report::archive::strategy::StrategyExport::later_search(&mut args.strategy)
         },
         |(args, settings), outputs| {
-            let database = opened.take();
-            search_formats_database(args, query_records, query_end, settings, database, outputs)
+            search_formats_database(
+                args,
+                query_records,
+                query_end,
+                settings,
+                &mut held.borrow_mut(),
+                outputs,
+            )
         },
     )
 }
 
-/// `run_local_database` of the formats of one search, which takes the database's opening made
-/// before (`opened`, `open_search_database`).
+/// `run_local_database` of the formats of one search, which reads the call's database (`held`,
+/// `open_search_database`).
 fn search_formats_database(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    opened: Option<crate::algorithm::common::database::OpenedDatabase>,
+    held: &mut HeldTblastx,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -1793,18 +1810,27 @@ fn search_formats_database(
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |args, outputs| search_database(args, query_records, query_end, settings, opened, outputs),
+        |args, outputs| {
+            search_database(
+                args,
+                query_records,
+                query_end,
+                settings,
+                &mut *held,
+                outputs,
+            )
+        },
     )
 }
 
-/// `run_local_database` from the taxid or seqid list on, with the database's opening made before
-/// (`opened`, `open_search_database`).
+/// `run_local_database` from the taxid or seqid list on, reading the call's database (`held`,
+/// `open_search_database`), to which the search gives it back.
 fn search_database(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
     query_end: &crate::api::QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    opened: Option<crate::algorithm::common::database::OpenedDatabase>,
+    held: &mut HeldTblastx,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
@@ -1822,16 +1848,18 @@ fn search_database(
         check_ncbi_options(&args, &output_choices(outputs, &args)?, outputs.diagnostics)?;
     args.report_counts = counts;
     args.html_links = html_links;
-    let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, opened)?
+    let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, &mut *held)?
         .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    search(
+    let searched = search(
         args,
         query_records,
         query_end.reading(),
         query_range,
         SubjectSource::Database(&database),
         outputs,
-    )
+    );
+    held.give_back(database);
+    searched
 }
 
 /// Each requested format as NCBI parses `-outfmt` before its option handlers run, and LOSAT's
@@ -2160,7 +2188,9 @@ fn search_after_formatter(
         observer.queries_begin();
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173
-    write_pairwise_prologs(outputs, &args, &run_subjects.shown)?;
+    crate::report::query_warnings::unsaved(args.archive.as_ref(), || {
+        write_pairwise_prologs(outputs, &args, &run_subjects.shown)
+    })?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-275
     // The loop's batch sizes: the running application's fixed size, or BLASTN's application's,
     // read here, after the prolog and before any query is read, where a value of its environment
@@ -2239,6 +2269,7 @@ fn search_after_formatter(
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
     crate::utils::threading::with_search_pool(args.num_threads, "tblastx", |pool| {
+        let _letters = crate::algorithm::tblastx::translation::XWindowLettersOfRun;
         run_in_pool(
             args,
             &QueryRuns {
@@ -2494,53 +2525,29 @@ fn db_total_length(subjects: &ShownSubjects<'_>) -> i64 {
 /// loop takes them (`make_formatter`, `run_in_pool`): its fixed size, or BLASTN's application's
 /// (`blastn_app_batch_sizes`) over the database's total (a database's `Int8`; the subject
 /// records `subjects` through the `int` of the formatter's scan mode, `db_total_length`).
+/// The database's total is read from the call's database `held` (`HeldTblastx::total_length`;
+/// none for fixed sizes, which read none): the database that a search of the call opened, else an
+/// opening made for it, which the call's first search takes (`open_search_database`), so a call
+/// opens its database once, as BLASTN's (`blastn::blast_engine::QueryBatchSizes::of_database`).
 pub(crate) fn library_batch_sizes(
     args: &TblastxArgs,
     subjects: &[FastaRecord],
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldTblastx,
 ) -> Result<LoopBatchSizes> {
-    library_batch_sizes_opened(args, subjects, settings).map(|(sizes, _)| sizes)
-}
-
-/// `library_batch_sizes` and the opening of the database whose total BLASTN's application read
-/// for them (`common::database::open_for_total`, the reports' total, `names_total_length`, with
-/// the names' masks where the search has a database mask; `None` for fixed sizes and for the
-/// subject records, which open none), which the search takes (`open_search_database`): a call
-/// opens its database once, as BLASTN's (`blastn::blast_engine::QueryBatchSizes::
-/// of_opened_database`).
-fn library_batch_sizes_opened(
-    args: &TblastxArgs,
-    subjects: &[FastaRecord],
-    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
-) -> Result<(
-    LoopBatchSizes,
-    Option<crate::algorithm::common::database::OpenedDatabase>,
-)> {
     if let Some(size) = args.app().fixed_query_batch_size() {
-        return Ok((
-            LoopBatchSizes::Fixed(crate::blastinput::app::query_batch_size(size)?),
-            None,
+        return Ok(LoopBatchSizes::Fixed(
+            crate::blastinput::app::query_batch_size(size)?,
         ));
     }
-    let (total_length, opened) = match args.database_name() {
-        Some(name) => {
-            let (total_length, opened) = crate::algorithm::common::database::open_for_total(
-                &name,
-                crate::seqdb::SeqType::Nucleotide,
-                settings,
-                args.db_mask.option().is_some(),
-            );
-            (total_length, Some(opened))
-        }
-        None => (
-            i64::from(crate::blastinput::seq_range::subject_letters(
-                args.subject_loc.as_deref(),
-                subjects,
-            )? as i32),
-            None,
-        ),
+    let total_length = match args.database_name() {
+        Some(name) => held.total_length(&name, settings, args.db_mask.option().is_some()),
+        None => i64::from(crate::blastinput::seq_range::subject_letters(
+            args.subject_loc.as_deref(),
+            subjects.iter().map(|record| record.seq().len()),
+        )? as i32),
     };
-    Ok((blastn_app_batch_sizes(total_length)?, opened))
+    blastn_app_batch_sizes(total_length)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-273
@@ -2610,7 +2617,8 @@ fn write_pairwise_prologs(
     args: &TblastxArgs,
     subjects: &ShownSubjects<'_>,
 ) -> Result<()> {
-    for format in outputs.formats.iter_mut() {
+    let (first, later_search) = (outputs.lead(), outputs.later_search());
+    for (index, format) in outputs.formats.iter_mut().enumerate() {
         if format.refusal.refused() {
             continue;
         }
@@ -2622,7 +2630,11 @@ fn write_pairwise_prologs(
                 args.tabular_taxdb.unwrap_or(false),
                 args.app().ncbi_name(),
                 &mut format.sink,
-                &mut *outputs.diagnostics,
+                &mut crate::api::local_blast::run_part_stderr(
+                    (&mut outputs.later_warnings, index, later_search),
+                    Some(index) == first,
+                    &mut *outputs.diagnostics,
+                ),
             )?;
         } else if report::output_format(format.outfmt).is_pairwise() {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
@@ -3103,8 +3115,8 @@ fn write_tblastx_outputs(
     let unsearched: Vec<bool> = run.searched.iter().map(|&searched| !searched).collect();
     // The warnings of each query are written before its report, once, with the first format
     // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the format's
-    // standard error (the diagnostics, or a later format's receiver where the caller gives one)
-    // at every format.
+    // standard error (the diagnostics, or a later format's receiver, or nowhere where the caller
+    // gives none) at every format.
     // A format whose batches prefetch by the other answer than the call's first format's (the
     // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
     // neither the prefetch's (`lead_posts`) nor those of the reads one by one
@@ -3174,7 +3186,7 @@ fn write_tblastx_outputs(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (
                 output_format == report::TblastxOutputFormat::Archive,
@@ -3210,7 +3222,8 @@ fn write_tblastx_outputs(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(run.title_decodes));
             let of = (first.is_some(), by_other[format_index]);
@@ -4296,7 +4309,7 @@ fn check_found_queries(
         std::ops::Range<usize>,
     ),
     ordered: &[super::TblastxHsp],
-    prefetch_format: crate::algorithm::common::database::PrefetchFormat,
+    loads_format: crate::algorithm::common::database::PrefetchFormat,
 ) -> Result<Option<anyhow::Error>> {
     let query_scopes = reports.query_scopes.borrow();
     let scopes = query_scopes.as_ref();
@@ -4410,6 +4423,8 @@ fn check_found_queries(
     let other_batches = crate::report::query_bioseq::OtherBatches {
         record: &other_record,
         letters: &other_letters,
+        load_throws: &|_, _| false,
+        domain: &crate::report::query_bioseq::no_domain,
     };
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`): the ids,
     // then the rows of these formats.
@@ -4442,7 +4457,7 @@ fn check_found_queries(
             }),
             database.oid_map(),
             &queries,
-            super::super::database::parsed_shown(&formats, prefetch_format, reports.prefetch_limit),
+            super::super::database::parsed_shown(&formats, loads_format, reports.prefetch_limit),
             &mut reports.seen.borrow_mut(),
             &run,
             database.program,
@@ -4478,8 +4493,8 @@ type ParsedRecords = Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>;
 /// query with other contents, resolved once the batch whose first searched query is `start` has
 /// joined the run's scope (`query_batch::SubjectFinds::resolve`, for the reports `formats`):
 /// LOSAT's refusal where NCBI cannot place such a find or LOSAT's writer does not write it, else
-/// the records found. Empty, with nothing made or looked up, where no read found a record as
-/// another (`IdScope::differs`): an ordinary run, a `-db` search. The scope's numbers are the
+/// the records found. Empty, with nothing made or looked up, where the reads give it nothing to
+/// judge (`IdScope::resolves`): an ordinary run, a `-db` search. The scope's numbers are the
 /// run's input records (`input_records`); the records' parsed ids (`parsed`) are made once.
 fn resolve_subject_finds(
     args: &TblastxArgs,
@@ -4493,7 +4508,7 @@ fn resolve_subject_finds(
     else {
         return Ok(Default::default());
     };
-    if !scope.differs() {
+    if !scope.resolves() {
         return Ok(Default::default());
     }
     let query_scopes = reports.query_scopes.borrow();
@@ -4528,7 +4543,7 @@ fn resolve_subject_finds(
         crate::blastinput::query_batch::SubjectFinds::resolve(
             scope,
             scopes.of_query(start),
-            scopes.read_items(),
+            (scopes.read_items(), &|a, b| scopes.judged_together(a, b)),
             parsed.iter().enumerate().filter_map(|(index, subject)| {
                 Some((u32::try_from(index).ok()?, subject.as_deref()?))
             }),
@@ -4903,11 +4918,18 @@ fn batch_matrix_error(
 /// prefetch does not stop. A part of `run_batch_loop`, whose length the function size limit caps.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
-fn read_batch_titles(
+fn read_batch_titles<'s>(
     args: &TblastxArgs,
     database: &super::super::database::TblastxDatabase,
-    (batch, start, title_prefetch): (&mut TblastxBatch, usize, bool),
-    reports: &BatchReports<'_>,
+    (batch, start, title_reads): (
+        &mut TblastxBatch,
+        usize,
+        crate::algorithm::common::database::TitleReads,
+    ),
+    (reports, scope): (
+        &BatchReports<'_>,
+        &'s dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'s>,
+    ),
     outputs: &mut ReportOutputs<'_>,
     done: &mut SearchedBatches,
     warnings: &mut [Posts],
@@ -4928,12 +4950,13 @@ fn read_batch_titles(
         aligned,
     );
     let ordered = batch.hits.as_slice();
+    let mut subjects = crate::algorithm::common::database::BatchSubjects::default();
     let read = super::super::database::read_titles(
         database,
         ordered,
         start,
         earlier,
-        &mut reports.titles.borrow_mut(),
+        (&mut reports.titles.borrow_mut(), &mut subjects),
     );
     // NCBI's reads of the titles where it makes the batch's Seq-aligns: each run of HSPs
     // of one query and subject is one Seq-align set's subject, in `read_titles`' order.
@@ -4965,7 +4988,13 @@ fn read_batch_titles(
             // (`run_batch_loop`).
             // Whether the batch posted it on the diagnostics (not for the archive alone).
             let utf8_posted = utf8.as_ref().is_some_and(Posts::has_text);
-            let titled = match database.batch_title_parts(aligned(), utf8_posted, title_prefetch) {
+            let titled = database.batch_title_parts(
+                aligned(),
+                utf8_posted,
+                (title_reads, subjects.listed(), &reports.titles.borrow()),
+                &crate::algorithm::common::database::LoadScope::new(args.parse_deflines, scope),
+            );
+            let titled = match titled {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };
@@ -5143,6 +5172,17 @@ fn read_batch_reported(
     }
 }
 
+/// The scope of the batch of the input records `batch` of `records`, whose first searched query is
+/// `query`, as the loads of its titles ask it: the run's scopes `run` where they hold it
+/// (`ScopeQueries::of_scopes`), else of `grown`, in outfmt 5 (`xml`) one index of the run.
+fn loads_scope<'a>(
+    (run, query): (Option<&'a QueryScopes>, usize),
+    (grown, xml): (&'a crate::blastinput::query_batch::GrownScope, bool),
+    (records, batch): (&[FastaRecord], std::ops::Range<usize>),
+) -> ScopeQueries<'a> {
+    ScopeQueries::of_scopes(run, query, || grown.of_batch(xml, records, batch))
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take` (or searches it with `search_records`: the set-up of a refused batch, NCBI's
 /// view of a batch, `BatchReports::note_repeats`), and writes the reports: each batch's when
@@ -5196,21 +5236,17 @@ fn run_batch_loop(
     });
     // The first format, whose prefetch each batch asks (`database::prefetch_format`).
     let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
-    // Whether a batch's prefetch loads the subjects where LOSAT writes the title reads.
-    let title_prefetch =
-        super::super::database::titles_prefetched(&outputs.formats, prefetch_limit);
+    // What the reports read of the subjects' titles (`read_batch_titles`).
+    let title_reads = super::super::database::title_reads(&outputs.formats, prefetch_limit);
     // The query records that NCBI's scope holds at the prefetch of the batch of the input records
-    // `input` (`shared::PrefetchQueries`, made only where the batch stops): those that NCBI's
-    // reader added for the batch (the records that `-query_loc` drops included, numbered in the
-    // run, `FastaRecord::local_id`), and in outfmt 5, whose scope the formatter keeps
-    // (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those of the batches before.
+    // `input` (`shared::PrefetchQueries`, made only where the batch stops; `scope_of_input`,
+    // `ResetScopeHistory` cited at `shared::stop_lookup_unsure`).
     let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
         outputs.formats.iter().map(|format| format.outfmt),
     );
-    let batch_scope = |input: std::ops::Range<usize>| {
-        let input = if xml_scope { 0..input.end } else { input };
-        crate::blastinput::query_batch::index_of_shown_records(&query_runs.input_records[input])
-    };
+    let batch_scope = |input| scope_of_input(xml_scope, query_runs.input_records, input);
+    // The same as the loads of the batch's titles ask it (`loads_scope`).
+    let grown = crate::blastinput::query_batch::GrownScope::default();
     // Whether the first format writes the texts of the subjects that a query's report reads one
     // by one where it reads each (`ReportFormat::places_subject_reads`).
     let first_report = outputs
@@ -5629,11 +5665,15 @@ fn run_batch_loop(
         let mut query_fetches: Vec<Vec<u8>> = Vec::new();
         let mut title_loads = Ok(Posts::default());
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
+            let run_scopes = query_scopes.borrow();
             title_loads = read_batch_titles(
                 args,
                 database,
-                (&mut batch, start, title_prefetch),
-                reports,
+                (&mut batch, start, title_reads),
+                (reports, &|| {
+                    let input = (query_runs.input_records, input_start..input_end);
+                    loads_scope((run_scopes.as_ref(), start), (&grown, xml_scope), input)
+                }),
                 outputs,
                 &mut done,
                 &mut warnings,
@@ -5670,6 +5710,7 @@ fn run_batch_loop(
         }
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();
+            let loads_format = super::super::database::loads_format(&outputs.formats);
             // The refusals made now (`-parse_deflines` ids, `qseq` past the found query) come
             // after the reports of the batches before (`refused!`, D-SO-5); a generated id's is
             // held until after the batch's prefetch (`found_refusal`, below).
@@ -5699,7 +5740,7 @@ fn run_batch_loop(
                     input_start..input_end,
                 ),
                 ordered,
-                prefetch_format,
+                loads_format,
             ));
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report
@@ -5759,6 +5800,11 @@ fn run_batch_loop(
                         }
                     }
                 }};
+            }
+            if !run_loads.ended() {
+                let batch = (&outputs.formats[..], start..end);
+                let scope = || batch_scope(input_start..input_end);
+                refused!(reports.refuse_later_stop(database, batch, ordered, &scope));
             }
             if prefetches && !run_loads.ended() && (taxdb_found || database.parsed_seqids()) {
                 if let Err(error) = (|| -> Result<()> {
@@ -6026,39 +6072,12 @@ fn run_batch_loop(
             }
             return Err(crate::report::blast_xml::matrix::unsupported_score_matrix());
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2815-2821
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:197-201,221
-        // The warnings of a query come with its report (`PrintOneResultSet`), before its
-        // preamble (`QueryWarnings`), the messages of its result (`blast_xml::query_messages`):
-        // those of its set-up, and the message of a batch that is not searched.
-        if result_warnings || keeps_later {
-            let scopes = query_scopes.borrow();
-            for (offset, query) in batch_queries.iter().enumerate() {
-                let index = start + offset;
-                let repeat = QueryScopes::repeat(scopes.as_ref(), index);
-                if batch.searched
-                    && !reports.filtered_empty
-                    && !query.seq().is_empty()
-                    && repeat.is_none()
-                {
-                    continue;
-                }
-                let messages = super::super::blast_xml::query_messages(
-                    query,
-                    repeat,
-                    batch.searched,
-                    reports.filtered_empty,
-                );
-                let text = crate::report::query_warnings::query_warning(
-                    reports.args.app().ncbi_name(),
-                    reports.args.first_query_ordinal + input.ordinal(index),
-                    query,
-                    &messages,
-                );
-                warnings[index].query_result_lines(&text, result_warnings, keeps_later);
-            }
-        }
+        reports.warn_batch_queries(
+            (batch_queries, start, batch.searched),
+            (result_warnings, keeps_later),
+            outputs,
+            &mut warnings,
+        );
         // The texts of the first format's fetches one by one are its own, as its result
         // warnings (`Posts::first_format`).
         for (offset, messages) in query_fetches.into_iter().enumerate() {
@@ -6249,6 +6268,89 @@ struct BatchReports<'a> {
 }
 
 impl BatchReports<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2815-2821
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:197-201,221
+    /// Adds the warnings of each query of the batch `queries`, whose first is the run's searched
+    /// query `start`, to the query's posts (`warnings`, the run's), and hands its messages to the
+    /// caller's observer (`FormatObserver::search_messages`), whichever formats the call writes.
+    /// The warnings of a query come with its report (`PrintOneResultSet`), before its preamble
+    /// (`QueryWarnings`), the messages of its result (`blast_xml::query_messages`): those of its
+    /// set-up, and the message of a batch that is not searched (`searched`).
+    fn warn_batch_queries(
+        &self,
+        (queries, start, searched): (&[FastaRecord], usize, bool),
+        (result_warnings, keeps_later): (bool, bool),
+        outputs: &mut ReportOutputs<'_>,
+        warnings: &mut [Posts],
+    ) {
+        if !result_warnings && !keeps_later && outputs.observer.is_none() {
+            return;
+        }
+        let scopes = self.query_scopes.borrow();
+        for (offset, query) in queries.iter().enumerate() {
+            let index = start + offset;
+            let repeat = QueryScopes::repeat(scopes.as_ref(), index);
+            let messages = match searched
+                && !self.filtered_empty
+                && !query.seq().is_empty()
+                && repeat.is_none()
+            {
+                true => Vec::new(),
+                false => super::super::blast_xml::query_messages(
+                    query,
+                    repeat,
+                    searched,
+                    self.filtered_empty,
+                ),
+            };
+            // The query's index among the searched queries of the run, as `query_stats`'.
+            if let Some(observer) = outputs.observer.as_deref_mut() {
+                observer.search_messages(
+                    index,
+                    crate::report::query_warnings::search_messages(&messages),
+                );
+            }
+            if messages.is_empty() || !(result_warnings || keeps_later) {
+                continue;
+            }
+            let text = crate::report::query_warnings::query_warning(
+                self.args.app().ncbi_name(),
+                self.args.first_query_ordinal + self.query_runs.input.ordinal(index),
+                query,
+                &messages,
+            );
+            warnings[index].query_result_lines(&text, result_warnings, keeps_later);
+        }
+    }
+
+    /// LOSAT's refusal of the batch of the searched queries `span`, whose reported hits are
+    /// `ordered`, where a later format of `formats` stops at its prefetch and the first goes on
+    /// (`database::refuse_later_stop`); `scope` makes the batch's query records.
+    fn refuse_later_stop(
+        &self,
+        database: &super::super::database::TblastxDatabase,
+        (formats, span): (
+            &[crate::api::local_blast::FormatOutput<'_>],
+            std::ops::Range<usize>,
+        ),
+        ordered: &[super::TblastxHsp],
+        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    ) -> Result<()> {
+        if formats.len() < 2 {
+            return Ok(());
+        }
+        let seen = self.seen.borrow();
+        super::super::database::refuse_later_stop(
+            database,
+            (formats, self.prefetch_limit),
+            ordered,
+            &self.titles.borrow(),
+            &crate::algorithm::common::database::PrefetchQueries::new(span.start, None, scope)
+                .finding(seen.numbered_from(0), span),
+        )
+    }
+
     /// Notes the finds of the batch just resolved whose found query's Bioseq the archive writes
     /// (`SubjectFinds::archived`, `archived`).
     fn note_archived(&self, finds: &crate::blastinput::query_batch::SubjectFinds) {
@@ -6382,11 +6484,11 @@ impl BatchReports<'_> {
                     .iter()
                     .map(|format| report::output_format(format.outfmt))
                     .collect();
-                // The first format, whose prefetch the batches ask (`database::prefetch_format`).
-                let prefetch_format = super::super::database::prefetch_format(&outputs.formats);
+                // The format whose prefetch the reports' loads take (`database::loads_format`).
+                let loads_format = super::super::database::loads_format(&outputs.formats);
                 let shown = super::super::database::parsed_shown(
                     &formats,
-                    prefetch_format,
+                    loads_format,
                     self.prefetch_limit,
                 );
                 // The queries of each batch (`done.spans`, in the numbering of `hits`), whose
@@ -6416,7 +6518,7 @@ impl BatchReports<'_> {
                         &self.lengths.borrow(),
                         *stream,
                     ),
-                    (shown, prefetch_format, &found_writers(&formats, false)),
+                    (shown, loads_format, &found_writers(&formats, false)),
                     (
                         super::super::database::after_throw(
                             outputs.formats.iter().map(|format| format.outfmt),
@@ -7084,6 +7186,8 @@ fn search_query_batch<S: TbxScore>(
         lookup,
         x_pair_par_batch,
     );
+    // The workers' offset pairs, read by the reference frame loop only, as their diagonal tables.
+    let x_worker_offset_pairs = x_seed_batch.worker_table_cells(offset_pairs_len);
 
     let contexts_ref = &contexts;
 
@@ -7298,7 +7402,7 @@ fn search_query_batch<S: TbxScore>(
             s_frames,
             s_frames_preliminary_owned,
             x_db_mask,
-        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize) {
+        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize, parallel_pool) {
             Ok(Some(made)) => made,
             Ok(None) => {
                 subject_emit.emit(st, s_idx);
@@ -7382,12 +7486,12 @@ fn search_query_batch<S: TbxScore>(
         // subject, whose ambiguous bases NCBI replaced by compatible bases drawn from
         // `CRandom` (`preliminary_subject_bases`); the re-evaluation and the identities
         // read the frames of the ncbi4na subject (`s_frames`, ambiguous codons are X).
-        let s_frames_preliminary: &[QueryFrame] =
+        let s_frames_preliminary: &[OwnedFrame] =
             s_frames_preliminary_owned.as_deref().unwrap_or(&s_frames);
         // The frames the HSP lists of the seed stage index (`get_ungapped_hsp_list`, the frame
         // bases of the first linking call): only their number and lengths are read, which the
         // frames of the letters and the preliminary frames share.
-        let s_frames_listed: &[QueryFrame] = if x_letter_frames_later {
+        let s_frames_listed: &[OwnedFrame] = if x_letter_frames_later {
             s_frames_preliminary
         } else {
             &s_frames
@@ -7436,7 +7540,7 @@ fn search_query_batch<S: TbxScore>(
         // EXPERIMENT (PAIRPAR), dispatch points 2 and 3 (per subject): the unit path, when the
         // batch has one, takes the subject and fills `combined_ungapped_hits`, and the frame loop
         // gets no frame; the units stage ends in it (`subject_prep::run_unit_path`).
-        let s_frames_preliminary: &[QueryFrame] = subject_prep::run_unit_path(
+        let s_frames_preliminary: &[OwnedFrame] = subject_prep::run_unit_path(
             &subject_prep::UnitPathArgs {
                 s_frames_preliminary,
                 s_frames_listed,
@@ -7456,6 +7560,7 @@ fn search_query_batch<S: TbxScore>(
                 extensions: statistics.word_finder_cx.extensions,
             },
             x_units_stage,
+            &mut st.x_taker,
             &mut x_lap,
             &mut x_pipe_seed,
             &mut combined_ungapped_hits,
@@ -7601,12 +7706,12 @@ fn search_query_batch<S: TbxScore>(
         // A subject with ambiguous bases gets the frames of its letters here, after its
         // preliminary frames were freed, when HSPs are left for the re-evaluation (none are read
         // otherwise).
-        let x_letter_frames: Vec<QueryFrame>;
-        let (s_frames, s_frames_report): (&[QueryFrame], &[QueryFrame]) = if x_letter_frames_later {
+        let x_letter_frames: Vec<OwnedFrame>;
+        let (s_frames, s_frames_report): (&[OwnedFrame], &[OwnedFrame]) = if x_letter_frames_later {
             x_letter_frames = if prelinked_ungapped_hits.is_empty() {
                 Vec::new()
             } else {
-                match subjects.x_letter_frames(s_idx, &db_code, x_kept.take()) {
+                match subjects.x_letter_frames(s_idx, &db_code, x_kept.take(), parallel_pool) {
                     Ok(frames) => frames,
                     Err(error) => {
                         x_read_failure.fail(s_idx, error);
@@ -7701,7 +7806,7 @@ fn search_query_batch<S: TbxScore>(
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
             ))]
             parallel_pool,
-            offset_pairs_len,
+            offset_pairs_len: x_worker_offset_pairs,
             x_worker_diag_cells,
             window,
             sc,
@@ -7776,7 +7881,7 @@ fn search_query_batch<S: TbxScore>(
         good_init_extends: extensions.load(AtomicOrdering::Relaxed),
         fetched_utf8: fetch_excluded
             .as_ref()
-            .and_then(crate::algorithm::common::database::FetchExcluded::take_utf8),
+            .and_then(|excluded| excluded.take_utf8(None)),
     })
 }
 

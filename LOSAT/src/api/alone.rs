@@ -464,10 +464,10 @@ struct SharedPosts {
 /// The call's observer in its shared search (`ReportOutputs::search_formats_alone`): every event
 /// passed on, the events of each format's rows and headings counted by its place (`counts`), which
 /// a diverged format's run alone skips (`AloneObserver`), and the search's own events (its
-/// queries' statistics, subjects, rounds: no format's) counted (`shared`), which the runs alone
-/// give the observer after those (`Given`). A count, not the bytes written: a held run (BLASTX's
-/// `blast_xml::HeldFormats`) gives its events before its bytes reach their sinks, and drops a
-/// diverged format's bytes with the hold.
+/// queries' statistics and messages, subjects, rounds: no format's) counted (`shared`), which the
+/// runs alone give the observer after those (`Given`). A count, not the bytes written: a held run
+/// (BLASTX's `blast_xml::HeldFormats`) gives its events before its bytes reach their sinks, and
+/// drops a diverged format's bytes with the hold.
 struct CountedObserver<'o> {
     observer: &'o mut (dyn FormatObserver + Send),
     counts: Vec<usize>,
@@ -506,6 +506,15 @@ impl FormatObserver for CountedObserver<'_> {
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
         self.shared += 1;
         self.observer.query_stats(q_idx, stats);
+    }
+
+    fn search_messages(
+        &mut self,
+        q_idx: usize,
+        messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+        self.shared += 1;
+        self.observer.search_messages(q_idx, messages);
     }
 
     fn queries_begin(&mut self) {
@@ -638,6 +647,16 @@ impl FormatObserver for AloneObserver<'_> {
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
         if self.after_given() {
             self.observer.query_stats(q_idx, stats);
+        }
+    }
+
+    fn search_messages(
+        &mut self,
+        q_idx: usize,
+        messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+        if self.after_given() {
+            self.observer.search_messages(q_idx, messages);
         }
     }
 
@@ -1081,7 +1100,7 @@ impl<'a> ReportOutputs<'a> {
                             inner: &mut **writer,
                             mark,
                         }),
-                        Some((side.counting(given.clone()), given)),
+                        Some((side.counting(given.clone(), Default::default()), given)),
                     )
                 }
                 OutputSink::File(path) => SharedSink::File(path),
@@ -1960,6 +1979,14 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.query_stats(q_idx, stats);
     }
 
+    fn search_messages(
+        &mut self,
+        q_idx: usize,
+        messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+        self.observer.search_messages(q_idx, messages);
+    }
+
     fn queries_begin(&mut self) {
         self.observer.queries_begin();
     }
@@ -2064,13 +2091,14 @@ impl ReportOutputs<'_> {
     /// alone too (finding L1 of round 9 of PR #2426's review). A line that one format's run wrote
     /// in the first search (`LaterPosts::copies`) is no such match (`Posted::leave_out`: NCBI's
     /// warning of a UTF8String header at outfmt 5's prefetch, which the later search's formats
-    /// post at its read); the later search's diagnostics hold no such line where the caller has receivers
-    /// (`later_receivers`). Where it has none the later search's posts without a match (also a
-    /// later format's writer's own lines and the archive's posts) follow the first search's in the
-    /// call's diagnostics. Its `-html` posts come after them. The hit list and the observer's
-    /// events, each query's statistics among them (`FormatObserver::query_stats`), are those of the
-    /// search of the formats of one batch's scope, whose rows they mark. Each format's refusal is
-    /// its own search's. The search of the call's first format runs first. Of the errors with which
+    /// post at its read); the later search's diagnostics hold no such line where the caller has
+    /// receivers (`later_receivers`). Where it has none the later search's posts without a match go
+    /// nowhere, as every later format's own lines (`LaterReceivers::dropped`), but where the first
+    /// search's first written format stopped, as above. Its `-html` posts come after them. The hit
+    /// list and the observer's events, each query's statistics among them
+    /// (`FormatObserver::query_stats`), are those of the search of the formats of one batch's
+    /// scope, whose rows they mark. Each format's refusal is its own search's. The search of the
+    /// call's first format runs first. Of the errors with which
     /// its two searches fail the call, each at its own first check that refuses one of its formats,
     /// the call fails with the one of the lowest place (`SpanCalls`): an error of the first search
     /// where no format of the later one that fails the call comes before it (the later search does
@@ -2204,9 +2232,6 @@ impl ReportOutputs<'_> {
                         receiver.append(posts);
                     }
                 }
-                if !first_stopped {
-                    new.clear();
-                }
                 if later && !later_stopped {
                     let of_first = new_posts(&later_lines, &first_copy);
                     for (at, receiver) in receivers.iter_mut().enumerate().take(run_span.len()) {
@@ -2221,6 +2246,11 @@ impl ReportOutputs<'_> {
                     }
                 }
             }
+            // They are lines of every format's run where the first search's first format stopped, else
+            // of the later search's formats alone: the call's diagnostics are its first format's.
+            if !first_stopped {
+                new.clear();
+            }
             match later {
                 false => first_copy.leave_out(warnings.iter().flat_map(LaterPosts::copies)),
                 true => {
@@ -2233,9 +2263,9 @@ impl ReportOutputs<'_> {
     }
 
     /// The later search's posts that the call's diagnostics take after the first search's: `new`,
-    /// those that do not repeat one of the first's (`new_posts`; none where its formats' receivers
-    /// have them, `search_apart`), then its `-html` posts `posts`, which go to the call's receiver
-    /// of them where it has one (`html_posts`).
+    /// those that do not repeat one of the first's (`new_posts`; none, `search_apart`, but where
+    /// the first search's first written format stopped), then its `-html` posts `posts`, which go
+    /// to the call's receiver of them where it has one (`html_posts`).
     fn later_lines(
         diagnostics: &mut (dyn Write + Send),
         html_posts: &mut Option<&mut (dyn Write + Send)>,

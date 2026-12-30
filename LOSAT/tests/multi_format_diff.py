@@ -14,10 +14,11 @@ alignment query with `-query`, strategy files, standard input, a run directory `
 settings, devices, side files) is not run (`not_run`) and counted by reason in the summary; the deltablast cells
 are not run at all (`api::Program` refuses it). Each cell runs the lists of `LISTS` whose formats all apply to
 it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11; the cells
-of the family hlb also run `RECORD_SET_LISTS`. Two
-scope cases of the line's item (a) are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
-(both orders, lists with outfmt 5 beside another format) and queries that repeat an id across batches, with
-and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx.
+of the family hlb also run `RECORD_SET_LISTS` and `NO_PREFETCH_FIRST_LISTS`. Three
+scope cases are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
+(both orders, lists with outfmt 5 beside another format), queries that repeat an id across batches, with
+and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx (both of the line's item (a)), and the
+split records of two databases for blastn, tblastx and blastx (`SPLIT_DATABASES`).
 
 Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in one call):
   EQUAL           alone rc 0, multi rc 0, the multi stream equals the alone stream (SAM: but for the @PG CL tag)
@@ -180,11 +181,22 @@ RECORD_SET_LISTS = [
     ("0", TAXIDS_TABLE),
     ("15", "7", TAXIDS_TABLE),
 ]
+# The lists of the cells of the family hlb and of `SPLIT_DATABASES` whose first format prefetches no sequence and reads
+# none (`blastdb::PrefetchFormat`), before one that does both (line DBID hlb-mix5-scope): the later format reads the
+# records of its own run's loads, with the prefetch.
+NO_PREFETCH_FIRST_LISTS = [("8", "6"), ("11", "6"), ("8", "5")]
+# Outfmt 5, whose scope is the run's, beside a table, whose scope is a query batch's.
+RUN_SCOPE_LISTS = [("5", "6"), ("6", "5"), ("5", "7")]
+# Two databases of one accession, by program: the record that a query batch writes for the second one's sequence is the
+# first one's where that batch loads it (the shape O2 of the family hlb, whose rows have no cell of these programs).
+SPLIT_DATABASES = {"blastn": ("xnN", "vnN"), "tblastx": ("xnN", "vnN"), "blastx": ("xpP", "vpP")}
 # Lines of warnings that a program posts, each whole.
 OWN_WARNINGS = re.compile(rb"(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\] [^\n]*\n)+")
 # Lines of warnings and of numbered error posts (`Error: (803.7) ...`) before a run's own error, which follows them.
+# Each line matches in one way only (a numbered warning by its number, with or without `[program]` after it), so that a
+# match cannot try two ways for every line (CodeQL py/redos).
 POSTS_BEFORE_ERROR = re.compile(
-    rb"(?:(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\]|(?:Warning|Error): \(\d+\.\d+\)) [^\n]*\n)+(?=[^\n])")
+    rb"(?:(?:Warning: \[[a-z]+\]|(?:Warning|Error): \(\d+\.\d+\)) [^\n]*\n)+(?=[^\n])")
 TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
 STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
@@ -213,7 +225,7 @@ class Case:
     argv: list[str]
     env: dict[str, str]
     lists: list[tuple[str, ...]]
-    group: str = "manifest"  # `manifest`, or `scope` for the two cases of item (a)
+    group: str = "manifest"  # `manifest`, or `scope` for the cells of `scope_cases`
     # The cell's own formats (`--dump-web-argvs`, `--calls`): every format its rows have.
     owns: list[str] = field(default_factory=list)
     # LOSAT Web's calls to run (`--calls`, `web_calls`): (own format, call, list text).
@@ -297,7 +309,7 @@ def manifest_cases(env: dict[str, str], programs: set[str],
             stem = f"{stem}#{stems[stem]}"
         lists = lists_of(program, cell["formats"])
         if fixtures.row_family(row["row_id"]) == "hlb":
-            lists += [one for one in RECORD_SET_LISTS if one not in lists]
+            lists += [one for one in (*RECORD_SET_LISTS, *NO_PREFETCH_FIRST_LISTS) if one not in lists]
         if lists:
             argv = fixtures.search_argv(row)[:-2]
             cases.append(Case(stem, program, argv, fixtures.row_env(row, env), lists,
@@ -340,9 +352,33 @@ def formats_of(lists: list[tuple[str, ...]]) -> list[str]:
     return list(dict.fromkeys(format for one in lists for format in one))
 
 
+def split_cases(env: dict[str, str], work: Path, programs: set[str]) -> list[Case]:
+    """The cells of `SPLIT_DATABASES`: the letters of the two nucleotide databases' records as queries, in both orders,
+    in one batch with the prefetch, and in batches of one query with it and without (their files in `work`)."""
+    letters = ["".join((ENGINE / f"tests/db_search/multidb/{name}.fa").read_text().splitlines()[1:])
+               for name in SPLIT_DATABASES["blastn"]]
+    queries = [("nq1", letters[0]), ("nq2", letters[1])]
+    cases: list[Case] = []
+    for order, records in (("q12", queries), ("q21", queries[::-1])):
+        path = work / f"split_{order}.fna"
+        path.write_text(fasta(records))
+        for program, names in SPLIT_DATABASES.items():
+            if program not in programs:
+                continue
+            argv = ["-db", " ".join(f"tests/db_search/multidb/{name}" for name in names), "-query", str(path)]
+            batches = {"BATCH_SIZE": "1"}
+            for name, settings, lists in (
+                    ("onebatch", {}, NO_PREFETCH_FIRST_LISTS),
+                    ("batches", batches, NO_PREFETCH_FIRST_LISTS + RUN_SCOPE_LISTS),
+                    ("noprefetch", {**batches, "PRE_FETCH_SEQS_LIMIT": "1"}, RUN_SCOPE_LISTS)):
+                cases.append(Case(f"scope.split.{program}.{order}.{name}", program, argv, {**env, **settings},
+                                  lists, "scope", formats_of(lists)))
+    return cases
+
+
 def scope_cases(env: dict[str, str], work: Path, programs: set[str], mkdir: bool = False) -> list[Case]:
-    """The probe of x72c/r32/probe_before_bs60.log and the repeated-id queries (their files in `work`, made where
-    `mkdir`)."""
+    """The probe of x72c/r32/probe_before_bs60.log, the repeated-id queries and `split_cases` (their files in `work`,
+    made where `mkdir`)."""
     if mkdir:
         work.mkdir(parents=True, exist_ok=True)
     cases: list[Case] = []
@@ -379,7 +415,7 @@ def scope_cases(env: dict[str, str], work: Path, programs: set[str], mkdir: bool
             for batches, size in (("batches", {"BATCH_SIZE": "1"}), ("onebatch", {})):
                 cases.append(Case(f"scope.repeat.{program}.{find}.{batches}", program, argv, {**env, **size},
                                   repeat_lists, "scope", formats_of(repeat_lists)))
-    return cases
+    return cases + split_cases(env, work, programs)
 
 
 # --- runs -------------------------------------------------------------------------------------------

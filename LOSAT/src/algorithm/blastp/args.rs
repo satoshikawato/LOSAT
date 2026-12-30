@@ -464,6 +464,13 @@ pub struct BlastpArgs {
     // starts there (`api::run_batches`): a query's `Query_N` in the messages. 0 on the command
     // line, whose records are the whole input.
     pub first_query_ordinal: usize,
+    /// Whether these records are one query batch of a run (`api::run_batches`), which a later
+    /// batch may follow: the search notes what its prefetch loads for it (`SeqDb::prefetch_blobs`),
+    /// as a block of the block search before the last does (`BlastpReports::last_call`). No
+    /// argument of the command line sets this, as no later call asks where its run reads all its
+    /// titles in one call, and the search again of the batches before a failed one starts the
+    /// models of NCBI's caches again (`BlastpDatabase::restart_taxonomy`).
+    pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
     /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
@@ -598,6 +605,7 @@ impl BlastpArgs {
             gap_trigger: Default::default(),
             sum_stats: Default::default(),
             first_query_ordinal: Default::default(),
+            one_query_batch: Default::default(),
             batch_scope: Default::default(),
             psiblast_pssm: Default::default(),
             rps: Default::default(),
@@ -813,6 +821,8 @@ pub struct ResolvedBlastpArgs {
     pub inclusion_ethresh: f64,
     /// `BlastpArgs::first_query_ordinal`.
     pub first_query_ordinal: usize,
+    /// `BlastpArgs::one_query_batch`.
+    pub(crate) one_query_batch: bool,
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
@@ -892,8 +902,11 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
-    /// Program name for LOSAT's refusal messages: `"DELTABLAST"` during `deltablast`'s domain
-    /// search (`RpsSearch::domain_search`), otherwise `self.app.name()`.
+    /// Program name for LOSAT's refusal messages, the program the user ran: `"DELTABLAST"` in
+    /// `deltablast`'s domain search (`RpsSearch::domain_search`, an rpsblast call) and in the
+    /// domain sections of `-show_domain_hits`, which report its arguments
+    /// (`DeltaRun::domain_reports`), otherwise `self.app.name()`. A call's refusals take their
+    /// word from here.
     pub(crate) fn program_name(&self) -> &'static str {
         self.rps_search
             .as_deref()
@@ -1028,11 +1041,16 @@ impl ResolvedBlastpArgs {
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     /// The matrix that the reports count the positives with and show the middle line of: the
     /// formatter's, which is deltablast's `-matrix` for a domain section of `-show_domain_hits`
-    /// (`domain_formatter`; the domain search's own matrix is BLOSUM62), the search's otherwise.
+    /// (`domain_formatter`), the default BLOSUM62 for rpsblast (its formatter is made before the
+    /// database's `.aux` gives the search its matrix, `rps_hooks::take_scoring`), the search's
+    /// otherwise. Outfmt 5 and 13 to 16 count with the matrix of `shown_matrix_name`.
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:162-186
     pub(crate) fn shown_matrix(&self) -> ScoringMatrix {
-        self.domain_formatter
-            .as_deref()
-            .map_or(self.scoring.matrix, |formatter| formatter.matrix)
+        match self.domain_formatter.as_deref() {
+            Some(formatter) => formatter.matrix,
+            None if self.rps_search.is_some() => ScoringMatrix::Blosum62,
+            None => self.scoring.matrix,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -1855,6 +1873,7 @@ impl BlastpArgs {
             archive_share: None,
             strategy: self.strategy.clone(),
             first_query_ordinal: self.first_query_ordinal,
+            one_query_batch: self.one_query_batch,
             batch_scope: self.batch_scope.clone(),
             subject_finds: None,
             id_scope: self.id_scope.clone(),

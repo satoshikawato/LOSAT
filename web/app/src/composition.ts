@@ -11,6 +11,7 @@ import { Candidates } from './application/candidates';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
 import { CountsLoader } from './application/counts';
+import type { EngineDownloads } from './application/engine-downloads';
 import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
@@ -20,6 +21,7 @@ import { SelfTest } from './application/self-test';
 import { isToolRun } from './application/run-kept';
 import { SequenceFiles } from './application/sequence-files';
 import { SessionFiles } from './application/session-files';
+import { Store } from './application/store';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
 import type { Downloader } from './ports/download';
@@ -53,6 +55,8 @@ export interface App {
   readonly counts: CountsLoader;
   /** `Make database` on the Subject FASTA: a makeblastdb run whose database goes into the Database field (line WUX, WUX-1b). */
   readonly subjectDatabase: SubjectDatabase;
+  /** How much came of the engine file that the forms wait for, by the worker that downloads it. */
+  readonly engineDownloads: Store<EngineDownloads>;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
   /** The FASTA files of HSPs: "Download" in the Descriptions and the Alignments, and the candidates' (application/sequence-files.ts). */
@@ -87,7 +91,15 @@ export interface AppOptions {
 export function createApp(options: AppOptions = {}): App {
   let dataWorkerEnd: (error: Error) => void = () => undefined;
   const dataWorkerEnded = new Promise<Error>((resolve) => (dataWorkerEnd = resolve));
-  const data = startDataWorker((error) => dataWorkerEnd(error));
+  const engineDownloads = new Store<EngineDownloads>({});
+  const downloads = (change: EngineDownloads) => engineDownloads.set({ ...engineDownloads.get(), ...change });
+  const data = startDataWorker(
+    (error) => {
+      downloads({ data: undefined });
+      dataWorkerEnd(error);
+    },
+    (progress) => downloads({ data: progress }),
+  );
   // createFakeEngine is null exactly when ENGINE_ASSETS is not (build/reactors.ts).
   const engine: EngineGateway & ToolEngine =
     ENGINE_ASSETS === null
@@ -95,6 +107,10 @@ export function createApp(options: AppOptions = {}): App {
       : new WasmEngine({
           assets: ENGINE_ASSETS,
           control: data,
+          // The threaded module comes ahead of any search (loadAhead): no form waits for it.
+          onDownload: (module, progress) => {
+            if (module === 'serial') downloads({ engine: progress });
+          },
           ...(options.renewal === undefined ? {} : { renewal: options.renewal }),
           ...(options.onRuntimeEnd === undefined ? {} : { onRuntimeEnd: options.onRuntimeEnd }),
         });
@@ -262,6 +278,7 @@ export function createApp(options: AppOptions = {}): App {
     examples,
     counts,
     subjectDatabase,
+    engineDownloads,
     results,
     sequenceFiles,
     candidates,

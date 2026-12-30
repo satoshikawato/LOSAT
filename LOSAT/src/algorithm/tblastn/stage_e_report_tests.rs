@@ -6,6 +6,20 @@ use crate::api::local_blast::{FormatOutput, OutputSink};
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::utils::seg::SegParams;
 
+/// The formats whose reports make a title for a `-subject` record without one.
+#[test]
+fn the_formats_that_make_titles_are_pinned() {
+    for number in (0..=18).chain([20]) {
+        let formats = found_formats([number.to_string()]);
+        let writer = subject_found_writers(&formats).writers[0];
+        assert_eq!(
+            writer.makes_titles(),
+            matches!(number, 0..=5 | 13..=16 | 18),
+            "{number}"
+        );
+    }
+}
+
 // The reports that read no letters of the reported database sequences: a value read wrongly
 // here reaches `SubjectLetters::Lengths::nt`, which panics.
 #[test]
@@ -115,7 +129,7 @@ fn initial_tabular_oracle_bytes() {
     };
     let queries = read(query_path, "Query_", true);
     let subjects = read(full_subject_path, "Subject_", false);
-    let query_seqs: Vec<_> = queries.iter().map(|record| record.seq().to_vec()).collect();
+    let query_seqs: Vec<&[u8]> = queries.iter().map(|record| record.seq()).collect();
     let subject_seqs: Vec<&[u8]> = subjects.iter().map(|record| record.seq()).collect();
     let seg = SegParams::default();
     for mode in [0, 2] {
@@ -225,6 +239,7 @@ fn initial_tabular_oracle_bytes() {
                 identity_warned: 0,
                 filtered_empty: false,
                 pssm: false,
+                messages: None,
             },
             Default::default(),
             None,

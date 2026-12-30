@@ -19,7 +19,7 @@ use super::{
     merge_tblastx_subject_chunk_hits, sort_ungapped_hits_by_score_ncbi,
     tblastx_max_dbseq_len_for_run, tblastx_scan_chunk_size_for_run,
     ungapped_hits_is_sorted_by_score_ncbi, x_db_mask_calls, x_soft_subject_calls, DiagStruct,
-    OffsetPair, OneHitChunkMerge, QueryFrame, SubjectChunk, SubjectChunkStatus, SubjectSplitState,
+    OffsetPair, OneHitChunkMerge, OwnedFrame, SubjectChunk, SubjectChunkStatus, SubjectSplitState,
     Subjects, TblastxChunkScanResult, TbxScore, UngappedHit, DBSEQ_CHUNK_OVERLAP,
     TWO_HIT_CHUNK_MERGE_IS_DEFINED,
 };
@@ -71,8 +71,8 @@ pub(super) struct SubjectScan<'a> {
     pub(super) lookup_ref: &'a BlastAaLookupTable,
     pub(super) s_idx: usize,
     pub(super) s_len: usize,
-    pub(super) s_frames_preliminary: &'a [QueryFrame],
-    pub(super) s_frames_listed: &'a [QueryFrame],
+    pub(super) s_frames_preliminary: &'a [OwnedFrame],
+    pub(super) s_frames_listed: &'a [OwnedFrame],
     pub(super) is_long_sequence: bool,
     pub(super) collect_hsp_saving_stats: bool,
 }

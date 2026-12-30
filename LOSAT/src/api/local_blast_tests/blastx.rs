@@ -530,11 +530,10 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
             hits: None,
             observer: None,
         };
-        crate::api::local_blast::run_local_database_blastx(
-            args,
+        super::support::search_database_alone(
+            crate::cli::Commands::Blastx(args),
             &queries,
             &crate::api::QueryEnd::Input,
-            crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             &mut outputs,
         )
     };
@@ -546,12 +545,13 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
 }
 
 /// NCBI's posts of the bytes that a Seq-annot's stream replaces (outfmt 8 and 9: a `-parse_deflines`
-/// subject id with DEL, `#` in every Seq-align) reach the diagnostics at every format of one search,
-/// as a run of each format alone writes them, not only at the first format (review F1 of line NP
+/// subject id with DEL, `#` in every Seq-align) reach the diagnostics at the first format of a
+/// search, as its run alone writes them, and a later format's are its receiver's alone (none here:
+/// `OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`; review F1 of line NP
 /// M4a-1b2; NCBI 2.17.0 `blastx -subject -parse_deflines -outfmt 8`: `Error: (803.7) [blastx]
 /// Seq-annot.data.align.E.segs.std.E.ids.E.local.str` / `Bad char [0x7F] in string at line N`).
 #[test]
-fn every_seq_annot_format_posts_the_bytes_its_stream_replaces() {
+fn the_first_seq_annot_format_posts_the_bytes_its_stream_replaces() {
     // The unit of tests/db_search/seqannot/q2n_del.fa and the protein of its repeats.
     let query_path = temp_path("blastx_seqannot_query.fna");
     let subject_path = temp_path("blastx_seqannot_subject.faa");
@@ -582,11 +582,12 @@ fn every_seq_annot_format_posts_the_bytes_its_stream_replaces() {
     let (text, text_posts) = run(&["8"]);
     let (binary, binary_posts) = run(&["9"]);
     let (both, both_posts) = run(&["8", "9"]);
+    let (_, turned_posts) = run(&["9", "8"]);
     let has = |posts: &[u8], what: &[u8]| posts.windows(what.len()).any(|window| window == what);
     assert!(has(&text_posts, b"Error: (803.7) [blastx] Seq-annot.data.align.E.segs.std.E.ids.E.local.str\nBad char [0x7F] in string at line "));
     assert!(has(&binary_posts, b"Bad char [0x7F] in string at byte "));
     assert_eq!(both, [text[0].clone(), binary[0].clone()]);
-    assert_eq!(both_posts, [text_posts, binary_posts].concat());
+    assert_eq!((both_posts, turned_posts), (text_posts, binary_posts));
     let _ = std::fs::remove_file(&query_path);
     let _ = std::fs::remove_file(&subject_path);
 }

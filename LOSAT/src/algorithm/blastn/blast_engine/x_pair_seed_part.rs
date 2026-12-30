@@ -221,8 +221,8 @@ impl PartOut {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
 /// A fold's insert (`DiagHashTable::insert_memo`; with `LEAN`, LOSAT_X_FOLDLEAN, the same statements
 /// inlined, `insert_inl`). Without `MEMO` the table has no memo (LOSAT_X_DIAGLV2) and the insert
-/// does not test for one: `insert_plain`, the statements before that switch (with `LEAN` inlined,
-/// `insert_inl::<false>`). With partitions (`PT`) it also records
+/// does not test for one: `insert_history`, the statements before that switch (with `LEAN` inlined,
+/// `insert_inl` without `MEMO`). With partitions (`PT`) it also records
 /// the diagonal's bucket and, when the insert appended a cell, the seed's key with the cell's
 /// number in the partition's table.
 #[cfg(all(
@@ -283,11 +283,11 @@ pub(super) fn insert_t<const PT: bool, const LEAN: bool, const MEMO: bool, const
         );
         let occupancy = hash.occupancy;
         if LEAN {
-            hash.insert_inl::<MEMO>(diag, level, hit_len, hit_saved, s_off, window_size);
+            hash.insert_inl::<MEMO, true>(diag, level, hit_len, hit_saved, s_off, window_size);
         } else if MEMO {
             hash.insert_memo(diag, level, hit_len, hit_saved, s_off, window_size);
         } else {
-            hash.insert_plain(diag, level, hit_len, hit_saved, s_off, window_size);
+            hash.insert_history(diag, level, hit_len, hit_saved, s_off, window_size);
         }
         if TRACK {
             let bucket = bucket_of_diag(diag);
@@ -300,11 +300,11 @@ pub(super) fn insert_t<const PT: bool, const LEAN: bool, const MEMO: bool, const
             out.appends.push((key, occupancy));
         }
     } else if LEAN {
-        hash.insert_inl::<MEMO>(diag, level, hit_len, hit_saved, s_off, window_size);
+        hash.insert_inl::<MEMO, true>(diag, level, hit_len, hit_saved, s_off, window_size);
     } else if MEMO {
         hash.insert_memo(diag, level, hit_len, hit_saved, s_off, window_size);
     } else {
-        hash.insert_plain(diag, level, hit_len, hit_saved, s_off, window_size);
+        hash.insert_history(diag, level, hit_len, hit_saved, s_off, window_size);
     }
 }
 
@@ -354,8 +354,11 @@ impl PartState {
                 window: 0,
                 max_level: Vec::new(),
                 x_last: Vec::new(),
+                x_memo_left: false,
                 #[cfg(debug_assertions)]
                 x_last_fresh: true,
+                spec: None,
+                handed_over: None,
             },
             hits: Vec::new(),
             out: PartOut {

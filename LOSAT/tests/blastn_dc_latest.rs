@@ -15,9 +15,9 @@
 //! On a database (`tests/db_search/dbmask/edge1`, five subjects) at one thread, gapped and
 //! `-ungapped`, with a query of repeats of s5's letters (22,000 letters): unmasked, every subject
 //! takes the maps; with `-db_soft_mask 11` s5's ranges keep its stored masks' order (600-699 before
-//! 100-199), step back, and its chunk goes to the chains (`x_pair_seed_disc.rs`
-//! `latest_ranges_ascend`, counted as `back=` on the `[TIMING] x_dc_latest:` line), the other four
-//! take the maps.
+//! 100-199) and step back, so every chunk of the search goes to the chains
+//! (`PrelimBatch::ranges_can_step_back`, counted as `back=` on the `[TIMING] x_dc_latest:` line).
+//! That such a search gives NCBI's rows is tested in `blastn_db_soft_order.rs`.
 //! EXPERIMENT (LOSAT_X_DCFOLDREG, `x_dc_fold_reg.rs`, also in the strict set): the fold on the maps
 //! with the map in registers. The tests named `dc_fold_reg_*` compare the default with
 //! `LOSAT_X_DCFOLDREG=0` on the same searches (and with `LOSAT_X_FOLDLEAN=0`, whose fold calls
@@ -295,7 +295,7 @@ fn without_timing(stderr: &str) -> Vec<&str> {
 /// For `query` against the database edge1 with `args`, at one thread, gapped and `-ungapped`: the
 /// report with the switch off and by default (with `LOSAT_TIMING`), the same bytes and standard
 /// error outside the timing lines; the default's sides of the switch, the stages on the maps and
-/// the chunks sent to the chains because their ranges step back (`back`) are `sides`, `stages`
+/// the chunks sent to the chains because the search's ranges can step back (`back`) are `sides`, `stages`
 /// and `back`, all in the stage without a pool (`LOSAT_X_BNDCONE`).
 fn check_db(query: &Path, args: &[&str], sides: (bool, bool), stages: u64, back: u64) {
     let db = edge1();
@@ -342,8 +342,8 @@ fn check_db(query: &Path, args: &[&str], sides: (bool, bool), stages: u64, back:
     }
 }
 
-// `-db` with `-db_soft_mask 11`: s5's ranges step back and its chunk goes to the chains (in a debug
-// build the maps' order assertion would stop the search there); s1 to s4 take the maps.
+// `-db` with `-db_soft_mask 11`: s5's ranges step back (in a debug build the maps' order assertion
+// would stop the search there), so all five subjects go to the chains.
 #[test]
 fn dc_megablast_db_soft_mask_out_of_order() {
     let dir = TestDir::new("db-soft-mask");
@@ -351,9 +351,9 @@ fn dc_megablast_db_soft_mask_out_of_order() {
     check_db(
         &query,
         &["-db_soft_mask", "11", "-dust", "no"],
-        (true, true),
-        4,
-        1,
+        (false, true),
+        0,
+        5,
     );
 }
 
@@ -426,16 +426,15 @@ fn dc_fold_reg_subjects() {
     check_reg(&[], &query, &lower, &["-lcase_masking"], true);
 }
 
-// EXPERIMENT (LOSAT_X_DCFOLDREG): on the database edge1 with `-db_soft_mask 11`, the four chunks
-// on the maps take the fold in registers (`reg_calls > 0`) and s5's chunk, whose ranges step back,
-// takes the chains (`back=1`).
+// EXPERIMENT (LOSAT_X_DCFOLDREG): on the database edge1, all five subjects on the maps take the
+// fold in registers (`reg_calls > 0`).
 #[test]
-fn dc_fold_reg_db_soft_mask_out_of_order() {
+fn dc_fold_reg_db_several_subjects() {
     let dir = TestDir::new("fold-reg-db");
     let query = s5_repeats(&dir);
     let db = edge1();
     for ungapped in [false, true] {
-        let mut args = vec!["-db_soft_mask", "11", "-dust", "no"];
+        let mut args = vec!["-dust", "no"];
         if ungapped {
             args.push("-ungapped");
         }
@@ -467,9 +466,13 @@ fn dc_fold_reg_db_soft_mask_out_of_order() {
             without_timing(&expected_stderr),
             "{at}"
         );
-        assert_eq!(reach.sides(SWITCH), (true, true), "{at}: sides of {SWITCH}");
+        assert_eq!(
+            reach.sides(SWITCH),
+            (true, false),
+            "{at}: sides of {SWITCH}"
+        );
         let (stages, back, reg_calls) = latest_counts_all(&stderr);
-        assert_eq!((stages, back), (4, 1), "{at}: x_dc_latest counts");
+        assert_eq!((stages, back), (5, 0), "{at}: x_dc_latest counts");
         assert!(reg_calls > 0, "{at}: reg_calls == 0");
         assert!(reach.sides("LOSAT_X_BNDCONE").0, "{at}: no serial stage");
     }

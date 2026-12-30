@@ -517,7 +517,7 @@ fn long_titled_database() -> PairwiseDatabase {
             b" at its end",
         ]
         .concat(),
-        date: "Oct 13, 2026  1:18 PM".to_string(),
+        date: b"Oct 13, 2026  1:18 PM".to_vec(),
         num_sequences: 17,
         total_letters: 2287,
         filt_algorithm_name: String::new(),
@@ -546,7 +546,7 @@ fn database_header_is_the_stored_title_wrapped_and_the_real_counts() {
         &mut written,
         &PairwiseDatabase::new(vec![DatabaseInfo {
             definition: b"Swiss-Prot".to_vec(),
-            date: "Oct 12, 2026  1:01 AM".to_string(),
+            date: b"Oct 12, 2026  1:01 AM".to_vec(),
             num_sequences: 575_748,
             total_letters: 209_017_843,
             filt_algorithm_name: String::new(),
@@ -567,7 +567,7 @@ fn database_header_is_the_stored_title_wrapped_and_the_real_counts() {
 fn masked_databases_show_their_algorithms() {
     let database = |definition: &[u8], name: &str, options: &str| DatabaseInfo {
         definition: definition.to_vec(),
-        date: "Nov 14, 2026  4:29 AM".to_string(),
+        date: b"Nov 14, 2026  4:29 AM".to_vec(),
         num_sequences: 5,
         total_letters: 7360,
         filt_algorithm_name: name.to_string(),
@@ -617,6 +617,19 @@ fn database_footer_has_the_posted_date() {
              Number of letters in database: 2,287\n  \
              Number of sequences in database:  17\n\n\n\n"
     );
+}
+
+// NCBI BLAST+ 2.17.0 `blastp` on a database whose date was patched (line SW15, item db-date-bytes):
+// the bytes of the index file, though they are not UTF-8.
+#[test]
+fn the_posted_date_is_the_bytes_of_the_index_file() {
+    let mut database = long_titled_database();
+    let date = b"\xff\xc3c 29, 2019  4:51 P\xe9".as_slice();
+    database.databases[0].date = date.to_vec();
+    let mut written = Vec::new();
+    write_final_database_block(&mut written, &database).unwrap();
+    let line = [b"    Posted date:  ", date, b"\n"].concat();
+    assert!(written.windows(line.len()).any(|bytes| bytes == line));
 }
 
 fn heading_of(title: &[u8]) -> String {
@@ -4798,6 +4811,49 @@ fn a_record_that_holds_binary_definition_lines_is_headed_by_its_lines() {
         SubjectHeading::of_parsed(&record, true, || (false, false)),
         SubjectHeading::Database(DatabaseHeading::Parsed(_, false))
     ));
+}
+
+// Line DBID item s7v (rows db.x7.s7.v.bn.repm.f1 and .lcr.loc.f1): the copy of the query and the
+// records found as it are one row, a found record's where one is aligned, in whichever order.
+#[test]
+fn the_row_of_the_querys_copy_and_its_finds_is_a_find_s() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::ParsedSubject;
+    let ids = BelievedIds::new(generated_ids("Query_1"), SeqLocStrand::Unknown);
+    let query = Arc::new(ParsedSubject::of_record(&ids, b"q"));
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 4];
+    // Subject 0 is the copy, 3 another sequence; one hit a subject, in the order `subjects`.
+    let keys = |found: &[u32], subjects: &[u32]| {
+        let hits: Vec<PairwiseHit> = (subjects.iter())
+            .map(|&s_idx| {
+                PairwiseHit::from(Hit {
+                    s_idx,
+                    ..make_hit()
+                })
+            })
+            .collect();
+        let query_hits: Vec<_> = hits.iter().enumerate().collect();
+        let group =
+            crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |_, _| false)
+                .unwrap();
+        let records: Vec<FoundRecord> = (found.iter())
+            .map(|&s_idx| ((0, s_idx), Arc::clone(&query)))
+            .collect();
+        blastp_section_hsps(
+            subjects.len(),
+            &group,
+            (&[None, None, None, None], FoundRecords::new(&records), None),
+            |s_idx| s_idx == 0 || found.contains(&s_idx),
+            |_| crate::report::query_anchored::SeqKey::Query,
+            false,
+        )
+        .subject_keys()
+    };
+    assert_eq!(keys(&[1], &[0, 3, 1]), (vec![1, 3, 1], Some(1)));
+    assert_eq!(keys(&[1], &[1, 3, 0]), (vec![1, 3, 1], Some(1)));
+    assert_eq!(keys(&[1, 2], &[0, 2, 1]), (vec![2, 2, 2], Some(2)));
+    assert_eq!(keys(&[], &[3, 0]), (vec![3, 0], Some(0)));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:226-258

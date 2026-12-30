@@ -1860,3 +1860,34 @@ fn a_pssm_file_that_cannot_be_written_ends_the_call_before_the_archives_run_alon
     assert!(!cut.is_empty() && cut.len() < archive.len(), "stopped");
     assert!(archive.starts_with(cut), "the archive's first bytes");
 }
+
+// The diagnostics of a call are what the command line's run of its first format writes to standard
+// error, also where the archive that shares the search posts the byte of the query's title that
+// its stream replaces (`Error: (803.7)`), at one round and at several, in either order
+// (`docs/decisions/OWNER_DECISIONS.d/2285.md`, the row of `ReportOutputs::call_posts`).
+#[test]
+fn the_archives_own_posts_are_not_in_the_diagnostics_of_the_first_format() {
+    let case = ROUNDS.iter().find(|case| case.name == "f1_6_11").unwrap();
+    let query = std::fs::read(case.query[0]).unwrap();
+    let residues = query.iter().position(|&byte| byte == b'\n').unwrap();
+    let query = [&b">q1 bad \xE9 title"[..], &query[residues..]].concat();
+    for rounds in ["1", "2"] {
+        let options = ["-num_iterations", rounds];
+        let search = validate(Program::Psiblast, &options).unwrap();
+        let (records, _) = read_inputs(&search, &query, b"").unwrap();
+        let inputs = Inputs::database(&records, case.database.unwrap());
+        let posts = |formats: &[&str]| {
+            let collected = run_collect(&search, inputs, formats).expect("searched");
+            let (reports, posts, result) = reports_of(&search, inputs, formats);
+            result.expect("searched");
+            assert!(reports.iter().all(|report| !report.is_empty()));
+            assert_eq!(posts, collected.diagnostics, "{formats:?}: `run_collect`");
+            String::from_utf8_lossy(&posts).into_owned()
+        };
+        let (table, archive) = (posts(&["6"]), posts(&["11"]));
+        assert!(archive.contains("Bad char [0xE9]"), "{rounds}: {archive}");
+        assert!(!table.contains("Bad char [0xE9]"), "{rounds}: {table}");
+        assert_eq!(posts(&["6", "11"]), table, "{rounds}");
+        assert_eq!(posts(&["11", "6"]), archive, "{rounds}");
+    }
+}

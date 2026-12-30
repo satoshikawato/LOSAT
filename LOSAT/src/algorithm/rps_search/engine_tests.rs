@@ -50,6 +50,7 @@ fn x_drop_run<'a>(
     RpsRun {
         queries: Vec::new(),
         batches: &[],
+        matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
             k: 0.041,
@@ -100,6 +101,7 @@ fn cutoff_query(letters: &[u8], search_space: i64) -> RpsQuery<'_> {
             first_query_length: letters.len() - 2,
         }],
         batch_kbp: kbp,
+        segs: &[],
     }
 }
 
@@ -691,6 +693,7 @@ fn the_reports_identities_count_the_letters_as_read() {
             first_query_length: letters.len(),
         }],
         batch_kbp: KarlinParams::default(),
+        segs: &[],
     };
     // Query 2..10 against profile 1..11: MKTAY / MKTAY, a gap of WW in the query, IAKQ / IAKQ.
     let mut aligned = hsp(1, 1e-5, 2, 10);
@@ -757,6 +760,7 @@ fn a_coverage_filter_that_removes_a_best_hsp_reorders_and_cuts_the_volumes_list(
             first_query_length: 100,
         }],
         batch_kbp: KarlinParams::default(),
+        segs: &[],
     };
     use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
     let list = |oid: u32, hsps: Vec<_>, best: f64| BlastpHspList {
@@ -949,11 +953,13 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
                 })
                 .collect(),
             batch_kbp: kbp,
+            segs: &[],
         })
         .collect();
     let run = RpsRun {
         queries,
         batches: &[6],
+        matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
             k: 0.041,
@@ -1067,6 +1073,7 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
     };
     let run = || RpsRun {
         queries: queries(),
+        matrix: crate::config::ScoringMatrix::Blosum62,
         gapped: KarlinParams {
             lambda: 0.267,
             ..x_drop_run(&gumbel, &options, 15.0, 25.0).gapped
@@ -1321,6 +1328,7 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         let run = RpsRun {
             queries,
             batches: case.spans,
+            matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda: case.lambda,
                 ..base.gapped
@@ -1506,6 +1514,7 @@ fn the_bit_scores_read_lambda_as_the_first_e_value_at_the_scale_leaves_it() {
         let run = RpsRun {
             queries: vec![cutoff_query(&letters, 20_000_000)],
             batches: &[1],
+            matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda,
                 ..base.gapped
@@ -1680,6 +1689,7 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
                 .map(|letters| cutoff_query(letters, 20_000_000))
                 .into(),
             batches: &[1, 1, 2],
+            matrix: crate::config::ScoringMatrix::Blosum62,
             gapped: KarlinParams {
                 lambda,
                 ..base.gapped
@@ -1771,4 +1781,46 @@ fn only_a_query_row_gap_start_is_refused() {
     assert!(!starts_with_query_gap(&with(vec![Ins(95), Sub(5)])));
     assert!(!starts_with_query_gap(&with(vec![Sub(97), Del(3)])));
     assert!(!starts_with_query_gap(&hsp(0, 1e-5, 0, 99)));
+}
+
+/// The set-up refuses a volume of another matrix or other gap costs than the run's: after a volume
+/// of others, and where the read before the set-up (`RpsScoring::of_database`) found none in an
+/// `.aux` that the set-up reads (an edited one: line ends past the bytes read first).
+#[test]
+fn a_volume_of_another_scoring_than_the_runs_is_refused() {
+    use crate::algorithm::rps_search::scoring::RpsScoring;
+    use crate::algorithm::rps_search::volumes::{RpsVolumeSet, RpsVolumeSetup};
+    use crate::blastinput::ncbi_environment::MatrixSearch;
+    let (dir, db) = rps_mini("scoring");
+    let volumes = RpsVolumeSet::of(&db);
+    let volume = volumes.first();
+    let aux = dir.join("rps_mini.aux");
+    let text = std::fs::read_to_string(&aux).unwrap();
+    let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
+    let refusal =
+        |setup: &mut RpsVolumeSetup| setup.check(volume, false).err().unwrap().to_string();
+    let read = || RpsScoring::of_database(&db, "RPSBLAST").map(|scoring| scoring.spec);
+
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    for header in ["BLOSUM45\n14\n2\n", "BLOSUM45\x0b14\x0b2\x0b"] {
+        std::fs::write(&aux, format!("{header}{values}")).unwrap();
+        assert!(refusal(&mut setup).contains("whose volumes differ in the matrix"));
+        let spec = read().unwrap();
+        assert_eq!(spec.matrix, crate::config::ScoringMatrix::Blosum45);
+        let mut own = RpsVolumeSetup::new("RPSBLAST").with_scoring(&MatrixSearch::default(), spec);
+        assert!(own.check(volume, false).unwrap().is_ok());
+    }
+    for header in ["BLOSUM45\n14\n2\n", "BLOSUM62\n9\n2\n"] {
+        let late = "\n".repeat(5000);
+        std::fs::write(&aux, format!("{late}{header}{values}")).unwrap();
+        assert_eq!(read(), None);
+        assert!(refusal(&mut RpsVolumeSetup::new("RPSBLAST")).contains("in its first 4096 bytes"));
+    }
+    // One of the run's defaults needs no read before the set-up.
+    std::fs::write(&aux, format!("{}{text}", "\n".repeat(5000))).unwrap();
+    assert_eq!(read(), None);
+    let mut setup = RpsVolumeSetup::new("RPSBLAST");
+    assert!(setup.check(volume, false).unwrap().is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
 }

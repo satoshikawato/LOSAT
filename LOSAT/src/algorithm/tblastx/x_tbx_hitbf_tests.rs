@@ -1,14 +1,15 @@
 use super::*;
+use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
-fn frame(frame: i8, residues: &[u8]) -> QueryFrame {
+fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     let mut aa_seq = Vec::with_capacity(residues.len() + 2);
     aa_seq.push(0);
     aa_seq.extend_from_slice(residues);
     aa_seq.push(0);
-    QueryFrame {
+    Frame {
         frame,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len() * 3 + 2,
@@ -174,9 +175,17 @@ fn x_hits_bf_takes_the_reference_outcomes() {
         assert!(fits(chunk_len, window, wordsize));
         assert!(!fits(chunk_len + 1, window, wordsize) || round % 7 != 0);
         let width = 1 + rng.below(48) as usize;
+        // The unit's bias: 0 (a table's first unit), the most `XScratch::table` gives, or between.
+        let room = i64::from(i32::MAX / 4) - chunk_len as i64 - 2 * window as i64;
+        let bias = match round % 3 {
+            0 => 0,
+            1 => room.max(0) as u32,
+            _ => rng.below(room.max(0) as u64 + 1) as u32,
+        };
         // The unit's lowest query offset q_min (below 2^31, as a frame's offsets are; every fifth
         // round below the chunk length, so that lo is negative) and lo = q_min - (chunk_len - 1),
-        // as `scan_unit` sets it; `lo_exact` is the value `XCells::lowest_diagonal` takes.
+        // as `scan_unit` sets it before the bias; the loops get the pairs and the cells with the bias,
+        // as the scan and `XHitCtx::x_unit_lo` give them.
         let q_min: i64 = if round % 5 == 3 {
             rng.below(chunk_len as u64) as i64
         } else {
@@ -184,7 +193,11 @@ fn x_hits_bf_takes_the_reference_outcomes() {
         };
         let lo_exact = q_min - (chunk_len as i64 - 1);
         let lo = lo_exact as u32;
-        assert_eq!(XUnmasked { lo }.lowest_diagonal() as i64, lo_exact);
+        let lo_biased = lo.wrapping_sub(bias);
+        assert_eq!(
+            XUnmasked { lo: lo_biased }.lowest_diagonal() as i64,
+            lo_exact - bias as i64
+        );
         let n = rng.below(400) as usize;
         let mut table = vec![DiagStruct::default(); width];
         let mut touched = vec![false; width];
@@ -211,22 +224,30 @@ fn x_hits_bf_takes_the_reference_outcomes() {
                     5 => (wordsize - window) as i64 + 1,
                     _ => i64::MAX,
                 };
-                let last_hit = s as i64 - delta;
+                let last_hit = s as i64 + bias as i64 - delta;
                 let c = &mut table[cell];
                 if delta != i64::MAX && last_hit >= 0 {
                     c.set_raw_bits(last_hit as u32);
                 } else if rng.below(4) == 0 {
                     c.set_raw_bits(0);
                 } else {
-                    let v = rng.below(chunk_len as u64 + window as u64) as u32;
+                    // This unit's value, or one that a unit before it left (at most the bias).
+                    let v = if rng.below(3) == 0 {
+                        bias - rng.below(u64::from(bias.min(99)) + 1) as u32
+                    } else {
+                        bias + rng.below(chunk_len as u64 + window as u64) as u32
+                    };
                     c.set_raw_bits(v | if rng.below(5) == 0 { 0x8000_0000 } else { 0 });
                 }
             }
             let q = cell as i64 + s as i64 + lo_exact;
             assert!((0..1 << 31).contains(&q), "a query offset in [0, 2^31)");
             let q = q as u32;
-            assert_eq!(XUnmasked { lo }.cell(q, s), cell);
-            pairs.push(OffsetPair { q_off: q, s_off: s });
+            assert_eq!(XUnmasked { lo: lo_biased }.cell(q, s + bias), cell);
+            pairs.push(OffsetPair {
+                q_off: q,
+                s_off: s + bias,
+            });
         }
         // Stale entries after the batch, as the vector keeps them.
         for _ in 0..X_PREFETCH_AHEAD {
@@ -236,7 +257,7 @@ fn x_hits_bf_takes_the_reference_outcomes() {
             });
         }
 
-        // The reference's statements (diag_offset = window).
+        // The reference's statements (diag_offset = window + bias).
         let mut reference = table.clone();
         let mut reference_log = Vec::new();
         let mut last_rare = None;
@@ -247,18 +268,18 @@ fn x_hits_bf_takes_the_reference_outcomes() {
             last_rare = Some(i);
         };
         for (i, pair) in pairs[..n].iter().enumerate() {
-            let (q, s) = (pair.q_off, pair.s_off);
+            let (q, s) = (pair.q_off, pair.s_off - bias);
             let cell = q.wrapping_sub(s).wrapping_sub(lo) as usize;
             let c = &mut reference[cell];
             if c.flag() != 0 {
                 taken[2] += 1;
                 to_rare(i);
-                reference_log.push((cell, q, s));
+                reference_log.push((cell, q, s + bias));
                 // SAFETY: cell < width, the table's length.
-                unsafe { rare_and_other(reference.as_mut_ptr(), width, cell, s, window) };
+                unsafe { rare_and_other(reference.as_mut_ptr(), width, cell, s + bias, window) };
                 continue;
             }
-            let d = s as i64 - c.last_hit() as i64;
+            let d = s as i64 + bias as i64 - c.last_hit() as i64;
             for (k, edge) in [
                 0,
                 -1,
@@ -270,11 +291,12 @@ fn x_hits_bf_takes_the_reference_outcomes() {
             {
                 edges[k] += u64::from(d == edge);
             }
-            let last_hit = c.last_hit() - window;
+            let diag_offset = window + bias as i32;
+            let last_hit = c.last_hit() - diag_offset;
             let diff = s.wrapping_sub(last_hit as u32) as i32;
             if diff >= window {
                 taken[0] += 1;
-                c.set_last_hit(s.wrapping_add(window as u32) as i32);
+                c.set_last_hit(s.wrapping_add(diag_offset as u32) as i32);
                 continue;
             }
             if diff < wordsize {
@@ -283,9 +305,9 @@ fn x_hits_bf_takes_the_reference_outcomes() {
             }
             taken[3] += 1;
             to_rare(i);
-            reference_log.push((cell, q, s));
+            reference_log.push((cell, q, s + bias));
             // SAFETY: cell < width, the table's length.
-            unsafe { rare_and_other(reference.as_mut_ptr(), width, cell, s, window) };
+            unsafe { rare_and_other(reference.as_mut_ptr(), width, cell, s + bias, window) };
         }
 
         // The loop before LOSAT_X_TBXHITSTEP with and without `PF`, its wasm32 form
@@ -303,14 +325,17 @@ fn x_hits_bf_takes_the_reference_outcomes() {
                     unsafe { rare_and_other(ptr, width, cell, s, window) };
                 };
                 // SAFETY: n entries and X_PREFETCH_AHEAD more; every cell is below width; `fits`
-                // holds, every flag-0 value is below chunk_len + window, and every hit's q - s -
-                // lo_exact in exact integers is its cell.
+                // holds, every flag-0 value is below bias + chunk_len + window, and every hit's q - s -
+                // `lo_biased` (s with the bias) in exact integers is its cell.
                 unsafe {
                     if masked {
-                        let all = XMasked { lo, mask: u32::MAX };
+                        let all = XMasked {
+                            lo: lo_biased,
+                            mask: u32::MAX,
+                        };
                         run_form(form, ptr, &pairs, n, all, width, window, wordsize, rare)
                     } else {
-                        let cells = XUnmasked { lo };
+                        let cells = XUnmasked { lo: lo_biased };
                         run_form(form, ptr, &pairs, n, cells, width, window, wordsize, rare)
                     }
                 };
@@ -361,8 +386,11 @@ fn bf_scans_equal_the_reference_scans() {
         let s_len = 300 + rng.below(500) as usize;
         // Every fourth case scans the query against itself (long extensions, flag-1 cells hit
         // again inside and past their extensions).
-        let s_frames: Vec<QueryFrame> = if case % 4 == 3 {
-            frames.clone()
+        let s_frames: Vec<OwnedFrame> = if case % 4 == 3 {
+            frames
+                .iter()
+                .map(|f| frame(f.frame, &f.aa_seq[1..=f.aa_len]))
+                .collect()
         } else {
             [1i8, 2, 3, -1, -2, -3]
                 .iter()
@@ -404,7 +432,11 @@ fn bf_scans_equal_the_reference_scans() {
             passed: None,
             subject_besthit: false,
         };
-        let mut scratch = XScratch::new(false);
+        // A table that units before filled, every other pair of cases near the limit of its offset;
+        // the reference scan of a unit starts on a fresh one.
+        let longest = s_frames.iter().map(|f| f.aa_len).max().unwrap_or(0);
+        let near_limit = case / 2 % 2 == 1;
+        let mut scratch = XScratch::x_used(&pp.groups, longest, window, near_limit, || rng.next());
         for (f, s_frame) in s_frames.iter().enumerate() {
             // Every other case scans a chunk that starts inside the frame (offset > 0).
             let offset = if case % 2 == 1 { s_frame.aa_len / 3 } else { 0 };
@@ -423,8 +455,9 @@ fn bf_scans_equal_the_reference_scans() {
                 let unit = pp.x_unit(&inp, f, 0, chunk, g);
                 let mut count = XCount::default();
                 let mut reference: Vec<InitHSP> = Vec::new();
-                pp.scan_unit::<_, _, false>(&unit, &inp, &mut scratch, &mut reference, &mut count);
-                let reference_diag = scratch.diag.clone();
+                let mut fresh = XScratch::new(false);
+                pp.scan_unit::<_, _, false>(&unit, &inp, &mut fresh, &mut reference, &mut count);
+                let left = fresh.x_left(chunk.length, window);
                 for (o, c) in outcomes.iter_mut().zip(count.0) {
                     *o += c;
                 }
@@ -459,7 +492,7 @@ fn bf_scans_equal_the_reference_scans() {
                         "case {case} frame {f} group {g} pf {pf} step {step}"
                     );
                     assert!(
-                        scratch.diag == reference_diag,
+                        scratch.x_left(chunk.length, window) == left,
                         "case {case} frame {f} group {g} pf {pf} step {step}: table"
                     );
                 }
@@ -515,7 +548,7 @@ fn bf_scans_equal_the_reference_scans() {
                         "case {case} frame {f} group {g} batch {len}"
                     );
                     assert!(
-                        scratch.diag == reference_diag,
+                        scratch.x_left(chunk.length, window) == left,
                         "case {case} frame {f} group {g} batch {len}: table"
                     );
                 }

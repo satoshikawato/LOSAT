@@ -353,9 +353,9 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     expect(sourceOf(draft, 'query').status).toBe('ready');
   });
 
-  // The fourth review, L1 (2026-11-19): a question in flight at the press, which failed after it, was not asked again:
-  // Run LOSAT said "Reload the page", and the next press succeeded.
-  it('Run LOSAT asks once more a question that was in flight at the press and failed after it', async () => {
+  // A question in flight at the press, which fails after it, is not asked again by that press (line WPUB, 2026-12-29; the
+  // fourth review of 2026-11-19, L1, asked it once more): the download has asked three times then, and the press says so.
+  it('Run LOSAT asks nothing twice that was in flight at the press and failed after it, and the next press succeeds', async () => {
     const fail = { index: true };
     const gate = newGate();
     const { draft, calls } = setup(fail, gate);
@@ -368,22 +368,9 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     const pressed = draft.submit();
     await later(5);
     gate.release();
-    expect(await pressed).toEqual({ ok: true, runIds: ['r0'] });
-    expect(calls.index).toBe(4);
-  });
-
-  it('and once only, when the engine still cannot answer', async () => {
-    const fail = { index: true };
-    const gate = newGate();
-    const { draft, calls } = setup(fail, gate);
-    gate.on = true;
-    draft.setPaste('query', '>q\nACGT\n');
-    draft.setPaste('subject', '>s\nACGT\n');
-    await until(() => gate.held.length === 2);
-    const pressed = draft.submit();
-    await later(5);
-    gate.release();
     expect(await pressed).toEqual({ ok: false, message: `${SERIAL}. Reload the page.` });
+    expect(calls.index).toBe(2);
+    expect(await draft.submit()).toEqual({ ok: true, runIds: ['r0'] });
     expect(calls.index).toBe(4);
   });
 

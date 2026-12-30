@@ -96,10 +96,13 @@
 //! an upper bound of the levels of the bucket's other cells (`DiagHashTable::x_last`, `LvLast`).
 //! Where `other` is below the seed's bound, the retrieve returns the latest insert's values for its
 //! diagonal and no cell for any other diagonal. Only the strips folds of LOSAT_X_PAIRPARDISC keep
-//! and read the memo: each of their stages makes it again from the bounds at its start
-//! (`x_lv2_reset`: no latest insert, `other` the bucket's bound), so the reference fold
-//! (`extend_offset_pairs`: a chunk without a pool with LOSAT_X_BNDCONE `0`, and
-//! every worker with many subjects) runs the code before the switch and need not keep it.
+//! and read the memo, which lives with the table from stage to stage. The reference fold
+//! (`extend_offset_pairs`: a chunk without a pool with LOSAT_X_BNDCONE `0`, and every worker with
+//! many subjects) runs the code before the switch and does not keep it: it leaves a mark
+//! (`DiagHashTable::x_memo_left`, one store per discontiguous chunk), and the next stage then makes
+//! the memo again from the bounds (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
+//! bucket's bound). Without the mark nothing is made again: remaking the 512 entries for every chunk
+//! costs time that shows on subjects of a few hundred letters.
 //!
 //! Why the output is the same:
 //! - (iv) The latest insert's cell is the first cell of its diagonal in the bucket's chain, with
@@ -114,14 +117,14 @@
 //! - (v) `other` is at least the level of every other cell of the bucket. Every insert first
 //!   raises `other` to the level of the previous latest insert and then becomes the latest; a
 //!   cell that the latest insert did not write was written by an earlier insert (whose level
-//!   `other` took) or holds what it held before the bucket's first insert of the stage, which is
-//!   at or below the bucket's bound when the stage made the memo (`x_lv2_reset`; nothing after
-//!   the table was made or cleared: `LvLast::EMPTY`, `other = i32::MIN`); the tests'
+//!   `other` took) or holds what it held before the bucket's first insert since the
+//!   memo was made, which is at or below the bucket's bound then (`x_lv2_reset`; nothing after
+//!   the table was made or cleared: `LvLast::EMPTY`, `other = i32::MIN`). The move of the offset
+//!   after a chunk changes no cell, so (iv) and (v) hold over the stages of a table; the tests'
 //!   tables made from cells start at `LvLast::UNKNOWN` (`other = i32::MAX`), which never
 //!   answers. The stage copies of `LOSAT_X_PAIRPARFOLD` (`rebuild`) copy the memo with the
 //!   chains. `copy_hash`, the merge (per changed bucket, from the partition that owns it) and the
-//!   clear keep it too, though no fold reads it before the next stage's reset: so that the tests
-//!   find the stage's table equal to the serial fold's, memo included.
+//!   clear keep it too: the next stage reads it.
 //! - (vi) For any other diagonal, the cell the walk would return is not the latest insert's, so
 //!   by (v) its level is below the bound, and by (ii) it makes the decisions of no cell. The
 //!   retrieve's other values are read by no decision ((ii), last item). `insert_memo` is
@@ -134,7 +137,8 @@
 //! testing it cost x1.008 of the wall time where the walks it saves are one cell long
 //! (v4-A15 ab5). The reference fold, the one-hit strips folds, and with the switch off (or
 //! LOSAT_X_DIAGLV off: `x_last` empty) the dc-megablast strips folds call
-//! `retrieve_below::<false>` and `DiagHashTable::insert_plain`, the code before the switch.
+//! `retrieve_below::<false>` and an insert without the memo (`DiagHashTable::insert_of`,
+//! `insert_history`), the code before the switch.
 //! (Debug builds assert the memo's validity, `DiagHashTable::x_last_fresh`.)
 
 use super::{DiagHashTable, DIAGHASH_NUM_BUCKETS};
@@ -348,7 +352,7 @@ impl DiagHashTable {
     /// `retrieve` for a seed of `seeds` at `s_off_pos`, or `None` without a walk when every cell
     /// of `diag`'s bucket has a level below the seed's bound (`max_level`). A table without
     /// bounds always walks. With `MEMO` (the folds of a dc-megablast strips stage only, after the
-    /// stage's `x_lv2_reset`: the field comment of `x_last`) the memo of LOSAT_X_DIAGLV2 may
+    /// stage's `x_lv2_begin`: the field comment of `x_last`) the memo of LOSAT_X_DIAGLV2 may
     /// answer without the walk.
     #[inline(always)]
     pub(super) fn retrieve_below<const MEMO: bool>(
@@ -405,10 +409,20 @@ impl DiagHashTable {
         }
     }
 
+    /// No NCBI counterpart (LOSAT_X_DIAGLV2): the start of a strips stage of dc-megablast (the only
+    /// folds that keep and read the memo) on a table with the memo: made again where the reference
+    /// fold has changed the table since the last stage, else the memo of the cells as it stands.
+    /// (Debug builds: a fold that changed the table without the mark makes the stage's first read
+    /// or insert panic, `x_last_fresh`.)
+    #[inline]
+    pub(super) fn x_lv2_begin(&mut self) {
+        if self.x_memo_left {
+            self.x_lv2_reset();
+        }
+    }
+
     /// No NCBI counterpart (LOSAT_X_DIAGLV2): the memo of every bucket made again from the level
-    /// bounds of LOSAT_X_DIAGLV, at the start of a strips stage of dc-megablast (the only folds
-    /// that keep and read it; the reference fold may have changed the table since the last
-    /// stage): no latest insert (`LvLast::NO_DIAG`) and `other` the bucket's bound, which every
+    /// bounds of LOSAT_X_DIAGLV (`x_lv2_begin`): no latest insert (`LvLast::NO_DIAG`) and `other` the bucket's bound, which every
     /// cell's level is at or below. Such a memo answers no cell where `other` lies below the
     /// seed's bound, which is LOSAT_X_DIAGLV's skip ((i), (ii)); the stage's inserts make it
     /// the latest-insert memo of (iv) to (vi) again.
@@ -420,6 +434,7 @@ impl DiagHashTable {
                 ..LvLast::EMPTY
             };
         }
+        self.x_memo_left = false;
         #[cfg(debug_assertions)]
         {
             self.x_last_fresh = true;
@@ -431,6 +446,7 @@ impl DiagHashTable {
     #[cfg(test)]
     pub(super) fn x_lv2_start(&mut self) {
         assert!(self.x_lv_on());
+        self.x_memo_left = false;
         #[cfg(debug_assertions)]
         {
             self.x_last_fresh = true;

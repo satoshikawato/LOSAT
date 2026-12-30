@@ -40,7 +40,7 @@
 use std::sync::OnceLock;
 
 use crate::algorithm::common::masks::{combine_masks, dna_to_protein_masks, lowercase_runs};
-use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::algorithm::tblastx::translation::OwnedFrame;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::seg::SegMasker;
 use crate::utils::threading::SearchPool;
@@ -63,7 +63,7 @@ fn on() -> bool {
 /// SEG of one query frame: the masked intervals into `seg_masks`, then the masked letters
 /// overwritten with X, after keeping an unmasked copy. A frame of fewer than three bytes (the two
 /// sentinels and at most one letter) is left as it is.
-pub(super) fn mask_frame(seg: &SegMasker, frame: &mut QueryFrame) {
+pub(super) fn mask_frame(seg: &SegMasker, frame: &mut OwnedFrame) {
     if frame.aa_seq.len() >= 3 {
         for m in seg.mask_sequence(&frame.aa_seq[1..frame.aa_seq.len() - 1]) {
             frame.seg_masks.push((m.start, m.end));
@@ -99,7 +99,7 @@ pub(super) fn mask_frame(seg: &SegMasker, frame: &mut QueryFrame) {
 /// blast_setup.c:634-637); the
 /// frame keeps its letters and has no unmasked copy, so the extensions and the frame's Karlin block
 /// read the translation.
-fn mask_frame_soft(seg: &SegMasker, frame: &mut QueryFrame) {
+fn mask_frame_soft(seg: &SegMasker, frame: &mut OwnedFrame) {
     if frame.aa_seq.len() >= 3 {
         for m in seg.mask_sequence(&frame.aa_seq[1..frame.aa_seq.len() - 1]) {
             frame.seg_masks.push((m.start, m.end));
@@ -113,7 +113,7 @@ fn mask_frame_soft(seg: &SegMasker, frame: &mut QueryFrame) {
 // No NCBI counterpart: chooses at compile time between the two bodies of blast_setup.c:621-624
 // (`mask_frame_soft`, `mask_frame`); it computes nothing NCBI does not.
 #[inline(always)]
-fn mask_frame_as<const MASK_AT_HASH: bool>(seg: &SegMasker, frame: &mut QueryFrame) {
+fn mask_frame_as<const MASK_AT_HASH: bool>(seg: &SegMasker, frame: &mut OwnedFrame) {
     if MASK_AT_HASH {
         mask_frame_soft(seg, frame)
     } else {
@@ -123,7 +123,7 @@ fn mask_frame_as<const MASK_AT_HASH: bool>(seg: &SegMasker, frame: &mut QueryFra
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1280-1290
 /// The serial loop: every frame of every query, in query and frame order.
-fn serial<const MASK_AT_HASH: bool>(query_frames: &mut [Vec<QueryFrame>], seg: &SegMasker) {
+fn serial<const MASK_AT_HASH: bool>(query_frames: &mut [Vec<OwnedFrame>], seg: &SegMasker) {
     for frames in query_frames.iter_mut() {
         for frame in frames.iter_mut() {
             mask_frame_as::<MASK_AT_HASH>(seg, frame);
@@ -133,7 +133,7 @@ fn serial<const MASK_AT_HASH: bool>(query_frames: &mut [Vec<QueryFrame>], seg: &
 
 // No NCBI counterpart: the number of frames SEG reads (three or more bytes), which decides
 // between the pool and the serial loop; it computes no value NCBI computes.
-fn masked_frame_count(query_frames: &[Vec<QueryFrame>]) -> usize {
+fn masked_frame_count(query_frames: &[Vec<OwnedFrame>]) -> usize {
     query_frames
         .iter()
         .flatten()
@@ -159,12 +159,12 @@ fn on_pool(pool: &SearchPool<'_>, frame_count: usize) -> bool {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn parallel<const MASK_AT_HASH: bool, P: Fn() + Sync>(
-    query_frames: &mut [Vec<QueryFrame>],
+    query_frames: &mut [Vec<OwnedFrame>],
     seg: &SegMasker,
     pool: &SearchPool<'_>,
     probe: &P,
 ) {
-    let frames: Vec<&mut QueryFrame> = query_frames
+    let frames: Vec<&mut OwnedFrame> = query_frames
         .iter_mut()
         .flatten()
         .filter(|frame| frame.aa_seq.len() >= 3)
@@ -183,7 +183,7 @@ fn parallel<const MASK_AT_HASH: bool, P: Fn() + Sync>(
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 )))]
 fn parallel<const MASK_AT_HASH: bool, P: Fn() + Sync>(
-    query_frames: &mut [Vec<QueryFrame>],
+    query_frames: &mut [Vec<OwnedFrame>],
     seg: &SegMasker,
     _pool: &SearchPool<'_>,
     _probe: &P,
@@ -194,7 +194,7 @@ fn parallel<const MASK_AT_HASH: bool, P: Fn() + Sync>(
 /// SEG of every frame of `query_frames` with the switch `on` or off. Separate from the environment
 /// so that tests choose the switch.
 pub(super) fn mask_with_mode<const MASK_AT_HASH: bool>(
-    query_frames: &mut [Vec<QueryFrame>],
+    query_frames: &mut [Vec<OwnedFrame>],
     seg: &SegMasker,
     pool: &SearchPool<'_>,
     on: bool,
@@ -206,7 +206,7 @@ pub(super) fn mask_with_mode<const MASK_AT_HASH: bool>(
 // No NCBI counterpart: the dispatch between the serial loop and the pool; it computes no value
 // NCBI computes.
 fn mask_with_probe<const MASK_AT_HASH: bool, P: Fn() + Sync>(
-    query_frames: &mut [Vec<QueryFrame>],
+    query_frames: &mut [Vec<OwnedFrame>],
     seg: &SegMasker,
     pool: &SearchPool<'_>,
     on: bool,
@@ -225,7 +225,7 @@ fn mask_with_probe<const MASK_AT_HASH: bool, P: Fn() + Sync>(
 }
 
 /// SEG of every frame of `query_frames` as `run_impl` makes it: the environment's switch decides.
-pub(super) fn mask(query_frames: &mut [Vec<QueryFrame>], seg: &SegMasker, pool: &SearchPool<'_>) {
+pub(super) fn mask(query_frames: &mut [Vec<OwnedFrame>], seg: &SegMasker, pool: &SearchPool<'_>) {
     mask_with_mode::<false>(query_frames, seg, pool, on())
 }
 
@@ -236,7 +236,7 @@ pub(super) fn mask(query_frames: &mut [Vec<QueryFrame>], seg: &SegMasker, pool: 
 #[cold]
 #[inline(never)]
 pub(super) fn mask_soft(
-    query_frames: &mut [Vec<QueryFrame>],
+    query_frames: &mut [Vec<OwnedFrame>],
     seg: &SegMasker,
     pool: &SearchPool<'_>,
 ) {
@@ -254,7 +254,7 @@ pub(super) fn mask_soft(
 #[cold]
 #[inline(never)]
 pub(super) fn mask_lcase(
-    query_frames: &mut [Vec<QueryFrame>],
+    query_frames: &mut [Vec<OwnedFrame>],
     records: &[FastaRecord],
     seg: Option<&SegMasker>,
     soft: bool,

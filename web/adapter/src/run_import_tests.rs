@@ -284,8 +284,7 @@ fn a_refused_thread_count_ends_a_run_of_an_import_before_its_query_range() {
         assert_eq!(
             run.unwrap_err(),
             error,
-            "{threads} threads (an engine with `parallel` here: LOSAT and this crate were built in \
-             one target directory, where both write deps/liblosat.rlib)"
+            "{threads} threads (an engine with `parallel` here?)"
         );
         assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{threads}");
         let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));

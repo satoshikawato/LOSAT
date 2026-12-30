@@ -7,12 +7,14 @@
 // the engine's refusal of the options when there is one. "Run LOSAT" starts the search and the
 // page goes to its results (`submitted`), as NCBI's BLAST button does. Explanatory copy follows
 // stop-describing-ui (Owner, 2026-11-02): NCBI's sentences stay, LOSAT's explanations go.
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
 import type { Attention, AttentionState } from '../application/attention';
 import type { SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
+import type { EngineDownloads } from '../application/engine-downloads';
 import type { ExampleLoader } from '../application/examples';
+import type { Store } from '../application/store';
 import type { SubjectDatabase } from '../application/subject-database';
 import { changedFields, effectiveValue, placementFlags, sectionsAt } from '../domain/parameters';
 import {
@@ -27,8 +29,10 @@ import {
 import { announceMessages } from './announcer';
 import { searchFormModel } from './form-model';
 import { REFUSAL_ID } from './refusal';
+import { useEngineWait } from './useEngineWait';
 import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
+import EngineWait from './EngineWait.vue';
 import ExampleLine from './ExampleLine.vue';
 import HelpTip from './HelpTip.vue';
 import { focusSubjectDatabase } from './focus';
@@ -42,8 +46,11 @@ const props = defineProps<{
   examples: ExampleLoader;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
+  engineDownloads: Store<EngineDownloads>;
   attention: Attention;
   attentionState: AttentionState;
+  /** Whether the tab is shown: the form stays in the page, hidden, while another tab is (AppView). */
+  shown: boolean;
 }>();
 /** A search was started, or the user clicked "Make counts…" in BLASTN's repeats row. */
 const emit = defineEmits<{ submitted: [runId: string]; 'make-counts': [] }>();
@@ -86,22 +93,8 @@ const describeState = computed(() => {
   if (state.value.description !== undefined) return 'ready';
   return state.value.descriptionError === undefined ? 'loading' : 'failed';
 });
-/**
- * "Loading the engine…" (DW-43) once the describe has waited 0.4 s: the first describe of a
- * mode fetches its engine, which takes seconds; the next ones end at once and show nothing.
- */
-const engineWaitShown = ref(false);
-let engineWait: ReturnType<typeof setTimeout> | undefined;
-watch(
-  describeState,
-  (now) => {
-    clearTimeout(engineWait);
-    engineWaitShown.value = false;
-    if (now === 'loading') engineWait = setTimeout(() => (engineWaitShown.value = true), 400);
-  },
-  { immediate: true },
-);
-onUnmounted(() => clearTimeout(engineWait));
+/** What the form waits for of the engine, beside Run LOSAT. */
+const engineWait = useEngineWait('search', props, () => describeState.value === 'loading');
 const taskFields = computed(() => sectionsAt(program.value, options.value, 'program').flatMap((section) => section.fields));
 const blastpTaskField = programById('blastp').sections[0]!.fields[0]!;
 const proteinAlgorithmChoices = [...BLASTP_TASK_CHOICES, 'psiblast'] as const;
@@ -297,7 +290,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       <p class="search-summary-line" data-testid="search-summary-line">
         <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
       </p>
-      <p v-if="engineWaitShown" class="muted" role="status" data-testid="engine-loading"><LosatLoader />Loading the engine…</p>
+      <EngineWait :words="engineWait" />
     </div>
 
     <div class="blast-notes">

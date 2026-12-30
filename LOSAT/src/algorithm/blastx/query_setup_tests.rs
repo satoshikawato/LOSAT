@@ -122,6 +122,7 @@ fn a_reader_batch_is_one_unit_only_where_a_unit_cannot_give_its_rows() {
             shown: Vec::new(),
             starts: Default::default(),
             before: Default::default(),
+            out_of_order: Default::default(),
             unread: Default::default(),
         });
         options

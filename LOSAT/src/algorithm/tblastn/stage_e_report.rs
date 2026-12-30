@@ -561,7 +561,7 @@ pub(super) fn render(
     // (`QueryWarnings::subject_read`).
     query_reads: &[crate::report::query_warnings::QueryReads],
     ranges: &ReportRanges<'_>,
-    xml_values: super::blast_xml::XmlValues,
+    xml_values: super::blast_xml::XmlValues<'_>,
     xml_taxa: super::database::XmlTaxa,
     out: Option<&std::path::Path>,
     archive: Option<&super::archive::ArchiveRender<'_>>,
@@ -1144,8 +1144,8 @@ pub(super) fn render(
     }
     // The warnings of each query are written before its report, once, with the first
     // format (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
-    // format's standard error (the diagnostics, or a later format's receiver where the caller
-    // gives one) at every format.
+    // format's standard error (the diagnostics, or a later format's receiver, or nowhere where the
+    // caller gives none) at every format.
     // A format whose batches prefetch by the other answer than the call's first format's (the
     // BLAST archive after outfmt 6) makes none of its reads, so it writes none of their texts,
     // neither the prefetch's (`lead_posts`) nor those of the reads one by one
@@ -1172,6 +1172,11 @@ pub(super) fn render(
         );
         for (q_idx, stats) in stats.into_iter().enumerate() {
             observer.query_stats(q_idx, stats);
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+        // The messages of each query's result, those of its warning (an empty list for none).
+        if let Some(messages) = xml_values.messages {
+            messages.hand_over(query_records.len(), observer);
         }
     }
     // What the archive reads of the report's data.
@@ -1233,7 +1238,7 @@ pub(super) fn render(
         // its receiver's copy leaves out (`LaterReceivers::stderr`).
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
-        let (mut stderr, later_lines) = receivers.stderr(
+        let (mut stderr, later_lines, diagnostics) = receivers.stderr(
             &mut *outputs.diagnostics,
             (
                 format_number(format.outfmt) == ARCHIVE_FORMAT,
@@ -1266,7 +1271,8 @@ pub(super) fn render(
                 outputs
                     .html_posts
                     .as_deref_mut()
-                    .map(|posts| posts as &mut dyn std::io::Write),
+                    .map(|posts| posts as &mut dyn std::io::Write)
+                    .or(diagnostics),
             )
             .with_title_decodes(Some(&tabular.title_decodes));
             let of = (first.is_some(), by_other[format_index]);
@@ -1503,7 +1509,7 @@ fn write_mapped_empty_prologs(
             continue;
         }
         let shared_posts = std::cell::Cell::new(false);
-        let (mut stderr, _) = format
+        let (mut stderr, _, diagnostics) = format
             .later_receivers(
                 &mut outputs.later_warnings,
                 format_index,
@@ -1537,7 +1543,8 @@ fn write_mapped_empty_prologs(
                         outputs
                             .html_posts
                             .as_deref_mut()
-                            .map(|posts| posts as &mut dyn std::io::Write),
+                            .map(|posts| posts as &mut dyn std::io::Write)
+                            .or(diagnostics),
                     )
                 });
                 write_pairwise(

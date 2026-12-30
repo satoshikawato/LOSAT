@@ -296,6 +296,8 @@ impl TaxDb {
     /// opens (NCBI maps it as a null pointer): lookups that need no record
     /// work, one that reads a record is refused by [`Self::names`].
     pub fn open(search: &SearchPath) -> Result<Self, SeqDbError> {
+        #[cfg(test)]
+        TAXDB_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let missing = |messages: Vec<String>| {
             Ok(Self {
                 files: None,
@@ -680,6 +682,12 @@ enum OpenFailure {
     Refused(PathBuf, String),
 }
 
+/// The openings of a taxonomy database in this process ([`TaxDb::open`]), which a test of a call's
+/// openings counts in a child process of its own (line LIB-SESSION).
+#[cfg(test)]
+pub(crate) static TAXDB_OPENINGS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// The taxonomy database of a search path, opened at its first use and not before, once for every
 /// reader of it: the database of a search, whose readers of titles and checks read it
 /// (`SeqDb::taxdb`), and the handle of each run that searches that database ([`LazyTaxDb::over`]),
@@ -807,6 +815,20 @@ impl LazyTaxDb {
     pub fn restart(&self) {
         self.handed
             .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Back to a handle whose lookups have taken the texts of opening where `handed` (the mark of
+    /// [`LazyTaxDb::handed`] at a query block's start, `algorithm::common::database::
+    /// TaxdbRun::mark`), else to one that owes them, as [`LazyTaxDb::restart`].
+    pub fn restore_handed(&self, handed: bool) {
+        self.handed
+            .store(handed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a lookup has taken the texts of opening, so that no later one does until
+    /// [`LazyTaxDb::restart`].
+    pub fn handed(&self) -> bool {
+        self.handed.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether a lookup of this handle's run has taken the texts of opening, swapped with `handed`,

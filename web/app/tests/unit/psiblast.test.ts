@@ -6,6 +6,7 @@ import { Coordinator } from '../../src/application/coordinator';
 import type { CountsLoader, CountsState } from '../../src/application/counts';
 import { isToolRun } from '../../src/application/run-kept';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
+import type { EngineDownloads } from '../../src/application/engine-downloads';
 import type { ExampleLoader, ExamplesState } from '../../src/application/examples';
 import { ResultsBrowser } from '../../src/application/results';
 import { Store } from '../../src/application/store';
@@ -88,6 +89,8 @@ function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
     examples: { state: new Store<ExamplesState>({ saved: {}, deleting: {} }), refresh: () => undefined } as unknown as ExampleLoader,
     counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [], listRead: { state: 'ready' } }) } as unknown as CountsLoader,
     subjectDatabase: { state: new Store({ phase: 'idle' }) } as unknown as SubjectDatabase,
+    engineDownloads: new Store({}),
+    shown: true,
     attention: { state: new Store<AttentionState>(attentionState), setKeepAwake: () => undefined } as unknown as Attention,
     attentionState,
   };
@@ -224,6 +227,15 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     draft.selectProteinAlgorithm('blastp-fast');
     expect(draft.state.get().program).toBe('blastp');
     expect(draft.state.get().values.blastp['-task']).toBe('blastp-fast');
+  });
+
+  it("shows beside Run LOSAT how much came of the Data worker's engine file, not the Engine worker's, and nothing while the tab is hidden", async () => {
+    const { draft } = makeHarness();
+    const line = async (engineDownloads: EngineDownloads, shown = true) =>
+      /data-testid="engine-loading"[^>]*>.*?<\/p>/s.exec(await renderHtml(SearchPanel, { ...searchPanelProps(draft), engineDownloads: new Store(engineDownloads), shown }))?.[0];
+    expect(await line({ data: { bytes: 0 } })).toContain('Downloading the engine: no data yet');
+    expect(await line({ engine: { bytes: 0 } })).toBeUndefined();
+    expect(await line({ data: { bytes: 0 } }, false)).toBeUndefined();
   });
 
   it('shows Iterations (-num_iterations) once, in Task Selection under the Algorithm radios, and not in Algorithm parameters or its count (B-6)', async () => {

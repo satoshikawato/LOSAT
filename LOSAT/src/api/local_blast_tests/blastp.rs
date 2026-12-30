@@ -977,6 +977,114 @@ fn the_table_values_of_the_block_search_are_those_of_the_search_of_all_queries()
     assert_eq!(blocked, call(&["6", "11"]));
 }
 
+// No NCBI counterpart (NCBI has no hit records): a call in blocks whose last batch fails after the
+// reports of the batches before (decision X-98-1, `ErrorAfterBatchReports`; a `-dbsize` that only
+// the last query's search space overflows NCBI's `Int8` with, `call_setup::overflow_failure`)
+// hands the caller the hit records and the description table's values of the batches before it,
+// as the search of all queries does from its search again of those batches: those of the blocks
+// before and of the failed block's batches before the failed one (`x_search_block_again`). The
+// queries of `block_inputs` (four blocks) and a last query of three copies of the longest; the
+// reference is the same search with outfmt 7 to a file that `run_local` creates too, which the
+// block search declines (`x_query_block_plan`). Both calls fail; the records (compared as `Debug`
+// text), the values and the outfmt 6 bytes are equal.
+#[test]
+fn a_later_batch_failure_in_blocks_hands_the_hit_records_of_the_search_of_all_queries() {
+    use crate::report::PairwiseHit;
+
+    let (query, subject) = block_inputs();
+    let longest = read_records(&query.0)
+        .iter()
+        .map(|record| record.seq().len())
+        .max()
+        .expect("queries");
+    let longest_seq = read_records(&query.0)
+        .into_iter()
+        .find(|record| record.seq().len() == longest)
+        .expect("the longest query");
+    let mut text = std::fs::read(&query.0).expect("the queries");
+    text.extend_from_slice(b">long three copies\n");
+    for _ in 0..3 {
+        text.extend_from_slice(longest_seq.seq());
+    }
+    text.push(b'\n');
+    let failing = TempFasta(temp_path("blocks_late_query.faa"));
+    std::fs::write(&failing.0, &text).expect("write the queries");
+    let dbsize = ((i64::MAX as f64 / (1.5 * longest as f64)) as i64).to_string();
+    let (queries, subjects) = (queries(&failing.0), subjects(&subject));
+    let call = |file: Option<&Path>| {
+        let mut observer = ScoresObserver::default();
+        let mut records: Vec<PairwiseHit> = Vec::new();
+        let mut on_hits = |hits: std::sync::Arc<Vec<PairwiseHit>>| {
+            records.extend_from_slice(&hits);
+        };
+        let (mut rows, mut diagnostics) = (Vec::new(), Vec::new());
+        let mut formats = vec![FormatOutput {
+            outfmt: b"6",
+            refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+            sink: OutputSink::Writer(&mut rows),
+        }];
+        if let Some(file) = file {
+            formats.push(FormatOutput {
+                outfmt: b"7",
+                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                sink: OutputSink::File(file),
+            });
+        }
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats,
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: Some(&mut on_hits),
+            observer: Some(&mut observer),
+        };
+        let result = run_local_blastp(
+            blastp_args(
+                &failing.0,
+                &subject,
+                &["-evalue", "0.001", "-dbsize", dbsize.as_str()],
+            ),
+            &queries,
+            &crate::api::QueryEnd::Input,
+            &subjects,
+            "",
+            "",
+            &mut outputs,
+        );
+        drop(outputs);
+        (result, rows, records, observer.0)
+    };
+    let blocked = call(None);
+    let file = TempFasta(temp_path("blocks_late_out7.txt"));
+    let reference = call(Some(&file.0));
+    assert!(
+        reference.0.is_err() && !reference.1.is_empty(),
+        "the last batch fails after the reports before it"
+    );
+    assert!(
+        !reference.2.is_empty() && reference.3.len() == 1,
+        "the search of all queries hands the records and values of the batches before the failed \
+         one"
+    );
+    assert!(
+        blocked.0.is_err(),
+        "the blocks fail as the search of all queries"
+    );
+    assert!(blocked.1 == reference.1, "outfmt 6");
+    let debug = |hits: &[PairwiseHit]| {
+        hits.iter()
+            .map(|hit| format!("{hit:?}\n"))
+            .collect::<String>()
+    };
+    assert_eq!(blocked.2.len(), reference.2.len(), "number of records");
+    assert!(
+        debug(&blocked.2) == debug(&reference.2),
+        "the hit records of the blocks differ from those of the search of all queries"
+    );
+    assert_eq!(blocked.3, reference.3, "the description table's values");
+}
+
 // Line RG-KB item 12d (2026-11-29): with `-parse_deflines`, outfmt 0 of a query that is also a
 // subject and has masks is written, each mask at the first row whose Seq-id matches its id and
 // whose range meets it, as NCBI BLAST+ draws it (it was refused, line WQA's sweep, D7,
@@ -1082,8 +1190,8 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
 // calls alone and outfmt 0 holds the error of its call alone.
 #[test]
 fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
-    use crate::api::local_blast::{run_local_database_blastp, FormatRefusal};
-    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    use super::support::search_database_alone;
+    use crate::api::local_blast::FormatRefusal;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let query = manifest.join("tests/db_search/of1/qid_q1.fa");
     let records = reader_records(&query, ReaderConfig::query("BLASTP", true, true));
@@ -1093,9 +1201,7 @@ fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
     // and the error of each format that failed alone.
     let search = |formats: &[(&str, bool)]| {
         let argv = ["losat", "blastp", "-query", &query_name, "-db", &database];
-        let Commands::Blastp(args) = try_parse_from(argv).expect("argv").command else {
-            unreachable!("blastp's arguments")
-        };
+        let command = try_parse_from(argv).expect("argv").command;
         let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
@@ -1119,11 +1225,10 @@ fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
             hits: None,
             observer: None,
         };
-        let result = run_local_database_blastp(
-            args,
+        let result = search_database_alone(
+            command,
             &records,
             &crate::api::QueryEnd::Input,
-            ApplicationSettings::default(),
             &mut outputs,
         );
         let refused: Vec<Option<String>> = outputs
@@ -3693,8 +3798,7 @@ fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
     // whose load of the dual record fails as NCBI BLAST+'s does (`oid headers do not contain
     // target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). The two-round run of
     // `q_dualxb.faa`, which this test read before, now writes outfmt 5 and 13 to 16, where the
-    // rounds' PSSM searches write the found query, and its outfmt 0 and 1 refuse only at their
-    // reports, after the prefetch (`FoundBefore::refuse_unsure_shown`).
+    // rounds' PSSM searches write the found query.
     let letters = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
     let fasta = TempFasta::new(
         "psiblast_all_failed_no_prefetch.fa",
@@ -4023,6 +4127,109 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
         (b'X', 10_000),
         ("0", &[]),
     );
+}
+
+/// The reports of PSIBLAST's `-subject` search (`-parse_deflines`, `-num_descriptions` first of
+/// `options`) of the records of `query` against `subject`, in their order, one a round of a query:
+/// the query's title, whether it shows alignments of the subject record gb|AAQ00001|, and the
+/// titles that its description lines give that record.
+fn skipped_version_reports(
+    query: &str,
+    subject: &str,
+    options: &[&str],
+) -> Vec<(String, bool, Vec<String>)> {
+    let mut argv = vec!["losat", "psiblast", "-query", query, "-subject", subject];
+    argv.extend(["-parse_deflines", "-num_descriptions"]);
+    argv.extend(options);
+    let (result, sinks, _) = search_refusing(&argv, &[("0", false)]);
+    result.expect("the report");
+    let text = String::from_utf8_lossy(&sinks[0]).into_owned();
+    let title = |line: &str| line.split_whitespace().nth(1).map(str::to_owned);
+    text.split("\nQuery= ")
+        .skip(1)
+        .map(|report| {
+            // The first line is the query's own title, which may be the accession too.
+            let lines = report
+                .lines()
+                .skip(1)
+                .filter(|line| line.starts_with("AAQ00001"))
+                .filter_map(title)
+                .collect();
+            let query = report.lines().next().and_then(title).unwrap_or_default();
+            (query, report.contains("\n>AAQ00001"), lines)
+        })
+        .collect()
+}
+
+// The first description line that a run writes for a `-subject` record settles the title of its
+// later ones, NCBI's scope keeping what that line's lookup of the display id found: a report that
+// lists the record's alignments but no line of it (`-num_descriptions`) looks nothing up. The first
+// searched query has another version of the accession, the record that `-query_loc` skips in the
+// second batch the version that the scope takes there (rows `db.x76.*.skip_ver.short.f0`).
+#[test]
+fn a_subject_line_left_out_settles_no_title_for_the_later_batches() {
+    let titles = |descriptions: &str| -> Vec<(String, bool, Vec<String>)> {
+        skipped_version_reports(
+            "tests/db_search/x76/qpp_skip_ver_decoy.faa",
+            "tests/db_search/x76/sp_skip_ver_decoy.fa",
+            &[descriptions, "-query_loc", "11-120", "-evalue", "1e-5"],
+        )
+    };
+    let report = |query: &str, lines: &[&str]| {
+        let lines = lines.iter().map(|line| (*line).to_owned()).collect();
+        (query.to_owned(), true, lines)
+    };
+    assert_eq!(
+        titles("1"),
+        [report("one", &[]), report("hits", &["skipped"])]
+    );
+    assert_eq!(
+        titles("2"),
+        [report("one", &["one"]), report("hits", &["one"])]
+    );
+}
+
+// As `a_subject_line_left_out_settles_no_title_for_the_later_batches`, in PSIBLAST's second round,
+// whose lines are of the first `-num_descriptions` HSPs, not subjects
+// (`x_pairwise_par::two_part_lines`): the decoy subject has two HSPs before those of the record,
+// which passes `-evalue` in both rounds, in the second alone or in none as `-evalue` falls. Two
+// descriptions hold no line of it in the second round, though the list is of two subjects (row
+// `db.x76.psiblast.skip_ver.round.f0`).
+#[test]
+fn a_subject_line_left_out_of_a_later_round_settles_no_title() {
+    let mut second_round_alone = 0;
+    let mut settled = 0;
+    for exponent in (5..=60).step_by(5) {
+        let evalue = format!("1e-{exponent}");
+        let reports = skipped_version_reports(
+            "tests/db_search/x76/qpp_skip_ver_round.faa",
+            "tests/db_search/x76/sp_skip_ver_round.fa",
+            &[
+                "2",
+                "-query_loc",
+                "11-250",
+                "-num_iterations",
+                "2",
+                "-evalue",
+                &evalue,
+            ],
+        );
+        let of_first = reports.iter().filter(|(query, _, _)| query == "one");
+        let (mut shown, mut listed) = (false, false);
+        for (_, shows, lines) in of_first {
+            shown |= shows;
+            listed |= !lines.is_empty();
+        }
+        let expected = if listed { "one" } else { "skipped" };
+        let titles: Vec<&String> = reports.iter().flat_map(|(_, _, lines)| lines).collect();
+        assert!(
+            !titles.is_empty() && titles.iter().all(|title| *title == expected),
+            "{evalue}: {reports:?}"
+        );
+        second_round_alone += usize::from(shown && !listed);
+        settled += usize::from(listed);
+    }
+    assert!(second_round_alone > 0 && settled > 0);
 }
 
 /// The `-db` command line (`-show_gis`, one description and alignment) of BLASTP's search of

@@ -199,18 +199,23 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BNSCANTILE` (the serial scan of a packed CSR table tests each word in the head's bits
 /// with one branch per tile of words, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject searched on one
-/// thread run per query on the pool, `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the
-/// pull request that added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_BNQGANY` (BLASTN's gapped stages of every subject run per query on the pool, also
-/// while the pool searches subjects in parallel or a long subject's chunks as tasks,
+/// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject that its owner
+/// searches while the pool has nothing else run per query on the pool,
 /// `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the pull request that added it, after
 /// it was verified and timed with it on and off.
+/// `LOSAT_X_BNQGANY` (also while the pool searches subjects in parallel, or a long subject's chunks
+/// as tasks: the traceback per query, and the preliminary gapped loop per query once another thread
+/// of the pool is idle, `blastn/blast_engine/x_qgroup_par.rs`, `x_ask.rs`)
+/// joined the set in the pull request that added it, after it was verified and timed with it on and
+/// off.
 /// `LOSAT_X_BNSEEDBOUND` (BLASTN's seeds of a table whose key is the whole word, not two-stage:
 /// blastn-short and the other word sizes 4 to 8 when the query block is large enough for a
 /// full-width table; a seed whose exact ungapped extension cannot reach the cutoff, by a bound
 /// on the eight letters on each side of its word, fails without the walk, and the walk of the
 /// others adds the word's cells without reading them, `blastn/x_ungap_count.rs`) joined the set in
+/// the pull request that added it, after it was verified and timed with it on and off.
+/// `LOSAT_X_BXGAPKEEP` (BLASTX's interval tree and DP memory of the gapped stage kept by each worker
+/// for the subjects of a query batch or chunk, `blastx/preliminary.rs` `XGapped`) joined the set in
 /// the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
@@ -278,11 +283,9 @@ use std::ops::RangeInclusive;
 /// in fork-join batches, `blastx/runtime/kappa_batch.rs`) joined the set in the pull request that
 /// added it, after it was verified and timed with it on and off (workstation, 2026-11-24; the
 /// numbers in `docs/agents/diagnostics.md`).
-/// `LOSAT_X_PAIRPARGATE` (TBLASTX's unit path only for the query batches where it is expected to
-/// be faster than the reference frame loop, `tblastx/x_pair_par.rs`) and `LOSAT_X_TBXLUT` (the
-/// reference loop's full lookup table filled in place from per-cell counts,
-/// `tblastx/lookup/x_lut_direct.rs`) were added after the change as switches that are off unless
-/// set and joined the set together once they were verified and timed with them on and off.
+/// `LOSAT_X_TBXLUT` (the reference loop's full lookup table filled in place from per-cell counts,
+/// `tblastx/lookup/x_lut_direct.rs`) was added after the change as a switch that is off unless set
+/// and joined the set once it was verified and timed with it on and off.
 /// `LOSAT_X_BXSCANBF` (BLASTX's seed scans find the subject words with lookup hits by tblastn's
 /// branch-free candidate loop, `blastx/x_seed_scan.rs`) graduated on 2026-10-26: it left
 /// `STRICT_SET` and the scan on the presence test was deleted (the compressed lookup table keeps
@@ -348,6 +351,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNQGANY",
     "LOSAT_X_BNQPACK",
     "LOSAT_X_BNQPARTS",
+    "LOSAT_X_BNREAD",
     "LOSAT_X_BNSCANTILE",
     "LOSAT_X_BNSEEDBOUND",
     "LOSAT_X_BNSEEDLISTS",
@@ -400,6 +404,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXDIAGKEEP",
     "LOSAT_X_BXENDMEM",
     "LOSAT_X_BXFLOW",
+    "LOSAT_X_BXGAPKEEP",
     "LOSAT_X_BXHITBF",
     "LOSAT_X_BXKAONCE",
     "LOSAT_X_BXKAPPAFIT",
@@ -449,10 +454,8 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_PAIRPARDISC",
     "LOSAT_X_PAIRPARDISCARR",
     "LOSAT_X_PAIRPARFOLD",
-    "LOSAT_X_PAIRPARGATE",
     "LOSAT_X_PAIRPARHOME",
     "LOSAT_X_PAIRPARMERGE",
-    "LOSAT_X_PAIRPARN1",
     "LOSAT_X_PAIRPARNA",
     "LOSAT_X_PAIRWISEPAR",
     "LOSAT_X_PSIARCH",
@@ -462,6 +465,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_QSTREAM",
     "LOSAT_X_REDOCONTAINIDX",
     "LOSAT_X_RPSPAIR",
+    "LOSAT_X_RPSSEGONCE",
     "LOSAT_X_RPTSTREAM",
     "LOSAT_X_SEEDCOMPACT",
     "LOSAT_X_SEEDPIECE",
@@ -477,6 +481,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBNLOOPFREE",
     "LOSAT_X_TBNLUTLEAN",
     "LOSAT_X_TBNOWNPOOLS",
+    "LOSAT_X_TBNPAGES",
     "LOSAT_X_TBNPAIRCAP",
     "LOSAT_X_TBNREAPIDX",
     "LOSAT_X_TBNREDOLPT",
@@ -493,6 +498,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBXCTXTABLE",
     "LOSAT_X_TBXEXTBATCH",
     "LOSAT_X_TBXFEWGROUPS",
+    "LOSAT_X_TBXFRAMEPAR",
     "LOSAT_X_TBXHITBF",
     "LOSAT_X_TBXHITSTEP",
     "LOSAT_X_TBXKMERGE",

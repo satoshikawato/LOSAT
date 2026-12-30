@@ -13,6 +13,34 @@ use super::scan::OffsetPair;
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:141-150
 pub(crate) use super::scan::OffsetPair as BlastOffsetPair;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552 (NCBI adds
+// `diag->offset` to the subject offset of each hit it tests)
+/// What a scan adds to every subject offset it writes; its scan range has none. TBLASTX's unit path
+/// adds a part of its diagonal offset (`u32`; x_pair_par.rs `XHitCtx::bias`); every other caller
+/// adds nothing (`XNoBase`, a type without a value: its instance has neither an argument nor an
+/// addition for it).
+pub(crate) trait XScanBase: Copy {
+    fn get(self) -> u32;
+}
+
+/// No base: the scans of every program but TBLASTX's unit path.
+#[derive(Clone, Copy)]
+pub(crate) struct XNoBase;
+
+impl XScanBase for XNoBase {
+    #[inline(always)]
+    fn get(self) -> u32 {
+        0
+    }
+}
+
+impl XScanBase for u32 {
+    #[inline(always)]
+    fn get(self) -> u32 {
+        self
+    }
+}
+
 /// NCBI s_DetermineScanningOffsets - advance scan range across subject seq_ranges.
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58
 #[inline(always)]
@@ -229,7 +257,8 @@ fn x_pv_short(entries: usize, mask: usize) -> ! {
 /// the last letter of the word at subject offset `s_first + k`, and `index` holds the word's
 /// first letters before `letters[0]` comes in. Writes each hit word's pairs to the front of `free` (the free part of the caller's
 /// `offset_pairs`) and returns how many entries of `free` it left unwritten, with the offset of the
-/// first word whose hits do not fit (NCBI's early return; `None`: every word's hits fit). Both are
+/// first word whose hits do not fit (NCBI's early return; `None`: every word's hits fit). `s_first`
+/// only names the words (`XScanBase` moves it). Both are
 /// below 2^31 (`free` is at most the caller's `i32` `array_size` long, and the offset lies in the
 /// caller's `i32` scan range), so they come back as `u32`s, in registers.
 ///
@@ -346,6 +375,29 @@ pub(crate) fn s_blast_aa_scan_subject(
     array_size: i32,
     s_range: &mut [i32; 3], // NCBI `s_range` 3-element scan-range array
 ) -> i32 {
+    s_blast_aa_scan_subject_at(
+        lookup,
+        subject,
+        seq_ranges,
+        offset_pairs,
+        array_size,
+        s_range,
+        XNoBase,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:48-131 (as above)
+/// `s_blast_aa_scan_subject` with `base` added to every subject offset it writes (`XScanBase`).
+#[inline(always)]
+pub(crate) fn s_blast_aa_scan_subject_at<B: XScanBase>(
+    lookup: &BlastAaLookupTable,
+    subject: &[u8],
+    seq_ranges: &[(i32, i32)],
+    offset_pairs: &mut [OffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: B,
+) -> i32 {
     let mut totalhits: i32 = 0;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-73
@@ -376,13 +428,14 @@ pub(crate) fn s_blast_aa_scan_subject(
         // their words (`s_last + word_length <= subject.len()`, and the range holds a word).
         let letters = &subject[s_first + word_length - 1..s_last + word_length];
         let free = &mut offset_pairs[totalhits as usize..array_size as usize];
-        let (left, stop) = x_scan_words(cells, letters, s_first, index, free);
+        let first = s_first + base.get() as usize;
+        let (left, stop) = x_scan_words(cells, letters, first, index, free);
         // `free` was `offset_pairs[totalhits..array_size]`, and `left` of it stays unwritten.
         totalhits = array_size - left as i32;
         if let Some(s) = stop {
             // Output buffer is full: record where the scan stopped and return
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-            s_range[1] = s as i32;
+            s_range[1] = (s - base.get()) as i32;
             return totalhits;
         }
 

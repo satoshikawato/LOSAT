@@ -297,6 +297,8 @@ pub struct ResolvedTblastnArgs {
     pub use_sw_tback: bool,
     /// The matrix name as typed (the report prints it so).
     pub matrix_name: String,
+    /// The bytes of `matrix_name` as typed.
+    pub matrix_bytes: Vec<u8>,
     pub threshold: f64,
     pub window_size: i32,
     /// The hit list size (`ReportCounts::hitlist_size`): the -max_target_seqs value, the
@@ -334,7 +336,7 @@ pub struct ResolvedTblastnArgs {
     /// What NCBI's score block makes of an ungapped search's `-matrix` that its tables do not
     /// have (`unknown_matrix_name`); `None` for a matrix of the tables and for a gapped search,
     /// which refuses such a name first (`validate_protein_options`).
-    pub unknown_matrix: Option<crate::algorithm::tblastx::args::TblastxMatrix>,
+    pub unknown_matrix: Option<crate::algorithm::common::unknown_matrix::UngappedMatrix>,
     /// The file that NCBI reads for an `Unknown` matrix (`TblastnArgs::matrix_file`).
     pub matrix_file: Option<PathBuf>,
     /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
@@ -351,12 +353,12 @@ impl TblastnArgs {
     }
 
     /// What NCBI's score block makes of an ungapped search's `-matrix` name that its tables do
-    /// not have (`tblastx::args::ungapped_matrix`: IDENTITY without a table, or a name that it
+    /// not have (`common::unknown_matrix::ungapped_matrix`: IDENTITY without a table, or a name that it
     /// looks for as a file); `None` for a gapped search or a matrix of the tables.
     pub(crate) fn unknown_matrix_name(
         &self,
-    ) -> Option<crate::algorithm::tblastx::args::TblastxMatrix> {
-        use crate::algorithm::tblastx::args::{ungapped_matrix, TblastxMatrix};
+    ) -> Option<crate::algorithm::common::unknown_matrix::UngappedMatrix> {
+        use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
         if !self.ungapped {
             return None;
         }
@@ -366,7 +368,7 @@ impl TblastnArgs {
             .map(os_str_bytes)
             .unwrap_or(std::borrow::Cow::Borrowed(b"BLOSUM62"));
         match ungapped_matrix(&matrix) {
-            TblastxMatrix::Table(_) => None,
+            UngappedMatrix::Table(_) => None,
             other => Some(other),
         }
     }
@@ -375,13 +377,13 @@ impl TblastnArgs {
     /// Looks up the file that NCBI reads for an `Unknown` matrix name (`unknown_matrix_name`)
     /// with `search` (`MatrixSearch::file`) into `matrix_file`: the first step of the command
     /// line's run and of the library's searches, as TBLASTX's (`TblastxArgs::find_matrix_file`);
-    /// `check_search_limits` refuses a search with such a file where NCBI sets up its first batch.
+    /// the setup of each query batch reads it (`common::unknown_matrix::batch_error`).
     pub(crate) fn find_matrix_file(
         &mut self,
         search: &crate::blastinput::ncbi_environment::MatrixSearch,
     ) -> Result<()> {
         if self.unknown_matrix_name()
-            == Some(crate::algorithm::tblastx::args::TblastxMatrix::Unknown)
+            == Some(crate::algorithm::common::unknown_matrix::UngappedMatrix::Unknown)
         {
             let matrix = self
                 .matrix
@@ -707,6 +709,7 @@ impl TblastnArgs {
             lcase_masking: self.lcase_masking,
             use_sw_tback: self.use_sw_tback,
             matrix_name,
+            matrix_bytes,
             threshold,
             window_size,
             hitlist_size: counts.hitlist_size,
@@ -744,29 +747,6 @@ pub(super) fn check_search_limits(args: &ResolvedTblastnArgs) -> Result<()> {
     // (fixture `db.tbn.inpssm.rej.ungapped`, line PS7), so no result is defined.
     if !args.gapped && args.pssm.is_some() {
         anyhow::bail!("{}", ungapped_pssm_refusal());
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105,3136
-    // An ungapped search's matrix name that NCBI's loader reads as IDENTITY without a table, or
-    // whose file it reads: NCBI 2.17.0 aborts when it sets up the first batch (as TBLASTX's,
-    // `tblastx::args::ungapped_matrix`). A name without a file fails the batch with NCBI's
-    // engine error (`stage_d_pipeline::SetupEngineError::unknown_matrix`).
-    if args.unknown_matrix == Some(crate::algorithm::tblastx::args::TblastxMatrix::Aborts) {
-        return Err(
-            crate::algorithm::tblastx::args::identity_named_matrix_refusal(
-                &args.matrix_name,
-                "TBLASTN",
-            ),
-        );
-    }
-    if let Some(file) = args.matrix_file.as_deref() {
-        anyhow::bail!(
-            "{}",
-            crate::blastinput::ncbi_environment::matrix_file_refusal(
-                &args.matrix_name,
-                file,
-                "TBLASTN"
-            )
-        );
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:449-464
     // NCBI converts the gapped X-drops to raw scores only when the search has gapped Karlin
@@ -845,7 +825,7 @@ fn composition(args: &ResolvedTblastnArgs) -> (BlastCompoAdjustMode, bool) {
 /// The options of the search: the composition mode, IDENTITY's reset and the scoring; a matrix and
 /// word size that LOSAT's TBLASTN does not implement is refused (LOSAT's limits of the search
 /// itself are `check_search_limits`).
-pub(super) fn search_settings(args: &ResolvedTblastnArgs) -> Result<SearchSettings> {
+pub(super) fn search_settings(args: &ResolvedTblastnArgs) -> Result<SearchSettings<'_>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1499
     // The composition mode selects the ordinary traceback (mode 0) or the composition
     // redo, whose matrix adjustment rule modes 1 to 3 pick (`blast_adjust_scores`; item SC5 of
@@ -860,10 +840,10 @@ pub(super) fn search_settings(args: &ResolvedTblastnArgs) -> Result<SearchSettin
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3152-3187:
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-147:
     crate::utils::threading::validate_threads(args.num_threads)?;
-    // An ungapped search's name that NCBI's tables do not have scores with BLOSUM62 until the
-    // setup of its first batch fails (`LocalStageDScoring::unknown_matrix`).
+    // An ungapped search's name that NCBI's tables do not have is for the setup of each batch
+    // (`LocalStageDScoring::unlisted_matrix`), and no score is read.
     let matrix: Option<ScoringMatrix> = match args.unknown_matrix {
-        Some(_) => Some(ScoringMatrix::Blosum62),
+        Some(_) => Some(ScoringMatrix::Identity),
         None => args.matrix_name.parse().ok(),
     };
     let threshold = args.threshold;
@@ -900,7 +880,14 @@ pub(super) fn search_settings(args: &ResolvedTblastnArgs) -> Result<SearchSettin
             final_xdrop_bits: args.xdrop_gap_final,
             word_xdrop_bits: args.xdrop_ungap,
             gapped: args.gapped,
-            unknown_matrix: args.unknown_matrix.is_some(),
+            unlisted_matrix: args.unknown_matrix.map(|_| {
+                crate::algorithm::common::unknown_matrix::NamedMatrix {
+                    name: &args.matrix_bytes,
+                    file: args.matrix_file.as_deref(),
+                    compressed_word: args.compressed_lookup.then_some(args.word_size),
+                    program: "TBLASTN",
+                }
+            }),
             // NCBI's traceback runs the redo when composition-based statistics are on or the
             // traceback is Smith-Waterman: `-use_sw_tback` runs the redo with or without them.
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1487
@@ -940,13 +927,13 @@ pub(super) fn check_identity_compressed_lookup_of(args: &ResolvedTblastnArgs) ->
 // The options handle keeps the composition mode and the scoring choices that the
 // search reads; these are the ones the Stage D port uses.
 /// The search settings that the options select.
-pub(super) struct SearchSettings {
+pub(super) struct SearchSettings<'a> {
     /// The composition mode of the search (mode 0 for IDENTITY, `identity_cbs_reset`).
     pub(super) compo_adjust_mode: BlastCompoAdjustMode,
     /// IDENTITY with a composition mode above 0, which NCBI searches in mode 0 with a warning
     /// for each query of the first query batch (`IDENTITY_CBS_RESET_MESSAGE`).
     pub(super) identity_cbs_reset: bool,
-    pub(super) scoring: LocalStageDScoring,
+    pub(super) scoring: LocalStageDScoring<'a>,
 }
 
 #[cfg(test)]

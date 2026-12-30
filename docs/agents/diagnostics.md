@@ -390,6 +390,7 @@ export LOSAT_X_BNDCONE=1
 export LOSAT_X_BNDECODE=1
 export LOSAT_X_BNEXTFIRST=1
 export LOSAT_X_BNFEWSUBJ=1
+export LOSAT_X_BNFLANKS=1
 export LOSAT_X_BNHITGROUP=1
 export LOSAT_X_BNHLGROW=1
 export LOSAT_X_BNMAPPED=1
@@ -1420,7 +1421,7 @@ Rebuilding less:
   (`XSubjectSide::KEEP_FROM_BATCHES`, `KEEP_LIMIT`; whether a plan is kept is decided from the
   subject's length by the first batch that reaches it, `XSubjectSide::keeps`, and a plan that is
   not kept is made per use as the plans of a search without a side are: since 2026-10-28 without
-  residues when its first frame has 1 MiB or more, `TBNUNITXLATE`). The batches go to
+  residues when they do not fit the 1.5 MiB buffer a thread keeps, `TBNUNITXLATE`). The batches go to
   `x_search_batches` at any thread count. A
   search of one to three batches keeps none and translates a subject again for each batch, as
   NCBI does (`blast_engine.c:627-631`): one batch has no later reader, and two or three give
@@ -2002,19 +2003,19 @@ Rebuilding less:
   each side, read as one bit each (a canonical letter against another base or a sentinel, or not) through a table of 256
   entries built once per query batch or chunk from the matrix (the largest prefix gain and the largest loss from a peak at
   each class's largest score, any reward and penalty), bound the walk's score; a seed below the cutoff gets the diagonal's insert of
-  a failed extension without the walk. The question and the extension are calls (`seed_rejected` and `extend_seed` of
-  `na_scan.rs` and of `x_pair_seed_na.rs`, not inlined) that read the bound and the buffers through the scan's inputs,
-  so that the loop keeps no value for them: in two-hit mode few seeds reach them. The other seeds' walks add the word's
-  cells without reading them
+  a failed extension without the walk. How the question is asked is `LOSAT_X_BNFLANKS` (below); with that at `0` it is a call per
+  seed (`seed_rejected` of `na_scan.rs` and of `x_pair_seed_na.rs`, not inlined). The extension is a call that the loop
+  keeps no value for (`extend_hit` of `na_scan.rs`, with the seed's context and the save of its hit; `extend_seed` of
+  `x_pair_seed_na.rs`): in blastn-short with its default scores and in two-hit mode few seeds reach it, with `-task blastn -word_size 7` nearly
+  all do. The other seeds' walks add the word's cells without reading them
   (`extend_counted_seed`, which takes the word from the bound). The bound rejects only where the raw ungapped X-drop is
   below 8 times the penalty (`x_limit`: 24 for 1/-3 and 2/-3, 8 for 1/-1, 40 for 4/-5); at the default X-drops that is
   blastn-short's 1/-3, rarely 2/-3, never 1/-1 or 4/-5, but a lower `-xdrop_ungap` brings the raw X-drop of 1/-1 or 4/-5
   below its limit and the bound then rejects there too. A seed within 8 letters of an end of the concatenated query
   buffer (the first context's start or the last one's end) or of the subject is extended; a seed next to an inner
   context boundary is bounded through the sentinel between the contexts (its cells are in the mismatch class). With `=0`
-  there is no bound: every seed is walked, without a word; the two calls stay, so `=0` runs a few percent more
-  instructions than a build from before the switch on searches with many extended seeds (compare speed with such a build,
-  not with `=0`). Off under the trace lines and the debug window
+  there is no bound: every seed is walked, without a word, by the scan loop of today, which is not the loop from before
+  the switch (compare speed with a build from before the switch, not with `=0`). Off under the trace lines and the debug window
   (each prints the extension's score); the debug counters count a rejected seed as a failed extension, and
   `LOSAT_TIMING`'s `ungapped_extend` calls drop by the rejected seeds (diagnostic lines only). No rule: it acts on every
   seed of these tables, so it records no `LOSAT_X_REACH` side; with `LOSAT_X_STATS` the line `[X_STATS] BNSEEDBOUND
@@ -2025,6 +2026,34 @@ Rebuilding less:
   without it: hits and diagonal hash, unequal contexts, an invalid context); `tests/blastn_seed_bound.rs` compares
   reports with `=0` at 1 and 2 threads, and in two-hit mode (blastn-short `-window_size 40`, the diagonal hash and the
   array) at 1 thread, and reads the `X_STATS` line (more than none rejected in every case).
+- `LOSAT_X_BNFLANKS=1` (BLASTN, the searches of `LOSAT_X_BNSEEDBOUND`, speed; in the strict set from the pull request that
+  added it (perf/spd-rt-c3b, line SPD-RT item c3b, a port of the round-tiles experiment's scan of one subject word against
+  all its query offsets): on unless it is `0`) the bound of a seed is asked in two steps, by the serial scan
+  (`blastn/blast_engine/na_scan.rs` `word_hits`) and by the fold of `LOSAT_X_PAIRPARNA` (`x_pair_seed_na.rs` `context_left`)
+  alike. The eight subject letters on each side of a word are unpacked once for the seeds of the word
+  (`blastn/x_ungap_count.rs` `SeedBound::flanks`), and what a seed can reach on them (`reach`) is first held against
+  thresholds that hold for every context: the largest X-drop with the smallest cutoff of the batch (`batch_rejects`,
+  `ScanBatch::seed_batch`; of the subject where a database's sequences have cutoffs of their own). A seed they reject is
+  one that its context's would, so its context is not looked up; for a seed they leave the context's own X-drop and
+  cutoff decide (`context_rejects`), and a seed they leave too is extended. Where the smallest cutoff is not above the
+  word's score the first step rejects nothing and the contexts decide; where no context can reject a seed nothing is unpacked.
+  With `=0` each seed's context is looked up and its bound asked for the seed alone, both sides unpacked anew. The seeds
+  rejected are the same either way. `=0` runs the loop of today, not the one from before the switch, and needs fewer
+  instructions than that one: compare speed with a build from before the switch, not with
+  `=0`. No rule and no `LOSAT_X_REACH` side: it acts on every seed that
+  `LOSAT_X_BNSEEDBOUND` asks, and has no effect with that at `0`. With `LOSAT_X_STATS` the line `[X_STATS] BNFLANKS
+  batch=<seeds> context=<seeds> extended=<seeds>` at exit counts the seeds rejected by each step and those extended.
+  On the diagonal hash of a worker that searches database sequences or subjects without the one-thread table's history
+  (`diag_spec.rs`) a rejected seed inserts as a failed extension does, so the check in ordinal order sees the same hits
+  with the bound and without it. A sequence that this check searches again has its seeds in the counts each time, and one
+  that it scans a second time those of the buckets in question, up to the first decision that differs (LOSAT_TIMING's
+  counts take them back); `[X_STATS] DIAGSPEC second_scans=<n> again=<n>`, printed when there was one, counts these scans
+  and the searches again, of every blastn search.
+  Tests: lib tests in `x_ungap_count_tests.rs` (the batch's thresholds reject only what every context's do),
+  `x_pair_seed_na_tests.rs` (the fold in both forms against the fold without a bound); `tests/blastn_seed_bound.rs`
+  (reports and counts against `=0`, with contexts of unequal cutoffs, subjects shorter than a word and its letters,
+  sequences with cutoffs of their own, and databases at 4 threads whose sequences are scanned a second time or searched
+  again, against one thread too).
 - `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
   place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the
@@ -5797,7 +5826,7 @@ Scheduling (each value computed by one thread with the original function; order 
   debug or trace). The pool threads scan strips (512 x max(threads, 4) of them, at least 512 subject offsets each: 512
   offsets on 3 Mb from 12 threads on) with the scan kernel of the reference
   (`scan_na_lookup` in `blastn/blast_engine/na_scan.rs`, which `run.rs` calls after
-  `if two_stage_lookup_ref.is_none()`), each lookup hit becoming a seed with the context of its query offset, and the
+  `if two_stage_lookup_ref.is_none()`), each lookup hit becoming a seed, and the
   pairs are folded in scan order through a copy of the reference's one-hit diagonal-hash code
   (`last_hit` test, `s_TypeOfWord`, the ungapped extension on the context's query slice, the cutoff, every insert;
   `blastn/blast_engine/x_pair_seed_na.rs`); with `LOSAT_X_PAIRPARFOLD` (default) the fold is split by diagonal-hash
@@ -7867,7 +7896,8 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_TBNUNITXLATE=1` tblastn (speed and memory; in the strict set from the pull request that added it,
   2026-10-23; `=0` turns it off; `tblastn/x_subject_translate.rs` `x_packed_lean_plan`, `x_unit_residues`,
   `tblastn/search_gapped.rs` `XUnitResiduesPool`): the plan of a packed subject (every `-db` sequence, `-subject`
-  with `TBNSTORE`) whose first frame has 1 MiB or more (3,145,722 bases) and which is made for its use alone
+  with `TBNSTORE`) of 786,429 bases or more (its residues do not fit the 1.5 MiB buffer a thread keeps,
+  `X_JOINED_BYTES`; before 2026-12-30 3,145,722 bases, a first frame of 1 MiB) which is made for its use alone
   (a search that keeps no plan of it: fewer than 4 query batches, or, since 2026-10-28, a plan that the 256 MiB
   of kept plans of `TBNSSIDE` refuses and every batch makes per use; `XSubjectSide::keeps`) has no residues: its
   frames have their lengths and its units
@@ -7918,7 +7948,7 @@ Scheduling (each value computed by one thread with the original function; order 
   same bytes and limit as before, `plan_bytes_of`), and a plan the limit refuses, which every batch made per
   use with its six frames (a human chromosome of 128 Mb or more never fits; a search of 4 batches at 16 or 32
   threads keeps its side, `TBNKEEPFEW`), is made as a plan without a side is: without residues when its
-  first frame has 1 MiB or more. Same reports; no new rule (`=0` makes every plan with its frames, as before
+  first frame has 1 MiB or more (the bound of that time). Same reports; no new rule (`=0` makes every plan with its frames, as before
   the widening for such a search). Measured 2026-10-28 on the workstation (node 1, physical cores with their HT
   siblings idle, `--membind=1`, cores warmed 3 s, pairs with the order alternated, walls by the driver's monotonic
   clock, peak anonymous memory sampled every 50 ms from the process; load 22-138 from node 0), the pull request's
@@ -7936,6 +7966,18 @@ Scheduling (each value computed by one thread with the original function; order 
   NCBI BLAST+ 2.17.0 on the first batch alone (35 proteins) at 16 threads holds 6,240 MiB of anonymous memory
   (capped at 900 s, unfinished; node 0), above the 4-batch search with the change (3,477) and the base's one batch
   (2,474).
+  Widened 2026-12-30 from 3,145,722 to 786,429 bases, the plans that do not fit the buffer a thread keeps. Timed on
+  the workstation (node 1, a lease of 16 physical cores, 15 to 120 rounds with the order alternated, dev d3c241317b
+  against f16bdf0d70; every report the same bytes): 30 sequences of 1.5 to 3.1 Mb with one protein, `-db`, at 1 / 4 /
+  16 threads wall -16 / -17 / -16 %, max RSS -18 / -49 / -67 % (18 / 31 / 84 MiB before); the same as `-subject` wall
+  -0.2 / -0.7 / -3.8 %, max RSS -3 / -32 / -56 %; 12 E. coli sequences of 0.8 to 3.1 Mb `-db` wall -13 / -11 / -9 %,
+  max RSS -11 / -42 / -47 %; with 20 proteins wall -0.5 to -2.1 % on both sets. At one
+  thread with 20 proteins `/usr/bin/time` gave 0.5 MiB more max RSS on 60 sequences of 480 to 800 kb and 0.6 MiB more on 16 long
+  sequences followed by 57,775 cDNAs, but that kernel counts in steps of about 1 MiB: the exact peaks (page tables read at every
+  system call, 12 and 9 rounds) were +0.02 MiB (standard error 0.06) of 18.3 and -0.58 (0.07) of 20.8. **Where it does not hold:** one sequence of 1.0 or 1.6 Mb took
+  0.2 to 0.3 % more instructions and 1 to 4 % less time. A lower bound was measured and not taken: from 393, 196, 98 or
+  49 kb on, sequences of 60 to 460 kb took 1 to 4 % more time at one thread, since each strand reads the packed
+  bytes again, and with no bound the 57,775 cDNAs took 4.2 times the time at 16 threads.
 - `LOSAT_X_TBNSTORE=1` tblastn `-subject`: each subject record's letters are packed as soon as the
   reader has read it (`sequence/packed_subject.rs`, the shape of a BLAST database volume: ncbi2na 4
   bases per byte with the remainder count in the last byte, the runs of letters other than `ACGT`

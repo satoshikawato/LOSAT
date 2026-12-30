@@ -1,6 +1,6 @@
 //! `LOSAT_PROTO_SCOPE` (prototype of line RG-ID): what the reports of `blastp -db` load for their
 //! hits (`HitLoads`), asked of the module `scope` in NCBI's order of lookups instead of dev's walk.
-//! `1`: with the gate, `all`: every batch played; one format, of 5, 6, 7 and 10. One
+//! Unset: with the gate, `all`: every batch played, `0`: dev's way; one format, of 5, 6, 7 and 10. One
 //! state answers for the set-up of the queries too: `search_as_told`.
 
 use std::cell::OnceCell;
@@ -29,13 +29,13 @@ use crate::seqdb::lookup::SeqidLookup;
 use crate::seqid::defline_set::{BlastDefline, DeflineSet};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
 
-/// `LOSAT_PROTO_SCOPE`: `None` (unset) dev's way, else whether the gate is on.
+/// `LOSAT_PROTO_SCOPE`: `None` (`0`) dev's way, else whether the gate is on (it is, but for `all`).
 pub(super) fn gate() -> Option<bool> {
     static GATE: OnceLock<Option<bool>> = OnceLock::new();
     *GATE.get_or_init(|| match std::env::var("LOSAT_PROTO_SCOPE").as_deref() {
-        Ok("1") => Some(true),
+        Ok("0") => None,
         Ok("all") => Some(false),
-        _ => None,
+        _ => Some(true),
     })
 }
 

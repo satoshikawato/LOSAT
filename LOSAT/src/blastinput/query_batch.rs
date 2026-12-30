@@ -658,12 +658,7 @@ impl ProtoQueries {
     fn asked(program: &str) -> bool {
         static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         program == "BLASTP"
-            && *SET.get_or_init(|| {
-                matches!(
-                    std::env::var("LOSAT_PROTO_SCOPE").as_deref(),
-                    Ok("1" | "all")
-                )
-            })
+            && *SET.get_or_init(|| std::env::var("LOSAT_PROTO_SCOPE").as_deref() != Ok("0"))
     }
 
     /// The record `number` of `length` letters joins the scope; how the reader's length of its id

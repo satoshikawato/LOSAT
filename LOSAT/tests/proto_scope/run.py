@@ -47,7 +47,7 @@ def one(name):
     env0, cmd = command(name)
     ref, res = frozen(base, name), []
     for arm in (None, "1", "all"):
-        env = {**os.environ, **env0}
+        env = {**os.environ, **env0, "LOSAT_PROTO_SCOPE": "0"}
         if arm:
             env.update(LOSAT_PROTO_SCOPE=arm, LOSAT_PROTO_SCOPE_COUNT="1")
         try:

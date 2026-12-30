@@ -14,7 +14,6 @@ use crate::seqdb::volume::FENCE_SENTRY;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::x_mapped_capacity;
 
 use super::coordination::collect_lowercase_masks;
 
@@ -339,8 +338,10 @@ const RANGE_PIECE: usize = 128 * 1024;
 /// same traceback (`SequenceBlock::x_nucleotide_blastna_ranges`), without the sentinel bytes. They
 /// come from the packed subject `store`, or from the record's `letters`.
 ///
-/// The buffer is zeroed by the allocator; from `x_mapped::X_MAPPED_FROM` on glibc maps it, so its
-/// pages outside the ranges are never written. The ranges are decoded in pieces of `RANGE_PIECE`
+/// The buffer has the size, and so the place, of the whole letters' (`x_blastna_into`): the free
+/// room that earlier stages left, or new pages, which the allocator gives zeroed and which are not
+/// resident outside the ranges. (A capacity that glibc always maps, `x_mapped_capacity`, came on
+/// top of that free room: EDL933 x Sakai `-ungapped`, 5 MiB more max RSS.) The ranges are decoded in pieces of `RANGE_PIECE`
 /// bases on the threads of `pool`, or on this thread without a pool or when they hold no more than
 /// one piece (as `PackedNucleotide::blastna_into_par`).
 pub(crate) fn x_blastna_ranges(
@@ -354,8 +355,7 @@ pub(crate) fn x_blastna_ranges(
     if store.is_some() {
         BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
     }
-    let mut out = vec![0u8; x_mapped_capacity(length, 1)];
-    out.truncate(length);
+    let mut out = vec![0u8; length];
     let mut pieces: Vec<(usize, &mut [u8])> = Vec::with_capacity(ranges.len());
     let (mut rest, mut at) = (out.as_mut_slice(), 0);
     for &(from, to) in ranges {

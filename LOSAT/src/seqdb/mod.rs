@@ -4729,9 +4729,10 @@ impl SeqDb {
     }
 
     /// The ordinal id by which the reports read the profile of the OID `oid` that the alias
-    /// files' ranges or a list leave out (`included_ordinal` gives none), where NCBI's lookup of
-    /// its Seq-align id throws on the id itself, so that NCBI's reports write it as they write an
-    /// included profile whose id throws (`rps_search::volumes::report_ordinal_ids`): an ordinal id
+    /// files' ranges or a list leave out (`included_ordinal` gives none): one whose Seq-align id's
+    /// lookup throws on the id itself, so that NCBI's reports write it as they write an included
+    /// profile whose id throws, and one without a Seq-align, whose header alone is read
+    /// (`rps_search::volumes::report_ordinal_ids`): an ordinal id
     /// past the included ones (`OidFilter::outside_ordinal`), which [`SeqDb::oid`] maps back to
     /// `oid` and every read by ordinal id takes. `None` for an included OID or one past the
     /// volumes.

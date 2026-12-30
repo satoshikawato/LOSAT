@@ -620,6 +620,68 @@ fn a_profile_with_score_0_alone_may_have_the_id_of_a_query() {
     .check("ids", true);
 }
 
+// deltablast's PSSM takes the Seq-aligns of its domain search, so none of a domain (`CDD:197513`, OID 2
+// of 0 to 2) that meets the query with score 0 alone, whatever the range includes (cdd_pssm_input.cpp:335-376).
+// NCBI's rows (2.17.0 on 2026-12-30), the same with and without the range.
+#[test]
+fn a_domain_with_score_0_alone_is_not_in_the_pssm_deltablast() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
+    let dir = tempfile::tempdir().expect("a directory");
+    let query = dir.path().join("q.fa");
+    std::fs::write(&query, ">q\nMYTTTMMTMTNTTTMWTTTQTTWSMMTETTETTTTPTATS\n").expect("writes");
+    let domains = root.join("deltatest");
+    let text = format!("TITLE t\nDBLIST {}\nLAST_OID 2\n", domains.display());
+    std::fs::write(dir.path().join("range.pal"), text).expect("writes");
+    let expected = [
+        "BDT63086.1 45 0.31",
+        "BDT63125.1 43 0.65",
+        "BDT61743.1 40 2.0",
+        "BDT63553.1 36 7.3",
+        "BDU62183.1 36 7.4",
+        "BDU62159.1 35 8.4",
+        "BDU62149.1 34 13",
+        "BDT63503.1 33 17",
+        "BDT63503.1 28 92",
+        "BDU62192.1 33 19",
+        "BDU62200.1 32 29",
+        "BDV50176.1 32 29",
+        "BDU62172.1 31 37",
+        "BDU62209.1 31 39",
+        "BDU62184.1 30 57",
+        "BDT63104.1 29 66",
+        "BDT63132.1 28 86",
+        "BDV50184.1 28 88",
+        "BDT61751.1 28 119",
+        "BDV50210.1 27 130",
+        "BDT63537.1 27 136",
+        "BDU62161.1 26 184",
+        "BDT63075.1 26 212",
+        "BDV50166.1 26 225",
+        "BDV50166.1 26 225",
+        "BDU62125.1 26 229",
+        "BDT63542.1 26 242",
+        "BDT61758.1 22 756",
+    ];
+    for domains in [domains, dir.path().join("range")] {
+        let output = losat("deltablast")
+            .arg("-query")
+            .arg(&query)
+            .arg("-db")
+            .arg(root.join("dbs"))
+            .arg("-rpsdb")
+            .arg(&domains)
+            .args(["-domain_inclusion_ethresh", "1e6", "-evalue", "1e3"])
+            .args(["-outfmt", "6 sseqid score evalue"])
+            .output()
+            .expect("runs losat");
+        let what = domains.display();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{what}: {errors}");
+        let got = String::from_utf8_lossy(&output.stdout).replace('\t', " ");
+        assert_eq!(got.lines().collect::<Vec<_>>(), expected, "{what}");
+    }
+}
+
 /// BLASTN in two batches: Q1 meets x1 and aligns x257, whose loads take the slot of x1's record,
 /// and Q2 meets x1 again.
 fn two_batches(outfmt: &'static str, environment: &'static [(&'static str, &'static str)]) -> Case {

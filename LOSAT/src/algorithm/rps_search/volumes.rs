@@ -587,7 +587,8 @@ pub(crate) fn search_sets(
 /// its header, which NCBI's Seq-aligns read by OID (a header file that fails there is the
 /// batch's error, as NCBI's) and its prefetch looks up, and its HSPs, which outfmt 7's count and
 /// the prefetch's limit still count, and whose subject rows NCBI's prefetch reads (`Unlisted`;
-/// `None` where no list lost a profile). Nothing changes where the ordinal ids are the OIDs
+/// `None` where no list lost a profile). One without a Seq-align, left out or not, keeps its list
+/// under such an ordinal id too, for the read of its header alone. Nothing changes where the ordinal ids are the OIDs
 /// (`SeqDb::ordinal_ids_are_oids`: no range).
 ///
 /// The alias files' `OID_MASK_TYPE` (line RG D1b-2) reaches the Seq-aligns of a database of one

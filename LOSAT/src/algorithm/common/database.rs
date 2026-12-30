@@ -8392,8 +8392,8 @@ fn prefetch_title_posts_known(db: &SeqDb) -> bool {
 /// NCBI's posts where it makes the Seq-aligns of a batch's results (`GetSeqIDs` of each subject,
 /// [`check_reported_title`]): `reads` are the ordinal ids of the subjects of the batch's final hit
 /// lists, also of one without a Seq-align ([`BatchSubjects`]), query by query in the order of each
-/// list (rpsblast and rpstblastn: read volume by volume), every one a read of its header record through its volume's cache
-/// (`SeqDb::read_header_record`); one that reads the record posts for each byte outside
+/// list (rpsblast and rpstblastn: read volume by volume), every one a read of its header record
+/// through its volume's cache (`SeqDb::read_header_record`); one that reads the record posts for each byte outside
 /// ' ' ..= '~' of its titles (`SeqDb::title_posts_at`), with the post prefix of `program`. LOSAT's
 /// refusal where a title posts and whether its read reads the record is not known
 /// ([`unsure_header_refusal`]). Asked only where a reader met such a title

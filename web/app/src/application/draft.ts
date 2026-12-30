@@ -554,7 +554,7 @@ export class SearchDraft {
   private nextKey = 1;
   /** The settings that are being put into the form (applySettings): one at a time, and "Run LOSAT" waits for them. */
   private applying: Promise<unknown> = Promise.resolve();
-  /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) wait for it. */
+  /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) and an Example (`started`) wait for it. */
   private submission: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: DraftDeps) {
@@ -2116,6 +2116,11 @@ export class SearchDraft {
       this.refs.release('submit');
       this.set({ submitting: false });
     }
+  }
+
+  /** Settles once the search that is being started, if one is, has taken the form as it was at the press. */
+  async started(): Promise<void> {
+    await this.submission;
   }
 
   /**

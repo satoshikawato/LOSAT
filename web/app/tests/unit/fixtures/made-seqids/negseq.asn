@@ -1,0 +1,425 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q"
+                  }
+                }
+              },
+              title "q"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 200,
+              seq-data ncbieaa "MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEW
+WHNEVDWCYHSVQMRWRNLIGIDWLTSMRLYDETQGMFSQCDVWMMNYSWRDDKSDCLWRLPNARNGYESCHLFIPPS
+DGRPVKFQVKQNPIFDGFIIASWGKLAFQVNYWMFTYCRVPPPPESPCHDHRGEMYCEAWFVENYADHYPFKNYNS"
+            }
+          }
+        }
+      },
+      subject database "md",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaxHspsPerSubject",
+          value integer 1
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 56875
+        }
+      },
+      program-options {
+        {
+          name "NegativeTaxidList",
+          value integer-list {
+          }
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 483
+          },
+          {
+            id str "blast_score",
+            value int 483
+          },
+          {
+            id str "e_value",
+            value real { 115364908860685, 10, -81 }
+          },
+          {
+            id str "bit_score",
+            value real { 190659627448126, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 455, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            genbank {
+              accession "AAA00009",
+              version 1
+            }
+          },
+          starts {
+            80,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 480
+          },
+          {
+            id str "blast_score",
+            value int 480
+          },
+          {
+            id str "e_value",
+            value real { 305523797288303, 10, -81 }
+          },
+          {
+            id str "bit_score",
+            value real { 189504028720374, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 455, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            genbank {
+              accession "AAA00005",
+              version 1
+            }
+          },
+          starts {
+            40,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 479
+          },
+          {
+            id str "blast_score",
+            value int 479
+          },
+          {
+            id str "e_value",
+            value real { 401655047201368, 10, -81 }
+          },
+          {
+            id str "bit_score",
+            value real { 189118829144456, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 455, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            genbank {
+              accession "AAA00007",
+              version 1
+            }
+          },
+          starts {
+            60,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 475
+          },
+          {
+            id str "blast_score",
+            value int 475
+          },
+          {
+            id str "e_value",
+            value real { 154299197938799, 10, -80 }
+          },
+          {
+            id str "bit_score",
+            value real { 187578030840787, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 455, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            genbank {
+              accession "AAA00002",
+              version 1
+            }
+          },
+          starts {
+            20,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 474
+          },
+          {
+            id str "blast_score",
+            value int 474
+          },
+          {
+            id str "e_value",
+            value real { 258048715032389, 10, -80 }
+          },
+          {
+            id str "bit_score",
+            value real { 187192831264869, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 90
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 90
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 455, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            genbank {
+              accession "AAA00001",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            90
+          },
+          strands {
+            unknown,
+            unknown
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 327390045649103, 10, -15 },
+        k { 141759073394806, 10, -15 },
+        h { 567539822674282, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 56875",
+      "Effective search space used: 56875",
+      "Length adjustment: 25"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastp] To obtain better run time performance, please
+ run blastdb_aliastool -seqid_file_in <INPUT_FILE_NAME> -seqid_file_out
+ <OUT_FILE_NAME> and use <OUT_FILE_NAME> as the argument to -seqidlist"
+    }
+  }
+}

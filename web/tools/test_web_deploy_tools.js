@@ -3,7 +3,8 @@
 //   - web/deploy/cloudflare.config.ts
 //   - web/tools/check_web_dist.mjs
 //   - web/tools/check_deploy_headers.mjs
-//   - .github/workflows/web-deploy.yml static safety invariants
+//   - the job `deploy-tools` of .github/workflows/web.yml, and what it checks in web.yml and the workflows that web.yml
+//     calls: no credentials, actions and the Playwright image pinned, its own filter
 //
 // Run with: node --test web/tools/test_web_deploy_tools.js
 
@@ -22,7 +23,6 @@ const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
-const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web-deploy.yml');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const BUNDLE = 'assets/index-B2QqZQDy.js';
@@ -167,50 +167,24 @@ function withTempDir(fn) {
   }
 }
 
-test('cloudflare.config.ts configures preview and production modes safely', async () => {
-  const mod = await import('../deploy/cloudflare.config.ts');
-  const buildConfig = mod.default;
-  const saved = {
-    name: process.env.LOSAT_WEB_WORKER_NAME,
-    domains: process.env.LOSAT_WEB_DOMAINS,
-    workersDev: process.env.LOSAT_WEB_WORKERS_DEV,
+test('cloudflare.config.ts gives production the domain of site.ts alone and a preview no domain', async () => {
+  const { default: buildConfig } = await import('../deploy/cloudflare.config.ts');
+  const { SITE } = await import('../deploy/site.ts');
+  const { losatAnalytics } = await analyticsToolPromise;
+  const same = {
+    name: SITE.worker,
+    compatibilityDate: '2026-11-26',
+    previewUrls: true,
+    assets: { htmlHandling: 'auto-trailing-slash', notFoundHandling: 'none' },
   };
-  try {
-    delete process.env.LOSAT_WEB_WORKER_NAME;
-    process.env.LOSAT_WEB_DOMAINS = 'losat.app';
-    delete process.env.LOSAT_WEB_WORKERS_DEV;
-
-    const preview = buildConfig({ isPreview: true });
-    assert.equal(preview.worker.name, 'losat-web');
-    assert.equal(preview.worker.previewUrls, true);
-    assert.equal(preview.worker.workersDev, true);
-    assert.equal('domains' in preview.worker, false);
-    assert.deepEqual(preview.worker.assets, {
-      htmlHandling: 'auto-trailing-slash',
-      notFoundHandling: 'none',
-    });
-
-    const prodWithDomain = buildConfig({ isPreview: false });
-    assert.deepEqual(prodWithDomain.worker.domains, ['losat.app']);
-    assert.equal(prodWithDomain.worker.workersDev, false);
-    assert.equal(prodWithDomain.worker.previewUrls, true);
-
-    delete process.env.LOSAT_WEB_DOMAINS;
-    process.env.LOSAT_WEB_WORKER_NAME = 'losat-web-custom';
-    const prodNoDomain = buildConfig({ isPreview: false });
-    assert.equal(prodNoDomain.worker.name, 'losat-web-custom');
-    assert.equal('domains' in prodNoDomain.worker, false);
-    assert.equal(prodNoDomain.worker.workersDev, true);
-  } finally {
-    for (const [key, envKey] of [
-      ['name', 'LOSAT_WEB_WORKER_NAME'],
-      ['domains', 'LOSAT_WEB_DOMAINS'],
-      ['workersDev', 'LOSAT_WEB_WORKERS_DEV'],
-    ]) {
-      if (saved[key] === undefined) delete process.env[envKey];
-      else process.env[envKey] = saved[key];
-    }
-  }
+  const production = { worker: { ...same, workersDev: false, domains: [SITE.domain] } };
+  assert.deepEqual(buildConfig(), production);
+  assert.deepEqual(buildConfig({ isPreview: false }), production);
+  assert.deepEqual(buildConfig({ isPreview: true }), { worker: { ...same, workersDev: true } });
+  // What the host takes for a Worker's name and for a domain, and the build for a measurement ID.
+  assert.match(SITE.worker, /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/);
+  assert.match(SITE.domain, /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/);
+  assert.doesNotThrow(() => losatAnalytics(SITE.analyticsId));
 });
 
 test('checkWebDist passes on a complete real-engine dist bundle', async () => {
@@ -631,8 +605,8 @@ test('checkWebDist takes one measurement ID of Google Analytics in index.html, a
   });
 });
 
-test('preview JSON parsing and production URL resolution handle domain, workers.dev, and empty stdout', async () => {
-  const { extractCfPreviewUrl, parseCfPreviewJson, resolveProductionUrl, resolveTargetUrlFromCli } = await deployToolPromise;
+test('the URL to check comes from --url or from the JSON of cf previews deploy, and an empty stdout is named', async () => {
+  const { extractCfPreviewUrl, parseCfPreviewJson, resolveTargetUrlFromCli } = await deployToolPromise;
 
   assert.equal(
     extractCfPreviewUrl({
@@ -649,25 +623,17 @@ test('preview JSON parsing and production URL resolution handle domain, workers.
   assert.throws(() => parseCfPreviewJson('   \n'), /cf JSON output is empty/);
   assert.throws(() => parseCfPreviewJson('{bad json'), /not valid JSON/);
 
-  assert.equal(resolveProductionUrl({ domains: 'losat.app' }), 'https://losat.app');
-  assert.equal(resolveProductionUrl({ domains: ' https://losat.app/ , www.losat.app ' }), 'https://losat.app');
-  assert.equal(
-    resolveProductionUrl({ domains: '', workersDevUrl: 'https://losat-web.example.workers.dev/' }),
-    'https://losat-web.example.workers.dev',
-  );
-  assert.throws(() => resolveProductionUrl({ domains: '', workersDevUrl: '' }), /cannot determine production URL/);
+  assert.equal(resolveTargetUrlFromCli({ url: ' https://losat.app/ ' }), 'https://losat.app');
+  assert.throws(() => resolveTargetUrlFromCli({ url: 'losat.app' }), /invalid --url value: "losat\.app"/);
+  assert.throws(() => resolveTargetUrlFromCli({}), /provide --url <url> or --cf-json <preview-json-path>/);
 
   withTempDir((dir) => {
     const emptyJson = join(dir, 'empty.json');
     writeFileSync(emptyJson, '');
-    assert.throws(
-      () => resolveTargetUrlFromCli({ cfJson: emptyJson, target: 'preview' }),
-      /cf JSON output is empty/,
-    );
-    assert.throws(
-      () => resolveTargetUrlFromCli({ cfJson: emptyJson, target: 'production' }),
-      /--cf-json is only supported for preview/,
-    );
+    assert.throws(() => resolveTargetUrlFromCli({ cfJson: emptyJson }), /cf JSON output is empty/);
+    const previewJson = join(dir, 'preview.json');
+    writeFileSync(previewJson, JSON.stringify({ preview_urls: ['https://check-losat-web.example.workers.dev'] }));
+    assert.equal(resolveTargetUrlFromCli({ cfJson: previewJson }), 'https://check-losat-web.example.workers.dev');
 
     const cliEmpty = spawnSync(process.execPath, [DEPLOY_CHECK_SCRIPT, '--cf-json', emptyJson], {
       encoding: 'utf8',
@@ -675,14 +641,6 @@ test('preview JSON parsing and production URL resolution handle domain, workers.
     assert.equal(cliEmpty.status, 1);
     assert.match(cliEmpty.stderr, /cf JSON output is empty/);
     assert.doesNotMatch(cliEmpty.stderr, /SyntaxError/);
-
-    const cliProdCfJson = spawnSync(
-      process.execPath,
-      [DEPLOY_CHECK_SCRIPT, '--cf-json', emptyJson, '--target', 'production', '--domains', 'losat.app'],
-      { encoding: 'utf8' },
-    );
-    assert.equal(cliProdCfJson.status, 1);
-    assert.match(cliProdCfJson.stderr, /--cf-json is only supported for preview/);
   });
 });
 
@@ -724,7 +682,10 @@ async function withMockSite(options, fn) {
   // another release and loads another bundle, and which has none of the new engine files, for the first
   // `options.olderRoots` requests of `/` (Infinity: always). `options.olderFiles` has by path for how many requests a
   // file is still the older one while `/` is already the new one.
-  const site = { rootRequests: 0, requests: [] };
+  // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
+  // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
+  // `options.plainStatuses` the same for the requests without `If-None-Match`.
+  const site = { rootRequests: 0, requests: [], conditionalRequests: {}, plainRequests: {} };
   const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
 
   const server = createServer((req, res) => {
@@ -736,6 +697,23 @@ async function withMockSite(options, fn) {
     if (older && reqPath === '/') entry = olderRoot;
     else if (older && reqPath.startsWith('/engine/')) entry = undefined;
     const nth = site.requests.filter((path) => path === reqPath).length;
+    if (req.headers['if-none-match'] !== undefined) {
+      site.conditionalRequests[reqPath] = (site.conditionalRequests[reqPath] ?? 0) + 1;
+      const status = options.conditionalStatuses?.[reqPath]?.shift();
+      if (status !== undefined) {
+        res.writeHead(status, { 'Content-Type': 'text/plain' });
+        res.end();
+        return;
+      }
+    } else {
+      site.plainRequests[reqPath] = (site.plainRequests[reqPath] ?? 0) + 1;
+      const status = options.plainStatuses?.[reqPath]?.shift();
+      if (status !== undefined) {
+        res.writeHead(status, { 'Content-Type': 'text/plain' });
+        res.end();
+        return;
+      }
+    }
     if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
@@ -953,7 +931,7 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
     // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
     // bundle the site no longer has, and whose release is not the one that the site lists.
     await withMockSite({ olderRoots: Infinity }, async (url) => {
-      const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+      const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
       assert.deepEqual(result.errors.slice(0, 2), [
         `/release.json: is of release "${release}", but / is of release ${OLDER_RELEASE}`,
         '/assets/index-0ldBu1ld.js: expected HTTP 200, got 404',
@@ -1167,62 +1145,419 @@ test('checkDeployedSite catches missing COEP on 304, missing noindex, missing im
   });
 });
 
-test('checkDeployedSite CLI passes in production --url mode without --cf-json', async () => {
-  await withMockSite({ sendNoindex: false }, async (url) => {
-    const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-cli-'));
-    try {
-      const urlFile = join(dir, 'deploy-url.txt');
-      await execFileAsync(
-        process.execPath,
-        [
-          DEPLOY_CHECK_SCRIPT,
-          '--url',
-          url,
-          '--headers',
-          SOURCE_HEADERS,
-          '--retries',
-          '1',
-          '--write-url-file',
-          urlFile,
-        ],
-        { encoding: 'utf8' },
-      );
-      assert.equal(readFileSync(urlFile, 'utf8').trim(), url);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+test('checkDeployedSite asks again for a 304 that got 404, and only for 404', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const path = `/engine/${THREADS_GZ}`;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+
+  // The host does not yet serve the new file to the first two conditional requests, then it does.
+  await withMockSite({ conditionalStatuses: { [path]: [404, 404] } }, async (url, site) => {
+    const result = await check(url);
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.equal(site.conditionalRequests[path], 3);
+  });
+
+  // 404 at every attempt: the error names the attempts and the seconds, and no attempt is added.
+  await withMockSite({ conditionalStatuses: { [path]: [404, 404, 404] } }, async (url, site) => {
+    const result = await check(url);
+    assert.equal(result.ok, false);
+    assertErrors(result.errors, [new RegExp(`^${path} \\(If-None-Match\\): expected HTTP 304, got 404 after 3 attempts over \\d+ s$`)]);
+    assert.equal(site.conditionalRequests[path], 3);
+  });
+
+  // Any other status is an error at once.
+  for (const status of [200, 500]) {
+    await withMockSite({ conditionalStatuses: { [path]: [status, 404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, false);
+      assertErrors(result.errors, [`${path} (If-None-Match): expected HTTP 304, got ${status}`]);
+      assert.equal(site.conditionalRequests[path], 1);
+    });
+  }
+});
+
+test('checkDeployedSite checks the headers of a 304 that came after a 404', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const path = `/engine/${THREADS_GZ}`;
+  await withMockSite({ conditionalStatuses: { [path]: [404] }, dropCoepOn304: true }, async (url, site) => {
+    const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+    assert.equal(result.ok, false);
+    assert.equal(site.conditionalRequests[path], 2);
+    assert.ok(
+      result.errors.includes(`${path} (304): missing header Cross-Origin-Embedder-Policy`),
+      result.errors.join('\n'),
+    );
   });
 });
 
-test('web-deploy.yml follows workflow security and pinning invariants', () => {
-  const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
-  assert.doesNotMatch(workflow, /^\s*ref:\s*\$\{\{\s*inputs\./m, 'must never check out an input ref');
-  assert.match(workflow, /^permissions:\s*\n\s+contents:\s*read\b/m, 'top-level permissions must be contents: read');
-  for (const match of workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)) {
-    const ref = match[1];
-    if (ref.startsWith('./')) continue;
-    assert.match(ref, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${ref}`);
+test('checkDeployedSite asks again for a file of the release that got 404, and only for 404', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const check = (url, retries = 3) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries, retryDelayMs: 1 });
+  // The bundle, an engine file and a public file, each asked for without If-None-Match.
+  for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_GZ}`, '/favicon.svg']) {
+    // 404, then the file: passes.
+    await withMockSite({ plainStatuses: { [path]: [404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, true, result.errors.join('\n'));
+      assert.equal(site.plainRequests[path], 2);
+    });
+    // 404 at every attempt: the error names the attempts and the seconds, and no attempt is added.
+    await withMockSite({ plainStatuses: { [path]: [404, 404, 404, 404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, false);
+      assert.ok(
+        result.errors.some((e) => new RegExp(`^${path}: expected HTTP 200, got 404 after 3 attempts over \\d+ s$`).test(e)),
+        result.errors.join('\n'),
+      );
+      assert.equal(site.plainRequests[path], 3);
+    });
+    // Any other status is an error at once.
+    await withMockSite({ plainStatuses: { [path]: [500, 404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, false);
+      assert.ok(result.errors.includes(`${path}: expected HTTP 200, got 500`), result.errors.join('\n'));
+      assert.equal(site.plainRequests[path], 1);
+    });
   }
-  assert.doesNotMatch(workflow, /\brun:[^\n]*\$\{\{\s*inputs\./, 'inputs must pass via env:, not inline in run:');
-  assert.doesNotMatch(
-    workflow,
-    /deploy\s+\.\.\/app\/dist\s*>/,
-    'production cf deploy writes no JSON to stdout and must not be redirected to a JSON file',
-  );
-  assert.match(workflow, /--url\s+"\$PROD_URL"/, 'production post-deploy check must pass --url directly');
+  // With one attempt there is no asking again, and the message is the plain one.
+  await withMockSite({ plainStatuses: { '/favicon.svg': [404] } }, async (url, site) => {
+    const result = await check(url, 1);
+    assert.deepEqual(result.errors, ['/favicon.svg: expected HTTP 200, got 404']);
+    assert.equal(site.plainRequests['/favicon.svg'], 1);
+  });
+  // The unknown path that must return 404 is asked for once.
+  await withMockSite({}, async (url, site) => {
+    assert.equal((await check(url)).ok, true);
+    assert.equal(site.plainRequests['/__losat_missing_probe__'], 1);
+  });
 });
 
-// To stop the counting, the ID (or the line) goes out of the workflow: this test passes then too.
-test('web-deploy.yml never gives a measurement ID of Google Analytics to a preview, and the dry run gets what production gets', async () => {
-  const lines = readFileSync(WORKFLOW_PATH, 'utf8').split('\n').filter((line) => /LOSAT_WEB_GA_MEASUREMENT_ID|G-[A-Z0-9]{4}/.test(line));
-  assert.ok(lines.length <= 1, lines.join('\n'));
-  if (lines.length === 0) return;
-  const [, expression] = /^ {10}LOSAT_WEB_GA_MEASUREMENT_ID: \$\{\{ (.+) \}\}$/.exec(lines[0]);
-  // The expression gives the same in JavaScript as in GitHub Actions.
-  const given = (target, repository = 'satoshikawato/LOSAT') => new Function('inputs', 'github', `return ${expression};`)({ target }, { repository });
-  const { losatAnalytics } = await analyticsToolPromise;
-  assert.equal(given('preview'), '');
-  assert.equal(given('production', 'somebody/LOSAT'), '', 'the site of a fork');
-  assert.equal(given('dry-run'), given('production'));
-  assert.doesNotThrow(() => losatAnalytics(given('production')));
+test('checkDeployedSite waits for the 404s of the whole check within one bound', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  // retries 4 and a base of 1 ms: the waits of `/` are 1 + 2 + 3 = 6 ms, and the 404 waits of the check share them.
+  const paths = ['/manifest.webmanifest', '/favicon.svg', '/LICENSE.txt', '/THIRD_PARTY_NOTICES.txt'];
+  const never = Array(50).fill(404);
+  const plainStatuses = Object.fromEntries(paths.map((path) => [path, [...never]]));
+  await withMockSite({ plainStatuses }, async (url, site) => {
+    const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 4, retryDelayMs: 1 });
+    assert.equal(result.ok, false);
+    // The first file used the bound (4 attempts); the others got their first request only, and fail at once.
+    assert.deepEqual(
+      paths.map((path) => site.plainRequests[path]),
+      [4, 1, 1, 1],
+    );
+    assertErrors(result.errors, [
+      /^\/manifest\.webmanifest: expected HTTP 200, got 404 after 4 attempts over \d+ s$/,
+      '/favicon.svg: expected HTTP 200, got 404',
+      '/LICENSE.txt: expected HTTP 200, got 404',
+      '/THIRD_PARTY_NOTICES.txt: expected HTTP 200, got 404',
+    ]);
+  });
+  // A file that recovers uses only the waits that it needs: 404, 404, then 200 (waits 1 + 2 ms), and the next file,
+  // which gets one 404, waits 1 ms more (3 + 1 = 4 fits in the bound of 6 ms) and passes at its second request.
+  await withMockSite({ plainStatuses: { [paths[0]]: [404, 404], [paths[1]]: [404] } }, async (url, site) => {
+    const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 4, retryDelayMs: 1 });
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.deepEqual([site.plainRequests[paths[0]], site.plainRequests[paths[1]]], [3, 2]);
+  });
+});
+
+test('check_deploy_headers CLI refuses a --retries that is not a positive integer', () => {
+  for (const value of ['0', '1.5', 'abc', '-2', '']) {
+    const run = spawnSync(process.execPath, [DEPLOY_CHECK_SCRIPT, '--url', 'http://127.0.0.1:9', '--retries', value], {
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 1, `${JSON.stringify(value)}: ${run.stderr}`);
+    assert.match(run.stderr, /^ERROR: --retries wants a positive integer, got /m);
+    assert.doesNotMatch(run.stderr, /at \S+ \(|node:internal/);
+  }
+  const missing = spawnSync(process.execPath, [DEPLOY_CHECK_SCRIPT, '--url', 'http://127.0.0.1:9', '--retries'], { encoding: 'utf8' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /--retries wants a positive integer, got undefined/);
+});
+
+test('check_deploy_headers CLI checks the site of --url and names it', async () => {
+  await withMockSite({ sendNoindex: false }, async (url) => {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [DEPLOY_CHECK_SCRIPT, '--url', url, '--headers', SOURCE_HEADERS, '--retries', '1'],
+      { encoding: 'utf8' },
+    );
+    assert.match(stdout, /^Checked \d+ endpoints on /);
+    assert.ok(stdout.includes(`passed on ${url}\n`), stdout);
+  });
+});
+
+// ---- .github/workflows/web.yml and the workflows that it calls
+
+/** A path from the repository's root, read as text. */
+const readRepoFile = (path) => readFileSync(join(REPO_ROOT, path), 'utf8');
+const LOCKFILE = 'web/package-lock.json';
+
+/** A workflow's text without its comment lines. */
+const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
+
+/** Where a key of a workflow can start: at a line's start (after a `- `), or after the `{`, `[` or `,` of a flow collection. */
+const KEY_START = String.raw`(?:^[ \t]*(?:-[ \t]*)?|[[{,][ \t]*)`;
+
+/**
+ * The anchors and shorthand tags before a key (`&a`, `!!str`), each followed by a space. Each stops at a flow indicator
+ * (`,`, `[`, `]`, `{`, `}`), as YAML's anchor and tag characters do: so the pattern reads a line in linear time, also a
+ * long one of flow starts (`,&,&...`). A verbatim tag (`!<tag:yaml.org,2002:str>`) can hold flow indicators: it is not
+ * read here, and `UNREAD_KEY` refuses it.
+ */
+const PROPERTIES = String.raw`(?:(?:&[^\s,[\]{}]+|![^\s,[\]{}<]*)[ \t]+)*`;
+
+/**
+ * The places where a workflow's text has the key `key`, spelled out (plain, or quoted without an escape): in a block
+ * mapping (`key: v`, `- key: v`) or in a flow one (`- { name: n, key: v }`, `[key: v]`), with or without an anchor or
+ * a shorthand tag before it (`&a key: v`, `!!str key: v`). `value` reads what follows the colon. A new pattern at each
+ * call: a `g` pattern keeps its place between calls.
+ */
+const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}${PROPERTIES}(["']?)${key}\1[ \t]*:${value}`, 'gm');
+
+/**
+ * A key that `keyAt` does not read, which could be any key: an explicit one (`? key`, its colon on the next line), an
+ * alias (`*a : v`), one with a verbatim tag (`!<tag:yaml.org,2002:str> key: v`: any verbatim tag where a key can start
+ * is refused, as its end is not read), or a double-quoted one with an escape
+ * (`"k\x65y": v`), with or without an anchor or a tag before it (`&a "k\x65y": v`). A double-quoted value with an
+ * escape (`- "a\tb"`, a `run:` line that starts with one) is no key: the closed scalar must be followed by the key's
+ * colon. Its first escape is the one the pattern requires, so a long quoted text with many escapes is read in linear
+ * time.
+ */
+const UNREAD_KEY = new RegExp(
+  String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|${PROPERTIES}(?:!<|"[^"\\\n]*\\.(?:[^"\\\n]|\\.)*"[ \t]*:))`,
+);
+
+/** The value of each `uses:` key of a workflow (`keyAt`), on its line or on the next one. */
+const usesOf = (text) => [...uncommented(text).matchAll(keyAt('uses', String.raw`\s*([^\s#,}\]]+)`))].map((match) => match[2]);
+
+/**
+ * A workflow of this repository that a job calls (`uses: ./.github/workflows/web-walk.yml`): GitHub runs it at the
+ * caller's commit, which pins it, and its text is part of the run.
+ */
+const LOCAL_WORKFLOW = /^\.\/\.github\/workflows\/[^/]+$/;
+
+/**
+ * The files of a run of web.yml, by path from the repository's root: web.yml and every workflow of this repository
+ * that it calls, and that those call.
+ */
+function workflowRun(read = readRepoFile) {
+  const files = new Map();
+  const visit = (path) => {
+    if (files.has(path)) return;
+    files.set(path, read(path));
+    for (const used of usesOf(files.get(path))) if (LOCAL_WORKFLOW.test(used)) visit(used.slice(2));
+  };
+  visit('.github/workflows/web.yml');
+  return files;
+}
+
+/** The version of @playwright/test that `npm ci` installs for web/app: the entry of the lock file that Node resolves from there. */
+function playwrightVersion(read = readRepoFile) {
+  const { packages } = JSON.parse(read(LOCKFILE));
+  const version = (packages['app/node_modules/@playwright/test'] ?? packages['node_modules/@playwright/test'])?.version;
+  assert.match(version ?? '', /^\d+\.\d+\.\d+/, `${LOCKFILE} has no @playwright/test`);
+  return version;
+}
+
+/**
+ * What is wrong in the files of a run (`workflowRun`), each line naming its file:
+ * - Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can. So no file
+ *   reads one, and no file has a `secrets:` key: no job gives secrets to a workflow that it calls (`secrets: inherit` or
+ *   a map), and no workflow that a job calls takes any (`on.workflow_call.secrets`).
+ * - Every action, and every workflow of another repository, is pinned by a full commit SHA.
+ * - Every file names Playwright's image, for its jobs to run in (web.yml's `app` has the reasons; which of its jobs do
+ *   is the file's to say: web.yml's `platforms` runs on Windows and macOS). The image's tag is the version of
+ *   @playwright/test that `npm ci` installs (the image holds the browsers of that version only, so a bump of
+ *   @playwright/test without the tag, or of the tag alone, fails here, not as a missing browser), and a sha256 digest
+ *   pins it as the actions are pinned (that the digest is the tag's is the bump's to keep).
+ * The keys are read with `keyAt`; a key that it does not read (`UNREAD_KEY`) is refused, as is the image in a form
+ * that this does not read.
+ */
+function runDefects(files, playwright) {
+  const defects = [];
+  const want = `v${playwright}-noble`;
+  for (const [path, text] of files) {
+    const body = uncommented(text);
+    const lines = body.split('\n');
+    if (/\$\{\{[^}]*\b(?:secrets|vars)\b/.test(text)) defects.push(`${path}: reads a secret or a variable`);
+    if (keyAt('secrets').test(body)) defects.push(`${path}: has a \`secrets:\` key: no workflow of the run gives secrets or takes them`);
+    for (const line of lines.filter((l) => UNREAD_KEY.test(l))) defects.push(`${path}: a key in a form that this check does not read: ${line.trim()}`);
+    for (const action of usesOf(text)) {
+      if (!LOCAL_WORKFLOW.test(action) && !/@[0-9a-f]{40}$/.test(action)) defects.push(`${path}: action must be pinned by full 40-char commit SHA: ${action}`);
+    }
+    const images = lines.filter((l) => l.includes('mcr.microsoft.com/playwright'));
+    if (images.length === 0) defects.push(`${path}: no Playwright image: run its jobs in mcr.microsoft.com/playwright:${want}@sha256:<digest>, as web.yml's \`app\` does`);
+    for (const line of images) {
+      const image = /^[ \t]+(?:image|container):[ \t]*mcr\.microsoft\.com\/playwright:(\S+)$/.exec(line)?.[1];
+      if (image === undefined) {
+        defects.push(`${path}: the Playwright image in a form that this check does not read: ${line.trim()}`);
+        continue;
+      }
+      const [tag, digest] = image.split('@');
+      if (tag !== want) defects.push(`${path}: the container image is playwright:${tag}, but @playwright/test installs ${want}: change the tag and the digest together`);
+      if (!/^sha256:[0-9a-f]{64}$/.test(digest ?? '')) defects.push(`${path}: the container image playwright:${image} has no @sha256 digest: pin it as the actions are pinned`);
+    }
+  }
+  return defects;
+}
+
+test('web.yml and the workflows that it calls hold no credentials and pin their actions and their Playwright image', () => {
+  const files = workflowRun();
+  assert.ok(usesOf(files.get('.github/workflows/web.yml')).length > 0);
+  assert.deepEqual(runDefects(files, playwrightVersion()), []);
+});
+
+test('the checks of a run of web.yml read every workflow that it calls, and refuse what it must not hold', () => {
+  const sha = 'a'.repeat(40);
+  const digest = `sha256:${'0'.repeat(64)}`;
+  const fake = {
+    '.github/workflows/web.yml': [
+      'on: pull_request',
+      'jobs:',
+      '  app:',
+      '    container:',
+      `      image: mcr.microsoft.com/playwright:v1.2.3-noble@${digest}`,
+      '    steps:',
+      `      - uses: actions/checkout@${sha} # v7`,
+      '      # - uses: actions/not-a-step@v1',
+      '  walk:',
+      '    uses: ./.github/workflows/called.yml',
+      '    secrets: inherit',
+      '',
+    ].join('\n'),
+    '.github/workflows/called.yml': [
+      'on: workflow_call',
+      'jobs:',
+      '  walk:',
+      '    container:',
+      '      image: mcr.microsoft.com/playwright:v1.2.3-noble',
+      '    env:',
+      '      CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}',
+      '    steps:',
+      '      - uses: actions/checkout@v7',
+      '      - { name: cache, uses: actions/cache@v5 }',
+      '      - uses: ./.github/actions/local-thing',
+      '  nested:',
+      '    uses: ./.github/workflows/nested.yml',
+      '',
+    ].join('\n'),
+    '.github/workflows/nested.yml': [
+      'jobs:',
+      '  n:',
+      "    container: 'mcr.microsoft.com/playwright:v1.2.3-noble'",
+      '    steps:',
+      '      - uses:',
+      '          actions/setup-node@v7',
+      '      - run: echo ${{ vars.CLOUDFLARE_ACCOUNT_ID }}',
+      '  m:',
+      '    steps: [uses: actions/cache@v4]',
+      '',
+    ].join('\n'),
+  };
+  const files = workflowRun((path) => fake[path]);
+  assert.deepEqual([...files.keys()], ['.github/workflows/web.yml', '.github/workflows/called.yml', '.github/workflows/nested.yml']);
+  assert.deepEqual(runDefects(files, '1.2.3'), [
+    '.github/workflows/web.yml: has a `secrets:` key: no workflow of the run gives secrets or takes them',
+    '.github/workflows/called.yml: reads a secret or a variable',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: actions/checkout@v7',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: actions/cache@v5',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: ./.github/actions/local-thing',
+    '.github/workflows/called.yml: the container image playwright:v1.2.3-noble has no @sha256 digest: pin it as the actions are pinned',
+    '.github/workflows/nested.yml: reads a secret or a variable',
+    '.github/workflows/nested.yml: action must be pinned by full 40-char commit SHA: actions/setup-node@v7',
+    '.github/workflows/nested.yml: action must be pinned by full 40-char commit SHA: actions/cache@v4',
+    `.github/workflows/nested.yml: the Playwright image in a form that this check does not read: container: 'mcr.microsoft.com/playwright:v1.2.3-noble'`,
+  ]);
+  // A bump of @playwright/test without the image, and a workflow without the image.
+  const web = new Map([['.github/workflows/web.yml', fake['.github/workflows/web.yml'].replace(/    uses: \.\/[^]*/, '')]]);
+  assert.deepEqual(runDefects(web, '1.2.4'), [
+    '.github/workflows/web.yml: the container image is playwright:v1.2.3-noble, but @playwright/test installs v1.2.4-noble: change the tag and the digest together',
+  ]);
+  assert.deepEqual(runDefects(new Map([['.github/workflows/web.yml', 'jobs:\n  a:\n    steps:\n      - run: true\n']]), '1.2.3'), [
+    ".github/workflows/web.yml: no Playwright image: run its jobs in mcr.microsoft.com/playwright:v1.2.3-noble@sha256:<digest>, as web.yml's `app` does",
+  ]);
+});
+
+test('each workflow of a run of web.yml names Playwright\'s image, and none gives or takes secrets, whatever its layout', () => {
+  const image = `mcr.microsoft.com/playwright:v1.2.3-noble@sha256:${'0'.repeat(64)}`;
+  const walk = "  walk:\n    needs: [changes]\n    if: needs.changes.outputs.walk == 'true'\n    uses: ./.github/workflows/called.yml\n";
+  const run = {
+    '.github/workflows/web.yml': `on: pull_request\njobs:\n  app:\n    container:\n      image: ${image}\n    steps:\n      - run: npm run e2e\n${walk}`,
+    '.github/workflows/called.yml': `on: workflow_call\njobs:\n  walk:\n    container:\n      image: ${image}\n    steps:\n      - run: npx playwright test\n`,
+  };
+  const defects = (file, from, to) => {
+    const edited = { ...run };
+    assert.ok(edited[file].includes(from), from);
+    edited[file] = edited[file].replace(from, to);
+    const files = workflowRun((path) => edited[path]);
+    assert.deepEqual([...files.keys()], Object.keys(run), 'the call is followed');
+    return runDefects(files, '1.2.3');
+  };
+  assert.deepEqual(runDefects(workflowRun((path) => run[path]), '1.2.3'), []);
+  // One file's image does not cover another's.
+  const noImage = (file) => [`.github/workflows/${file}: no Playwright image: run its jobs in mcr.microsoft.com/playwright:v1.2.3-noble@sha256:<digest>, as web.yml's \`app\` does`];
+  const container = `    container:\n      image: ${image}\n`;
+  assert.deepEqual(defects('.github/workflows/called.yml', container, ''), noImage('called.yml'));
+  assert.deepEqual(defects('.github/workflows/called.yml', image, `node:24-bookworm@sha256:${'1'.repeat(64)}`), noImage('called.yml'));
+  assert.deepEqual(defects('.github/workflows/web.yml', container, ''), noImage('web.yml'));
+  // A `secrets:` key, wherever the job's layout puts it, and in a called workflow's declaration.
+  const secrets = (file) => [`.github/workflows/${file}: has a \`secrets:\` key: no workflow of the run gives secrets or takes them`];
+  for (const layout of [
+    walk.replace('  walk:', '  walk: # the full walk') + '    secrets: inherit\n',
+    `  walk: { needs: [changes], if: "needs.changes.outputs.walk == 'true'", uses: ./.github/workflows/called.yml, secrets: inherit }\n`,
+    walk.replace(/^    /gm, '      ') + '      secrets: inherit\n',
+    walk + '    "secrets": inherit\n',
+    walk + "    &s 'secrets' : inherit\n",
+    walk + '    secrets:\n      token: a-token\n',
+  ]) {
+    assert.deepEqual(defects('.github/workflows/web.yml', walk, layout), secrets('web.yml'), layout);
+  }
+  assert.deepEqual(defects('.github/workflows/called.yml', 'on: workflow_call\n', 'on:\n  workflow_call:\n    secrets:\n      token:\n        required: true\n'), secrets('called.yml'));
+  // A key that `keyAt` does not read could be `secrets`.
+  assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    ? secrets\n    : inherit\n`), [
+    '.github/workflows/web.yml: a key in a form that this check does not read: ? secrets',
+  ]);
+  assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk.replace('  walk:\n', '  walk:\n    name: &a-key secrets\n')}    *a-key : inherit\n`), [
+    '.github/workflows/web.yml: a key in a form that this check does not read: *a-key : inherit',
+  ]);
+  for (const key of ['"secr\\x65ts": inherit', '&s "secr\\x65ts": inherit', '!!str "secr\\x65ts": inherit', '"se\\"crets": inherit', '!<tag:yaml.org,2002:str> secrets: inherit', '&s !<tag:yaml.org,2002:str> secrets: inherit']) {
+    assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    ${key}\n`), [
+      `.github/workflows/web.yml: a key in a form that this check does not read: ${key}`,
+    ]);
+  }
+  assert.deepEqual(defects('.github/workflows/called.yml', '      - run: npx playwright test\n', '      - &u "us\\x65s": actions/cache@v4\n'), [
+    '.github/workflows/called.yml: a key in a form that this check does not read: - &u "us\\x65s": actions/cache@v4',
+  ]);
+  // A double-quoted value with an escape is no key.
+  for (const step of [
+    '      - shell: pwsh\n        run: |\n          "C:\\Program Files\\Git\\usr\\bin" | Out-File -FilePath $env:GITHUB_PATH -Append\n',
+    `      - run: awk -F, '{print $1, "\\t" $2}' /dev/null\n`,
+    '      - run: echo\n        env:\n          LIST: ["a\\tb"]\n',
+  ]) {
+    assert.deepEqual(defects('.github/workflows/called.yml', '      - run: npx playwright test\n', `      - run: npx playwright test\n${step}`), [], step);
+  }
+});
+
+test('`changes` runs `deploy-tools` on a change of any file that the checks of the workflows read', () => {
+  const workflow = readRepoFile('.github/workflows/web.yml');
+  const pattern = /^ +deploy_tools_inputs='([^']+)'$/m.exec(workflow)?.[1];
+  assert.ok(pattern, 'deploy_tools_inputs');
+  assert.match(workflow, /^ +if grep -Eq "\$deploy_tools_inputs" <<< "\$files"; then\n +deploy_tools=true\n/m);
+  // The filter runs grep -E on the pull request's file list: so does this test, one file at a time.
+  const read = [...workflowRun().keys(), LOCKFILE, 'web/tools/test_web_deploy_tools.js'];
+  const missed = read.filter((path) => spawnSync('grep', ['-Eq', '--', pattern], { input: `${path}\n` }).status !== 0);
+  assert.deepEqual(missed, [], `add them to deploy_tools_inputs in web.yml: ${pattern}`);
+});
+
+test('`web result` waits for the job of these tests, which runs them', () => {
+  const workflow = readRepoFile('.github/workflows/web.yml');
+  const job = (name) => workflow.match(new RegExp(`^  ${name}:\\n(?:(?:    .*| *)\\n)*`, 'm'))?.[0] ?? '';
+  assert.match(job('result'), /^    needs: \[[^\]]*\bdeploy-tools\b/m);
+  const tools = job('deploy-tools');
+  assert.match(tools, /^    if: needs\.changes\.outputs\.deploy_tools == 'true'$/m);
+  for (const command of ['node --test web/tools/test_web_deploy_build.js', 'node --test web/tools/test_web_deploy_tools.js', 'cf deploy "$RUNNER_TEMP/tiny-site" --dry-run', `grep -F '"workersDev":false'`, 'cf previews deploy "$RUNNER_TEMP/tiny-site" --preview-name check --dry-run']) {
+    assert.ok(tools.includes(command), command);
+  }
 });

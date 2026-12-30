@@ -24,7 +24,7 @@ mod taxonomy;
 
 pub(crate) use list::list_outfmt_opens;
 pub(crate) use retrieve::{
-    bare_number_misses_gis, entry_batch_kinds, entry_kinds, EntryKinds, OutputReads,
+    bare_number_misses_gis, entry_batch_lookups, entry_lookups, EntryLookups, OutputReads,
 };
 
 use std::ffi::OsString;
@@ -143,7 +143,9 @@ fn check_body(
 // No NCBI counterpart: LOSAT Web refuses a `-logfile` or `-out` that names a missing input of the
 // run, which the command line makes and then reads (line WQA D19).
 /// Which of the files that a `blastdbcmd` run with `words` makes it reads (`-entry_batch`,
-/// `-ipg_batch`, `-taxidlist`, the files of the database, a database that `-list` finds):
+/// `-ipg_batch`, `-taxidlist`, the files of the database, a database that `-list` finds, the
+/// taxonomy files that it looks for along its search path: `taxdb.bti` and the `taxdb.btd` beside
+/// it where it prints taxonomy names, `taxonomy4blast.sqlite3` for `-taxids`/`-taxidlist`):
 /// `(for_logfile, for_out)` (`log_inputs::outputs_read_back`; `-out` is opened first).
 pub(crate) fn read_files<S: AsRef<std::ffi::OsStr> + Clone>(
     words: &[S],
@@ -190,11 +192,10 @@ fn run_body(
             Ok(name) => name,
             Err(error) => return arg_error(diag, error),
         };
-        let (db, _) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
+        let Opened { db, date, .. } = match open(&name, dbtype, &path, diag, &|_| Ok(())) {
             Ok(opened) => opened,
-            Err(error) => return database_error(diag, error),
+            Err(status) => return status,
         };
-        write_alias_cerr(&db, diag);
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1739-1745
         // The metadata of a version 5 database read its OID list (`GetDBMetaData`'s
@@ -207,7 +208,7 @@ fn run_body(
             }
             write_alias_cerr(&db, diag);
         }
-        return metadata::metadata(&db, &name, args, &path, diag, device);
+        return metadata::metadata(&db, &date, &name, args, &path, diag, device);
     }
     let mut out_file = match args.output_file("out", out) {
         Ok(out) => out,
@@ -268,11 +269,10 @@ fn run_body(
             }
             Ok(())
         };
-        let (db, _) = match open_database(&name, dbtype, &path, &restrict) {
-            Ok(opened) => opened,
-            Err(error) => return database_error(diag, error),
+        let db = match open(&name, dbtype, &path, diag, &restrict) {
+            Ok(opened) => opened.db,
+            Err(status) => return status,
         };
-        write_alias_cerr(&db, diag);
         let dbtype_protein = dbtype == "prot";
         return retrieve::process(&db, args, diag, stdin, out, Some(&tax_ids), dbtype_protein);
     }
@@ -280,25 +280,16 @@ fn run_body(
         Ok(name) => name,
         Err(status) => return status,
     };
-    let (db, volumes) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
+    let Opened { db, volumes, date } = match open(&name, dbtype, &path, diag, &|_| Ok(())) {
         Ok(opened) => opened,
-        Err(error) => return database_error(diag, error),
+        Err(status) => return status,
     };
-    write_alias_cerr(&db, diag);
     if !args.given("info") {
         if args.given("tax_info") {
             return taxonomy::tax_info(&db, args, diag, out);
         }
         let protein = db.seqtype() == SeqType::Protein;
         return retrieve::process(&db, args, diag, stdin, out, None, protein);
-    }
-    // NCBI prints the date bytes of the index file; the reader keeps them as text
-    // (`SeqDb::date`), with U+FFFD for bytes that are not UTF-8.
-    if db.date().contains('\u{fffd}') {
-        return diag.refuse(&refusal(&format!(
-            "{}: the date of the database is not UTF-8 text",
-            String::from_utf8_lossy(&name)
-        )));
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-558
     // The longest length is printed after the title, but NCBI's open read it
@@ -315,7 +306,7 @@ fn run_body(
         Err(error) => return database_error(diag, error),
     };
     let mut text = CutBuffer::default();
-    write_info_head(&mut text, &db, totals);
+    write_info_head(&mut text, &db, &date, totals);
     let masks = db
         .mask_algorithms()
         .and_then(|algorithms| algorithms.descriptions());
@@ -344,10 +335,54 @@ fn refusal(reason: &str) -> String {
     crate::algorithm::common::database::refusal(reason, PROGRAM).to_string()
 }
 
+/// LOSAT's refusal of the database `name` whose date NCBI does not read for `reason`: NCBI's
+/// exception names its source files (PD-LOSAT-BLASTDBCMD-DEVIATIONS, Scope).
+fn date_refusal(name: &[u8], reason: &str) -> String {
+    refusal(&format!(
+        "{}: NCBI does not read the date of the database ({reason}) and ends with an exception \
+         that names its source files (exit status 255)",
+        String::from_utf8_lossy(name)
+    ))
+}
+
 /// LOSAT's refusal of a `-out` that LOSAT Web does not write (`OutputFile::Refused`), in the words
 /// of the other programs' refusal of it (`seqmasks_io::run::unsupported`), not a database's.
 fn output_refusal(reason: &str) -> String {
     crate::seqmasks_io::run::unsupported(reason, PROGRAM)
+}
+
+/// The database of a run, as [`open`] opens it.
+struct Opened {
+    db: SeqDb,
+    /// The list of its volumes for `-info`.
+    volumes: Vec<Vec<u8>>,
+    /// Its date (`SeqDb::date`).
+    date: Vec<u8>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1289
+/// Opens the database `name` ([`open_database`]) and writes the lines of its opening
+/// ([`write_alias_cerr`]); the exit status where the run ends there.
+///
+/// NCBI asks the date of the database after every request that did not fail (`x_AddCmdOptions`),
+/// so where its volumes' dates differ and one does not read, such a run ends with the exception,
+/// after what it wrote. LOSAT refuses such a database here, before any output, for every option (probes
+/// N525-N548 of line BDC).
+fn open(
+    name: &[u8],
+    dbtype: &str,
+    path: &SearchPath,
+    diag: &mut Diag,
+    prepare: &dyn Fn(&mut SeqDb) -> Result<(), SeqDbError>,
+) -> Result<Opened, i32> {
+    let (db, volumes) =
+        open_database(name, dbtype, path, prepare).map_err(|error| database_error(diag, error))?;
+    write_alias_cerr(&db, diag);
+    let date = db.date().map(<[u8]>::to_vec).map_err(|exception| {
+        let reason = crate::wording::quoted_ncbi_message(exception.get_msg());
+        diag.refuse(&date_refusal(name, &reason))
+    })?;
+    Ok(Opened { db, volumes, date })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:110-153
@@ -386,7 +421,7 @@ fn open_database(
 // `-entry X` writes the line before `Entry not found`).
 /// Writes the lines that NCBI's build of `db`'s OID list has inserted into `cerr` by now and that
 /// were not written yet (`SeqDb::take_cerr`: a token of an alias file's `SEQIDLIST` that is not a
-/// Seq-id): the opening (`run`) and the retrieval (`retrieve::process`) write them.
+/// Seq-id): the opening (`open`) and the retrieval (`retrieve::process`) write them.
 pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
     for line in db.take_cerr() {
         diag.cerr(&line);
@@ -394,7 +429,7 @@ pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:533-573
-/// The text of `-info` for `db` up to its filtering algorithms.
+/// The text of `-info` for `db`, whose date is `date`, up to its filtering algorithms.
 ///
 /// The counts are `GetNumSeqs` and `GetTotalLength` of the database opened without a list:
 /// the walks of the alias tree, or the scan of the included OIDs that an alias file's
@@ -406,7 +441,7 @@ pub(super) fn write_alias_cerr(db: &SeqDb, diag: &mut Diag) {
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:545-558
 /// Each string and number is one of NCBI's insertions, each line end an `endl`.
-fn write_info_head(out: &mut CutBuffer, db: &SeqDb, (total, longest): (u64, u64)) {
+fn write_info_head(out: &mut CutBuffer, db: &SeqDb, date: &[u8], (total, longest): (u64, u64)) {
     let letters: &[u8] = match db.seqtype() {
         SeqType::Protein => b"residues",
         SeqType::Nucleotide => b"bases",
@@ -423,7 +458,7 @@ fn write_info_head(out: &mut CutBuffer, db: &SeqDb, (total, longest): (u64, u64)
     out.endl();
     out.endl();
     out.insertion(b"Date: ");
-    out.insertion(db.date().as_bytes());
+    out.insertion(date);
     out.insertion(b"\tLongest sequence: ");
     // `GetMaxLength` is NCBI's `int` of the index files' longest length (0 for one of 2^31 or
     // more, `SeqDb::max_length`), or of the scan's, which a nucleotide of 2^31 bases or more

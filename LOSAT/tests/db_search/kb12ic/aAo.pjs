@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "aAo",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "aAo.faa",
+  "number-of-letters": 20,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-23T16:08:00",
+  "number-of-volumes": 1,
+  "bytes-total": 285,
+  "bytes-to-cache": 102,
+  "files": [
+    "aAo.phr",
+    "aAo.pin",
+    "aAo.pog",
+    "aAo.psd",
+    "aAo.psi",
+    "aAo.psq"
+  ]
+}

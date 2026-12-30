@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 
-use super::{DbUse, HeldIdKinds, IndexRead};
+use super::{DbUse, HeldIdKinds, IndexRead, MaskUse, TaxonomyRead};
 use crate::seqdb::id_list::IdListKind;
 
 /// The use of `program` with the options `options` (a name and its value, `None` for a flag),
@@ -175,14 +175,14 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
         complete
     );
     // Its kinds, once read, decide.
-    let gi_only = crate::blastdbcmd::entry_kinds(b"gi|1001");
+    let gi_only = crate::blastdbcmd::entry_lookups(b"gi|1001");
     let read = batch.with_entry_batch(gi_only);
     assert!(!read.has_unread_entry_batch());
     assert_eq!(
         reads(&id_reads(read.resolved(), false, &complete), Yes),
         ["ni", "nd"]
     );
-    let none = batch.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
+    let none = batch.with_entry_batch(crate::blastdbcmd::EntryLookups::NONE);
     assert_eq!(
         reads(&id_reads(none.resolved(), false, &complete), Yes),
         Vec::<&str>::new()
@@ -190,7 +190,7 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
     // A bare number in a batch looks the string index up before the GI index (but with
     // `-get_dups`, where it looks one line at a time as `-entry` does, the string index only
     // where the database finds the number as no GI: DECISIONS 166).
-    let number = crate::blastdbcmd::entry_kinds(b"1001");
+    let number = crate::blastdbcmd::entry_lookups(b"1001");
     let read = batch.with_entry_batch(number);
     assert_eq!(
         reads(&id_reads(read.resolved(), false, &complete), Yes),
@@ -210,6 +210,63 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
     let search = DbUse::of_program("blastn");
     assert!(!search.has_unread_entry_batch());
     assert_eq!(search.with_entry_batch(gi_only), search);
+}
+
+// Row D35-ORD0: a version 4 lookup stops the run at an id whose simplification throws
+// (`gnl|BL_ORD_ID|0`), a version 5 one skips it. Of a version 4 volume the use is the one of the ids
+// before it (`DbUse::of_version4`); where the run writes each id's sequences before it looks the
+// next one up (`-entry`, `-entry_batch` with `-get_dups`), what those ids find is reached, and an
+// `-entry_batch` without `-get_dups`, which looks every id up first, reaches nothing there.
+#[test]
+fn a_version4_lookup_stops_at_an_id_that_throws() {
+    use IndexRead::Yes;
+    let complete = ["si", "sd", "ni", "nd", "ti", "td"];
+    let yields = |db_use: DbUse, version5: bool| {
+        let has = |ext: &str| complete.contains(&ext);
+        db_use.volume_can_yield_entries(version5, true, &has)
+    };
+    let v4 = |db_use: DbUse| db_use.of_version4().resolved();
+    let batch = |ids: &[u8], get_dups: bool| {
+        let mut db_use = DbUse::of_program("blastdbcmd");
+        db_use.note_option(
+            "entry_batch",
+            Some(OsStr::new("/nonexistent/ord0/batch.txt")),
+        );
+        if get_dups {
+            db_use.note_option("get_dups", None);
+        }
+        db_use.with_entry_batch(crate::blastdbcmd::entry_lookups(ids))
+    };
+    let entry = |ids: &str| {
+        let mut db_use = DbUse::of_program("blastdbcmd");
+        db_use.note_option("entry", Some(OsStr::new(ids)));
+        db_use
+    };
+    let orders: [&[u8]; 2] = [b"gnl|BL_ORD_ID|0,n3", b"n3,gnl|BL_ORD_ID|0"];
+    for ids in orders {
+        let text = String::from_utf8_lossy(ids);
+        let no_dup = batch(ids, false);
+        assert!(!yields(v4(no_dup), false), "no-dup batch {text}: version 4");
+        assert!(
+            yields(no_dup.resolved(), true),
+            "no-dup batch {text}: version 5"
+        );
+    }
+    // The ids before the stop are looked up (and their indexes opened); those after are not.
+    let first = v4(batch(b"gnl|BL_ORD_ID|0,n3", false));
+    assert!(reads(&id_reads(first, false, &complete), Yes).is_empty());
+    let last = v4(batch(b"n3,gnl|BL_ORD_ID|0", false));
+    assert_eq!(reads(&id_reads(last, false, &complete), Yes), ["si", "sd"]);
+    assert!(!yields(v4(batch(b"gnl|BL_ORD_ID|0,n3", true)), false));
+    assert!(yields(v4(batch(b"n3,gnl|BL_ORD_ID|0", true)), false));
+    assert!(!yields(v4(entry("gnl|BL_ORD_ID|0,n3")), false));
+    assert!(yields(v4(entry("n3,gnl|BL_ORD_ID|0")), false));
+    assert!(yields(entry("gnl|BL_ORD_ID|0,n3").resolved(), true));
+    // An id that does not throw changes nothing: the version 4 use is the use.
+    let n3 = entry("n3");
+    assert_eq!(v4(n3), n3.resolved());
+    let search = DbUse::of_program("blastn");
+    assert_eq!(search.of_version4(), search);
 }
 
 // `blastdbcmd -entry`/`-entry_batch` that finds no id in a volume opens neither its header nor
@@ -260,4 +317,200 @@ fn a_volume_without_an_index_of_the_asked_kinds_yields_no_entries() {
     let all = use_of("blastdbcmd", &[("entry", Some("all"))]);
     assert!(yields(all, false, true, &[]));
     assert!(yields(use_of("blastn", &[]), false, true, &[]));
+}
+
+// Line WQA D35 item E1: a search that ends at NCBI's XInclude error (`-outfmt` 13
+// or 14 without a file `-out`, `UseXInclude`) reads its opening's files alone: no header, no
+// sequence and no lookup of an id that its subjects hold, as LOSAT's engines read those where
+// NCBI makes its formatter (`FormatterReads`). The lookups of an id list, an option's or an alias
+// file's (noted after the options, as `SeqDb::found_files` does), stay: NCBI's database makes
+// them where it is opened, before the error.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
+    use crate::seqdb::SeqType;
+    use IndexRead::{No, UnlessUnheld, Yes};
+    let complete = ["si", "sd", "ni", "nd", "ti", "td"];
+    for program in [
+        "blastn",
+        "blastp",
+        "blastx",
+        "tblastn",
+        "tblastx",
+        "psiblast",
+        "rpsblast",
+        "rpstblastn",
+        "deltablast",
+    ] {
+        for (options, ends) in [
+            (&[("outfmt", Some("13"))][..], true),
+            (&[("outfmt", Some("14"))], true),
+            (&[("outfmt", Some("13")), ("out", Some("-"))], true),
+            (&[("out", Some("x")), ("outfmt", Some("14"))], false),
+            (&[("outfmt", Some("13")), ("out", Some("x"))], false),
+            (&[("outfmt", Some("6"))], false),
+            (&[], false),
+        ] {
+            let what = format!("{program} {options:?}");
+            let db_use = use_of(program, options);
+            for seqtype in [SeqType::Nucleotide, SeqType::Protein] {
+                assert!(db_use.reads_extension("in", seqtype), "{what}");
+                assert_eq!(db_use.reads_extension("hr", seqtype), !ends, "{what}");
+                assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
+            }
+            let held = if ends { No } else { UnlessUnheld };
+            let rows = id_reads(db_use, false, &complete);
+            assert_eq!(reads(&rows, held), complete, "{what}");
+            // The RPS files are opened at the search (rpsblast) or with the search's units
+            // (rpstblastn), after the XInclude check; rpsblast's check of composition-based
+            // statistics only looks whether `.freq` is there, as NCBI's does.
+            let rps = matches!(program, "rpsblast" | "rpstblastn");
+            for ext in ["rps", "loo", "aux", "freq"] {
+                assert_eq!(db_use.reads_rps_file(ext), rps && !ends, "{what} {ext}");
+            }
+            assert!(!db_use.reads_cdd_delta(), "{what}");
+            // The formatter's resolution of a mask option reads the algorithm tables before the
+            // XInclude check; the ranges (and a GI-masked database's `.nog`) only the search.
+            for mask in ["db_soft_mask", "db_hard_mask"] {
+                let mut masked = options.to_vec();
+                masked.push((mask, Some("11")));
+                let masked = use_of(program, &masked);
+                let want = if ends {
+                    MaskUse::Algorithms
+                } else {
+                    MaskUse::Ranges
+                };
+                assert_eq!(masked.masks(), want, "{what} -{mask}");
+                assert_eq!(masked.masks().files(true), (false, true, !ends), "{what}");
+            }
+
+            let mut listed = options.to_vec();
+            listed.push(("seqidlist", Some("ids.txt")));
+            let listed = use_of(program, &listed);
+            assert_eq!(listed.reads_extension("hr", SeqType::Protein), !ends);
+            let rows = id_reads(listed, false, &complete);
+            assert_eq!(reads(&rows, Yes), complete, "{what} -seqidlist");
+
+            let mut alias_list = db_use;
+            alias_list.note_list(IdListKind::Gi);
+            let rows = id_reads(alias_list, false, &complete);
+            assert_eq!(reads(&rows, Yes), ["ni", "nd"], "{what} GILIST");
+            assert_eq!(
+                reads(&rows, held),
+                ["si", "sd", "ti", "td"],
+                "{what} GILIST"
+            );
+        }
+    }
+}
+
+// Line WQA D35 item E1: NCBI's opening of a database excludes the OIDs of a
+// negative taxid list by the taxids of each OID (`.not`) and looks a positive list's taxids' OIDs
+// up alone (`.ntf`, `.nto`), so a search that ends at the XInclude error reads `.not` for a
+// negative list and for an imported strategy, which may hold one, and not for a positive list.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_reads_the_oids_taxids_of_a_negative_list_alone() {
+    use crate::seqdb::SeqType;
+    for program in ["blastn", "blastp", "deltablast"] {
+        for (list, negative) in [
+            ("taxids", false),
+            ("taxidlist", false),
+            ("negative_taxids", true),
+            ("negative_taxidlist", true),
+            ("import_search_strategy", true),
+        ] {
+            for (outfmt, out, ends) in [
+                ("13", None, true),
+                ("14", Some("-"), true),
+                ("13", Some("x"), false),
+                ("6", None, false),
+            ] {
+                let mut options = vec![(list, Some("x")), ("outfmt", Some(outfmt))];
+                options.extend(out.map(|out| ("out", Some(out))));
+                let db_use = use_of(program, &options);
+                let what = format!("{program} {options:?}");
+                for seqtype in [SeqType::Nucleotide, SeqType::Protein] {
+                    assert!(db_use.reads_extension("tf", seqtype), "{what}");
+                    assert!(db_use.reads_extension("to", seqtype), "{what}");
+                    assert_eq!(
+                        db_use.reads_extension("ot", seqtype),
+                        !ends || negative,
+                        "{what}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// Line WQA D35 item E1: the databases that the search opens inside it (BLASTN's
+// `-filtering_db` at the repeat search, deltablast's `-rpsdb` at its first round) are not opened
+// by a search that ends at the XInclude error; the domain database that `-show_domain_hits` opens
+// before the formatter is opened there without its RPS files and without the reads of its
+// subjects. The uses of the databases opened before the search are kept.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_opens_no_database_of_its_search() {
+    use crate::seqdb::SeqType;
+    use IndexRead::{No, UnlessUnheld};
+    let complete = ["si", "sd", "ni", "nd", "ti", "td"];
+    let run = |program: &str, options: &[(&str, Option<&str>)]| {
+        let mut db_use = DbUse::of_program(program);
+        for (name, value) in options {
+            db_use.note_option(name, value.map(OsStr::new));
+        }
+        db_use
+    };
+    for (options, ends) in [
+        (&[("outfmt", Some("13"))][..], true),
+        (&[("outfmt", Some("14")), ("out", Some("-"))], true),
+        (&[("outfmt", Some("13")), ("out", Some("x"))], false),
+        (&[("outfmt", Some("6"))], false),
+        (&[], false),
+    ] {
+        let what = format!("{options:?}");
+        let blastn = run("blastn", options);
+        let repeats = DbUse::REPEATS.opened_by(blastn);
+        assert_eq!(repeats.opens_database(), !ends, "{what}");
+        let delta = run("deltablast", options);
+        let domain = DbUse::CDD_DELTA_SEARCH.opened_by(delta);
+        assert_eq!(domain.opens_database(), !ends, "{what}");
+        if !ends {
+            assert_eq!(repeats, DbUse::REPEATS, "{what}");
+            assert_eq!(domain, DbUse::CDD_DELTA_SEARCH, "{what}");
+        }
+
+        let mut shown = options.to_vec();
+        shown.push(("show_domain_hits", None));
+        let domain = DbUse::CDD_DELTA_SEARCH.opened_by(run("deltablast", &shown));
+        assert!(domain.opens_database(), "{what}");
+        // Item E2: the reports of such a run look the names of the domains up with those of `-db`.
+        let names = if ends {
+            TaxonomyRead::None
+        } else {
+            TaxonomyRead::Names
+        };
+        assert_eq!(domain.database_taxonomy(), names, "{what}");
+        assert!(domain.reads_extension("in", SeqType::Protein), "{what}");
+        for ext in ["hr", "sq"] {
+            assert_eq!(
+                domain.reads_extension(ext, SeqType::Protein),
+                !ends,
+                "{what}"
+            );
+        }
+        for ext in ["rps", "loo", "aux", "freq"] {
+            assert_eq!(domain.reads_rps_file(ext), !ends, "{what} {ext}");
+        }
+        assert_eq!(domain.reads_cdd_delta(), !ends, "{what}");
+        let held = if ends { No } else { UnlessUnheld };
+        assert_eq!(
+            reads(&id_reads(domain, false, &complete), held),
+            complete,
+            "{what}"
+        );
+
+        for kept in [DbUse::SEQUENCES, DbUse::TOOL, blastn, delta] {
+            assert_eq!(kept.opened_by(blastn), kept, "{what}");
+            assert_eq!(kept.opened_by(delta), kept, "{what}");
+        }
+    }
 }

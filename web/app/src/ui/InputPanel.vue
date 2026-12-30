@@ -52,6 +52,7 @@ import ParameterField from './ParameterField.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
 import RegionPicker from './RegionPicker.vue';
 import SourceCard from './SourceCard.vue';
+import { holdFocus, rowControl, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ draft: SearchDraft; state: DraftState; role: InputRole; subjectDatabase: SubjectDatabase }>();
 const formModel = computed(() => searchFormModel(props.draft, props.state));
@@ -63,8 +64,12 @@ const dragging = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const openButton = ref<HTMLButtonElement>();
 const sourceItems = ref<HTMLElement>();
+const pasteBox = ref<HTMLTextAreaElement>();
+const fetchRow = ref<HTMLElement>();
 const fetchButton = ref<HTMLButtonElement>();
 const fetchGroupList = ref<HTMLElement>();
+const queryFilePick = ref<HTMLElement>();
+const dbFilters = ref<HTMLElement>();
 
 /**
  * Removes an input; the focus goes to the input that takes its place in the list, or to "Open FASTA
@@ -74,9 +79,42 @@ async function removeSource(key: string): Promise<void> {
   const at = roleState.value.sources.findIndex((source) => source.key === key);
   props.draft.removeSource(props.role, key);
   await nextTick();
-  const buttons = sourceItems.value?.querySelectorAll<HTMLButtonElement>('.source-remove');
-  (buttons?.[Math.min(at, buttons.length - 1)] ?? openButton.value)?.focus();
+  (rowControl(sourceItems.value, at, '.source-remove') ?? openButton.value)?.focus();
 }
+
+/**
+ * The controls that leave, or turn disabled, as they are pressed give the focus on them to the control that takes their
+ * place, and not to the page's body (WA2-AX-04); `within` says where it goes, as the update starts:
+ * - the query file's Remove (-in_msa, -in_pssm) and a database filter file's Remove: the first button of its row, which
+ *   chooses a file again (Choose MSA file…, Choose PSSM file…, Choose file…);
+ * - -no_taxid_expansion, unchecked while it cannot be checked again: the note under it that says why (holdFocus);
+ * - Fetch and its row, which go as the records fill the box, and a group's Fetch, made disabled as its records come
+ *   ("Fetched"): the first group's Fetch that can still be pressed, else the row's Fetch where the row stays (its "from"
+ *   select, disabled while the other box fetches), else the box (all came: the groups go). While they fetch they are
+ *   aria-disabled and keep the focus (onFetch, onGroupFetch).
+ */
+useKeepFocus(
+  (focus): (() => void) | undefined => {
+    const filePick =
+      queryFilePick.value?.contains(focus) === true
+        ? queryFilePick.value
+        : dbFilters.value?.contains(focus) === true
+          ? focus.closest<HTMLElement>('.file-pick')
+          : null;
+    if (filePick !== null) return () => filePick.querySelector<HTMLElement>('button')?.focus();
+    if (focus.id === dbFilterId(NO_TAXID_EXPANSION_FLAG) && dbFilters.value?.contains(focus) === true) {
+      const row = focus.closest('.param-control');
+      return () => {
+        const note = row?.querySelector<HTMLElement>('.db-conflict-note');
+        if (note) holdFocus(note);
+      };
+    }
+    if (fetchRow.value?.contains(focus) === true || fetchGroupList.value?.contains(focus) === true)
+      return () => (fetchGroupList.value?.querySelector<HTMLElement>('button:not(:disabled)') ?? fetchButton.value ?? pasteBox.value)?.focus();
+    return undefined;
+  },
+  (place) => place(),
+);
 
 /**
  * Puts each accession of the box on its own line (WA2-OP-04): the pasted input's card goes, and the
@@ -134,7 +172,15 @@ function onGroupSource(group: FetchGroup, event: Event): void {
   pick(group, (event.target as HTMLSelectElement).value as FetchSourceId);
   props.draft.clearFetchFailure(props.role);
 }
+/**
+ * Fetch and a group's Fetch are aria-disabled, not disabled, while the box's accessions are fetched: the focus stays on
+ * the one pressed (a button made disabled loses it to the page's body), and a press then does nothing (WA2-AX-04).
+ */
+function onFetch(): void {
+  if (!fetchBusy.value) props.draft.fetchAccessions(props.role);
+}
 function onGroupFetch(group: FetchGroup, index: number): void {
+  if (fetchBusy.value) return;
   // The site pressed stays on the row while the group is fetched, whatever the race says meanwhile.
   const source = groupSource(group);
   pick(group, source);
@@ -256,6 +302,10 @@ const taxidListConflicts = computed(() =>
 function dbFilterId(flag: string): string {
   return `db-filter-${flag.slice(1)}`;
 }
+/** The name of the option's file that "Edit Search" asks for. */
+function askedFilterFile(flag: string): string | undefined {
+  return props.state.database.filterFilesAsked?.[flag];
+}
 /** The message of a filter that cannot stay as it is: the engine's refusal of the argv, or the note under the filter. */
 function dbRefusalId(flag: string): string | undefined {
   if (formModel.value.refusal?.flags.has(flag) === true) return REFUSAL_ID;
@@ -290,6 +340,14 @@ watch(
   hasDbFilterRefusal,
   (refused) => {
     if (refused) dbFiltersOpen.value = true;
+  },
+  { immediate: true },
+);
+// A file to choose again is in the section.
+watch(
+  () => isDatabase.value && Object.keys(props.state.database.filterFilesAsked ?? {}).length > 0,
+  (asked) => {
+    if (asked) dbFiltersOpen.value = true;
   },
   { immediate: true },
 );
@@ -457,7 +515,7 @@ function onDrop(event: DragEvent): void {
           />
         </div>
         <div class="db-picker" data-testid="query-file-picker">
-          <div class="db-picker-actions">
+          <div ref="queryFilePick" class="db-picker-actions">
             <button type="button" data-testid="query-file-choose" @click="queryFileInput?.click()">
               {{ state.queryFile.file ? 'Change file…' : state.querySource === 'msa' ? 'Choose MSA file…' : 'Choose PSSM file…' }}
             </button>
@@ -571,7 +629,7 @@ function onDrop(event: DragEvent): void {
 
       <ParameterField v-for="field in codeFields" :key="field.flag" :model="formModel" :field="field" />
 
-      <details class="db-filters" :open="dbFiltersOpen" data-testid="subject-db-filters" @toggle="onDbFiltersToggle">
+      <details ref="dbFilters" class="db-filters" :open="dbFiltersOpen" data-testid="subject-db-filters" @toggle="onDbFiltersToggle">
         <summary data-testid="subject-db-filters-toggle">
           Database masking and filters
           <span v-if="activeDbFilterCount > 0" class="muted" data-testid="subject-db-filters-count">({{ activeDbFilterCount }} set)</span>
@@ -651,17 +709,20 @@ function onDrop(event: DragEvent): void {
               </component>
               <div class="param-control">
                 <span v-if="field.kind === 'file'" class="file-pick">
-                  <template v-if="state.database.filterFiles[field.flag]">
+                  <template v-if="isDatabaseFilterSet(field, state.database)">
                     <button
                       type="button"
                       v-bind="dbFileButtonAria(field.flag)"
                       :data-testid="`${dbFilterId(field.flag)}-choose`"
                       @click="dbFilterFileInputs[field.flag]?.click()"
                     >
-                      Change file…
+                      {{ state.database.filterFiles[field.flag] ? 'Change file…' : 'Choose file…' }}
                     </button>
                     <span :class="dbOptionHelp(field.flag) ? 'hint-line' : 'text-line'">
-                      <span class="file-name" :data-testid="`${dbFilterId(field.flag)}-name`">
+                      <span v-if="askedFilterFile(field.flag) !== undefined" :data-testid="`${dbFilterId(field.flag)}-asked`">
+                        Choose <span class="file-name">{{ askedFilterFile(field.flag) }}</span> again.
+                      </span>
+                      <span v-else class="file-name" :data-testid="`${dbFilterId(field.flag)}-name`">
                         {{ state.database.filterFiles[field.flag]!.name }} ({{ formatBytes(state.database.filterFiles[field.flag]!.size) }})
                       </span><wbr />
                       <button
@@ -786,6 +847,7 @@ function onDrop(event: DragEvent): void {
         </div>
         <textarea
           :id="`${role}-input`"
+          ref="pasteBox"
           :value="roleState.paste"
           rows="5"
           spellcheck="false"
@@ -793,14 +855,14 @@ function onDrop(event: DragEvent): void {
           :data-testid="`${role}-input`"
           @input="onPaste"
         />
-        <div v-if="accessions" class="fetch-row" :data-testid="`${role}-fetch-row`">
+        <div v-if="accessions" ref="fetchRow" class="fetch-row" :data-testid="`${role}-fetch-row`">
           <template v-if="groups.length === 0">
             <button
               ref="fetchButton"
               type="button"
-              :disabled="fetchBusy"
+              :aria-disabled="fetchBusy || undefined"
               :data-testid="`${role}-fetch`"
-              @click="draft.fetchAccessions(role)"
+              @click="onFetch"
             >
               Fetch
             </button>
@@ -826,7 +888,8 @@ function onDrop(event: DragEvent): void {
           <li v-for="(group, index) in groups" :key="groupKey(group)" :data-testid="`${role}-fetch-group-${index}`">
             <button
               type="button"
-              :disabled="fetchBusy || groupCame(group)"
+              :disabled="groupCame(group)"
+              :aria-disabled="fetchBusy || undefined"
               :aria-label="`${groupCame(group) ? 'Fetched' : 'Fetch'} ${groupName(group)} from ${sourceLabel(groupSource(group))}`"
               :title="group.accessions.length > 1 ? group.accessions.join(', ') : undefined"
               :data-testid="`${role}-fetch-group-${index}-button`"

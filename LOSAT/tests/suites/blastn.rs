@@ -12,6 +12,8 @@ mod blastn_batch_refusal;
 mod blastn_bn_csr;
 #[path = "../blastn_bn_seed_lists.rs"]
 mod blastn_bn_seed_lists;
+#[path = "../blastn_chunk_bytes.rs"]
+mod blastn_chunk_bytes;
 #[path = "../blastn_chunk_stops.rs"]
 mod blastn_chunk_stops;
 #[path = "../blastn_csr_qs_keep.rs"]
@@ -24,6 +26,8 @@ mod blastn_db_hard_long;
 mod blastn_db_search;
 #[path = "../blastn_db_soft_long.rs"]
 mod blastn_db_soft_long;
+#[path = "../blastn_db_soft_order.rs"]
+mod blastn_db_soft_order;
 #[path = "../blastn_db_stream.rs"]
 mod blastn_db_stream;
 #[path = "../blastn_dc_emit_hoist.rs"]
@@ -34,12 +38,16 @@ mod blastn_dc_latest;
 mod blastn_dc_qs_ahead;
 #[path = "../blastn_dc_seed_lean.rs"]
 mod blastn_dc_seed_lean;
+#[path = "../blastn_diag_history.rs"]
+mod blastn_diag_history;
 #[path = "../blastn_diag_lv.rs"]
 mod blastn_diag_lv;
 #[path = "../blastn_disc_lookup_par.rs"]
 mod blastn_disc_lookup_par;
 #[path = "../blastn_dp32.rs"]
 mod blastn_dp32;
+#[path = "../blastn_dp_ntso.rs"]
+mod blastn_dp_ntso;
 #[path = "../blastn_ext_first.rs"]
 mod blastn_ext_first;
 #[path = "../blastn_few_subj.rs"]
@@ -88,18 +96,24 @@ mod blastn_query_scan_par;
 mod blastn_query_stream;
 #[path = "../blastn_report_stream.rs"]
 mod blastn_report_stream;
+#[path = "../blastn_seed_bound.rs"]
+mod blastn_seed_bound;
 #[path = "../blastn_seed_piece.rs"]
 mod blastn_seed_piece;
 #[path = "../blastn_sort_in_place.rs"]
 mod blastn_sort_in_place;
 #[path = "../blastn_strand.rs"]
 mod blastn_strand;
+#[path = "../blastn_subject_pack_par.rs"]
+mod blastn_subject_pack_par;
 #[path = "../blastn_subject_store.rs"]
 mod blastn_subject_store;
 #[path = "../blastn_subject_stream.rs"]
 mod blastn_subject_stream;
 #[path = "../blastn_tab_par.rs"]
 mod blastn_tab_par;
+#[path = "../blastn_ungapped_db.rs"]
+mod blastn_ungapped_db;
 #[path = "../blastn_window_masker.rs"]
 mod blastn_window_masker;
 #[path = "../blastn_xml_stream.rs"]

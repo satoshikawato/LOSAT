@@ -76,6 +76,8 @@ pub mod volume;
 mod windows_zone;
 pub mod writer;
 
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 #[cfg(test)]
 mod tests;
 

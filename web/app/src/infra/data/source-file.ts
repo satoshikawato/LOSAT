@@ -1,238 +1,175 @@
 // The one reader of a source's file (DataService). The record table, the check and the run read the same file at different
-// times, and a file on the disk can change between them (domain/chosen-file.ts): each block of it is told apart by the digest of
-// its first reading, and a later reading that gives other bytes fails with a ChangedFileError. A file once found changed (other
-// bytes, or a reading that the browser refused as it refuses a changed file) is not read again: each reading of it then fails at
-// once, in every browser, until the user chooses it again (a new source). Chromium and WebKit would read it again once its time
-// were that of the choice; Firefox, once its bytes were.
-import { blockDigest } from 'losat';
-import { ChangedFileError, readFailure, type FileAsRead } from '../../domain/chosen-file';
-
-type Ranges = ReadonlyArray<readonly [number, number]>;
-
-/**
- * The most bytes that one read of a stream of the file takes again (`readAgain`). The stream puts them in a buffer of this size
- * that it hands back with each part, not in a new one per part, which a browser frees late: read again beside a run, a FASTA
- * file of 948 MB held about 150 MB more in Firefox, in parts of 64 KiB (FF14, 2026-12-22). WebKit, which gives parts of
- * 512 KiB, holds more with a larger buffer (8 MiB: about 550 MB more).
- */
-const PART_BYTES = 512 * 1024;
+// times, and a file on the disk can change between them (domain/chosen-file.ts): each block of it is told apart by the mark of
+// its first reading (`blockMark`), and a later reading that gives other bytes fails with a ChangedFileError.
+import { blockMark, isInstanceOf, type FileBlocks, type RangeReader } from 'losat';
+import { ChangedFileError } from '../../domain/chosen-file';
+import { InputMemoryError } from '../../ports/data';
+import { pageMemory } from './input-memory';
 
 export class SourceFile {
-  /**
-   * The digest of each block of `blockBytes`, from its first reading; none are kept of a file in memory (`onDisk` false), nor
-   * of a file of which the page read nothing (`of`).
-   */
-  private readonly digests: Array<string | undefined>;
-  /** Whether a reading found the file changed: other bytes than the first one (`changed`), or a refusal (`refused`). */
-  private found = false;
+  /** The mark of each block of `blockBytes`, from its first reading; none are kept of a file in memory (`onDisk` false). */
+  private readonly marks: Array<string | undefined> = [];
 
   constructor(
     readonly file: File,
     private readonly blockBytes: number,
     /** Whether the file is the user's own, not one that LOSAT inflated: only that one can change. */
     private readonly onDisk: boolean,
-    digests: readonly string[] = [],
-  ) {
-    this.digests = [...digests];
-  }
-
-  /** The file as `asRead` gave it; one without `blocks` (the page read none of it) is told apart only by its length. */
-  static of({ file, blocks }: FileAsRead): SourceFile {
-    return new SourceFile(file, blocks?.blockBytes ?? PART_BYTES, true, blocks?.digests);
-  }
+  ) {}
 
   get size(): number {
     return this.file.size;
   }
 
   /**
-   * The bytes of the file in blocks, in order; the next one is read while the reader takes the one before. `onRead` is told,
-   * once the reader has taken a block and asks for the next one (or ends), how many bytes it has taken and the file's size.
-   * Ends with the reason of `signal` at the block after it was given.
+   * The bytes of the file in blocks, in order. While the caller works on one block the next one is read, so that it waits less
+   * for the disk. A block whose bytes are not those of its first reading is not given: the ChangedFileError, as any error of a
+   * reading, comes in its place. `onRead` is told, once the reader has taken a block and asks for the next one (or ends), how
+   * many bytes it has taken and the file's size. Ends with the reason of `signal` at the block after it was given.
    */
   async *blocks(onRead?: (read: number, size: number) => void, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
-    let next: Promise<Uint8Array> | undefined;
-    for (let index = 0; index * this.blockBytes < this.size; index++) {
-      signal?.throwIfAborted();
-      const bytes = await (next ?? this.block(index));
-      const end = Math.min(this.size, (index + 1) * this.blockBytes);
-      next = end < this.size ? this.block(index + 1) : undefined;
-      // A reader that stopped at an error of the file takes no block after it.
-      next?.catch(() => undefined);
-      yield bytes;
-      onRead?.(end, this.size);
-    }
-  }
-
-  /**
-   * The bytes of the whole file, read at once. A browser that reads the file as it is now gives the bytes after the size that
-   * the file had too, so a longer file is told apart by its length.
-   */
-  async whole(): Promise<Uint8Array> {
-    const bytes = await this.read(this.file, this.digests.length > 0);
-    if (bytes.length !== this.size) throw this.changed();
-    for (let index = 0; index * this.blockBytes < this.size; index++) {
-      this.compare(index, bytes.subarray(index * this.blockBytes, Math.min(this.size, (index + 1) * this.blockBytes)));
-    }
-    return bytes;
-  }
-
-  /** The bytes of `ranges`, in order and joined. Each block that they touch is read once where they are in the file's order. */
-  async ranges(ranges: Ranges): Promise<Uint8Array> {
-    const joined = new Uint8Array(ranges.reduce((sum, [start, end]) => sum + end - start, 0));
-    let at = 0;
-    let index = -1;
-    let block = new Uint8Array(0);
-    for (const [start, end] of ranges) {
-      for (let from = start; from < end; ) {
-        const wanted = Math.floor(from / this.blockBytes);
-        if (wanted !== index) block = await this.block((index = wanted));
-        const base = index * this.blockBytes;
-        const to = Math.min(end, base + this.blockBytes);
-        joined.set(block.subarray(from - base, to - base), at);
-        at += to - from;
-        from = to;
-      }
-    }
-    return joined;
-  }
-
-  /**
-   * Reads again the block that holds byte `at` (the first one that a run input uses), and rejects unless it is the one that was
-   * read. Gives the file for the check of the rest (`rest`).
-   */
-  async checkStart(at = 0): Promise<FileAsRead | undefined> {
-    if (!this.onDisk) return undefined;
-    await this.block(Math.floor(at / this.blockBytes));
-    return this.rest();
-  }
-
-  /**
-   * The file for the check of the whole of it beside a run (`unchanged`), after a reading of some of its blocks; undefined for a
-   * file of one block, which a reading of a block reads whole (`block`). Only a reading of the whole file gives the bytes after
-   * the size that the file had (Firefox), so a file that grew is told apart by no reading of its blocks.
-   */
-  async rest(): Promise<FileAsRead | undefined> {
-    return this.size <= this.blockBytes ? undefined : this.asRead();
-  }
-
-  /** The user's file with the digests of all its blocks: one that nobody has read yet (after an error of the file) is read now. */
-  async asRead(): Promise<FileAsRead> {
-    const digests: string[] = [];
-    for (let index = 0; index * this.blockBytes < this.size; index++) {
-      if (this.digests[index] === undefined) await this.block(index);
-      digests.push(this.digests[index]!);
-    }
-    return { file: this.file, blocks: { blockBytes: this.blockBytes, digests } };
-  }
-
-  /**
-   * Reads the whole file again as a stream, one block in memory at a time, and rejects unless each block of which there is a
-   * digest is the one that was read, and the file ends at its size. A stream of the file gives, as `whole`, the bytes after the
-   * size that the file had too.
-   */
-  async unchanged(): Promise<void> {
-    if (this.found) throw this.changed();
-    const compared = this.digests.length > 0;
-    const block = new Uint8Array(compared ? Math.min(this.blockBytes, this.size) : 0);
-    const into = { buffer: new ArrayBuffer(PART_BYTES) };
+    signal?.throwIfAborted();
+    const begin = (block: number): Promise<Uint8Array> | undefined => {
+      if (block * this.blockBytes >= this.size) return undefined;
+      const bytes = this.read(block, block + 1);
+      // The error of a block that is never asked for is nobody's.
+      bytes.catch(() => undefined);
+      return bytes;
+    };
     let read = 0;
+    let next = begin(0);
+    for (let block = 1; next !== undefined; block++) {
+      const bytes = await next;
+      next = begin(block);
+      yield bytes;
+      onRead?.((read += bytes.length), this.size);
+      if (read < this.size) signal?.throwIfAborted();
+    }
+  }
+
+  /**
+   * The read of parts of the file for one reading of an input (BlobRange.read), each part in a buffer of its own. It reads whole
+   * blocks, and keeps the last one of a part that ends inside it for the next part: parts in the file's order read each block
+   * once. A part of whole blocks, as of a file read from its start in windows of them, is given as it was read.
+   */
+  reader(): RangeReader {
+    const { blockBytes, size } = this;
+    let kept: { readonly block: number; readonly bytes: Uint8Array } | undefined;
+    return async (start, end) => {
+      const first = Math.floor(start / blockBytes);
+      const last = Math.ceil(end / blockBytes);
+      const before = kept?.block === first ? kept.bytes : undefined;
+      kept = undefined;
+      const whole = end === Math.min(size, last * blockBytes);
+      if (whole && start === first * blockBytes) return this.read(first, last);
+      const from = before === undefined ? first : first + 1;
+      const read = from < last ? await this.read(from, last) : new Uint8Array();
+      const part = new Uint8Array(end - start);
+      const given = before?.subarray(start - first * blockBytes, end - first * blockBytes) ?? new Uint8Array();
+      part.set(given);
+      if (from < last) part.set(read.subarray(Math.max(0, start - from * blockBytes), end - from * blockBytes), given.length);
+      if (!whole) kept = { block: last - 1, bytes: from < last ? read.slice((last - 1 - from) * blockBytes) : before! };
+      // The memory of the read goes now, not when the browser next looks for garbage.
+      (read.buffer as { transfer?: (size: number) => ArrayBuffer }).transfer?.(0);
+      return part;
+    };
+  }
+
+  /**
+   * Reads the whole file once more, one block in memory at a time, and rejects with a ChangedFileError unless each block is the
+   * one that was read first, and the file ends at its size: a stream of the file, as a read of the whole of it, gives the bytes
+   * after the size that the file had too (`read`). Gives the marks of the blocks, for a run that reads the file itself.
+   */
+  async unchanged(): Promise<FileBlocks> {
+    const { blockBytes, size } = this;
+    const block = await pageMemory(async () => new Uint8Array(Math.min(blockBytes, size)));
+    const parts = this.file.stream().getReader();
     let index = 0;
     let filled = 0;
-    for await (const value of this.partsOf(this.file.stream(), into)) {
-      if ((read += value.length) > this.size) throw this.changed();
-      for (let from = 0; compared && from < value.length; ) {
-        const length = Math.min(this.blockBytes, this.size - index * this.blockBytes);
-        const piece = value.subarray(from, from + length - filled);
-        block.set(piece, filled);
-        filled += piece.length;
-        from += piece.length;
-        if (filled === length) {
-          this.compare(index++, block.subarray(0, filled));
+    try {
+      for (;;) {
+        const { done, value } = await parts.read().catch(async (error: unknown) => {
+          throw (await this.stillReads(Math.ceil(size / blockBytes))) ? error : this.changed(error);
+        });
+        if (done) break;
+        for (let from = 0; from < value.length; ) {
+          const length = Math.min(blockBytes, size - index * blockBytes);
+          if (length <= 0) throw this.changed();
+          const piece = value.subarray(from, from + length - filled);
+          block.set(piece, filled);
+          filled += piece.length;
+          from += piece.length;
+          if (filled < length) continue;
+          if (!this.same(index++, block.subarray(0, length))) throw this.changed();
           filled = 0;
         }
       }
-    }
-    if (read < this.size) throw this.changed();
-  }
-
-  /**
-   * The parts of `stream`, each taken before the next is read. A stream of bytes, as browsers give of a file, is read into
-   * `into.buffer`, which it hands back with each part; another stream gives its own parts.
-   */
-  private async *partsOf(stream: ReadableStream<Uint8Array>, into: { buffer: ArrayBuffer }): AsyncGenerator<Uint8Array> {
-    let bytes: ReadableStreamBYOBReader | undefined;
-    try {
-      bytes = stream.getReader({ mode: 'byob' });
-    } catch {
-      // Not a stream of bytes.
-    }
-    const parts = bytes === undefined ? stream.getReader() : undefined;
-    const reader = bytes ?? parts!;
-    const next = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
-      if (bytes === undefined) return parts!.read();
-      // A stream that was cancelled keeps the buffer (none of its bytes is left: byteLength 0).
-      if (into.buffer.byteLength === 0) into.buffer = new ArrayBuffer(PART_BYTES);
-      const read = await bytes.read(new Uint8Array(into.buffer));
-      if (read.value !== undefined) into.buffer = read.value.buffer as ArrayBuffer;
-      return read as ReadableStreamReadResult<Uint8Array>;
-    };
-    try {
-      for (;;) {
-        const { done, value } = await next().catch(async (error: unknown) => {
-          throw this.refused(await readFailure(this.file, 'card', error));
-        });
-        if (done) return;
-        yield value;
-      }
     } finally {
-      await reader.cancel().catch(() => undefined);
+      await parts.cancel().catch(() => undefined);
     }
+    if (index * blockBytes < size) throw this.changed();
+    return { blockBytes, marks: this.marks.map((mark) => mark!) };
   }
 
   /** The first bytes of the file as it is now, at most `length`: for the page to show, not to search. */
   async head(length: number): Promise<Uint8Array> {
-    return new Uint8Array(await this.file.slice(0, Math.max(0, length)).arrayBuffer());
+    return pageMemory(async () => new Uint8Array(await this.file.slice(0, Math.max(0, length)).arrayBuffer()));
   }
 
-  /** The bytes of block `index`; rejects unless they are those of its first reading. */
-  private async block(index: number): Promise<Uint8Array<ArrayBuffer>> {
-    const start = index * this.blockBytes;
-    const end = Math.min(this.size, start + this.blockBytes);
-    // A file of one block is read whole, for the reason of `whole`.
+  /**
+   * The blocks from `first` to before `last`, read at once: the bytes of their first readings, or a ChangedFileError. All
+   * blocks are read as the file itself: a browser that reads the file as it is now gives the bytes after the size that the
+   * file had too, so a longer file is told apart by its length. Blocks that were never read keep the browser's reason (a
+   * folder, no permission), and any an InputMemoryError: the page had no memory for the bytes, which says nothing of the file.
+   */
+  private async read(first: number, last: number): Promise<Uint8Array> {
+    const start = first * this.blockBytes;
+    const end = Math.min(this.size, last * this.blockBytes);
     const part = start === 0 && end === this.size ? this.file : this.file.slice(start, end);
-    const bytes = await this.read(part, this.digests[index] !== undefined);
-    if (bytes.length !== end - start) throw this.changed();
-    this.compare(index, bytes);
+    let bytes: Uint8Array;
+    try {
+      bytes = await pageMemory(async () => new Uint8Array(await part.arrayBuffer()));
+    } catch (error) {
+      const readBefore = this.marks.slice(first, last).some((mark) => mark !== undefined);
+      if (readBefore && !isInstanceOf(error, InputMemoryError) && !(await this.stillReads(last))) throw this.changed(error);
+      throw error;
+    }
+    if (bytes.length !== end - start || !this.same(first, bytes)) throw this.changed();
     return bytes;
   }
 
-  /** The bytes of `part`. A file that was never read (`before` false) keeps the browser's reason (a folder, no permission). */
-  private async read(part: Blob, before: boolean): Promise<Uint8Array<ArrayBuffer>> {
-    if (this.found) throw this.changed();
+  /**
+   * Whether the browser still reads the last block before `last`, after a reading that ended with it failed. A file that was
+   * changed, moved, deleted or cut is refused there too; one that is still read is as it was, and the reading failed for
+   * another reason (Chromium gives the same error where it cannot make a large buffer).
+   */
+  private async stillReads(last: number): Promise<boolean> {
+    const start = (last - 1) * this.blockBytes;
+    const end = Math.min(this.size, last * this.blockBytes);
     try {
-      return new Uint8Array(await part.arrayBuffer());
-    } catch (error) {
-      throw before ? this.refused(await readFailure(this.file, 'card', error)) : error;
+      return (await this.file.slice(start, end).arrayBuffer()).byteLength === end - start;
+    } catch {
+      return false;
     }
   }
 
-  /** `failure` of a reading; one that tells the file as changed keeps that it is (`found`). */
-  private refused(failure: Error): Error {
-    if (failure instanceof ChangedFileError) this.found = true;
-    return failure;
+  /**
+   * Whether `bytes`, from block `first` on, are those of the blocks' first readings. The marks of blocks that were not read
+   * before are kept only then: those of a changed file are no first readings.
+   */
+  private same(first: number, bytes: Uint8Array): boolean {
+    if (!this.onDisk) return true;
+    const marks: string[] = [];
+    for (let from = 0; from < bytes.length; from += this.blockBytes) {
+      const mark = blockMark(bytes.subarray(from, from + this.blockBytes));
+      if ((this.marks[first + marks.length] ?? mark) !== mark) return false;
+      marks.push(mark);
+    }
+    marks.forEach((mark, i) => (this.marks[first + i] = mark));
+    return true;
   }
 
-  /** Throws unless `bytes` are those of the first reading of block `index`, whose digest it keeps. */
-  private compare(index: number, bytes: Uint8Array): void {
-    if (!this.onDisk) return;
-    const digest = blockDigest(bytes);
-    if ((this.digests[index] ??= digest) !== digest) throw this.changed();
-  }
-
-  /** The error of a reading that found other bytes than the first one: the file is not read again. */
-  private changed(): ChangedFileError {
-    this.found = true;
-    return new ChangedFileError(this.file.name, 'card');
+  private changed(cause?: unknown): ChangedFileError {
+    return new ChangedFileError(this.file.name, 'card', cause === undefined ? undefined : { cause });
   }
 }

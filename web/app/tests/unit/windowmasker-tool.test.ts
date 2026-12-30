@@ -14,9 +14,9 @@ import {
   type ToolRunOptions,
   type ToolRunResult,
 } from 'losat/ports';
-import { Coordinator, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import { Coordinator, type CoordinatorDeps, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
-import { CountsLoader } from '../../src/application/counts';
+import { CountsLoader, type CountsListRead } from '../../src/application/counts';
 import { SearchDraft } from '../../src/application/draft';
 import { developmentBuildNote, ResultsBrowser } from '../../src/application/results';
 import { SessionFiles } from '../../src/application/session-files';
@@ -39,6 +39,7 @@ import {
   toolValidationSummary,
 } from '../../src/domain/tool-argv';
 import { primaryBlastDbName } from '../../src/domain/blast-db';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
 import {
   decodeUtf8Preview,
   stageOptionParameters,
@@ -46,12 +47,15 @@ import {
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.json';
-import type { Downloader } from '../../src/ports/download';
 import { windowMaskerFormModel } from '../../src/ui/form-model';
+import { servedHashing } from './support/hashing';
 import { NodeInflater } from './support/node-inflater';
-import { shownField } from './support/ssr';
+import { renderHtml, shownField } from './support/ssr';
+import { told } from '../../src/ui/announcer';
+import ToolCountsPicker from '../../src/ui/ToolCountsPicker.vue';
+import WindowMaskerPanel from '../../src/ui/WindowMaskerPanel.vue';
 
 const WM_DESC = parseToolDescription(WINDOWMASKER_XMLHELP_DOC.xml);
 const NCBI_RULE = '='.repeat(72);
@@ -92,6 +96,7 @@ function makeData(store = new MemoryBlockStore()) {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `t-${++tok}`,
   });
@@ -105,7 +110,7 @@ function makeCoordinator(
 ) {
   const { data, store } = makeData();
   const saved: Array<{ readonly fileName: string; readonly bytes: Uint8Array }> = [];
-  const downloader: Downloader = {
+  const downloader: CoordinatorDeps['downloader'] = {
     save: (fileName, bytes) => saved.push({ fileName, bytes }),
     saveBlob: (fileName, blob) => {
       void blob.arrayBuffer().then((buf) => saved.push({ fileName, bytes: new Uint8Array(buf) }));
@@ -164,6 +169,9 @@ describe('windowmasker domain helpers', () => {
     });
     expect(mkDefault).toEqual(['windowmasker', '-mk_counts', '-in', 'genome.fa', '-out', 'wmasker.ascii']);
     expect(toolCommandWords(mkDefault)).toEqual(['losat', ...mkDefault]);
+    // A run with a BLASTDB (Format Archive's archive of a -db search of this session) shows it before losat, as a search does.
+    expect(toolCommandWords(['blast_formatter', '-archive', 'a.asn'], { blastdb: 'mydb' })).toEqual(['BLASTDB=mydb', 'losat', 'blast_formatter', '-archive', 'a.asn']);
+    expect(toolCommandWords(mkDefault, { blastdb: '' })).toEqual(['losat', ...mkDefault]);
 
     const mkStdout = buildWindowMaskerArgv({
       stage: 'mk_counts',
@@ -649,6 +657,8 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
       engine: new FakeEngine(),
       data,
       enqueueAll: async () => ({ ok: true, runIds: ['r1'] }),
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
       now: () => 0,
       debounceMs: 0,
@@ -667,6 +677,8 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
       engine: new FakeEngine(),
       data,
       enqueueAll: async () => ({ ok: true, runIds: ['r1'] }),
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
       now: () => 0,
       debounceMs: 0,
@@ -840,6 +852,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     const { coordinator, data } = makeCoordinator(engine);
     const results = new ResultsBrowser({
       data,
+      alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: coordinator.state,
@@ -1552,7 +1565,7 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
 
   it('keeps validation ok on a saved-counts lock refusal so the next submit queues the run', async () => {
     const opfs = new MemoryOpfs();
-    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     const made: CountsMadeMeta = { run: 1, argv: ['windowmasker', '-mk_counts'], inputs: [], engineBuild: 'test', madeAt: 10_000 };
     const initTok = (await counts.beginCounts(562, { made, size: 6, from: 0, replace: true }))!;
     await counts.appendCounts(initTok, new TextEncoder().encode('counts'));
@@ -1613,7 +1626,7 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
 
   it('reads the new saved copy on Run again after a Replace invalidated the earlier handle', async () => {
     const opfs = new MemoryOpfs();
-    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
     const loader = new CountsLoader({
       downloader: new FakeCountsDownloader(store, {}),
       store,
@@ -1670,5 +1683,76 @@ describe('tool runs that read saved counts (-ustat from a saved copy)', () => {
       message: 'The saved counts for taxonomy ID 562 are no longer available.',
     });
     expectValid(draft);
+  });
+});
+
+// Review r1 M1, L5 and L6 of #2236 (line WUX, 2026-12-23): the words of the counts row while the saved counts are read
+// and when they could not be, the alert that tells a failed read, and the row's Try again.
+describe("the WindowMasker tab's read of the saved counts (WUX-WMF-USTAT)", () => {
+  const FAILURE = 'The saved counts could not be read: the storage is gone';
+
+  /** The text of the row's note on the read (the last part of the row), or undefined when the row has none. */
+  function noteText(html: string, prefix: 'ustat' | 'convert'): string | undefined {
+    const at = html.indexOf(`data-testid="wm-${prefix}-saved-note"`);
+    if (at < 0) return undefined;
+    const end = html.indexOf('</div>', at);
+    return htmlShownText(html.slice(html.indexOf('>', at) + 1, end)).replace(/\s+/g, ' ').trim();
+  }
+
+  function pickerHtml(savedCountsRead: CountsListRead): Promise<string> {
+    return renderHtml(ToolCountsPicker, {
+      prefix: 'ustat',
+      flag: '-ustat',
+      source: { kind: 'none' },
+      sessionCounts: [],
+      savedCounts: [],
+      savedCountsRead,
+      fileAriaLabel: 'Choose counts file for -ustat',
+    });
+  }
+
+  it('says that the row looks for the saved counts while they are read, why they could not be with Try again, and nothing once read', async () => {
+    const reading = await pickerHtml({ state: 'reading' });
+    expect(reading).toContain('data-saved-counts="reading"');
+    expect(noteText(reading, 'ustat')).toBe('Looking for saved counts…');
+    expect(reading).toContain('data-testid="losat-loader"');
+    expect(reading).not.toContain('wm-ustat-saved-retry');
+
+    const failed = await pickerHtml({ state: 'failed', message: FAILURE });
+    expect(failed).toContain('data-saved-counts="failed"');
+    expect(noteText(failed, 'ustat')).toBe(`${FAILURE} Try again`);
+    expect(failed).toMatch(/<span class="error" data-testid="wm-ustat-saved-note">/);
+    expect(failed).toMatch(/<button type="button" class="link" data-testid="wm-ustat-saved-retry">Try again<\/button>/);
+
+    const ready = await pickerHtml({ state: 'ready' });
+    expect(ready).toContain('data-saved-counts="ready"');
+    expect(noteText(ready, 'ustat')).toBeUndefined();
+  });
+
+  it("tells a failed read as an alert in the row's words when the tab is drawn shown, and nothing while it is hidden", async () => {
+    const opfs = new MemoryOpfs();
+    const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing, undefined, () => Date.UTC(2026, 10, 25));
+    store.listCounts = () => Promise.reject(new Error('the storage is gone'));
+    const counts = new CountsLoader({ downloader: new FakeCountsDownloader(store, {}), store, draft: { setCounts: () => undefined } });
+    counts.refreshList();
+    await counts.idle();
+    expect(counts.state.get().listRead).toEqual({ state: 'failed', message: FAILURE });
+
+    const { coordinator, data } = makeCoordinator(new FakeEngine());
+    const draft = new ToolDraft({ engine: new FakeEngine(), data, enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests), debounceMs: 0 });
+    draft.setStage('mask');
+    told.alert.value = { key: told.alert.value.key, text: '' };
+    // Vue's server renderer runs a watcher only when it is immediate, as the panel's is: its first render tells the failure,
+    // but not while another tab is shown (review r2 L7: after a Save in the Results tab, the failure of the list's read
+    // would seem to be the save's); the row still says it, for the visit, which reads the list again.
+    const hidden = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts, shown: false });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe('');
+    expect(noteText(hidden, 'ustat')).toBe(`${FAILURE} Try again`);
+
+    const html = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts, shown: true });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe(FAILURE);
+    expect(noteText(html, 'ustat')).toBe(`${FAILURE} Try again`);
   });
 });

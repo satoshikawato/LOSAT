@@ -6,21 +6,21 @@ import { Coordinator } from '../../src/application/coordinator';
 import type { CountsLoader, CountsState } from '../../src/application/counts';
 import { isToolRun } from '../../src/application/run-kept';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
+import type { EngineDownloads } from '../../src/application/engine-downloads';
 import type { ExampleLoader, ExamplesState } from '../../src/application/examples';
 import { ResultsBrowser } from '../../src/application/results';
+import type { SearchSettingsFiles, SearchSettingsState } from '../../src/application/search-settings';
 import { Store } from '../../src/application/store';
 import type { SubjectDatabase } from '../../src/application/subject-database';
 import { buildArgv } from '../../src/domain/argv';
 import { assembleSearchDirectory } from '../../src/domain/blast-db';
-import { changedFileMessage } from '../../src/domain/chosen-file';
 import { hspTable } from '../../src/domain/hsp-table';
 import { MODE_TABS, modeTabOf, programById, querySourcesOf } from '../../src/domain/programs';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import SearchPanel from '../../src/ui/SearchPanel.vue';
-import { DiskFile } from './support/disk-file';
 import { runEnd } from './support/run-end';
 import { NodeInflater } from './support/node-inflater';
 import { inputValue, renderHtml } from './support/ssr';
@@ -32,6 +32,7 @@ function makeHarness() {
     session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     inflater: new NodeInflater(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
@@ -57,12 +58,15 @@ function makeHarness() {
     engine: wrappedEngine,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
     now: () => 1_764_100_000_000,
     debounceMs: 0,
   });
   const results = new ResultsBrowser({
     data,
+    alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
     describe: (p) => wrappedEngine.describe(p),
     runs: coordinator.state,
   });
@@ -82,12 +86,15 @@ async function submitFileQuery(draft: SearchDraft, coordinator: Coordinator, see
 
 /** The props of a Search panel drawn for this draft, with nothing saved, fetched or kept awake. */
 function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
-  const attentionState: AttentionState = { keepAwake: false, wakeLock: 'unsupported', handheld: false, active: false, busy: false, workOpen: false };
+  const attentionState: AttentionState = { keepAwake: false, wakeLock: 'unsupported', handheld: false, active: false, busy: false, selfTest: false, workOpen: false };
   return {
     draft,
+    settings: { state: new Store<SearchSettingsState>({ busy: false }) } as unknown as SearchSettingsFiles,
     examples: { state: new Store<ExamplesState>({ saved: {}, deleting: {} }), refresh: () => undefined } as unknown as ExampleLoader,
-    counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [] }) } as unknown as CountsLoader,
+    counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [], listRead: { state: 'ready' } }) } as unknown as CountsLoader,
     subjectDatabase: { state: new Store({ phase: 'idle' }) } as unknown as SubjectDatabase,
+    engineDownloads: new Store({}),
+    shown: true,
     attention: { state: new Store<AttentionState>(attentionState), setKeepAwake: () => undefined } as unknown as Attention,
     attentionState,
   };
@@ -202,7 +209,7 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(seenRequests).toHaveLength(1);
     expect(seenRequests[0]!.files?.map((f) => f.name)).toEqual(['align.aln']);
     if (run && !isToolRun(run)) {
-      expect(run.snapshot.queryFile).toEqual({ flag: '-in_msa', name: 'align.aln', size: msa.size });
+      expect(run.snapshot.queryFile).toEqual({ flag: '-in_msa', name: 'align.aln', size: msa.size, sha256: await sha256Hex(new Uint8Array(await msa.arrayBuffer())) });
       expect(run.record.runFiles?.map((f) => [f.name, f.option])).toEqual([
         ['out.asn', 'out_pssm'],
         ['out.ascii', 'out_ascii_pssm'],
@@ -224,6 +231,15 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     draft.selectProteinAlgorithm('blastp-fast');
     expect(draft.state.get().program).toBe('blastp');
     expect(draft.state.get().values.blastp['-task']).toBe('blastp-fast');
+  });
+
+  it("shows beside Run LOSAT how much came of the Data worker's engine file, not the Engine worker's, and nothing while the tab is hidden", async () => {
+    const { draft } = makeHarness();
+    const line = async (engineDownloads: EngineDownloads, shown = true) =>
+      /data-testid="engine-loading"[^>]*>.*?<\/p>/s.exec(await renderHtml(SearchPanel, { ...searchPanelProps(draft), engineDownloads: new Store(engineDownloads), shown }))?.[0];
+    expect(await line({ data: { bytes: 0 } })).toContain('Downloading the engine: no data yet');
+    expect(await line({ engine: { bytes: 0 } })).toBeUndefined();
+    expect(await line({ data: { bytes: 0 } }, false)).toBeUndefined();
   });
 
   it('shows Iterations (-num_iterations) once, in Task Selection under the Algorithm radios, and not in Algorithm parameters or its count (B-6)', async () => {
@@ -261,6 +277,64 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(iterationsRows(html)).toBe(1);
   });
 
+  it('takes the PHI pattern file (-phi_pattern) in Task Selection, asks for it while its box is checked, reads it from the run directory, and refuses it in Additional options', async () => {
+    const { draft, coordinator, seenRequests } = makeHarness();
+    draft.setProgram('psiblast');
+    await vi.waitFor(() => expect(draft.state.get().description?.program).toBe('psiblast'));
+    const render = () => renderHtml(SearchPanel, searchPanelProps(draft));
+    const taskSelection = (html: string) => /<fieldset\b[^>]*data-testid="program-selection"[^>]*>[\s\S]*?<\/fieldset>/.exec(html)![0];
+    const pattern = new File(['ID  PLOOP\nPA  [AG]-x(4)-G-K-[ST]\n'], 'ploop.pat');
+
+    // The row follows Iterations under the Algorithm radios, with its box unchecked; Algorithm parameters stays closed.
+    let html = await render();
+    const selection = taskSelection(html);
+    expect(selection.indexOf('data-testid="param-num_iterations"')).toBeLessThan(selection.indexOf('data-testid="param-phi_pattern"'));
+    expect(html).not.toContain('data-testid="parameter-form"');
+    expect(draft.parameters().some(([flag]) => flag === '-phi_pattern')).toBe(false);
+    // Checked, it asks for the file beside the box; "Make counts…" makes WindowMasker counts only.
+    draft.setField('-phi_pattern', true);
+    html = await render();
+    expect(taskSelection(html)).toContain('Choose the PHI pattern file.');
+    expect(taskSelection(html)).toContain('data-testid="param-phi_pattern-choose"');
+    expect(html).not.toContain('make-counts');
+    // Chosen, it shows the file and is marked as changed.
+    draft.setFile('-phi_pattern', pattern);
+    html = await render();
+    expect(taskSelection(html)).toContain('PHI pattern file: ploop.pat');
+    expect(taskSelection(html)).toContain('changed-mark');
+
+    // Checked without a file, the run does not start.
+    draft.setField('-phi_pattern', true);
+    draft.setPaste('query', '>q\nMKTAYIAKQRQISFVKSHFSRQAGRVELVTGPMFAGKSTYLKNIYQQENGG\n');
+    draft.setPaste('subject', '>s1\nTNIGKIHLVIGPMFAGKSSTIIKIYQKKIKMQKRCVFIKHVKDNRYGCELTE\n');
+    await draft.idle();
+    expect(draft.readiness()).toBe('Choose the PHI pattern file.');
+    expect(await draft.submit()).toEqual({ ok: false, message: 'Choose the PHI pattern file.' });
+    expect(draft.parameters().some(([flag]) => flag === '-phi_pattern')).toBe(false);
+
+    // With the file, the argv names it, and the run's directory holds it under that name.
+    draft.setFile('-phi_pattern', pattern);
+    expect(draft.readiness()).toBeUndefined();
+    expect(draft.parameters()).toContainEqual(['-phi_pattern', 'ploop.pat']);
+    // "Additional options" refuses the option that the form sets.
+    draft.setExtra('-phi_pattern other.pat');
+    expect(() => draft.extraWords()).toThrow('-phi_pattern is set in the form: PHI pattern');
+    draft.setExtra('');
+    await draft.idle();
+    const submitted = await draft.submit();
+    expect(submitted.ok, submitted.ok ? '' : submitted.message).toBe(true);
+    await runEnd(coordinator, submitted.runIds![0]!);
+    expect(seenRequests[0]!.argv.slice(5)).toEqual(['-phi_pattern', 'ploop.pat']);
+    expect(seenRequests[0]!.files).toEqual([{ name: 'ploop.pat', file: pattern }]);
+
+    // A name with backslashes is the path that the run's directory gives it; unchecked, the file is let go.
+    draft.setFile('-phi_pattern', new File(['PA  G-K-[ST]\n'], 'pat\\ploop.pat'));
+    expect(draft.parameters()).toContainEqual(['-phi_pattern', 'pat/ploop.pat']);
+    draft.setFile('-phi_pattern', undefined);
+    expect(draft.parameters().some(([flag]) => flag === '-phi_pattern')).toBe(false);
+    expect(draft.state.get().files.psiblast['-phi_pattern']).toBeUndefined();
+  });
+
   it('resets incompatible querySource when switching programs and supports tblastn -in_pssm', async () => {
     const { draft, coordinator, seenRequests } = makeHarness();
     draft.setProgram('psiblast');
@@ -275,27 +349,5 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     await submitFileQuery(draft, coordinator, seenRequests);
     expect(seenRequests[0]!.argv.slice(0, 3)).toEqual(['tblastn', '-in_pssm', 'query.asn']);
     expect(coordinator.state.get().runs[0]!.status).toBe('completed');
-  });
-
-  it.each([
-    ['pssm', 'PssmWithParameters ::= {}', 'PssmWithParameters ::= { x }'],
-    ['msa', '>a\nMKTA\n>b\nMKTA\n', '>a\nMKTA\n>b\nMKTA\n>c\nMKTA\n'],
-  ] as const)('reads a %s file whole at "Run LOSAT": an edit before is in the search, one after is not, and a file that cannot be read stops it', async (source, old, edited) => {
-    const { draft, coordinator, seenRequests } = makeHarness();
-    draft.setProgram('psiblast');
-    draft.setQuerySource(source);
-    const file = new DiskFile(old, 'query.txt');
-    draft.setQueryFile(file);
-    draft.setPaste('subject', '>s1\nMKTAYIAKQRQISFVKSHFSRQ\n');
-    await draft.idle();
-    file.now = edited;
-    const submitted = await draft.submit();
-    expect(submitted.ok, submitted.ok ? '' : submitted.message).toBe(true);
-    file.now = '';
-    await runEnd(coordinator, submitted.runIds![0]!);
-    const read = seenRequests[0]!.files!.find((entry) => entry.name === 'query.txt')!.file;
-    expect([read.size, await read.text()]).toEqual([edited.length, edited]);
-    file.refuse = 'all';
-    expect(await draft.submit()).toMatchObject({ ok: false, message: changedFileMessage('query.txt', 'field') });
   });
 });

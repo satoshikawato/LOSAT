@@ -97,7 +97,13 @@ order of such a load to a lookup that throws on its id and to another such load 
 `--sw-only` (merge 6 of T5d) it writes the databases of the reads of the composition-based redo's fetches
 before its Smith-Waterman redo fails a batch (`sw_main`); with `--nsw-only` (merge 12) TBLASTN's copies of
 line RG item X4b-1's `../x4b/excl` with a UTF8String title (`nsw_main`, no makeblastdb); with `--bnsw-only`
-(merge 15) BLASTX's copies of line RG item X4b-2's `../x4b2/excl` (`bnsw_main`).
+BLASTX's copies of `../x4b2/excl` (`bnsw_main`). With `--dmg-only` it
+writes `pz_dmg` and its nucleotide copy `nz_dmg`, databases whose header NCBI's read fails on, listed
+after `pdo_none pds` (`ndo_none nds`) by a search that posts NCBI's warning of a UTF8String header
+before that failure (`dmg_main`).
+
+With `--thr-only` (`python3 tests/db_search/t5/make_t5.py --thr-only`, no NCBI_BIN: line DBID item dlz-thr-f0) it writes
+only the queries of the rows `db.thr.*` (`thr_main`), whose databases are `--dup5-only`'s and `../dlz/dm2`.
 
 Python 3 standard library only; makeblastdb is NCBI's (the comparison oracle builds the inputs).
 """
@@ -437,22 +443,29 @@ HEADER_EDITS = {
 # The edits of OID 0 too (`<kind>hd_<name>_z`).
 HEADER_EDITS_Z = ("title", "utf8")
 HEADER_SEEDS = (11, 22, 33)
+# The one codon of each letter of the proteins of `header_letters` and `dmg_main`.
+HEADER_CODONS = dict(zip("ACDEFGHIKLMNPQRSTVWY",
+                         ["GCT", "TGT", "GAT", "GAA", "TTT", "GGT", "CAT", "ATT", "AAA", "CTG",
+                          "ATG", "AAT", "CCG", "CAG", "CGT", "AGC", "ACC", "GTG", "TGG", "TAT"]))
+
+
+AMINO = "ACDEFGHIKLMNPQRSTVWY"
+
+
+def lcg_protein(seed, length=120):
+    """`length` amino acids of a linear congruential stream of `seed`."""
+    state, letters_ = seed, []
+    for _ in range(length):
+        state = (state * 1103515245 + 12345) % 2 ** 31
+        letters_.append(AMINO[(state >> 16) % 20])
+    return "".join(letters_)
 
 
 def header_letters():
     """The three proteins of `hd.faa` (120 letters each, a linear congruential stream of each seed)
-    and their nucleotides, one codon per letter."""
-    amino = "ACDEFGHIKLMNPQRSTVWY"
-    codon = dict(zip(amino, ["GCT", "TGT", "GAT", "GAA", "TTT", "GGT", "CAT", "ATT", "AAA", "CTG",
-                             "ATG", "AAT", "CCG", "CAG", "CGT", "AGC", "ACC", "GTG", "TGG", "TAT"]))
-    proteins = []
-    for seed in HEADER_SEEDS:
-        state, letters_ = seed, []
-        for _ in range(120):
-            state = (state * 1103515245 + 12345) % 2 ** 31
-            letters_.append(amino[(state >> 16) % 20])
-        proteins.append("".join(letters_))
-    return proteins, ["".join(codon[c] for c in p) for p in proteins]
+    and their nucleotides, one codon per letter (`HEADER_CODONS`)."""
+    proteins = [lcg_protein(seed) for seed in HEADER_SEEDS]
+    return proteins, ["".join(HEADER_CODONS[c] for c in p) for p in proteins]
 
 
 def patch_record(base, ext, oid, edit):
@@ -831,6 +844,80 @@ def dup5_main(ncbi_bin):
     os.rmdir(work)
 
 
+def thr_main():
+    """`--thr-only` (line DBID item dlz-thr-f0): the queries of the rows `db.thr.*`, which hold the Seq-id of
+    `--dup5-only`'s `ppig1` / `npig1` (`gnl|PIG|x001`, whose lookup in a database throws on the id): NCBI's scope
+    finds a query of the batch before it asks a database's loader, so the reports of a subject with that id read
+    the query's record (title `other query`) and nothing throws. Letters of `header_letters` (hd0, hd1 and their
+    codons). `thr_q` (`lcl|qa` hd0, x001 hd1), `thr_qx` (x001 hd1 alone), `thr_qy` (`lcl|qb` hd1, x001 hd1),
+    `thr_qv` (`lcl|qb` hd1, x001 hd0: the reported x001 has the query's letters, not the database's), `thr_qz`
+    (`lcl|qb` hd1 alone: no query holds the id, the lookup throws), `thr_qd` (`gb|DUP00005.1|` hd0, then `lcl|qb`
+    hd0: with one query per batch the first batch finds `pds5`'s DUP00005 as its query and the second reads it from
+    the databases); `thr_nq.fna` (`lcl|qa` the first 60 codon bases of hd1, x001 hd1's codons) and `thr_nqy.fna`
+    (`lcl|qb` and x001, hd1's codons). Review 1 of the item (B1, S1), each query in a batch of its own with
+    `BATCH_SIZE=1`: `thr_qm` (`lcl|qc` hd0 and the first 70 letters of hd1, then x001 hd1: qc's report does not find
+    x001, x001's does), `thr_qyr` (`thr_qy` reversed) and `thr_qr` (`thr_q` reversed); `thr_qbig` (x001 hd1, 100
+    fillers of 120 letters, `lcl|qb` hd1: two batches at blastp's default batch size, x001 in the first, qb in the
+    second); `thr_nqzy.fna` (`thr_nqy` after `lcl|qz`, a filler's codons, which has no hit: qb's report throws, x001's
+    finds it); `thr_nqyr.fna` (`thr_nqy` reversed; line RG-KB, PR #2070, review rv115)."""
+    here = os.path.join("tests", "db_search", "t5")
+    (p0, p1, _), (_, n1, _) = header_letters()
+    fillers = [(f"lcl|f{at:03} filler", lcg_protein(1000 + at)) for at in range(100)]
+    queries = {
+        "thr_q.faa": [("lcl|qa query A", p0), ("gnl|PIG|x001 other query", p1)],
+        "thr_qx.faa": [("gnl|PIG|x001 other query", p1)],
+        "thr_qy.faa": [("lcl|qb query B", p1), ("gnl|PIG|x001 other query", p1)],
+        "thr_qv.faa": [("lcl|qb query B", p1), ("gnl|PIG|x001 other query", p0)],
+        "thr_qz.faa": [("lcl|qb query B", p1)],
+        "thr_qd.faa": [("gb|DUP00005.1| dup query", p0), ("lcl|qb query B", p0)],
+        "thr_nq.fna": [("lcl|qa query A", n1[:60]), ("gnl|PIG|x001 other query", n1)],
+        "thr_nqy.fna": [("lcl|qb query B", n1), ("gnl|PIG|x001 other query", n1)],
+        "thr_nqzy.fna": [("lcl|qz query Z", "".join(HEADER_CODONS[c] for c in lcg_protein(1000))),
+                         ("lcl|qb query B", n1), ("gnl|PIG|x001 other query", n1)],
+        "thr_nqyr.fna": [("gnl|PIG|x001 other query", n1), ("lcl|qb query B", n1)],
+        "thr_qm.faa": [("lcl|qc chimera", p0 + p1[:70]), ("gnl|PIG|x001 other query", p1)],
+        "thr_qyr.faa": [("gnl|PIG|x001 other query", p1), ("lcl|qb query B", p1)],
+        "thr_qr.faa": [("gnl|PIG|x001 other query", p1), ("lcl|qa query A", p0)],
+        "thr_qbig.faa": [("gnl|PIG|x001 other query", p1), *fillers, ("lcl|qb query B", p1)],
+    }
+    for name, records in queries.items():
+        with open(os.path.join(here, name), "w") as f:
+            f.write("".join(f">{header}\n{letters_}\n" for header, letters_ in records))
+
+
+def dmg_main(ncbi_bin):
+    """`--dmg-only`: `pz_dmg` (version 5, protein, `-parse_seqids`, taxid 9606), the subject
+    `gb|DMG00001.1| damaged title` with hd1's letters, every 15th letter changed (so that `hd_q1.faa`
+    reaches it after OID 0 of `pdo_none pds`, which holds hd1 itself), its title stored with the tag
+    of no type of the definition line (0x1b for the VisibleString's 0x1a), which NCBI's read of the
+    header fails on; and `nz_dmg`, the same with those letters' codons (`HEADER_CODONS`, nucleotide),
+    for TBLASTN after `ndo_none nds`. Listed after them, a search of `hd_q0.faa` and `hd_q1.faa`
+    posts NCBI's warning of a UTF8String header at the first query and fails at the second, where
+    its Seq-aligns read the damaged header after OID 0's."""
+    here = os.path.join("tests", "db_search", "t5")
+    work = os.path.join(here, "work")
+    os.makedirs(work, exist_ok=True)
+    proteins, _ = header_letters()
+    amino = "ACDEFGHIKLMNPQRSTVWY"
+    letters = "".join(amino[(amino.index(c) + 1) % 20] if k % 15 == 14 else c
+                      for k, c in enumerate(proteins[1]))
+    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.abspath(here), "BLAST_USAGE_REPORT": "false"}
+    for kind, dbtype, sequence in (("p", "prot", letters),
+                                   ("n", "nucl", "".join(HEADER_CODONS[c] for c in letters))):
+        name = f"{kind}z_dmg"
+        fasta = os.path.join(work, f"{name}.fa")
+        with open(fasta, "w") as f:
+            f.write(f">gb|DMG00001.1| damaged title\n{sequence}\n")
+        out = os.path.join(here, name)
+        cmd = [os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", dbtype, "-blastdb_version", "5",
+               "-taxid", "9606", "-title", name, "-out", out, "-parse_seqids"]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, env=env)
+        patch_record_any(out, kind, 0, lambda r: with_first_tag(r, b"\xa0\x80", 0x1A, 0x1B))
+    for name in os.listdir(work):
+        os.remove(os.path.join(work, name))
+    os.rmdir(work)
+
+
 def stored_main(ncbi_bin, prefix, stored):
     """The version 4 protein databases `<prefix>_<taxid>` of the titles `stored` (the letters of
     `pdup.faa`, `-taxid <taxid>`, none for `None`) and the alias `<prefix>` over them."""
@@ -1103,7 +1190,9 @@ def makeblastdb(ncbi_bin, fasta, dbtype, taxid, out, parse):
 
 
 if __name__ == "__main__":
-    if "--mix-only" in sys.argv[2:]:
+    if "--thr-only" in sys.argv[1:]:
+        thr_main()
+    elif "--mix-only" in sys.argv[2:]:
         mix_main(sys.argv[1])
     elif "--suffix-only" in sys.argv[2:]:
         suffix_main(sys.argv[1])
@@ -1123,6 +1212,8 @@ if __name__ == "__main__":
         dup_main(sys.argv[1])
     elif "--dup5-only" in sys.argv[2:]:
         dup5_main(sys.argv[1])
+    elif "--dmg-only" in sys.argv[2:]:
+        dmg_main(sys.argv[1])
     elif "--header-only" in sys.argv[2:]:
         header_main(sys.argv[1], [name for name in sys.argv[2:] if not name.startswith("--")])
     elif "--sfu-only" in sys.argv[2:]:

@@ -5,6 +5,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1717-1741
 
+use super::queries::REPR_VIRTUAL;
 use super::Stop;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::asn_types::table::{member, named};
@@ -125,8 +126,11 @@ impl Request {
     // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:156-158
     // (`GetProgram` and `GetService` read the mandatory members `program` and `service` of the
     // `queue-search`.)
-    pub(crate) fn from_value(request: Value) -> Result<Option<Request>, Stop> {
-        Request::read(request, Reader::Archive)
+    /// The search is walked for an element stated as `NULL` in a list (`Stop::NullElement`) only
+    /// where `null_element`: where the reader may have kept one in the value
+    /// (`ObjectStream::null_element_read`; when it kept none, no part of the value holds one).
+    pub(crate) fn from_value(request: Value, null_element: bool) -> Result<Option<Request>, Stop> {
+        Request::read(request, Reader::Archive, null_element)
     }
 
     /// The request of a search strategy (`-import_search_strategy`): `CImportStrategy` over the
@@ -135,7 +139,7 @@ impl Request {
     /// write none; `E.*.ident` of line F2's probes: ignored). A search with an element stated as
     /// `NULL` in a list is refused (`Stop::NullElement`).
     pub(crate) fn from_strategy(request: Value) -> Result<Request, Stop> {
-        match Request::read(request, Reader::Strategy) {
+        match Request::read(request, Reader::Strategy, true) {
             Ok(request) => Ok(request.expect("a strategy's request is a search")),
             Err(stop @ (Stop::Exception(_) | Stop::NullElement)) => Err(stop),
             Err(stop) => unreachable!(
@@ -144,7 +148,11 @@ impl Request {
         }
     }
 
-    fn read(mut request: Value, reader: Reader) -> Result<Option<Request>, Stop> {
+    fn read(
+        mut request: Value,
+        reader: Reader,
+        null_element: bool,
+    ) -> Result<Option<Request>, Stop> {
         // `ident` (`GetCreatedBy`, the version of the program that wrote the archive) changes no
         // output (probes P8.001-012); NCBI's archive reader stops on a search request without it.
         let has_ident = take(&mut request, member::blast4_request::IDENT).is_some();
@@ -176,7 +184,7 @@ impl Request {
             });
         }
         let ty = named::BLAST4_QUEUE_SEARCH_REQUEST;
-        if V::new(ty, &search).holds_null_element() {
+        if null_element && V::new(ty, &search).holds_null_element() {
             return Err(Stop::NullElement);
         }
         use member::blast4_queue_search_request as qs;
@@ -372,30 +380,94 @@ impl Subject {
     }
 }
 
-/// The Bioseqs of a Bioseq-set's entries, depth first (`CTypeConstIterator<CBioseq>`: in the
-/// types of the table, a Bioseq is only the `seq` of a `Seq-entry`, and the entries of a set
-/// are its `seq-set`).
+/// The Bioseqs of a Bioseq-set's entries, depth first ([`walk_entries`]).
 fn set_bioseqs<'a>(set: V<'a>, out: &mut Vec<Bioseq<'a>>) {
-    let mut todo: Vec<V<'a>> = set.field(member::bioseq_set::SEQ_SET).items().collect();
-    todo.reverse();
-    while let Some(entry) = todo.pop() {
-        match entry.choice() {
-            ("seq", bioseq) => out.push(Bioseq(bioseq)),
-            (_, set) => {
-                let at = todo.len();
-                todo.extend(set.field(member::bioseq_set::SEQ_SET).items());
-                todo[at..].reverse();
-            }
+    bioseqs_of(set.field(member::bioseq_set::SEQ_SET).items(), out);
+}
+
+/// The Bioseqs of `entries` and of their sets, depth first ([`walk_entries`]).
+fn bioseqs_of<'a>(entries: impl Iterator<Item = V<'a>>, out: &mut Vec<Bioseq<'a>>) {
+    let walked: Result<(), std::convert::Infallible> = walk_entries(entries, |entry, _| {
+        if let Walked::Seq(bioseq) = entry {
+            out.push(Bioseq(bioseq));
+        }
+        Ok(())
+    });
+    let Ok(()) = walked;
+}
+
+/// A `Seq-entry` of [`walk_entries`] as its variant: its Bioseq or its Bioseq-set, read once for
+/// the visit and the walk.
+#[derive(Clone, Copy)]
+pub(super) enum Walked<'a> {
+    Seq(V<'a>),
+    Set(V<'a>),
+}
+
+impl<'a> Walked<'a> {
+    /// The variant of the `Seq-entry` `entry`, by its index in the schema.
+    fn of(entry: V<'a>) -> Self {
+        match entry.choice_index() {
+            (at, bioseq) if at == member::seq_entry::SEQ.at => Walked::Seq(bioseq),
+            (_, set) => Walked::Set(set),
+        }
+    }
+}
+
+/// Each of `entries` and of the entries of their sets, depth first, as its variant ([`Walked`])
+/// with the number of sets above it in the walk (0 for one of `entries`): a set before its
+/// entries, so the Bioseqs come in the order of `CTypeConstIterator<CBioseq>` and `CBioseq_CI` (in
+/// the types of the table, a Bioseq is only the `seq` of a `Seq-entry`, and the entries of a set
+/// are its `seq-set`). The walk ends at the first error of `visit`. It keeps one cursor over the
+/// entries left of each open set (`walk_open_sets`): as deep as the sets nest, not as wide as they
+/// are, so `entries` of Bioseqs allocate nothing.
+pub(super) fn walk_entries<'a, E>(
+    entries: impl Iterator<Item = V<'a>>,
+    visit: impl FnMut(Walked<'a>, usize) -> Result<(), E>,
+) -> Result<(), E> {
+    walk_open_sets(
+        entries,
+        |set| set.field(member::bioseq_set::SEQ_SET).items(),
+        visit,
+    )
+}
+
+/// The walk of [`walk_entries`] with `entries_of` giving the entries of a set: the cursors of the
+/// open sets, innermost last, whose number is the depth of the entry walked.
+fn walk_open_sets<'a, I, E>(
+    mut entries: impl Iterator<Item = V<'a>>,
+    entries_of: impl Fn(V<'a>) -> I,
+    mut visit: impl FnMut(Walked<'a>, usize) -> Result<(), E>,
+) -> Result<(), E>
+where
+    I: Iterator<Item = V<'a>>,
+{
+    let mut open: Vec<I> = Vec::new();
+    loop {
+        let entry = match open.last_mut() {
+            Some(set) => match set.next() {
+                Some(entry) => entry,
+                None => {
+                    open.pop();
+                    continue;
+                }
+            },
+            None => match entries.next() {
+                Some(entry) => entry,
+                None => return Ok(()),
+            },
+        };
+        let entry = Walked::of(entry);
+        visit(entry, open.len())?;
+        if let Walked::Set(set) = entry {
+            open.push(entries_of(set));
         }
     }
 }
 
 /// The Bioseqs of a Seq-entry (`entry_bioseqs` of its set, or its Bioseq).
-pub(super) fn entry_bioseqs<'a>(entry: V<'a>, out: &mut Vec<Bioseq<'a>>) {
-    match entry.choice() {
-        ("seq", bioseq) => out.push(Bioseq(bioseq)),
-        (_, set) => set_bioseqs(set, out),
-    }
+fn entry_bioseqs<'a>(entry: V<'a>, out: &mut Vec<Bioseq<'a>>) {
+    bioseqs_of(std::iter::once(entry), out);
 }
 
 /// A Bioseq of a request, as read.
@@ -443,38 +515,40 @@ impl<'a> Bioseq<'a> {
             .map(|desc| desc.choice())
     }
 
-    /// The `title` descriptors in order, as stored.
-    pub(crate) fn titles(self) -> impl Iterator<Item = &'a [u8]> {
-        self.descriptors()
-            .filter(|(variant, _)| *variant == "title")
-            .map(|(_, title)| title.str())
+    /// The descriptors of the variant `m` of `Seqdesc` (`member::seqdesc`) in order, each told by
+    /// its variant's index (`V::variant`), not its name.
+    fn descriptors_of(self, m: M) -> impl Iterator<Item = V<'a>> {
+        self.0
+            .get(member::bioseq::DESCR)
+            .into_iter()
+            .flat_map(|descr| descr.items())
+            .filter_map(move |desc| desc.variant(m))
     }
 
-    /// The first `title` descriptor, as stored.
+    /// The `title` descriptors in order, as stored.
+    pub(crate) fn titles(self) -> impl Iterator<Item = &'a [u8]> {
+        self.descriptors_of(member::seqdesc::TITLE).map(V::str)
+    }
+
+    /// The first `title` descriptor, as stored (read for every shown Bioseq: its descriptors are
+    /// walked directly, without the flattening of `descriptors_of`).
     pub(crate) fn title(self) -> Option<&'a [u8]> {
-        self.descriptors()
-            .find(|(variant, _)| *variant == "title")
-            .map(|(_, title)| title.str())
+        self.0
+            .get(member::bioseq::DESCR)?
+            .items()
+            .find_map(|desc| desc.variant(member::seqdesc::TITLE))
+            .map(V::str)
     }
 
     /// The `DefLine` field of the first `CFastaReader` user object, as stored (the raw defline
-    /// line of the FASTA reader, `NStr::PrintableString` of it).
+    /// line of the FASTA reader, `NStr::PrintableString` of it; [`fasta_reader_defline`]).
     #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn fasta_defline(self) -> Option<&'a [u8]> {
         self.descriptors()
             .filter(|(variant, _)| *variant == "user")
             .map(|(_, user)| user)
             .find(|user| matches!(user.field(member::user_object::TYPE).choice(), ("str", kind) if kind.str() == b"CFastaReader"))
-            .and_then(|user| {
-                user.field(member::user_object::DATA).items().find_map(|field| {
-                    match (field.field(member::user_field::LABEL).choice(), field.field(member::user_field::DATA).choice()) {
-                        (("str", label), ("str", text)) if label.str() == b"DefLine" => {
-                            Some(text.str())
-                        }
-                        _ => None,
-                    }
-                })
-            })
+            .and_then(fasta_reader_defline)
     }
 
     /// `inst.mol` (`Seq-inst.mol`, ENUMERATED: 0 not-set, 1 dna, 2 rna, 3 aa, 4 na, 255 other).
@@ -493,6 +567,21 @@ impl<'a> Bioseq<'a> {
             .map(|length| length.int())
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:301-329
+    /// Whether the Bioseq has its sequence itself (`HasRawSequenceData`): Seq-data, a delta of
+    /// literals, or the virtual form of length 0 that NCBI reads from an empty FASTA record.
+    pub(crate) fn has_raw_data(self) -> bool {
+        let inst = self.0.field(member::bioseq::INST);
+        let literals = |ext: V<'_>| match ext.choice() {
+            ("delta", delta) => delta.items().all(|item| item.choice().0 == "literal"),
+            _ => false,
+        };
+        inst.get(member::seq_inst::SEQ_DATA).is_some()
+            || inst.get(member::seq_inst::EXT).is_some_and(literals)
+            || (inst.field(member::seq_inst::REPR).int() == REPR_VIRTUAL
+                && self.length() == Some(0))
+    }
+
     /// `inst.seq-data` as read (a `Seq-data` CHOICE of any coding).
     #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn seq_data(self) -> Option<V<'a>> {
@@ -500,4 +589,20 @@ impl<'a> Bioseq<'a> {
             .field(member::bioseq::INST)
             .get(member::seq_inst::SEQ_DATA)
     }
+}
+
+/// The `DefLine` field of a `CFastaReader` user object (`user`, of type `User-object`), as stored:
+/// the text of its first field labelled `DefLine` whose data is a string.
+pub(crate) fn fasta_reader_defline(user: V<'_>) -> Option<&[u8]> {
+    user.field(member::user_object::DATA)
+        .items()
+        .find_map(|field| {
+            match (
+                field.field(member::user_field::LABEL).choice(),
+                field.field(member::user_field::DATA).choice(),
+            ) {
+                (("str", label), ("str", text)) if label.str() == b"DefLine" => Some(text.str()),
+                _ => None,
+            }
+        })
 }

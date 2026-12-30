@@ -328,3 +328,64 @@ fn blastp_reports_do_not_depend_on_reusing_the_vectors_of_the_block_before() {
         }
     }
 }
+
+/// The `kept=` and `reused=` counts of the `[X_STATS] WIDEPOOL` line in `stderr`: the backbones
+/// and overflows of dropped tables of 4-letter words kept for the next build, and those a build
+/// took (`src/algorithm/tblastx/lookup/x_pair_lut_wide.rs` `XWideBlocks`).
+fn wide_blocks(stderr: &str) -> [u64; 2] {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("[X_STATS] WIDEPOOL "))
+        .collect();
+    assert_eq!(lines.len(), 1, "one WIDEPOOL line:\n{stderr}");
+    ["kept", "reused"].map(|field| {
+        lines[0]
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
+            .unwrap_or_else(|| panic!("no {field} in {}", lines[0]))
+            .parse()
+            .expect("a number")
+    })
+}
+
+/// Exact blastp `-word_size 4` in blocks at one thread: each block's table of 4-letter words,
+/// dropped before the redo (`LOSAT_X_BPLKDROP`; its vectors are not reused), gives its mapped
+/// backbone and overflow to the next block's build, which takes them, where they are mapped
+/// (64-bit Linux with glibc); with `LOSAT_X_WIDEPOOL=0` none is kept. The reports are the same.
+#[test]
+fn word_size_4_tables_give_their_blocks_to_the_next_block_s_build() {
+    let inputs = Inputs::new();
+    let args = [
+        "-query",
+        inputs.blocks_query.to_str().unwrap(),
+        "-subject",
+        inputs.subject.to_str().unwrap(),
+        "-word_size",
+        "4",
+        "-outfmt",
+        "6",
+        "-evalue",
+        "10",
+        "-num_threads",
+        "1",
+    ];
+    let env = [BLOCKS, ("LOSAT_X_STATS", "1")];
+    let on = blastp(&args, &env);
+    assert_eq!(on.code, Some(0), "{}", on.stderr);
+    assert!(!on.stdout.is_empty(), "no hits");
+    let off = blastp(&args, &[&env[..], &[("LOSAT_X_WIDEPOOL", "0")]].concat());
+    assert_eq!(off.code, Some(0), "off: {}", off.stderr);
+    assert!(off.stdout == on.stdout, "off: report differs");
+    let keeps = cfg!(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_pointer_width = "64"
+    ));
+    let [kept, reused] = wide_blocks(&on.stderr);
+    assert_eq!(
+        (kept > 0, reused > 0),
+        (keeps, keeps),
+        "default: {kept} kept, {reused} reused"
+    );
+    assert_eq!(wide_blocks(&off.stderr), [0, 0], "LOSAT_X_WIDEPOOL=0");
+}

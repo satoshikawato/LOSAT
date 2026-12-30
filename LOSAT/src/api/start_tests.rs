@@ -102,8 +102,8 @@ fn the_dry_run_is_the_argv_s_word() {
 fn a_call_begins_a_diagnostic_stream_of_its_own() {
     let mut diagnostics = Vec::<u8>::new();
     let search = validate(Program::Blastp, &["-evalue", "1"]).unwrap();
-    let first = CallStart::new(&search, Inputs::new(&[], &[]), &mut diagnostics).unwrap();
-    let second = CallStart::new(&search, Inputs::new(&[], &[]), &mut diagnostics).unwrap();
+    let first = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
+    let second = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
     {
         let _first = first.enter();
         crate::ncbi_exception::set_main_diag_failbit();
@@ -117,6 +117,29 @@ fn a_call_begins_a_diagnostic_stream_of_its_own() {
     assert!(crate::ncbi_exception::main_diag_failbit());
 }
 
+// The workers of the pool that a call's searches share post to the call's stream, as its own
+// thread does: its failed stream mutes their posts, and no other run's.
+#[test]
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn the_workers_of_a_call_s_pool_have_its_diagnostic_stream() {
+    use crate::ncbi_exception::main_diag_failbit;
+    let mut diagnostics = Vec::<u8>::new();
+    let search = validate(Program::Blastp, &["-evalue", "1"]).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
+    let failed = || {
+        CallStart::with_pool(call.enter(), 3, "test", || {
+            crate::utils::threading::with_search_pool(3, "test", |search| {
+                Ok(search.install(|| rayon::broadcast(|_| main_diag_failbit())))
+            })
+            .unwrap()
+        })
+    };
+    assert_eq!(failed(), [false; 3]);
+    call.diag.fail();
+    assert_eq!(failed(), [true; 3]);
+    assert!(!main_diag_failbit());
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (cited at
 // `ncbi_environment::ApplicationStart`: the application loads its configuration before its
 // arguments, whatever they are)
@@ -127,14 +150,14 @@ fn a_call_begins_a_diagnostic_stream_of_its_own() {
 fn every_search_call_starts_at_its_beginning() {
     let mut diagnostics = Vec::<u8>::new();
     let search = validate(Program::Blastp, &["-evalue", "1"]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
     assert!(call.log.is_none());
     assert!(!call.dry_run());
     assert!(diagnostics.is_empty());
     // tblastx's run messages follow the start's target (`run_messages_follow_log`): `cerr`
     // without `-logfile`, which is the call's diagnostics, as for the other programs.
     let search = validate(Program::Tblastx, &["-evalue", "1"]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
     assert!(call.log.is_none());
     assert!(diagnostics.is_empty());
     // With `-conffile` the start loads the file, and its settings are kept for the call.
@@ -142,13 +165,13 @@ fn every_search_call_starts_at_its_beginning() {
     let conffile = dir.join("c.ini");
     std::fs::write(&conffile, "[BLAST]\n").unwrap();
     let search = validate(Program::Blastp, &["-conffile", path_text(&conffile)]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
     // Only tblastx's run messages follow `-logfile` (`run_messages_follow_log`).
     assert!(call.log.is_none());
     assert!(diagnostics.is_empty());
     let log = dir.join("log.txt");
     let search = validate(Program::Tblastx, &["-logfile", path_text(&log)]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
     assert!(matches!(call.log, Some(DiagTarget::File(_))));
     assert_eq!(std::fs::read(&log).unwrap(), b"");
 }
@@ -1214,6 +1237,7 @@ fn an_argument_error_posts_to_the_calls_logfile() {
         let error = match CallStart::new(
             &Search::unchecked(program, &words),
             Inputs::new(&[], &[]),
+            &[],
             &mut diagnostics,
         ) {
             Err(Error::Argv(bytes)) => String::from_utf8(bytes).unwrap(),
@@ -1275,7 +1299,8 @@ fn a_run_reads_its_arguments_once() {
         let search = validate(Program::Blastp, &words).unwrap();
         for search in [search.clone(), search.writing_to(&out)] {
             let before = readings();
-            let started = CallStart::new(&search, Inputs::new(&query, &subject), &mut Vec::new());
+            let started =
+                CallStart::new(&search, Inputs::new(&query, &subject), &[], &mut Vec::new());
             assert!(started.is_ok(), "{words:?}");
             assert_eq!(
                 readings() - before,
@@ -1354,6 +1379,139 @@ fn a_calls_pattern_and_strategy_in_memory_are_no_files_of_its_run() {
             ),
             Ok(_) => panic!("{program} -logfile {name}: the command line's check accepted"),
         }
+    }
+}
+
+// No NCBI counterpart: a library call gives its reports' formats beside its words
+// (`Supplied::formats`), and the refusal of a `-logfile` that names a file the run reads follows
+// them as the command line's follows `-outfmt` (line WQA D35, item E2): a search of a database
+// looks its subjects' names up in `taxdb.bti` where a report of the call loads them, or where the
+// call has none (its hit lists alone), and one of records where a report looks every taxid up.
+#[test]
+fn a_call_s_check_of_the_taxonomy_names_follows_its_formats() {
+    use crate::blastinput::ncbi_environment::ApplicationStart;
+    use crate::report::log_inputs::{check_disk_logfile_with, Supplied};
+    use crate::report::run_files::OpenFiles;
+    use std::ffi::OsStr;
+    let (query, subject) = proteins();
+    let search = validate(Program::Blastp, &[]).unwrap();
+    let database = Inputs::database(&query, "tests/db_search/arch_sprot");
+    let records = Inputs::new(&query, &subject);
+    let sscinames = "6 std sscinames";
+    let rows: [(&Inputs<'_>, &[&str], bool); 17] = [
+        (&database, &["8"], false),
+        (&database, &["9"], false),
+        (&database, &["11"], false),
+        (&database, &["12"], false),
+        (&database, &["8", "9", "11", "12"], false),
+        (&database, &["0"], true),
+        (&database, &["6"], true),
+        (&database, &["13"], true),
+        (&database, &["11", "6"], true),
+        (&database, &["11", "18"], true),
+        (&database, &[], true),
+        (&records, &["18"], true),
+        (&records, &[sscinames], true),
+        (&records, &["6", "18"], true),
+        (&records, &["6"], false),
+        (&records, &["8", "0", "11"], false),
+        (&records, &[], false),
+    ];
+    for (inputs, formats, refuses) in rows {
+        let words = search.words(inputs);
+        let start = ApplicationStart::of_process("blastp", &words);
+        let checked = check_disk_logfile_with(
+            "blastp",
+            &words,
+            Supplied {
+                formats,
+                ..inputs.supplied()
+            },
+            &start,
+            &OpenFiles::disk(),
+            Some(OsStr::new("taxdb.bti")),
+        );
+        let label = format!("{words:?} {formats:?}");
+        match checked {
+            Ok(_) => assert!(!refuses, "{label}: accepted"),
+            Err(reason) => {
+                assert!(refuses, "{label}: {reason}");
+                assert!(
+                    reason.contains("that is also an input file read by this run"),
+                    "{label}: {reason}"
+                );
+            }
+        }
+    }
+}
+
+// `run`, `run_collect` and `run_to_file` each give their formats to that check, which refuses the
+// log before it makes the file.
+#[test]
+fn every_call_with_reports_gives_its_formats_to_the_logfile_check() {
+    let dir = scratch("call-formats");
+    let conffile = dir.join("c.ini");
+    // The registry's reader takes a value's escapes: each `\` of a Windows path is doubled.
+    let folder = path_text(&dir).replace('\\', "\\\\");
+    std::fs::write(&conffile, format!("[BLAST]\nBLASTDB={folder}\n")).unwrap();
+    let log = dir.join("taxdb.bti");
+    let out = dir.join("out.txt");
+    let argv = [
+        "-conffile",
+        path_text(&conffile),
+        "-logfile",
+        path_text(&log),
+    ];
+    let search = validate(Program::Blastp, &argv).unwrap();
+    let (query, subject) = proteins();
+    let database = Inputs::database(&query, "tests/db_search/arch_sprot");
+    let records = Inputs::new(&query, &subject);
+    for (inputs, outfmt, refuses) in [
+        (database, "8", false),
+        (database, "6", true),
+        (records, "6", false),
+        (records, "18", true),
+    ] {
+        let mut diagnostics = Vec::<u8>::new();
+        let results = [
+            (
+                "run",
+                run(
+                    &search,
+                    inputs,
+                    &mut [(outfmt, &mut Vec::<u8>::new())],
+                    &mut diagnostics,
+                ),
+                log.exists(),
+            ),
+            (
+                "run_collect",
+                run_collect(&search, inputs, &[outfmt]).map(|_| ()),
+                log.exists(),
+            ),
+            (
+                "run_to_file",
+                run_to_file(&search, inputs, outfmt, &out, &mut diagnostics),
+                log.exists(),
+            ),
+        ];
+        for (call, result, logged) in results {
+            let label = format!("{call} {outfmt}, database {}", inputs.database);
+            assert_eq!(logged, !refuses, "{label}: the log");
+            match result {
+                Ok(()) => assert!(!refuses, "{label}: accepted"),
+                Err(error) => {
+                    assert!(refuses, "{label}: {error}");
+                    assert!(
+                        error
+                            .to_string()
+                            .contains("that is also an input file read by this run"),
+                        "{label}: {error}"
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&log);
     }
 }
 

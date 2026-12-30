@@ -1,5 +1,7 @@
 import { toError } from 'losat/domain';
 import { INFLATED_TOO_LARGE, type FileInflater, type Inflation } from 'losat/ports';
+import { pageMemory } from './input-memory';
+import { SourceFile } from './source-file';
 import { asStorageFull, isStorageFull, type BlockWriter } from './block-store';
 // A source file named `.gz`, `.bz2` or `.zst` is inflated when it is opened (DW-45, line GZ), by the
 // engine's own decoders through the FileInflater port (swebok-improve SW8 D2): the command line and
@@ -18,8 +20,8 @@ import { asStorageFull, isStorageFull, type BlockWriter } from './block-store';
 // from 2026-11-04 (line GZ decision 11) because the pure-JS bzip2 decoder of that time ran at
 // 1.1 MB/s and held about 3x the inflated size; the engine's decoder has neither cost.
 
-/** Bytes read from the file at once: the step of the share read. */
-const SLICE_BYTES = 1024 * 1024;
+/** Bytes read from the file at once: the step of the share read, and the blocks of the SourceFile that `inflateAndScan` takes. */
+export const SLICE_BYTES = 1024 * 1024;
 /**
  * Bytes given to the engine at once where the inflated bytes are handed on or may pass a limit: gzip can hold a thousand times
  * its size, and what one call gives cannot be stopped nor handed on until it returns. `inflateToWriter` gives a whole slice:
@@ -28,13 +30,6 @@ const SLICE_BYTES = 1024 * 1024;
 const PUSH_BYTES = 64 * 1024;
 /** Inflated bytes gathered into one Blob part. */
 const PART_BYTES = 8 * 1024 * 1024;
-
-/** The bytes of a file, read a slice at a time. */
-async function* slices(file: File): AsyncGenerator<Uint8Array> {
-  for (let start = 0; start < file.size; start += SLICE_BYTES) {
-    yield new Uint8Array(await file.slice(start, Math.min(start + SLICE_BYTES, file.size)).arrayBuffer());
-  }
-}
 
 /** The inflation gave more than its limit of bytes. */
 export class InflatedTooLargeError extends Error {
@@ -51,6 +46,7 @@ class PartCollector {
   private pendingBytes = 0;
   private fresh: Uint8Array[] = [];
   private bytes = 0;
+  private failure: { readonly error: unknown } | undefined;
 
   constructor(private readonly maxBytes: number) {}
 
@@ -62,20 +58,26 @@ class PartCollector {
   /**
    * The chunk is copied: the engine's bytes are valid only during its call (ABI v2 §5). It is
    * called from within the engine's call, so it never throws (that would stop the instance): past
-   * the limit it drops the chunk, and the caller ends the inflation after the call.
+   * the limit it drops the chunk, and the caller ends the inflation after the call. A chunk that the
+   * page has no memory for fails the next `take`.
    */
   add(chunk: Uint8Array): void {
     this.bytes += chunk.length;
-    if (this.over) return;
-    const kept = chunk.slice();
-    this.fresh.push(kept);
-    this.pending.push(kept);
-    this.pendingBytes += kept.length;
-    if (this.pendingBytes >= PART_BYTES) this.flush();
+    if (this.over || this.failure !== undefined) return;
+    try {
+      const kept = chunk.slice();
+      this.fresh.push(kept);
+      this.pending.push(kept);
+      this.pendingBytes += kept.length;
+      if (this.pendingBytes >= PART_BYTES) this.flush();
+    } catch (error) {
+      this.failure = { error };
+    }
   }
 
-  /** The chunks that came since the last call. */
+  /** The chunks that came since the last call; throws the error of one that could not be kept. */
   take(): readonly Uint8Array[] {
+    if (this.failure !== undefined) throw this.failure.error;
     const fresh = this.fresh;
     this.fresh = [];
     return fresh;
@@ -97,14 +99,12 @@ class PartCollector {
 export interface InflateOptions<T> {
   /** The most bytes that may come out; none when absent. */
   readonly maxBytes?: number;
-  /** Takes the inflated bytes in order, as they come (`FirstRead.scanned`). */
-  readonly scan?: ((chunks: AsyncIterable<Uint8Array>) => Promise<T>) | undefined;
+  /** Takes the inflated bytes in order, as they come (`FirstRead.scanned`), and the signal, which also ends its wait for its turn. */
+  readonly scan?: ((chunks: AsyncIterable<Uint8Array>, signal?: AbortSignal) => Promise<T>) | undefined;
   /** Told, after each range of the file, how many of the file's own bytes have been read, and its size. */
   readonly onRead?: ((read: number, size: number) => void) | undefined;
   /** Ends the inflation at its next range; the call then rejects with the signal's reason. */
   readonly signal?: AbortSignal | undefined;
-  /** The bytes of the file, in order, as its reader gives them (`SourceFile.blocks`); read a range at a time when absent. */
-  readonly blocks?: AsyncIterable<Uint8Array> | undefined;
 }
 
 /** What a scan came to: its answer or its error. */
@@ -118,43 +118,37 @@ export interface FirstRead<T> {
 
 /**
  * The file inflated under its plain name, in one pass with `scan` when one is given; undefined when its name is plain. Throws
- * the engine's sentence when the data is not of the named compression (or is cut short, or empty), and InflatedTooLargeError
- * once more than `maxBytes` bytes have come out. A scan that fails does not end the inflation: the file is inflated to its
+ * the engine's sentence when the data is not of the named compression (or is cut short, or empty), InflatedTooLargeError
+ * once more than `maxBytes` bytes have come out, and InputMemoryError when the page has no memory for its bytes. A scan that fails does not end the inflation: the file is inflated to its
  * end, so that an error of the file is still the one reported, and the source can be read again with another reader.
  */
-export async function inflateAndScan<T>(file: File, inflater: FileInflater, options: InflateOptions<T> = {}): Promise<FirstRead<T> | undefined> {
-  const { maxBytes = Number.POSITIVE_INFINITY, scan, onRead, signal, blocks } = options;
+export async function inflateAndScan<T>(source: SourceFile, inflater: FileInflater, options: InflateOptions<T> = {}): Promise<FirstRead<T> | undefined> {
+  const { maxBytes = Number.POSITIVE_INFINITY, scan, onRead, signal } = options;
   const collector = new PartCollector(maxBytes);
-  const inflation = await inflater.open(file.name, (chunk) => collector.add(chunk));
+  const inflation = await inflater.open(source.file.name, (chunk) => collector.add(chunk));
   if (inflation === undefined) return undefined;
+  // One that waited for its turn (FileInflater.open) may be unwanted by now: it waits for no scan.
+  if (signal?.aborted === true) {
+    await inflation.cancel();
+    signal.throwIfAborted();
+  }
   let failure: { readonly error: unknown } | undefined;
   const checkLimit = () => {
     if (collector.over) throw new InflatedTooLargeError(maxBytes);
   };
   async function* ranges(inflation: Inflation): AsyncGenerator<Uint8Array> {
     try {
-      // The ranges of the file are its steps of SLICE_BYTES, whatever the size of the blocks that its reader gives.
-      let read = 0;
-      let rangeEnd = 0;
-      for await (const block of blocks ?? slices(file)) {
-        for (let at = 0; at < block.length; ) {
-          if (read === rangeEnd) {
-            signal?.throwIfAborted();
-            rangeEnd += SLICE_BYTES;
-          }
-          const piece = block.subarray(at, at + Math.min(PUSH_BYTES, rangeEnd - read));
-          await inflation.push(piece);
-          at += piece.length;
-          read += piece.length;
+      for await (const bytes of source.blocks(onRead, signal)) {
+        for (let at = 0; at < bytes.length; at += PUSH_BYTES) {
+          await inflation.push(bytes.subarray(at, at + PUSH_BYTES));
           checkLimit();
-          yield* collector.take();
-          if (read === rangeEnd || read === file.size) onRead?.(read, file.size);
+          yield* await pageMemory(() => collector.take());
         }
       }
       signal?.throwIfAborted();
       await inflation.end();
       checkLimit();
-      yield* collector.take();
+      yield* await pageMemory(() => collector.take());
     } catch (error) {
       failure = { error };
       throw error;
@@ -166,10 +160,11 @@ export async function inflateAndScan<T>(file: File, inflater: FileInflater, opti
   const pass = ranges(inflation);
   // The scan gets no `return`: when it stops at an error, the pass goes on below.
   const chunks: AsyncIterable<Uint8Array> = { [Symbol.asyncIterator]: () => ({ next: () => pass.next() }) };
-  const scanned = scan === undefined ? undefined : await settled(scan(chunks));
+  // A scan that is stopped while it waits for its turn fails at once, and the pass below then cancels the inflation.
+  const scanned = scan === undefined ? undefined : await settled(scan(chunks, signal));
   while (failure === undefined && (await pass.next()).done !== true);
   if (failure !== undefined) throw (failure as { readonly error: unknown }).error;
-  const plain = new File(collector.finish(), inflation.plainName, { type: 'text/plain' });
+  const plain = await pageMemory(() => new File(collector.finish(), inflation.plainName, { type: 'text/plain' }));
   return scanned === undefined ? { file: plain } : { file: plain, scanned };
 }
 
@@ -183,7 +178,7 @@ async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
 
 /** The file inflated under its plain name (`inflateAndScan`), or the file itself when its name is plain. */
 export async function inflateFile(file: File, inflater: FileInflater, maxBytes = Number.POSITIVE_INFINITY): Promise<File> {
-  return (await inflateAndScan(file, inflater, { maxBytes }))?.file ?? file;
+  return (await inflateAndScan(new SourceFile(file, SLICE_BYTES, true), inflater, { maxBytes }))?.file ?? file;
 }
 
 /** The first `maxBytes` bytes that a compressed file inflates to, reading no more of it than they need; undefined when its name is plain. */
@@ -211,12 +206,13 @@ export async function inflateHead(file: File, inflater: FileInflater, maxBytes: 
 /**
  * Inflates a compressed file directly into a `BlockWriter` (OPFS session storage) in chunks so
  * inflated bytes are never held in JS memory. Returns `undefined` when the file name is plain.
+ * An inflation that `signal` ends leaves no block.
  */
 export async function inflateToWriter(
   file: File,
   inflater: FileInflater,
   openWriter: () => Promise<BlockWriter>,
-  maxBytes = Number.POSITIVE_INFINITY,
+  { maxBytes = Number.POSITIVE_INFINITY, signal }: Pick<InflateOptions<never>, 'maxBytes' | 'signal'> = {},
 ): Promise<{ readonly plainName: string; readonly size: number } | undefined> {
   let writer: BlockWriter | undefined;
   let bytes = 0;
@@ -239,9 +235,13 @@ export async function inflateToWriter(
     if (failure !== undefined) throw failure;
   };
   try {
+    // One that waited for its turn (FileInflater.open) may be unwanted by now.
+    signal?.throwIfAborted();
     writer = await openWriter();
-    for await (const block of slices(file)) {
-      await inflation.push(block);
+    for (let start = 0; start < file.size; start += SLICE_BYTES) {
+      signal?.throwIfAborted();
+      const end = Math.min(start + SLICE_BYTES, file.size);
+      await inflation.push(new Uint8Array(await file.slice(start, end).arrayBuffer()));
       checkFailure();
     }
     await inflation.end();

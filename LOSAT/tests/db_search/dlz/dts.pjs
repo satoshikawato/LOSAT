@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "dts",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "dts.faa",
+  "number-of-letters": 60,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-22T16:18:00",
+  "number-of-volumes": 1,
+  "bytes-total": 515,
+  "bytes-to-cache": 160,
+  "files": [
+    "dts.phr",
+    "dts.pin",
+    "dts.pog",
+    "dts.psd",
+    "dts.psi",
+    "dts.psq"
+  ]
+}

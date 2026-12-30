@@ -28,6 +28,8 @@ mod tblastx_db_stream;
 mod tblastx_extbatch;
 #[path = "../tblastx_few_groups.rs"]
 mod tblastx_few_groups;
+#[path = "../tblastx_frame_par.rs"]
+mod tblastx_frame_par;
 #[path = "../tblastx_hitbf.rs"]
 mod tblastx_hitbf;
 #[path = "../tblastx_kmerge.rs"]
@@ -40,6 +42,8 @@ mod tblastx_link_slices;
 mod tblastx_link_sort;
 #[path = "../tblastx_matrix.rs"]
 mod tblastx_matrix;
+#[path = "../tblastx_pack_xlate.rs"]
+mod tblastx_pack_xlate;
 #[path = "../tblastx_prefetch.rs"]
 mod tblastx_prefetch;
 #[path = "../tblastx_qslice.rs"]

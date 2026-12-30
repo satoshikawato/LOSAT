@@ -2,10 +2,10 @@
 """Line and stage IDs that the repository cites, and their rows in docs/decisions/ (LINE_IDS.md, LINE_IDS.d/).
 
 Code comments, tests, changelog fragments and documents cite the maintainer's work lines and their
-stages by short IDs ("line DBID, N1b", "DI-8f", "OF8a", "plan v4 line R", "SF S3"). The work records
-behind them are outside the repository; `docs/decisions/LINE_IDS.md` gives each ID one row, and so do
-its fragments `docs/decisions/LINE_IDS.d/<pull request number>.md`, where the rows a pull request adds
-go (docs/decisions/README.md).
+stages by short IDs ("line DBID, N1b", "line WQA's D10", "DI-8f", "OF8a", "plan v4 line R", "SF S3").
+The work records behind them are outside the repository; `docs/decisions/LINE_IDS.md` gives each ID
+one row, and so do its fragments `docs/decisions/LINE_IDS.d/<pull request number>.md`, where the rows
+a pull request adds go (docs/decisions/README.md).
 
 Usage:
   line_ids.py list [--all]   every cited ID with its number of citing lines and first location
@@ -35,6 +35,7 @@ DECISIONS = ROOT / "docs" / "decisions"  # the registries themselves; not citati
 REGISTRY = DECISIONS / "LINE_IDS.md"
 FRAGMENTS = DECISIONS / "LINE_IDS.d"  # one file per pull request (docs/decisions/README.md)
 SELF = Path(__file__).resolve()  # its patterns are not citations
+TESTS = ROOT / "LOSAT" / "tests" / "test_line_ids.py"  # nor are its tests' example lines
 EXTS = (".md", ".tsv", ".txt", ".json", ".py", ".sh", ".yml", ".yaml", ".rs", ".ts", ".vue", ".toml",
         ".js", ".mjs", ".html", ".css")
 SKIP_PREFIXES = ("LOSAT/tests/fixtures/",)
@@ -44,11 +45,13 @@ SKIP_FILES = {"package-lock.json", "Cargo.lock"}
 V4 = {"A", "B", "C", "D", "E", "F", "G", "R", "S", "W", "MF", "MEM", "NL", "BPF", "P0",
       "A10", "A12", "A14", "A15", "B10", "D12", "D14", "R6"}
 LINES = {"SF", "NP", "DI", "DBID", "BDC", "OF", "CLI", "PS", "GZ", "WF", "WA", "WR", "WO", "WG", "WFL",
-         "SX", "TS", "ST", "EB", "BW", "LIB", "RL", "NCMEM", "SW", "MK", "WUX"}
+         "SX", "TS", "ST", "EB", "BW", "LIB", "RL", "NCMEM", "SW", "MK", "WUX", "WQA"}
 
 
 def _line_mention(m: re.Match[str]) -> str | None:
-    """'line X', 'Line X, S1', '線 X', 'plan v4 line W', 'structural line S3'."""
+    """'line X', 'Line X, S1', '線 X', 'plan v4 line W', 'structural line S3', and the possessive
+    'line X's S1', 'line X's item S1' and 'line X's sweep, S1' (another word before the ID, as in
+    'line X's probe J1' or 'line X's question Q5', names no stage: that is the line alone)."""
     pre, code, stage = m.group("pre") or "", m.group("code"), m.group("stage")
     if "structural" in pre and re.fullmatch(r"S[0-9]+", code):
         return "SF " + code
@@ -71,7 +74,8 @@ def _line_mention(m: re.Match[str]) -> str | None:
 _RAW: list[tuple[str, Callable[[re.Match[str]], str | None]]] = [
     (r"(?P<pre>(?:plan v4 |v4 |structural )?)(?:\b[Ll]ines?|線) `?(?P<code>[A-Z][A-Za-z0-9]*"
      r"(?:-[0-9]+[a-z]?|-[A-Z][A-Z0-9]*\b)?)`?"
-     r"(?:,? (?:item )?(?P<stage>[A-Z]{1,4}[0-9]+[a-z]?|s[0-9]+|session [0-9]+))?", _line_mention),
+     r"(?:(?:,? (?:item )?|'s (?:(?:item|sweep),? )?)(?P<stage>[A-Z]{1,4}[0-9]+[a-z]?|s[0-9]+|session [0-9]+))?",
+     _line_mention),
     (r"\bDI-?([0-9]+[a-z]?)\b", lambda m: "DI-" + m.group(1)),
     (r"\bDBID (?:item )?([A-Z]{1,2}[0-9]+[a-z]?)\b", lambda m: "DBID " + m.group(1)),
     (r"\bBDC([0-9]+[a-z]?)\b", lambda m: "BDC" + m.group(1)),
@@ -108,9 +112,14 @@ def files(whole_tree: bool) -> list[Path]:
         if not whole_tree and rel != "CHANGELOG.md" and not rel.startswith(("changelog.d/", "docs/")):
             continue
         path = ROOT / rel
-        if path.is_file() and path != SELF and DECISIONS not in path.parents:
+        if path.is_file() and path not in (SELF, TESTS) and DECISIONS not in path.parents:
             out.append(path)
     return sorted(set(out))
+
+
+def ids_in(line: str) -> set[str]:
+    """The IDs that one line of text cites."""
+    return {cid for rx, fn in PATTERNS for m in rx.finditer(line) if (cid := fn(m))}
 
 
 def cited(paths: list[Path]) -> dict[str, list[str]]:
@@ -119,12 +128,7 @@ def cited(paths: list[Path]) -> dict[str, list[str]]:
     for path in paths:
         text = path.read_text(encoding="utf-8", errors="ignore")
         for number, line in enumerate(text.splitlines(), 1):
-            ids = set()
-            for rx, fn in PATTERNS:
-                for m in rx.finditer(line):
-                    if (cid := fn(m)):
-                        ids.add(cid)
-            for cid in ids:
+            for cid in ids_in(line):
                 found.setdefault(cid, []).append(f"{path.relative_to(ROOT).as_posix()}:{number}")
     return found
 

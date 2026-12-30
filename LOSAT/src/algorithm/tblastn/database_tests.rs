@@ -1,7 +1,8 @@
 use super::*;
 
 // DECISIONS 3 Q8 of line DBID: NCBI's choice of the Seq-ids of a database with parsed
-// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI.
+// Seq-ids depends on SEQ_ID_PREFER_ACCESSION_OVER_GI and SEQ_ID_AVOID_GI. The refusal comes where
+// NCBI makes its formatter (`read_at_formatter`, line D35-E1): the opening reads no header.
 #[test]
 fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
     let path = |name: &str| {
@@ -11,22 +12,82 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
             .expect("fixture path is UTF-8")
             .to_string()
     };
+    let open_restricted = |name: &str, settings: &ApplicationSettings| {
+        TblastnDatabase::open_restricted(
+            name.as_bytes(),
+            settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
+    };
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_PREFER_ACCESSION_OVER_GI"),
         ..ApplicationSettings::default()
     };
     let parsed = path("tests/db_search/ids/nucl_v5");
-    TblastnDatabase::open(&parsed, &ApplicationSettings::default())
-        .expect("a database with parsed Seq-ids opens");
-    let Err(error) = TblastnDatabase::open(&parsed, &settings) else {
-        panic!("a database with parsed Seq-ids opened with SEQ_ID_PREFER_ACCESSION_OVER_GI")
+    assert!(
+        TblastnDatabase::open(&parsed, &ApplicationSettings::default())
+            .expect("a database with parsed Seq-ids opens")
+            .parsed_seqids()
+    );
+    let database = open_restricted(&parsed, &settings)
+        .expect("the opening of a database with parsed Seq-ids reads no header");
+    let Err(error) = database.read_at_formatter() else {
+        panic!("a database with parsed Seq-ids was read with SEQ_ID_PREFER_ACCESSION_OVER_GI")
     };
     assert_eq!(
         format!("{error:#}"),
         "the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's TBLASTN"
     );
-    TblastnDatabase::open(path("tests/seqdb/db/nucl_v4"), &settings)
+    let unparsed = open_restricted(&path("tests/seqdb/db/nucl_v4"), &settings)
         .expect("a database without parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    unparsed
+        .read_at_formatter()
+        .expect("a database without parsed Seq-ids is read with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    assert!(!unparsed.parsed_seqids());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938
+// An alias file's `LENGTH 0` makes the statistics read the length of OID 0 from the volume's
+// sequence file, which the search reads where NCBI makes its formatter (`read_at_formatter`, line
+// D35-E1): the opening of a database whose sequence file is missing succeeds, and the reads at the
+// formatter give the database error of that file; with the file, they hold its length and 1
+// sequence.
+#[test]
+fn a_total_of_0_reads_oid_0_at_the_formatter_not_at_the_opening() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    let dir = crate::utils::test_dir::TempDir::unique("tblastn-total0");
+    for ext in ["nin", "nhr", "nsq"] {
+        std::fs::copy(
+            fixtures.join(format!("nucl_v4.{ext}")),
+            dir.join(format!("v.{ext}")),
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.join("v0.nal"), b"TITLE v0\nDBLIST v\nLENGTH 0\n").unwrap();
+    let opened = || {
+        TblastnDatabase::open_restricted(
+            dir.join("v0").to_str().unwrap().as_bytes(),
+            &ApplicationSettings::default(),
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
+    };
+    let database = opened().expect("a database of LENGTH 0 opens");
+    database
+        .read_at_formatter()
+        .expect("its reads at the formatter succeed");
+    let first = database.db.nucleotide_length_i64(0).unwrap();
+    assert_eq!(
+        (database.numbers().total_length, database.numbers().num_seqs),
+        (first, 1)
+    );
+    std::fs::remove_file(dir.join("v.nsq")).unwrap();
+    let database = opened().expect("the opening reads no sequence file");
+    let error = format!("{:#}", database.read_at_formatter().err().unwrap());
+    assert!(error.contains("v.nsq"), "{error}");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-911
@@ -64,7 +125,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     let taxdb = taxdb.map(|variant| tests.join("seqdb/taxdb").join(variant));
     let search = SearchPath::new(cwd, taxdb.as_deref().map(std::path::Path::as_os_str), None);
     let path = tests.join("db_search").join(name);
-    let mut db = SeqDb::open_in(
+    let db = SeqDb::open_in(
         path.to_str().unwrap().as_bytes(),
         SeqType::Nucleotide,
         &search,
@@ -73,11 +134,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     db.read_name_records(path.to_str().unwrap().as_bytes(), false)
         .unwrap();
     TblastnDatabase {
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(true, db.statistics().unwrap()),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
-        parsed_seqids: true,
     }
 }
 
@@ -156,6 +216,51 @@ fn the_reach_of_a_minus_frame_counts_from_the_subjects_end() {
     assert_eq!(reaches[2].end(100).unwrap(), 0);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: TBLASTN's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
+// the writer do: the ids alone decide (`db_subject::read_joins`), whether copies or not.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    use super::super::stage_d_results::KappaHspPayload;
+    use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let pairwise = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        joining_sorts: [None; 2],
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let mut hitlist = hitlist(&[(0, 50), (1, 40)]);
+    for list in hitlist.lists_mut() {
+        list.payloads = vec![KappaHspPayload {
+            bit_score: 20.0,
+            num_ident: 1,
+            num_positives: 1,
+            report_num_ident: 1,
+            report_mismatches: 0,
+            align_length: 1,
+            mismatches: 0,
+            gap_opens: 0,
+            gap_letters: 0,
+            edit_script: Vec::new(),
+            matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
+            query_left_out: 0,
+            nullb: None,
+        }];
+    }
+    let reads = pairwise_read_order(
+        hitlist.lists(),
+        |_| Ok(100),
+        |key| parsed.get(key).and_then(Option::as_deref),
+        pairwise,
+    )
+    .unwrap();
+    assert_eq!(reads.hits, [vec![0, 1]]);
+}
+
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
@@ -165,6 +270,35 @@ fn reading() -> ReportReading<'static, 'static> {
         gapped: true,
         seen: Default::default(),
     }
+}
+
+// PR #2201, review r21 F1: a subject whose HSPs all have score 0 is read and not listed for the
+// batch's prefetch, unless a later query of the batch has a Seq-align of it.
+#[test]
+fn a_subject_with_score_0_alone_is_read_and_not_prefetched() {
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastn-db-score0-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("x16_ntaxid", None, &cwd);
+    let mut hitlists = vec![
+        hitlist(&[(1, 0), (0, 40)]),
+        hitlist(&[(0, 40)]),
+        hitlist(&[(1, 0)]),
+    ];
+    for expected in [&[0][..], &[0, 1]] {
+        let mut titles = DatabaseTitles::new();
+        let mut subjects = shared::BatchSubjects::default();
+        let into = (&mut titles, &mut subjects);
+        read_titles(&database, &hitlists, 0, Default::default(), into).unwrap();
+        assert_eq!(titles.len(), 2);
+        assert_eq!(subjects.listed(), expected);
+        hitlists.push(hitlist(&[(1, 30)]));
+    }
+    drop(database);
+    std::fs::remove_dir_all(&cwd).unwrap();
 }
 
 // Reports that read no letters get the lengths of the reported sequences and no store; the
@@ -183,7 +317,14 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
     let of = |letters: bool| {
         let mut hitlists = vec![hitlist(&[(1, 50), (0, 40)])];
         let mut titles = DatabaseTitles::new();
-        read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            &database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         reported_subjects(
             &database,
             &titles,
@@ -242,7 +383,14 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
         let mut hitlists: Vec<KappaResultHitList> =
             queries.iter().map(|&lists| hitlist(lists)).collect();
         let mut titles = DatabaseTitles::new();
-        read_titles(database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         let reported = reported_subjects(
             database,
             &titles,
@@ -301,6 +449,7 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
             title: b"query",
             length: 10,
             letters: &[],
+            source: None,
         })
     };
     let mut seen = FoundShown::default();
@@ -321,6 +470,39 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();
     ranks.sort_unstable();
     assert_eq!(ranks, [0, 1]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+// Line DBID hlb 2e-1 (review B2): the walk of the reports' loads leaves out the subject that the
+// scope of the reporting query's batch finds as a query, in that query's report alone: the
+// report's number is the query's, and the subject is named by its ordinal id.
+#[test]
+fn the_walk_leaves_out_a_found_subject_in_its_own_report_alone() {
+    use crate::report::query_bioseq::FoundShown;
+    // The three queries report the sequence of ordinal id 5; query 1's scope finds a query for
+    // it, and for one of ordinal id 7, which no query reports. The list without a Seq-align
+    // (sequence 6 of query 2) is no read of the report.
+    let mut hitlists = vec![
+        hitlist(&[(5, 40), (9, 30)]),
+        hitlist(&[(9, 40), (5, 30)]),
+        hitlist(&[(5, 40), (6, 30)]),
+    ];
+    let mut seen = FoundShown::default();
+    seen.note_generated((1, 5), None, true);
+    seen.note_generated((1, 7), None, true);
+    seen.note_generated((2, 6), None, true);
+    let empty = hitlists[2]
+        .lists_mut()
+        .iter_mut()
+        .find(|list| list.oid == 6)
+        .unwrap();
+    empty.hsps.hsps.clear();
+    assert_eq!(
+        found_keys(seen.numbered_from(0), &hitlists),
+        std::collections::HashSet::from([(1, 5)])
+    );
+    assert!(found_keys(FoundShown::default().numbered_from(0), &hitlists).is_empty());
 }
 
 /// A copy, in a directory of its own, of the one-sequence database `pf_big70k` of
@@ -475,7 +657,14 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
     let report = |span: (i32, i32), letters: bool, outfmt: Option<&str>| {
         let mut hitlists = vec![hitlist_at(&[(0, 50, span)])];
         let mut titles = DatabaseTitles::new();
-        read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            &database,
+            &hitlists,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         let mut bytes = Vec::new();
         let formats: Vec<_> = match outfmt {
             Some(outfmt) => vec![crate::api::local_blast::FormatOutput {
@@ -556,7 +745,14 @@ fn the_held_batch_is_prefetched_on_the_run_cut_after_it() {
         hitlist(&[(0, 30)]),
     ];
     let mut titles = DatabaseTitles::new();
-    read_titles(&database, &hitlists, 0, Default::default(), &mut titles).unwrap();
+    read_titles(
+        &database,
+        &hitlists,
+        0,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+    )
+    .unwrap();
     let batches = [0..1, 1..2, 2..3];
     let letters = (SubjectLetters::Stream(&stream), reading());
     let cut = (&hitlists[..], &batches[..], Some(1..2), false);
@@ -643,6 +839,8 @@ fn the_run_prefetch_answers_at_its_own_limit() {
         assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(0), !int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(usize::MAX), !int_max, "{limit:?}");
+        // The walk of the reports' loads takes the prefetch of the format that reads the subjects.
+        assert_eq!(seq_aligns.loads_run(3), limit.is_none() || int_max);
     }
     // The record of the batches before a batch's prefetch walks them at the run's limit too
     // (`RunPrefetch::loaded_before`; review 6, R6-N1): a batch of 3 Seq-aligns (of no query
@@ -654,4 +852,123 @@ fn the_run_prefetch_answers_at_its_own_limit() {
             .count()
     };
     assert_eq!((walked(unset), walked(two)), (1, 0));
+}
+
+// Line RG-XT unit U10 (review RV-L2RF1 F1's form, and the run's end at a report's load): the
+// posts of the titles of the batches that NCBI's run reaches (`reached`, by the batch's first
+// query: `tblastn_app::search`'s `batch_reached`, none after the failed batch or after the report
+// whose load ended the run, `HitLoads::prefetches`), and LOSAT's held refusals only where the run
+// reaches their batch: a batch's (`titled`) and the failed batch's (`failed_titled`). CLI cells
+// pin the failed batch's after such a load (`tests/prefetch_stop_title_posts.rs`); none reaches
+// a batch's there: with the prefetch off, LOSAT's refusal of a reported subject's title comes
+// first (`shared::check_reported_title`, `shared::TitleReads::Reports`).
+#[test]
+fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
+    let reads = |titled: Vec<(usize, Result<shared::TitlePosts>)>| CallReads {
+        database: None,
+        excluded: None,
+        notes: BTreeMap::new(),
+        utf8: shared::CallUtf8::default(),
+        titled: std::sync::Mutex::new(titled),
+        failed_titled: std::sync::Mutex::new(Some((4, Err(anyhow::anyhow!("failed batch 4"))))),
+        prefetch: RunPrefetch::at(&[], Some(2)),
+        gapped: true,
+        title_loads: Default::default(),
+    };
+    let posts = || {
+        Ok(shared::TitlePosts {
+            seq_aligns: Default::default(),
+            loads: Ok(Default::default()),
+        })
+    };
+    let firsts = |kept: Vec<(usize, crate::report::diag_log::Posts)>| {
+        kept.into_iter().map(|(first, _)| first).collect::<Vec<_>>()
+    };
+    // The run ends at a report of the first batch: the batch of query 2, which holds a refusal,
+    // and the failed batch of query 4 are not reached.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 2).unwrap()),
+        [0]
+    );
+    // It reaches the batch of query 2: its refusal, before the failed batch's.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    let refusal = call.take_title_posts(|first| first < 4).unwrap_err();
+    assert_eq!(refusal.to_string(), "batch 2");
+    // It reaches the failed batch: its refusal; one that the run does not reach is kept.
+    let call = reads(vec![(0, posts())]);
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 4).unwrap()),
+        [0]
+    );
+    let refusal = call.take_title_posts(|_| true).unwrap_err();
+    assert_eq!(refusal.to_string(), "failed batch 4");
+}
+
+// Line RG-XT X7-2h unit U1b, with U10's held refusals: the posts of the titles that the failed
+// batch's Seq-aligns read, and of its loads, are the failed batch's (`fail_titles`: written with
+// its messages before its error, `write_failed`), not a reported batch's (`take_title_posts`);
+// LOSAT's refusal of them is raised where the run reaches that batch. A batch whose prefetch
+// stopped holds its own there already (`stop_titles`): `fail_titles` of a batch without an entry
+// changes nothing, nor does that of a run without a failed batch (`None`).
+#[test]
+fn the_failed_batchs_title_posts_are_its_own_and_its_refusal_comes_where_the_run_reaches_it() {
+    let reads = |titled: Vec<(usize, Result<shared::TitlePosts>)>| CallReads {
+        database: None,
+        excluded: None,
+        notes: BTreeMap::new(),
+        utf8: shared::CallUtf8::default(),
+        titled: std::sync::Mutex::new(titled),
+        failed_titled: std::sync::Mutex::new(None),
+        prefetch: RunPrefetch::at(&[], Some(0)),
+        gapped: true,
+        title_loads: Default::default(),
+    };
+    let posts = || {
+        Ok(shared::TitlePosts {
+            seq_aligns: Default::default(),
+            loads: Ok(Default::default()),
+        })
+    };
+    let firsts = |kept: Vec<(usize, crate::report::diag_log::Posts)>| {
+        kept.into_iter().map(|(first, _)| first).collect::<Vec<_>>()
+    };
+    let failed = |call: &CallReads<'_>| {
+        (call.failed_titled.lock().unwrap().as_ref()).map(|(first, posts)| (*first, posts.is_ok()))
+    };
+    // The batch of query 2 failed after its Seq-aligns read their titles: its posts are its own.
+    let call = reads(vec![(0, posts()), (2, posts()), (4, posts())]);
+    call.fail_titles(Some(2));
+    assert_eq!(failed(&call), Some((2, true)));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first <= 2).unwrap()),
+        [0]
+    );
+    assert_eq!(failed(&call), Some((2, true)));
+    // Its held refusal comes where the run reaches it, and not where a report's load ended the
+    // run in a batch before it.
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    call.fail_titles(Some(2));
+    let refusal = call.take_title_posts(|first| first <= 2).unwrap_err();
+    assert_eq!(refusal.to_string(), "batch 2");
+    let call = reads(vec![(0, posts()), (2, Err(anyhow::anyhow!("batch 2")))]);
+    call.fail_titles(Some(2));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first < 2).unwrap()),
+        [0]
+    );
+    // The batch whose prefetch stopped (`stop_titles` took its entry): nothing changes.
+    let call = reads(vec![(0, posts())]);
+    *call.failed_titled.lock().unwrap() = Some((2, Ok(Default::default())));
+    call.fail_titles(Some(2));
+    assert_eq!(failed(&call), Some((2, true)));
+    assert_eq!(
+        firsts(call.take_title_posts(|first| first <= 2).unwrap()),
+        [0]
+    );
+    // A run without a failed batch: nothing changes, every batch's posts are reported ones.
+    let call = reads(vec![(0, posts()), (2, posts())]);
+    call.fail_titles(None);
+    assert_eq!(failed(&call), None);
+    assert_eq!(firsts(call.take_title_posts(|_| true).unwrap()), [0, 2]);
 }

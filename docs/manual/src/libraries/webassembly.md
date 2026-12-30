@@ -23,7 +23,7 @@ See [Platforms and WebAssembly](../platforms.md#wasi-losatwasm) (what a WASI hos
 
 Bundles a TypeScript host with `reactors/losat-web-serial.wasm.gzip` (1 thread; any page and Node.js) and `reactors/losat-web-threads.wasm.gzip` (multi-threaded), the two engine modules compressed with gzip.
 
-Searches take CLI `argv` and FASTA sequences (or `-in_pssm`/`-in_msa` files in the run directory), writing byte-for-byte CLI `-outfmt 0`, `6`, and `7`, any requested CLI `-outfmt` (`1` to `5`, `8` to `18`, `20`, or custom-field `6`/`7`), and an HSP record per hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine, the npm package, and LOSAT Web read local BLAST databases in place from `EngineRunRequest.files` (`files`); `-remote` and `-entrez_query` are refused.
+Searches take CLI `argv` and FASTA sequences (or `-in_pssm`/`-in_msa` files in the run directory; a `-phi_pattern` file, used with a FASTA query, goes there too), writing byte-for-byte CLI `-outfmt 0`, `6`, and `7`, any requested CLI `-outfmt` (`1` to `5`, `8` to `18`, `20`, or custom-field `6`/`7`), and an HSP record per hit. For `-db` and BLASTN `-filtering_db`, the WebAssembly engine, the npm package, and LOSAT Web read local BLAST databases in place from `EngineRunRequest.files` (`files`); `-remote` and `-entrez_query` are refused.
 
 `engine.runTool(argv, options)` runs `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, and `convert2blastmask` on `options.directory`, returning exit status, stdout, stderr, and written files (`makeblastdb` outputs remain in the run directory, dated in the browser's time zone).
 

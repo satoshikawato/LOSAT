@@ -98,7 +98,15 @@ last entry of `tests/seqdb/taxdb/*`, whose lookup writes the offset error of `of
 `nsubj.fna` (lcl|Subject_1, no title) and `nsubjg_t.*` from `nsubjg.fna` (lcl|Subject_3 beside gb|EEN00007.1|) with
 9606; `psubj_a.*`, `psubj_t.*` from `psubj.faa` (lcl|Subject_1, no title)
 and `psubjb_a.*`, `psubjb_t.*` from `psubjb.faa` (lcl|Subject_2, a title ending in ']'), through `psubj_at.pal` and
-`psubjb_at.pal`. `--titlesrc-only` builds only these. Line DBID H3 (an empty title of a database without parsed
+`psubjb_at.pal`. `--titlesrc-only` builds only these. Line RG-XT unit U10 (a sequence that only a query after the run's end
+reports, which NCBI's reports never show): `ndupg_a.*` and `ndupg_t.*` from `ndupg.fna` (`gi|9006|gb|EEN00096.1|`, no title,
+the letters of `bptg/na`'s seq A; a GI, whose lookup does not throw in a list with a database without the accession table)
+without a taxid and with 9606, through `ndupg_at.nal`; the query `ndupg_q.faa` is `pdup_q.faa`'s pdq, then `bptg/h2.faa`'s
+b3_A. `--titlesrcgi-only` builds only these. Line RG-XT item X7-2h-U12 (the same copies of a protein, rows
+`db.runend.bp.src.0` and their twins): `pdupg_a.*` and `pdupg_t.*` from `pdupg.faa` (`gi|9007|gb|EEN00097.1|`, no
+title, the letters of `ndupg_q.faa`'s b3_A) without a taxid and with 9606, through `pdupg_at.pal`; `plng_v5.*` from
+`plng.faa` and `nlng_v5.*` from `nlng.fna` (one sequence each, the letters of `pdupg.faa` and `ndupg.fna` under a `gnl`
+description id longer than 65 bytes, rows `db.runend.*.lng.0`). `--runendgi-only` builds only these. Line DBID H3 (an empty title of a database without parsed
 Seq-ids, which NCBI's outfmt 0 makes from the taxid): `nbare_t.*` from `nbare.fna` and `pbare_t.*` from `pbare.faa`
 (`>` alone), without -parse_seqids, with taxid 9606. `--emptytitle-only` builds only these. Line DBID tabfields (a
 table that reads nothing of the subject prints no id of its title): `ppunct_np.*` (version 4, without -parse_seqids)
@@ -218,6 +226,19 @@ taxid 9606, read in place of the b databases through `pjoin_abt.pal` and `njoin_
 read after `pjoin_a` and `njoin_a` through `pjoin_ax.pal` and `njoin_ax.nal`; `njoin_ta.*` and `njoin_tb.*` from
 `njoin_t.fna` with taxid 9606, through `njoin_tab.nal`. `--join-only` builds only these.
 
+Copies of one record that only `-sorthits` puts next to each other (line WPUB SORT; `make_sortjoin_fasta.py`), version
+5: `psort_a.*`, `psort_b.*` and `nsort_a.*`, `nsort_b.*` from the FASTA of the same names, read through `psort_ab.pal`
+and `nsort_ab.nal`; `psort_m1.*`, `psort_m2.*`, `nsort_m1.*` and `nsort_m2.*` (records whose Seq-align ids match but
+that are not copies); `psort_so.*` and `nsort_so.*` (two such records next to each other in the search's order);
+`nsort_rep.*` (such a pair whose record holds the query `nsort_qr.fna` once and its first 150 nt once more, line WPUB SORT23);
+`psort_hs.*` and `nsort_hs.*` (such a pair and a third record whose id matches the second's, line WPUB SORT32);
+`psort_h2.*`, `psort_hr.*` and `nsort_h2.*` (the first two of these alone: in this order, the second first, and with
+each other's letters), line WPUB S49;
+`psort_3p.*`, `psort_fl.*`, and `psort_w0.*` to `psort_w2.*`, `psort_v0.*`, `psort_v1.*`, `psort_y0.*`, `psort_y1.*` and
+`psort_z0.*` to `psort_z2.*`, `psort_e0.*`, `psort_e1.*`, `psort_c0.*`, `psort_c1.*` (one accession in two or three
+databases), line RG-X, #2201.
+`--sortjoin-only` builds only these.
+
 psiblast's PSSM reads that another sequence answers, across the run's queries (line DBID hr-3, review 1), version 5,
 from the FASTA of the same names: through `prd_hzhy.pal`, `prd_hz` (Z `gi|8199|ref|XP_819999.1|`), `prd_hh` (H with
 the lines `gi|8101|ref|XP_810001.1|`, `ref|NP_100001.1|` and `gi|8199|ref|XP_819999.1|`), `prd_hy` (Y with
@@ -305,6 +326,35 @@ def build_titlesrc(args: argparse.Namespace) -> None:
         (args.out / f"{alias}.{extension}").write_text(
             f"#\n# Alias file of line DBID, N1b L1\n#\nTITLE {alias} (two databases, parsed Seq-ids)\n"
             f"DBLIST {names}\n")
+
+
+def build_titlesrcgi(args: argparse.Namespace) -> None:
+    for name, taxid in (("ndupg_a", None), ("ndupg_t", "9606")):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / "ndupg.fna"), "-dbtype", "nucl", "-parse_seqids",
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)]
+            + (["-taxid", taxid] if taxid else []),
+            check=True, stdout=subprocess.DEVNULL)
+    (args.out / "ndupg_at.nal").write_text(
+        "#\n# Alias file of line RG-XT, unit U10\n#\nTITLE ndupg_at (two databases, parsed Seq-ids)\n"
+        "DBLIST ndupg_a ndupg_t\n")
+
+
+def build_runendgi(args: argparse.Namespace) -> None:
+    for name, taxid in (("pdupg_a", None), ("pdupg_t", "9606")):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / "pdupg.faa"), "-dbtype", "prot", "-parse_seqids",
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)]
+            + (["-taxid", taxid] if taxid else []),
+            check=True, stdout=subprocess.DEVNULL)
+    (args.out / "pdupg_at.pal").write_text(
+        "#\n# Alias file of line RG-XT, item X7-2h-U12\n#\nTITLE pdupg_at (two databases, parsed Seq-ids)\n"
+        "DBLIST pdupg_a pdupg_t\n")
+    for name, fasta, dbtype in (("plng_v5", "plng.faa", "prot"), ("nlng_v5", "nlng.fna", "nucl")):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],
+            check=True, stdout=subprocess.DEVNULL)
 
 
 def build_emptytitle(args: argparse.Namespace) -> None:
@@ -506,6 +556,40 @@ def build_join(args: argparse.Namespace) -> None:
             f"DBLIST {names}\n")
 
 
+def build_sortjoin(args: argparse.Namespace) -> None:
+    """Line WPUB SORT: copies of one record that only `-sorthits` puts next to each other."""
+    for name, fasta, dbtype in (("psort_a", "psort_a.faa", "prot"), ("psort_b", "psort_b.faa", "prot"),
+                                ("nsort_a", "nsort_a.fna", "nucl"), ("nsort_b", "nsort_b.fna", "nucl"),
+                                ("psort_m1", "psort_m1.faa", "prot"), ("psort_m2", "psort_m2.faa", "prot"),
+                                ("nsort_m1", "nsort_m1.fna", "nucl"), ("nsort_m2", "nsort_m2.fna", "nucl"),
+                                ("psort_so", "psort_so.faa", "prot"), ("nsort_so", "nsort_so.fna", "nucl"),
+                                ("nsort_rep", "nsort_rep.fna", "nucl"),
+                                ("psort_hs", "psort_hs.faa", "prot"), ("nsort_hs", "nsort_hs.fna", "nucl"),
+                                ("psort_h2", "psort_h2.faa", "prot"), ("nsort_h2", "nsort_h2.fna", "nucl"),
+                                ("psort_hr", "psort_hr.faa", "prot"), ("psort_3p", "psort_3p.faa", "prot"),
+                                ("psort_fl", "psort_fl.faa", "prot"), ("psort_w0", "psort_w0.faa", "prot"),
+                                ("psort_w1", "psort_w1.faa", "prot"), ("psort_w2", "psort_w2.faa", "prot"),
+                                ("psort_v0", "psort_v0.faa", "prot"), ("psort_v1", "psort_v1.faa", "prot"),
+                                ("psort_y0", "psort_y0.faa", "prot"), ("psort_y1", "psort_y1.faa", "prot"),
+                                ("psort_z0", "psort_z0.faa", "prot"), ("psort_z1", "psort_z1.faa", "prot"),
+                                ("psort_z2", "psort_z2.faa", "prot"), ("psort_e0", "psort_e0.faa", "prot"),
+                                ("psort_e1", "psort_e1.faa", "prot"), ("psort_c0", "psort_c0.faa", "prot"),
+                                ("psort_c1", "psort_c1.faa", "prot")):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
+             "-blastdb_version", "5", "-title", name, "-out", str(args.out / name)],
+            check=True, stdout=subprocess.DEVNULL)
+    # makeblastdb writes `#` for a title's byte outside ' ' to '~', so the byte is put into the headers after it.
+    headers = args.out / "psort_fl.phr"
+    raw = headers.read_bytes()
+    assert raw.count(b"record # one") == 1
+    headers.write_bytes(raw.replace(b"record # one", b"record \xe9 one"))
+    for alias, names, extension in (("psort_ab", "psort_a psort_b", "pal"), ("nsort_ab", "nsort_a nsort_b", "nal")):
+        (args.out / f"{alias}.{extension}").write_text(
+            f"#\n# Alias file of line WPUB, SORT\n#\nTITLE {alias} (two databases, parsed Seq-ids)\n"
+            f"DBLIST {names}\n")
+
+
 def build_contig(args: argparse.Namespace) -> None:
     """Line DBID hr2c3: assemblies whose contigs share a name (`make_contig_fasta.py`), searched together."""
     for name in ("nctg_a", "nctg_l", "nctg_g", "nctg_s", "nctg_0t", "nctg_m", "nctg_mg", "nctg_ms", "nctg_0p",
@@ -549,6 +633,8 @@ def main() -> int:
     ap.add_argument("--copytaxid-only", action="store_true", help="build only the databases of line DBID N1b")
     ap.add_argument("--join-only", action="store_true", help="build only the databases of line DBID N3")
     ap.add_argument("--titlesrc-only", action="store_true", help="build only the databases of line DBID N1b L1")
+    ap.add_argument("--titlesrcgi-only", action="store_true", help="build only the databases of line RG-XT unit U10")
+    ap.add_argument("--runendgi-only", action="store_true", help="build only the databases of line RG-XT item X7-2h-U12")
     ap.add_argument("--emptytitle-only", action="store_true", help="build only the databases of line DBID H3")
     ap.add_argument("--tabfields-only", action="store_true", help="build only the database of line DBID tabfields")
     ap.add_argument("--pfbatch-only", action="store_true", help="build only the database of line DBID pfbatch")
@@ -562,6 +648,7 @@ def main() -> int:
     ap.add_argument("--lru-only", action="store_true", help="build only the databases of line DBID hr-1 f1 (m_Ids LRU)")
     ap.add_argument("--heldread-only", action="store_true", help="build only the databases of line DBID hr-3")
     ap.add_argument("--contig-only", action="store_true", help="build only the databases of line DBID hr2c3")
+    ap.add_argument("--sortjoin-only", action="store_true", help="build only the databases of line WPUB SORT")
     args = ap.parse_args()
     if args.weak_only:
         build_weak(args)
@@ -574,6 +661,12 @@ def main() -> int:
         return 0
     if args.titlesrc_only:
         build_titlesrc(args)
+        return 0
+    if args.titlesrcgi_only:
+        build_titlesrcgi(args)
+        return 0
+    if args.runendgi_only:
+        build_runendgi(args)
         return 0
     if args.emptytitle_only:
         build_emptytitle(args)
@@ -613,6 +706,9 @@ def main() -> int:
         return 0
     if args.contig_only:
         build_contig(args)
+        return 0
+    if args.sortjoin_only:
+        build_sortjoin(args)
         return 0
     variants = [r for r in records(SEQID / "variants.fa") if r[1:].split()[0] not in DROPPED_VARIANTS]
     all_records = (records(SEQID / "prot_ids.fa") + records(SEQID / "prot_extra.fa") + variants
@@ -737,7 +833,10 @@ def main() -> int:
     build_weak(args)
     build_copytaxid(args)
     build_join(args)
+    build_sortjoin(args)
     build_titlesrc(args)
+    build_titlesrcgi(args)
+    build_runendgi(args)
     build_emptytitle(args)
     build_tabfields(args)
     build_pfbatch(args)

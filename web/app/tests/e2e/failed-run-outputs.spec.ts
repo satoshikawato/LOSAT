@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { expect, type Download, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { inputNames, madeName, openFiles, openParameters, openSearch, paste, pickRun, program, submit, waitStatus } from './support/search';
@@ -128,8 +129,7 @@ test('a failed run that wrote no output keeps none, and says so', async ({ page 
 
 // The FakeEngine writes a marked line to the output of the failed run's argv and drops the others
 // (its run of an empty input): the same page, without the engine.
-test('a failed run of the FakeEngine keeps its marked output', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, 'the FakeEngine build');
+test('a failed run of the FakeEngine keeps its marked output', fakeEngineOnly('the FakeEngine build'), async ({ page }) => {
   await program(page, 'blastn');
   await paste(page, 'query', '>q\nACGTACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGACTGACTAGCTAGCTAGCATGCATCGATCGATC\n');
   await openFiles(page, 'subject', [{ name: 'empty.fa', text: '' }]);

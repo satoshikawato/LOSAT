@@ -1,0 +1,156 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n.fa
+           5 sequences; 2,400 total letters
+
+
+
+Query= AB000012.1 accession hit
+
+Length=500
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+AB000012.1 accession hit                                              427     4e-124  1
+SRA:srahit sra hit                                                    239     2e-67   1
+nowhere plain hit                                                     237     5e-67   1
+subjA local hit                                                       235     3e-66   1
+fill1 filler one                                                      16.2    2.7     1
+
+
+
+For reading frame +1 of query sequence:
+
+AB000012.1  1    KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVGEVTSIRNTKT  180
+srahit      100                                   YVSQEKGATLHPLRMVGEVTSNRNTKT  180
+nowhere     103                                    VSQEKGAKLHPLRMVGEVTSIRNTKT  180
+subjA       94                                  PLNVSQE*GATLHPLRMVGEVTSIRDTKT  180
+
+AB000012.1  181  P*LRSYgppr*girrpWRLSS*LFCYEPS*IRRLERLSFASGPPASN*IPWLRQLAKSEA  360
+srahit      181  P*LRSYGPPRVGIRRPWRLYS*LFCYEPS*MRRMERLSFASGPTASN*IPWLPQLAKSEA  360
+nowhere     181  P*LRSYGPPRLGIRRPWRLYSQLFCYEPS*MPRMERLSFASGPPASN*IPWLRQMAKSEA  360
+subjA       181  P*LRSNGPPRLGIRRPWRLYS*LFCYEPS*MRRIERLSFASGPPASN*IPWLRQLSKSEA  360
+
+AB000012.1  361  VLFP*ARHEIRRVLSVLLKGAQLEVLGTLLHHTWRSRMSDRLILSL  498
+srahit      361  VLFP*ARHEIRRV                                   399
+nowhere     361  VLFP*ARHEIRRVWEVHL                              414
+subjA       361  VLFPCARHEIRRV                                   399
+
+For reading frame +2 of query sequence:
+
+AB000012.1  2    KFAVPLSLRYLDNTPLAH*TIGVQRLPESTHLSMFHRKRELHYIHFEWSVKLLQFEIPKP  181
+srahit      95                                  LTMFHRKRELHYIHFAWSGKLLQIEIPKP  181
+nowhere     101                                   MFHRKRELNYIHFEWSGKLLQFEIPKL  181
+subjA       101                                   MFHRNRELHYIHFEWSGKLLQFEIPKP  181
+
+AB000012.1  182  PNYAHMVHHDRAFVAHGACLPNCFAMNQAKFDDWNDYHLHQAHRHPTRYPGSGNWQSQKR  361
+srahit      182  PNYAHMVHHEWAFVAHGACIPNCFAMNQAKCDEWNDYHLHQAQRHLTRYPGYRNWQSQKR  361
+nowhere     182  PNYAHMVHHDWAFVAPGACIPNCFAMNQAKCHEWNDYHLHQAHRHPTRYPGYGKWQSQKR  361
+subjA       182  PNYAQMVHHDWAFVAHGACIPNCFAMNQAKCDELNDYHLHQAHRHPTRYPGYGNCQSQKR  361
+
+AB000012.1  362  YYFPERGMRSDGYYPCYLKEPS*RC*GPFCTTLGVLVCPIG*YSA*  499
+srahit      362  YYFPERGMRSDGY                                   400
+nowhere     362  YYFPERGMRSDGY                                   400
+subjA       362  YYFPVRGMRSDGY                                   400
+
+For reading frame +3 of query sequence:
+
+AB000012.1  3    SLQCRYHCGTLTTLLWLIKRLGSNGSLKART*ACFTGKGSYITSTSNGR*SYFNSKYQNP  182
+srahit      102                                   CFTGKGSYITSTSHGRGSYFKSKYQNP  182
+nowhere     102                                   CFTGKGS*ITSTSNGRGSYFNSKYQNS  182
+subjA       102                                   CFTGIGSYITSTSNGRGSYFNSRYQNP  182
+
+AB000012.1  183  LITLIWSTTIGHSSPMALVFLIVLL*TKLNSTTGTIIICIRPTGIQLDTLAPAIGKVRSG  362
+srahit      183  LITLIWSTTSGHSSPMALVFLIVLL*TKLNATNGTIIICIRPNGI*LDTLATAIGKVRSG  362
+nowhere     183  LITLIWSTTIGHSSPLALVFPIVLL*TKLNATNGTIIICIRPTGIQLDTLATANGKVRSG  362
+subjA       183  LITLKWSTTIGHSSPMALVFLIVLL*TKLNATN*TIIICIRPTGIQLDTLATAIVKVRSG  362
+
+AB000012.1  363  IISLSEA*DPTGIIRAT*RSPVRGARDPSAPHLAFSYVR*VDTQLN  500
+srahit      363  IISLSEA*DPTGM                                   401
+nowhere     363  IISLSEA*DPTGM                                   401
+subjA       363  IISLCEA*DPTGI                                   401
+
+For reading frame -1 of query sequence:
+
+AB000012.1  3    SLQCRYHCGTLTTLLWLIKRLGSNGSLKART*ACFTGKGSYITSTSNGR*SYFNSKYQNP  182
+AB000012.1  440                                                          GPFC  451
+srahit      401                                   HTRRISCLAQGNNTASDFANCGSQGI*  321
+nowhere     407                                 TSHTRRISCLAQGNNTASDFAICRSQGI*  321
+subjA       425                               WRNTPGSLDTRRISCLAQGNNTASDFDNCRS  333
+fill1       327                                 DVVRASCDNCS                    295
+
+AB000012.1  183  LITLIWSTTIGHSSPMALVFLIVLL*TKLNSTTGTIIICIRPTGIQLDTLAPAIGKVRSG  362
+AB000012.1  452  TTLGVLV                                                       472
+srahit      320  LDAVGPDANDNRSIRRI*LGS*QNN*EYKRHGRRMPTRGGPYERN*GVLVFRFEVTSPTM  141
+nowhere     320  LDAGGPDANDNRSIRGI*LGS*QNNWEYKRQGRRMPNRGGPYERN*GVLVFRIEVTSPTI  141
+subjA       332  QGI*LDAGGPDANDNRSIRRI*LGS*QNN*EYKRHGRRMPNRGGPFERN*GVLVSRIEVT  153
+
+AB000012.1  363  IISLSEA*DPTGIIRAT*RSPVRGARDPSAPHLAFSYVR*VDTQLN  500
+srahit      140  RSGCNVAPFSCET                                   102
+nowhere     140  RSGCNLAPFSCETSS                                 96
+subjA       152  SPTIRSGCNVAPYSCETFNGS                           90
+
+For reading frame -2 of query sequence:
+
+AB000012.1  2    KFAVPLSLRYLDNTPLAH*TIGVQRLPESTHLSMFHRKRELHYIHFEWSVKLLQFEIPKP  181
+srahit      400                               IPVGSHASLREIIPLLTLPIAVARVSS*MPL  308
+nowhere     400                                   IPVGSHASLREIIPLLTLPFAVARVSS  320
+subjA       400                                   IPVGSHASHREIIPLLTLTIAVARVSS  320
+
+AB000012.1  182  PNYAHMVHHDRAFVAHGACLPNCFAMNQAKFDDWNDYHLHQAHRHPTRYPGSGNWQSQKR  361
+srahit      307  GLMQMIIVPFVAFSLVHSKTIRNTSAMGDECPLVVDHMSVIRGFWYFDLK*LPRPCEVDV  128
+nowhere     319  WMPVGLMQMIIVPFVAFSLVHSKTIGNTSARGDECPIVVDHMSVIREFWYFELK*LPRPF  140
+nowhere     65                                              LTLPPCLE*RSAWRP    21
+subjA       319  WMPVGLMQMIIVQFVAFSLVHSKTIRNTSAMGDECPIVVDHLSVIRGFWYLELK*LPRPF  140
+
+AB000012.1  362  YYFPERGMRSDGYYPCYLKEPS*RC*GPFCTTLGVLVCPIG*YSA*  499
+srahit      127  M*LPFPVKHSETR                                   89
+nowhere     139  EVDVI*LPFPVKH                                   101
+subjA       139  EVDVM*LPIPVKH                                   101
+
+For reading frame -3 of query sequence:
+
+AB000012.1  1    KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVGEVTSIRNTKT  180
+srahit      399                                 YPSDLMPRSGK*YRF*LCQLR*PGYLVRC  313
+nowhere     399                                   YPSDLMPRSGK*YRF*LCHLP*PGYLV  319
+subjA       399                                 YPSDLMPRTGK*YRF*L*QLP*PGYLVGC  313
+
+AB000012.1  181  P*LRSYgppr*girrpWRLSS*LFCYEPS*IRRLERLSFASGPPASN*IPWLRQLAKSEA  360
+srahit      312  RWA*CK**SFHSSHLAWFIAKQLGIQAPWATNAHSWWTI*A*LGGFGISI*SNFPDHAKW  133
+nowhere     318  GCRWA*CK**SFHSWHLAWFIAKQLGIQAPGATNAQSWWTI*A*LGSFGISN*SNFPDHS  139
+subjA       312  RWA*CK**SFNSSHLAWFIAKQLGIQAPWATNAQSWWTI*A*LGGFGISN*SNFPDHSKW  133
+
+AB000012.1  361  VLFP*ARHEIRRVLSVLLKGAQLEVLGTLLHHTWRSRMSDRLILSL  498
+srahit      132  M*CSSLFL*NIVR                                   94
+nowhere     138  KWM*FSSLFL*NI                                   100
+subjA       132  M*CSSLFL*NI*R                                   94
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 102200
+
+
+  Database: n.fa
+    Posted date:  Dec 24, 2026  7:27 AM
+  Number of letters in database: 2,400
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

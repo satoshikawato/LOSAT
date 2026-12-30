@@ -71,6 +71,7 @@ fn protein<'a>(id: &'a str, letters: &'a [u8]) -> BioseqInput<'a> {
         title: b"q a query",
         letters,
         protein: true,
+        hist: false,
     }
 }
 
@@ -289,6 +290,7 @@ fn one_options_handle_serves_the_archive_and_the_strategy() {
             service: "plain",
             algorithm: Vec::new(),
             database: None,
+            subjects: None,
             step_number: None,
         },
         OptionsHandle::default(),
@@ -553,6 +555,7 @@ fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() 
                 service: "psi",
                 algorithm: Vec::new(),
                 database: None,
+                subjects: None,
                 step_number: None,
             },
             OptionsHandle::default(),

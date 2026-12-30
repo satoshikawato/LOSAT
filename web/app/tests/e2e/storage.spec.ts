@@ -42,6 +42,7 @@ test('a tab keeps its outputs in OPFS under tmp/<session>/runs/<run>/, named by 
     'runs/<run>/out0',
     'runs/<run>/out6',
     'runs/<run>/out7',
+    'runs/<run>/scores',
   ]);
   expect(files.join('\n')).not.toMatch(/query|subject|\.fa/);
 });

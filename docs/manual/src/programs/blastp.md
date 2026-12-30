@@ -53,7 +53,7 @@ Details for `blastp`: [Differences from NCBI BLAST+](../differences.md) and [the
 Full `blastp` list: [What LOSAT refuses](../refusals.md).
 
 - `-use_sw_tback` with `-ungapped` (at the first searched batch), plus `-use_sw_tback` batches or pairs where NCBI crashes or loops ([Rare and pathological inputs](../refusals-edge-cases.md#blastp)).
-- With `-ungapped`: subjects over 5,000,000 residues (without `-db_hard_mask`), and `-matrix` names starting with `IDENTITY` other than `IDENTITY`.
+- With `-ungapped`: subjects over 5,000,000 residues (without `-db_hard_mask`); `-matrix` names starting with `IDENTITY` other than `IDENTITY`, or a well-formed matrix file, for a query batch that can be scored or at word sizes `5`–`7`.
 - With `-ungapped -window_size 0` and low `-threshold`: `-outfmt` `1`–`4` displaying a 0-length one-hit alignment (NCBI crashes).
 - `-matrix IDENTITY` at word sizes `5`–`7` (`-task blastp-fast` default); `-remote` and `-entrez_query`.
 - `-db_hard_mask` on a database with a sequence whose overlapping or out-of-order masks LOSAT cannot search as NCBI BLAST+ does: one such sequence refuses the whole database ([blastp refusals](../refusals.md#blastp)). Other overlapping, nested or out-of-order masks, such as `segmasker`'s in A. thaliana TAIR10 and UniRef50, are searched as NCBI BLAST+ searches them; where NCBI's rows for a sequence depend on its neighbours, LOSAT searches it on its own ([overlapping masks](../differences.md#-db_hard_mask-with-overlapping-masks-that-reach-a-neighbouring-sequence)).

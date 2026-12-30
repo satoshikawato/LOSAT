@@ -3,12 +3,12 @@
 // What is its own: the archive of `-archive` (a file, pasted ASN.1 text, or the `-outfmt 11` output
 // of a search of this session) and `-outfmt` / `-out`.
 import type { DirectoryFile } from 'losat/domain';
-import { splitOptions } from '../domain/argv';
+import { splitOptions, type CommandEnv } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import type { FieldValue, FormValues } from '../domain/parameters';
 import { buildBlastFormatterArgv, runFileNames, toolOptionsSet } from '../domain/tool-argv';
 import { BLAST_FORMATTER_DEFAULT_OUTFMT, blastFormatterOptionParameters } from '../domain/tools';
-import type { SessionArchiveEntry, ToolDirectoryFile, ToolRequest } from './coordinator';
+import type { ArchiveReads, SessionArchiveEntry, ToolDirectoryFile, ToolRequest } from './coordinator';
 import { ToolDraftCore, type ToolDraftCoreDeps, type ToolFormState } from './tool-draft-core';
 
 export type ArchiveSourceKind = 'file' | 'paste' | 'session';
@@ -37,14 +37,20 @@ export interface BlastFormatterDraftState extends ToolFormState {
 export interface BlastFormatterDraftDeps extends ToolDraftCoreDeps {
   /** Reads the archive of a search of this session (`Coordinator.getArchiveFile`) as the archive file. */
   readonly getSessionArchiveFile: (runId: string, fileName: string) => Promise<File>;
+  /**
+   * What blast_formatter is given beside the archive of a search of this session (`Coordinator.archiveReadsOf`): the
+   * files given to the search and its BLASTDB; undefined for a run that is not a search of this session.
+   */
+  readonly getSessionArchiveReads: (runId: string) => ArchiveReads | undefined;
 }
 
 const PASTED_ARCHIVE_NAME = 'archive.asn';
+const SEARCH_GONE = 'The search run of the archive is no longer in this session.';
 
 /** The archive that `-archive` names, as the run directory holds it; the bytes of a session's archive are read at the run only. */
 type ArchiveInput = { readonly name: string; readonly origin: ToolDirectoryFile['origin'] } & (
   | { readonly file: Blob }
-  | { readonly runId: string }
+  | { readonly runId: string; readonly runNumber: number }
 );
 
 export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState> {
@@ -179,10 +185,12 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
     return namesArchive(argv) ? argv : undefined;
   }
 
+  /** The run directory of the run's check: that of the run (`buildRequests`), with a stand-in for a session's archive. */
   protected override validationInputs(state: BlastFormatterDraftState): readonly DirectoryFile[] {
-    const archive = this.archiveInput(state);
+    // Words that print help or the version run with the files of the run only, as `buildRequests` gives them.
+    const archive = this.printsKindOf(state, this.parseExtra(state)) === null ? this.archiveInput(state) : undefined;
     // The check does not open -archive: a session's archive stands in by its name.
-    return archive === undefined ? [] : [{ name: archive.name, file: 'file' in archive ? archive.file : new Blob([]) }];
+    return archive === undefined ? [] : this.archiveInputs(state, archive, 'file' in archive ? archive.file : new Blob([]));
   }
 
   protected async buildRequests(state: BlastFormatterDraftState, extra: readonly string[]): Promise<readonly ToolRequest[]> {
@@ -198,9 +206,23 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
       return [{ tool: 'blast_formatter', stage: 'format', argv, directory: this.runDirectoryOf(state, []) }];
     }
     if (archive === undefined) throw new Error(MISSING_ARCHIVE[state.archiveSource]);
+    const reads = 'runId' in archive ? this.archiveReads(archive.runId) : undefined;
     const file = 'file' in archive ? archive.file : await this.deps.getSessionArchiveFile(archive.runId, archive.name);
-    const directory = this.runDirectoryOf(state, [{ name: archive.name, file, origin: archive.origin }]);
-    return [{ tool: 'blast_formatter', stage: 'format', argv, directory }];
+    const directory = this.runDirectoryOf(state, this.archiveInputs(state, archive, file));
+    return [{ tool: 'blast_formatter', stage: 'format', argv, directory, ...(reads?.blastdb === undefined ? {} : { blastdb: reads.blastdb }) }];
+  }
+
+  /** The BLASTDB of the search whose archive of this session the run formats (`ArchiveReads.blastdb`), as the run has it. */
+  protected override commandEnv(state: BlastFormatterDraftState): CommandEnv | undefined {
+    let extra: readonly string[];
+    try {
+      extra = this.parseExtra(state);
+    } catch {
+      extra = [];
+    }
+    if (state.archiveSource !== 'session' || state.sessionArchive === undefined || this.printsKindOf(state, extra) !== null) return undefined;
+    const blastdb = this.deps.getSessionArchiveReads(state.sessionArchive.runId)?.blastdb;
+    return blastdb === undefined ? undefined : { blastdb };
   }
 
   // --- internals ----------------------------------------------------------------------------
@@ -216,6 +238,31 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
       extra,
       fileNames: runFileNames(state.runFiles),
     });
+  }
+
+  /**
+   * The run directory's files beside the files of the run (`runFiles`), for the check and for the run alike: the archive
+   * (`file`: the check's stand-in or the archive's bytes), and for a search's archive of this session the files given to
+   * that search (`ArchiveReads`), as a format made from the archive is given them, but those that the archive or a file of
+   * the run names: the run's own file of a name is the one that the run reads. A file of the run under the name of a folder
+   * of them, or in a folder under the name of one, is refused by the run directory (`runDirectory`), as two picks are.
+   */
+  private archiveInputs(state: BlastFormatterDraftState, archive: ArchiveInput, file: Blob): readonly ToolDirectoryFile[] {
+    const own: ToolDirectoryFile = { name: archive.name, file, origin: archive.origin };
+    if (!('runId' in archive)) return [own];
+    const origin: ToolDirectoryFile['origin'] = { kind: 'given', runNumber: archive.runNumber };
+    const named = new Set([archive.name, ...state.runFiles.map((entry) => entry.name)]);
+    const given = this.archiveReads(archive.runId)
+      .files.filter((entry) => !named.has(entry.name))
+      .map((entry): ToolDirectoryFile => ({ name: entry.name, file: entry.file, origin }));
+    return [...given, own];
+  }
+
+  /** What blast_formatter is given beside the archive of search `runId`; throws when the search is not in this session. */
+  private archiveReads(runId: string): ArchiveReads {
+    const reads = this.deps.getSessionArchiveReads(runId);
+    if (reads === undefined) throw new Error(SEARCH_GONE);
+    return reads;
   }
 
   /** The archive of the source chosen, if there is one. */
@@ -235,6 +282,7 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
           : {
               name: state.sessionArchive.name,
               runId: state.sessionArchive.runId,
+              runNumber: state.sessionArchive.runNumber,
               origin: { kind: 'archive', runNumber: state.sessionArchive.runNumber },
             };
     }

@@ -52,8 +52,8 @@ async function run(search: StrategySearch): Promise<StrategySearchResult> {
     kind: file.kind,
     argv,
     registerInputs,
-    queryRecords: together.query?.records.length ?? 0,
-    subjectRecords: together.subject?.records.length ?? 0,
+    queryRecords: together.query?.records.count ?? 0,
+    subjectRecords: together.subject?.records.count ?? 0,
     sha256,
     bytes,
   };

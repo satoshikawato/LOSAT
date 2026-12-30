@@ -10,7 +10,7 @@ export function analyticsTag(id: string): string {
   return `<meta name="${ANALYTICS_META}" content="${id}">`;
 }
 
-/** The plugin. `id`: undefined or '' (which web-deploy.yml gives for a preview) for a build that does not count. */
+/** The plugin. `id`: undefined or '' for a build that does not count. */
 export function losatAnalytics(id: string | undefined = process.env.LOSAT_WEB_GA_MEASUREMENT_ID): Plugin {
   const counts = id !== undefined && id !== '';
   if (counts && !MEASUREMENT_ID.test(id)) {

@@ -13,6 +13,7 @@
 //! `-parse_deflines` (`fParseRawID`) is `believed`; `fSkipCheck` is not set by the BLAST programs.
 
 pub mod believed;
+mod input_bytes;
 pub(crate) mod reader;
 pub(crate) mod seq_id;
 pub(crate) mod stream;
@@ -22,6 +23,7 @@ mod tests;
 use std::borrow::Cow;
 use std::io::{Read, Seek};
 
+pub use input_bytes::{BytesReader, InputBytes};
 pub(crate) use stream::FastaStream;
 use stream::LineReader;
 
@@ -49,22 +51,6 @@ pub struct ReaderConfig {
     /// The strand of a query's Seq-loc (`CBlastInputSourceConfig::GetStrand`), read with
     /// `-parse_deflines`.
     pub strand: crate::report::archive::bioseq::SeqLocStrand,
-    /// Whether the reader knows that the run writes the archive when it keeps the deflines
-    /// (`keep_defline`), and refuses what the archive cannot write as it reads
-    /// (`refuse_range_in_archive`). The library API reads before it knows the formats: its
-    /// subject reader then leaves two records of one weak id family to the search as the
-    /// archive's reader does (`writes_archive`), which refuses them where it writes another format
-    /// (`api::input::check_subject_id_families`).
-    pub archive_known: bool,
-    /// Whether the run writes the archive (`-outfmt 11`), whose list of the `-subject` records
-    /// answers two records of one accession with and without a version, or of one name with and
-    /// without an accession (`report::db_subject::archive_listed`): the subject reader leaves them
-    /// to it (`believed::duplicate_id`).
-    pub writes_archive: bool,
-    /// Whether the deflines are kept for an archive that the argv does not ask for and for nothing
-    /// else (`RecordFiles::for_unasked_archive_only`), which fails alone where it cannot write a
-    /// record: the reader refuses nothing for it.
-    pub unasked_archive: bool,
 }
 
 impl ReaderConfig {
@@ -74,32 +60,10 @@ impl ReaderConfig {
         self
     }
 
-    // No NCBI counterpart: NCBI reads for one format; a caller of the library reads the records
-    // before it asks for its formats (`api::read_fasta`), and the refusal comes with the search.
-    /// The reader of a caller that keeps every defline, whatever the formats of its searches, and
-    /// reads two subject records of one weak id family as the archive's reader does
-    /// (`archive_known`).
-    pub fn with_archive_unknown(mut self) -> Self {
-        self.archive_known = false;
-        self
-    }
-
-    /// The reader of a run that writes the archive (`-outfmt 11`) or does not (`writes_archive`).
-    pub fn with_archive(mut self, writes: bool) -> Self {
-        self.writes_archive = writes;
-        self
-    }
-
     /// The reader of a run that writes `files` of its records: the deflines kept for the archive
-    /// and the strategy (`RecordFiles::keeps_deflines`), and the archive's checks
-    /// (`with_archive`).
+    /// and the strategy (`RecordFiles::keeps_deflines`).
     pub fn with_record_files(self, files: crate::api::input::RecordFiles) -> Self {
-        Self {
-            unasked_archive: files.for_unasked_archive_only(),
-            ..self
-                .with_defline(files.keeps_deflines())
-                .with_archive(files.archive)
-        }
+        self.with_defline(files.keeps_deflines())
     }
 
     /// The reader with `-parse_deflines` or without it (`believed`).
@@ -125,9 +89,6 @@ impl ReaderConfig {
             program,
             role: "query",
             keep_defline: false,
-            archive_known: true,
-            writes_archive: false,
-            unasked_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -148,9 +109,6 @@ impl ReaderConfig {
             program,
             role: "subject",
             keep_defline: false,
-            archive_known: true,
-            writes_archive: false,
-            unasked_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -190,6 +148,21 @@ pub fn gap_line_letters(line: &[u8]) -> Option<u32> {
     reader::gap_line_size(line, 0, &mut |_| Ok(())).ok()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1386-1389
+/// The letter of the run that the reader puts in a record for a gap line (`AssembleSeq` without
+/// `fParseGaps`, which the BLAST input does not set): `X` in a protein record, `N` in a nucleotide
+/// one (the input's molecule, `FastaReader::assemble_seq`). The one producer of that letter: the
+/// record's mark takes the run so (`seqid::id_scope::RecordMark::new`), makeblastdb's reader puts
+/// it in a record (`writedb::fasta_source`), and LOSAT Web's index scan counts it
+/// (`web/adapter/src/scan/ncbi.rs`, through `web_adapter`).
+pub const fn gap_letter(protein: bool) -> u8 {
+    if protein {
+        b'X'
+    } else {
+        b'N'
+    }
+}
+
 /// The whole record's letters before a `-query_loc` cut (`letters`), and, for a query whose ids
 /// repeat an earlier record's (`query_batch::RepeatQuery::set_up_source`), the lower-case runs
 /// `[from, to]` of the query's own record (`own_runs`, whole record, record coordinates), which
@@ -218,8 +191,9 @@ pub struct UncutSource {
 
 /// The parts of a record that only the BLAST archive writes.
 ///
-/// NCBI keeps the defline line as read in the Bioseq's `CFastaReader` user object, and the
-/// whole sequence in the Bioseq of a query that `-query_loc` cuts.
+/// NCBI keeps the defline line as read in the Bioseq's `CFastaReader` user object, the whole
+/// sequence in the Bioseq of a query that `-query_loc` cuts, and the Seq-hist alignment of a first
+/// word with a range in its `Seq-inst` (the mark of the Seq-ids read, `BelievedIds::hist`).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct RecordSource {
     /// The defline line as read, with its `>`, without its line end (empty when not kept).
@@ -261,6 +235,14 @@ impl RecordSource {
     #[inline]
     pub fn own_ids(&self) -> Option<Option<&believed::BelievedIds>> {
         Some(self.uncut.as_deref()?.own_ids.as_ref()?.as_deref())
+    }
+
+    /// Whether the record's Bioseq holds the Seq-hist alignment of its defline's first word: the
+    /// mark of its Seq-ids (`BelievedIds::hist`), which a repeated query takes with its earlier
+    /// record's, a cut or split record keeps with them, and a record without them has not.
+    #[inline]
+    pub fn hist(&self) -> bool {
+        self.believed.as_deref().is_some_and(|ids| ids.hist)
     }
 
     /// Store the whole record's letters (`letters`) without repeated-query own runs (a repeated
@@ -487,6 +469,12 @@ impl FastaRecord {
             .as_ref()
             .map(|source| source.defline.as_slice())
             .filter(|defline| !defline.is_empty())
+    }
+
+    /// Whether the record's Bioseq holds the Seq-hist alignment of its defline's first word
+    /// (`RecordSource::hist`), which the archive and the strategy write.
+    pub fn archive_hist(&self) -> bool {
+        self.source.as_deref().is_some_and(RecordSource::hist)
     }
 
     /// The letters of the record as the archive's Bioseq holds them: the whole record
@@ -839,6 +827,13 @@ impl<'a> FastaInputSource<&'a [u8]> {
     /// `bytes_read_as_a_file_with_the_same_bytes`).
     pub fn from_bytes(bytes: &'a [u8], config: ReaderConfig) -> Self {
         Self::from_stream(FastaStream::from_bytes(bytes), config)
+    }
+}
+
+impl<R: BytesReader> FastaInputSource<R> {
+    /// `from_bytes` of an input's bytes wherever they are (`InputBytes::reader`).
+    pub fn from_reader(reader: R, config: ReaderConfig) -> Self {
+        Self::from_stream(FastaStream::from_reader(reader), config)
     }
 }
 

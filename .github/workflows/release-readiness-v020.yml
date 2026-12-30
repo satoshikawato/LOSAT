@@ -205,7 +205,9 @@ jobs:
             executable_suffix: ""
             python: python3
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # LOSAT's library and its link, as in python-wheels.yml (job `wheel`, which has the times), on the
+    # same runners.
+    timeout-minutes: 150
     env:
       TARGET_TRIPLE: ${{ matrix.target_triple }}
       EXECUTABLE_SUFFIX: ${{ matrix.executable_suffix }}
@@ -492,7 +494,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.92.0
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-deny@0.20.2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -584,7 +586,7 @@ jobs:
         with:
           toolchain: 1.92.0
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-cyclonedx@0.5.9
 
@@ -612,11 +614,17 @@ jobs:
         with:
           subject-checksums: .tmp/release-readiness/provenance-subjects.txt
 
+      # The SBOM goes in as the predicate of type https://cyclonedx.org/bom, which is what `sbom-path`
+      # makes of a CycloneDX file (the same type, the file's JSON as the predicate). `sbom-path` takes a
+      # file as CycloneDX only when it has `serialNumber` (src/sbom.ts of this version), and the SBOM
+      # above has none because SOURCE_DATE_EPOCH drops it: the dispatch on 2026-12-20 (run 50636758252)
+      # stopped here with "Unsupported SBOM format".
       - name: SBOM attestation of every file in SHA256SUMS
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: .tmp/release-readiness/handoff/SHA256SUMS
-          sbom-path: .tmp/release-readiness/handoff/LOSAT-0.2.0.cdx.json
+          predicate-type: https://cyclonedx.org/bom
+          predicate-path: .tmp/release-readiness/handoff/LOSAT-0.2.0.cdx.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

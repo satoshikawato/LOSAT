@@ -11,34 +11,37 @@
 //! NCBI holds a batch's Bioseqs in its scope until the batch is formatted, beside the search's
 //! own encoded copy (`SetupQueries_OMF`). No NCBI counterpart for the drop: it is memory only.
 //!
-//! What it changes. Where the query records are read before the search (`search_cli` without
-//! LOSAT_X_QSTREAM acting), `search_cli` held every record, with its IUPAC letters, until the
+//! What it changes. Where the query records are read before the search (`CliQueries::read`
+//! without LOSAT_X_QSTREAM acting), the search held every record, with its IUPAC letters, until the
 //! search ended, and `search_query_batch` encodes each batch's letters into its BLASTNA buffer (both
 //! strands and sentinels), which the scan and the traceback read. After the encoding the letters
 //! are read only by the batch's query chunks (`search_query_chunks`: their cut, DUST and encoding)
 //! and by the reports that show a query's letters. With the switch, where the rule below holds,
-//! `search_cli` moves the records into a `Store` and the batch loop takes each batch's records out
-//! of it (`x_query_stream::Queries::Taken`), so the loop holds them alone: `search_query_batch`
-//! drops their letters after its last reader (the encoding and the query chunks), before it builds
-//! the lookup tables (`record.sequence = Vec::new()`, as LOSAT_X_BNSTORE does with the subjects'
-//! letters). The loop keeps the records without letters for a writer after the batch, as the
+//! `CliQueries::read` moves the records into a `Store` and the batch loop takes each batch's
+//! records out of it (`x_query_stream::Queries::Taken`), so the loop holds them alone:
+//! `search_query_batch` drops their letters after its last reader (the encoding and the query
+//! chunks), before it builds the lookup tables (`record.sequence = Vec::new()`, as LOSAT_X_BNSTORE
+//! does with the subjects' letters). The loop keeps the records without letters for a writer
+//! after the batch, as the
 //! streamed records are kept. A batch split into query chunks cuts them from its records' letters,
 //! so it drops the letters after its chunks, before its traceback; the chunks' own copies
 //! (`FastaRecord::cut`) keep theirs until the chunk ends, as before (dropping a copy of about 1 MiB
 //! before its chunk's scan saved nothing measurable: blastn of the 5.5 Mb query below, whose
 //! records LOSAT_X_QSTREAM reads batch by batch, read the same max RSS).
 //!
-//! The rule (`Rule::acts`; the reach of the switch is recorded where `search_cli` decides): every
-//! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
-//! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
-//! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
-//! (`Rule::found_queries`), whose SEQ of a sequence that NCBI finds as a query is that query's
-//! letters, line RG item X7-2b; with `-subject` records read under `-parse_deflines`, which NCBI
-//! finds as a query too, the batch keeps the letters of the queries found alone, line RG-XT item
-//! X7-6, `BatchQueries::Held`) and no caller takes the hits' records
-//! (their query rows), without `-query_loc` (its input records keep their letters), and for the
-//! records read before the search only (not a streamed search, and not `run_local`, whose caller
-//! holds its records).
+//! The rule (`Rule::acts`, decided in `search_cli`; the reach of the switch is recorded after the
+//! reading, `CliQueries::read`): every output format reads no query letter after the search
+//! (`BlastnOutputFormat::reads_query_letters`: the tabular formats 6 and 7, the Seq-aligns of 8, 9
+//! and 12, and SAM without `SR`; not outfmt 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ`
+//! against a database with parsed Seq-ids (`Rule::found_queries`), whose SEQ of a sequence that
+//! NCBI finds as a query is that query's letters, line RG item X7-2b; with `-subject` records read
+//! under `-parse_deflines`, which NCBI finds as a query too, the batch keeps the letters of the
+//! queries found alone, line RG-XT item X7-6, `BatchQueries::Held`) and no caller takes the hits'
+//! records (their query rows), without `-query_loc` (its input records keep their letters), and for
+//! the records read before the search only (not a streamed search, and not `run_local`, whose
+//! caller holds its records). Packed records of a library caller (`Store::of_set`) are in a store
+//! whatever the rule says: where it does not hold, the batch keeps the letters made for it until
+//! its reports are written (`Store::keeps_letters`).
 //!
 //! Why the reports are the same. The records keep their local IDs, titles and messages; every
 //! length the search and the reports read after the encoding comes from the lengths taken before
@@ -108,8 +111,10 @@ use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, RecordSource,
 };
+use crate::blastinput::packed_records::PackedSide;
 use crate::blastinput::seq_range::QueryInput;
 use crate::sequence::packed_letters::{unpack_from, PackedAt, PackedLetters};
+use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
 
 /// No NCBI counterpart: LOSAT_X_BNQPACK (read once).
@@ -134,12 +139,13 @@ pub(super) struct Rule<'a> {
     pub hit_records: bool,
     /// The run writes the search strategy, whose requests hold the queries' letters.
     pub strategy: bool,
-    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`): a
-    /// reported sequence can have a query's id (generated, or its own under `-parse_deflines`),
-    /// whose letters a report reads in its place (`BlastnOutputFormat::reads_found_letters`, line
-    /// RG item X7-2b: SAM's SEQ of the found query). A sequence with such an id in a volume whose
-    /// first header has none finds no letters kept, and LOSAT refuses it there
-    /// (`report::query_bioseq::compare_found`).
+    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`, read where
+    /// NCBI makes its formatter, which comes before the reading of the queries: `search_cli`, line
+    /// D35-E1): a reported sequence can have a query's id (generated, or its own under
+    /// `-parse_deflines`), whose letters a report reads in its place
+    /// (`BlastnOutputFormat::reads_found_letters`, line RG item X7-2b: SAM's SEQ of the found
+    /// query). A sequence with such an id in a volume whose first header has none finds no letters
+    /// kept, and LOSAT refuses it there (`report::query_bioseq::compare_found`).
     /// Not for `-subject` records read under `-parse_deflines`, which NCBI's scope finds as a query
     /// of their id too (line RG-XT item X7-6, `query_batch::SubjectFinds`): their finds are
     /// resolved before each batch's search, so the batch keeps the letters of the queries found
@@ -163,13 +169,16 @@ impl Rule<'_> {
 
 /// The query records read before a search, which the batch loop takes out batch by batch, in
 /// order (`x_query_stream::Queries::Taken`).
-pub(super) struct Store {
+pub(super) struct Store<'s> {
     /// The records the loop has not taken, the packed letters of those packed, and how many
     /// records the loop has taken.
     left: Mutex<Left>,
     /// EXPERIMENT (LOSAT_X_BNQPARTS): the records held in parts (`Store::from_parts`; `left` is then
     /// empty).
     parts: Option<Mutex<PartsLeft>>,
+    /// The caller's packed records, which the store borrows (`Store::of_set`; `left` is then
+    /// empty).
+    set: Option<PackedSet<'s>>,
     /// Every record searched whole (no `-query_loc`).
     query_input: QueryInput,
     /// Line RG-KB item 7d: under `-parse_deflines`, the earlier records of repeated ids that a
@@ -189,11 +198,58 @@ struct PartsLeft {
     in_parts: bool,
 }
 
+/// The packed query records of a library caller (`api::PackedRecords`), whose `sequence` is empty. A
+/// search reads them and changes nothing, so one set serves several searches, and both roles of a
+/// search.
+#[derive(Clone, Copy)]
+struct PackedSet<'s> {
+    records: &'s [FastaRecord],
+    side: PackedSide<'s>,
+    /// Whether a report reads a query's letters after the search (`Store::keeps_letters`).
+    keeps_letters: bool,
+}
+
+impl PackedSet<'_> {
+    /// The records `range` with their letters and the IDs they have as queries.
+    fn records(&self, range: std::ops::Range<usize>, pool: &SearchPool<'_>) -> Vec<FastaRecord> {
+        let mut batch: Vec<FastaRecord> = self.records[range.clone()]
+            .iter()
+            .zip(range.clone())
+            .map(|(record, ordinal)| FastaRecord {
+                local_id: self.side.query_id(ordinal, record),
+                title: record.title.clone(),
+                sequence: Vec::new(),
+                warnings: record.warnings.clone(),
+                source: record.source.clone(),
+            })
+            .collect();
+        let stores = self.side.letters[range].iter().map(Some).collect();
+        unpack(
+            &mut batch,
+            stores,
+            |store, letters| store.ascii_into(letters),
+            pool,
+        );
+        batch
+    }
+}
+
 struct Left {
     records: std::vec::IntoIter<FastaRecord>,
     /// The packed letters of the records not taken, with their positions among all records.
     packed: std::collections::VecDeque<(usize, Arc<PackedLetters>)>,
     taken: usize,
+}
+
+impl Left {
+    /// No record: the store holds its records in another form (`Store::parts`, `Store::set`).
+    fn nothing() -> Self {
+        Left {
+            records: Vec::new().into_iter(),
+            packed: Default::default(),
+            taken: 0,
+        }
+    }
 }
 
 /// The letters of a batch's records for the readers that set the batch up
@@ -225,7 +281,7 @@ impl QueryLetters for Letters<'_> {
     }
 }
 
-impl Store {
+impl<'s> Store<'s> {
     /// The store of `records`, and of the letters of those packed as they were read (`packed`:
     /// their positions among the records, in order, and their letters; empty when none was).
     pub(super) fn new(records: Vec<FastaRecord>, packed: Vec<(usize, PackedLetters)>) -> Self {
@@ -258,8 +314,43 @@ impl Store {
                 taken: 0,
             }),
             parts: None,
+            set: None,
             earlier: None,
         }
+    }
+
+    /// The store of a library caller's packed records: `side` holds the letters of each of
+    /// `records`. The store borrows them, and `take` makes each batch's records from them.
+    /// `keeps_letters`: a report reads a query's letters after the search (`Rule::acts` is false).
+    pub(super) fn of_set(
+        records: &'s [FastaRecord],
+        side: PackedSide<'s>,
+        keeps_letters: bool,
+    ) -> Self {
+        assert_eq!(
+            records.len(),
+            side.letters.len(),
+            "one packed sequence per record"
+        );
+        let lengths = side.letters.iter().map(PackedNucleotide::len).collect();
+        Self {
+            query_input: QueryInput::whole_of(lengths),
+            left: Mutex::new(Left::nothing()),
+            parts: None,
+            set: Some(PackedSet {
+                records,
+                side,
+                keeps_letters,
+            }),
+            earlier: None,
+        }
+    }
+
+    /// Whether a report reads the letters of a batch's records after its search, so that the batch
+    /// must not drop them after its encoding: never of the records that the command line reads,
+    /// which are in a store only where `Rule::acts` holds.
+    pub(super) fn keeps_letters(&self) -> bool {
+        self.set.is_some_and(|set| set.keeps_letters)
     }
 
     /// EXPERIMENT (LOSAT_X_BNQPARTS): the store of the records of `parts`, in order (`in_parts`:
@@ -295,18 +386,8 @@ impl Store {
             })
             .collect();
         Self {
-            query_input: QueryInput {
-                placements: Default::default(),
-                ordinals: (0..count).collect(),
-                input_lengths,
-                skipped: vec![false; count],
-                range_length: None,
-            },
-            left: Mutex::new(Left {
-                records: Vec::new().into_iter(),
-                packed: Default::default(),
-                taken: 0,
-            }),
+            query_input: QueryInput::whole_of(input_lengths),
+            left: Mutex::new(Left::nothing()),
             parts: Some(Mutex::new(PartsLeft {
                 parts,
                 taken: 0,
@@ -314,6 +395,7 @@ impl Store {
                 count: parts_count,
                 in_parts,
             })),
+            set: None,
             earlier: None,
         }
     }
@@ -400,6 +482,8 @@ impl Store {
         let batch = if let Some(parts) = &self.parts {
             let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
             parts.take(range.clone(), total, pool)?
+        } else if let Some(set) = &self.set {
+            set.records(range.clone(), pool)
         } else {
             let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
             let Left {
@@ -420,7 +504,12 @@ impl Store {
                 stores[index - range.start] = Some(store);
             }
             drop(left);
-            unpack(&mut batch, stores, pool);
+            unpack(
+                &mut batch,
+                stores,
+                |store, letters| store.unpack_into(letters),
+                pool,
+            );
             batch
         };
         // Line RG-KB item 7d: the records a later batch's repeat reads (`with_earlier`), copied
@@ -455,7 +544,11 @@ impl Store {
             return Ok(());
         }
         let left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-        for record in left.records.as_slice() {
+        let records = match &self.set {
+            Some(set) => set.records,
+            None => left.records.as_slice(),
+        };
+        for record in records {
             out.write_all(&record.warnings)?;
         }
         Ok(())
@@ -464,7 +557,7 @@ impl Store {
 
 // No NCBI counterpart: the summary line of LOSAT_X_BNQPARTS (with LOSAT_X_STATS); it prints
 // counters and changes no value NCBI computes.
-impl Drop for Store {
+impl Drop for Store<'_> {
     fn drop(&mut self) {
         let Some(parts) = &self.parts else {
             return;
@@ -858,10 +951,12 @@ fn read_parts_of<R: std::io::Read>(
 const PART_BYTES: usize = 1 << 20;
 
 /// No NCBI counterpart: the letters of a batch's packed records made again, by the search pool
-/// where it has two threads or more (each record by one thread).
-fn unpack(
+/// where it has two threads or more (each record by one thread). `into` writes the letters of a
+/// store.
+fn unpack<L: Send>(
     batch: &mut [FastaRecord],
-    stores: Vec<Option<Arc<PackedLetters>>>,
+    stores: Vec<Option<L>>,
+    into: impl Fn(&L, &mut Vec<u8>) + Sync,
     pool: &SearchPool<'_>,
 ) {
     if stores.is_empty() {
@@ -880,7 +975,7 @@ fn unpack(
                 .zip(stores.into_par_iter())
                 .for_each(|(record, store)| {
                     if let Some(store) = store {
-                        store.unpack_into(&mut record.sequence);
+                        into(&store, &mut record.sequence);
                     }
                 })
         });
@@ -890,7 +985,7 @@ fn unpack(
     let _ = pool;
     for (record, store) in batch.iter_mut().zip(stores) {
         if let Some(store) = store {
-            store.unpack_into(&mut record.sequence);
+            into(&store, &mut record.sequence);
         }
     }
     add_unpack_time(t0);

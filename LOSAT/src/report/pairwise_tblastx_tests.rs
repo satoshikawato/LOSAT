@@ -1,4 +1,23 @@
 use super::*;
+use crate::report::x_pairwise_par::AlignmentDisplay;
+
+// No sort splits a hit in these tables: each subject's hit has the subject's own key.
+fn keys(subjects: &[u32]) -> Vec<HitKey> {
+    subjects
+        .iter()
+        .map(|&s_idx| HitKey::of_subject(s_idx))
+        .collect()
+}
+
+fn own(key: HitKey) -> u32 {
+    *std::borrow::Borrow::<u32>::borrow(&key)
+}
+
+fn by_key<V: Clone>(map: &rustc_hash::FxHashMap<u32, V>) -> rustc_hash::FxHashMap<HitKey, V> {
+    map.iter()
+        .map(|(&s_idx, value)| (HitKey::of_subject(s_idx), value.clone()))
+        .collect()
+}
 
 #[test]
 fn thresholds_are_written_as_a_cpp_stream_writes_a_double() {
@@ -153,6 +172,7 @@ fn rows_text(query: &str, subject: &str, q_start: usize, s_start: usize, line: u
         subject,
         Default::default(),
         None,
+        &[],
         &config,
         &PlainRows,
     )
@@ -204,6 +224,8 @@ fn end_gaps_are_spaces_and_rows_without_letters_are_left_out() {
     assert_eq!(text, expected);
 }
 
+/// A TBLASTX search's row of an HSP in a linked set of `sum_n` (`BlastHSP::num`, as
+/// `PairwiseRows` gives it).
 fn tblastx_hit(sum_n: i32) -> PairwiseHit {
     let query: String = "ACDEFGHIKL".repeat(6) + "M";
     let subject: String = "ACDEFGHIKL".repeat(6) + "N";
@@ -242,9 +264,9 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
         subject_length: Some(400),
         subject_title: None,
         comp_adjust_method: None,
-        sum_n: Some(sum_n),
-        subject_stored_gaps: Vec::new(),
-        query_stored_gaps: Vec::new(),
+        sum_n: Some(SumN::Linked(sum_n)),
+        subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+        query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
         query_case: Default::default(),
         seqalign_num_ident: 60,
         edge: crate::report::pairwise::PairwiseEdge::Normal,
@@ -283,7 +305,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         database_name: b"subjects".to_vec(),
         database_num_sequences: 3,
         database_total_letters: 900,
-        matrix_name: Some("BLOSUM62".to_string()),
+        matrix_name: Some("BLOSUM62".into()),
         word_threshold: 13.0,
         window_size: 40,
         num_descriptions: 500,
@@ -293,6 +315,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         epilog: true,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
         sum_stats: true,
     };
     // The prolog, which the search writes before the first query batch (`run_impl`'s
@@ -352,6 +375,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
                     &queries,
                     range,
                     &titles,
+                    FoundRecords::default(),
                     &report,
                     None,
                     None,
@@ -400,20 +424,63 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606 and 310-332: Expect(n)
-// only for a linked set of two or more, both frames, no Strand line.
+// for a Seq-align's "sum_n" score n above 0 (a search's linked set of two or more, an archive's
+// score of 1), the method of a "comp_adjustment_method" score, both frames, no Strand line.
 #[test]
 fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(4)).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false, 1000).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         " Score = 120 bits (255),  Expect(4) = 2e-30\n Identities = 60/61 (98%), Positives = 60/61 (98%), Gaps = 0/61 (0%)\n Frame = -2/+3\n\n"
     );
     let mut out = Vec::new();
-    write_tblastx_hsp_info(&mut out, &tblastx_hit(1)).unwrap();
+    write_tblastx_hsp_info(&mut out, &tblastx_hit(1), false, 1000).unwrap();
     assert!(String::from_utf8(out)
         .unwrap()
         .starts_with(" Score = 120 bits (255),  Expect = 2e-30\n"));
+    // blast_formatter's row of an archive's Seq-align whose "sum_n" score is 1.
+    let mut out = Vec::new();
+    let archived = PairwiseHit {
+        sum_n: Some(SumN::Score(1)),
+        ..tblastx_hit(1)
+    };
+    write_tblastx_hsp_info(&mut out, &archived, false, 1000).unwrap();
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .starts_with(" Score = 120 bits (255),  Expect(1) = 2e-30\n"));
+    // blast_formatter's row of an archive's Seq-align with a "comp_adjustment_method" score:
+    // the score line ends with its method, as every program's does.
+    let mut out = Vec::new();
+    let adjusted = PairwiseHit {
+        comp_adjust_method: Some(2),
+        ..tblastx_hit(4)
+    };
+    write_tblastx_hsp_info(&mut out, &adjusted, false, 1000).unwrap();
+    assert!(String::from_utf8(out).unwrap().starts_with(
+        " Score = 120 bits (255),  Expect(4) = 2e-30, Method: Compositional matrix adjust.\n"
+    ));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-332 and 411-423: a
+// minus row past the end of its record (an archive read with a shorter record) shows `s_GetFrame`'s
+// truncating frame, -1, 0 or +1; a frame 0 leaves the other frame alone on the line.
+#[test]
+fn tblastx_hsp_info_shows_the_frames_of_a_row_past_the_record_end() {
+    let frame_line = |query_length: usize| {
+        let mut out = Vec::new();
+        write_tblastx_hsp_info(&mut out, &tblastx_hit(4), false, query_length).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        out.lines()
+            .find(|line| line.starts_with(" Frame"))
+            .unwrap_or("")
+            .to_string()
+    };
+    // The query row's high end is 200.
+    assert_eq!(frame_line(200), " Frame = -2/+3");
+    assert_eq!(frame_line(199), " Frame = +3");
+    assert_eq!(frame_line(198), " Frame = +1/+3");
+    assert_eq!(frame_line(197), " Frame = -1/+3");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:230,305,358 and c++/src/objtools/align_format/showalign.cpp:1598-1626: 60
@@ -456,9 +523,9 @@ fn html_description_rows_are_ncbis() {
     third.hit.s_idx = 2;
     third.hit.bit_score = 247.0;
     third.hit.e_value = 2e-87;
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&first]), (2, vec![&third])].into_iter().collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> = [
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [
         (
             0,
             b"s1 a<b>c & d \"e\" &amp; &lt;f&gt; &#62; &auml; short".to_vec(),
@@ -491,11 +558,11 @@ fn html_description_rows_are_ncbis() {
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
-            &[0, 2],
+            (&keys(&[0, 2]), &own),
             true,
-            &hits,
+            &by_key(&hits),
             GivenRows::none(),
-            &titles,
+            &by_key(&titles),
             &[],
             &[],
             false,
@@ -509,7 +576,7 @@ fn html_description_rows_are_ncbis() {
                 &report,
                 crate::report::db_subject::AfterThrow::SkipsAlignment { html: true },
             )),
-            &crate::report::db_subject::HitLoads::default(),
+            crate::report::db_subject::HitLoads::default().in_report(0),
             None,
         )
         .unwrap();
@@ -547,22 +614,21 @@ fn description_table_shows_the_linked_set_column() {
     second.hit.s_idx = 1;
     second.hit.bit_score = 30.2;
     second.hit.e_value = 0.5;
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&first]), (1, vec![&second])]
             .into_iter()
             .collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> =
-        [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
-            .into_iter()
-            .collect();
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
+        .into_iter()
+        .collect();
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0, 1],
+        (&keys(&[0, 1]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         true,
@@ -573,7 +639,7 @@ fn description_table_shows_the_linked_set_column() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().in_report(0),
         None,
     )
     .unwrap();
@@ -618,12 +684,11 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         b2.hit.length,
     ) = (24.6, 2.4, 10, 20);
     (b2.hit.q_start, b2.hit.q_end) = (49, 30);
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&a]), (1, vec![&b1, &b2])].into_iter().collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> =
-        [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
-            .into_iter()
-            .collect();
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
+        .into_iter()
+        .collect();
     let columns = Some(SortColumns {
         query_length: 897,
         tblastx: false,
@@ -631,11 +696,11 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0, 1],
+        (&keys(&[0, 1]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         false,
@@ -646,7 +711,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().in_report(0),
         None,
     )
     .unwrap();
@@ -675,10 +740,8 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
     // TBLASTX: the identity over three nucleotides per amino acid (60 of 183: 33 %), after
     // the N column ("NIdent").
     let t = tblastx_hit(2);
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
-        [(0, vec![&t])].into_iter().collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> =
-        [(0, b"t".to_vec())].into_iter().collect();
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> = [(0, vec![&t])].into_iter().collect();
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [(0, b"t".to_vec())].into_iter().collect();
     let columns = Some(SortColumns {
         query_length: 300,
         tblastx: true,
@@ -686,11 +749,11 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0],
+        (&keys(&[0]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         true,
@@ -701,7 +764,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().in_report(0),
         None,
     )
     .unwrap();
@@ -727,7 +790,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         masked.hit.length,
     ) = (284, 270, 286);
     (masked.hit.q_start, masked.hit.q_end) = (1, 286);
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&masked])].into_iter().collect();
     let columns = Some(SortColumns {
         query_length: 286,
@@ -736,11 +799,11 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0],
+        (&keys(&[0]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         false,
@@ -751,7 +814,7 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().in_report(0),
         None,
     )
     .unwrap();
@@ -777,12 +840,11 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
     b.hit.s_idx = 1;
     let mut c = a.clone();
     c.hit.s_idx = 1;
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&a]), (1, vec![&b, &c])].into_iter().collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> =
-        [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
-            .into_iter()
-            .collect();
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
+        .into_iter()
+        .collect();
     let columns = Some(SortColumns {
         query_length: 300,
         tblastx: false,
@@ -791,11 +853,11 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
-            order,
+            (&keys(order), &own),
             last_row_counted,
-            &hits,
+            &by_key(&hits),
             GivenRows::none(),
-            &titles,
+            &by_key(&titles),
             &[],
             &[],
             false,
@@ -806,7 +868,7 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
                 false,
             ),
             None,
-            &crate::report::db_subject::HitLoads::default(),
+            crate::report::db_subject::HitLoads::default().in_report(0),
             None,
         )
         .map(|()| out)
@@ -837,25 +899,27 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     let a = tblastx_hit(1);
     let mut b = a.clone();
     b.hit.s_idx = 1;
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&a]), (1, vec![&b])].into_iter().collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> =
-        [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
-            .into_iter()
-            .collect();
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
+        .into_iter()
+        .collect();
     // Subject 1's first HSP (index 1) gives its row.
-    let first: std::collections::HashMap<u32, Vec<usize>> =
+    let first: rustc_hash::FxHashMap<u32, Vec<usize>> =
         [(0, vec![0]), (1, vec![1])].into_iter().collect();
     let table = |values: TableValues, columns: bool| {
-        let given = [(1, values)];
+        let config = PairwiseConfig {
+            table_values: vec![(1, values)],
+            ..PairwiseConfig::default()
+        };
         let mut out = Vec::new();
         write_blastn_description_table(
             &mut out,
-            &[0, 1],
+            (&keys(&[0, 1]), &own),
             true,
-            &hits,
-            GivenRows::of(&given, &first),
-            &titles,
+            &by_key(&hits),
+            GivenRows::of(&config, &by_key(&first)),
+            &by_key(&titles),
             &[],
             &[],
             false,
@@ -869,7 +933,7 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
                 false,
             ),
             None,
-            &crate::report::db_subject::HitLoads::default(),
+            crate::report::db_subject::HitLoads::default().in_report(0),
             None,
         )
         .map(|()| String::from_utf8(out).unwrap())
@@ -921,8 +985,8 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
             refused(row(50, identity)),
             format!(
                 "-sorthits: the max identity of a subject of the description table is wider than \
-                 its column (seq_percent_identity {identity} of the BLAST archive: more than 9 \
-                 characters as an int){tail}"
+                 its column (seq_percent_identity {identity} of the BLAST archive: more characters \
+                 as an int than the column has, or no int){tail}"
             )
         );
     }
@@ -933,6 +997,220 @@ fn sorthits_refuses_a_given_cover_or_identity_wider_than_its_column() {
     assert_eq!(refused(wide), SortColumnRefusal::Total.to_string());
     // Without -sorthits no column of either is written.
     assert!(table(row(10000, 3e9), false).is_ok());
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4272-4275
+// A computed row of a query of length 0 (an archive whose query has no letters) has no cover: NCBI
+// divides by that length and writes `-2147483648%` and then spaces without end (`blast_formatter
+// -sorthits 0`), so the table is refused before its header (decision D-86-Q1), and never holds the
+// `N/A` of LOSAT Web's table. A given row's cover does not read the query's length.
+#[test]
+fn sorthits_refuses_the_query_cover_of_a_query_of_length_0() {
+    use crate::report::serial::seqalign_read::TableValues;
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [(0, b"s0".to_vec())].into_iter().collect();
+    let first: rustc_hash::FxHashMap<u32, Vec<usize>> = [(0, vec![0])].into_iter().collect();
+    let given = PairwiseConfig {
+        table_values: vec![(
+            0,
+            TableValues {
+                hsp_num: 1,
+                evalue: 1e-5,
+                bit_score: 50.0,
+                total_bit_score: 50.0,
+                percent_coverage: 20,
+                percent_identity: 50.0,
+                sum_n: -1,
+            },
+        )],
+        ..PairwiseConfig::default()
+    };
+    let table = |config: &PairwiseConfig, (num_ident, length), query_length: Option<usize>| {
+        let mut hit = tblastx_hit(1);
+        hit.seqalign_num_ident = num_ident;
+        hit.hit.length = length;
+        let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
+            [(0, vec![&hit])].into_iter().collect();
+        let mut out = Vec::new();
+        write_blastn_description_table(
+            &mut out,
+            (&keys(&[0]), &own),
+            true,
+            &by_key(&hits),
+            GivenRows::of(config, &by_key(&first)),
+            &by_key(&titles),
+            &[],
+            &[],
+            false,
+            true,
+            query_length.map(|query_length| SortColumns {
+                query_length,
+                tblastx: false,
+            }),
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            None,
+            crate::report::db_subject::HitLoads::default().in_report(0),
+            None,
+        )
+        .map_err(|error| (error, out.len()))
+        .map(|()| String::from_utf8(out).unwrap())
+    };
+    let computed = PairwiseConfig::default();
+    // The cover is written before the identity, whose own refusal does not come first.
+    for counts in [(30, 60), (100, 0)] {
+        let (error, written) = table(&computed, counts, Some(0)).unwrap_err();
+        assert_eq!(written, 0, "refused before the header");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(
+            error.to_string(),
+            "-sorthits: the query cover of a subject of the description table has no value for a \
+             query of length 0, where NCBI BLAST+ 2.17.0 divides by that length and writes spaces \
+             without end; run without -sorthits"
+        );
+        assert!(is_sort_column_refusal(&error.into()));
+    }
+    assert!(table(&computed, (30, 60), Some(300)).is_ok());
+    // Without -sorthits the table has no such column.
+    assert!(table(&computed, (30, 60), None).is_ok());
+    let text = table(&given, (30, 60), Some(0)).unwrap();
+    assert!(text.contains("  20%  "), "{text}");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-973,1110-1113,1143-1146
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3171
+// A computed row's identity (its best HSP's identities over its alignment length) widens the
+// identity column (`m_MaxPercentIdentityLen`, from `GetPercentMatch`), and a given row is then
+// wider than its column only past that width; an identity whose value plus one half lies outside
+// `int` (identities other than 0 over a length of 0: infinite) has no defined `int`, which NCBI
+// shows and pads with (x86-64 `-2147483648%`, nbs probe rows bp1_h0, bn3_h4): refused before the
+// header. Identities 0 over a length of 0 are 100 % (`GetPercentIdentity`'s equal arguments).
+#[test]
+fn sorthits_widens_the_identity_column_and_refuses_an_identity_outside_int() {
+    use crate::report::serial::seqalign_read::TableValues;
+    let computed = |num_ident: i64, length: usize| {
+        let mut hit = tblastx_hit(1);
+        hit.seqalign_num_ident = num_ident;
+        hit.hit.length = length;
+        hit
+    };
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> = [(0, b"s0".to_vec()), (1, b"s1".to_vec())]
+        .into_iter()
+        .collect();
+    // Subject 0's row is computed from `a`; subject 1's from `b`, or given by its first HSP's
+    // `seq_` scores (index 1) where `given` holds them.
+    let table = |a: &PairwiseHit, b: &PairwiseHit, given: Option<f64>| {
+        let mut b = b.clone();
+        b.hit.s_idx = 1;
+        let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
+            [(0, vec![a]), (1, vec![&b])].into_iter().collect();
+        let first: rustc_hash::FxHashMap<u32, Vec<usize>> =
+            [(0, vec![0]), (1, vec![1])].into_iter().collect();
+        let config = PairwiseConfig {
+            table_values: given
+                .map(|percent_identity| TableValues {
+                    hsp_num: 1,
+                    evalue: 1e-5,
+                    bit_score: 50.0,
+                    total_bit_score: 50.0,
+                    percent_coverage: 20,
+                    percent_identity,
+                    sum_n: -1,
+                })
+                .into_iter()
+                .map(|values| (1, values))
+                .collect(),
+            ..PairwiseConfig::default()
+        };
+        let mut out = Vec::new();
+        write_blastn_description_table(
+            &mut out,
+            (&keys(&[0, 1]), &own),
+            true,
+            &by_key(&hits),
+            GivenRows::of(&config, &by_key(&first)),
+            &by_key(&titles),
+            &[],
+            &[],
+            false,
+            true,
+            Some(SortColumns {
+                query_length: 300,
+                tblastx: false,
+            }),
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            None,
+            crate::report::db_subject::HitLoads::default().in_report(0),
+            None,
+        )
+        .map(|()| String::from_utf8(out).unwrap())
+    };
+    // The text after a subject's shown identity on its line.
+    let after = |text: &str, subject: &str, shown: &str| -> String {
+        let line = text
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(subject))
+            .unwrap_or_else(|| panic!("{text}"));
+        let at = line
+            .rfind(&format!("  {shown}%"))
+            .unwrap_or_else(|| panic!("{text}"));
+        line[at + 2 + shown.len() + 1..].to_string()
+    };
+    let half = computed(30, 60);
+    // Without a wide row, "Max ident" (9) pads each identity.
+    let text = table(&half, &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "50"), " ".repeat(7), "{text}");
+    // 0 identities over a length of 0: 100 %.
+    let text = table(&computed(0, 0), &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "100"), " ".repeat(6), "{text}");
+    // -2000000 identities over 1 column: -199999999 (10 characters) widens the column to 10.
+    let wide = computed(-2_000_000, 1);
+    let text = table(&wide, &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "-199999999"), "", "{text}");
+    assert_eq!(after(&text, "s1", "50"), " ".repeat(8), "{text}");
+    // A given row of 9 or 10 characters fits that column; without the wide row one of 10 is
+    // refused.
+    let text = table(&wide, &half, Some(-100_000_000.0)).unwrap();
+    assert_eq!(after(&text, "s1", "-99999999"), " ".to_string(), "{text}");
+    let text = table(&wide, &half, Some(-100_000_001.0)).unwrap();
+    assert_eq!(after(&text, "s1", "-100000000"), "", "{text}");
+    let error = table(&half, &half, Some(-100_000_001.0)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        SortColumnRefusal::MaxIdent(-100_000_001.0).to_string()
+    );
+    // Identities other than 0 over a length of 0, or past `int`: refused, the first row first.
+    for (hit, identity) in [
+        (computed(100, 0), f64::INFINITY),
+        (computed(-1, 0), f64::NEG_INFINITY),
+        (
+            computed(i64::from(i32::MAX), 1),
+            100.0 * f64::from(i32::MAX),
+        ),
+    ] {
+        let error = table(&hit, &computed(7, 0), None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        let text = error.to_string();
+        assert!(is_sort_column_refusal(&error.into()));
+        assert_eq!(text, SortColumnRefusal::Identity(identity).to_string());
+        if identity.is_infinite() {
+            let shown = if identity > 0.0 { "inf" } else { "-inf" };
+            assert!(
+                text.contains(&format!("({shown}%, the identities")),
+                "{text}"
+            );
+        }
+    }
+    // Values inside `int` near its ends: -2147483599 (11 characters) and 2147483600 (shown as 99).
+    let text = table(&computed(-21_474_836, 1), &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "-2147483599"), "", "{text}");
+    let text = table(&computed(21_474_836, 1), &half, None).unwrap();
+    assert_eq!(after(&text, "s0", "99"), " ".repeat(7), "{text}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4259,4299-4302: BLASTX's row
@@ -954,7 +1232,7 @@ fn blastx_description_row_is_the_highest_bit_score() {
     for hit in [&mut first, &mut best, &mut tie] {
         hit.subject_title = Some("pep YOL075C".to_string());
     }
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&first, &best, &tie])].into_iter().collect();
     let ids = [DescriptionLabel::title_only(
         b"YOL075C pep YOL075C".to_vec(),
@@ -963,9 +1241,9 @@ fn blastx_description_row_is_the_highest_bit_score() {
         let mut out = Vec::new();
         write_subject_summary_table_with_sum_n(
             &mut out,
-            &[0],
+            (&keys(&[0]), &own),
             true,
-            &hits,
+            &by_key(&hits),
             GivenRows::none(),
             &ids,
             show_sum_n,
@@ -1065,6 +1343,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         sum_stats: false,
         num_descriptions: 500,
         num_alignments: 0,
+        subject_mapper: true,
     };
     let posts: Vec<crate::report::diag_log::Posts> = [&b""[..], b"W1\n", b"W2\n"]
         .map(|lines| crate::report::diag_log::Posts::of_lines(lines.to_vec()))
@@ -1100,6 +1379,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
             None,
             &[],
             &[],
+            crate::report::pairwise::FoundRecords::default(),
             None,
             None,
             0,
@@ -1267,18 +1547,18 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
     let first = tblastx_hit(1);
     let mut second = tblastx_hit(1);
     second.hit.bit_score = 13.9;
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&first, &second])].into_iter().collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> =
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> =
         [(0, b"id \x81 x".to_vec())].into_iter().collect();
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0],
+        (&keys(&[0]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &[],
         &[],
         false,
@@ -1289,7 +1569,7 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
             false,
         ),
         None,
-        &crate::report::db_subject::HitLoads::default(),
+        crate::report::db_subject::HitLoads::default().in_report(0),
         None,
     )
     .unwrap();
@@ -1299,14 +1579,14 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
     write_subject_alignments_part(
         &mut out,
         None,
-        0,
-        &[],
-        &titles[&0],
+        &|_| SubjectHeading::Record(RecordTitle::of(&titles[&0], &[], 0)),
         false,
-        &hits[&0],
-        &[0, 1],
+        (&[], None),
+        AlignIds::NONE,
+        (&hits[&0], &[0, 1]),
         0..hits[&0].len(),
         None,
+        (&mut AlignmentDisplay::new(), |a, b| a.0 == b.0),
         &mut crate::report::query_warnings::ReportHooks::new(
             &mut crate::report::query_warnings::no_places,
             false,
@@ -1361,7 +1641,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     let reads =
         crate::report::db_subject::ReportKeys::Pairwise(crate::report::db_subject::PairwiseReads {
             hits: vec![vec![0], vec![1]],
-            described: vec![0, 1],
+            described: vec![(0, 0), (1, 0)],
             aligned: 2,
         });
     let loads = HitLoads::of(
@@ -1380,22 +1660,22 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     let mut third = second.clone();
     third.hit.bit_score = 13.9;
     let first = tblastx_hit(1);
-    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&first]), (1, vec![&second, &third])]
             .into_iter()
             .collect();
-    let titles: std::collections::HashMap<u32, Vec<u8>> =
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> =
         [(0, b"ntitle".to_vec()), (1, b"ntitle".to_vec())]
             .into_iter()
             .collect();
     let mut out = Vec::new();
     write_blastn_description_table(
         &mut out,
-        &[0, 1],
+        (&keys(&[0, 1]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &parsed,
         &[],
         false,
@@ -1406,7 +1686,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
             false,
         ),
         None,
-        &loads,
+        loads.in_report(0),
         None,
     )
     .unwrap();
@@ -1434,11 +1714,11 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     let mut html = Vec::new();
     let error = write_blastn_description_table(
         &mut html,
-        &[0, 1],
+        (&keys(&[0, 1]), &own),
         true,
-        &hits,
+        &by_key(&hits),
         GivenRows::none(),
-        &titles,
+        &by_key(&titles),
         &parsed,
         &[],
         false,
@@ -1449,7 +1729,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
             false,
         ),
         Some((&report, AfterThrow::SkipsAlignment { html: true })),
-        &loads,
+        loads.in_report(0),
         None,
     )
     .unwrap_err();
@@ -1462,18 +1742,24 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     assert!(lines[3].contains("NM_100000.1"), "{text:?}");
     assert!(!text.contains("NM_100001"), "{text:?}");
     let mut out = Vec::new();
-    write_database_subject_alignments_part(
+    write_subject_alignments_part(
         &mut out,
         None,
-        DatabaseHeading::loaded(parsed[1].as_deref().unwrap(), false, 2, true),
+        &|_| {
+            SubjectHeading::Database(DatabaseHeading::loaded(
+                parsed[1].as_deref().unwrap(),
+                false,
+                true,
+                true,
+            ))
+        },
         false,
-        &parsed,
-        None,
-        1,
-        &hits[&1],
-        &[1, 2],
+        (&parsed, None),
+        AlignIds::NONE,
+        (&hits[&1], &[1, 2]),
         0..2,
         None,
+        (&mut AlignmentDisplay::new(), |a, b| a.0 == b.0),
         &mut crate::report::query_warnings::ReportHooks::new(
             &mut crate::report::query_warnings::no_places,
             false,
@@ -1486,6 +1772,237 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         b"Sequence with id NM_100001 no longer exists in database...alignment skipped\n\
           Sequence with id NM_100001 no longer exists in database...alignment skipped\n"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
+// A subject that one query's load throws at (prefetch off) and the scope of another query's batch
+// finds as that query (psiblast reads one query per batch) is described and aligned in that
+// query's report as NCBI's scope gives it, the found query's: not `Unknown`, and its `-html` row
+// does not end the run (`HitLoads::thrown_in`, `HitLoads::describes_thrown_in`), whatever the
+// order of the two reports.
+#[test]
+fn a_subject_found_as_its_reports_query_is_described_where_another_reports_load_throws() {
+    use crate::report::db_subject::{
+        AfterThrow, CallReads, FoundInstead, HitLoads, LookupFailure, PairwiseReads, ParsedSubject,
+        ReportKeys, ReportRead, RunThrow,
+    };
+    let subject = |accession: &[u8], throws: bool| {
+        let subject = ParsedSubject::new(crate::seqid::DeflineSet {
+            deflines: vec![crate::seqid::BlastDefline {
+                title: Some(b"ntitle".to_vec()),
+                ids: vec![crate::seqid::ParsedSeqId::Other(
+                    crate::seqid::model::TextseqId {
+                        accession: Some(accession.to_vec()),
+                        version: Some(1),
+                        ..Default::default()
+                    },
+                )],
+                ..Default::default()
+            }],
+            utf8: false,
+        })
+        .unwrap();
+        Some(Arc::new(if throws {
+            subject.found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(
+                crate::seqdb::tax_files::NO_ACCESSION_INFO,
+            ))))
+        } else {
+            subject
+        }))
+    };
+    // 0 loads, 1 throws where a report loads it.
+    let parsed = vec![subject(b"NM_100000", false), subject(b"NM_100001", true)];
+    let first = tblastx_hit(1);
+    let mut second = tblastx_hit(1);
+    second.hit.s_idx = 1;
+    let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
+        [(0, vec![&first]), (1, vec![&second])]
+            .into_iter()
+            .collect();
+    let titles: rustc_hash::FxHashMap<u32, Vec<u8>> =
+        [(0, b"ntitle".to_vec()), (1, b"ntitle".to_vec())]
+            .into_iter()
+            .collect();
+    let registry = crate::report::formatter_registry::InitConfig::of(Some("blastn"), None).unwrap();
+    let links = Arc::new(crate::report::html_ids::HtmlLinks {
+        registry,
+        db_name: Vec::new(),
+        nucleotide: true,
+        ncbirc: Default::default(),
+    });
+    let report = crate::report::html_ids::HtmlReport::new(&links, []);
+    // The table of the report of `query`, plain or with `-html`.
+    let table = |loads: &HitLoads, query: usize, html: bool| {
+        let mut out = Vec::new();
+        let written = write_blastn_description_table(
+            &mut out,
+            (&keys(&[0, 1]), &own),
+            true,
+            &by_key(&hits),
+            GivenRows::none(),
+            &by_key(&titles),
+            &parsed,
+            &[],
+            false,
+            false,
+            None,
+            &mut crate::report::query_warnings::ReportHooks::new(
+                &mut crate::report::query_warnings::no_places,
+                false,
+            ),
+            html.then_some((&report, AfterThrow::SkipsAlignment { html: true })),
+            loads.in_report(query),
+            None,
+        );
+        (written.is_ok(), String::from_utf8(out).unwrap())
+    };
+    for found in [0, 1] {
+        // Two queries' reports, each of its own batch, read one by one; the scope of the batch of
+        // report `found` finds subject 1 as its query, the other report's load throws.
+        let reads = || {
+            ReportKeys::Pairwise(PairwiseReads {
+                hits: vec![vec![0], vec![1]],
+                described: vec![(0, 0), (1, 0)],
+                aligned: 2,
+            })
+        };
+        let read = |batch| ReportRead {
+            one_by_one: true,
+            batch: Some(batch),
+            prefetch_fails: false,
+        };
+        let call = CallReads {
+            found: [(found, 1)].into_iter().collect(),
+            ..CallReads::default()
+        };
+        let loads = HitLoads::of_call(
+            crate::report::db_subject::LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
+                html: false,
+            })),
+            vec![(read(0), reads()), (read(1), reads())],
+            |key| parsed[key].as_deref(),
+            |_, _| 0,
+            (&call, crate::report::db_subject::NO_HOLDER_LINES),
+        );
+        let other = 1 - found;
+        assert!(loads.thrown(1).is_some(), "found {found}");
+        assert!(loads.thrown_in(found, 1).is_none() && loads.thrown_in(other, 1).is_some());
+        assert!(!loads.describes_thrown_in(found, 1) && loads.describes_thrown_in(other, 1));
+        // The heading and the end of the alignments (`QuerySections::thrown`).
+        assert!(thrown_load(loads.in_report(found), &parsed, 1).is_none());
+        assert!(thrown_load(loads.in_report(other), &parsed, 1).is_some());
+        let (_, plain) = table(&loads, found, false);
+        assert!(plain.contains("\nNM_100001.1 ntitle "), "{plain:?}");
+        assert!(!plain.contains("Unknown"), "{plain:?}");
+        let (_, plain) = table(&loads, other, false);
+        assert!(plain.contains("\nNM_100001.1 Unknown "), "{plain:?}");
+        // With `-html` the other report's row ends the run there; the found query's does not.
+        assert!(table(&loads, found, true).0);
+        assert!(!table(&loads, other, true).0);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2299-2310, 2417-2422
+// Line WQA #2271, review o1r M1: BLASTX's (and RPSTBLASTN's) writer heads a `-subject` Bioseq
+// `lcl|Subject_1` that holds binary definition lines (blast_formatter's `source_shown`,
+// `ParsedSubject::set_binary_lines`) by the branch of the Blast-def-lines, as the other
+// programs' writers do (`SubjectHeading::of_parsed`): `x_PrintDefLine` writes the label
+// `Subject_1` before the title. One without them keeps the heading of a Bioseq without
+// Blast-def-lines, `> s1 subject one`.
+#[test]
+fn a_blastx_subject_bioseq_that_holds_binary_definition_lines_shows_its_subject_id() {
+    let believed = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![crate::seqid::model::ParsedSeqId::Local(
+            crate::seqid::model::ObjectId::Str(b"Subject_1".to_vec()),
+        )],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    // A BLASTX HSP: the query's +1 frame (61 codons from 1), the subject's residues 1 to 61.
+    let mut hit = tblastx_hit(1);
+    hit.hit.query_frame = 1;
+    hit.query_frame = Some(1);
+    hit.subject_frame = None;
+    hit.sum_n = None;
+    (hit.hit.q_start, hit.hit.q_end, hit.hit.query_length) = (1, 183, 300);
+    (hit.hit.s_start, hit.hit.s_end) = (1, 61);
+    let query = BlastpPairwiseQuery {
+        query_name: b"q".to_vec(),
+        query_length: 300,
+        ungapped_karlin: Default::default(),
+        effective_search_space: 1,
+        valid: true,
+        batch_skipped: false,
+    };
+    let report = BlastpPairwiseReport {
+        version: String::new(),
+        database_name: Vec::new(),
+        database_num_sequences: 1,
+        database_total_letters: 400,
+        matrix_name: Some("BLOSUM62".into()),
+        gap_open: 11,
+        gap_extend: 1,
+        word_threshold: 12.0,
+        window_size: 40,
+        gapped_karlin: Default::default(),
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        ancillary: None,
+    };
+    let options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        subject_mapper: false,
+    };
+    let config = PairwiseConfig {
+        program: "blastx".into(),
+        ..PairwiseConfig::default()
+    };
+    let title = &b"s1 subject one"[..];
+    let heading = |binary_lines: bool| {
+        let mut record = crate::report::db_subject::ParsedSubject::of_record(&believed, title);
+        if binary_lines {
+            record.set_binary_lines(true);
+        }
+        assert!(record.shown_as_record());
+        let mut out = Vec::new();
+        write_blastx_pairwise_report(
+            std::slice::from_ref(&hit),
+            &mut out,
+            None,
+            &config,
+            std::slice::from_ref(&query),
+            &[DescriptionLabel::title_only(title.to_vec())],
+            &report,
+            &options,
+            None,
+            &[Some(Arc::new(record))],
+            &[title],
+            FoundRecords::default(),
+            None,
+            None,
+            0,
+            None,
+            None,
+            None,
+            &crate::report::db_subject::HitLoads::default(),
+        )
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        text.lines()
+            .find(|line| line.starts_with('>'))
+            .unwrap_or_else(|| panic!("no heading: {text}"))
+            .to_string()
+    };
+    assert_eq!(heading(true), ">Subject_1 s1 subject one");
+    assert_eq!(heading(false), "> s1 subject one");
 }
 
 /// A BLASTP pairwise report written a window of queries at a time (the rows of a caller that
@@ -1553,7 +2070,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         database_name: b"db".to_vec(),
         database_num_sequences: 1,
         database_total_letters: 180,
-        matrix_name: Some("BLOSUM62".to_string()),
+        matrix_name: Some("BLOSUM62".into()),
         gap_open: 11,
         gap_extend: 1,
         word_threshold: 0.0,
@@ -1577,9 +2094,14 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         html: None,
         section: None,
         unconverted: None,
+        global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        row_ranges: Vec::new(),
+        strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
+        sorted_hits_stand: false,
         rows_nucleotide: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];
@@ -1594,6 +2116,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             &subject_titles,
             &parsed,
             &[],
+            None,
             &report,
             Some(&gapped_k),
             None,
@@ -1646,6 +2169,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
                 &subject_titles,
                 &parsed,
                 &[],
+                None,
                 &crate::report::db_subject::HitLoads::default(),
                 &report,
                 None,
@@ -1741,7 +2265,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         database_name: b"db".to_vec(),
         database_num_sequences: 2,
         database_total_letters: 370,
-        matrix_name: Some("BLOSUM62".to_string()),
+        matrix_name: Some("BLOSUM62".into()),
         gap_open: 11,
         gap_extend: 1,
         word_threshold: 0.0,
@@ -1771,6 +2295,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
             &subject_titles,
             &parsed,
             &[],
+            None,
             &crate::report::db_subject::HitLoads::default(),
             &report,
             None,
@@ -1799,7 +2324,13 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         .to_vec()
     };
     // A `-subject` set: the record's position.
-    let records = write(Some(UnreadableQuery::default()), 1);
+    let records = write(
+        Some(UnreadableQuery {
+            oids: None,
+            program: "PSIBLAST".into(),
+        }),
+        1,
+    );
     assert_eq!(
         lines(&records),
         skipped(["Subject_1", "Subject_1", "Subject_2"])
@@ -1808,6 +2339,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
     let database = write(
         Some(UnreadableQuery {
             oids: Some(Arc::from([45_u32, 481])),
+            program: "PSIBLAST".into(),
         }),
         2,
     );
@@ -1901,7 +2433,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         database_name: b"db".to_vec(),
         database_num_sequences: 3,
         database_total_letters: 555,
-        matrix_name: Some("BLOSUM62".to_string()),
+        matrix_name: Some("BLOSUM62".into()),
         gap_open: 11,
         gap_extend: 1,
         word_threshold: 0.0,
@@ -1929,6 +2461,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         &subject_titles,
         &parsed,
         &[],
+        None,
         &crate::report::db_subject::HitLoads::default(),
         &report,
         None,
@@ -2050,7 +2583,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
         database_name: b"db".to_vec(),
         database_num_sequences: 4,
         database_total_letters: 400,
-        matrix_name: Some("BLOSUM62".to_string()),
+        matrix_name: Some("BLOSUM62".into()),
         gap_open: 11,
         gap_extend: 1,
         word_threshold: 0.0,
@@ -2093,6 +2626,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
             &subject_titles,
             &parsed,
             &[],
+            None,
             &HitLoads::default(),
             &report,
             None,

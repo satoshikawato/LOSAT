@@ -104,8 +104,10 @@ pub(crate) fn option_inputs(args: &BlastxArgs) -> OptionInputs {
     inputs.subject_besthit = args.subject_besthit;
     inputs.max_intron_length = args.max_intron_length;
     inputs.query_gencode = i32::from(args.query_gencode);
-    inputs.imported = args.import.as_ref().map(|run| run.recorded.clone());
-    inputs.application = args.import.as_ref().map(|_| args.app_name());
+    crate::report::archive::read::import::ImportRun::fill_archive_inputs(
+        args.import.as_ref(),
+        &mut inputs,
+    );
     inputs.hitlist_size = hitlist_size;
     inputs.comp_based_stats = i32::from(super::args::composition_mode(
         crate::utils::os_bytes::os_str_bytes(&args.comp_based_stats),
@@ -274,6 +276,10 @@ impl RequestRecord for FastaRecord {
             // The whole record, also when a range cut it (`FastaRecord::archive_letters`).
             letters: self.archive_letters(),
             protein,
+            hist: self
+                .source
+                .as_deref()
+                .is_some_and(crate::blastinput::fasta_reader::RecordSource::hist),
         }
     }
 
@@ -587,6 +593,7 @@ impl import::StrategyArgs for BlastxArgs {
             num_descriptions: self.num_descriptions,
             num_alignments: self.num_alignments,
             formatting: &self.formatting,
+            num_threads: self.num_threads as usize,
         }
     }
 

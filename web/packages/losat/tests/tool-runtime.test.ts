@@ -9,16 +9,17 @@
 // command line replaces it, and the directory goes back to nothing after the run; the share of the input read (`WorkerTool.input`)
 // is told while the run goes on. The directory reads a file's bytes through
 // the `FileReaderSync` that a worker has, which Node lacks: the test gives it Blobs that carry their bytes.
-// A file that comes with the digests of its blocks (`DirectoryFile.blocks`; line WPUB, 2026-12-22): a tool, a check or a search
+// A file that comes with the marks of its blocks (`DirectoryFile.blocks`; line WPUB, 2026-12-22): a tool, a check or a search
 // that did not get the bytes that the page read of it ends with that error, whatever the engine made of the failed read.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { recordKeys } from '../src/domain/dataset.ts';
 import type { DirectoryFile } from '../src/domain/run-files.ts';
 import type { DirectoryFrame, ToolFrame } from '../src/domain/tool-frames.ts';
-import { blockDigest } from '../src/infra/digest.ts';
+import { blockMark } from '../src/infra/block-mark.ts';
 import { EngineStoppedError, ROLE_SUBJECT, type ReactorAbi } from '../src/infra/reactor/abi.ts';
 import { compileReactor } from '../src/infra/reactor/instance.ts';
 import { RunDirectory, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
@@ -51,10 +52,10 @@ const memoryFile = (name: string, contents: Uint8Array | string): DirectoryFile 
 /** The bytes of a block of the files that the page read before the run. */
 const BLOCK = 4096;
 
-/** `name` as the page read it (`contents`), with the digests of its blocks; the disk holds `now`. */
+/** `name` as the page read it (`contents`), with the marks of its blocks; the disk holds `now`. */
 function pageRead(name: string, contents: Uint8Array, now: Uint8Array = contents): DirectoryFile {
-  const digests = Array.from({ length: Math.ceil(contents.length / BLOCK) }, (_, i) => blockDigest(contents.subarray(i * BLOCK, (i + 1) * BLOCK)));
-  return { ...memoryFile(name, now), blocks: { blockBytes: BLOCK, digests } };
+  const marks = Array.from({ length: Math.ceil(contents.length / BLOCK) }, (_, i) => blockMark(contents.subarray(i * BLOCK, (i + 1) * BLOCK)));
+  return { ...memoryFile(name, now), blocks: { blockBytes: BLOCK, marks } };
 }
 
 /** `contents` with the letter at `at` (from its end, below 0) another one. */
@@ -632,7 +633,7 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
   };
   const refusal = (fileName: string) => ({ name: 'RunFileChangedError', fileName, message: `The file ${fileName} is not as the page read it: it was changed, moved or deleted` });
 
-  it('makes the database of a file that comes with the digests of its blocks as of one without, and tells the same share of it read', async () => {
+  it('makes the database of a file that comes with the marks of its blocks as of one without, and tells the same share of it read', async () => {
     // One time for both runs: makeblastdb writes it into its files.
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 22) });
     try {
@@ -723,7 +724,7 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(await worker.validateTool(validateOf(words, [pageRead('g.fa', GENOME), pageRead('wm.ini', registry)]))).toEqual(verdict);
   });
 
-  describe('a search of a database whose files come with the digests of their blocks', () => {
+  describe('a search of a database whose files come with the marks of their blocks', () => {
     let database: Array<{ name: string; bytes: Uint8Array }>;
     beforeAll(async () => {
       const run = posts();
@@ -742,7 +743,7 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
         argv: ['blastn', '-db', 'db', '-query', 'q.fa', '-dust', 'no', '-max_target_seqs', '5', '-outfmt', '0'],
         threads: 1,
         // Pieces of their own for each search: the search takes them.
-        query: { pieces: inputPieces(QUERY), records: [{ id: 'q', length: 90 }], key: 'q' },
+        query: { pieces: inputPieces(QUERY), records: recordKeys([{ id: 'q', length: 90 }]), key: 'q' },
         files,
       }) as WorkerRun;
     const search = async (worker: EngineRuntime, files: DirectoryFile[]) => {
@@ -755,7 +756,7 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
       return { outcome, messages, types: messages.map((message) => message.type) };
     };
 
-    it('gives the output of the same files without digests', async () => {
+    it('gives the output of the same files without marks', async () => {
       const plain = await search(runtime(), database.map((file) => memoryFile(file.name, file.bytes)));
       const checked = await search(runtime(), database.map((file) => pageRead(file.name, file.bytes)));
       expect(checked).toEqual(plain);

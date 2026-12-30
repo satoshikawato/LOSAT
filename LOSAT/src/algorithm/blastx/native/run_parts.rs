@@ -120,8 +120,8 @@ impl RunSetup {
             },
         };
         // An ungapped search's `-matrix` that NCBI's tables do not have is looked for as a file when
-        // NCBI sets up a query batch (`ApplicationSettings::matrix_file`): the first batch is refused
-        // then (`query_setup::matrix_error_message`), and a run without a batch reads no file.
+        // NCBI sets up a query batch (`ApplicationSettings::matrix_file`): each batch reads the file
+        // then (`query_setup::prepare_unit_queries`), and a run without a batch reads none.
         if let Ok(options) = &mut resolution {
             options.find_matrix_file(&settings.matrix_search)?;
         }
@@ -287,84 +287,33 @@ impl OptionHandlers {
     }
 }
 
-/// Open the database of `-db` (`None` without one) once the options are processed: restricted to
-/// the taxid or seqid list `list`, its posts written to `stderr` (and the message log of the BLAST
-/// archive `archive`), its list and statistics noted in the requests of the archive and of the
-/// search strategy `strategy`, and the command line's format `outfmt_bytes` checked against its
-/// report sums.
+/// The database of `-db` (`None` without one), opened once the options are processed as the library
+/// opens it (`local::open_search_database`), here in a slot of the run's own: the run is one search.
 pub(super) fn open_database(
     args: &BlastxArgs,
     settings: &ApplicationSettings,
     list: Option<&crate::seqdb::DbList>,
-    (stderr, archive, strategy): (
+    requests: (
         &mut dyn Write,
         Option<&ArchiveHandle>,
         Option<&StrategyExport>,
     ),
-    program: ProgramName,
-    options: &ResolvedOptions,
+    num_threads: i32,
     outfmt_bytes: &[u8],
 ) -> Result<Option<BlastxDatabase>> {
     let Some(name) = args.database_name() else {
         return Ok(None);
     };
-    let (keeps_scope, separate_xml2) =
-        crate::report::db_subject::FormatThrow::scope_flags(Some(outfmt_bytes));
-    let database = BlastxDatabase::open_restricted(
-        &name,
+    crate::algorithm::blastx::local::open_search_database(
+        &mut crate::algorithm::blastx::database::HeldBlastx::default(),
+        (args, &name),
         settings,
         list,
-        args.db_mask.option().as_ref(),
-        &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive),
-        program,
-    )?
-    .showing_gis(args.show_gis)
-    .after_calls(args.first_query_ordinal > 0)
-    .keeping_scope(
-        keeps_scope,
-        separate_xml2,
-        crate::report::db_subject::FormatThrow::record_keeps_scope(std::iter::once(
-            crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-        )),
-    );
-    // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's own
-    // (`BatchResults::request_space`), and its units read `-dbsize` themselves
-    // (`rps_search::volumes::RpsUnits`): no program of RPS-BLAST takes a list.
-    let rps = options.rpstblastn.is_some();
-    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-    let mt_stop = !rps
-        && crate::algorithm::common::database::ncbi_mt_splits_db(
-            options.num_threads.max(1) as usize,
-            args.mt_mode,
-            database.x_seqdb().total_length(),
-            Some(args.query.as_path()),
-            900_000_000,
-            1_250_000,
-        );
-    let database = database.with_mt_stop_at_negative(mt_stop);
-    crate::algorithm::common::database::note_archive_database_filter(
-        archive,
-        strategy,
-        &args.db_filter,
-        database.list_gis(),
-        database.list_taxids(),
-        &database.statistics(),
-        false,
-        rps || args.searchsp.is_some_and(|space| space != 0),
-        !rps && args.dbsize.is_some_and(|size| size > 0),
-        program.refusal,
-    )?;
-    crate::algorithm::common::database::check_formats_report_sums(
-        || database.pairwise_database(),
-        // The command line's one format fails the call.
-        [(
-            outfmt_bytes,
-            &mut crate::api::local_blast::FormatRefusal::FailsCall,
-        )],
-        program.refusal,
-    )?;
-    Ok(Some(database))
+        requests,
+        num_threads,
+        std::iter::once(outfmt_bytes),
+    )
+    .map(Some)
 }
 
 /// What the BLAST archive of a query batch (outfmt 11) reads of the run: the archive's handle and
@@ -388,7 +337,7 @@ impl ArchiveBatch<'_> {
     /// the query batch `queries` (after `queries_before` queries of the run) before its archive,
     /// as TBLASTN's. The archive writes the finds that `SubjectRecords::resolve` decided, which it
     /// does not check again, but under `-query_loc` a reported pair of a found record keeps LOSAT's
-    /// refusal (item qloc-ownid; a ranged format shows no find, `report::shows_query_bioseqs_in`).
+    /// refusal (item qloc-ownid; a ranged format shows no find, `SeenRun::can_show`).
     /// The command line's one format fails the run (`FormatRefusal::FailsCall`).
     pub(super) fn check_ranged_finds(
         &self,
@@ -461,8 +410,10 @@ impl ArchiveBatch<'_> {
                         options.gapped,
                         // The archive reads no title besides the Seq-aligns' (no prefetch;
                         // RPSTBLASTN still stays `Reports`).
-                        ReportedAsks::of_archive(options),
-                        (&mut *diagnostics, Some(handle)),
+                        (ReportedAsks::of_archive(options), None),
+                        (&mut *diagnostics, Some(handle), &mut |read, diagnostics| {
+                            read.write(diagnostics, Some(handle))
+                        }),
                     )? {
                         None => ReportedSubjects::default(),
                         Some(titles) => ReportedSubjects::for_batch(
@@ -476,7 +427,7 @@ impl ArchiveBatch<'_> {
                             false,
                             false,
                             false,
-                            false,
+                            crate::algorithm::common::database::JoinedHits::default(),
                             false,
                             crate::report::tabular::PrintedIds::default(),
                             false,
@@ -485,11 +436,15 @@ impl ArchiveBatch<'_> {
                                 batch: Some(queries_before),
                                 prefetch_fails: false,
                             },
-                            usize::MAX,
+                            (usize::MAX, false),
                             (crate::report::db_subject::FormatThrow::Unread, None),
                             // The archive writes no table.
                             crate::algorithm::common::database::HolderTables::default(),
-                            &crate::seqid::relation::QueryIndex::default,
+                            &crate::algorithm::common::database::PrefetchQueries::new(
+                                0,
+                                Some(queries_before),
+                                &crate::seqid::relation::QueryIndex::default,
+                            ),
                         )
                         .map_err(reported_error)?,
                     };
@@ -497,11 +452,13 @@ impl ArchiveBatch<'_> {
                         reported.refuse_ids_of_queries(
                             results,
                             options.gapped,
+                            // NCBI cuts no list of the archive.
+                            (usize::MAX, true),
                             (
                                 queries_before,
                                 &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
                             ),
-                            &crate::report::query_bioseq::SeenRun::REFUSED,
+                            &crate::report::query_bioseq::SeenRun::refused(),
                             options.app.name(),
                         )?;
                     }

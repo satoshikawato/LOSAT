@@ -1954,7 +1954,7 @@ impl<S: ResidueStore> RecordState<S> {
         is_aa: bool,
         warn: ReaderWarn<'_>,
     ) -> Result<Vec<u8>, ReadError> {
-        let gap_char = if is_aa { b'X' } else { b'N' };
+        let gap_char = crate::blastinput::fasta_reader::gap_letter(is_aa);
         let residues = self.residues.letters();
         let size = residues.len() as u64;
         let mut new_data = Vec::new();

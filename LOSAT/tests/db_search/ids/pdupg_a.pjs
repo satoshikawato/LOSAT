@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "pdupg_a",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pdupg_a",
+  "number-of-letters": 200,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-24T16:23:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49667,
+  "bytes-to-cache": 298,
+  "files": [
+    "pdupg_a.pdb",
+    "pdupg_a.phr",
+    "pdupg_a.pin",
+    "pdupg_a.pnd",
+    "pdupg_a.pni",
+    "pdupg_a.pog",
+    "pdupg_a.pos",
+    "pdupg_a.pot",
+    "pdupg_a.psq",
+    "pdupg_a.ptf",
+    "pdupg_a.pto"
+  ]
+}

@@ -24,17 +24,15 @@ use std::io::Write;
 
 use anyhow::Result;
 
-use super::args::TblastxMatrix;
 use super::blast_engine::{TblastxHsp, TblastxReportRun};
 use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
 use crate::api::local_blast::{FormatProbe, HspIndex};
-use crate::config::ScoringMatrix;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, QueryCoveragePerHsp, TabularField, TabularHsp, TabularKind,
-    TabularQuery, TabularRows, TabularSpec, TabularWriter,
+    coverage_percent, subject_covered_length, QueryCoveragePerHsp, TabularField, TabularHsp,
+    TabularKind, TabularQuery, TabularRows, TabularSpec, TabularWriter,
 };
 use crate::utils::genetic_code::GeneticCode;
 
@@ -137,11 +135,10 @@ pub(super) fn write_tblastx_tabular(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // `slen` is the length of the subject's Bioseq: the whole record with `-subject_loc` (the
     // XML's `Hit_len`), a database sequence's stored length.
-    let record_length = |s_idx: usize| {
-        run.ranges
-            .subject_placements
-            .length(s_idx, run.subject_letters.length(s_idx))
-    };
+    // The pieces of the run that the lengths read, not the run (which is not `Sync`): the
+    // subjects' lengths are shared (`TabularSubjects::Records`).
+    let (placements, letters) = (&run.ranges.subject_placements, &run.subject_letters);
+    let record_length = move |s_idx: usize| placements.length(s_idx, letters.length(s_idx));
     let lengths: Vec<usize> = match &run.database {
         Some(database) if spec.has(TabularField::SubjectLength) => {
             (0..database.reported.records.len())
@@ -239,17 +236,12 @@ pub(super) fn write_tblastx_tabular(
     let query_code = GeneticCode::from_id(args.query_gencode);
     let db_code = GeneticCode::from_id(args.db_gencode);
     // The positives of the rows: the formatter's `m_ScoringMatrix` (`GetAsciiProteinMatrix` of
-    // `-matrix`). A name without a table stops the search before any report has a hit
-    // (`run_batch_loop`).
-    let matrix = match args.scoring_matrix() {
-        TblastxMatrix::Table(matrix) => matrix,
-        TblastxMatrix::Unknown | TblastxMatrix::Aborts => ScoringMatrix::Blosum62,
-    };
+    // `-matrix`). A name without a table has no hit, so no row.
     let table = TabularWriter::new(
         spec,
         crate::blastinput::app::Program::Tblastx,
         PROGRAM_VERSION,
-        Some(matrix),
+        args.scoring_matrix().table(),
     );
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.
@@ -335,16 +327,10 @@ pub(super) fn write_tblastx_tabular(
         let subject_of =
             |list: &std::ops::Range<usize>| hits[query_hits[list.start]].hit.s_idx as usize;
         let coverage = if needs.qcovs {
-            let parsed = subjects.parsed();
             crate::report::tabular::subject_coverage(
                 &lists,
                 |list| Some(subject_of(list)),
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
-                },
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
-                },
+                subjects.parsed(),
             )
         } else {
             Vec::new()
@@ -369,7 +355,8 @@ pub(super) fn write_tblastx_tabular(
                                 )
                             }),
                     );
-                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs =
+                        coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                     group_qcovs
                 }
                 Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,

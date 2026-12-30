@@ -19,7 +19,7 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { newRuns } from './support/runs';
 import { settle, until } from './support/wait';
@@ -39,6 +39,7 @@ function dataService(): DataService {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `t-${++token}`,
   });
@@ -452,39 +453,35 @@ describe('a tool refused while a part of LOSAT is unavailable', () => {
     expect(draft.state.get().message?.text).toBe('A file named "a.fa.gz" is already added.');
   });
 
-  for (const [when, busy] of [
-    ['the engine runs nothing else', false],
-    ['the engine runs another job', true],
-  ] as const) {
-    it(`asks again once the engine started the run of a press that the form could not check, while ${when}, and waits for no answer to say so`, async () => {
-      const { deps, world, fake } = toolDeps();
-      const draft = new MaskingDraft(deps);
-      const runs = newRuns();
-      // The search form has no problem of its own.
-      const search = { state: new Store({} as DraftState), askAgain: () => Promise.resolve() };
-      new Availability({ draft: search, tools: [draft], runs: runs.state, dataWorkerEnded: never });
-      world.checkDown = true;
-      draft.setFastaPaste('>a\nACGT\n');
-      await until(() => draft.state.get().validation.state === 'unavailable');
-      // The connection comes back before the queue's own check. The run then holds the Engine worker, which answers the
-      // form's check after it.
-      let runEnds = (): void => undefined;
-      world.onQueued = () => {
-        deps.engine.validateTool = (argv) => new Promise<void>((resolve) => (runEnds = resolve)).then(() => fake.validateTool(argv));
-        world.busy = world.started = true;
-        runs.run();
-      };
-      world.busy = busy;
-      expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
-      await until(() => draft.state.get().validation.state === 'checking');
-      // The run is on its way: "Reload the page", which loses its results, does not stand until it ends.
-      expect(draft.unavailable()).toBeUndefined();
-      expect(draft.state.get().message).toBeUndefined();
-      runEnds();
-      await until(() => draft.state.get().validation.state === 'ok');
-      expect(draft.unavailable()).toBeUndefined();
-    });
-  }
+  // While the engine runs nothing, such a press ends at the check that failed (engine-asks.test.ts).
+  it('asks again once the engine started the run of a press that the form could not check, while the engine runs another job, and waits for no answer to say so', async () => {
+    const { deps, world, fake } = toolDeps();
+    const draft = new MaskingDraft(deps);
+    const runs = newRuns();
+    // The search form has no problem of its own.
+    const search = { state: new Store({} as DraftState), askAgain: () => Promise.resolve() };
+    new Availability({ draft: search, tools: [draft], runs: runs.state, dataWorkerEnded: never });
+    world.checkDown = true;
+    draft.setFastaPaste('>a\nACGT\n');
+    await until(() => draft.state.get().validation.state === 'unavailable');
+    // The connection comes back before the queue's own check. The run then holds the Engine worker, which answers the
+    // form's check after it.
+    let runEnds = (): void => undefined;
+    world.onQueued = () => {
+      deps.engine.validateTool = (argv) => new Promise<void>((resolve) => (runEnds = resolve)).then(() => fake.validateTool(argv));
+      world.busy = world.started = true;
+      runs.run();
+    };
+    world.busy = true;
+    expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
+    await until(() => draft.state.get().validation.state === 'checking');
+    // The run is on its way: "Reload the page", which loses its results, does not stand until it ends.
+    expect(draft.unavailable()).toBeUndefined();
+    expect(draft.state.get().message).toBeUndefined();
+    runEnds();
+    await until(() => draft.state.get().validation.state === 'ok');
+    expect(draft.unavailable()).toBeUndefined();
+  });
 });
 
 describe('the message of a press, on the Search tab', () => {
@@ -511,6 +508,8 @@ describe('the message of a press, on the Search tab', () => {
         world.onQueued();
         return { ok: true, runIds: ['run'] };
       },
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher,
       now: () => 0,
       debounceMs: 0,

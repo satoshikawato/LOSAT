@@ -2,19 +2,20 @@
 // (`makeblastdb -in <what -subject reads> -dbtype prot|nucl`, `-out` only when makeblastdb needs it), one database of a
 // Combined subject and none in Separate, the hand-over of "Use as Database (-db)" only for the subject it was made of, and
 // Cancel, Remove and a failed run leaving the form as it was.
-import { gunzipSync, gzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
-import { sha256Hex } from 'losat';
+import { gzipSync } from 'node:zlib';
+import { describe, expect, it, vi } from 'vitest';
+import { blockMark, EngineStoppedError, sha256Hex } from 'losat';
 import type { ProgramId } from 'losat/domain';
-import type { ToolRunOptions, ToolRunResult } from 'losat/ports';
+import { RunFileChangedError, type InputChecker, type ToolRunOptions, type ToolRunResult } from 'losat/ports';
 import { Coordinator, type ToolRequest } from '../../src/application/coordinator';
 import { SearchDraft, subjectForDatabase } from '../../src/application/draft';
-import { changedFileMessage } from '../../src/domain/chosen-file';
 import { SUBJECT_DB_NAME, SubjectDatabase } from '../../src/application/subject-database';
+import { changedFileMessage } from '../../src/domain/chosen-file';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { makeDatabaseWaiting } from '../../src/ui/run-phase';
 import { DiskFile } from './support/disk-file';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
@@ -22,6 +23,17 @@ import { until } from './support/wait';
 
 const PROTEIN = '>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p2 second\nMSTNPKPQRKTKRNTNRRPQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n';
 const NUCLEOTIDE = '>n1\nACGTACGTACGTACGTACGTACGT\n>n2\nGGGCCCAAATTTGGGCCCAAATTT\n';
+
+/** blast_formatter (an output made from a run's archive) waits until the test lets it go. */
+class HeldFormatter extends FakeEngine {
+  release!: () => void;
+  private readonly held = new Promise<void>((resolve) => (this.release = resolve));
+
+  override async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+    if (argv[0] === 'blast_formatter') await this.held;
+    return super.runTool(argv, options);
+  }
+}
 
 /** makeblastdb ends with status 1 and these words on its standard error (or none). */
 class FailingMakeblastdb extends FakeEngine {
@@ -37,17 +49,17 @@ class FailingMakeblastdb extends FakeEngine {
   }
 }
 
-function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, readChunkBytes?: number) {
+function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, checker: InputChecker = new FakeInputChecker()) {
   let token = 0;
   const data = new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
+    checker,
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
     ...(maxInputBytes === undefined ? {} : { maxInputBytes }),
-    ...(readChunkBytes === undefined ? {} : { readChunkBytes }),
   });
   let id = 0;
   const coordinator = new Coordinator({
@@ -62,6 +74,8 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, re
     engine,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
     now: () => 0,
     debounceMs: 0,
@@ -101,9 +115,9 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, re
     },
     runs: runState,
     describeTool: (tool) => engine.describeTool(tool),
-    enqueueTool: (request) => {
+    enqueueTool: (request, onQueued) => {
       requests.push(request);
-      const queued = coordinator.enqueueTool(request);
+      const queued = coordinator.enqueueTool(request, onQueued);
       hooks.onEnqueue?.();
       return queued;
     },
@@ -114,6 +128,14 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, re
   const activeSubs = () => ({ draft: draftSubs, runs: runSubs });
   return { draft, data, coordinator, service, requests, hooks, activeSubs };
 }
+
+/** The user's file in the request, with the mark of its one block (DataService: a .gz that was unpacked has blocks of 1 MiB). */
+const chosen = async (file: File, blockMiB = 8) => ({
+  name: file.name,
+  file,
+  blocks: { blockBytes: blockMiB * 1024 * 1024, marks: [blockMark(new Uint8Array(await file.arrayBuffer()))] },
+  origin: { kind: 'picked' },
+});
 
 /** The subject of `program` from `inputs` (pasted text or files), read and accepted. */
 async function subjectOf(ctx: ReturnType<typeof setup>, program: ProgramId, inputs: string | readonly File[]): Promise<void> {
@@ -129,6 +151,33 @@ const runOf = (ctx: ReturnType<typeof setup>, runId: string) => ctx.coordinator.
 /** The run of the request that `Make database` queued last. */
 const lastRunId = (ctx: ReturnType<typeof setup>) => ctx.coordinator.state.get().runs.at(-1)!.snapshot.runId;
 const offerOf = (ctx: ReturnType<typeof setup>) => subjectForDatabase(ctx.draft.state.get());
+/** What MakeDatabase.vue says that the job waits for (makeDatabaseWaiting), from the state that the job gives the page. */
+const waitingWords = (ctx: ReturnType<typeof setup>) => {
+  const job = ctx.service.state.get();
+  return job.status === 'making' ? makeDatabaseWaiting(job, ctx.service.runs.get()) : undefined;
+};
+/**
+ * Every line that MakeDatabase.vue shows while the job makes its database, from the press on, in order and once each time it
+ * changes: what it waits for, else "Making the database". Read as the page reads it: after a change of the job or of the
+ * coordinator's state, once the step that made it has ended (Vue updates the page in a microtask).
+ */
+function linesShown(ctx: ReturnType<typeof setup>): { readonly lines: readonly string[]; readonly stop: () => void } {
+  const lines: string[] = [];
+  let due = false;
+  const read = () => {
+    due = false;
+    if (ctx.service.state.get().status !== 'making') return;
+    const line = waitingWords(ctx) ?? 'Making the database';
+    if (lines.at(-1) !== line) lines.push(line);
+  };
+  const look = () => {
+    if (due) return;
+    due = true;
+    queueMicrotask(read);
+  };
+  const stops = [ctx.service.state.subscribe(look), ctx.coordinator.state.subscribe(look)];
+  return { lines, stop: () => stops.forEach((stop) => stop()) };
+}
 const expectNoSubs = (ctx: ReturnType<typeof setup>) => expect(ctx.activeSubs()).toEqual({ draft: 0, runs: 0 });
 const expectIdle = (ctx: ReturnType<typeof setup>) => expect(ctx.service.state.get()).toEqual({ status: 'idle' });
 const expectFasta = (ctx: ReturnType<typeof setup>) => expect(ctx.draft.state.get().subjectSource).toBe('fasta');
@@ -164,16 +213,14 @@ describe('Make database: the makeblastdb request', () => {
     await subjectOf(ctx, 'blastp', [plain]);
     await ctx.service.make();
     expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', 'pdbaa', '-dbtype', 'prot']);
-    expect(ctx.requests[0]!.directory).toEqual([{ name: 'pdbaa', file: plain, asRead: { file: plain, sourceId: expect.any(String), blocks: expect.anything() }, origin: { kind: 'picked' } }]);
-    expect(await textOf(ctx.requests[0]!.directory[0]!.file)).toBe(PROTEIN);
+    expect(ctx.requests[0]!.directory).toEqual([await chosen(plain)]);
 
     const gz = new File([gzipSync(PROTEIN)], 'prot.fa.gz');
     const zipped = setup();
     await subjectOf(zipped, 'blastp', [gz]);
     await zipped.service.make();
     expect(zipped.requests[0]!.argv).toEqual(['makeblastdb', '-in', 'prot.fa.gz', '-dbtype', 'prot']);
-    const given = zipped.requests[0]!.directory[0]!.file;
-    expect([(given as File).name, gunzipSync(new Uint8Array(await given.arrayBuffer())).toString()]).toEqual(['prot.fa.gz', PROTEIN]);
+    expect(zipped.requests[0]!.directory[0]!.file).toBe(gz);
 
     const spaced = new File([PROTEIN], 'my prot.fa', { type: 'text/plain' });
     const named = setup();
@@ -191,16 +238,40 @@ describe('Make database: the makeblastdb request', () => {
       ctx.draft.addFiles('subject', [given]);
       await ctx.draft.idle();
       expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ status: 'failed', tooLarge: true, name: given.name });
-      const { sourceId } = ctx.draft.state.get().subject.sources[0]!;
-      expect(sourceId).toBeDefined();
-      expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', sourceId, excluded: [] }] });
+      expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
       expect(await ctx.service.make()).toBe(true);
       expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', given.name, '-dbtype', 'prot']);
-      // The page reads none of it at the press: beside the run, its source's reader reads it again (Firefox cuts its parts at the
-      // size of the choice), and keeps that it was found changed.
-      expect(ctx.requests[0]!.directory).toEqual([{ name: given.name, file: given, asRead: { file: given, sourceId }, origin: { kind: 'picked' } }]);
+      expect(ctx.requests[0]!.directory).toEqual([await chosen(given)]);
       expect(ctx.draft.state.get().subjectSource).toBe('database');
       expectNoSubs(ctx);
+      // Not beside another input: one database is not made of both.
+      ctx.draft.setSubjectSource('fasta');
+      ctx.draft.addFiles('subject', [new File(['>s\nM\n'], 'small.fa')]);
+      await ctx.draft.idle();
+      expect(offerOf(ctx)).toBeUndefined();
+    }
+  });
+
+  // The records of such a subject were read, but the engine cannot hold them to search them: makeblastdb needs far less.
+  it('makes a database of a subject whose check ran out of memory: of the file itself, or of the records left in', async () => {
+    for (const [given, blockMiB] of [
+      [new File([PROTEIN], 'prot.fa'), 8],
+      [new File([gzipSync(PROTEIN)], 'prot.fa.gz'), 1],
+    ] as const) {
+      const ctx = setup(new FakeEngine(), undefined, { check: () => Promise.reject(new EngineStoppedError('full', { outOfMemory: true })) });
+      ctx.draft.setProgram('blastp');
+      ctx.draft.addFiles('subject', [given]);
+      await ctx.draft.idle();
+      expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ status: 'ready', check: { state: 'error', tooLarge: true } });
+      expect(offerOf(ctx)).toMatchObject({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
+      expect(await ctx.service.make()).toBe(true);
+      expect(ctx.requests[0]!.directory).toEqual([await chosen(given, blockMiB)]);
+      expect(ctx.draft.state.get().subjectSource).toBe('database');
+      ctx.draft.setSubjectSource('fasta');
+      ctx.draft.setIncluded('subject', 'file-1', [0], false);
+      await ctx.draft.idle();
+      expect(await ctx.service.make()).toBe(true);
+      expect(await ctx.requests[1]!.directory![0]!.file.text()).toBe(PROTEIN.slice(PROTEIN.indexOf('>p2')));
       // Not beside another input: one database is not made of both.
       ctx.draft.setSubjectSource('fasta');
       ctx.draft.addFiles('subject', [new File(['>s\nM\n'], 'small.fa')]);
@@ -435,6 +506,26 @@ describe('Make database: the hand-over', () => {
     expectNoSubs(ctx);
   });
 
+  it('superseding make() while the coordinator queues the request leaves nothing of the first job watching the runs', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    let second: Promise<boolean> | undefined;
+    // The second press comes after the first job has handed its request over and before the coordinator queues it: the first
+    // job is replaced before its run gets an id.
+    ctx.hooks.onEnqueue = () => {
+      delete ctx.hooks.onEnqueue;
+      second = ctx.service.make();
+    };
+    const first = ctx.service.make();
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(ctx.requests).toHaveLength(2);
+    // The first run goes on as an ordinary run, unwatched.
+    const firstRunId = ctx.coordinator.state.get().runs[0]!.snapshot.runId;
+    expect((await runEnd(ctx.coordinator, firstRunId)).status).toBe('completed');
+    expectNoSubs(ctx);
+  });
+
   it('Remove on the input cancels the run', async () => {
     const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
     await subjectOf(ctx, 'blastp', PROTEIN);
@@ -450,6 +541,16 @@ describe('Make database: the hand-over', () => {
     expectIdleFasta(ctx);
   });
 
+  it('says only that it makes the database while nothing else has the engine, never that it waits for its own run', async () => {
+    const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const shown = linesShown(ctx);
+    expect(await ctx.service.make()).toBe(true);
+    shown.stop();
+    expect(shown.lines).toEqual(['Making the database']);
+    expect(ctx.draft.state.get().database.selected).toBe('run1/subject.fa');
+  });
+
   it('says which run it waits for while another runs', async () => {
     const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
     await subjectOf(ctx, 'blastp', PROTEIN);
@@ -459,13 +560,68 @@ describe('Make database: the hand-over', () => {
       argv: ['makeblastdb', '-in', 'other.fa', '-dbtype', 'prot'],
       directory: [{ name: 'other.fa', file: new Blob([PROTEIN]), origin: { kind: 'pasted' } }],
     });
+    const shown = linesShown(ctx);
     const made = ctx.service.make();
     await until(() => {
       const state = ctx.service.state.get();
-      return state.status === 'making' && state.waitingFor === 1;
+      return state.status === 'making' && state.queued === true;
     });
+    // From the press, also while the job reads the subject before its run is queued.
+    expect(shown.lines).toEqual(['Waiting for run 1']);
     expect(await made).toBe(true);
+    shown.stop();
     expect(runOf(ctx, first.runId!)?.status).toBe('completed');
+    expect(ctx.draft.state.get().database.selected).toBe('run2/subject.fa');
+  });
+
+  it('says that it waits for the self-test while the self-test has the engine, and makes the database when it has ended', async () => {
+    const ctx = setup();
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    const selfTest = ctx.coordinator.withEngine(new AbortController(), async (onStart) => {
+      onStart();
+      await ended;
+    });
+    const shown = linesShown(ctx);
+    const made = ctx.service.make();
+    await until(() => {
+      const state = ctx.service.state.get();
+      return state.status === 'making' && state.runId !== undefined;
+    });
+    // Before, only a run ahead was looked for: none is, so the page said "Making the database…" while the self-test searched.
+    expect(ctx.service.state.get()).toMatchObject({ status: 'making', queued: true });
+    // From the press: the words came only once the run was queued, after "Making the database…" while the job read the subject.
+    expect(shown.lines).toEqual(['Waiting for the self-test']);
+    shown.stop();
+    end();
+    expect(await selfTest).toBe(true);
+    expect(await made).toBe(true);
+    expect(ctx.service.state.get()).toEqual({ status: 'idle' });
+    expect(ctx.draft.state.get().database.selected).toBe('run1/subject.fa');
+  });
+
+  it("says that it waits for an output being made from a run's archive, and makes the database when the output is made", async () => {
+    const engine = new HeldFormatter();
+    const ctx = setup(engine);
+    const search = (await ctx.coordinator.enqueue({ program: 'blastp', query: { text: '>q\nMKVLAAGIVGLLLAAACSSQ\n' }, subject: { text: '>s\nMKVLAAGIVGLLLAAACSSQ\n' }, parameters: [], requestedThreads: 'auto' })).runId!;
+    expect((await runEnd(ctx.coordinator, search)).status).toBe('completed');
+    const output = ctx.coordinator.format(search, '5');
+    await until(() => (ctx.coordinator.state.get().formats ?? []).some((job) => job.startedAt !== undefined));
+    await subjectOf(ctx, 'blastp', PROTEIN);
+    const shown = linesShown(ctx);
+    const made = ctx.service.make();
+    await until(() => {
+      const state = ctx.service.state.get();
+      return state.status === 'making' && state.runId !== undefined;
+    });
+    // Before, only a run ahead was looked for: none is, so the page said "Making the database…" while the output was made.
+    expect(ctx.service.state.get()).toMatchObject({ status: 'making', queued: true });
+    expect(shown.lines).toEqual(['Waiting for outfmt 5 of run 1']);
+    shown.stop();
+    engine.release();
+    expect((await output).kind).toBe('made');
+    expect(await made).toBe(true);
     expect(ctx.draft.state.get().database.selected).toBe('run2/subject.fa');
   });
 });
@@ -487,100 +643,6 @@ describe('Make database: a failed run', () => {
     await subjectOf(ctx, 'blastp', PROTEIN);
     expect(await ctx.service.make()).toBe(false);
     expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: 'Exit status 1' });
-    expectNoSubs(ctx);
-  });
-
-  it.each([
-    ['the same names, lengths and size', (text: string) => text.replace('MKVLAAG', 'MSTNPKP')],
-    ['one more record', (text: string) => `${text}>p4\nMKVLAAG\n`],
-  ])('makes none of a file that changed on the disk: %s', async (_, edit) => {
-    for (const [name, content, changed] of [
-      ['prots.fa', PROTEIN, edit(PROTEIN)],
-      ['prots.fa.gz', gzipSync(PROTEIN), gzipSync(edit(PROTEIN))],
-    ] as const) {
-      const ctx = setup();
-      const file = new DiskFile(content, name);
-      await subjectOf(ctx, 'blastp', [file]);
-      file.now = changed;
-      expect(await ctx.service.make()).toBe(false);
-      expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage(name, 'card') });
-      expect(ctx.requests).toHaveLength(0);
-      expectFasta(ctx);
-      expectNoSubs(ctx);
-    }
-  });
-
-  it('makes none of a file that changes while its run waits, and says so on the card', async () => {
-    const ctx = setup();
-    const file = new DiskFile(PROTEIN, 'prots.fa');
-    await subjectOf(ctx, 'blastp', [file]);
-    ctx.hooks.onEnqueue = () => (file.now = `${PROTEIN}>p4\nMKVLAAG\n`);
-    expect(await ctx.service.make()).toBe(false);
-    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('prots.fa', 'card') });
-    expect(runOf(ctx, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: changedFileMessage('prots.fa', 'card') } });
-    expectFasta(ctx);
-    expectNoSubs(ctx);
-  });
-
-  it('makes none of a file too large to search that grows while its run waits (Firefox), and says so on the card', async () => {
-    const ctx = setup(new FakeEngine(), PROTEIN.length - 1);
-    const file = new DiskFile(PROTEIN, 'prots.fa');
-    ctx.draft.setProgram('blastp');
-    ctx.draft.addFiles('subject', [file]);
-    await ctx.draft.idle();
-    expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ tooLarge: true });
-    ctx.hooks.onEnqueue = () => (file.now = `${PROTEIN}>p4\nMKVLAAG\n`);
-    expect(await ctx.service.make()).toBe(false);
-    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('prots.fa', 'card') });
-    expect(runOf(ctx, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: changedFileMessage('prots.fa', 'card') } });
-    expectFasta(ctx);
-    expectNoSubs(ctx);
-  });
-
-  // A file found changed stays refused until it is chosen again, in every browser: the one too large to search too, whose
-  // source the page keeps for that.
-  type Content = string | Uint8Array;
-  it.each([
-    ['grows, and its length is put back (Firefox)', (file: DiskFile, grown: Content) => (file.now = grown), (file: DiskFile, content: Content) => (file.now = content)],
-    ['is refused by the browser, then read again (Chromium, WebKit)', (file: DiskFile) => (file.refuse = 'all'), (file: DiskFile) => (file.refuse = 'no')],
-  ])('makes none of a file too large to search that %s, until it is chosen again', async (_, change, undo) => {
-    for (const [name, content, grown] of [
-      ['prots.fa', PROTEIN, `${PROTEIN}>p4\nMKVLAAG\n`],
-      ['prots.fa.gz', gzipSync(PROTEIN), gzipSync(`${PROTEIN}>p4\nMKVLAAG\n`)],
-    ] as const) {
-      const ctx = setup(new FakeEngine(), PROTEIN.length - 1);
-      const file = new DiskFile(content, name);
-      ctx.draft.setProgram('blastp');
-      ctx.draft.addFiles('subject', [file]);
-      await ctx.draft.idle();
-      expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ tooLarge: true });
-      change(file, grown);
-      expect(await ctx.service.make()).toBe(false);
-      undo(file, content);
-      expect(await ctx.service.make()).toBe(false);
-      expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage(name, 'card') });
-      // Chosen again, it is a new file: its database is made.
-      ctx.draft.removeSource('subject', ctx.draft.state.get().subject.sources[0]!.key);
-      ctx.draft.addFiles('subject', [new DiskFile(content, name)]);
-      await ctx.draft.idle();
-      expect(await ctx.service.make()).toBe(true);
-      expectNoSubs(ctx);
-    }
-  });
-
-  it('makes none of a file with a record left out that grew on the disk (Firefox cuts its blocks at the size of the choice)', async () => {
-    const ctx = setup(new FakeEngine(), undefined, 16);
-    const file = new DiskFile(PROTEIN, 'prots.fa');
-    await subjectOf(ctx, 'blastp', [file]);
-    ctx.draft.setIncluded('subject', ctx.draft.state.get().subject.sources[0]!.key, [1], false);
-    await ctx.draft.idle();
-    file.now = `${PROTEIN}>p4\nMKVLAAG\n`;
-    expect(await ctx.service.make()).toBe(false);
-    // subject.fa holds the records that were read, and the file is read whole beside the run.
-    expect(await textOf(ctx.requests[0]!.directory[0]!.file)).toBe('>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n');
-    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('prots.fa', 'card') });
-    expect(runOf(ctx, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: changedFileMessage('prots.fa', 'card') } });
-    expectFasta(ctx);
     expectNoSubs(ctx);
   });
 
@@ -615,5 +677,75 @@ describe('SearchDraft.subjectDatabaseInput', () => {
     const { name, file } = await input;
     expect(name).toBe('subject.fa');
     expect(await textOf(file)).toBe(PROTEIN);
+  });
+
+  it('gives the subject that was searched, built once, and refuses it once one of its files changed on the disk', async () => {
+    const ctx = setup();
+    const file = new DiskFile('>z\nMKVLAAGI\n', 'b.fa');
+    ctx.draft.setPaste('query', PROTEIN);
+    await subjectOf(ctx, 'blastp', [new File([PROTEIN], 'a.fa'), file]);
+    expect(await ctx.draft.submit()).toMatchObject({ ok: true });
+    ctx.data.buildRunInput = () => Promise.reject(new Error('The requested file could not be read'));
+    const input = () => ctx.draft.subjectDatabaseInput(subjectForDatabase(ctx.draft.state.get())!);
+    const made = await input();
+    expect(made.name).toBe('subject.fa');
+    expect(await textOf(made.file)).toBe(`${PROTEIN}>z\nMKVLAAGI\n`);
+    file.now = '>z\nMKVLAAGI\n>y\nMKV\n';
+    await expect(input()).rejects.toThrow(changedFileMessage('b.fa', 'card'));
+  });
+});
+
+describe('a FASTA file that changes on the disk after it was chosen', () => {
+  const EDITS = { edited: PROTEIN.replace('MKVLAAG', 'GGGLAAG'), longer: `${PROTEIN}>p4\nMKV\n`, shorter: '>p1 first\nMKV\n' };
+
+  it.each(Object.entries(EDITS))('is not searched by a second "Run LOSAT" either (%s), and is again once it is as it was', async (_, text) => {
+    const ctx = setup();
+    const file = new DiskFile(PROTEIN, 's.fa');
+    ctx.draft.setPaste('query', PROTEIN);
+    await subjectOf(ctx, 'blastp', [file]);
+    const built = vi.spyOn(ctx.data, 'buildRunInput');
+    expect(await ctx.draft.submit()).toMatchObject({ ok: true });
+    file.now = text;
+    expect(await ctx.draft.submit()).toMatchObject({ ok: false, message: `Subject FASTA: ${changedFileMessage('s.fa', 'card')}` });
+    file.now = PROTEIN;
+    expect(await ctx.draft.submit()).toMatchObject({ ok: true });
+    // Its bytes are built once for the session: the later presses read the file to compare it.
+    expect(built).toHaveBeenCalledTimes(2);
+  });
+
+  it('is read again once for all the searches of a press', async () => {
+    const ctx = setup();
+    ctx.draft.setMode('query', 'separate');
+    ctx.draft.addFiles('query', [new File([PROTEIN], 'a.fa'), new File([PROTEIN], 'b.fa')]);
+    await subjectOf(ctx, 'blastp', [new DiskFile(PROTEIN, 's.fa')]);
+    const first = await ctx.draft.submit();
+    expect(first).toMatchObject({ ok: true, runIds: { length: 2 } });
+    const read = vi.spyOn(ctx.data, 'unchanged');
+    expect(await ctx.draft.submit()).toMatchObject({ ok: true });
+    // The two queries and the subject.
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(Object.entries(EDITS))('is made no database of (%s)', async (_, text) => {
+    const ctx = setup();
+    const file = new DiskFile(PROTEIN, 's.fa');
+    await subjectOf(ctx, 'blastp', [file]);
+    file.now = text;
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('s.fa', 'card') });
+    expect(ctx.requests).toEqual([]);
+    file.now = PROTEIN;
+    expect(await ctx.service.make()).toBe(true);
+    expect(ctx.requests[0]!.directory[0]!.blocks?.marks).toEqual([blockMark(new TextEncoder().encode(PROTEIN))]);
+  });
+
+  it.each(['validateTool', 'runTool'] as const)('is made no database of where the engine finds it changed (%s)', async (call) => {
+    const engine = new FakeEngine();
+    const ctx = setup(engine);
+    await subjectOf(ctx, 'blastp', [new DiskFile(PROTEIN, 's.fa')]);
+    const given = vi.spyOn(engine, call).mockRejectedValue(new RunFileChangedError('s.fa'));
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('s.fa', 'card') });
+    expect(given.mock.calls[0]![1]).toMatchObject({ directory: [{ name: 's.fa', blocks: { marks: [blockMark(new TextEncoder().encode(PROTEIN))] } }] });
   });
 });

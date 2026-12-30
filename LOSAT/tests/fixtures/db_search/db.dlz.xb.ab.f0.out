@@ -1,0 +1,175 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+
+
+Conserved Domain Database: dm2
+           3 sequences; 60 total letters
+
+Database: pc
+           2 sequences; 41 total letters
+
+Results from domain search
+
+
+Query= qa query A
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC_A dm2 A                                                          44.5    1e-14
+
+
+>1ABC_A dm2 A
+Length=22
+
+ Score = 44.5 bits (106),  Expect = 1e-14, Method: Composition-based stats.
+ Identities = 22/22 (100%), Positives = 22/22 (100%), Gaps = 0/22 (0%)
+
+Query  1   IVLARIDDRLIHGQVATTWTKE  22
+           IVLARIDDRLIHGQVATTWTKE
+Sbjct  1   IVLARIDDRLIHGQVATTWTKE  22
+
+
+
+Lambda      K        H        a         alpha
+   0.322    0.139    0.432    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1440
+
+
+Query= qa query A
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+2xyz_B pc lower mol, IVLAR seq                                        40.5    5e-13
+
+
+>2xyz_B pc lower mol, IVLAR seq
+Length=22
+
+ Score = 40.5 bits (94),  Expect = 5e-13, Method: Composition-based stats.
+ Identities = 22/22 (100%), Positives = 22/22 (100%), Gaps = 0/22 (0%)
+
+Query  1   IVLARIDDRLIHGQVATTWTKE  22
+           IVLARIDDRLIHGQVATTWTKE
+Sbjct  1   IVLARIDDRLIHGQVATTWTKE  22
+
+
+
+Lambda      K        H        a         alpha
+   0.320    0.165    0.697    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0505    0.140     1.90     42.6     43.6 
+
+Effective search space used: 984
+Results from domain search
+
+
+Query= zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+2XYZ_B dm2 2XYZ B                                                     37.0    1e-11
+
+
+>2XYZ_B dm2 2XYZ B
+Length=18
+
+ Score = 37.0 bits (87),  Expect = 1e-11, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.140    0.491    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1440
+
+
+Query= zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pco pc other                                                          34.0    2e-10
+
+
+>pco pc other
+Length=19
+
+ Score = 34.0 bits (77),  Expect = 2e-10, Method: Composition-based stats.
+ Identities = 19/19 (100%), Positives = 19/19 (100%), Gaps = 0/19 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHK  19
+           KTPAIRLLDKAKIPYELHK
+Sbjct  1   KTPAIRLLDKAKIPYELHK  19
+
+
+
+Lambda      K        H        a         alpha
+   0.312    0.165    0.585    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0506    0.140     1.90     42.6     43.6 
+
+Effective search space used: 984
+
+
+Conserved Domain  Database: dm2
+    Posted date:  Dec 5, 2026  6:15 AM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+  Database: pc
+    Posted date:  Dec 5, 2026  10:04 AM
+  Number of letters in database: 41
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -449,6 +449,7 @@ fn parse_tblastx_args(
         one_query_batch: false,
         batch_scope: None,
         matrix_file: None,
+        matrix_search: None,
         command_line: None,
     };
 
@@ -591,6 +592,7 @@ fn parse_blastp_args(
         gap_trigger: None,
         sum_stats: false,
         first_query_ordinal: 0,
+        one_query_batch: false,
         batch_scope: None,
         psiblast_pssm: None,
         formatting: Default::default(),

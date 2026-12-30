@@ -1,6 +1,6 @@
 //! BLASTX's memory at many threads: the diagonal tables of the pool's workers kept one per thread
 //! (`LOSAT_X_BXDIAGKEEP`), and at most K query batches or chunks searched at a time
-//! (`LOSAT_X_BXUNITCAP[=K]`). Both are in the strict set (on unless `=0` or `LOSAT_X_DEFAULT=0`);
+//! (`LOSAT_X_BXUNITCAP[=K]`). Both are in the strict set (on unless `=0`);
 //! the third part, the lookup tables' neighbour lists shared by all threads and their vectors
 //! kept between builds, was `LOSAT_X_BXLUTPOOL` (graduated 2026-10-27, no variable;
 //! `tblastx/lookup/x_lut_direct.rs`).
@@ -196,30 +196,26 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-/// No NCBI counterpart: whether `LOSAT_X_BXDIAGKEEP` is on.
-fn diag_keep_on() -> bool {
+/// No NCBI counterpart: whether the pool's workers keep one diagonal table per thread
+/// (`LOSAT_X_BXDIAGKEEP`, on unless `=0`; module comment), and so may run on a table another chunk
+/// or batch used. No rule of its own: the places that keep tables (the subject flow, `run` and
+/// `run_chunks` of `x_subject_flow.rs`, and the cap's chunk tasks, `chunk_subjects_on_pool`) run
+/// only where `x_subject_flow::offsets_stay_below_2_30` holds (`x_subject_flow::fits`,
+/// `keeps_tables`).
+pub(crate) fn diag_keep() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXDIAGKEEP"))
 }
 
-/// No NCBI counterpart: `diag_keep`'s rule, without recording a side.
+/// No NCBI counterpart: whether `LOSAT_X_BXUNITCAP`'s units may keep tables: the workers keep them
+/// (`diag_keep`) and no diagonal offset passes 2^30 (`x_subject_flow::offsets_stay_below_2_30`, the
+/// bound the subject flow requires; the cap's chunk tasks run on kept tables).
 fn keeps_tables(options: &ResolvedOptions, subjects: Subjects<'_>) -> bool {
-    diag_keep_on()
+    diag_keep()
         && super::x_subject_flow::offsets_stay_below_2_30(
             options.window_size,
             subjects.longest_length(),
         )
-}
-
-/// No NCBI counterpart: whether the pool's workers keep one diagonal table per thread
-/// (`LOSAT_X_BXDIAGKEEP`, module comment), and so may run on a table another chunk or batch used.
-pub(crate) fn diag_keep(options: &ResolvedOptions, subjects: Subjects<'_>) -> bool {
-    if !diag_keep_on() {
-        return false;
-    }
-    let own = keeps_tables(options, subjects);
-    crate::utils::xreach::x_reach!("LOSAT_X_BXDIAGKEEP", own);
-    own
 }
 
 /// No NCBI counterpart: the built-in K of `LOSAT_X_BXUNITCAP` (units searched at a time).
@@ -534,13 +530,12 @@ pub(crate) fn build_parts(
     parts
 }
 
-/// No NCBI counterpart (scheduling only, `LOSAT_X_BXBUILDPAR`): the parts of the first chunk's lookup
-/// table in the flow across chunks (`LOSAT_X_BXCHUNKCROSS`, `x_subject_flow::run_chunks`), built
-/// before the helpers start: one per thread (at most `X_MOST_PARTS` = 8, `x_lut_direct.rs`). Outside
-/// the capped batch flow the other threads of the pool are idle then; inside it they may be
-/// searching other batches, so the caller builds the parts they do not claim, and the scope's wait
-/// at the end may run another batch's work first (time only: nothing there waits for this
-/// setup). The later chunks' tables are built on one thread.
+/// No NCBI counterpart (scheduling only, `LOSAT_X_BXBUILDPAR`): the parts of each chunk's lookup
+/// table in the flow across chunks (`LOSAT_X_BXCHUNKFLOW`, `x_subject_flow::run_chunks`): one per
+/// thread (the direct builder of word sizes 2 and 3 at most `X_MOST_PARTS` = 8, `x_lut_direct.rs`).
+/// Each chunk's table is built when the loop's thread reaches the chunk, its parts taken by that
+/// thread and by the flow's helpers that wait for the chunk's setup (`XBuildBoard`,
+/// `x_clut_par.rs`); the loop's thread builds the parts nobody else takes.
 pub(crate) fn cross_build_parts(pool: &crate::utils::threading::SearchPool<'_>) -> usize {
     if !build_par_on() {
         return 1;
@@ -724,7 +719,10 @@ impl XDiagSlot {
 // subject whose `finish_subject` did not run) is dropped, not kept.
 impl Drop for XDiagSlot {
     fn drop(&mut self) {
-        if let Some(table) = self.table.take() {
+        if let Some(mut table) = self.table.take() {
+            // The gapped stage's scratch ends with the unit's preliminary search, as NCBI's
+            // `BlastGapAlignStruct` does: the thread does not hold it through the traceback.
+            table.x_gapped = None;
             if !std::thread::panicking() {
                 let _ = X_DIAG.try_with(|kept| *kept.borrow_mut() = Some(table));
             }
@@ -752,16 +750,23 @@ impl XScratch<'_> {
     }
 }
 
+// No NCBI counterpart: buffer reuse only.
+/// The scratches of the gapped stage that wait for a task (`chunk_subjects_on_pool`).
+pub(super) type XGappedSpare =
+    std::sync::Mutex<Vec<Option<Box<crate::algorithm::blastx::preliminary::XGapped>>>>;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 // NCBI scans a chunk's subjects one after another on one diagonal table. Here they are tasks of
 // consecutive subjects on the pool, each task on its thread's table (module comment: the table's
 // history does not change a subject's computation), and the results are kept in subject order.
 /// `search::x_compute_chunk`'s subject loop as tasks of `k` consecutive subjects on the pool
 /// (`LOSAT_X_BXUNITCAP`, `chunk_unit_cap`): the subjects with something for the sink, in subject
-/// order, or the error of the first subject that failed.
+/// order, or the error of the first subject that failed. `spare` holds the scratches of the gapped
+/// stage that no task has now, for the tasks of all the split query's chunks: a task takes one and
+/// gives it back, so there are at most as many as threads.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn chunk_subjects_on_pool(
-    k: usize,
+    (k, spare): (usize, &XGappedSpare),
     subjects: Subjects<'_>,
     batch: &PreparedQueryBatch,
     params: &[ContextParameters],
@@ -771,8 +776,7 @@ pub(super) fn chunk_subjects_on_pool(
     x_containment: bool,
 ) -> Result<Vec<(usize, SubjectComputation)>> {
     use rayon::prelude::*;
-    // The cap acts only where the workers keep their tables (`unit_cap`).
-    crate::utils::xreach::x_reach!("LOSAT_X_BXDIAGKEEP", true);
+    // The cap acts only where the workers keep their tables (`unit_cap`, `keeps_tables`).
     let last = batch.contexts.last().expect("BLASTX contexts");
     let length = last.offset + last.length;
     let n = subjects.len();
@@ -790,6 +794,11 @@ pub(super) fn chunk_subjects_on_pool(
             let subjects = subjects.x_with_block(block.as_ref());
             let mut slot = XDiagSlot::new(length, options.window_size);
             let table = slot.get()?;
+            table.x_gapped = spare
+                .lock()
+                .expect("no panic under this lock")
+                .pop()
+                .flatten();
             let mut kept = Vec::new();
             for oid in first..end {
                 let computed = compute_subject_any(
@@ -806,6 +815,14 @@ pub(super) fn chunk_subjects_on_pool(
                 if !computed.is_empty() {
                     kept.push((oid, computed));
                 }
+            }
+            // Back before the slot ends: the slot drops a scratch that is still in the table.
+            let scratch = table.x_gapped.take();
+            if scratch.is_some() {
+                spare
+                    .lock()
+                    .expect("no panic under this lock")
+                    .push(scratch);
             }
             Ok(kept)
         })

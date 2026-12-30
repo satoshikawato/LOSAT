@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastp</program>
+      <version>BLASTP 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>../db_search/sh1_ids/j</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>0.001</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>lcl|pq1 query one</query-title>
+              <query-len>60</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gi|11|gb|AAA00001.1|</id>
+                      <accession>AAA00001</accession>
+                      <title>one</title>
+                    </HitDescr>
+                    <HitDescr>
+                      <id>gi|12|gb|AAA00001.2|NAMEA</id>
+                      <accession>AAA00001</accession>
+                      <title>two</title>
+                    </HitDescr>
+                  </description>
+                  <len>230</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>149.058</bit-score>
+                      <score>375</score>
+                      <evalue>1.14016e-51</evalue>
+                      <identity>58</identity>
+                      <positive>58</positive>
+                      <query-from>1</query-from>
+                      <query-to>60</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>60</hit-to>
+                      <align-len>60</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM</qseq>
+                      <hseq>MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWKNEVDDCYHSVQM</hseq>
+                      <midline>MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWW NEVD CYHSVQM</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>2</num>
+                      <bit-score>130.568</bit-score>
+                      <score>327</score>
+                      <evalue>2.04392e-44</evalue>
+                      <identity>52</identity>
+                      <positive>53</positive>
+                      <query-from>1</query-from>
+                      <query-to>60</query-to>
+                      <hit-from>86</hit-from>
+                      <hit-to>145</hit-to>
+                      <align-len>60</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM</qseq>
+                      <hseq>MFPCDVESLCTHCDQQDIDVPCWEIWCWWPCIYNDLQFVECLVGEWWHNEVDWCLHSVQM</hseq>
+                      <midline>MFPCDVE+ CTHCDQQDIDV CWEIWCWWPCI   LQFVE LVGEWWHNEVDWC HSVQM</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb|BBB00002.1|</id>
+                      <accession>BBB00002</accession>
+                      <title>another</title>
+                    </HitDescr>
+                  </description>
+                  <len>230</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>150.214</bit-score>
+                      <score>378</score>
+                      <evalue>4.00826e-52</evalue>
+                      <identity>58</identity>
+                      <positive>58</positive>
+                      <query-from>1</query-from>
+                      <query-to>60</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>60</hit-to>
+                      <align-len>60</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM</qseq>
+                      <hseq>MFPCDVENECTHCDQQDKDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM</hseq>
+                      <midline>MFPCDVEN CTHCDQQD DVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>2</db-num>
+                  <db-len>460</db-len>
+                  <hsp-len>19</hsp-len>
+                  <eff-space>25953</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

@@ -32,7 +32,7 @@ export interface AvailabilityDeps {
   readonly draft: { readonly state: Store<DraftState> } & Pick<SearchDraft, 'askAgain'>;
   /** The tool tabs' forms (WindowMasker, Masking, Format Archive), whose describeTool and validateTool can also observe an unavailable engine. */
   readonly tools?: readonly ToolForm[];
-  /** The runs of the queue (`Coordinator.state`): one that the engine has started shows that LOSAT works. */
+  /** The runs of the queue and the self-test (`Coordinator.state`): one that the engine has started shows that LOSAT works. */
   readonly runs?: Pick<Store<AppState>, 'subscribe'>;
   /** Settles when the Data worker could not start or ended: for good, as no call of it can succeed again. */
   readonly dataWorkerEnded: Promise<Error>;
@@ -48,20 +48,24 @@ export class Availability {
   private problems: ReadonlyArray<string | undefined> = [];
   /** The number of the last run that the engine started. */
   private lastRun = 0;
+  /** The engine has started the self-test that has it now. */
+  private selfTest = false;
   /** The parts of the page whose code could not be loaded, in the order they failed, each with its sentence. */
   private readonly missing: { readonly part: string; readonly sentence: string }[] = [];
 
   constructor(private readonly deps: AvailabilityDeps) {
     deps.draft.state.subscribe(() => this.update());
     for (const tool of deps.tools ?? []) tool.state.subscribe(() => this.update());
-    // The engine started a run. The form that made it may have had no problem, and then no answer of its own made the others ask:
+    // The engine started a run, or the self-test. The form that made it may have had no problem, and then no answer of its own made the others ask:
     // "Reload the page" stood above the results that a reload loses. A run that the queue took shows nothing yet: the Data worker
     // checked its words, or nothing did, and the engine file may still not download for the Engine worker.
-    deps.runs?.subscribe(({ runs }) => {
+    deps.runs?.subscribe(({ runs, selfTest }) => {
       const last = runs.findLast(({ status }) => STARTED.has(status))?.snapshot.number ?? 0;
-      if (last <= this.lastRun) return;
-      this.lastRun = last;
-      this.askForms();
+      const tests = selfTest === 'running';
+      const started = last > this.lastRun || (tests && !this.selfTest);
+      this.lastRun = Math.max(this.lastRun, last);
+      this.selfTest = tests;
+      if (started) this.askForms();
     });
     void deps.dataWorkerEnded.then((error) => {
       this.ended = error.message;

@@ -179,7 +179,7 @@ pub(super) fn evalue_adjust_contexts(
         .comp_based_stats
         .unified_p
         .then(|| kappa::UnifiedPRefusal {
-            program: args.app.name(),
+            program: args.program_name(),
             query_ids,
         });
     kappa::evalue_adjust_contexts(
@@ -712,7 +712,6 @@ where
         .expect("single-query Kappa redo parallel path requires preliminary hits");
     let local_matches = &preliminary_hit_list.hsplist_array[..preliminary_hit_list.hsplist_count];
     let ctx = &contexts[q_idx];
-    let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
     let query_nomask = query_nomask_sequence(ctx);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3449
@@ -761,7 +760,7 @@ where
                     let subject_raw = subject.residues();
                     let query_workspace = query_workspace.get_or_init(|| {
                         build_query_workspace(
-                            query_raw,
+                            &ctx.aa_seq,
                             ctx.aa_len as i32,
                             search_spaces[q_idx].length_adjustment as i32,
                             search_spaces[q_idx].effective_space,
@@ -918,10 +917,9 @@ where
                 let redo_align_params = build_redo_align_params(q_idx)?;
 
                 let ctx = &contexts[q_idx];
-                let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
                 let query_nomask = query_nomask_sequence(ctx);
                 let query_workspace = build_query_workspace(
-                    query_raw,
+                    &ctx.aa_seq,
                     ctx.aa_len as i32,
                     search_spaces[q_idx].length_adjustment as i32,
                     search_spaces[q_idx].effective_space,
@@ -1303,15 +1301,16 @@ pub(in crate::algorithm::blastp) fn sw_endless_after(
 /// strategy request. LOSAT gives NCBI's one-thread output at every `-num_threads`. The error names
 /// the batch's first query (`batch_start`), as the error of a header file that a batch reaches does
 /// (`ErrorAfterBatchReports`). In BLASTP that is a query of the search of all queries (the only
-/// call that runs `-use_sw_tback`, `x_query_block_plan`), whose batches before `search` searches
-/// again and reports alone. In PSIBLAST and DELTABLAST each round of a query is one search of that
-/// query alone (`pssm_hooks::pssm_traceback`, `batch_start` 0; DELTABLAST's round 1 of a batch
-/// searches each query's PSSM in turn, as `CDeltaBlast::Run` does; PSIBLAST's round 1 of a FASTA
-/// query is the BLASTP redo of its batch of one query, psiblast_app.cpp:468), and
-/// `psi_round` writes the error after the reports of the queries and rounds before (DELTABLAST:
-/// of the query batches and rounds before, `search_delta_batch`): NCBI's application saves the
-/// round's PSSM (`-save_each_pssm`) before the round's search, and the exception of that search
-/// leaves the rounds' loop before the round's formatting and `PrintEpilog`.
+/// call that runs `-use_sw_tback`, `x_query_block_plan`), whose batches before
+/// `search_after_formatter` searches again and reports alone. In PSIBLAST and DELTABLAST each round
+/// of a query is one search of that query alone (`pssm_hooks::pssm_traceback`, `batch_start` 0;
+/// DELTABLAST's round 1 of a batch searches each query's PSSM in turn, as `CDeltaBlast::Run` does;
+/// PSIBLAST's round 1 of a FASTA query is the BLASTP redo of its batch of one query,
+/// psiblast_app.cpp:468), and `psi_round` writes the error after the reports of the queries and
+/// rounds before (DELTABLAST: of the query batches and rounds before, `search_delta_batch`): NCBI's
+/// application saves the round's PSSM (`-save_each_pssm`) before the round's search, and the
+/// exception of that search leaves the rounds' loop before the round's formatting and
+/// `PrintEpilog`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:251-253
@@ -1364,6 +1363,7 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
         utf8,
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     }
     .into()
 }
@@ -1393,6 +1393,7 @@ pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
         utf8,
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     }
     .into()
 }
@@ -1431,6 +1432,7 @@ pub(in crate::algorithm::blastp) fn sw_endless(
         ),
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     }
     .into()
 }
@@ -1609,7 +1611,6 @@ where
         let redo_align_params = build_redo_align_params(q_idx)?;
 
         let ctx = &contexts[q_idx];
-        let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
         let query_nomask = query_nomask_sequence(ctx);
         // This query's list of full HSPs (`x_prelim_compact.rs`).
         if let Some(compact) = x_compact_hit_lists[q_idx].take() {
@@ -1630,7 +1631,7 @@ where
         //
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
         let query_workspace = build_query_workspace(
-            query_raw,
+            &ctx.aa_seq,
             ctx.aa_len as i32,
             search_spaces[q_idx].length_adjustment as i32,
             search_spaces[q_idx].effective_space,

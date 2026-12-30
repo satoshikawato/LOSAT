@@ -1,0 +1,3 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:153
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/pig_bn2.asn -outfmt 17 SQ 	PN:blastn

@@ -21,6 +21,7 @@ use crate::cli::Commands;
 use crate::ncbi_app::args::Reading;
 use crate::report::log_inputs::Supplied;
 use crate::report::run_files::RunFiles;
+use crate::utils::os_bytes::os_str_bytes;
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
@@ -172,10 +173,54 @@ pub(crate) struct CallStart {
     /// The diagnostic stream of NCBI's main thread of the call's run (`ncbi_exception::MainDiag`),
     /// which the call's code reads where it runs (`CallStart::enter`).
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+    /// The call's databases (line LIB-SESSION `Held`, `api::held`): opened by the call's first
+    /// search of a `-db` and read by its later ones (`run`'s groups and reruns, its formats' runs
+    /// alone, the batches of `run_batches`), as the command line's run opens its database once for
+    /// all its batches. `AssertUnwindSafe`: a search takes its database out of its slot and gives it
+    /// back after it (`common::held_database::HeldDatabase::open`, `give_back`), so a search that
+    /// panics drops the database it read and the slot holds only one that no search was reading.
+    databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
     /// not keep the target (`log`).
     start_log_failed: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1381 (cited at
+// `ncbi_environment::ApplicationSettings::matrix_file`: `BlastFindMatrixPath`)
+// NCBI's score block looks the file of a `-matrix` that its tables do not have up itself, in the
+// application's environment, registry and working directory: the command line looks it up with
+// its settings (each program's run), a search of `-db` with the settings of its database entry,
+// and a search of records of the library or of LOSAT Web with its run's, given here, the one
+// place that gives them (line RG-XT web-matrix-search-path: LOSAT Web gave none, so its
+// `-subject` search failed with NCBI's error of a name without a file where its `-db` search and
+// the command line find the file and refuse the run).
+/// Gives the search of records `command` the settings `settings` of its run's start by which it
+/// looks up the file of a `-matrix` that NCBI's tables do not have (`MatrixSearch`, as
+/// `ApplicationSettings::matrix_file`): `api::run`'s call (`CallStart`) and LOSAT Web's run
+/// (`web/adapter`, with the settings of its start) give them, so that a `-subject` search finds the
+/// file where its command line finds it. Only a search whose `-matrix` NCBI looks for as a file
+/// gets them (BLASTP, TBLASTN and BLASTX ungapped, TBLASTX); a search of `-db` looks the file up
+/// with its database entry's settings, which are the same.
+pub fn give_subject_matrix_search(command: &mut Commands, settings: &ApplicationSettings) {
+    use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
+    let (matrix, ungapped, search) = match command {
+        Commands::Blastp(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Blastx(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Tblastn(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Tblastx(args) => (&args.matrix, true, &mut args.matrix_search),
+        Commands::Blastn(_)
+        | Commands::Psiblast(_)
+        | Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => return,
+    };
+    let is_file = |name| ungapped_matrix(os_str_bytes(name)) == UngappedMatrix::Unknown;
+    if ungapped && matrix.as_deref().is_some_and(is_file) {
+        *search = Some(settings.matrix_search.clone());
+    }
 }
 
 impl CallStart {
@@ -183,6 +228,21 @@ impl CallStart {
     /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's.
     pub(super) fn enter(&self) -> crate::ncbi_exception::MainDiagGuard {
         crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone()))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6395-6398
+    // NCBI keeps one diagnostic stream per thread; what LOSAT's workers post is its main thread's.
+    /// `with_run_pool` for the searches of the call that `entered` runs (`CallStart::enter`): the
+    /// pool's workers post to the stream of the thread that builds it (`with_search_pool`), so the
+    /// call is entered before its pool is built.
+    pub(super) fn with_pool<R>(
+        entered: crate::ncbi_exception::MainDiagGuard,
+        threads: usize,
+        program: &str,
+        work: impl FnOnce() -> R,
+    ) -> R {
+        let _run = entered;
+        crate::utils::threading::with_run_pool(threads, program, work)
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at
@@ -193,10 +253,13 @@ impl CallStart {
     /// with the kind of the call's subject (`Search::command`: `-subject_loc` with a database fails
     /// here, dry run or not; it reads no record); then the settings that LOSAT refuses
     /// (`ApplicationStart::settings`), the call's error, as the command line refuses them after its
-    /// parse (`start.settings()?`).
+    /// parse (`start.settings()?`). `formats` are the `-outfmt` values of the call's reports, by
+    /// which the refusal of a `-logfile` that names a file the run reads knows whether the search
+    /// looks its subjects' names up (`Supplied::formats`; none for a call that writes no report).
     pub(super) fn new(
         search: &Search,
         inputs: Inputs<'_>,
+        formats: &[&str],
         diagnostics: &mut dyn Write,
     ) -> Result<CallStart, Error> {
         // The call is a run of its own: NCBI's application of it starts with a diagnostic stream
@@ -208,7 +271,11 @@ impl CallStart {
         // the inputs' words), so that the reader takes the reading of the start's `-logfile` check
         // (`Started::reading`) and the call reads its arguments once, as the command line does.
         let words = search.words(&inputs);
-        let started = begin(program, &words, inputs.supplied(), diagnostics)?;
+        let supplied = Supplied {
+            formats,
+            ..inputs.supplied()
+        };
+        let started = begin(program, &words, supplied, diagnostics)?;
         let command = search.command(inputs, words, &started.target, started.reading)?;
         let settings = started
             .settings
@@ -222,6 +289,7 @@ impl CallStart {
             dry_run: search.dry_run(),
             command: std::panic::AssertUnwindSafe(command),
             diag,
+            databases: Default::default(),
         })
     }
 
@@ -258,6 +326,31 @@ impl CallStart {
         self.settings.clone()
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
+    // NCBI's `Run` holds the database's adapter in a local variable, which goes at the
+    // run's end, after its last batch; here a caller can hold the iterator of the batches longer.
+    /// No search of the call follows: its databases are closed.
+    pub(super) fn end_searches(&mut self) {
+        self.databases = Default::default();
+    }
+
+    /// The call's databases, which every search of the call reads (`api::held`).
+    pub(crate) fn databases(&mut self) -> &mut super::held::HeldDatabases {
+        &mut self.databases
+    }
+
+    /// The call's parsed argv (`command_ref`) with its databases (`databases`), for a reading of
+    /// the command that reads the call's database (`batches::batch_sizes`).
+    pub(super) fn command_and_databases(&mut self) -> (&Commands, &mut super::held::HeldDatabases) {
+        (&self.command.0, &mut self.databases)
+    }
+
+    /// Gives the search of records `command` the call's settings for the file of its `-matrix`
+    /// ([`give_subject_matrix_search`]).
+    pub(super) fn give_subject_matrix_search(&self, command: &mut Commands) {
+        give_subject_matrix_search(command, &self.settings);
+    }
+
     /// The `-logfile` target of the call's run messages (tblastx's), which the caller holds for
     /// the run (`RunLog`).
     pub(super) fn take_log(&mut self) -> RunLog {
@@ -265,6 +358,49 @@ impl CallStart {
             target: self.log.take(),
             start_failed: self.start_log_failed,
         }
+    }
+
+    /// Gives the search of records `command` the call's settings for the taxonomy database of
+    /// its reports ([`give_subject_taxdb`]).
+    pub(super) fn give_subject_taxdb(&self, command: &mut Commands) {
+        give_subject_taxdb(command, &self.settings);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-133
+// The formatters of the plural names (`x_CheckTaxDB`) and the organism report (outfmt 18) look
+// the taxonomy database up themselves, through the search path of NCBI's databases that the
+// application's environment and registry give: the command line's search of `-subject` records
+// passes its settings (each program's `open_search_database`), and a search of records of the
+// library or of LOSAT Web passes its run's here, the one place that gives them (line RG-XT X7-2h
+// K9: LOSAT Web gave none, so its organism report of a `-subject` search looked no taxid up, and
+// left out the taxid-0 block that NCBI writes where `taxdb.bti` has a name for taxid 0).
+/// Gives the search of records `command` the application settings `settings` of its run's start
+/// for the taxonomy database of its reports (`common::database::subject_taxonomy`, which reads
+/// them only where a report looks every taxid up): `api::run`'s call (`CallStart`) and LOSAT
+/// Web's run (`web/adapter`, with the settings of its start) give it, so that a `-subject` search
+/// finds `taxdb.bti` where its command line finds it. A search of `-db` asks its database instead
+/// and reads none of it. rpsblast, rpstblastn and deltablast, which the library and LOSAT Web do
+/// not search with records (`Program::parse`), keep their arguments.
+pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings) {
+    let setting = Some(crate::algorithm::common::database::TaxdbSetting::of(
+        settings,
+    ));
+    match command {
+        Commands::Blastp(args) => args.taxdb_setting = setting,
+        Commands::Psiblast(args) => args.taxdb_setting = setting,
+        Commands::Blastn(args) => args.taxdb_setting = setting,
+        Commands::Tblastx(args) => args.taxdb_setting = setting,
+        Commands::Tblastn(args) => args.taxdb_setting = setting,
+        Commands::Blastx(args) => args.taxdb_setting = setting,
+        Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => {}
     }
 }
 

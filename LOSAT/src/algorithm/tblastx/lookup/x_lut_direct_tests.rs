@@ -9,7 +9,7 @@ pub(super) fn frame(seq: Vec<u8>, seg_masks: Vec<(usize, usize)>, frame: i8) -> 
         frame,
         aa_len: seq.len(),
         orig_len: seq.len(),
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         seg_masks,
     }
@@ -253,6 +253,17 @@ fn tblastx_and_tblastn_tables_of_other_matrices_and_word_lengths_equal_the_chain
                     true,
                     matrix,
                     word_length,
+                );
+                // No rule of its own (LOSAT_X_TBXLUT): the direct builder declines none of them.
+                assert!(
+                    x_tbx_build_direct(
+                        x_bp_prepared_query(&queries, TableWords::All, true, matrix, word_length),
+                        threshold,
+                        matrix,
+                        word_length
+                    )
+                    .is_ok(),
+                    "TBLASTX {label}: the direct builder declined"
                 );
                 let (got, contexts) =
                     x_tbx_build_lookup(&queries, threshold, &params, true, matrix, word_length);

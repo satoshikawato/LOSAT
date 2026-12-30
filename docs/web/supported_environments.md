@@ -35,7 +35,8 @@ WebKit opens for most tests keep them in memory.
 ## Not tested
 
 - Safari itself, and any iPhone or iPad.
-- On Windows and macOS: the small examples and offline use, which came after the commit of the run.
+- On Windows and macOS: the small examples, offline use, the self-test ("Test this browser") and "Getting started", which came after
+  the commit of the run.
 - Any real phone or tablet: the phone sizes and touches in the tests are made by a desktop browser.
 - Windows 10 and 11, Windows on Arm, Macs with an Intel processor, and other versions of macOS and Linux.
 - Older browser versions.

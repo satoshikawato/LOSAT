@@ -1,7 +1,7 @@
 // Composition root: the only module that chooses implementations for the ports.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { createFakeEngine } from 'virtual:losat-fake-engine';
-import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
+import { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { EngineGateway, ToolEngine } from 'losat/ports';
 import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
@@ -10,14 +10,21 @@ import { BlastFormatterDraft } from './application/blast-formatter-draft';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
 import { CountsLoader } from './application/counts';
+import type { EngineDownloads } from './application/engine-downloads';
 import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ReleaseUpdates } from './application/release';
 import { ResultsBrowser } from './application/results';
+import { SearchSettingsFiles } from './application/search-settings';
+import { SelfTest } from './application/self-test';
+import { isToolRun } from './application/run-kept';
+import { SequenceFiles } from './application/sequence-files';
 import { SessionFiles } from './application/session-files';
+import { Store } from './application/store';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
+import { threadLimit } from './domain/settings-file';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
 import { browserCountsChanges } from './infra/browser/counts-changes';
@@ -35,6 +42,8 @@ export interface App {
   readonly coordinator: Coordinator;
   /** The job being edited on the search screen. */
   readonly draft: SearchDraft;
+  /** "Save settings", "Load settings…" and "Edit Search": the draft's search conditions as a file, and those of a file or a run (S15B). */
+  readonly searchSettings: SearchSettingsFiles;
   /** The WindowMasker job being edited on the WindowMasker tab. */
   readonly toolDraft: ToolDraft;
   /** The dustmasker, segmasker or convert2blastmask job being edited on the Masking tab (WW4c). */
@@ -49,12 +58,18 @@ export interface App {
   readonly counts: CountsLoader;
   /** `Make database` on the Subject FASTA: a makeblastdb run whose database goes into the Database field (line WUX, WUX-1b). */
   readonly subjectDatabase: SubjectDatabase;
+  /** How much came of the engine file that the forms wait for, by the worker that downloads it. */
+  readonly engineDownloads: Store<EngineDownloads>;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
+  /** The FASTA files of the letters of hits: "Download" in the Descriptions and the Alignments (application/sequence-files.ts). */
+  readonly sequenceFiles: SequenceFiles;
   /** Wake lock, the warning before leaving, and the check after the page was hidden. */
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
   readonly availability: Availability;
+  /** The small examples run by this browser's engine and compared with NCBI BLAST+, when the user asks (REQ-19). */
+  readonly selfTest: SelfTest;
   /** Use without a network, and the update to a new version of LOSAT (application/release.ts). */
   readonly releases: ReleaseUpdates;
   /** True while the engine is the FakeEngine; the UI shows a warning banner. */
@@ -77,7 +92,15 @@ export interface AppOptions {
 export function createApp(options: AppOptions = {}): App {
   let dataWorkerEnd: (error: Error) => void = () => undefined;
   const dataWorkerEnded = new Promise<Error>((resolve) => (dataWorkerEnd = resolve));
-  const data = startDataWorker((error) => dataWorkerEnd(error));
+  const engineDownloads = new Store<EngineDownloads>({});
+  const downloads = (change: EngineDownloads) => engineDownloads.set({ ...engineDownloads.get(), ...change });
+  const data = startDataWorker(
+    (error) => {
+      downloads({ data: undefined });
+      dataWorkerEnd(error);
+    },
+    (progress) => downloads({ data: progress }),
+  );
   // createFakeEngine is null exactly when ENGINE_ASSETS is not (build/reactors.ts).
   const engine: EngineGateway & ToolEngine =
     ENGINE_ASSETS === null
@@ -85,6 +108,10 @@ export function createApp(options: AppOptions = {}): App {
       : new WasmEngine({
           assets: ENGINE_ASSETS,
           control: data,
+          // The threaded module comes ahead of any search (loadAhead): no form waits for it.
+          onDownload: (module, progress) => {
+            if (module === 'serial') downloads({ engine: progress });
+          },
           ...(options.renewal === undefined ? {} : { renewal: options.renewal }),
           ...(options.onRuntimeEnd === undefined ? {} : { onRuntimeEnd: options.onRuntimeEnd }),
         });
@@ -94,10 +121,11 @@ export function createApp(options: AppOptions = {}): App {
     ENGINE_ASSETS === null
       ? { path: 'fake' as const, engineBuild: 'fake-engine' }
       : { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS.serial) };
+  const downloader = options.downloader ?? browserDownloader;
   const coordinator = new Coordinator({
     engine,
     data,
-    downloader: options.downloader ?? browserDownloader,
+    downloader,
     now: () => Date.now(),
     newRunId: () => crypto.randomUUID(),
     digest: sha256Hex,
@@ -113,6 +141,8 @@ export function createApp(options: AppOptions = {}): App {
     answers,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: new BrowserAccessionFetcher(),
     databaseMemory: browserDatabaseMemory(),
     now: () => performance.now(),
@@ -123,11 +153,18 @@ export function createApp(options: AppOptions = {}): App {
     draft,
     changes: browserCountsChanges(),
   });
+  const searchSettings = new SearchSettingsFiles({
+    draft,
+    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
+    downloader,
+    maxThreads: () => threadLimit(navigator.hardwareConcurrency),
+    counts,
+  });
   const subjectDatabase = new SubjectDatabase({
     draft,
     runs: coordinator.state,
     describeTool: (tool) => engine.describeTool(tool),
-    enqueueTool: (request) => coordinator.enqueueTool(request),
+    enqueueTool: (request, onQueued) => coordinator.enqueueTool(request, onQueued),
     cancel: (runId) => coordinator.cancel(runId),
     madeDatabase: (runId) => coordinator.madeDatabase(runId),
     readToolOutputPreview: (runId, key, maxBytes) => coordinator.readToolOutputPreview(runId, key, maxBytes),
@@ -156,6 +193,7 @@ export function createApp(options: AppOptions = {}): App {
     answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     getSessionArchiveFile: (runId, fileName) => coordinator.getArchiveFile(runId, fileName),
+    getSessionArchiveReads: (runId) => coordinator.archiveReadsOf(runId),
     isBusy: () => coordinator.isBusy(),
     hasStarted: () => coordinator.hasStarted(),
   });
@@ -180,9 +218,24 @@ export function createApp(options: AppOptions = {}): App {
   });
   const results = new ResultsBrowser({
     data,
+    // The outfmt 0 text of every subject, made from the run's archive in the queue of the runs
+    // (line WPUB's DECISIONS 66, Owner 2026-12-22).
+    alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
     describe: (program) => engine.describe(program),
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
+  });
+  const sequenceFiles = new SequenceFiles({
+    runs: coordinator.state,
+    residues: {
+      run: (runId) => {
+        const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
+        return run === undefined || isToolRun(run) ? undefined : run;
+      },
+      lettersTurn: (runId, until) => coordinator.lettersTurn(runId, until),
+      data,
+    },
+    downloader,
   });
   const attention = new Attention({
     page: browserPage,
@@ -192,6 +245,21 @@ export function createApp(options: AppOptions = {}): App {
     probe: () => data.storageInfo(),
     checkStored: () => data.checkStoredResults(),
     now: () => Date.now(),
+  });
+  // What the self-test runs loads when the user starts it, with the records and the table of the expected outputs.
+  const selfTest = new SelfTest(async () => {
+    const { FAKE_ENGINE, selfTestRun } = await import('./application/self-test-run');
+    return selfTestRun({
+      coordinator,
+      engine,
+      data,
+      // The threads that Auto gives a large search here (the examples are so small that Auto itself takes one), and one.
+      threads: [...new Set([chooseThreads('auto', AUTO_MANY_THREADS_FROM_BYTES, navigator.hardwareConcurrency), 1])],
+      digest: sha256Hex,
+      newRunId: () => crypto.randomUUID(),
+      now: () => performance.now(),
+      ...(ENGINE_ASSETS === null ? { unavailable: FAKE_ENGINE } : {}),
+    });
   });
   const releases = new ReleaseUpdates({
     releases: browserReleases(),
@@ -206,6 +274,7 @@ export function createApp(options: AppOptions = {}): App {
   return {
     coordinator,
     draft,
+    searchSettings,
     toolDraft,
     maskingDraft,
     blastFormatterDraft,
@@ -213,9 +282,12 @@ export function createApp(options: AppOptions = {}): App {
     examples,
     counts,
     subjectDatabase,
+    engineDownloads,
     results,
+    sequenceFiles,
     attention,
     availability,
+    selfTest,
     releases,
     usesFakeEngine: ENGINE_ASSETS === null,
   };

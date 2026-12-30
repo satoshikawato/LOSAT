@@ -1,0 +1,9 @@
+Warning: Examining 5 or more matches is recommended
+Error: (803.7) Blast4-archive.messages.E.title
+Bad char [0xC3] in string at line 189
+é
+Error: (803.7) Blast4-archive.messages.E.title
+Bad char [0xA9] in string at line 189
+é
+BLAST query/options error: Invalid input format for BLAST Archive.
+Please refer to the BLAST+ user manual.

@@ -2,11 +2,20 @@
 //! directory in place of the file, for the files of version 4 and 5 databases of both molecule
 //! types, an alias file and a member of an alias, and the lookup files that `-taxids`,
 //! `-negative_taxids`, `-seqidlist` and `-negative_seqidlist` open, in the search programs and in
-//! blastdbcmd; and an empty lookup or LMDB file (`.pos`, `.pot`, `.ptf`, `.pdb`: review M4 of D18,
-//! probe 10 of its round 2; NCBI's texts are cited at `seqdb::NCBI_FORMAT_MESSAGES`). The expected bytes and exit
-//! statuses are NCBI BLAST+ 2.17.0's, run as a user that is not the superuser
-//! (tests/seqdb/expected/unreadable_files.tsv, frozen from the probes of D18); NCBI is not run here.
-//! A superuser reads a file of mode 000, so there only the rows of a directory are compared.
+//! blastdbcmd; an empty lookup or LMDB file (`.pos`, `.pot`, `.ptf`, `.pdb`: review M4 of D18,
+//! probe 10 of its round 2; NCBI's texts are cited at `seqdb::NCBI_FORMAT_MESSAGES`); and a
+//! lookup file of a version 5 database of either molecule type that is missing or a directory
+//! (`.pto`/`.nto`, `.pot`/`.not`, `.pos`/`.nos`), with and without the option that opens it, one
+//! row with two files missing for each pair that one option opens (which file NCBI names), and
+//! rows of a missing lookup file beside a `.ptf` or `.ntf` without its table (NCBI reads that
+//! first, and names it with its extension); `blastdbcmd -tax_info` and `-metadata` of an alias
+//! with an OID range (`tfe_pr`), which read the `.pot`; and a `.pto`, `.pot` or `.pos` list that
+//! runs past the end of the file into its last page, which NCBI reads as zeros. The expected
+//! bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is not the superuser
+//! (tests/seqdb/expected/unreadable_files.tsv, frozen from the probes of D18 and, for the missing
+//! lookup files and the rest of the rows above, from the official Linux x64 build run on these
+//! sets as `prepare` and `run` make them, 2026-12-24 and 2026-12-25); NCBI is not run here. A
+//! superuser reads a file of mode 000, so there the rows of mode 000 are not compared.
 #![cfg(unix)]
 
 use std::fs;
@@ -84,7 +93,26 @@ fn set_files(set: &str) -> Vec<&'static str> {
             "taxfilter/tfe_p.psq",
             "taxfilter/tfe_p.ptf",
             "taxfilter/tfe_p.pto",
+            "taxfilter/tfe_pr.pal",
             "taxfilter/q.faa",
+            "taxfilter/taxonomy4blast.sqlite3",
+        ],
+        "TN" => vec![
+            "taxfilter/tfn.00.nhr",
+            "taxfilter/tfn.00.nin",
+            "taxfilter/tfn.00.nog",
+            "taxfilter/tfn.00.nsq",
+            "taxfilter/tfn.01.nhr",
+            "taxfilter/tfn.01.nin",
+            "taxfilter/tfn.01.nog",
+            "taxfilter/tfn.01.nsq",
+            "taxfilter/tfn.nal",
+            "taxfilter/tfn.ndb",
+            "taxfilter/tfn.nos",
+            "taxfilter/tfn.not",
+            "taxfilter/tfn.ntf",
+            "taxfilter/tfn.nto",
+            "taxfilter/q.fna",
             "taxfilter/taxonomy4blast.sqlite3",
         ],
         _ => panic!("set {set}"),
@@ -113,7 +141,11 @@ fn unescape(field: &str) -> String {
 }
 
 /// A fresh directory with the set's files (and the alias and list files of the probes), the
-/// row's file made unreadable (`how`: mode 000, a directory, or empty).
+/// row's file made unreadable (`how`: mode 000, a directory, or empty) or the row's files, split
+/// on `,`, removed (`missing`; an item `a=b` makes `a` a copy of `b` instead: a `.ptf` or `.ntf`
+/// without its `taxid2offset` table, a copy of the `.pdb` or `.ndb`), or one byte of the row's
+/// file set (`byte`, the file `name:offset=value`, both decimal: a lookup list that runs past the
+/// end of the file).
 fn prepare(dir: &Path, set: &str, file: &str, how: &str) {
     if dir.exists() {
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
@@ -132,6 +164,9 @@ fn prepare(dir: &Path, set: &str, file: &str, how: &str) {
     if set == "P5" {
         fs::write(dir.join("list.txt"), "PTX00001.1\nPTX00004.1\n").unwrap();
     }
+    if set == "TN" {
+        fs::write(dir.join("list.txt"), "ENST00000320868.9\n").unwrap();
+    }
     match how {
         "000" => fs::set_permissions(dir.join(file), fs::Permissions::from_mode(0o000)).unwrap(),
         "dir" => {
@@ -139,13 +174,30 @@ fn prepare(dir: &Path, set: &str, file: &str, how: &str) {
             fs::create_dir(dir.join(file)).unwrap();
         }
         "empty" => fs::write(dir.join(file), b"").unwrap(),
+        "missing" => {
+            for name in file.split(',') {
+                match name.split_once('=') {
+                    Some((to, from)) => {
+                        fs::copy(dir.join(from), dir.join(to)).unwrap();
+                    }
+                    None => fs::remove_file(dir.join(name)).unwrap(),
+                }
+            }
+        }
+        "byte" => {
+            let (name, place) = file.split_once(':').unwrap();
+            let (at, value) = place.split_once('=').unwrap();
+            let mut bytes = fs::read(dir.join(name)).unwrap();
+            bytes[at.parse::<usize>().unwrap()] = value.parse().unwrap();
+            fs::write(dir.join(name), bytes).unwrap();
+        }
         _ => assert_eq!(how, "none"),
     }
 }
 
 /// `losat PROGRAM -db DB -query QUERY words... -outfmt FMT -num_threads 1` in `dir` (blastdbcmd:
 /// `losat blastdbcmd -db DB words...`), with no NCBI, BLAST or LOSAT variable but `BLASTDB=dir`
-/// for the set whose taxonomy file NCBI found there, and `HOME` a directory without files.
+/// for the sets whose taxonomy file NCBI found there, and `HOME` a directory without files.
 fn run(dir: &Path, set: &str, row: &[String]) -> (String, String, i32) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
@@ -154,7 +206,7 @@ fn run(dir: &Path, set: &str, row: &[String]) -> (String, String, i32) {
             command.env_remove(&name);
         }
     }
-    if set == "TF" {
+    if set == "TF" || set == "TN" {
         command.env("BLASTDB", dir);
     }
     command.current_dir(dir);
@@ -183,9 +235,11 @@ fn run(dir: &Path, set: &str, row: &[String]) -> (String, String, i32) {
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5893-5947
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-251
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:888-895
-// (cited at `seqdb::SeqDbError::memory_file_exception`, `SeqDbError::ncbi_request_message`
-// and `seqdb::filter::lookup_file_error`).
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+// (cited at `seqdb::SeqDbError::memory_file_exception`, `SeqDbError::ncbi_request_message`,
+// `seqdb::memory_file_missing` and `seqdb::file::DbFile::open_memory_file`).
 #[test]
 fn database_files_that_cannot_be_read_give_ncbis_bytes() {
     let root =
@@ -229,7 +283,7 @@ fn database_files_that_cannot_be_read_give_ncbis_bytes() {
         compared += 1;
     }
     assert!(
-        compared >= if superuser { 29 } else { 119 },
+        compared >= if superuser { 98 } else { 176 },
         "{compared} rows"
     );
     let _ = fs::set_permissions(&probe, fs::Permissions::from_mode(0o644));

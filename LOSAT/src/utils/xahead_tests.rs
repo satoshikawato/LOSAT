@@ -24,6 +24,7 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
     let ahead = match form {
         "leaving" => Ahead::x_new_leaving(window),
         "napping" => Ahead::x_new_napping(window),
+        "flow" => Ahead::x_new_flow_napping(window, false),
         _ => Ahead::new(window),
     };
     let mut kept: Vec<usize> = Vec::new();
@@ -35,7 +36,7 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
         .build()
         .unwrap();
     pool.install(|| {
-        with_helpers(Some(&ahead), scratches, &compute, || {
+        let body = || {
             for index in 0..n {
                 // What the owner knows changes with every value it keeps.
                 let live = |j: usize, sum: u64| !(j as u64).wrapping_add(sum).is_multiple_of(3);
@@ -50,7 +51,12 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
                 sum = sum.wrapping_mul(31).wrapping_add(value);
                 kept.push(index);
             }
-        })
+        };
+        if form == "blocking" {
+            with_blocking_helpers(Some(&ahead), helpers, &|| 0u64, &compute, body)
+        } else {
+            with_helpers(Some(&ahead), scratches, &compute, body)
+        }
     });
     let (evaluated, taken) = ahead.counts();
     assert!(taken <= evaluated);
@@ -80,6 +86,10 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
             assert_eq!(ordered_sum(5000, window, helpers, "leaving"), serial);
             // And whose waits nap (BLASTX's composition redo).
             assert_eq!(ordered_sum(5000, window, helpers, "napping"), serial);
+            // Whose waits nap and whose helpers stay (the flow across BLASTX chunks).
+            assert_eq!(ordered_sum(5000, window, helpers, "flow"), serial);
+            // Whose owner blocks at the loop's end (both loops of BLASTN).
+            assert_eq!(ordered_sum(5000, window, helpers, "blocking"), serial);
         }
     }
 }
@@ -88,7 +98,7 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
 fn x_ahead_without_pool_is_the_plain_loop() {
     let compute = |index: usize, _: &mut ()| index * 2;
     let ahead = Ahead::new(8);
-    let total = with_helpers(Some(&ahead), vec![(), ()], &compute, || {
+    let body = |ahead: &Ahead<usize>| {
         let mut total = 0;
         for index in 0..100 {
             ahead.announce(index, 100, |_| true);
@@ -97,9 +107,41 @@ fn x_ahead_without_pool_is_the_plain_loop() {
                 .unwrap_or_else(|| compute(index, &mut ()));
         }
         total
-    });
+    };
+    let total = with_helpers(Some(&ahead), vec![(), ()], &compute, || body(&ahead));
     assert_eq!(total, 9900);
     assert_eq!(ahead.counts(), (0, 0));
+    let ahead = Ahead::new(8);
+    let total = with_blocking_helpers(Some(&ahead), 2, &|| (), &compute, || body(&ahead));
+    assert_eq!(total, 9900);
+    assert_eq!(ahead.counts(), (0, 0));
+}
+
+// The helpers of a loop that blocks at its end leave when the loop ends, also when it unwinds:
+// the helper has evaluated the two offered values and waits for more when the body ends or
+// panics. (Without the loop's end announced first, the owner would wait for it forever.)
+#[cfg(feature = "parallel")]
+#[test]
+fn x_ahead_blocking_helpers_leave_when_the_loop_unwinds() {
+    use crate::utils::thread_wait_tests::wait_for;
+    let compute = |index: usize, _: &mut ()| index + 100;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    for panics in [false, true] {
+        let ahead: Ahead<usize> = Ahead::new(8);
+        let result = pool.install(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                with_blocking_helpers(Some(&ahead), 1, &|| (), &compute, || {
+                    ahead.announce(0, 2, |_| true);
+                    wait_for(|| ahead.counts().0 == 2, "the helper's two values");
+                    assert!(!panics, "the loop");
+                })
+            }))
+        });
+        assert_eq!(result.is_err(), panics);
+    }
 }
 
 // No NCBI counterpart (scheduling only): a guess of "not yet" (`x_announce_while`, BLASTX's
@@ -139,19 +181,13 @@ fn x_ahead_stopped_offers_resume_where_they_stopped() {
     assert_eq!(ahead.announced.0.load(Ordering::Relaxed), 8);
 }
 
+// The helper's values are a state of `Ahead` that no test code announces: the test waits for them
+// with `wait_for` (a minute at most; then it fails). The 20 ms sleep only gives a helper that
+// leaves wrongly the time to leave: it can let such a helper pass unseen, never fail a correct one.
 #[cfg(feature = "parallel")]
 #[test]
 fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
-    let wait_until = |done: &dyn Fn() -> bool, what: &str| {
-        let start = std::time::Instant::now();
-        while !done() {
-            assert!(
-                start.elapsed() < std::time::Duration::from_secs(60),
-                "timed out waiting for {what}"
-            );
-            std::thread::yield_now();
-        }
-    };
+    use crate::utils::thread_wait_tests::wait_for;
     let compute = |index: usize, _: &mut ()| index + 100;
     // Helpers that leave once every index is claimed, and nap (BLASTX's composition redo).
     let ahead: Ahead<usize> = Ahead::x_new_napping(8);
@@ -163,12 +199,12 @@ fn x_ahead_helpers_stay_while_the_offers_are_stopped() {
         with_helpers(Some(&ahead), [()], &compute, || {
             // Offers 0 and 1, then "not yet" at 2 of a loop of 6.
             ahead.x_announce_while(0, 6, |j| (j < 2).then_some(true));
-            wait_until(&|| ahead.counts().0 == 2, "the helper's first two values");
+            wait_for(|| ahead.counts().0 == 2, "the helper's first two values");
             // Every offered index is claimed; the helper must not leave.
             std::thread::sleep(std::time::Duration::from_millis(20));
             ahead.x_announce_while(2, 6, |_| Some(true));
             // The owner claims nothing here: only the helper evaluates the later four.
-            wait_until(&|| ahead.counts().0 == 6, "the helper's later values");
+            wait_for(|| ahead.counts().0 == 6, "the helper's later values");
             for index in 0..6 {
                 assert_eq!(ahead.take(index, &mut (), &compute), Some(index + 100));
             }

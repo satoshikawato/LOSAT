@@ -70,7 +70,7 @@ fn large_block_takes_its_own_region() {
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn a_region_left_returns_its_tail() {
-    use crate::utils::x_mapped::{x_page_resident, x_vm_flags_at};
+    use crate::utils::x_mapped::{x_page_held, x_vm_flags_at};
     if !X_MAPPED_ALLOCATOR || !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists()
     {
         return;
@@ -105,9 +105,9 @@ fn a_region_left_returns_its_tail() {
     assert!(x_vm_flags_at(tail).iter().any(|flag| flag == "nh"));
     let huge_end = end.next_multiple_of(2 << 20);
     for at in (tail..huge_end).step_by(page) {
-        assert!(!x_page_resident(at), "{at:#x}");
+        assert!(!x_page_held(at), "{at:#x}");
     }
-    assert!(x_page_resident(end - 1));
+    assert!(x_page_held(end - 1));
     assert!(
         !x_vm_flags_at(a.as_ptr().addr() + page)
             .iter()
@@ -157,6 +157,67 @@ fn uninit_blocks_from_regions_and_heap() {
         let block = unsafe { block.x_assume_init() };
         assert!(block.iter().enumerate().all(|(k, &v)| v == k as u64 * 3));
     }
+}
+
+// `x_into_heap_vec` gives a heap vector back as it is (its buffer, length and capacity, without a
+// copy) and a block of regions back as the block it is (its pointer and elements): a block of
+// regions never becomes a vector apart from its regions.
+#[test]
+fn heap_vectors_come_back_whole_and_blocks_of_regions_stay() {
+    let mut vec: Vec<u32> = Vec::with_capacity(4096);
+    vec.extend(0..1000);
+    let (ptr, cap) = (vec.as_ptr(), vec.capacity());
+    let back = XStore::from(vec).x_into_heap_vec().expect("a heap vector");
+    assert_eq!(
+        (back.as_ptr(), back.len(), back.capacity()),
+        (ptr, 1000, cap)
+    );
+    assert!(back.iter().enumerate().all(|(k, &v)| v == k as u32));
+
+    let regions = XRegions::new();
+    let mut carved = XStore::x_filled(&regions, 1000, 7u32);
+    carved[999] = 9;
+    let ptr = carved.as_ptr();
+    let block = carved.x_into_heap_vec().expect_err("a block of regions");
+    assert_eq!((block.as_ptr(), block.len()), (ptr, 1000));
+    assert_eq!((block[0], block[998], block[999]), (7, 7, 9));
+}
+
+// `x_in_spare` lays a block into a vector's buffer whatever the vector held: the block has the
+// length asked and the buffer's capacity, holds what was written into it, and gives the same
+// buffer back (`x_into_heap_vec`); a block left unwritten, the whole capacity or none, drops as it
+// is.
+#[test]
+fn a_block_in_a_vector_s_spare_capacity() {
+    let mut vec: Vec<u64> = Vec::with_capacity(2048);
+    vec.extend([5; 10]);
+    let (ptr, cap) = (vec.as_ptr(), vec.capacity());
+    let mut block = XStore::<MaybeUninit<u64>>::x_in_spare(vec, 513);
+    assert_eq!((block.len(), block.capacity()), (513, cap));
+    assert_eq!(block.as_ptr().cast::<u64>(), ptr);
+    for (k, v) in block.iter_mut().enumerate() {
+        v.write(k as u64 * 3);
+    }
+    // SAFETY: every element was written above.
+    let block = unsafe { block.x_assume_init() };
+    assert!(block.iter().enumerate().all(|(k, &v)| v == k as u64 * 3));
+    let back = block.x_into_heap_vec().expect("a heap vector");
+    assert_eq!(
+        (back.as_ptr(), back.len(), back.capacity()),
+        (ptr, 513, cap)
+    );
+
+    drop(XStore::<MaybeUninit<u64>>::x_in_spare(back, cap));
+    drop(XStore::<MaybeUninit<u64>>::x_in_spare(Vec::new(), 0));
+}
+
+// A block longer than the vector's capacity is refused.
+#[test]
+#[should_panic(expected = "a block of")]
+fn a_block_past_a_vector_s_capacity_panics() {
+    let vec: Vec<u32> = Vec::with_capacity(8);
+    let len = vec.capacity() + 1;
+    drop(XStore::<MaybeUninit<u32>>::x_in_spare(vec, len));
 }
 
 // Threads carve blocks of one set of regions at once; every block is its own.

@@ -17,7 +17,8 @@ Two checks:
   configuration sets no fast-math LLVM option and no `relaxed-simd` target feature.
 - `binary --losat <bin>`: `objdump -d -C` of a release binary. An FMA instruction may appear
   only in a function under `ALLOWED_FUNCTION_PREFIXES`; a reference to the library `fma` (a
-  direct call, or on x86-64 a load of the GOT slot that holds its address) only in one under
+  direct call, or on x86-64 its address: a load of the GOT slot that holds it, or the `lea` a
+  linker makes of that load) only in one under
   `MUL_ADD_FUNCTION_PREFIXES`; and at least one function under `MUL_ADD_FUNCTION_PREFIXES` must
   hold one or the other. Prints one line per function and a total line in the form
   `<binary>\tfma_instructions=N\tfma_refs=M`.
@@ -91,6 +92,11 @@ FUNCTION_HEADER_RE = re.compile(r"^[0-9a-f]+ <(.+)>:$")
 INSTRUCTION_RE = re.compile(r"^\s+[0-9a-f]+:\s+(\S+)\s*(.*)$")
 FMA_CALL_RE = re.compile(r"<fma(?:@plt)?>")
 CALL_MNEMONICS = frozenset({"call", "callq", "jmp", "jmpq", "bl", "b"})
+# x86-64 linkers rewrite a use of a GOT slot whose symbol is in the same binary: the load of `fma`'s
+# address into `lea 0x...(%rip),%reg        # 76d350 <fma>`, and a call through the slot into
+# `addr32 call 76d350 <fma>`.
+ADDRESS_MNEMONICS = frozenset({"lea", "leaq"})
+CALL_PREFIX = "addr32"
 # `mov 0x...(%rip),%reg        # 79ee68 <_DYNAMIC+0x2d8>`: the address a RIP-relative operand reads.
 RIP_COMMENT_RE = re.compile(r"#\s*([0-9a-f]+)\b")
 SYMBOL_RE = re.compile(r"^([0-9a-f]+)\s.*\sF\s.*\s(?:\.hidden\s+)?fma$")
@@ -201,7 +207,8 @@ def count_fma(lines: Iterable[str], arch: str, fma_slots: frozenset[int] = froze
     """FMA instructions and references to `fma` per function of `objdump -d` text.
 
     `fma_slots` are the addresses of the GOT slots that hold the address of `fma` (x86-64 PIE
-    binaries call it through one: `mov slot(%rip),%r14` ... `call *%r14`).
+    binaries call it through one: `mov slot(%rip),%r14` ... `call *%r14`, unless the linker
+    rewrote that use, see `ADDRESS_MNEMONICS`).
     """
     fma_re = ARM_FMA_RE if arch == "aarch64" else X86_FMA_RE
     counts: dict[str, FunctionCounts] = {}
@@ -215,11 +222,13 @@ def count_fma(lines: Iterable[str], arch: str, fma_slots: frozenset[int] = froze
         if not insn:
             continue
         mnemonic, operands = insn.group(1), insn.group(2)
+        if mnemonic == CALL_PREFIX and operands:
+            mnemonic, _, operands = operands.partition(" ")
         if fma_re.match(mnemonic):
             entry = counts.setdefault(function, FunctionCounts())
             entry.instructions += 1
             entry.mnemonics[mnemonic] = entry.mnemonics.get(mnemonic, 0) + 1
-        elif mnemonic in CALL_MNEMONICS and FMA_CALL_RE.search(operands):
+        elif mnemonic in CALL_MNEMONICS | ADDRESS_MNEMONICS and FMA_CALL_RE.search(operands):
             counts.setdefault(function, FunctionCounts()).refs += 1
         elif fma_slots:
             rip = RIP_COMMENT_RE.search(operands)

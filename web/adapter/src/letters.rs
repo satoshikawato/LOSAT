@@ -14,7 +14,7 @@
 use losat::web_adapter::ReaderConfig;
 
 use crate::emit::{emit, CHUNK, STREAM_LETTERS};
-use crate::scan::{NcbiScanner, ScanRecord, Sink};
+use crate::scan::{NcbiScanner, Residues, ScanRecord, Sink};
 
 /// The bytes of a record's number at the start of a frame of stream 14.
 const NUMBER: usize = 4;
@@ -50,6 +50,18 @@ impl Letters {
 }
 
 impl Sink for Letters {
+    fn data(&mut self, mut bytes: &[u8], residues: &Residues) {
+        while self.before == 0 && !bytes.is_empty() {
+            let (now, later) = bytes.split_at(bytes.len().min(CHUNK - self.frame.len()));
+            let stored = now.iter().filter_map(|&byte| residues.stored(byte));
+            self.frame.extend(stored);
+            if self.frame.len() == CHUNK {
+                self.send();
+            }
+            bytes = later;
+        }
+    }
+
     fn letters(&mut self, letter: u8, count: u32) {
         if self.before != 0 {
             return;

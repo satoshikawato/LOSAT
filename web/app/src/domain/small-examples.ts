@@ -1,7 +1,9 @@
 // The subject sets of the small examples (docs/web/fetch_design.md §9), in a module of their own: it loads on demand, apart
 // from the page's first code. The records as NCBI (efetch) and UniProt (release 2026_04) gave them on 2026-12-21, deflines
 // whole; domain/examples.ts names each and its terms (RefSeq: no restrictions; UniProt: CC BY 4.0).
-import type { BundledId } from './examples';
+import type { ProgramId } from 'losat/domain';
+import { buildArgv, PASTED_NAMES } from './argv';
+import { EXAMPLE_SETS, exampleQuery, type BundledId } from './examples';
 
 /** Bacterial 16S rRNA (RefSeq), from the nearest to the query (B. subtilis) to one that megablast does not find. */
 const SIXTEEN_S = `>NR_118996.1 Bacillus licheniformis strain DSM 13 16S ribosomal RNA, partial sequence
@@ -309,3 +311,30 @@ export const SMALL_EXAMPLES = Object.freeze({
   'small-proteins': RECA_PROTEINS,
   'small-reca-regions': RECA_REGIONS,
 } satisfies Readonly<Record<BundledId, string>>);
+
+/** The search of a mode's small example. */
+export interface SmallExampleSearch {
+  readonly program: ProgramId;
+  /** The argv of the run that the form makes of the example with no option set. */
+  readonly argv: readonly string[];
+  /** The files that the argv names: the query as the Query box gives it, and the subject set. */
+  readonly query: { readonly name: string; readonly text: string };
+  readonly subject: { readonly name: string; readonly text: string };
+}
+
+/**
+ * The searches of the small examples, one for each mode, in the order of the sets: what the self-test runs
+ * (application/self-test-run.ts), and what NCBI BLAST+ ran for the table of its outputs (small-example-digests.ts).
+ */
+export function smallExampleSearches(): readonly SmallExampleSearch[] {
+  return EXAMPLE_SETS.flatMap((set) =>
+    set.kind !== 'bundled'
+      ? []
+      : set.programs.map((program) => ({
+          program,
+          argv: buildArgv({ program, queryName: PASTED_NAMES.query, subjectName: set.fileName, parameters: [] }),
+          query: { name: PASTED_NAMES.query, text: exampleQuery(set, program) },
+          subject: { name: set.fileName, text: SMALL_EXAMPLES[set.id] },
+        })),
+  );
+}

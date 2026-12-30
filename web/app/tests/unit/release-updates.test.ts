@@ -178,6 +178,19 @@ describe('the first visit', () => {
     expect(tab.state().offline).toEqual({ kind: 'ready' });
   });
 
+  it('asks nothing of the site while a self-test is being prepared on a first visit', async () => {
+    const browser = newBrowser();
+    const state = new Store<AppState>({ runs: [], selfTest: 'preparing' });
+    const tab = open(browser, ID_A, { engine: Promise.resolve(), runs: state });
+    await tab.start();
+    await tab.quiet();
+    expect(browser.site.asked).toEqual([]);
+    expect(tab.state().offline).toEqual({ kind: 'waiting' });
+    state.set({ runs: [], selfTest: 'running' });
+    await tab.quiet();
+    expect(tab.state().offline).toEqual({ kind: 'ready' });
+  });
+
   it('keeps its release also when the engine could not be loaded', async () => {
     const tab = open(newBrowser(), ID_A, { engine: Promise.reject(new Error('no engine')) });
     await tab.start();

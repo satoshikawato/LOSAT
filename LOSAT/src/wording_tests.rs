@@ -739,14 +739,12 @@ const NCBI_MESSAGE_CALLS: [&str; 3] = [".get_msg()", ".ncbi_message()", ".ncbi_r
 /// (`from_utf8_lossy` of a call of [`NCBI_MESSAGE_CALLS`]), with the number of such calls: the
 /// messages that LOSAT drops or writes where NCBI's program writes them (blastdbcmd's number
 /// texts) and the `Display` texts of errors, which a refusal that formats one maps where it
-/// takes it (`seqdb::date::DateError` in the refusal of volumes of different dates); none holds
-/// a text of the table (review R-TAGD-2 L1, 2026-12-05).
+/// takes it; none holds a text of the table (review R-TAGD-2 L1, 2026-12-05).
 const RAW_NCBI_MESSAGE_QUOTES: &[(&str, usize)] = &[
     ("LOSAT/src/blastdbcmd/args.rs", 1),
     ("LOSAT/src/blastdbcmd/range.rs", 1),
     ("LOSAT/src/report/blast_xml/mod.rs", 1),
     ("LOSAT/src/report/serial/encoder.rs", 1),
-    ("LOSAT/src/seqdb/date.rs", 2),
     ("LOSAT/src/seqdb/isam.rs", 1),
     ("LOSAT/src/utils/winmask/mod.rs", 1),
 ];
@@ -895,6 +893,58 @@ fn internal_names_are_one_to_one_and_losats_words() {
                     !ncbi.starts_with(other_ncbi),
                     "{other_ncbi:?} hides {ncbi:?}"
                 );
+            }
+        }
+    }
+}
+
+// `internal_names_bytes` copies a run of bytes that no rule reads at once: its text is the one of
+// the rules asked at every byte, for each NCBI text of the table, a serial getter, a byte's post
+// and a gap modifier's warning, whole and cut short, alone and between bytes that start a rule
+// and bytes that do not.
+#[test]
+fn internal_names_are_replaced_as_by_the_rules_at_every_byte() {
+    fn at_every_byte(text: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < text.len() {
+            let rest = &text[i..];
+            if let Some(kept) = kept_piece(&out, rest) {
+                out.extend_from_slice(&rest[..kept]);
+                i += kept;
+            } else if let Some((ncbi, losat)) = internal_name(rest) {
+                out.extend_from_slice(losat.as_bytes());
+                i += ncbi.len();
+            } else if let Some((ncbi, losat)) = serial_getter(rest) {
+                out.extend_from_slice(&losat);
+                i += ncbi;
+            } else {
+                out.push(rest[0]);
+                i += 1;
+            }
+        }
+        out
+    }
+    let getter = "CUser_field::C_Data::GetStr(): Invalid choice selection: \
+                  NCBI-General::User-field.data.int";
+    let quoted = "Bad char [0x1] in string at byte 20 \u{1}CFastaReader: x";
+    let modifier = "Unknown gap-type: CFastaReader: x";
+    assert_ne!(internal_names_text(getter), getter);
+    assert_eq!(internal_names_text(quoted), quoted);
+    assert_eq!(internal_names_text(modifier), modifier);
+    let mut pieces = vec![getter, quoted, modifier];
+    pieces.extend(INTERNAL_NAMES.iter().flat_map(|s| s.iter()).map(|e| e.0));
+    for piece in pieces {
+        let piece = piece.as_bytes();
+        for before in ["", "x", " ", "\n", "B", "C", "U", "Warning: a query BCU "] {
+            for after in ["", "x", "\n", "C", " Bad CUB text\nCFastaReader: y"] {
+                for cut in [&piece[..1], &piece[..piece.len() - 1], piece, &piece[1..]] {
+                    let text = [before.as_bytes(), cut, after.as_bytes()].concat();
+                    let losat = at_every_byte(&text);
+                    let got = internal_names_bytes(&text);
+                    assert_eq!(got, losat, "{:?}", String::from_utf8_lossy(&text));
+                    assert_eq!(matches!(got, Cow::Borrowed(_)), losat == text);
+                }
             }
         }
     }
@@ -1374,7 +1424,9 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     use crate::seqdb::Oid;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::{ObjectId, ParsedSeqId, TextseqId};
-    use crate::writedb::asn_defline::generate_asn_bioseq_title;
+    use crate::writedb::asn_defline::{
+        generate_asn_bioseq_title, no_ref_chain, BioseqShape, TitleBioseq, TitleFlags,
+    };
     use crate::writedb::WriteDbError;
 
     let punct = b", ,";
@@ -1482,14 +1534,20 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     let mut noop_warn = |_: &[u8]| {};
     let asn_msg = match generate_asn_bioseq_title(
         0,
-        &[gb_id],
-        &descr,
-        &[],
-        &inst,
-        true,
-        false,
-        2,
-        10,
+        &TitleBioseq {
+            ids: &[gb_id],
+            bio_descr: &descr,
+            ancestors: &[],
+            inst: &inst,
+            shape: BioseqShape {
+                is_aa: true,
+                is_na: false,
+                repr: 2,
+                length: 10,
+            },
+            refs: &no_ref_chain,
+            flags: TitleFlags::default(),
+        },
         None,
         &mut noop_warn,
     ) {

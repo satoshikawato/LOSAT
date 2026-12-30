@@ -159,6 +159,10 @@ pub(crate) struct AsciiFile {
     stdio: NcbiStdio,
     held: Vec<u8>,
     failed: bool,
+    /// The process that opened the file (`utils::process_id`). One forked from it has a copy of
+    /// `held`, which only the first writes (`write_held`): a library call of query batches keeps
+    /// the file between two batches (`api::run_batches`).
+    process: u32,
 }
 
 impl AsciiFile {
@@ -176,6 +180,7 @@ impl AsciiFile {
             file,
             stdio,
             held: Vec::new(),
+            process: crate::utils::process_id::process_id(),
         }
     }
 
@@ -203,10 +208,12 @@ impl AsciiFile {
         }
     }
 
-    /// Writes what the buffer holds (the stream's deletion).
+    /// Writes what the buffer holds (the stream's deletion). A copy in a forked process writes
+    /// nothing (`process`).
     fn write_held(&mut self) {
         use std::io::Write;
-        if let Some(file) = self.file.as_mut() {
+        let own = self.process == crate::utils::process_id::process_id();
+        if let Some(file) = self.file.as_mut().filter(|_| own) {
             if !self.held.is_empty() && file.write_all(&self.held).is_err() {
                 self.file = None;
                 self.failed = true;
@@ -231,6 +238,9 @@ impl Drop for AsciiFile {
 struct Saves {
     ascii: Option<AsciiFile>,
     failed: bool,
+    /// The run is the library's batches (`pssm::PssmVersions::of_batches`): each batch is a call,
+    /// whose end (`failure`) is not the run's.
+    batches: bool,
 }
 
 /// A run's ASCII PSSM stream (`CAutoOutputFileReset` of `-out_ascii_pssm`): the `ofstream` of its
@@ -248,7 +258,7 @@ struct Saves {
 /// write output`, exit status 6 (`cli::NativeError::write_failure`; Owner decision RGCUT-1,
 /// 2026-12-04, Q-RGCUT=A, and 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A), after its reports
 /// (`failure`, `rounds::RoundFiles::end`), or where the failed write is the stream's deletion,
-/// after it (`end`).
+/// after it, or after the library's last batch (`end`).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AsciiStream(std::sync::Arc<std::sync::Mutex<Saves>>);
 
@@ -264,17 +274,31 @@ impl AsciiStream {
         self.lock().failed = true;
     }
 
-    /// The end of a run's saves, after its reports: `Err` (`BLAST failed to write output`, exit
-    /// status 6) where one failed. What the stream's buffer holds stays there.
+    /// The stream of the library's batches, which share it: a failed save is the error of the
+    /// run's end (`end`), after its last batch, and of no batch.
+    pub(crate) fn of_batches() -> Self {
+        let stream = Self::default();
+        stream.lock().batches = true;
+        stream
+    }
+
+    /// The end of a call's saves, after its reports: `Err` (`BLAST failed to write output`, exit
+    /// status 6) where one failed and the call is the run (`Saves::batches`). What the stream's
+    /// buffer holds stays there.
     pub(crate) fn failure(&self) -> Result<()> {
-        if self.lock().failed {
-            return Err(crate::cli::NativeError::write_failure().into());
+        let saves = self.lock();
+        Self::error_of(saves.failed && !saves.batches)
+    }
+
+    fn error_of(failed: bool) -> Result<()> {
+        match failed {
+            true => Err(crate::cli::NativeError::write_failure().into()),
+            false => Ok(()),
         }
-        Ok(())
     }
 
     /// The stream's deletion by the command line's application object, after a run that ended
-    /// without an error: its buffer writes what it holds, then `failure`.
+    /// without an error: its buffer writes what it holds; `Err` where a save of the run failed.
     pub(crate) fn end(&self) -> Result<()> {
         let last = self.lock().ascii.take();
         if let Some(mut last) = last {
@@ -283,7 +307,7 @@ impl AsciiStream {
                 self.note_failure();
             }
         }
-        self.failure()
+        Self::error_of(self.lock().failed)
     }
 }
 

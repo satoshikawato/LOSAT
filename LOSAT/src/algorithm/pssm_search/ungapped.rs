@@ -14,7 +14,7 @@ use crate::algorithm::blastp::extension::{
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-975
 #[inline]
-fn pssm_extend_right<R: PssmRows>(
+pub(crate) fn pssm_extend_right<R: PssmRows>(
     rows: &R,
     subject: &[u8],
     s_off: i32,

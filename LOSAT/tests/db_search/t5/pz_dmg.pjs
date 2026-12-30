@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "pz_dmg",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pz_dmg",
+  "number-of-letters": 120,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-23T01:33:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 1,
+  "bytes-total": 49533,
+  "bytes-to-cache": 218,
+  "files": [
+    "pz_dmg.pdb",
+    "pz_dmg.phr",
+    "pz_dmg.pin",
+    "pz_dmg.pog",
+    "pz_dmg.pos",
+    "pz_dmg.pot",
+    "pz_dmg.psq",
+    "pz_dmg.ptf",
+    "pz_dmg.pto"
+  ]
+}

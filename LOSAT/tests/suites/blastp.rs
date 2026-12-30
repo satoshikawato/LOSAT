@@ -6,12 +6,16 @@
 // integration tests run natively only (WASI has no `std::env::temp_dir()` or `std::process::id()`)
 #![allow(clippy::disallowed_methods)]
 
+#[path = "../archive_utf8_post.rs"]
+mod archive_utf8_post;
 #[path = "../blastp_batch_refusal.rs"]
 mod blastp_batch_refusal;
 #[path = "../blastp_culling.rs"]
 mod blastp_culling;
 #[path = "../blastp_db_cut.rs"]
 mod blastp_db_cut;
+#[path = "../blastp_db_negative_length.rs"]
+mod blastp_db_negative_length;
 #[path = "../blastp_db_wide.rs"]
 mod blastp_db_wide;
 #[path = "../blastp_diag_batch.rs"]
@@ -72,6 +76,8 @@ mod deltablast_archive_roundtrip;
 mod deltablast_query_loc;
 #[path = "../deltablast_refusals.rs"]
 mod deltablast_refusals;
+#[path = "../deltablast_utf8_once.rs"]
+mod deltablast_utf8_once;
 #[path = "../psiblast_archive_join.rs"]
 mod psiblast_archive_join;
 #[path = "../psiblast_phi_long.rs"]
@@ -82,6 +88,8 @@ mod psiblast_pssm_files;
 mod psiblast_pssm_read_order;
 #[path = "../psiblast_taxdb_blocks.rs"]
 mod psiblast_taxdb_blocks;
+#[path = "../pssm_cell_build.rs"]
+mod pssm_cell_build;
 #[path = "../run_local_blastp.rs"]
 mod run_local_blastp;
 #[path = "../run_local_blastp_blocks.rs"]

@@ -137,6 +137,15 @@
 //! - the PV array is set by the stripes only with one wave (its stripes are whole PV words from cell
 //!   0); otherwise it is made from the starts as above.
 //!
+//! On a build board (`XBuildBoard`: the lookup table of each chunk of BLASTX's flow across chunks,
+//! `blastx/x_subject_flow.rs` `run_chunks`) the one-latch passes, the gang's passes and the
+//! partitioned build's parts (`x_lut_direct.rs` `x_claimed`) are posted on the board instead of
+//! tasks of the pool: the flow's threads that wait for the chunk's setup take their items
+//! (`XBuildBoard::join`), the building thread takes the rest and waits for those inside without a
+//! wait of the pool (a wait there could run a flow helper that is not started yet, which waits for
+//! the loop's end). Scheduling only: each item is made once, by the same call, its result stored at
+//! its index.
+//!
 //! The stripes write the hits in place (`MaybeUninit`, each slot once; the length is set after each
 //! wave), so no page of the hits is touched before its stripe writes it; with more than one wave the
 //! vector is a block glibc maps (`x_mapped_entries`) and grows by each wave's hits (`mremap`); the
@@ -148,6 +157,7 @@
 use super::*;
 use crate::utils::threading::SearchPool;
 use rayon::prelude::*;
+use std::cell::Cell;
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
@@ -619,53 +629,79 @@ fn x_one_latch_pass_into<S, R: Send + Sync>(
     item: impl Fn(&mut S, usize) -> R + Sync,
     extra: impl Fn(usize) + Sync,
 ) {
-    let items = results.len();
-    let total = items + extras;
-    if total > 0 {
-        let next = AtomicUsize::new(0);
-        let ended = XPassEnd {
-            items: AtomicUsize::new(0),
-            total,
-            sleeping: Mutex::new(()),
-            woken: Condvar::new(),
-        };
-        let (results, next, ended, init, item, extra) =
-            (&results, &next, &ended, &init, &item, &extra);
-        let take_items = move || {
-            if next.load(Ordering::Relaxed) >= total {
+    x_with_board(move |board| match board {
+        // On a build board (module header): its joiners take the items, not tasks of the pool.
+        Some(board) => board.pass_into(results, false, extras, init, item, extra),
+        None => {
+            let total = results.len() + extras;
+            if total == 0 {
                 return;
             }
-            let mut scratch = init();
-            loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                if index >= total {
-                    break;
+            let next = AtomicUsize::new(0);
+            let ended = XPassEnd {
+                items: AtomicUsize::new(0),
+                total,
+                sleeping: Mutex::new(()),
+                woken: Condvar::new(),
+            };
+            let (next, ended, init, item, extra) = (&next, &ended, &init, &item, &extra);
+            let take_items = move || {
+                x_claim_items(next, total, Some(ended), results, extras, init, item, extra);
+            };
+            rayon::scope(|scope| {
+                let workers = threads.clamp(1, total);
+                for _ in 1..workers {
+                    scope.spawn(move |_| take_items());
                 }
-                // Counts the item as ended also when it unwinds, so that the calling thread's wait
-                // ends and the scope passes the panic on.
-                let _ended = XItemEnded(ended);
-                // The extra tasks first (line RG-X 85): a short task taken last formed the pass's
-                // tail on one thread while the others waited at its end.
-                if index < extras {
-                    extra(index);
-                } else {
-                    let index = index - extras;
-                    let stored = results[index].set(item(&mut scratch, index)).is_ok();
-                    assert!(stored, "item {index} taken twice");
+                if workers > 1 {
+                    crate::utils::threading::x_flow_wake();
                 }
-            }
-        };
-        rayon::scope(|scope| {
-            let workers = threads.clamp(1, total);
-            for _ in 1..workers {
-                scope.spawn(move |_| take_items());
-            }
-            if workers > 1 {
-                crate::utils::threading::x_flow_wake();
-            }
-            take_items();
-            ended.wait();
-        });
+                take_items();
+                ended.wait();
+            });
+        }
+    })
+}
+
+// No NCBI counterpart: scheduling only (`x_one_latch_pass`, `XGang::pass_into`).
+/// The item loop of one task of a pass: takes the next index from `next` until none is left below
+/// `total`, with one `scratch` (`init`); the first `extras` indices run `extra(i)`, the others store
+/// `item(scratch, i - extras)` at `results[i - extras]`; each index taken is counted in `ended` (if
+/// any) when it ends. Returns whether it took an index.
+#[allow(clippy::too_many_arguments)]
+fn x_claim_items<S, R>(
+    next: &AtomicUsize,
+    total: usize,
+    ended: Option<&XPassEnd>,
+    results: &[OnceLock<R>],
+    extras: usize,
+    init: &impl Fn() -> S,
+    item: &impl Fn(&mut S, usize) -> R,
+    extra: &impl Fn(usize),
+) -> bool {
+    if next.load(Ordering::Relaxed) >= total {
+        return false;
+    }
+    let mut scratch = init();
+    let mut took = false;
+    loop {
+        let index = next.fetch_add(1, Ordering::Relaxed);
+        if index >= total {
+            return took;
+        }
+        took = true;
+        // Counts the item as ended also when it unwinds, so that the calling thread's wait ends
+        // and the scope passes the panic on.
+        let _ended = ended.map(XItemEnded);
+        // The extra tasks first (line RG-X 85): a short task taken last formed the pass's tail on
+        // one thread while the others waited at its end.
+        if index < extras {
+            extra(index);
+        } else {
+            let index = index - extras;
+            let stored = results[index].set(item(&mut scratch, index)).is_ok();
+            assert!(stored, "item {index} taken twice");
+        }
     }
 }
 
@@ -786,6 +822,13 @@ pub(super) struct XGang {
     inside: AtomicUsize,
     /// The helpers that have started and not yet ended (raised under `slot`, before the end).
     alive: AtomicUsize,
+    /// Whether a pass is open (`XGangSlot::take` is set; set and cleared under `slot`), for the
+    /// joiners of a build board (`XGang::join`).
+    open: AtomicBool,
+    /// Whether an item of the open or closing pass unwound on a helper or joiner (set before it
+    /// leaves `inside`, cleared when a pass is posted), so that the poster does not go on with the
+    /// pass's incomplete results (`XGang::post`).
+    unwound: AtomicBool,
 }
 
 /// The pass a gang's helpers may join.
@@ -798,12 +841,14 @@ struct XGangSlot {
 }
 
 /// A pass's item loop with its lifetime erased: `XGang::pass` keeps the loop alive while a helper
-/// can call it.
+/// can call it. The loop returns whether it took an item (`x_claim_items`).
 #[derive(Clone, Copy)]
-struct XTake(*const (dyn Fn() + Sync));
+struct XTake(*const (dyn Fn() -> bool + Sync));
 
 // SAFETY: the loop is `Sync` (several threads call it at once), and the pointer is dereferenced only
-// by a helper that joined the pass while it was open (`XGang::serve`), which `XGang::pass` waits for.
+// by a helper or a build board's joiner that joined the pass while it was open (`XGang::serve`,
+// `XGang::join`), which the pass's poster waits for before the loop is dropped (`XGang::post`, by
+// `XGangPassOpen`).
 unsafe impl Send for XTake {}
 
 impl XGang {
@@ -820,6 +865,8 @@ impl XGang {
             generation: AtomicUsize::new(0),
             inside: AtomicUsize::new(0),
             alive: AtomicUsize::new(0),
+            open: AtomicBool::new(false),
+            unwound: AtomicBool::new(false),
         }
     }
 
@@ -893,7 +940,7 @@ impl XGang {
         {
             // Leaves the pass also when an item unwinds, so that the caller's wait ends and the
             // scope passes the panic on (no seat is posted again then).
-            let _left = XGangLeave(self, &self.inside);
+            let _left = XGangPassLeave(self);
             // SAFETY: the helper joined the pass while it was open (above, under the lock), and
             // `XGang::pass` keeps the loop alive until `inside` is 0.
             unsafe { (*take.0)() };
@@ -931,64 +978,115 @@ impl XGang {
         item: impl Fn(&mut S, usize) -> R + Sync,
     ) -> Vec<R> {
         let results: Vec<OnceLock<R>> = (0..items).map(|_| OnceLock::new()).collect();
-        self.pass_into(&results, last, extra, init, item);
+        self.pass_into(
+            &results,
+            last,
+            extra.map_or(0, |extra| extra.count()),
+            init,
+            item,
+            |index| {
+                if let Some(extra) = extra {
+                    extra.run(index);
+                }
+            },
+        );
         x_pass_results(results)
     }
 
     /// `pass_with` with the result of item i stored in `results[i]` (one slot per item, the
-    /// caller's room: `x_try_pass_room` where the items are the query's chunks).
+    /// caller's room: `x_try_pass_room` where the items are the query's chunks), the first `extras`
+    /// indices running `extra(i)` as in `x_one_latch_pass_into`.
     fn pass_into<S, R: Send + Sync>(
         &self,
         results: &[OnceLock<R>],
         last: bool,
-        extra: Option<&dyn XExtraTasks>,
+        extras: usize,
         init: impl Fn() -> S + Sync,
         item: impl Fn(&mut S, usize) -> R + Sync,
+        extra: impl Fn(usize) + Sync,
     ) {
-        let items = results.len();
-        let extras = extra.map_or(0, |extra| extra.count());
-        let total = items + extras;
+        let total = results.len() + extras;
         if total > 0 {
             let next = AtomicUsize::new(0);
-            let take_items = || {
-                if next.load(Ordering::Relaxed) >= total {
-                    return;
-                }
-                let mut scratch = init();
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    if index >= total {
-                        break;
-                    }
-                    // The extra tasks first, as in `x_one_latch_pass_into`.
-                    if index < extras {
-                        if let Some(extra) = extra {
-                            extra.run(index);
-                        }
-                    } else {
-                        let index = index - extras;
-                        let stored = results[index].set(item(&mut scratch, index)).is_ok();
-                        assert!(stored, "item {index} taken twice");
-                    }
-                }
-            };
-            let take: *const (dyn Fn() + Sync + '_) = &take_items;
-            // SAFETY: only the lifetime is erased; `_open` (also when the caller's items unwind)
-            // closes the pass and waits for every helper in it before `take_items` is dropped.
-            let take = XTake(unsafe {
-                std::mem::transmute::<*const (dyn Fn() + Sync + '_), *const (dyn Fn() + Sync)>(take)
-            });
-            {
-                let mut slot = self.lock();
-                slot.generation += 1;
-                slot.take = Some(take);
-                slot.closed |= last;
-                self.generation.store(slot.generation, Ordering::Release);
-            }
-            let _open = XGangPassOpen(self);
-            self.posted.notify_all();
-            take_items();
+            let take_items =
+                || x_claim_items(&next, total, None, results, extras, &init, &item, &extra);
+            self.post(&take_items, last);
         }
+    }
+
+    /// Posts the pass whose item loop is `take` (the last pass if `last`), runs the loop on this
+    /// thread, then closes the pass to new helpers and waits for those in it. Inside an item of a
+    /// build board's pass (`XInPass`: an item that would post a pass of its own, never expected) it
+    /// runs `take` on this thread alone. If an item unwound on a helper or joiner (whose scope
+    /// passes that panic on), it panics too, naming that, once the pass has closed: the pass's
+    /// results are incomplete. Which of the two panics the scopes pass on first is not fixed.
+    fn post(&self, take: &(dyn Fn() -> bool + Sync), last: bool) {
+        if X_IN_PASS.with(Cell::get) {
+            take();
+            return;
+        }
+        let erased: *const (dyn Fn() -> bool + Sync + '_) = take;
+        // SAFETY: only the lifetime is erased; `_open` (also when the caller's items unwind)
+        // closes the pass and waits for every helper in it before `take` is dropped.
+        let erased = XTake(unsafe {
+            std::mem::transmute::<
+                *const (dyn Fn() -> bool + Sync + '_),
+                *const (dyn Fn() -> bool + Sync),
+            >(erased)
+        });
+        {
+            let mut slot = self.lock();
+            slot.generation += 1;
+            slot.take = Some(erased);
+            slot.closed |= last;
+            self.unwound.store(false, Ordering::Relaxed);
+            self.generation.store(slot.generation, Ordering::Release);
+            self.open.store(true, Ordering::Release);
+        }
+        let open = XGangPassOpen(self);
+        self.posted.notify_all();
+        let in_pass = XInPass::enter();
+        take();
+        drop(in_pass);
+        // Closes the pass and waits for the helpers in it (each marks `unwound` before it leaves).
+        drop(open);
+        if self.unwound.load(Ordering::Acquire) {
+            panic!(
+                "an item of a pass of a table's build or of a chunk's Karlin blocks panicked on \
+                 another thread"
+            );
+        }
+    }
+
+    /// A build board's joiner (`XBuildBoard::join`): takes items of the open pass, if any, until
+    /// none is left; returns whether it took one. `drained` is the generation of the last pass this
+    /// joiner ran to its end (none is left of it), which it does not join again, so that a joiner
+    /// waiting for the build does not take the lock again and again while the pass's last items
+    /// run. The poster waits for it (`inside`) before the pass's loop is dropped.
+    fn join(&self, drained: &mut usize) -> bool {
+        if !self.open.load(Ordering::Acquire) || self.generation.load(Ordering::Acquire) == *drained
+        {
+            return false;
+        }
+        let (take, generation) = {
+            let slot = self.lock();
+            match slot.take {
+                Some(take) => {
+                    self.inside.fetch_add(1, Ordering::AcqRel);
+                    (take, slot.generation)
+                }
+                None => return false,
+            }
+        };
+        // Leaves the pass also when an item unwinds, so that the poster's wait ends.
+        let _left = XGangPassLeave(self);
+        let _in_pass = XInPass::enter();
+        // SAFETY: the joiner joined the pass while it was open (above, under the lock), and the
+        // poster (`XGang::post`) keeps the loop alive until `inside` is 0.
+        let took = unsafe { (*take.0)() };
+        // The loop returns once no item of the pass is left.
+        *drained = generation;
+        took
     }
 }
 
@@ -1001,12 +1099,29 @@ impl Drop for XGangLeave<'_> {
     }
 }
 
+/// Leaves the open or closing pass of a gang (`inside`) when dropped, marking it `unwound` first if
+/// an item unwinds on this thread (`XGang::serve`, `XGang::join`).
+struct XGangPassLeave<'g>(&'g XGang);
+
+impl Drop for XGangPassLeave<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.unwound.store(true, Ordering::Release);
+        }
+        self.0.leave(&self.0.inside);
+    }
+}
+
 /// An open pass of a gang: closes it to new helpers and waits for those in it when dropped.
 struct XGangPassOpen<'g>(&'g XGang);
 
 impl Drop for XGangPassOpen<'_> {
     fn drop(&mut self) {
-        self.0.lock().take = None;
+        {
+            let mut slot = self.0.lock();
+            slot.take = None;
+            self.0.open.store(false, Ordering::Release);
+        }
         self.0.wait_for_none(&self.0.inside);
     }
 }
@@ -1030,15 +1145,157 @@ impl Drop for XGangClose<'_> {
 // No NCBI counterpart: scheduling only (item SC9i of line NP, `XGang`).
 /// `body` with a gang of `threads - 1` helpers of the current pool, closed when `body` returns or
 /// unwinds.
+/// On a build board (module header) the passes go to the board, without seats of their own.
 pub(super) fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> R + Send) -> R {
-    let gang = XGang::new(threads);
-    let gang = &gang;
-    rayon::scope(move |scope| {
-        for _ in 1..gang.threads {
-            scope.spawn(move |scope| gang.serve(scope, 0));
+    x_with_board(move |board| match board {
+        Some(board) => body(board),
+        None => {
+            let gang = XGang::new(threads);
+            let gang = &gang;
+            rayon::scope(move |scope| {
+                for _ in 1..gang.threads {
+                    scope.spawn(move |scope| gang.serve(scope, 0));
+                }
+                let _close = XGangClose(gang);
+                body(gang)
+            })
         }
-        let _close = XGangClose(gang);
-        body(gang)
+    })
+}
+
+thread_local! {
+    /// The build board this thread builds on or joins (`XBuildBoard`); null outside one.
+    static X_BOARD: Cell<*const XGang> = const { Cell::new(std::ptr::null()) };
+    /// Whether this thread runs a pass's item loop posted by `XGang::post` (or joined on a build
+    /// board), where a pass of its own runs on this thread alone.
+    static X_IN_PASS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Marks this thread as inside a pass's item loop (`X_IN_PASS`) until dropped.
+struct XInPass(bool);
+
+impl XInPass {
+    fn enter() -> Self {
+        Self(X_IN_PASS.with(|inside| inside.replace(true)))
+    }
+}
+
+impl Drop for XInPass {
+    fn drop(&mut self) {
+        X_IN_PASS.with(|inside| inside.set(self.0));
+    }
+}
+
+/// Sets this thread's build board (`X_BOARD`) until dropped, also when the build unwinds.
+struct XOnBoard(*const XGang);
+
+impl XOnBoard {
+    fn set(board: &XGang) -> Self {
+        Self(X_BOARD.with(|current| current.replace(board)))
+    }
+}
+
+impl Drop for XOnBoard {
+    fn drop(&mut self) {
+        X_BOARD.with(|current| current.set(self.0));
+    }
+}
+
+// No NCBI counterpart: scheduling only (module header, build board).
+/// `f` with this thread's build board, if it builds on one or joins one.
+fn x_with_board<R>(f: impl FnOnce(Option<&XGang>) -> R) -> R {
+    let board = X_BOARD.with(Cell::get);
+    // SAFETY: `X_BOARD` is set only while `XBuildBoard::build` or `XBuildBoard::join` runs on this
+    // thread, by the `XOnBoard` they hold, so the board outlives this call.
+    f(unsafe { board.as_ref() })
+}
+
+// No NCBI counterpart: scheduling only (item M8-FIX-DPPX7 of line RG-X, module header).
+/// The board of one flow across BLASTX's chunks (`blastx/x_subject_flow.rs` `run_chunks`): while
+/// the loop's thread builds a chunk's setup (`build`), the passes of its lookup table's build, and
+/// before them the pass of its contexts' Karlin blocks (`blastx/parameters.rs`
+/// `x_blocks_on_board`), are posted here, and the flow's threads waiting for that setup take their
+/// items (`join`), in place of tasks of the pool. The building thread takes items itself and, once
+/// every item is taken, waits for the joiners inside the pass (not in a wait of the pool), so a
+/// flow helper that is not started yet never runs there. The waits cannot deadlock: an item of
+/// BLASTX's table builds runs no pass of the pool (the builds' passes are the one-latch pass, the
+/// gang's passes and `x_claimed`, each of which, inside an item, runs on its thread alone,
+/// `XGang::post`; a `par_iter` or `rayon::join` in an item would wait in the pool, and none is
+/// reachable there; a context's Karlin block runs no pass at all) and depends only on its inputs,
+/// and a joiner takes only items of a pass that is open. An item that panics on a joiner makes the
+/// building thread panic too once the pass has closed (`XGang::post`). A thread that finds no pass
+/// to take spins a little (`XSetups::get`, 128 rounds), then waits on the board (`wait`): a pass
+/// posted, or the end of the build it waits for (`wake`), wakes it.
+pub(crate) struct XBuildBoard(XGang, AtomicUsize);
+
+impl XBuildBoard {
+    pub(crate) fn new() -> Self {
+        Self(XGang::new(1), AtomicUsize::new(0))
+    }
+
+    /// The board's generation: raised by each pass posted and by each `wake`. Read before a
+    /// waiting thread looks at what it waits for, it is what that thread's `wait` waits past.
+    pub(crate) fn generation(&self) -> usize {
+        self.0.generation.load(Ordering::Acquire)
+    }
+
+    /// Sleeps until the board's generation is no longer `seen` (`generation`): a pass is posted or
+    /// a build's end is announced (`wake`) after `seen` was read. It returns at once if one was.
+    pub(crate) fn wait(&self, seen: usize) {
+        let mut slot = self.0.lock();
+        while slot.generation == seen {
+            slot = self
+                .0
+                .posted
+                .wait(slot)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Wakes the threads waiting on the board (`wait`), with no pass posted: the end of a build,
+    /// told after the state those threads wait for is set, so that they look at it again.
+    pub(crate) fn wake(&self) {
+        {
+            let mut slot = self.0.lock();
+            slot.generation += 1;
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.generation.store(slot.generation, Ordering::Release);
+        }
+        self.0.posted.notify_all();
+    }
+
+    /// Takes items of the pass open on the board, if any; returns whether it took one. `drained`
+    /// (0 at first) is the joiner's own: the last pass it ran out of items (`XGang::join`).
+    pub(crate) fn join(&self, drained: &mut usize) -> bool {
+        let _board = XOnBoard::set(&self.0);
+        self.0.join(drained)
+    }
+
+    /// `f` (a build on this thread) with its passes posted on the board.
+    pub(crate) fn build<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _board = XOnBoard::set(&self.0);
+        f()
+    }
+
+    /// The passes posted on the board so far (its generation less the `wake`s: a board is never
+    /// closed), for the flow's `LOSAT_TIMING` line (`blastx/x_timing.rs` `subject_flow`).
+    pub(crate) fn posted_passes(&self) -> usize {
+        let _slot = self.0.lock();
+        self.0.generation.load(Ordering::Acquire) - self.1.load(Ordering::Relaxed)
+    }
+}
+
+// No NCBI counterpart: scheduling only (module header, build board).
+/// Posts the item loop `take` (it returns whether it took an item) as a pass on this thread's build
+/// board and returns true once it has ended, or returns false without running it outside a board
+/// (`x_lut_direct.rs` `x_claimed`).
+pub(crate) fn x_take_on_board(take: &(dyn Fn() -> bool + Sync)) -> bool {
+    x_with_board(|board| match board {
+        Some(board) => {
+            board.post(take, false);
+            true
+        }
+        None => false,
     })
 }
 
@@ -1980,9 +2237,10 @@ fn x_wave_appends(
         XPasses::Gang(gang) => gang.pass_into(
             &chunk_list,
             false,
-            None,
+            0,
             || XAppendsScratch::new(&registry, appends_segment, segments),
             chunk_appends,
+            |_| {},
         ),
     }
     if too_large.load(Ordering::Relaxed) {

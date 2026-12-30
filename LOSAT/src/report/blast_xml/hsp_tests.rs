@@ -4,11 +4,21 @@ fn mask(from: i32, to: i32) -> QueryMask {
     QueryMask { from, to, frame: 0 }
 }
 
+/// The segments over the columns `ranges` of `row`: a gap of the query where they show `-`.
+fn segments_of(row: &[u8], ranges: &[(usize, usize)]) -> Vec<Segment> {
+    let segment = |&(start, stop): &(usize, usize)| Segment {
+        start,
+        stop,
+        query: row[start] != b'-',
+    };
+    ranges.iter().map(segment).collect()
+}
+
 fn masked(row: &[u8], segments: &[(usize, usize)], first: i32, masks: &[QueryMask]) -> String {
     let (mut out, mut columns) = (Vec::new(), Vec::new());
     mask_query_row(
         row,
-        segments,
+        &segments_of(row, segments),
         first,
         1,
         masks,
@@ -92,7 +102,7 @@ fn the_lower_case_mask_letter_keeps_a_star() {
     let (mut out, mut columns) = (Vec::new(), Vec::new());
     mask_query_row(
         b"AC*-EF",
-        &[(0, 5)],
+        &segments_of(b"AC*-EF", &[(0, 2), (3, 3), (4, 5)]),
         0,
         1,
         &[mask(0, 3)],
@@ -114,7 +124,7 @@ fn masks_of_another_frame_are_ignored() {
     }];
     mask_query_row(
         b"ACDEF",
-        &[(0, 4)],
+        &segments_of(b"ACDEF", &[(0, 4)]),
         10,
         1,
         &masks,
@@ -126,7 +136,7 @@ fn masks_of_another_frame_are_ignored() {
     assert_eq!(out, b"ACDEF");
     mask_query_row(
         b"ACDEF",
-        &[(0, 4)],
+        &segments_of(b"ACDEF", &[(0, 4)]),
         10,
         1,
         &masks,
@@ -136,6 +146,38 @@ fn masks_of_another_frame_are_ignored() {
         &mut columns,
     );
     assert_eq!(out, b"ANNEF");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
+#[test]
+fn a_row_of_an_empty_range_shows_no_mask() {
+    // The BLASTX query row of a hand-made archive whose plus-frame segments run from its high
+    // end (nucleotides 11-91, a gap, 2-10; blast_formatter case bfsh_bxm_5): its `GetSeqStart`
+    // (11) is past its `GetSeqStop` (10), so NCBI 2.17.0 maps every mask position to -1 and
+    // shows the row unmasked (`query_step` 0); the walk of a plus frame from 2 would mask it.
+    let row = b"**A*VYALFVIA*HRTWYTHPIRAQYV--RTQ";
+    let segments = [(0, 26), (27, 28), (29, 31)];
+    let masks = [QueryMask {
+        from: 20,
+        to: 40,
+        frame: 3,
+    }];
+    let (mut out, mut columns) = (Vec::new(), Vec::new());
+    for (step, shown) in [(0, &row[..]), (3, &b"**A*VYXXXXXXXHRTWYTHPIRAQYV--RTQ"[..])] {
+        mask_query_row(
+            row,
+            &segments_of(row, &segments),
+            2,
+            step,
+            &masks,
+            3,
+            MaskLetter::Fixed(b'X'),
+            &mut out,
+            &mut columns,
+        );
+        assert_eq!(out, shown, "step {step}");
+    }
 }
 
 #[test]
@@ -171,10 +213,18 @@ fn nucleotide_masks_of_a_translated_row_reach_the_columns_of_their_codons() {
     let frame = |frame: i32, from: i32, to: i32| QueryMask { from, to, frame };
     let run = |row: &[u8], first: i32, step: i32, query_frame: i32, masks: &[QueryMask]| {
         let (mut out, mut columns) = (Vec::new(), Vec::new());
-        let segments = [(0, row.len() - 1)];
+        // The row's runs of letters and of gaps.
+        let mut start = 0;
+        let runs = row.chunk_by(|a, b| (*a == b'-') == (*b == b'-'));
+        let segments: Vec<(usize, usize)> = runs
+            .map(|run| {
+                start += run.len();
+                (start - run.len(), start - 1)
+            })
+            .collect();
         mask_query_row(
             row,
-            &segments,
+            &segments_of(row, &segments),
             first,
             step,
             masks,
@@ -202,4 +252,39 @@ fn nucleotide_masks_of_a_translated_row_reach_the_columns_of_their_codons() {
     assert_eq!(run(b"ABCDE", 47, -3, -1, &[frame(-1, 40, 50)]), "ABCDE");
     // a gap column in the row keeps its '-'
     assert_eq!(run(b"AB-DE", 30, 3, 1, &[frame(1, 33, 41)]), "AX-XX");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:593-595
+// `GetAlnPosFromSeqPos` counts the positions of the segments where the row has letters: a `-` that
+// the query itself holds (a library caller's record, a PSSM query's gap residue) is one of them.
+#[test]
+fn a_gap_character_of_the_query_counts_as_its_residue() {
+    let row = b"ACGT-ACG";
+    let letters = |query| Segment {
+        start: 0,
+        stop: 7,
+        query,
+    };
+    let run = |segments: &[Segment]| {
+        let (mut out, mut columns) = (Vec::new(), Vec::new());
+        mask_query_row(
+            row,
+            segments,
+            0,
+            1,
+            &[mask(4, 6)],
+            0,
+            MaskLetter::Lower,
+            &mut out,
+            &mut columns,
+        );
+        String::from_utf8(out).unwrap()
+    };
+    assert_eq!(run(&[letters(true)]), "ACGT-acG");
+    // Where the `-` is a gap of the alignment, position 4 is the letter after it.
+    assert_eq!(
+        run(&segments_of(row, &[(0, 3), (4, 4), (5, 7)])),
+        "ACGT-acg"
+    );
+    assert_eq!(run(&[letters(false)]), "ACGT-ACG");
 }

@@ -6,45 +6,29 @@
 // module has a loader worker of its own: on one page served from the machine itself, one worker loading both made both
 // ready later in Chromium and WebKit than two (probe 5). A loader starts when its module is asked for, after a loader that is
 // still starting, and ends with its answer.
-import { UnavailableError } from '../../ports/engine.js';
+import { isUnread } from '../../domain/unread.js';
+import { UnavailableError, type EngineDownloadProgress } from '../../ports/engine.js';
 import type { ReactorAsset } from '../reactor/assets.js';
+import { startInTurn } from '../worker-start.js';
 import type { LoaderAnswer, LoaderCommand, ModuleSource } from './protocol.js';
 
-/** Settles when the script of the loader that was started last runs or cannot; undefined when no loader is starting. */
-let starting: Promise<void> | undefined;
+type OnProgress = (progress: EngineDownloadProgress) => void;
 
 /**
  * Loads `asset` in a new loader worker, which ends with its answer: the compiled module; the asset itself where the browser
  * cannot post a compiled module, or the page cannot read the posted one (it was checked, and the Engine worker fetches and
  * compiles it); or the loader's error, an UnavailableError again where it was one (a file that could not be downloaded or is
- * not this release's). A loader whose script cannot be loaded fails with `notStarted`, as an UnavailableError; a
- * `createWorker` that throws fails with its own error.
+ * not this release's). A loader whose script cannot be loaded, or does not run in time, fails with `notStarted`, as an UnavailableError; a
+ * `createWorker` that throws fails with its own error. `onProgress` is told how much of the file came while it downloads.
  *
- * Loaders start one after the other: each once the script of the one before it runs. In WebKit the second of two workers that
- * start together from one script has no service worker (`navigator.serviceWorker.controller` is null in it), and its requests
- * go to the network. LOSAT Web, kept for use without one, then could not load the second of two modules asked for together: a
- * search on several threads waited for a network that did not answer (offline.spec.ts, Playwright's WebKit, 2026-12-21).
+ * Loaders start one after the other (startInTurn).
  */
-export async function loadInWorker(asset: ReactorAsset, notStarted: string, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
-  const before = starting;
-  let settle!: () => void;
-  const mine = new Promise<void>((resolve) => (settle = resolve));
-  starting = mine;
-  const started = (): void => {
-    if (starting === mine) starting = undefined;
-    settle();
-  };
-  if (before !== undefined) await before;
-  try {
-    return await answerOf(createWorker(), asset, notStarted, started);
-  } finally {
-    // Also where the script could not be loaded: it holds no other loader back.
-    started();
-  }
+export function loadInWorker(asset: ReactorAsset, notStarted: string, onProgress?: OnProgress, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
+  return startInTurn((started, over) => answerOf(createWorker(), asset, notStarted, started, over, onProgress));
 }
 
-/** What `worker` answers to `asset`; `started` is called when its script runs. */
-function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, started: () => void): Promise<ModuleSource> {
+/** What `worker` answers to `asset`; `started` is called when its script runs, and `over` ends the wait for that. */
+function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, started: () => void, over: AbortSignal, onProgress: OnProgress | undefined): Promise<ModuleSource> {
   return new Promise<ModuleSource>((resolve, reject) => {
     const end = (): void => {
       worker.onmessage = null;
@@ -52,9 +36,18 @@ function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, start
       worker.onmessageerror = null;
       worker.terminate();
     };
-    worker.onmessage = (event: MessageEvent<LoaderAnswer>) => {
+    const unread = () => {
+      end();
+      // Mostly the loaded module, whose file the loader checked first: as for `checked`, the Engine worker fetches and
+      // compiles it. A progress message can be lost too, and which one it was cannot be told: a loader left running
+      // could have sent its answer already, so the Engine worker downloads the file, without telling how much came.
+      resolve({ asset });
+    };
+    worker.onmessage = (event: MessageEvent<LoaderAnswer | null>) => {
       const answer = event.data;
+      if (isUnread(answer)) return unread();
       if (answer.type === 'started') return started();
+      if (answer.type === 'progress') return onProgress?.(answer.progress);
       end();
       if (answer.type === 'loaded') resolve({ module: answer.module, artifact: answer.artifact });
       else if (answer.type === 'checked') resolve({ asset });
@@ -66,12 +59,11 @@ function answerOf(worker: Worker, asset: ReactorAsset, notStarted: string, start
       // A script that could not be loaded: an error event without a message (gateway.ts, startGeneration).
       reject(new UnavailableError(notStarted));
     };
-    worker.onmessageerror = () => {
+    worker.onmessageerror = unread;
+    over.addEventListener('abort', () => {
       end();
-      // Only the loaded module can fail to be read here, and the loader checked its file first: as for `checked`, the
-      // Engine worker fetches and compiles it.
-      resolve({ asset });
-    };
+      reject(new UnavailableError(notStarted));
+    });
     const command: LoaderCommand = { asset };
     worker.postMessage(command);
   });

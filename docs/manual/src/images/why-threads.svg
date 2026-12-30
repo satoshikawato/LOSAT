@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 336" width="760" height="336" role="img">
+<title>Work of four threads over time: large units leave BLAST+ threads idle, small units keep LOSAT threads busy</title>
+<style>
+text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
+.h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}.c{font-family:"Courier New","Liberation Mono",monospace;font-weight:700}
+.bg{fill:#FFFFFF;stroke:#CBD5E1}.p{fill:#F4F6F9}.box{fill:#FFFFFF;stroke:#94A3B8}
+.e{fill:#FFFFFF;stroke:#CBD5E1;stroke-width:.8}.d{fill:none;stroke:#94A3B8;stroke-dasharray:4 3}
+.n1{fill:#CBD5E1}.n2{fill:#94A3B8}.n3{fill:#475569}.nt{fill:#334155}.ns{fill:none;stroke:#475569;stroke-width:1.6}
+.l1{fill:#F9CDBD}.l2{fill:#EE9A7A}.l3{fill:#D94E1F}.lt{fill:#B93E14}.ls{fill:none;stroke:#D94E1F;stroke-width:1.6}
+.t{fill:#475569}.k{fill:#0F172A}.inv{fill:#FFFFFF;font-weight:700}.thin{stroke-width:.9}.o{paint-order:stroke;stroke:#F4F6F9;stroke-width:7px}
+@media (prefers-color-scheme:dark){
+text{fill:#CBD5E1}.m{fill:#94A3B8}
+.bg{fill:#0F1117;stroke:#334155}.p{fill:#181D28}.box{fill:#0F1117;stroke:#64748B}
+.e{fill:#0F1117;stroke:#3A465A}.d{stroke:#64748B}
+.n1{fill:#3F4C61}.n2{fill:#64748B}.n3{fill:#B6C2D3}.nt{fill:#E2E8F0}.ns{stroke:#B6C2D3}
+.l1{fill:#5E2E1C}.l2{fill:#A34C29}.l3{fill:#F27441}.lt{fill:#F58A5E}.ls{stroke:#F27441}
+.t{fill:#7C93B8}.k{fill:#F8FAFC}.inv{fill:#0F1117}.o{stroke:#181D28}}
+</style>
+<defs><marker id="an" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="n3" d="M0 0L8 4L0 8z"/></marker><marker id="al" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="l3" d="M0 0L8 4L0 8z"/></marker></defs>
+<rect class="bg" x=".5" y=".5" width="759" height="335" rx="8"/>
+<rect class="p" x="20" y="16" width="348" height="304" rx="6"/>
+<text class="h nt" x="34" y="41">BLAST+</text>
+<rect class="p" x="392" y="16" width="348" height="304" rx="6"/>
+<text class="h lt" x="406" y="41">LOSAT</text>
+<text class="m" x="34" y="65">-subject search</text>
+<text class="m" x="44" y="84" text-anchor="end">1</text>
+<path class="d" d="M52 80H354"/>
+<text class="m" x="44" y="100" text-anchor="end">2</text>
+<path class="d" d="M52 96H354"/>
+<text class="m" x="44" y="116" text-anchor="end">3</text>
+<path class="d" d="M52 112H354"/>
+<text class="m" x="44" y="132" text-anchor="end">4</text>
+<path class="d" d="M52 128H354"/>
+<text class="m" x="34" y="175">database in volumes (rpsblast)</text>
+<text class="m" x="44" y="194" text-anchor="end">1</text>
+<path class="d" d="M52 190H354"/>
+<text class="m" x="44" y="210" text-anchor="end">2</text>
+<path class="d" d="M52 206H354"/>
+<text class="m" x="44" y="226" text-anchor="end">3</text>
+<path class="d" d="M52 222H354"/>
+<text class="m" x="44" y="242" text-anchor="end">4</text>
+<path class="d" d="M52 238H354"/>
+<rect class="n3" x="52" y="74" width="296" height="12"/>
+<text class="o" x="200" y="110" text-anchor="middle">idle</text>
+<rect class="n3" x="52" y="184" width="186.5" height="12"/>
+<rect class="n3" x="52" y="200" width="70.5" height="12"/>
+<rect class="n2" x="124" y="200" width="38.5" height="12"/>
+<rect class="n3" x="52" y="216" width="60.5" height="12"/>
+<rect class="n2" x="114" y="216" width="42.5" height="12"/>
+<rect class="n3" x="52" y="232" width="52.5" height="12"/>
+<rect class="n2" x="106" y="232" width="48.5" height="12"/>
+<text class="o" x="262" y="226" text-anchor="middle">idle</text>
+<text class="o" x="248" y="194">← largest volume</text>
+<path class="ns thin" d="M52 260H352" marker-end="url(#an)"/>
+<text class="m" x="52" y="276">time</text>
+<text class="b nt" x="34" y="299">large units: threads run out of work</text>
+<text class="m" x="406" y="65">-subject search</text>
+<text class="m" x="416" y="84" text-anchor="end">1</text>
+<path class="d" d="M424 80H726"/>
+<text class="m" x="416" y="100" text-anchor="end">2</text>
+<path class="d" d="M424 96H726"/>
+<text class="m" x="416" y="116" text-anchor="end">3</text>
+<path class="d" d="M424 112H726"/>
+<text class="m" x="416" y="132" text-anchor="end">4</text>
+<path class="d" d="M424 128H726"/>
+<text class="m" x="406" y="175">database in volumes (rpsblast)</text>
+<text class="m" x="416" y="194" text-anchor="end">1</text>
+<path class="d" d="M424 190H726"/>
+<text class="m" x="416" y="210" text-anchor="end">2</text>
+<path class="d" d="M424 206H726"/>
+<text class="m" x="416" y="226" text-anchor="end">3</text>
+<path class="d" d="M424 222H726"/>
+<text class="m" x="416" y="242" text-anchor="end">4</text>
+<path class="d" d="M424 238H726"/>
+<path class="l3" d="M424 74h10.5v12h-10.5zM436 74h11.4v12h-11.4zM448.9 74h11.9v12h-11.9zM462.3 74h13v12h-13zM476.8 74h11.4v12h-11.4zM489.7 74h7.8v12h-7.8z"/>
+<path class="l3" d="M424 90h12.9v12h-12.9zM438.4 90h5.7v12h-5.7zM445.6 90h9.2v12h-9.2zM456.3 90h13v12h-13zM470.9 90h10.7v12h-10.7zM483.1 90h12.4v12h-12.4z"/>
+<path class="l3" d="M424 106h12.7v12h-12.7zM438.2 106h6.4v12h-6.4zM446.1 106h9.3v12h-9.3zM456.9 106h7.5v12h-7.5zM465.8 106h9.9v12h-9.9zM477.2 106h10.1v12h-10.1zM488.8 106h9.7v12h-9.7z"/>
+<path class="l3" d="M424 122h5.6v12h-5.6zM431.1 122h7.2v12h-7.2zM439.8 122h7.7v12h-7.7zM449.1 122h12.8v12h-12.8zM463.4 122h11.6v12h-11.6zM476.5 122h6.8v12h-6.8zM484.8 122h11.7v12h-11.7z"/>
+<text class="b lt o" x="510" y="101">done</text>
+<path class="l3" d="M424 184h4.8v12h-4.8zM430 184h8.1v12h-8.1zM439.3 184h4.7v12h-4.7zM445.2 184h3.8v12h-3.8zM450.2 184h9.9v12h-9.9zM461.3 184h7.3v12h-7.3z"/>
+<path class="l3" d="M424 200h5.3v12h-5.3zM430.5 200h10.7v12h-10.7zM442.4 200h9.9v12h-9.9zM453.5 200h5.8v12h-5.8zM460.5 200h9v12h-9z"/>
+<path class="l3" d="M424 216h7.6v12h-7.6zM432.8 216h8.5v12h-8.5zM442.5 216h5.2v12h-5.2zM449 216h10.4v12h-10.4zM460.5 216h7.8v12h-7.8z"/>
+<path class="l3" d="M424 232h10.6v12h-10.6zM435.8 232h10.1v12h-10.1zM447 232h5.9v12h-5.9zM454.1 232h6.3v12h-6.3zM461.6 232h7.1v12h-7.1z"/>
+<path class="l2" d="M472.5 184h4.8v12h-4.8zM478.5 184h8v12h-8z"/>
+<path class="l2" d="M472.5 200h5.9v12h-5.9zM479.6 200h7.1v12h-7.1z"/>
+<path class="l2" d="M472.5 216h3.8v12h-3.8zM477.5 216h8.4v12h-8.4z"/>
+<path class="l2" d="M472.5 232h6.2v12h-6.2zM479.9 232h5.9v12h-5.9z"/>
+<path class="l3" d="M489.5 184h9.5v12h-9.5zM500.2 184h5.6v12h-5.6z"/>
+<path class="l3" d="M489.5 200h6v12h-6zM496.7 200h8.9v12h-8.9z"/>
+<path class="l3" d="M489.5 216h8.7v12h-8.7zM499.4 216h6.1v12h-6.1z"/>
+<path class="l3" d="M489.5 232h10.6v12h-10.6zM501.3 232h4.9v12h-4.9z"/>
+<path class="l2" d="M509 184h9v12h-9zM519.2 184h2v12h-2z"/>
+<path class="l2" d="M509 200h3.9v12h-3.9zM514.1 200h5.9v12h-5.9z"/>
+<path class="l2" d="M509 216h6.4v12h-6.4zM516.6 216h3.6v12h-3.6z"/>
+<path class="l2" d="M509 232h3.9v12h-3.9zM514.1 232h6.4v12h-6.4z"/>
+<path class="l3" d="M524 184h5.1v12h-5.1zM530.3 184h5v12h-5z"/>
+<path class="l3" d="M524 200h9.9v12h-9.9z"/>
+<path class="l3" d="M524 216h9.1v12h-9.1zM534.3 216h1v12h-1z"/>
+<path class="l3" d="M524 232h9.9v12h-9.9z"/>
+<path class="l2" d="M538 184h8.4v12h-8.4z"/>
+<path class="l2" d="M538 200h9.3v12h-9.3z"/>
+<path class="l2" d="M538 216h9.3v12h-9.3z"/>
+<path class="l2" d="M538 232h9v12h-9z"/>
+<path class="l3" d="M550.5 184h7.6v12h-7.6z"/>
+<path class="l3" d="M550.5 200h8.6v12h-8.6z"/>
+<path class="l3" d="M550.5 216h7.7v12h-7.7z"/>
+<path class="l3" d="M550.5 232h7.6v12h-7.6z"/>
+<text class="b lt o" x="567" y="211">done</text>
+<path class="ls thin" d="M424 260H724" marker-end="url(#al)"/>
+<text class="m" x="424" y="276">time</text>
+<text class="b lt" x="406" y="299">small units: a free thread takes the next</text>
+</svg>

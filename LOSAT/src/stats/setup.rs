@@ -222,22 +222,46 @@ pub(crate) fn apart<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// The first overflow of NCBI's `Int8` search space that the statistics of a subject met in a
-/// subject loop that cannot return an error (`subject_eff_lengths`): the loop notes it, and the
-/// search returns it (LOSAT's refusal, `SearchSpaceOverflow`) after the loop.
+/// The first overflow of NCBI's `Int8` search space, by the subjects' order, that the statistics of
+/// a subject met in a subject loop that cannot return an error (`subject_eff_lengths`): the loop
+/// notes it, on any thread, and the search returns it (LOSAT's refusal, `SearchSpaceOverflow`)
+/// after the loop.
 #[derive(Debug, Default)]
-pub(crate) struct SubjectSpaceOverflow(std::sync::OnceLock<SearchSpaceOverflow>);
+pub(crate) struct SubjectSpaceOverflow(std::sync::Mutex<Option<(usize, SearchSpaceOverflow)>>);
 
 impl SubjectSpaceOverflow {
-    /// Notes `overflow` unless one was noted before.
-    pub(crate) fn note(&self, overflow: SearchSpaceOverflow) {
-        let _ = self.0.set(overflow);
+    fn first(&self) -> std::sync::MutexGuard<'_, Option<(usize, SearchSpaceOverflow)>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Notes `overflow` of the subject `s_idx` unless one of a subject before it is noted.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn note(&self, s_idx: usize, overflow: SearchSpaceOverflow) {
+        let mut first = self.first();
+        if first.as_ref().is_none_or(|(noted, _)| s_idx < *noted) {
+            *first = Some((s_idx, overflow));
+        }
+    }
+
+    /// Drops the overflow of a subject that is not before the ordinal id `end`, at which the
+    /// database's scan stopped (`ScanEnd::stopped_at`).
+    pub(crate) fn drop_from(&self, end: u32) {
+        let mut first = self.first();
+        if first
+            .as_ref()
+            .is_some_and(|(s_idx, _)| *s_idx >= end as usize)
+        {
+            *first = None;
+        }
     }
 
     /// The overflow that the loop noted, as the search's error.
     pub(crate) fn check(&self) -> Result<(), SearchSpaceOverflow> {
-        match self.0.get() {
-            Some(overflow) => Err(overflow.clone()),
+        match &*self.first() {
+            Some((_, overflow)) => Err(overflow.clone()),
             None => Ok(()),
         }
     }
@@ -306,16 +330,28 @@ pub(crate) fn fasta_average_length(total: i64, count: usize) -> i32 {
 /// (`sum_stats`, `gapped`) and a setup subject length (`setup_subject_length`) that is not
 /// positive (a negative average of a negative `NSEQ`, without the Gumbel block). The setup's
 /// error is then `HIT_SAVING_PARAMETERS_ERROR`.
-pub(crate) fn hit_saving_parameters_fail(
-    sum_stats: bool,
-    gapped: bool,
-    avg_subj_length: i32,
-) -> bool {
+fn hit_saving_parameters_fail(sum_stats: bool, gapped: bool, avg_subj_length: i32) -> bool {
     sum_stats && gapped && avg_subj_length <= 0
 }
 
 /// The engine error of `hit_saving_parameters_fail` (`Blast_PerrorEx` of status 1).
 pub(crate) const HIT_SAVING_PARAMETERS_ERROR: &str = "Unknown error code 1";
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:982-987
+/// NCBI's engine error of a setup with the subject length `subject_length`
+/// (`setup_subject_length`), in its order: `SUBJECT_LENGTH_TOO_SHORT` for none, then
+/// `HIT_SAVING_PARAMETERS_ERROR` (`hit_saving_parameters_fail`).
+pub(crate) fn subject_length_error(
+    subject_length: Option<i32>,
+    sum_stats: bool,
+    gapped: bool,
+) -> Option<&'static str> {
+    match subject_length {
+        None => Some(SUBJECT_LENGTH_TOO_SHORT),
+        Some(length) => hit_saving_parameters_fail(sum_stats, gapped, length)
+            .then_some(HIT_SAVING_PARAMETERS_ERROR),
+    }
+}
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]

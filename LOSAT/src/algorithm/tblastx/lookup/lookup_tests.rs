@@ -1,10 +1,18 @@
 //! Unit tests for tblastx/lookup.rs
 
 use crate::algorithm::tblastx::lookup::{build_ncbi_lookup, pv_test};
-use crate::algorithm::tblastx::translation::generate_frames;
+use crate::algorithm::tblastx::translation::{generate_frames, QueryFrame};
 use crate::stats::KarlinParams;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::ncbistdaa;
+
+/// The frames of a query, as the search holds them.
+fn query_frames(dna: &[u8], code: &GeneticCode) -> Vec<QueryFrame> {
+    generate_frames(dna, code)
+        .into_iter()
+        .map(QueryFrame::from)
+        .collect()
+}
 
 #[test]
 fn test_build_ncbi_lookup_indexes_low_self_score_exact_word() {
@@ -21,7 +29,7 @@ fn test_build_ncbi_lookup_indexes_low_self_score_exact_word() {
         dna.extend_from_slice(b"GCT"); // Ala in standard code
     }
 
-    let mut frames = generate_frames(&dna, &code);
+    let mut frames = query_frames(&dna, &code);
     frames.retain(|f| f.frame == 1);
     assert_eq!(frames.len(), 1);
 
@@ -48,7 +56,7 @@ fn test_build_ncbi_lookup_longest_chain_tracks_max_cell() {
         dna.extend_from_slice(b"GCT");
     }
 
-    let mut frames = generate_frames(&dna, &code);
+    let mut frames = query_frames(&dna, &code);
     frames.retain(|f| f.frame == 1);
     assert_eq!(frames.len(), 1);
 
@@ -88,8 +96,8 @@ fn test_get_context_idx_matches_ncbi() {
     let dna_seq1 = b"ATGCGATCGATCGATCGATGCGATCGATCGATCG"; // 36 bases = 12 codons
     let dna_seq2 = b"ATGCGATCGATCG"; // 14 bases = 4 codons (shorter)
 
-    let frames1 = generate_frames(dna_seq1, &code);
-    let frames2 = generate_frames(dna_seq2, &code);
+    let frames1 = query_frames(dna_seq1, &code);
+    let frames2 = query_frames(dna_seq2, &code);
 
     let queries = vec![frames1, frames2];
     let (lookup, contexts) = build_ncbi_lookup(&queries, 13, &karlin, true);
@@ -177,7 +185,7 @@ fn test_get_context_idx_edge_cases() {
 
     // Single query with single frame (minimal case)
     let dna_seq = b"ATGCGATCG"; // 9 bases = 3 codons
-    let mut frames = generate_frames(dna_seq, &code);
+    let mut frames = query_frames(dna_seq, &code);
     frames.retain(|f| f.frame == 1); // Keep only frame 1
     assert_eq!(frames.len(), 1);
 
@@ -203,8 +211,8 @@ fn test_get_context_idx_multiple_queries() {
     let dna_seq1 = b"ATGCGATCGATCGATCG"; // 18 bases
     let dna_seq2 = b"ATGCGATCGATCGATCGATGCGATCGATCGATCG"; // 36 bases (longer)
 
-    let frames1 = generate_frames(dna_seq1, &code);
-    let frames2 = generate_frames(dna_seq2, &code);
+    let frames1 = query_frames(dna_seq1, &code);
+    let frames2 = query_frames(dna_seq2, &code);
 
     let queries = vec![frames1, frames2];
     let (lookup, contexts) = build_ncbi_lookup(&queries, 13, &karlin, true);

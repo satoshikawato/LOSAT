@@ -3,8 +3,9 @@
 // For the three calls that open files: a search, a tool's run and the check of a tool's words. The Gateway and the worker's module are the package's,
 // joined by messages that are cloned as a browser clones them; the runtime is a fake (tests/tool-runtime.test.ts has the real one's error).
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { recordKeys } from '../src/domain/dataset.ts';
 import type { DirectoryFile } from '../src/domain/run-files.ts';
-import { blockDigest } from '../src/infra/digest.ts';
+import { blockMark } from '../src/infra/block-mark.ts';
 import { WasmEngine, type EngineModule } from '../src/infra/engine-worker/gateway.ts';
 import type { EngineCommand, EngineEvent, ModuleSource, WorkerRunResult, WorkerToolResult } from '../src/infra/engine-worker/protocol.ts';
 import { EngineStoppedError } from '../src/infra/reactor/abi.ts';
@@ -81,7 +82,7 @@ const LETTERS = new TextEncoder().encode('>s\nACGTACGTACGT\n');
 const FILE: DirectoryFile = {
   name: 'db/a.fa',
   file: new Blob([LETTERS]),
-  blocks: { blockBytes: 10, digests: [blockDigest(LETTERS.subarray(0, 10)), blockDigest(LETTERS.subarray(10))] },
+  blocks: { blockBytes: 10, marks: [blockMark(LETTERS.subarray(0, 10)), blockMark(LETTERS.subarray(10))] },
 };
 
 function gateway(): WasmEngine {
@@ -105,7 +106,7 @@ describe.each<[string, (of: WasmEngine) => Promise<unknown>, object]>([
     'a search',
     (of) =>
       of.run(
-        { runId: 'r', argv: ['blastn', '-db', 'db/a.fa', '-query', 'q.fa'], query: { bytes: LETTERS, sha256: 'f'.repeat(64), revisionIds: ['q'], records: [{ id: 's', length: 12 }] }, requestedThreads: 1, files: [FILE] },
+        { runId: 'r', argv: ['blastn', '-db', 'db/a.fa', '-query', 'q.fa'], query: { bytes: LETTERS, sha256: 'f'.repeat(64), revisionIds: ['q'], records: recordKeys([{ id: 's', length: 12 }]) }, requestedThreads: 1, files: [FILE] },
         { postMessage: () => undefined },
         () => undefined,
       ),
@@ -124,7 +125,7 @@ describe.each<[string, (of: WasmEngine) => Promise<unknown>, object]>([
   };
   const refusal = { name: 'RunFileChangedError', fileName: 'db/a.fa', message: 'The file db/a.fa is not as the page read it: it was changed, moved or deleted' };
 
-  it('gives the engine the digests of the file with the file', async () => {
+  it('gives the engine the marks of the file with the file', async () => {
     expect(await call(gateway())).toMatchObject(good);
     expect(engine.files).toEqual([[{ name: 'db/a.fa', file: expect.any(Blob), blocks: FILE.blocks }]]);
     const [[given]] = engine.files as [[DirectoryFile]];

@@ -1,6 +1,8 @@
 # LOSAT
 
-LOSAT is a pure-Rust reimplementation of NCBI BLAST+ 2.17.0. It runs BLAST+ command lines and matches NCBI BLAST+ 2.17.0 on its [release test set](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/release/v0.2.0.md) (apart from the version line and error prefixes, which name LOSAT). This crate builds the `losat` command line and the library `losat::api`.
+LOSAT is an independent, pure-Rust reimplementation of NCBI BLAST+ 2.17.0. It runs BLAST+ command lines and matches NCBI BLAST+ 2.17.0 on its [release test set](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/release/v0.2.0.md) (apart from the version line and error prefixes, which name LOSAT). This crate builds the `losat` command line and the library `losat::api`.
+
+LOSAT is not affiliated with or endorsed by NCBI, and the BLAST+ developers have not reviewed it. See [How correctness is checked](https://github.com/satoshikawato/LOSAT#how-correctness-is-checked).
 
 - **User manual:** [satoshikawato.github.io/LOSAT](https://satoshikawato.github.io/LOSAT/)
 - **Repository:** [github.com/satoshikawato/LOSAT](https://github.com/satoshikawato/LOSAT)
@@ -37,17 +39,17 @@ Options that need NCBI's servers (`-remote`, `-entrez_query`) or GI lists (`-gil
 
 ## Installing the command line
 
-LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64, WASI serial and threads, and this source crate), on [crates.io](https://crates.io/crates/losat) and on [Bioconda](https://anaconda.org/bioconda/losat) (Linux and macOS).
+LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64, WASI serial and threads, and this source crate) and on [crates.io](https://crates.io/crates/losat). [Bioconda](https://anaconda.org/bioconda/losat) (Linux and macOS) updates after GitHub Releases and can lag; check your version with `losat --version`.
 
 ```bash
 conda install -c bioconda -c conda-forge losat
-# or, with Rust 1.92 or later:
+# or, with Rust 1.92 or later (not 1.97.0):
 cargo install --locked losat
 ```
 
 `--locked` builds with the dependency versions of the release build.
 
-To build it from source, with Rust 1.92 or later:
+To build it from source, with Rust 1.92 or later (not 1.97.0):
 
 ```bash
 git clone https://github.com/satoshikawato/LOSAT.git
@@ -97,7 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - `validate(program, &argv)` checks the options and returns a reusable `Search`; `describe(program)` lists the options.
-- `Inputs::database(&query, "swissprot")` searches a BLAST database, found as the command line finds `-db`. `Inputs::pssm` and `Inputs::pssm_database` take the PSSM of `-in_pssm` (`psiblast`, `tblastn`). `Inputs::msa` and `Inputs::msa_database` take a multiple sequence alignment for `psiblast` (`-in_msa`).
+- `Inputs::database(&query, "swissprot")` searches a BLAST database, found as the command line finds `-db`. `Inputs::packed` takes nucleotide records held at about 2 bits per base (`PackedRecords`, `blastn`), which lowers the memory of a program that holds large inputs. `Inputs::pssm` and `Inputs::pssm_database` take the PSSM of `-in_pssm` (`psiblast`, `tblastn`). `Inputs::msa` and `Inputs::msa_database` take a multiple sequence alignment for `psiblast` (`-in_msa`).
 - `run_collect` returns the reports, the HSP records, the statistics and the diagnostics. `run_batches` gives them one of NCBI's query batches at a time. `run` writes the reports to your writers, and `run_to_file` is `-out` (and the way to `-outfmt 13` and `14`).
 - `run_makeblastdb`, `run_blastdbcmd`, `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask`, `run_makembindex` and `run_blast_formatter` run the tools with your reader and writers as their standard streams.
 - The library writes nothing to standard output or standard error, and its errors carry the command line's messages.

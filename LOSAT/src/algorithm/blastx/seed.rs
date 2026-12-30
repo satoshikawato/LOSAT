@@ -191,6 +191,10 @@ pub struct Diagonals {
     /// (`search_db_masked.rs`), made at its first masked sequence; a search without them keeps
     /// `None` (one word in the table).
     pub(crate) x_db_masks: Option<Box<crate::algorithm::common::db_mask_search::SubjectMasks>>,
+    /// The worker's interval tree and DP memory of the gapped stage (`preliminary::XGapped`), made
+    /// at its first subject with an initial hit. The loops of this file do not touch it; it is here
+    /// because the table is what each worker of every subject loop has for its own.
+    pub(crate) x_gapped: Option<Box<super::preliminary::XGapped>>,
 }
 impl Diagonals {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
@@ -201,6 +205,7 @@ impl Diagonals {
             window,
             wide_offset: i64::from(window),
             x_db_masks: None,
+            x_gapped: None,
         })
     }
     /// `diag_array_length` above: the power of two just at least `qlen + window_size`. A negative
@@ -220,6 +225,15 @@ impl Diagonals {
         );
         Ok(n)
     }
+    // No NCBI counterpart: `new`'s check of the length without its table. The flow across query
+    // chunks (blastx/x_subject_flow.rs) checks a chunk's length where the serial loop makes its
+    // table, and a thread makes a table of that length when it first searches a task of the chunk
+    // (most chunks have the length of the table the thread has).
+    /// `Err` exactly where `new(query_length, window)` returns one.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_check_length(query_length: usize, window: i32) -> Result<()> {
+        Self::array_length(query_length, window).map(drop)
+    }
     // No NCBI counterpart: buffer reuse only (LOSAT_X_BXDIAGKEEP, blastx/x_bx_mem.rs). The entries,
     // offset and window `new(query_length, window)` gives, in this table's own allocation, which
     // `reserve_exact` grows where it is short (a reallocation, as `x_lut_direct::x_zeroed` grows
@@ -237,6 +251,7 @@ impl Diagonals {
         self.window = window;
         self.wide_offset = i64::from(window);
         self.x_db_masks = None;
+        self.x_gapped = None;
         Ok(())
     }
     // No NCBI counterpart: buffer reuse only (LOSAT_X_BXDIAGKEEP, blastx/x_bx_mem.rs). The same
@@ -381,13 +396,17 @@ pub(crate) enum Lookup {
 // No NCBI counterpart: buffer reuse only (the pooled build, tblastx/lookup/x_lut_direct.rs): a
 // dropped table's vectors are kept for the next build instead of freed, where the table was built
 // pooled (not in diagnostics mode, whose reference builder makes the tables, nor with
-// LOSAT_X_BXPOOLN1 in a search on one thread) and no panic unwinds.
+// LOSAT_X_BXPOOLN1 in a search on one thread) and no panic unwinds. A table not built pooled (the
+// table of 4-letter words, `x_pair_lut_wide.rs`) gives its mapped backbone and overflow to the
+// next build of 4-letter words (`x_wide_give_back`).
 impl Drop for Lookup {
     fn drop(&mut self) {
         match self {
             Self::Standard(table, kept) => {
                 if kept.pooled && !std::thread::panicking() {
                     crate::algorithm::tblastx::lookup::x_give_back_pooled(table);
+                } else {
+                    crate::algorithm::tblastx::lookup::x_wide_give_back(table);
                 }
             }
             Self::Compressed(table) => x_give_back_compressed(table),
@@ -546,7 +565,8 @@ pub(super) fn x_compressed_word_length(table: &XBxCompressedLookup) -> i32 {
 }
 
 /// No NCBI counterpart: `scan_subject` of either form of the compressed table, which give the same
-/// pairs and `s_range`. Not inlined, so that the standard table's loops keep their code.
+/// pairs and `s_range` (the flat forms by blocks, LOSAT_X_CLUTBLOCK). Not inlined, so that the
+/// standard table's loops keep their code.
 #[inline(never)]
 pub(super) fn x_compressed_scan(
     table: &XBxCompressedLookup,
@@ -560,12 +580,21 @@ pub(super) fn x_compressed_scan(
         XBxCompressedLookup::Reference(table) => {
             table.scan_subject(subject, seq_ranges, offset_pairs, array_size, s_range)
         }
-        XBxCompressedLookup::Flat(table) => {
-            table.scan_subject::<X_BLASTX>(subject, seq_ranges, offset_pairs, array_size, s_range)
-        }
-        XBxCompressedLookup::Wide(table) => {
-            table.scan_subject::<X_BLASTX>(subject, seq_ranges, offset_pairs, array_size, s_range)
-        }
+        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with AVX2 and POPCNT, the same pairs.
+        XBxCompressedLookup::Flat(table) => table.x_scan_by_blocks::<X_BLASTX>(
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            s_range,
+        ),
+        XBxCompressedLookup::Wide(table) => table.x_scan_by_blocks::<X_BLASTX>(
+            subject,
+            seq_ranges,
+            offset_pairs,
+            array_size,
+            s_range,
+        ),
     }
 }
 
@@ -575,27 +604,21 @@ pub(super) fn x_compressed_scan(
 fn lookup_contexts(
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
-    query: &[u8],
 ) -> Vec<QueryContext> {
     batch
         .contexts
         .iter()
         .zip(parameters)
-        .map(|(c, p)| {
-            let mut aa = vec![0];
-            aa.extend_from_slice(&query[c.offset..c.offset + c.length]);
-            aa.push(0);
-            QueryContext {
-                q_idx: c.query_index as u32,
-                frame: c.frame,
-                aa_seq: aa,
-                aa_seq_nomask: None,
-                aa_len: c.length,
-                orig_len: batch.original_lengths[c.query_index],
-                frame_base: c.offset as i32,
-                is_valid: p.valid,
-                karlin_params: p.ungapped,
-            }
+        .map(|(c, p)| QueryContext {
+            q_idx: c.query_index as u32,
+            frame: c.frame,
+            aa_seq: batch.context_letters(c),
+            aa_seq_nomask: None,
+            aa_len: c.length,
+            orig_len: batch.original_lengths[c.query_index],
+            frame_base: c.offset as i32,
+            is_valid: p.valid,
+            karlin_params: p.ungapped,
         })
         .collect()
 }
@@ -696,7 +719,7 @@ impl Lookup {
         poolable: bool,
         build: impl FnOnce(Vec<u8>, Vec<(i32, i32)>, Vec<QueryContext>, i32, bool) -> XBxTable,
     ) -> Result<BxLookup> {
-        let contexts = lookup_contexts(batch, parameters, &query);
+        let contexts = lookup_contexts(batch, parameters);
         // Dispatch point (LOSAT_X_BXPOOLN1, in the strict set): a search on one thread builds its
         // tables without the pool (tblastx/lookup/x_lut_direct.rs). No NCBI counterpart.
         let pooled = poolable

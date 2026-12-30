@@ -85,8 +85,9 @@ pub struct BlastnArgs {
     pub db_filter: crate::blastinput::db_filter::DbFilterArgs,
     /// `-db_soft_mask` and `-db_hard_mask` (`blastinput::db_mask`; series NP, M4a-2).
     pub db_mask: crate::blastinput::db_mask::DbMaskArgs,
-    /// The database masking of the search as the formatter resolved it
-    /// (`DbMaskOption::resolve`, in `run::search`); `None` before, and for a search without it.
+    /// The database masking of the search as the formatter's opening resolved it
+    /// (`open_names_at_formatter`: `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in
+    /// `run::search`); `None` before, and for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// The MegaBLAST database index that the search uses (`-use_index true` that NCBI's loader
     /// kept, `blast_engine::mb_index`, set in `run::search`); `None` before, and for a search
@@ -269,17 +270,17 @@ pub struct BlastnArgs {
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath` of `taxdb.bti`), asked
     /// before the search where a tabular field list looks every taxid up (the plural names of the
     /// taxonomy database, the organism report; `algorithm::blastn::tabular`), by the command line
-    /// and the library (`common::database::subject_taxonomy`); `None` elsewhere (LOSAT Web has no
-    /// files: not found). Not a public option.
+    /// and the searches of records of the library and of LOSAT Web, with their run's settings
+    /// (`common::database::subject_taxonomy`); `None` elsewhere. Not a public option.
     pub tabular_taxdb: Option<bool>,
     /// The taxonomy database of a `-subject` search's organism report (outfmt 18), made with
     /// `tabular_taxdb` (`common::database::SubjectTaxdb`); `None` elsewhere. Not a public option.
     pub subject_taxdb: Option<crate::algorithm::common::database::SubjectTaxdb>,
     /// The `[BLAST] BLASTDB` setting through which a `-subject` search's tabular reports look for
     /// the taxonomy database (`common::database::subject_taxonomy`), which a search of records of
-    /// the library (`api::run`) reads from the call's application settings when a report looks
-    /// every taxid up; `None` elsewhere (the command line passes its settings, LOSAT Web has no
-    /// files). Not a public option.
+    /// the library (`api::run`) or of LOSAT Web (`web/adapter`) takes from its run's application
+    /// settings (`api::start::give_subject_taxdb`); `None` on the command line, which passes its
+    /// settings. Not a public option.
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1953-1955
     pub strand: String,

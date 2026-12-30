@@ -4,8 +4,8 @@ The site https://losat.app counts its visits with Google Analytics 4 (GA4). It l
 the tag's default settings.
 
 Only a site built with a measurement ID does this. Its page has one sentence at the bottom that says so, with a link to
-Google's description of how it uses the data. Every other build (tests, previews, a build of your own) has neither the
-sentence nor the tag, and loads nothing from Google.
+Google's description of how it uses the data. Every other build (tests, a build of your own) has neither the sentence nor
+the tag, and loads nothing from Google.
 
 ## What goes to Google
 
@@ -25,9 +25,9 @@ GA4's "enhanced measurement" is on for losat.app. With it the tag also looks for
 |---|---|
 | a change of the browser's history | the page's address, as a view of the page |
 | scrolling to the end of the page | how long the page was in use |
-| a press on a link to another site | the link's address |
-| a press on a link to a file | the file's name, the link's address and text |
-| the use of a form | the form's name and address, the text of its button |
+| a press on a link to another site | the link's address, id and classes |
+| a press on a link to a file | the file's name, the link's address, text, id and classes |
+| the use of a form | the form's id, name and address, the text of its button |
 | a search on the site | the search term, where the page's address holds one |
 | a YouTube video in the page | its title and address (LOSAT has none) |
 
@@ -53,10 +53,12 @@ counted.
 
 ## Where it is turned on and off
 
-The measurement ID stands in `.github/workflows/web-deploy.yml`, which gives it to the build of every target but `preview`. It is
-no secret: the page shows it to everyone. The visits are in [Google Analytics](https://analytics.google.com/), under Reports.
+The measurement ID stands in `web/deploy/site.ts` (`analyticsId`). `web/deploy/build.mjs` gives it to the build of `main`, which
+Cloudflare publishes at losat.app after a push to `main` ([how](../../web/deploy/README.md)), and to no other. The preview on which
+that build is checked first holds it too. It is no secret: the page shows it to everyone. The visits are in
+[Google Analytics](https://analytics.google.com/), under Reports.
 
-To stop, take the ID out of the workflow and deploy the site again (Actions > Web deploy > Run workflow, target `production`).
+To stop, set `analyticsId` to `''` there and bring the change to `main`: the push publishes the site without the tag.
 
 A browser that keeps LOSAT for use without a network opens the release that it keeps until its user presses `Update`
 ([plan](../losat_web_gui_plan.md), 5.9), so it starts and stops counting only then. To end the counting in these browsers too,

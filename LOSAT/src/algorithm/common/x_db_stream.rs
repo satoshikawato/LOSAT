@@ -34,12 +34,14 @@
 //!   (`x_block_grid`), since `SeqDb::next_block` starts a block at the sequence asked for and
 //!   threads that ask for different sequences would cut different blocks. The search of a short
 //!   subject makes what it needs from the bytes of its block, without a store
-//!   (`XDbStream::with_block`): each thread keeps the last block it used, and a block that another
-//!   thread holds or reads is not read again. The threads that hand out the sequences one at a
-//!   time read each block about once, and the error of a failed read (the text of a damaged block
-//!   names the block's bytes) does not depend on the threads or their order. A thread that
-//!   searches a chunk of subjects (`x_plan_chunk`) lets its block go with the chunk; the threads
-//!   of the neighbouring chunks share the block that the chunk's end cuts across.
+//!   (`XDbStream::with_block`; not a TBLASTN subject whose units translate it, which is read with
+//!   `read_shared` after its length, `tblastn/x_db_stream.rs`): each thread keeps the last block it
+//!   used, and a block that another thread holds or reads is not read again. The threads that hand
+//!   out the sequences one at a time read each block about once, and the error of a failed read
+//!   (the text of a damaged block names the block's bytes) does not depend on the threads or their
+//!   order. A thread that searches a chunk of subjects (`x_plan_chunk`) lets its block go with the
+//!   chunk; the threads of the neighbouring chunks share the block that the chunk's end cuts
+//!   across.
 //! - A long sequence (a block of its own) is read once while anything holds it: the stages and
 //!   the query batches that run at the same time share it, and a thread that asks for it while
 //!   another reads it waits for that read (`XDbStream::read_shared`). With more than one thread
@@ -879,11 +881,6 @@ impl<'a> XDbStream<'a> {
             if end - first == 1 {
                 return f(None);
             }
-            // LOSAT_X_TBNPLANCUT: the block goes with this thread's chunk.
-            crate::utils::xreach::x_reach!(
-                "LOSAT_X_TBNPLANCUT",
-                X_PLAN_CHUNKS.with(std::cell::Cell::get) > 0
-            );
             kept = Some(XPlanBlock {
                 stream: self.id,
                 first,
@@ -1051,10 +1048,10 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Whether a `-db` stream is open in the process: then TBLASTN's large frames of a dropped subject
-/// plan go to `utils::x_mapped::X_BYTES`, from which the next frames and reads take them
-/// (`tblastn/x_db_stream.rs`). A `-subject` search that runs at the same time (library use) pools
-/// its frames too; a frame taken from the pool is zero-filled before it is written, so no report
+/// Whether a `-db` stream is open in the process: then the residues of a dropped TBLASTN subject
+/// plan, when large, go to `utils::x_mapped::X_BYTES`, from which the next plans and reads take
+/// them (`tblastn/x_db_stream.rs`). A `-subject` search that runs at the same time (library use)
+/// pools its residues too; every residue of a buffer taken from the pool is written, so no report
 /// changes. No NCBI counterpart: only where the buffers go.
 pub(crate) fn x_frames_pooled() -> bool {
     X_OPEN_STREAMS.load(Ordering::Relaxed) > 0
@@ -1090,18 +1087,6 @@ struct XPlanBlock {
 thread_local! {
     /// This thread's block.
     static X_PLAN_BLOCK: std::cell::Cell<Option<XPlanBlock>> = const { std::cell::Cell::new(None) };
-    /// The chunks of subjects this thread searches now (`x_plan_chunk`; they nest).
-    static X_PLAN_CHUNKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-// No NCBI counterpart (memory only; every sequence is made from the same bytes): reads the
-// LOSAT_X_TBNPLANCUT variable once.
-/// LOSAT_X_TBNPLANCUT, in the strict set (on unless `=0`): whether a thread's block goes with the
-/// chunk of subjects the thread searches (`x_plan_chunk`).
-#[cfg(any(feature = "parallel", test))]
-fn x_plan_cut() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNPLANCUT"))
 }
 
 /// A thread's search of a chunk of subjects (`x_plan_chunk`), until it is dropped.
@@ -1111,7 +1096,6 @@ pub(crate) struct XPlanChunk(());
 #[cfg(any(feature = "parallel", test))]
 impl Drop for XPlanChunk {
     fn drop(&mut self) {
-        X_PLAN_CHUNKS.with(|chunks| chunks.set(chunks.get() - 1));
         let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
     }
 }
@@ -1125,14 +1109,12 @@ impl Drop for XPlanChunk {
 /// at the same time, take the rest of it from the shared table (`XDbStream::with_block`), where a
 /// block cut at a chunk's end would be the thread's own read. Chunks nest when a thread that waits
 /// runs another flow's loop (query batches side by side): the inner one's end lets the outer block
-/// go, and the outer chunk takes the block of its next sequence again. `None` with
-/// `LOSAT_X_TBNPLANCUT=0`.
+/// go, and the outer chunk takes the block of its next sequence again. TBLASTN's flow takes it
+/// unless `LOSAT_X_TBNLOOPFREE=0` (`x_oid_flow::XOidFlow::search_chunk`; was the switch
+/// `LOSAT_X_TBNPLANCUT`, merged into that one).
 #[cfg(any(feature = "parallel", test))]
-pub(crate) fn x_plan_chunk() -> Option<XPlanChunk> {
-    x_plan_cut().then(|| {
-        X_PLAN_CHUNKS.with(|chunks| chunks.set(chunks.get() + 1));
-        XPlanChunk(())
-    })
+pub(crate) fn x_plan_chunk() -> XPlanChunk {
+    XPlanChunk(())
 }
 
 #[cfg(test)]

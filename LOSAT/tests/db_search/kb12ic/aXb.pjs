@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "aXb",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "aXb.faa",
+  "number-of-letters": 37,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-24T04:54:00",
+  "number-of-volumes": 1,
+  "bytes-total": 289,
+  "bytes-to-cache": 119,
+  "files": [
+    "aXb.phr",
+    "aXb.pin",
+    "aXb.pog",
+    "aXb.psd",
+    "aXb.psi",
+    "aXb.psq"
+  ]
+}

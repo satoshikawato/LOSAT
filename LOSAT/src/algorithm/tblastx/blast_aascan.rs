@@ -13,6 +13,34 @@ use super::scan::OffsetPair;
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:141-150
 pub(crate) use super::scan::OffsetPair as BlastOffsetPair;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552 (NCBI adds
+// `diag->offset` to the subject offset of each hit it tests)
+/// What a scan adds to every subject offset it writes; its scan range has none. TBLASTX's unit path
+/// adds a part of its diagonal offset (`u32`; x_pair_par.rs `XHitCtx::bias`); every other caller
+/// adds nothing (`XNoBase`, a type without a value: its instance has neither an argument nor an
+/// addition for it).
+pub(crate) trait XScanBase: Copy {
+    fn get(self) -> u32;
+}
+
+/// No base: the scans of every program but TBLASTX's unit path.
+#[derive(Clone, Copy)]
+pub(crate) struct XNoBase;
+
+impl XScanBase for XNoBase {
+    #[inline(always)]
+    fn get(self) -> u32 {
+        0
+    }
+}
+
+impl XScanBase for u32 {
+    #[inline(always)]
+    fn get(self) -> u32 {
+        self
+    }
+}
+
 /// NCBI s_DetermineScanningOffsets - advance scan range across subject seq_ranges.
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/masksubj.inl:43-58
 #[inline(always)]
@@ -84,16 +112,20 @@ impl ScanOrder {
 }
 
 #[inline(always)]
-fn assert_scan_output_bounds(word_length: usize, array_size: i32, offset_pairs_len: usize) {
-    assert!(word_length >= 1, "lookup word_length must be at least 1");
+fn assert_scan_output_bounds(array_size: i32, offset_pairs_len: usize) {
     assert!(
         array_size >= 0 && (array_size as usize) <= offset_pairs_len,
         "array_size exceeds offset_pairs slice"
     );
 }
 
+/// The offsets `(s_range[1], s_range[2])` of a scan range whose words all lie in a subject of
+/// `subject_len` letters, checked once per range: both are non-negative and the last word's
+/// `word_length` letters end inside the subject. Every amino-acid scan checks its range here
+/// (no NCBI counterpart: NCBI's callers keep the range inside the subject and its scan reads it
+/// unchecked).
 #[inline(always)]
-fn assert_scan_range_bounds(
+pub(crate) fn assert_scan_range_bounds(
     subject_len: usize,
     word_length: usize,
     s_range: &[i32; 3],
@@ -132,30 +164,82 @@ fn x_hit_cell<C>(backbone: &[C], index: usize) -> &C {
 // NCBI reads the presence vector without a check. A letter code above 27 (no translated frame,
 // query or database sequence holds one) puts its high bits into the word's index, which can then
 // lie past NCBI's presence vector; LOSAT's covers every index the mask allows (`x_pv_words`).
-/// The presence vector, backbone and index mask of a table as the reference scans read them.
-/// `new` checks once that the presence vector has the entry of every masked word
+/// A table as every amino-acid scan reads it (the reference scans here, the branch-free scans of
+/// `x_aascan_bf.rs`, `x_scan_bf.rs` and `blastp/x_seed_fused.rs`): its presence vector, backbone,
+/// index mask and word shape, through the table itself. `new` checks once that the word size is
+/// at least 1 and that the presence vector has the entry of every masked word
 /// (`pv.len() > mask >> 5`, as every builder sizes it: `x_pv_words`), so a word's index, masked
-/// by `mask` (`index <= mask`), reads its entry without a further check. The entries past NCBI's
-/// hold no bit, so such a word has no hit. The cell of a set bit is checked per hit
-/// (`x_hit_cell`).
-struct XScanCells<'a, C> {
-    pv: &'a [u32],
-    backbone: &'a [C],
-    mask: usize,
+/// by `mask` (`index <= mask`), reads its entry without a further check, whatever letter codes
+/// the subject holds; the table is borrowed shared, so what `new` checked holds while this lives.
+/// The entries past NCBI's hold no bit, so such a word has no hit. The reference scans check the
+/// cell of a set bit per hit (`x_hit_cell`). One reference, so the scans pass it in a register
+/// and keep no copy of the table's fields.
+pub(crate) struct XScanCells<'a, C: XCell>(&'a BlastAaLookupTable<C>);
+
+impl<C: XCell> Clone for XScanCells<'_, C> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
 }
+
+impl<C: XCell> Copy for XScanCells<'_, C> {}
 
 impl<'a, C: XCell> XScanCells<'a, C> {
     #[inline(always)]
-    fn new(lookup: &'a BlastAaLookupTable<C>) -> Self {
+    pub(crate) fn new(lookup: &'a BlastAaLookupTable<C>) -> Self {
+        assert!(
+            lookup.word_length as usize >= 1,
+            "lookup word_length must be at least 1"
+        );
         let mask = lookup.mask as usize;
         if lookup.pv.len() <= mask >> PV_ARRAY_BTS {
             x_pv_short(lookup.pv.len(), mask);
         }
-        Self {
-            pv: &lookup.pv,
-            backbone: &lookup.backbone,
-            mask,
-        }
+        Self(lookup)
+    }
+
+    /// The index mask of the table's words.
+    #[inline(always)]
+    pub(crate) fn mask(self) -> usize {
+        self.0.mask as usize
+    }
+
+    /// The table's presence vector: its entry `index >> 5` is readable for every
+    /// `index <= self.mask()` (checked by `new`).
+    #[inline(always)]
+    pub(crate) fn pv(self) -> &'a [u32] {
+        &self.0.pv
+    }
+
+    /// `pv()`'s first entry.
+    #[inline(always)]
+    pub(crate) fn pv_ptr(self) -> *const u32 {
+        self.0.pv.as_ptr()
+    }
+
+    /// The table's backbone cells.
+    #[inline(always)]
+    pub(crate) fn backbone(self) -> &'a [C] {
+        &self.0.backbone
+    }
+
+    /// The table's word size, at least 1 (checked by `new`).
+    #[inline(always)]
+    pub(crate) fn word_length(self) -> usize {
+        self.0.word_length as usize
+    }
+
+    /// The table's letter width in bits.
+    #[inline(always)]
+    pub(crate) fn charsize(self) -> usize {
+        self.0.charsize as usize
+    }
+
+    /// The table.
+    #[inline(always)]
+    pub(crate) fn table(self) -> &'a BlastAaLookupTable<C> {
+        self.0
     }
 }
 
@@ -169,11 +253,12 @@ fn x_pv_short(entries: usize, mask: usize) -> ! {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-124 (the loop over the
 // words of one range, shared by `s_blast_aa_scan_subject` and `s_blast_aa_scan_subject_one_range`)
-/// The hits of the words of one scan range of `lookup` (read through `cells`): `letters[k]` is
+/// The hits of the words of one scan range of the table `cells`: `letters[k]` is
 /// the last letter of the word at subject offset `s_first + k`, and `index` holds the word's
 /// first letters before `letters[0]` comes in. Writes each hit word's pairs to the front of `free` (the free part of the caller's
 /// `offset_pairs`) and returns how many entries of `free` it left unwritten, with the offset of the
-/// first word whose hits do not fit (NCBI's early return; `None`: every word's hits fit). Both are
+/// first word whose hits do not fit (NCBI's early return; `None`: every word's hits fit). `s_first`
+/// only names the words (`XScanBase` moves it). Both are
 /// below 2^31 (`free` is at most the caller's `i32` `array_size` long, and the offset lies in the
 /// caller's `i32` scan range), so they come back as `u32`s, in registers.
 ///
@@ -186,16 +271,15 @@ fn x_pv_short(entries: usize, mask: usize) -> ! {
 /// pointers on the stack.
 #[inline(never)]
 fn x_scan_words(
-    lookup: &BlastAaLookupTable,
-    cells: &XScanCells<'_, BackboneCell>,
+    cells: XScanCells<'_, BackboneCell>,
     letters: &[u8],
     s_first: usize,
     mut index: usize,
     free: &mut [OffsetPair],
 ) -> (u32, Option<u32>) {
-    let charsize = lookup.charsize as usize;
-    let (pv, backbone, mask) = (cells.pv, cells.backbone, cells.mask);
-    let overflow = &lookup.overflow[..];
+    let charsize = cells.charsize();
+    let (pv, backbone, mask) = (cells.pv(), cells.backbone(), cells.mask());
+    let overflow = &cells.table().overflow[..];
     let mut rest = free;
     // A pointer loop: the word's offset is formed from the letters left only on a hit.
     let s_end = s_first + letters.len();
@@ -291,6 +375,29 @@ pub(crate) fn s_blast_aa_scan_subject(
     array_size: i32,
     s_range: &mut [i32; 3], // NCBI `s_range` 3-element scan-range array
 ) -> i32 {
+    s_blast_aa_scan_subject_at(
+        lookup,
+        subject,
+        seq_ranges,
+        offset_pairs,
+        array_size,
+        s_range,
+        XNoBase,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:48-131 (as above)
+/// `s_blast_aa_scan_subject` with `base` added to every subject offset it writes (`XScanBase`).
+#[inline(always)]
+pub(crate) fn s_blast_aa_scan_subject_at<B: XScanBase>(
+    lookup: &BlastAaLookupTable,
+    subject: &[u8],
+    seq_ranges: &[(i32, i32)],
+    offset_pairs: &mut [OffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: B,
+) -> i32 {
     let mut totalhits: i32 = 0;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:64-73
@@ -298,7 +405,7 @@ pub(crate) fn s_blast_aa_scan_subject(
     let word_length_i32 = lookup.word_length;
     let lut_word_length_i32 = lookup.word_length;
     let charsize = lookup.charsize as usize;
-    assert_scan_output_bounds(word_length, array_size, offset_pairs.len());
+    assert_scan_output_bounds(array_size, offset_pairs.len());
     let cells = XScanCells::new(lookup);
 
     // NCBI subject masking support (c++/src/algo/blast/core/masksubj.inl). This walks subject->seq_ranges.
@@ -321,13 +428,14 @@ pub(crate) fn s_blast_aa_scan_subject(
         // their words (`s_last + word_length <= subject.len()`, and the range holds a word).
         let letters = &subject[s_first + word_length - 1..s_last + word_length];
         let free = &mut offset_pairs[totalhits as usize..array_size as usize];
-        let (left, stop) = x_scan_words(lookup, &cells, letters, s_first, index, free);
+        let first = s_first + base.get() as usize;
+        let (left, stop) = x_scan_words(cells, letters, first, index, free);
         // `free` was `offset_pairs[totalhits..array_size]`, and `left` of it stays unwritten.
         totalhits = array_size - left as i32;
         if let Some(s) = stop {
             // Output buffer is full: record where the scan stopped and return
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-            s_range[1] = s as i32;
+            s_range[1] = (s - base.get()) as i32;
             return totalhits;
         }
 
@@ -345,7 +453,10 @@ pub(crate) fn s_blast_aa_scan_subject(
 // where the fused loop scans it) is read by the reference scan only in the diagnostic stages and
 // for a `-subject` with lower-case letters; the table of `Int4` hits keeps the functions above.
 /// The pairs of `s_blast_aa_scan_subject` for a table of cells `C`: the same scan ranges, the same
-/// pairs in the same order, the same early return when `offset_pairs` is full.
+/// pairs in the same order, the same early return when `offset_pairs` is full, and the same
+/// checks (`assert_scan_output_bounds`, `XScanCells::new`, `assert_scan_range_bounds`,
+/// `x_hit_cell`), so it stops where that scan stops and finds no hit for a word of letter codes
+/// past the alphabet where that scan finds none.
 pub(crate) fn x_blast_aa_scan_subject_cells<C: XCell>(
     lookup: &BlastAaLookupTable<C>,
     subject: &[u8],
@@ -355,11 +466,11 @@ pub(crate) fn x_blast_aa_scan_subject_cells<C: XCell>(
     s_range: &mut [i32; 3],
 ) -> i32 {
     let mut totalhits: i32 = 0;
-    let word_length = lookup.word_length as usize;
-    let charsize = lookup.charsize as usize;
-    let mask = lookup.mask as usize;
+    assert_scan_output_bounds(array_size, offset_pairs.len());
+    let cells = XScanCells::new(lookup);
+    let (word_length, charsize, mask) = (cells.word_length(), cells.charsize(), cells.mask());
     while determine_scanning_offsets(seq_ranges, lookup.word_length, lookup.word_length, s_range) {
-        let (s_first, s_last) = (s_range[1] as usize, s_range[2] as usize);
+        let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
         let mut index: usize = 0;
         for &ch in &subject[s_first..s_first + word_length - 1] {
             index = (index << charsize) | ch as usize;
@@ -367,8 +478,9 @@ pub(crate) fn x_blast_aa_scan_subject_cells<C: XCell>(
         let mut s = s_first;
         while s <= s_last {
             index = ((index << charsize) | subject[s + word_length - 1] as usize) & mask;
-            if lookup.pv[index >> PV_ARRAY_BTS] & (1u32 << (index & PV_ARRAY_MASK)) != 0 {
-                let cell = &lookup.backbone[index];
+            // `index <= mask`, so the entry is in `cells.pv()` (`XScanCells::new`).
+            if cells.pv()[index >> PV_ARRAY_BTS] & (1u32 << (index & PV_ARRAY_MASK)) != 0 {
+                let cell = x_hit_cell(cells.backbone(), index);
                 let numhits = cell.count() as i32;
                 if numhits > array_size - totalhits {
                     s_range[1] = s as i32;
@@ -407,7 +519,7 @@ pub(crate) fn s_blast_aa_scan_subject_one_range(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:67-73
     let word_length = lookup.word_length as usize;
     let charsize = lookup.charsize as usize;
-    assert_scan_output_bounds(word_length, array_size, offset_pairs.len());
+    assert_scan_output_bounds(array_size, offset_pairs.len());
     let cells = XScanCells::new(lookup);
 
     let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
@@ -424,7 +536,7 @@ pub(crate) fn s_blast_aa_scan_subject_one_range(
     // The last letters of the words at `s_first..=s_last` (`s_first <= s_last` above).
     let letters = &subject[s_first + word_length - 1..s_last + word_length];
     let free = &mut offset_pairs[..array_size as usize];
-    let (left, stop) = x_scan_words(lookup, &cells, letters, s_first, index, free);
+    let (left, stop) = x_scan_words(cells, letters, s_first, index, free);
     // `free` was `offset_pairs[..array_size]`, and `left` of it stays unwritten.
     let totalhits = array_size - left as i32;
     if let Some(s) = stop {

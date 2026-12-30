@@ -112,7 +112,7 @@ pub(crate) fn query_records_of<'a>(
             subject_records.push(match subjects {
                 SeqalignSubjects::Records { .. } => SubjectRecord {
                     id: subjects.seq_id(s_idx),
-                    searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
+                    searched_length: SubjectPos::try_from(subject_letters.searched_length(s_idx))?,
                     offset: SubjectPos::try_from(
                         subjects.record_offset(hit.q_idx as usize, s_idx),
                     )?,
@@ -120,7 +120,7 @@ pub(crate) fn query_records_of<'a>(
                 },
                 SeqalignSubjects::Database { parsed, .. } => SubjectRecord {
                     id: subjects.seq_id(s_idx),
-                    searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
+                    searched_length: SubjectPos::try_from(subject_letters.searched_length(s_idx))?,
                     offset: 0,
                     use_this_seqid: crate::report::db_subject::use_this_seqid(
                         parsed.get(s_idx).and_then(Option::as_deref),

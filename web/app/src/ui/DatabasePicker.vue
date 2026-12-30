@@ -11,6 +11,7 @@ import { chooseAgainMessage, databaseTaxonomy, defaultDatabase, matchingDatabase
 import { listNameRefusal } from '../domain/list-flags';
 import { formatBytes } from './format';
 import LosatLoader from './LosatLoader.vue';
+import { useKeepFocus } from './useKeepFocus';
 
 const props = withDefaults(
   defineProps<{
@@ -34,6 +35,13 @@ const emit = defineEmits<{
 const selectId = useId();
 const folderInput = ref<HTMLInputElement | null>(null);
 const filesInput = ref<HTMLInputElement | null>(null);
+const actions = ref<HTMLElement | null>(null);
+const folderButton = ref<HTMLButtonElement | null>(null);
+/**
+ * "Clear" goes as it is pressed (the database with it): the focus on it moves to "Choose folder…", where a database is
+ * chosen again, and not to the page's body (WA2-AX-04).
+ */
+useKeepFocus(actions, () => folderButton.value?.focus());
 
 const discovery = computed(() => props.pick.discovery);
 const matches = computed(() => matchingDatabases(discovery.value, props.moleculeKind));
@@ -75,8 +83,8 @@ function optionText(db: (typeof matches.value)[number]): string {
 
 <template>
   <div class="db-picker" :data-testid="`${testIdPrefix}-picker`">
-    <div class="db-picker-actions">
-      <button type="button" :data-testid="`${testIdPrefix}-choose-folder`" @click="folderInput?.click()">
+    <div ref="actions" class="db-picker-actions">
+      <button ref="folderButton" type="button" :data-testid="`${testIdPrefix}-choose-folder`" @click="folderInput?.click()">
         {{ discovery ? 'Change folder…' : 'Choose folder…' }}
       </button>
       <button type="button" :data-testid="`${testIdPrefix}-choose-files`" @click="filesInput?.click()">

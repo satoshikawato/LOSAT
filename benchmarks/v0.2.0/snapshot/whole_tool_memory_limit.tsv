@@ -1,0 +1,22 @@
+case	tool	threads	ncbi_smallest_ok_gib	losat_smallest_ok_gib	ncbi_largest_failed_gib	losat_largest_failed_gib	ncbi_failed_how	losat_failed_how	ncbi_cg_anon_mib	losat_cg_anon_mib	ncbi_tried	losat_tried	source	build
+E_abricate_all9	ABRicate (9 DBs)	8	0.25	0.25					63.2	45.5	0.25:ok	0.25:ok	E_abricate_all9	6739af03d
+E_abricate_ncbi	ABRicate (ncbi DB)	8	0.25	0.25					59.0	33.7	0.25:ok	0.25:ok	E_abricate_ncbi	6739af03d
+E_amrfinder_dna	AMRFinderPlus (test DNA)	16	0.25	0.25					98.1	92.1	0.25:ok	0.25:ok	E_amrfinder_dna	6739af03d
+E_amrfinder_full_mg1655	AMRFinderPlus (full E. coli)	16	0.75	0.375	0.5	0.25	killed	stalled	610.8	278.8	0.5:killed 0.75:ok	0.25:stalled 0.375:ok	E_amrfinder_full_mg1655	6739af03d
+E_amrfinder_prot	AMRFinderPlus (test prot)	16	0.25	0.25					63.9	56.1	0.25:ok	0.25:ok	E_amrfinder_prot	6739af03d
+E_biopython_xml	Biopython (blastx + XML)	1	0.25	0.25					36.8	32.2	0.25:ok	0.25:ok	E_biopython_xml	6739af03d
+E_busco_full_scer	BUSCO (S. cerevisiae R64)	16	4	4	3	3	stalled	stalled	3861.0	3806.2	3:stalled 4:ok	3:stalled 4:ok	E_busco_full_scer	6739af03d
+E_busco_test	BUSCO (test eukaryota)	16	1.5	1.5	1	1	timeout	killed	1226.9	1214.7	1:timeout 1.5:ok	1:killed 1.5:ok	E_busco_test	6739af03d
+E_easyfig_ex2	Easyfig (E. coli phage ex2)	1	0.25	0.25					62.5	61.8	0.25:ok	0.25:ok	E_easyfig_ex2	6739af03d
+E_ectyper_sakai	ECTyper (E. coli Sakai)	16	3	3	2	2	killed_other_output	killed_other_output	2057.5	2054.9	1.5:killed_other_output 2:killed_other_output 3:ok	1.5:killed_other_output 2:killed_other_output 3:ok	E_ectyper_sakai	6739af03d
+E_kaptive_official	Kaptive (2 Klebsiella)	16	0.25	0.25					209.8	163.2	0.25:ok	0.25:ok	E_kaptive_official	6739af03d
+E_mlst_full4	mlst (4 E. coli genomes)	16	0.25	0.25					192.5	141.1	0.25:ok	0.25:ok	E_mlst_full4	6739af03d
+E_mlst_official	mlst (3 test genomes)	16	0.25	0.25					121.2	77.7	0.25:ok	0.25:ok	E_mlst_official	6739af03d
+E_mobsuite_recon	MOB-suite (mob_recon)	16	0.75	0.75	0.5	0.5	killed_other_output	killed_other_output	601.2	513.1	0.5:killed_other_output 0.75:ok	0.375:killed_other_output 0.5:killed_other_output 0.75:ok	E_mobsuite_recon	6739af03d
+E_orthofinder_full_euk3	OrthoFinder (3 eukaryotes)	16	1	1	0.75	0.75	killed_other_output	killed_other_output	707.7	807.4	0.75:killed_other_output 1:ok	0.75:killed_other_output 1:ok	E_orthofinder_full_euk3	6739af03d
+E_orthofinder_official	OrthoFinder (ExampleData)	16	0.75	0.75	0.5	0.5	killed_no_output	killed_no_output	594.2	594.9	0.5:killed_no_output 0.75:ok 1:ok	0.5:killed_no_output 0.75:ok 1:ok	E_orthofinder_official	6739af03d
+E_prokka_full_mg1655	Prokka (E. coli MG1655)	16	2	2	1.5	1.5	killed	killed	1481.6	1509.4	1:killed 1.5:killed 2:ok	1:killed 1.5:killed 2:ok	E_prokka_full_mg1655	6739af03d
+E_pyani_anib	pyani ANIb (4 genomes)	12	2	1.5	1.5	1	killed	killed	1527.1	911.8	1.5:killed 2:ok 3:ok 4:ok 6:ok 8:ok 12:ok	1:killed 1.5:ok 2:ok 3:ok 4:ok 6:ok 8:ok 12:ok	E_pyani_anib	6739af03d
+E_sistr_official	SISTR (Salmonella 00_0163)	16	0.5	0.375	0.375	0.25	killed_other_output	killed_timeout	377.6	328.8	0.375:killed_other_output 0.5:ok 0.75:ok 1:ok	0.25:killed_timeout 0.375:ok 0.5:ok 0.75:ok 1:ok	E_sistr_official	6739af03d
+E_viptreegen_bego	ViPTreeGen (Begomovirus 40)	16	0.25	0.25					238.1	238.1	0.25:ok	0.25:ok	E_viptreegen_bego	6739af03d
+E_viptreegen_ss8	ViPTreeGen (ssDNA 8)	16	0.25	0.25					236.6	236.6	0.25:ok	0.25:ok	E_viptreegen_ss8	6739af03d

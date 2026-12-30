@@ -25,29 +25,39 @@ use super::args::BlastpApp;
 use super::blast_engine::query_rows::QueryRows;
 use super::hsp::{BlastpHitList, BlastpHsp};
 use crate::algorithm::common::tabular::FailedValues;
+use crate::algorithm::psiblast::rounds::{InclusionSet, SetKey};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ScoringMatrix;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseHit;
+use crate::report::query_bioseq::{CaughtLengthRead, DomainLoads, HeldBioseq, PrefetchBefore};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
-    coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
-    TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec, TabularSubject,
-    TabularTaxonomy, TabularWriter,
+    coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
+    TabularField, TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec,
+    TabularSubject, TabularTaxonomy, TabularWriter,
 };
+use crate::report::tax_report::HolderTaxLines;
 
 /// What the report needs besides the final hit lists (`Copy`: PHI-BLAST's report writes one view
 /// of it for each query, `report_write::write_custom_tabular`).
 #[derive(Clone, Copy)]
 pub(super) struct BlastpTabular<'a> {
     pub spec: &'a TabularSpec,
-    /// blastp or psiblast: NCBI's messages name it (`ncbi_name`), LOSAT's refusals too (`name`).
+    /// The call's application: rpsblast for a domain section of deltablast's `-show_domain_hits`
+    /// (its domain search's call), whose table writer writes the rows (`write_blastp_tabular`) and
+    /// whose rows its gate reads (`needs_rows`); NCBI's messages name `formatter_app`
+    /// (`post_name`).
     pub app: BlastpApp,
+    /// The program that LOSAT's refusals name (`ResolvedBlastpArgs::program_name`): `app`'s, or
+    /// DELTABLAST for a domain section of `-show_domain_hits`, as every refusal of a deltablast
+    /// run names it.
+    pub program: &'static str,
     /// The application whose formatter writes the report (`ResolvedBlastpArgs::formatter_app`):
     /// `app`, or deltablast for a domain section of `-show_domain_hits` (an rpsblast report
-    /// that deltablast's formatter writes: its matrix counts the positives, its warnings name
-    /// deltablast).
+    /// that deltablast's formatter writes: its matrix counts the positives, NCBI's messages of
+    /// the report name deltablast, `post_name`).
     pub formatter_app: BlastpApp,
     /// outfmt 7's `# BLASTP 2.17.0+` line (`# PSIBLAST 2.17.0+`).
     pub program_version: &'a str,
@@ -95,6 +105,17 @@ pub(super) struct BlastpTabular<'a> {
     pub query_other_coding: Option<i32>,
 }
 
+impl BlastpTabular<'_> {
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    /// The application that NCBI's messages of the report name (`BlastpApp::ncbi_name`, the
+    /// prefix of the posts of the program the user ran): `formatter_app`'s, deltablast for a
+    /// domain section of `-show_domain_hits`, whose call (`app`) is rpsblast's. The one source of
+    /// the taxonomy database's warning and of the organism report's posts (`./.ncbirc`'s).
+    fn post_name(&self) -> &'static str {
+        self.formatter_app.ncbi_name()
+    }
+}
+
 /// The subjects as the report shows them, by subject index (a subject set) or rank (the
 /// reported sequences of a database).
 #[derive(Clone, Copy)]
@@ -134,18 +155,67 @@ pub(super) enum TabularSubjects<'a> {
         /// subject whose load throws writes its rows as NCBI's `catch` leaves them
         /// (`report::tabular::SubjectLookup::Throws`).
         loads: &'a crate::report::db_subject::HitLoads,
+        /// The length that NCBI's scope reads by the Seq-align id of a subject (its parsed one,
+        /// else `gnl|BL_ORD_ID|<OID>`) where it holds no Bioseq for it
+        /// (`report::query_bioseq::CaughtLength`: the domain database of deltablast's
+        /// `-show_domain_hits` first, in a `-db` report or a domain section), which the rows that
+        /// read nothing else of that subject show as `slen` (`TabularSpec::light_length`): after
+        /// the `catch` where its load throws (`CaughtLengthRead::thrown`), where its handle is empty
+        /// (`CaughtLengthRead::given`), else where the scope of the report's batch holds nothing
+        /// for it (`CaughtLengthRead::light`).
+        caught: &'a dyn CaughtLengthRead,
+        /// The union of the inclusion sets of the query's rounds before the report's
+        /// (`IterationState::ever_found`; psiblast's and deltablast's rounds after one with a set,
+        /// `None` otherwise): the PSSMs of those rounds read their subjects, which the query's
+        /// scope then holds (`HeldBioseq::of`). A row looks its subject up in it by the subject's
+        /// key (`SetKey::of_database`) only where that decides.
+        pssm_read: Option<&'a InclusionSet>,
+        /// The prefetch of `-db` that runs in the batch's scope before the report besides its own
+        /// (`PrefetchBefore`: a domain section's of deltablast's `-show_domain_hits`).
+        before: PrefetchBefore,
+        /// The `-db` Bioseqs that the prefetch of the batch's domain results loads in its scope
+        /// before a `-db` report of deltablast's `-show_domain_hits` with one round, by the
+        /// Seq-ids that it asks (`DomainLoads`), which a row that reads a subject's length alone
+        /// takes in place of `before` (`PrefetchBefore::Domain`); `None` otherwise.
+        domain_loads: Option<&'a DomainLoads>,
         /// The queries whose Bioseqs NCBI's scope finds for reported sequences, by the call's
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
         seen: crate::report::query_bioseq::FoundFrom<'a>,
+        /// The holders that the reports of the call's query's batch only write for a subject, by
+        /// the call's query and rank (`blast_engine::report_prep::HeldLetters::batch_holder`,
+        /// line DBID hlb): their records (`HeldLetters::found_records`) and the lengths of the
+        /// pairs whose letters the reports read (`None` for the other pairs); such a row shows the
+        /// holder's (`holder_values`). `None` where the reports read no pair.
+        held: Option<(
+            crate::report::pairwise::FoundRecords<'a>,
+            &'a dyn Fn(usize, usize) -> Option<usize>,
+        )>,
+        /// The call's query of every row where the rows are numbered otherwise (psiblast
+        /// `-phi_pattern`'s occurrences, `of_occurrences`), by which `loads` and `held` answer;
+        /// `None` where each row's query is the call's.
+        rows_query: Option<usize>,
     },
+}
+
+/// The record that the reports of a query's batch write for a subject
+/// (`TabularSubjects::pair_record`).
+#[derive(Clone, Copy)]
+enum PairRecord<'a> {
+    /// The query Bioseq that NCBI's scope finds for it (`report::query_bioseq`).
+    Found(&'a crate::report::shown_bioseq::FoundBioseq),
+    /// The holder that those reports only write for it, with its length (line DBID hlb).
+    Holder(usize, &'a ParsedSubject),
+    /// Its own record.
+    Own,
 }
 
 /// The values of one subject that its rows show (`TabularSubject` without the coverages).
 struct SubjectValues<'a> {
-    id: &'a [u8],
-    accession: &'a [u8],
-    accession_version: &'a [u8],
+    /// A batch holder's are its record's own (`holder_values`), else borrowed.
+    id: Cow<'a, [u8]>,
+    accession: Cow<'a, [u8]>,
+    accession_version: Cow<'a, [u8]>,
     gi: i64,
     all_ids: Vec<DeflineIds>,
     titles: Option<Vec<&'a [u8]>>,
@@ -164,9 +234,9 @@ impl<'a> SubjectValues<'a> {
     ) -> Self {
         let [id, accession, accession_version] = bioseq.tabular_ids();
         SubjectValues {
-            id: id.as_slice(),
-            accession: accession.as_slice(),
-            accession_version: accession_version.as_slice(),
+            id: Cow::Borrowed(id),
+            accession: Cow::Borrowed(accession),
+            accession_version: Cow::Borrowed(accession_version),
             gi: bioseq.gi(),
             all_ids: if all_deflines {
                 bioseq.all_ids().to_vec()
@@ -175,30 +245,31 @@ impl<'a> SubjectValues<'a> {
             },
             titles: None,
             length: bioseq.length(),
-            taxonomy: Cow::Owned(bioseq.taxonomy()),
+            taxonomy: Cow::Borrowed(bioseq.taxonomy()),
             failed: None,
         }
     }
 
     /// The values of the database sequence `subject` whose load throws with `exception`
     /// (`common::tabular::SubjectValues::thrown`): its rows print none of its own values, and
-    /// NCBI reads none of its ids, titles or taxonomy; of `length`, its own length, the rows print
-    /// the length that NCBI reads after the `catch` (`ParsedSubject::thrown_length`).
+    /// NCBI reads none of its ids, titles or taxonomy; `length` is the length that NCBI reads
+    /// after the `catch` (`CaughtLengthRead::thrown`), which the rows that print it show; where
+    /// `bioseq_only`, only the build of its Bioseq throws (`FailedValues::thrown`).
     fn thrown(
         subject: &ParsedSubject,
         exception: &'a crate::ncbi_exception::NcbiException,
-        length: usize,
+        (length, bioseq_only): (usize, bool),
     ) -> Self {
         SubjectValues {
-            id: &[],
-            accession: &[],
-            accession_version: &[],
+            id: Cow::Borrowed(&[]),
+            accession: Cow::Borrowed(&[]),
+            accession_version: Cow::Borrowed(&[]),
             gi: 0,
             all_ids: Vec::new(),
             titles: None,
-            length: subject.thrown_length(length),
+            length,
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
-            failed: Some(FailedValues::thrown(subject, exception)),
+            failed: Some(FailedValues::thrown(subject, exception, bioseq_only)),
         }
     }
 }
@@ -213,9 +284,9 @@ impl SubjectValues<'_> {
         index: usize,
     ) -> TabularSubject<'s> {
         TabularSubject {
-            id: self.id,
-            accession: self.accession,
-            accession_version: self.accession_version,
+            id: &self.id,
+            accession: &self.accession,
+            accession_version: &self.accession_version,
             gi: self.gi,
             all_ids: &self.all_ids,
             length: self.length,
@@ -239,10 +310,23 @@ impl SubjectValues<'_> {
     }
 }
 
+/// How the rows of a call read `slen` of a database sequence without its Bioseq, the same for
+/// every subject of the call ([`TabularSubjects::light_length`]).
+#[derive(Clone, Copy)]
+struct LightLength {
+    /// The rows read the length alone (`TabularSpec::light_length`).
+    alone: bool,
+    /// Such rows' scope also has a domain database whose loader is asked
+    /// (`CaughtLengthRead::has_domain`): only then does a row ask what the scope holds
+    /// (`CaughtLengthRead::light`); without one, it shows the length that the report reads.
+    domain: bool,
+}
+
 impl<'a> TabularSubjects<'a> {
     /// psiblast `-phi_pattern`: these subjects as the reports of the call's query `query`'s
     /// `results` pattern occurrences show them, each occurrence a result of its own
-    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds).
+    /// (`report::query_bioseq::FoundFrom::of_occurrences`, whose value `occurrences` holds), with
+    /// the throws and the holders of `query`'s batch (`loads` and `held`, by `rows_query`).
     #[cold]
     pub(crate) fn of_occurrences<'b>(
         &self,
@@ -283,7 +367,13 @@ impl<'a> TabularSubjects<'a> {
                 length,
                 taxonomy,
                 loads,
+                caught,
+                pssm_read,
+                before,
+                domain_loads,
                 seen,
+                held,
+                rows_query: _,
             } => {
                 *occurrences = seen.of_occurrences(query, results);
                 TabularSubjects::Database {
@@ -297,7 +387,14 @@ impl<'a> TabularSubjects<'a> {
                     length,
                     taxonomy,
                     loads,
+                    caught,
+                    pssm_read,
+                    before,
+                    domain_loads,
                     seen: occurrences.numbered_from(0),
+                    held,
+                    // Every occurrence is the call's query's.
+                    rows_query: Some(query),
                 }
             }
         }
@@ -313,13 +410,14 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
-    /// record's title
-    /// (`failed_record_title`), or the database sequence and the load that throws
-    /// (`failed_database_subject`).
+    /// How the end of the run at a row of subject `s_idx` in the report of the rows' query
+    /// `q_idx` where NCBI has no result (`report::tabular::RowStop`) names it
+    /// (`report::tabular::StoppedSubject`): a `-subject` record's title
+    /// (`failed_record_title`), or the database sequence and the load that throws in that
+    /// report (`failed_database_subject`, `HitLoads::thrown_in` of `rows_query`).
     pub(super) fn stopped_subject(
         &self,
+        q_idx: usize,
         s_idx: usize,
         lineless: bool,
     ) -> crate::report::tabular::StoppedSubject {
@@ -332,19 +430,21 @@ impl<'a> TabularSubjects<'a> {
                 oids,
                 parsed,
                 loads,
+                rows_query,
                 ..
             } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
-                loads.thrown(s_idx),
+                loads.thrown_in(rows_query.unwrap_or(q_idx), s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),
                 lineless,
             ),
         }
     }
 
-    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; a `-subject` record's by its subject
-    /// index, line RG-XT item X7-6).
+    /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the rows'
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`, which `of_occurrences` renumbers for
+    /// a table of pattern occurrences; a `-subject` record's by its subject index, line RG-XT item
+    /// X7-6).
     pub(super) fn seen_at(
         &self,
         q_idx: usize,
@@ -366,30 +466,110 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
-    /// query Bioseq that NCBI's scope finds for it there (`seen_at`), else its own.
+    /// [`LightLength`] of the rows of `spec`, the same for every subject of the call: asked once
+    /// per call, not per reported subject.
+    fn light_length(&self, spec: &TabularSpec) -> LightLength {
+        let alone = spec.light_length();
+        LightLength {
+            alone,
+            domain: alone
+                && matches!(self, TabularSubjects::Database { caught, .. } if caught.has_domain()),
+        }
+    }
+
+    /// `values` of subject `s_idx` in the report of the rows' query `q_idx`: the values of the
+    /// record that the reports of that query's batch write for it (`pair_record`): a query
+    /// Bioseq's, a holder's (`holder_values`) or its own.
     fn values_for(
         &self,
         q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
-        app: BlastpApp,
+        program: &str,
+        iteration: Option<u32>,
+        light: LightLength,
     ) -> Result<SubjectValues<'a>> {
-        match self.seen_at(q_idx, s_idx) {
-            Some(bioseq) => Ok(SubjectValues::of_query_bioseq(
-                bioseq,
-                spec.needs().all_deflines,
-            )),
-            None => self.values(s_idx, spec, app),
+        let holder = match self.pair_record(q_idx, s_idx) {
+            PairRecord::Found(bioseq) => {
+                return Ok(SubjectValues::of_query_bioseq(
+                    bioseq,
+                    spec.needs().all_deflines,
+                ));
+            }
+            PairRecord::Holder(length, record) => Some((length, record)),
+            PairRecord::Own => None,
+        };
+        self.values(
+            self.call_query(q_idx),
+            s_idx,
+            holder,
+            spec,
+            program,
+            iteration,
+            light,
+        )
+    }
+
+    /// The call's query of the rows' query `q_idx` (`rows_query`): the scope's finds are by the
+    /// rows' numbers (`seen_at`), the throws and the holders by the call's query.
+    fn call_query(&self, q_idx: usize) -> usize {
+        match *self {
+            TabularSubjects::Database { rows_query, .. } => rows_query.unwrap_or(q_idx),
+            TabularSubjects::Records { .. } => q_idx,
         }
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show.
+    /// The record that the reports of the batch of the rows' query `q_idx` write for subject
+    /// `s_idx` (`PairRecord`): the query Bioseq that NCBI's scope finds for it there (`seen_at`),
+    /// else the holder that those reports only write for it (`batch_holder`), else its own. The
+    /// one order of the rows (`values_for`) and the organism report (`TaxScopes`,
+    /// `holder_tax_lines`).
+    fn pair_record(&self, q_idx: usize, s_idx: usize) -> PairRecord<'a> {
+        if let Some(bioseq) = self.seen_at(q_idx, s_idx) {
+            return PairRecord::Found(bioseq);
+        }
+        match self.batch_holder(q_idx, s_idx) {
+            Some((length, record)) => PairRecord::Holder(length, record),
+            None => PairRecord::Own,
+        }
+    }
+
+    /// The holder that the reports of the batch of the rows' query `q_idx` only write for subject
+    /// `s_idx` (`held`; line DBID hlb, `blast_engine::report_prep::HeldLetters::batch_holder`) and
+    /// its length: `None` where those reports write the subject's own record, and for a record of
+    /// `held` whose pair's letters the reports do not read (a found query's description)
+    /// (`pair_record`).
+    fn batch_holder(&self, q_idx: usize, s_idx: usize) -> Option<(usize, &'a ParsedSubject)> {
+        match *self {
+            TabularSubjects::Database {
+                held: Some((records, length)),
+                ..
+            } => {
+                let q_idx = self.call_query(q_idx);
+                length(q_idx, s_idx)
+                    .zip(records.record(q_idx, s_idx as u32).map(|record| &**record))
+            }
+            _ => None,
+        }
+    }
+
+    /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
+    /// query `q_idx`: those of the catch where its load throws there (`HitLoads::thrown_in`: none
+    /// where that query's scope finds the subject as a query, by a generated id too), else those
+    /// of `holder`, the one that the reports of that query's batch only write for it
+    /// (`pair_record`, `holder_values`), else its own. `iteration`: psiblast's round
+    /// (`BlastpTabular::iteration`; `None`: blastp, or deltablast's one round); LOSAT's refusals
+    /// name `program` (`BlastpTabular::program`). `light` is [`TabularSubjects::light_length`] of
+    /// `spec`.
     fn values(
         &self,
+        q_idx: usize,
         s_idx: usize,
+        holder: Option<(usize, &'a ParsedSubject)>,
         spec: &TabularSpec,
-        app: BlastpApp,
+        program: &str,
+        iteration: Option<u32>,
+        light: LightLength,
     ) -> Result<SubjectValues<'a>> {
         let needs = spec.needs();
         let shows_length = spec.has(TabularField::SubjectLength);
@@ -421,16 +601,16 @@ impl<'a> TabularSubjects<'a> {
                                 "the subject record {} has {problem}, which is not supported by \
                                  LOSAT's {}",
                                 String::from_utf8_lossy(&subject.alignment_fasta()),
-                                app.name()
+                                program
                             )
                         })?
                     } else {
                         Default::default()
                     };
                     return Ok(SubjectValues {
-                        id,
-                        accession,
-                        accession_version,
+                        id: Cow::Borrowed(id),
+                        accession: Cow::Borrowed(accession),
+                        accession_version: Cow::Borrowed(accession_version),
                         gi: subject.tabular_gi(),
                         titles: None,
                         length: if shows_length { length(s_idx) } else { 0 },
@@ -464,9 +644,9 @@ impl<'a> TabularSubjects<'a> {
                     _ => None,
                 };
                 Ok(SubjectValues {
-                    id,
-                    accession: id,
-                    accession_version: id,
+                    id: Cow::Borrowed(id),
+                    accession: Cow::Borrowed(id),
+                    accession_version: Cow::Borrowed(id),
                     gi: 0,
                     all_ids,
                     titles: None,
@@ -485,14 +665,88 @@ impl<'a> TabularSubjects<'a> {
                 length,
                 taxonomy,
                 loads,
+                caught,
+                pssm_read,
+                before,
+                domain_loads,
                 ..
             } => {
-                if let (Some(exception), Some(subject)) = (
-                    loads.thrown(s_idx),
-                    parsed.get(s_idx).and_then(Option::as_deref),
-                ) {
-                    let slen = if shows_length { length(s_idx) } else { 0 };
-                    return Ok(SubjectValues::thrown(subject, exception, slen));
+                // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+                // `HitLoads::thrown_in`)
+                // NCBI's scope asks its loader for a subject that it holds as no query
+                // (`values_for`); where that load throws, the row is the catch's. The order of
+                // this test and the holder's below decides nothing: a subject with a throw in the
+                // call has no holder in a report that LOSAT writes
+                // (`HitLoads::writes_shown_records_in`), though NCBI's scope, where it holds the
+                // holder already, asks no loader and writes the holder's row.
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+                // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+                // Also a deltablast domain section's subject whose `-db` load throws
+                // (`HitLoads::section_thrown`; `section`), asked by the subject alone: a section
+                // is one query's, and only a subject that no query of its scope finds is noted
+                // (`ListedTitles::section_shown`). It is the `catch` of `GetBioseqHandle` alike,
+                // where only `-db`'s build of the Bioseq throws and `sequence::GetLength`
+                // reads what the domain loader's lookup gives for the id, the record itself
+                // (`ListedTitles::throw_caught`: `ParsedSubject::found` is `None`), so that a row
+                // of `slen` alone writes the record's own length and goes on.
+                let thrown = match loads.thrown_in(q_idx, s_idx) {
+                    Some(exception) => Some((exception, false)),
+                    None => (loads.section_thrown(s_idx)).map(|exception| (exception, true)),
+                };
+                if let (Some((exception, section)), Some(subject)) =
+                    (thrown, parsed.get(s_idx).and_then(Option::as_deref))
+                {
+                    // Only a row that reads nothing else of the subject prints its length
+                    // (`TabularSpec::light_length`; the others print 0, the `catch`'s), so the
+                    // domain database is asked for those rows alone.
+                    let slen = match (light.alone, section) {
+                        (false, _) => 0,
+                        (true, true) => length(s_idx),
+                        (true, false) => caught.thrown(subject, length(s_idx), program)?,
+                    };
+                    let bioseq_only = section || subject.throw_keeps_length();
+                    return Ok(SubjectValues::thrown(
+                        subject,
+                        exception,
+                        (slen, bioseq_only),
+                    ));
+                }
+                let ordinal = ordinals.get(s_idx).copied().unwrap_or_default();
+                // What the scope of the report's batch holds of the subject by its Seq-align id,
+                // which `id` builds, where a row reads its length alone and the scope has a domain
+                // database (`CaughtLengthRead::light`): each part asked only where it decides.
+                let oid = || oids.oid(ordinal);
+                let held = |id: &dyn Fn() -> Cow<'a, crate::seqid::ParsedSeqId>| {
+                    HeldBioseq::of(
+                        loads.prefetch_of_report(q_idx),
+                        || spec.subject_fetch(crate::blastinput::app::Program::Blastp),
+                        iteration.is_none_or(|round| round == 1),
+                        || {
+                            pssm_read.is_some_and(|sets| {
+                                sets.contains(&SetKey::of_database(
+                                    (parsed.get(s_idx))
+                                        .and_then(Option::as_deref)
+                                        .map(|subject| subject.alignment_id()),
+                                    || oid().get(),
+                                ))
+                            })
+                        },
+                        || {
+                            domain_loads.map_or(before, |domain| {
+                                PrefetchBefore::Domain(domain.held(&id(), ordinal))
+                            })
+                        },
+                    )
+                };
+                if let Some((own, holder)) = holder {
+                    let read = ParsedLength {
+                        own,
+                        light,
+                        caught,
+                        held: &held,
+                    };
+                    return holder_values(holder, read, oid(), spec, program);
                 }
                 // `None`: the lookup throws (`common::tabular::SubjectId`).
                 let found = ids.get(s_idx).and_then(Option::as_deref);
@@ -510,59 +764,59 @@ impl<'a> TabularSubjects<'a> {
                 match parsed.get(s_idx).and_then(Option::as_deref) {
                     // A sequence with parsed Seq-ids: the ids of each definition line and their
                     // titles.
-                    Some(subject) => {
-                        let all = if needs.all_deflines {
-                            subject.all_tabular_ids(true).map_err(|problem| {
-                                crate::algorithm::common::database::parsed_refusal(
-                                    oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
-                                    &format!("has {problem}"),
-                                    app.name(),
-                                )
-                            })?
-                        } else {
-                            Default::default()
-                        };
-                        let failed = FailedValues::of_parsed(subject, found.is_none(), all.failed);
-                        Ok(SubjectValues {
-                            id,
-                            accession,
-                            accession_version,
-                            gi: subject.tabular_gi(),
-                            all_ids: all.ids,
-                            titles: Some(
-                                subject
-                                    .deflines()
-                                    .iter()
-                                    .map(|defline| defline.title.as_deref().unwrap_or_default())
-                                    .collect(),
-                            ),
-                            // `GetSequenceLength`'s, by the Seq-align id.
-                            length: if shows_length {
-                                subject.read_length(length)
-                            } else {
-                                0
-                            },
-                            taxonomy,
-                            failed,
-                        })
-                    }
+                    Some(subject) => parsed_values(
+                        subject,
+                        found.map(|_| {
+                            [
+                                Cow::Borrowed(id),
+                                Cow::Borrowed(accession),
+                                Cow::Borrowed(accession_version),
+                            ]
+                        }),
+                        taxonomy,
+                        ParsedLength {
+                            own: length,
+                            light,
+                            caught,
+                            held: &held,
+                        },
+                        oid(),
+                        spec,
+                        program,
+                    ),
                     // A sequence without parsed Seq-ids: its one definition line's title; no id,
                     // where `GetSeqIdList` throws for the general id
                     // (`TabularSubjectId::Unknown`), in `SetSubjectId` and `x_SetSubjectIds`.
                     None => Ok(SubjectValues {
-                        id,
-                        accession,
-                        accession_version,
+                        id: Cow::Borrowed(id),
+                        accession: Cow::Borrowed(accession),
+                        accession_version: Cow::Borrowed(accession_version),
                         gi: 0,
                         all_ids: Vec::new(),
                         titles: Some(vec![titles.get(s_idx).map_or(&[][..], |title| title)]),
-                        length,
+                        // `GetSequenceLength`'s by the Seq-align id `gnl|BL_ORD_ID|<OID>` in a row
+                        // that reads nothing else of the subject: as for a sequence with parsed
+                        // Seq-ids (`CaughtLengthRead::light`, asked only where the scope has a
+                        // domain database, `LightLength::domain`), the domain database's loader
+                        // answering by its own OID of that number, kept or not.
+                        length: if light.domain {
+                            caught.light(
+                                &|| {
+                                    Cow::Owned(crate::algorithm::common::database::bl_ord_id(
+                                        oid().get(),
+                                    ))
+                                },
+                                length,
+                                &held,
+                                program,
+                            )?
+                        } else {
+                            length
+                        },
                         taxonomy,
                         failed: found.is_none().then(|| {
                             let [full, accession] =
-                                crate::algorithm::common::database::failed_general_lookup(
-                                    oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
-                                );
+                                crate::algorithm::common::database::failed_general_lookup(oid());
                             FailedValues {
                                 align_id: [Cow::Owned(full), Cow::Owned(accession)],
                                 subject_id: true,
@@ -575,6 +829,147 @@ impl<'a> TabularSubjects<'a> {
                 }
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// The values of a database sequence (OID `oid`) in the rows of a query whose batch's scope loads
+/// the holder `holder` (of `length`'s own letters) for its Seq-align id (line DBID hlb): NCBI's
+/// formatter empties its scope after each query batch, so those rows show the holder's ids, titles, length
+/// and taxonomy, as the rows of every batch show a holder's that every batch loads
+/// (`ListedTitles::show_holders`): `parsed_values` with the holder's record in the subject's place.
+#[cold]
+#[inline(never)]
+fn holder_values<'a>(
+    holder: &'a ParsedSubject,
+    length: ParsedLength<'_, 'a>,
+    oid: crate::seqdb::Oid,
+    spec: &TabularSpec,
+    program: &str,
+) -> Result<SubjectValues<'a>> {
+    // Refused before the reports where a table reads them
+    // (`ListedTitles::tabular_subject_ids`).
+    let found = parsed_tabular_ids(holder, false).unwrap_or_default();
+    let ids = found.map(|[id, accession, version]| {
+        [Cow::Owned(id), Cow::Owned(accession), Cow::Owned(version)]
+    });
+    let taxonomy = if spec.needs().taxonomy {
+        TabularTaxonomy::of_deflines(holder.deflines())
+    } else {
+        TabularTaxonomy::default()
+    };
+    parsed_values(
+        holder,
+        ids,
+        Cow::Owned(taxonomy),
+        length,
+        oid,
+        spec,
+        program,
+    )
+}
+
+/// The values that the fields of `spec` show of a database sequence with parsed Seq-ids whose
+/// record in its place is `subject` (its own, or a holder's): its tabular ids (`ids`, `None` where
+/// the lookup gives none, `parsed_tabular_ids`), `taxonomy`, the length read for it (`length`;
+/// `GetSequenceLength`'s, by the Seq-align id) and the OID `oid` that LOSAT's refusals name.
+fn parsed_values<'a>(
+    subject: &'a ParsedSubject,
+    ids: Option<[Cow<'a, [u8]>; 3]>,
+    taxonomy: Cow<'a, TabularTaxonomy>,
+    length: ParsedLength<'_, 'a>,
+    oid: crate::seqdb::Oid,
+    spec: &TabularSpec,
+    program: &str,
+) -> Result<SubjectValues<'a>> {
+    let all = if spec.needs().all_deflines {
+        subject.all_tabular_ids(true).map_err(|problem| {
+            crate::algorithm::common::database::parsed_refusal(
+                oid,
+                &format!("has {problem}"),
+                program,
+            )
+        })?
+    } else {
+        Default::default()
+    };
+    let failed = FailedValues::of_parsed(subject, ids.is_none(), all.failed);
+    let [id, accession, accession_version] =
+        ids.unwrap_or([Cow::Borrowed(&[]), Cow::Borrowed(&[]), Cow::Borrowed(&[])]);
+    Ok(SubjectValues {
+        id,
+        accession,
+        accession_version,
+        gi: subject.tabular_gi(),
+        all_ids: all.ids,
+        titles: Some(
+            subject
+                .deflines()
+                .iter()
+                .map(|defline| defline.title.as_deref().unwrap_or_default())
+                .collect(),
+        ),
+        length: length.of(subject, spec, program)?,
+        taxonomy,
+        failed,
+    })
+}
+
+/// How a row reads `slen` of a database sequence with parsed Seq-ids ([`parsed_values`]).
+#[derive(Clone, Copy)]
+struct ParsedLength<'r, 'a> {
+    /// The length of the record in the sequence's place (its own, or its holder's).
+    own: usize,
+    light: LightLength,
+    caught: &'r dyn CaughtLengthRead,
+    /// What the scope of the report's batch holds of the sequence by its Seq-align id
+    /// (`HeldBioseq::of`), asked only where the scope has a domain database.
+    held: &'r dyn Fn(&dyn Fn() -> Cow<'a, crate::seqid::ParsedSeqId>) -> HeldBioseq,
+}
+
+impl<'a> ParsedLength<'_, 'a> {
+    /// `GetSequenceLength`'s, by the Seq-align id, of the sequence whose record in its place is
+    /// `subject`: that of a subject whose Bioseq NCBI's scope never holds, whatever a prefetch or a
+    /// PSSM asked before, as its load throws (no load in a row that reads nothing else of it, so
+    /// no throw recorded) or gives an empty handle (`ParsedSubject::empty_handle`), in a row that
+    /// reads nothing else of it, is the loaders', the domain database's first
+    /// (`CaughtLengthRead::given`); that of another subject
+    /// in such a row, the Bioseq's that the scope of the report's batch holds, else the domain
+    /// database's first (`CaughtLengthRead::light`, where the scope has one:
+    /// `LightLength::domain`; else the length that the report reads). 0 where no field shows it.
+    fn of(self, subject: &'a ParsedSubject, spec: &TabularSpec, program: &str) -> Result<usize> {
+        if self.light.alone && (subject.throw_keeps_length() || subject.empty_handle()) {
+            Ok(self.caught.given(subject, program)?.unwrap_or(self.own))
+        } else if self.light.domain {
+            self.caught.light(
+                &|| Cow::Borrowed(subject.alignment_id()),
+                subject.read_length(self.own),
+                self.held,
+                program,
+            )
+        } else if spec.has(TabularField::SubjectLength) {
+            Ok(subject.read_length(self.own))
+        } else {
+            Ok(0)
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+/// The tabular ids (`sseqid`, `sacc`, `saccver`) of a database sequence's record `subject` (its
+/// own or a holder's): none where the scope gets no Bioseq (`empty_handle`) or the lookup gives
+/// none (`ParsedSubject::tabular_ids`); empty ones where it throws and no table `reads` the
+/// subject; else the problem, which LOSAT refuses.
+pub(super) fn parsed_tabular_ids(
+    subject: &ParsedSubject,
+    reads: bool,
+) -> std::result::Result<Option<[Vec<u8>; 3]>, &'static str> {
+    if subject.empty_handle() {
+        return Ok(None);
+    }
+    match subject.tabular_ids(true) {
+        Err(_) if !reads => Ok(Some(Default::default())),
+        found => found,
     }
 }
 
@@ -741,7 +1136,12 @@ pub(super) fn write_blastp_tax_report(
         })
         .collect();
     let (parsed, plain, loads) = tax_subjects(tab);
-    let seen = |q_idx: usize, s_idx: usize| tab.subjects.seen_at(q_idx, s_idx);
+    let holders = holder_tax_lines(&tab.subjects, &queries, None);
+    let seen = TaxScopes {
+        subjects: &tab.subjects,
+        query_of: None,
+        holders: holders.as_ref(),
+    };
     let report = report_batch(
         &queries,
         parsed,
@@ -749,14 +1149,75 @@ pub(super) fn write_blastp_tax_report(
         true,
         loads,
         tab.names,
-        tab.app.name(),
-        Some(tab.app.ncbi_name()),
+        tab.program,
+        Some(tab.post_name()),
         html,
         Some(&seen),
         &[],
+        None,
     )?;
     write_report(writer, warnings, &queries, &report)?;
     Ok(())
+}
+
+/// The records that NCBI's scope of each query's batch finds in subjects' places in the organism
+/// report (`tax_report::SeenRecords`), as the rows read them (`TabularSubjects::pair_record`): a
+/// query Bioseq, else the batch holder, whose definition lines `holders` holds (`None` where no
+/// reported pair has one).
+struct TaxScopes<'t, 's> {
+    subjects: &'t TabularSubjects<'s>,
+    /// The call's query of each report (psiblast `-phi_pattern`'s occurrences,
+    /// `write_phi_tax_report`), `None` where each report is the call's query's.
+    query_of: Option<&'t [usize]>,
+    holders: Option<&'t HolderTaxLines>,
+}
+
+impl<'t, 's: 't> crate::report::tax_report::SeenRecords<'t> for TaxScopes<'t, 's> {
+    #[inline]
+    fn of(
+        &self,
+        query: usize,
+        subject: usize,
+    ) -> Option<crate::report::tax_report::SeenRecord<'t>> {
+        use crate::report::tax_report::SeenRecord;
+        let query = self.query_of.map_or(query, |query_of| query_of[query]);
+        match self.subjects.pair_record(query, subject) {
+            PairRecord::Found(bioseq) => Some(SeenRecord::Found(bioseq)),
+            PairRecord::Holder(_, record) => Some(
+                self.holders
+                    .expect("`holder_tax_lines` adds the holder of every reported pair")
+                    .seen(record),
+            ),
+            PairRecord::Own => None,
+        }
+    }
+
+    fn may_have_lineless_holder(&self) -> bool {
+        self.holders.is_some_and(HolderTaxLines::lineless)
+    }
+}
+
+/// The definition lines of the batch holders of the pairs of `queries`' HSPs (`TaxScopes`;
+/// `query_of` as there), `None` where the reports of `subjects` write no holder
+/// (`TabularSubjects::batch_holder`): without `held`, no pair is read.
+fn holder_tax_lines(
+    subjects: &TabularSubjects<'_>,
+    queries: &[crate::report::tax_report::TaxQuery<'_>],
+    query_of: Option<&[usize]>,
+) -> Option<HolderTaxLines> {
+    if !matches!(subjects, TabularSubjects::Database { held: Some(_), .. }) {
+        return None;
+    }
+    let mut lines = HolderTaxLines::default();
+    for (report, query) in queries.iter().enumerate() {
+        let q_idx = query_of.map_or(report, |query_of| query_of[report]);
+        for hsp in query.hsps.iter().flatten() {
+            if let PairRecord::Holder(_, record) = subjects.pair_record(q_idx, hsp.subject) {
+                lines.add(record, true);
+            }
+        }
+    }
+    (!lines.is_empty()).then_some(lines)
 }
 
 /// The organism report's HSPs of the final hit list `hit_list` (`TaxHsp`), in its order.
@@ -866,7 +1327,12 @@ pub(super) fn write_phi_tax_report(
         }
     }
     let (parsed, plain, loads) = tax_subjects(tab);
-    let seen = |result: usize, s_idx: usize| tab.subjects.seen_at(query_of[result], s_idx);
+    let holders = holder_tax_lines(&tab.subjects, &queries, Some(query_of.as_slice()));
+    let seen = TaxScopes {
+        subjects: &tab.subjects,
+        query_of: Some(query_of.as_slice()),
+        holders: holders.as_ref(),
+    };
     let report = report_batch(
         &queries,
         parsed,
@@ -874,11 +1340,12 @@ pub(super) fn write_phi_tax_report(
         true,
         loads,
         tab.names,
-        tab.app.name(),
-        Some(tab.app.ncbi_name()),
+        tab.program,
+        Some(tab.post_name()),
         html,
         Some(&seen),
         &[],
+        None,
     )?;
     let report = match no_statistics {
         Some(cause) => report.with_unsearched_cause(cause),
@@ -970,6 +1437,7 @@ fn write_tabular_rows<const RPS: bool>(
     let needs = spec.needs();
     // Which rows read their subject (`TabularSpec::subject_fetch`).
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Blastp);
+    let light = tab.subjects.light_length(spec);
     let rows_read = if RPS {
         needs_rows(needs.rows, spec, tab.app)
     } else {
@@ -981,8 +1449,14 @@ fn write_tabular_rows<const RPS: bool>(
         for (q_idx, hit_list) in hit_lists.iter().enumerate() {
             for hsp_list in hit_list.iter().flat_map(reported) {
                 if let Some(first) = hsp_list.hsps.first() {
-                    tab.subjects
-                        .values_for(q_idx, first.s_idx as usize, spec, tab.app)?;
+                    tab.subjects.values_for(
+                        q_idx,
+                        first.s_idx as usize,
+                        spec,
+                        tab.program,
+                        tab.iteration,
+                        light,
+                    )?;
                 }
             }
         }
@@ -1005,7 +1479,7 @@ fn write_tabular_rows<const RPS: bool>(
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
-    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.formatter_app.ncbi_name());
+    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.post_name());
     let warn = |writer: &mut dyn Write, warnings: Option<&mut QueryWarnings<'_>>| -> Result<()> {
         if let (Some(line), Some(warnings)) = (taxdb_warning.as_deref(), warnings) {
             writer.flush()?;
@@ -1083,16 +1557,10 @@ fn write_tabular_rows<const RPS: bool>(
         let lists =
             &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())];
         let coverage = if needs.qcovs {
-            let parsed = tab.subjects.parsed();
             crate::report::tabular::subject_coverage(
                 lists,
                 |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx)
-                },
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
-                },
+                tab.subjects.parsed(),
             )
         } else {
             Vec::new()
@@ -1103,7 +1571,9 @@ fn write_tabular_rows<const RPS: bool>(
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values = tab.subjects.values_for(q_idx, s_idx, spec, tab.app)?;
+            let values =
+                tab.subjects
+                    .values_for(q_idx, s_idx, spec, tab.program, tab.iteration, light)?;
             let qcovs = match coverage.get(list_index) {
                 Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
                     query_ranges.clear();
@@ -1115,7 +1585,8 @@ fn write_tabular_rows<const RPS: bool>(
                             .filter(|hsp| hsp.length > 0)
                             .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
                     );
-                    group_qcovs = coverage_percent(union_length(&mut query_ranges), query_length);
+                    group_qcovs =
+                        coverage_percent(subject_covered_length(&mut query_ranges), query_length);
                     group_qcovs
                 }
                 Some(crate::report::tabular::SubjectCoverage::Kept) => group_qcovs,
@@ -1125,9 +1596,14 @@ fn write_tabular_rows<const RPS: bool>(
             // A subject whose lookups fail shows what the last found subject set
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match table_rows.last_found() {
-                Some(kept) if table.fails(&subject) => {
-                    Some(tab.subjects.values_for(q_idx, kept, spec, tab.app)?)
-                }
+                Some(kept) if table.fails(&subject) => Some(tab.subjects.values_for(
+                    q_idx,
+                    kept,
+                    spec,
+                    tab.program,
+                    tab.iteration,
+                    light,
+                )?),
                 _ => None,
             };
             let kept = kept_values
@@ -1236,8 +1712,9 @@ fn write_tabular_rows<const RPS: bool>(
                         writer,
                         &buf,
                         stop,
-                        tab.subjects.stopped_subject(stop.subject, stop.lineless),
-                        tab.app.name(),
+                        tab.subjects
+                            .stopped_subject(q_idx, stop.subject, stop.lineless),
+                        tab.program,
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
                                 warnings.end_run();

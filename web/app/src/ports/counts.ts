@@ -61,20 +61,27 @@ export interface CountsStore {
   /**
    * Begins writing the file and returns the token of the writing; undefined when this browser
    * keeps nothing across sessions. Rejects with COUNTS_BUSY, COUNTS_CHANGED or COUNTS_EXISTS, or
-   * with the storage's refusal.
+   * with the storage's refusal. `token` is the token to use (`beginWriting`).
    */
-  beginCounts(taxid: number, start: CountsStart): Promise<string | undefined>;
+  beginCounts(taxid: number, start: CountsStart, token?: string): Promise<string | undefined>;
   /**
    * Appends the next bytes of the file to the writing; rejects when the storage refuses (it is then full). `bytes` are the
-   * store's from the call on: the Data worker's client moves their buffer to the worker (infra/data-worker/rpc.ts).
+   * store's from the call on: the Data worker's client moves their buffer to the worker (infra/data-worker/rpc.ts). The store
+   * takes the SHA-256 of the file as it writes it, and keeps its state with the saved part (`CountsCopy.hashState`). The
+   * bytes are in the file when it resolves; the saved part may take them in later (with their SHA-256's state), at the
+   * latest by the end of the next call, `finishCounts` or `closeCounts`.
    */
   appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>): Promise<void>;
-  /** Ends the writing with the whole file kept, and returns the kept copy. */
+  /** Ends the writing with the whole file kept, and returns the kept copy, with its SHA-256 where it is known (`CountsCopy.sha256`). */
   finishCounts(token: string): Promise<SavedCounts>;
-  /** Ends the writing and keeps what was saved so far. */
+  /** Ends the writing and keeps what was saved so far, every part appended; does nothing for a token that names no writing. */
   closeCounts(token: string): Promise<void>;
-  /** Removes the saved copy of the taxonomy ID, if there is one. */
-  deleteCounts(taxid: number): Promise<void>;
+  /**
+   * Removes the saved copy of the taxonomy ID, if there is one. `onHeld` is called once the store holds the copy to
+   * remove it (its Web Lock and the removal's own lock, both exclusive), before anything is removed; a store that keeps
+   * nothing never calls it.
+   */
+  deleteCounts(taxid: number, onHeld?: () => void): Promise<void>;
 }
 
 export interface CountsRequest {
@@ -118,11 +125,45 @@ export interface CountsLocks {
 }
 
 /**
- * Changes to saved counts between the tabs of the site: a tab that saves, replaces or deletes a
- * file says so (the message carries only the taxonomy ID), and the others read that ID again.
+ * What a tab tells the others of a taxonomy ID's saved counts: `deleting` once its Delete holds the copy (the store's
+ * `onHeld`), `changed` once it saved, replaced or deleted the file.
+ */
+export interface CountsChangeMessage {
+  readonly kind: 'deleting' | 'changed';
+  readonly taxid: number;
+}
+
+/**
+ * Changes to saved counts between the tabs of the site: a tab whose Delete holds a copy says so, and the others
+ * neither open nor offer it until it is settled; a tab that saves, replaces or deletes a file says so (the message
+ * carries only the taxonomy ID), and the others read that ID again.
  */
 export interface CountsChanges {
   announce(taxid: number): void;
-  /** Calls `listener` with each taxonomy ID that another tab changed; returns the function that stops it. */
-  subscribe(listener: (taxid: number) => void): () => void;
+  /** Tells the other tabs that this tab's Delete holds the copy of the taxonomy ID and removes it. */
+  deleting(taxid: number): void;
+  /** Calls `listener` with each message of another tab; returns the function that stops it. */
+  subscribe(listener: (message: CountsChangeMessage) => void): () => void;
+  /**
+   * Resolves once no tab's Delete removes the copy of the taxonomy ID (the one that said `deleting` removed it or
+   * failed, or its tab closed: it holds the copy, so it is never refused after it said so); at once where the browser
+   * has no Web Locks. The wait holds no lock that a run, a download, a save or a Delete is refused for.
+   */
+  settled(taxid: number): Promise<void>;
+}
+
+/**
+ * `store.beginCounts` with a token of the caller's: a call whose answer was lost on the way (infra/data-worker/rpc.ts) has
+ * begun the writing, which held the taxonomy ID's lock until the tab ended; the failed call closes it first.
+ */
+export function beginWriting(
+  store: Pick<CountsStore, 'beginCounts' | 'closeCounts'>,
+  taxid: number,
+  start: CountsStart,
+): Promise<string | undefined> {
+  const token = crypto.randomUUID();
+  return store.beginCounts(taxid, start, token).catch(async (error: unknown) => {
+    await store.closeCounts(token).catch(() => undefined);
+    throw error;
+  });
 }

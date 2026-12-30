@@ -1,0 +1,405 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n.fa
+           5 sequences; 1,000 total letters
+
+
+
+<b>Query=</b> AB000012.1 accession hit
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+<a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000012.1 </a>accession hit                                              <a href=#AB000012.1>427</a>     4e-124  1
+SRA:srahit sra hit                                                    <a href=#SRA:srahit>239</a>     2e-67   1
+nowhere plain hit                                                     <a href=#nowhere>237</a>     5e-67   1
+subjA local hit                                                       <a href=#subjA>235</a>     3e-66   1
+fill1 filler one                                                      <a href=#fill1>16.2</a>    2.7     1
+
+
+Sequence with id AB000012 no longer exists in database...alignment skipped
+><a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB000012.1</a><a name=AB000012.1></a> accession hit
+Length=150
+
+ Score = 401 bits (869),  Expect = 4e-116
+ Identities = 166/166 (100%), Positives = 166/166 (100%), Gaps = 0/166 (0%)
+ Frame = +1/+1
+
+Query  500  ------------------------------------------------------------  321
+            ------------------------------------------------------------
+Sbjct  500  ------------------------------------------------------------  321
+
+Query  320  -------------------------------<font color="#000000">----------</font>-------------------  141
+            ------------------------------------------------------------
+Sbjct  320  ------------------------------------------------------------  141
+
+Query  140  ----------------------------------------------  3
+            ----------------------------------------------
+Sbjct  140  ----------------------------------------------  3
+
+
+ Score = 389 bits (843),  Expect = 1e-112
+ Identities = 166/166 (100%), Positives = 166/166 (100%), Gaps = 0/166 (0%)
+ Frame = -1/-1
+
+Query  498  ------------------------------------------------------------  319
+            ------------------------------------------------------------
+Sbjct  498  ------------------------------------------------------------  319
+
+Query  318  ------------------------------------------------------------  139
+            ------------------------------------------------------------
+Sbjct  318  ------------------------------------------------------------  139
+
+Query  138  ----------------------------------------------  1
+            ----------------------------------------------
+Sbjct  138  ----------------------------------------------  1
+
+
+ Score = 383 bits (831),  Expect = 7e-111
+ Identities = 166/166 (100%), Positives = 166/166 (100%), Gaps = 0/166 (0%)
+
+Query  499  ------------------------------------------------------------  320
+            ------------------------------------------------------------
+Sbjct  499  ------------------------------------------------------------  320
+
+Query  319  ------------------------------------------------------------  140
+            ------------------------------------------------------------
+Sbjct  319  ------------------------------------------------------------  140
+
+Query  139  ----------------------------------------------  2
+            ----------------------------------------------
+Sbjct  139  ----------------------------------------------  2
+
+
+Sequence with id AB000012 no longer exists in database...alignment skipped
+ Score = 353 bits (766),  Expect = 6e-102
+ Identities = 166/166 (100%), Positives = 166/166 (100%), Gaps = 0/166 (0%)
+ Frame = +1/+1
+
+Query  1    KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVG----------  180
+            KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVG----------
+Sbjct  1    KVCSAAIIAVP*QHSSGSLNDWGPTAP*KHAPEHVSQEKGATLHPLRMVG----------  180
+
+Query  181  ------<font color="#000000">----------</font>--------------------------------------------  360
+            ------------------------------------------------------------
+Sbjct  181  ------------------------------------------------------------  360
+
+Query  361  ----------------------------------------------  498
+            ----------------------------------------------
+Sbjct  361  ----------------------------------------------  498
+
+
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+1
+
+Query  440  -----------  472
+            -----------
+Sbjct  203  -----------  171
+
+
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +1/+2
+
+Query  203  <font color="#000000">--</font>---------  171
+            -----------
+Sbjct  440  -----------  472
+
+
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+>SRA:srahit<a name=SRA:srahit></a> sra hit
+Length=150
+
+ Score = 214 bits (461),  Expect = 7e-60
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1/+1
+
+Query  401  ----------------------------------------------------------<font color="#000000">--</font>  222
+            ------------------------------------------------------------
+Sbjct  401  ------------------------------------------------------------  222
+
+Query  221  <font color="#000000">--------</font>--------------------------------  102
+            ----------------------------------------
+Sbjct  221  ----------------------------------------  102
+
+
+ Score = 211 bits (455),  Expect = 5e-59
+ Identities = 104/104 (100%), Positives = 104/104 (100%), Gaps = 0/104 (0%)
+
+Query  400  ------------------------------------------------------------  221
+            ------------------------------------------------------------
+Sbjct  400  ------------------------------------------------------------  221
+
+Query  220  --------------------------------------------  89
+            --------------------------------------------
+Sbjct  220  --------------------------------------------  89
+
+
+ Score = 210 bits (452),  Expect = 1e-58
+ Identities = 102/102 (100%), Positives = 102/102 (100%), Gaps = 0/102 (0%)
+ Frame = -1/-1
+
+Query  399  ------------------------------------------------------------  220
+            ------------------------------------------------------------
+Sbjct  399  ------------------------------------------------------------  220
+
+Query  219  ------------------------------------------  94
+            ------------------------------------------
+Sbjct  219  ------------------------------------------  94
+
+
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+ Score = 184 bits (397),  Expect = 5e-51
+ Identities = 99/100 (99%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1/+1
+
+Query  100  HVSQEKGATLHPLRMVG----------------<font color="#000000">----------</font>-----------------  279
+            +VSQEKGATLHPLRMVG-------------------------------------------
+Sbjct  100  YVSQEKGATLHPLRMVG-------------------------------------------  279
+
+Query  280  ----------------------------------------  399
+            ----------------------------------------
+Sbjct  280  ----------------------------------------  399
+
+
+Sequence with id SRA:srahit no longer exists in database...alignment skipped
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+1
+
+Query  440  -----------  472
+            -----------
+Sbjct  203  -----------  171
+
+
+Sequence with id nowhere no longer exists in database...alignment skipped
+>nowhere<a name=nowhere></a> plain hit
+Length=150
+
+ Score = 213 bits (460),  Expect = 1e-59
+ Identities = 104/104 (100%), Positives = 104/104 (100%), Gaps = 0/104 (0%)
+ Frame = +1/+1
+
+Query  407  ------------------------------------------------------------  228
+            ------------------------------------------------------------
+Sbjct  407  ------------------------------------------------------------  228
+
+Query  227  <font color="#000000">----------</font>----------------------------------  96
+            --------------------------------------------
+Sbjct  227  --------------------------------------------  96
+
+
+ Score = 208 bits (449),  Expect = 3e-58
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  400  ------------------------------------------------------------  221
+            ------------------------------------------------------------
+Sbjct  400  ------------------------------------------------------------  221
+
+Query  220  ----------------------------------------  101
+            ----------------------------------------
+Sbjct  220  ----------------------------------------  101
+
+
+Sequence with id nowhere no longer exists in database...alignment skipped
+ Score = 201 bits (434),  Expect = 4e-56
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = -1/-1
+
+Query  399  ------------------------------------------------------------  220
+            ------------------------------------------------------------
+Sbjct  399  ------------------------------------------------------------  220
+
+Query  219  ----------------------------------------  100
+            ----------------------------------------
+Sbjct  219  ----------------------------------------  100
+
+
+ Score = 186 bits (400),  Expect = 2e-51
+ Identities = 103/104 (99%), Positives = 103/104 (99%), Gaps = 0/104 (0%)
+ Frame = +1/+1
+
+Query  103  VSQEKGATLHPLRMVG----------------<font color="#000000">----------</font>------------------  282
+            VSQEKGA LHPLRMVG--------------------------------------------
+Sbjct  103  VSQEKGAKLHPLRMVG--------------------------------------------  282
+
+Query  283  --------------------------------------------  414
+            --------------------------------------------
+Sbjct  283  --------------------------------------------  414
+
+
+Sequence with id nowhere no longer exists in database...alignment skipped
+ Score = 18.0 bits (33),  Expect = 0.77
+ Identities = 0/13 (0%), Positives = 0/13 (0%), Gaps = 0/13 (0%)
+ Frame = +2/-3
+
+Query  182  -------------  220
+                         
+Sbjct  52   PAWNSVVHGDRAY  14
+
+
+ Score = 15.3 bits (27),  Expect = 5.2
+ Identities = 0/15 (0%), Positives = 0/15 (0%), Gaps = 0/15 (0%)
+ Frame = -2
+
+Query  355  ---------------  311
+                           
+Sbjct  65   LTLPPCLE*RSAWRP  21
+
+
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 0/11 (0%), Positives = 0/11 (0%), Gaps = 0/11 (0%)
+ Frame = +1/+1
+
+Query  233  --<font color="#000000">---------</font>  201
+                       
+Sbjct  25   RHALRYSRQGG  57
+
+
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = +2/+1
+
+Query  440  -----------  472
+            -----------
+Sbjct  203  -----------  171
+
+
+Sequence with id subjA no longer exists in database...alignment skipped
+>subjA<a name=subjA></a> local hit
+Length=150
+
+ Score = 219 bits (472),  Expect = 2e-61
+ Identities = 112/112 (100%), Positives = 112/112 (100%), Gaps = 0/112 (0%)
+ Frame = +1/+1
+
+Query  425  ------------------------------------------------------------  246
+            ------------------------------------------------------------
+Sbjct  425  ------------------------------------------------------------  246
+
+Query  245  ------<font color="#000000">----------</font>------------------------------------  90
+            ----------------------------------------------------
+Sbjct  245  ----------------------------------------------------  90
+
+
+ Score = 214 bits (461),  Expect = 7e-60
+ Identities = 102/102 (100%), Positives = 102/102 (100%), Gaps = 0/102 (0%)
+ Frame = -1/-1
+
+Query  399  ------------------------------------------------------------  220
+            ------------------------------------------------------------
+Sbjct  399  ------------------------------------------------------------  220
+
+Query  219  ------------------------------------------  94
+            ------------------------------------------
+Sbjct  219  ------------------------------------------  94
+
+
+ Score = 204 bits (440),  Expect = 6e-57
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  400  ------------------------------------------------------------  221
+            ------------------------------------------------------------
+Sbjct  400  ------------------------------------------------------------  221
+
+Query  220  ----------------------------------------  101
+            ----------------------------------------
+Sbjct  220  ----------------------------------------  101
+
+
+Sequence with id subjA no longer exists in database...alignment skipped
+ Score = 182 bits (391),  Expect = 3e-50
+ Identities = 99/102 (97%), Positives = 100/102 (98%), Gaps = 0/102 (0%)
+ Frame = +1/+1
+
+Query  94   PEHVSQEKGATLHPLRMVG----------------<font color="#000000">----------</font>---------------  273
+            P +VSQE GATLHPLRMVG-----------------------------------------
+Sbjct  94   PLNVSQE*GATLHPLRMVG-----------------------------------------  273
+
+Query  274  ------------------------------------------  399
+            ------------------------------------------
+Sbjct  274  ------------------------------------------  399
+
+
+ Score = 16.2 bits (29),  Expect = 2.7
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+ Frame = -1/+1
+
+Query  492  ------------------  439
+            ------------------
+Sbjct  151  ------------------  204
+
+
+ Score = 16.2 bits (29),  Expect = 2.7
+ Identities = 14/14 (100%), Positives = 14/14 (100%), Gaps = 0/14 (0%)
+ Frame = +2/+1
+
+Query  440  --------------  481
+            --------------
+Sbjct  203  --------------  162
+
+
+Sequence with id subjA no longer exists in database...alignment skipped
+ Score = 14.4 bits (25),  Expect = 9.8
+ Identities = 7/7 (100%), Positives = 7/7 (100%), Gaps = 0/7 (0%)
+ Frame = +2/+1
+
+Query  227  -------  247
+            -------
+Sbjct  230  -------  210
+
+
+>fill1<a name=fill1></a> filler one
+Length=400
+
+ Score = 16.2 bits (29),  Expect = 2.7
+ Identities = 5/11 (45%), Positives = 7/11 (64%), Gaps = 0/11 (0%)
+ Frame = -2/-2
+
+Query  128  NVAPFSCETCS  96
+            +V   SC+ CS
+Sbjct  327  DVVRASCDNCS  295
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 102200
+
+
+  Database: n.fa
+    Posted date:  Dec 8, 2026  12:01 PM
+  Number of letters in database: 1,000
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

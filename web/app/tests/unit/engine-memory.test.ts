@@ -11,12 +11,14 @@ import { join, resolve } from 'node:path';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { instantiateSerial } from 'losat';
-import { OUTPUT_FORMATS } from 'losat/domain';
+import { OUTPUT_FORMATS, recordKeys } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { readReactors, sha256Hex } from '../../../packages/losat/build/reactors';
 import { MemoryKeeper } from '../../../packages/losat/src/infra/engine-worker/memory-keeper';
 import { EngineSignals, SIGNAL_BYTES } from '../../../packages/losat/src/infra/engine-worker/signals';
 import { ReactorAbi, ROLE_QUERY, ROLE_SUBJECT, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
+import type { RunOutputSink } from 'losat/ports';
+import { answer, keyFrames } from '../../../packages/losat/tests/support/record-frames';
 import {
   candidateMaximums,
   createSharedMemory,
@@ -27,7 +29,9 @@ import {
   WAIT_TABLE_SLOTS,
   WAITS_ENDING_ADDRESS,
 } from '../../../packages/losat/src/infra/reactor/shared-memory';
+import { hostImports } from '../../../packages/losat/src/infra/reactor/instance';
 import { createWasi, unsignedImports } from '../../../packages/losat/src/infra/reactor/wasi';
+import { engineSession, NodeEngine } from './support/node-engine';
 
 const PAGE = 65_536;
 const TWO_GIB = 2 ** 31;
@@ -430,9 +434,11 @@ describe('pointers of 2 GiB or more', () => {
   it('the ABI binding writes inputs to, and reads responses and errors from, high addresses', () => {
     const memory = bigMemory();
     const input = TWO_GIB + 1024;
+    const read = TWO_GIB + 3 * PAGE;
     const response = TWO_GIB + PAGE;
     const failure = TWO_GIB + 2 * PAGE;
-    const json = new TextEncoder().encode('{"handle": 7, "records": [{"id": "a", "length": 4}]}');
+    // The small JSON on stream 2 and the record's ID and length on stream 16 (ABI v2 §5, version 23).
+    const sent = answer('{"handle": 7, "record_count": 1}', keyFrames([{ id: 'a', length: 4 }]));
     const message = new TextEncoder().encode('LOSAT query error');
     const calls: number[][] = [];
     const ref: { abi?: ReactorAbi } = {};
@@ -443,10 +449,13 @@ describe('pointers of 2 GiB or more', () => {
         calls.push([ptr, len]);
         return 0;
       },
-      losat_web2_register: (programPtr: number, programLen: number, role: number, dataLoaders: number, parseDeflines: number, ptr: number, len: number) => {
-        calls.push([programPtr, programLen, role, dataLoaders, parseDeflines, ptr, len]);
-        new Uint8Array(memory.buffer, response, json.length).set(json);
-        ref.abi!.emit(2, signed(response), json.length);
+      losat_web2_register: (programPtr: number, programLen: number, role: number, dataLoaders: number, parseDeflines: number, len: number) => {
+        calls.push([programPtr, programLen, role, dataLoaders, parseDeflines, len]);
+        expect(ref.abi!.inputRead(0, 0, signed(read), len)).toBe(0);
+        for (const [stream, bytes] of sent) {
+          new Uint8Array(memory.buffer, response, bytes.length).set(bytes);
+          ref.abi!.emit(stream, signed(response), bytes.length);
+        }
         return 7;
       },
       losat_web2_release: () => 0,
@@ -459,11 +468,12 @@ describe('pointers of 2 GiB or more', () => {
     } as unknown as AbiExports;
     ref.abi = new ReactorAbi(exports);
     expect(signed(input)).toBeLessThan(0);
-    expect(ref.abi.register('blastn', 1, true, false, new Uint8Array([62, 97, 10, 65]))).toEqual({ handle: 7, records: [{ id: 'a', length: 4 }] });
-    // The input bytes are at the unsigned address (the last argument written stays there).
-    expect([...new Uint8Array(memory.buffer, input, 4)]).toEqual([62, 97, 10, 65]);
+    expect(ref.abi.register('blastn', 1, true, false, new Uint8Array([62, 97, 10, 65]))).toEqual({ handle: 7, records: recordKeys([{ id: 'a', length: 4 }]) });
+    // The input's bytes are at the unsigned address that the engine read them to, and the argument at its own.
+    expect([...new Uint8Array(memory.buffer, read, 4)]).toEqual([62, 97, 10, 65]);
+    expect(new TextDecoder().decode(new Uint8Array(memory.buffer, input, 6))).toBe('blastn');
     // The engine receives the pointers it gave; as i32 they are the same bits.
-    expect(calls[0]!.map(signed)).toEqual([signed(input), 6, 1, 1, 0, signed(input), 4]);
+    expect(calls[0]!.map(signed)).toEqual([signed(input), 6, 1, 1, 0, 4]);
     expect(ref.abi.validate(['blastn'])).toEqual({ ok: false, message: 'LOSAT query error' });
   });
 });
@@ -485,7 +495,7 @@ describe.skipIf(reactors === undefined)('the serial reactor with its heap above 
     const wasi = createWasi();
     const bound: { abi?: ReactorAbi } = {};
     const instance = await WebAssembly.instantiate(module!, {
-      losat_host: { emit: (stream: number, ptr: number, len: number) => bound.abi!.emit(stream, ptr, len) },
+      ...hostImports(() => bound.abi!),
       wasi_snapshot_preview1: wasi.imports,
     });
     const exports = instance.exports as unknown as AbiExports;
@@ -543,4 +553,52 @@ describe.skipIf(reactors === undefined)('the serial reactor with its heap above 
       expect(abi.memoryBytes()).toBeGreaterThan(TWO_GIB);
     }, 60_000);
   }
+
+  // The engine takes the memory of the records while it reads the input: no refusal comes before it.
+  describe('an input whose records do not fit in the memory', () => {
+    /** Leaves the engine 16 MiB that it can still take of the 4 GiB. */
+    const fill = ({ memory }: AbiExports) => memory.grow(65_536 - 256 - memory.buffer.byteLength / PAGE);
+    const exportsOf = (abi: ReactorAbi) => (abi as unknown as { exports: AbiExports }).exports;
+    const large = `>large\n${'ACGT'.repeat(16 * 1024 * 1024)}\n`;
+    const small = '>small\nACGTTGCAAGGCTTACGGATCCATTGCAGTACCGATTGCATGCCAGT\n';
+
+    it('needs more memory, says a check of it; the next check works', async () => {
+      let opened = 0;
+      const { data } = engineSession(reactors!.serial.bytes, async () => {
+        const { abi } = await instantiateSerial(module!);
+        if (opened++ === 0) fill(exportsOf(abi));
+        return abi;
+      });
+      const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
+      const ids: string[] = [];
+      for (const text of [large, small]) ids.push((await data.indexSource((await data.addSource(new File([text], 'x.fna'))).sourceId, reader)).revisionId);
+      await expect(data.checkInput(reader, [ids[0]!])).rejects.toMatchObject({
+        name: 'InputMemoryError',
+        message: 'This input needs more memory than the browser can give.',
+        cause: { name: 'EngineStoppedError', outOfMemory: true },
+      });
+      await expect(data.checkInput(reader, [ids[1]!])).resolves.toEqual({ ok: true, records: 1 });
+      await expect(data.checkInput(reader, [ids[0]!])).resolves.toEqual({ ok: true, records: 1 });
+      expect(opened).toBe(3);
+    }, 60_000);
+
+    it('ends its run with the words of every run that is out of memory; the next run works', async () => {
+      const engine = new NodeEngine(module!);
+      const input = (id: string, text: string) => ({ revisionIds: [id], bytes: new TextEncoder().encode(text), sha256: id, records: recordKeys([{ id, length: text.split('\n')[1]!.length }]) });
+      const run = (subject: ReturnType<typeof input>) => {
+        const streams = new Map<number, number>();
+        const output: RunOutputSink = {
+          postMessage: (message) => {
+            if (message.type === 'chunk') streams.set(message.stream, (streams.get(message.stream) ?? 0) + message.bytes.length);
+          },
+        };
+        const argv = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '6'];
+        return engine.run({ runId: 'r', requestedThreads: 1, argv, query: input('small', small), subject }, output, () => undefined).then(() => streams);
+      };
+      expect((await run(input('small', small))).get(6)).toBeGreaterThan(0);
+      fill(exportsOf((engine as unknown as { runtime: { loaded: { instance: { abi: ReactorAbi } } } }).runtime.loaded.instance.abi));
+      await expect(run(input('large', large))).rejects.toThrow(/^The engine stopped \(it ran out of memory\): /);
+      expect((await run(input('small', small))).get(6)).toBeGreaterThan(0);
+    }, 60_000);
+  });
 });

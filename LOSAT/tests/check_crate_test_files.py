@@ -35,9 +35,12 @@ that a test `include!`s) is never read by `cargo build`, by the build with which
 verifies the package, or by docs.rs, so packaging it only adds size: on 2026-11-20 the 118 such
 files were 0.58 MiB of the 7.84 MiB crate. `exclude` in LOSAT/Cargo.toml leaves them out by their
 names (`*_tests.rs`, `tests.rs`, `tests_*.rs`, a `*_tests/` directory) and names the few others.
-A file that a crate root reaches outside an item under `#[cfg(test)]` or `#[cfg(all(test, ...))]`
-is read by the build; a file reached only from such items, or only from a test target, is a test
-file. The check fails, naming the file and the `exclude` pattern to change,
+`losat_fuzz` is the cfg of the fuzz targets' build (LOSAT/fuzz), which no other build sets:
+an item under it is out of a normal build as one under `test` is.
+A file that a crate root reaches outside an item under `#[cfg(test)]`, `#[cfg(losat_fuzz)]`,
+`#[cfg(any(test, losat_fuzz))]` or `#[cfg(all(test, ...))]` is read by the build; a file reached
+only from such items, or only from a test target, is a test file. The check fails, naming the
+file and the `exclude` pattern to change,
 - when the build reads a file that is not packaged (an `exclude` pattern matches it, or it lies
   outside the package): the published crate would not build;
 - when a `.rs` file that only tests reach is packaged: name it as above, or add its path to
@@ -68,6 +71,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from check_program_edges import cfg_requires_test  # noqa: E402  (a sibling checker: one cfg(test) reader)
 
 CRATE = "LOSAT"  # the `losat` package (check_inline_test_modules.py reads its packaged sources)
 FIX_TEST = ("name it <name>_tests.rs, tests.rs or tests_<name>.rs, or put it in a <name>_tests/ "
@@ -332,28 +339,6 @@ def after_attributes(masked: str, i: int) -> int:
         i = closing(masked, i + 1, "[", "]") + 1
 
 
-def split_args(text: str) -> list[str]:
-    args, depth, current = [], 0, ""
-    for c in text:
-        depth += (c == "(") - (c == ")")
-        if c == "," and depth == 0:
-            args.append(current)
-            current = ""
-        else:
-            current += c
-    return args + [current]
-
-
-def test_only(predicate: str) -> bool:
-    """Whether a `cfg(...)` predicate holds only in a test build: `test`, or `all(...)` with such an argument."""
-    predicate = re.sub(r"\s+", "", predicate)
-    if predicate == "test":
-        return True
-    if predicate.startswith("all(") and predicate.endswith(")"):
-        return any(test_only(arg) for arg in split_args(predicate[4:-1]))
-    return False
-
-
 @dataclass(frozen=True)
 class Edge:
     kind: str  # "mod" or "include"
@@ -379,7 +364,7 @@ def edges(text: str) -> tuple[list[Edge], int]:
     gated = []
     for m in CFG_RE.finditer(masked):
         paren = m.end() - 1
-        if not test_only(masked[paren + 1:closing(masked, paren, "(", ")")]):
+        if not cfg_requires_test("".join(masked[paren + 1:closing(masked, paren, "(", ")")].split())):
             continue
         if m.group(1):  # `#![cfg(test)]` gates the enclosing inline module, or the file
             around = [(o, c) for o, c, _ in inline if o < m.start() < c]
@@ -464,7 +449,9 @@ def missing_targets(manifest: dict, exists: Callable[[str], bool]) -> list[str]:
 
 
 def crate_roots(manifest: dict, files: set[str]) -> list[str]:
-    """The files Cargo compiles as crate roots for the library, binaries, build script and examples."""
+    """The files Cargo compiles as crate roots for the library, binaries, build script and examples.
+    A root outside the package (LOSAT/fuzz's program, whose root is LOSAT's) is not among `files`: the
+    walk of the package that holds it reads it."""
     package = manifest.get("package", {})
     roots = [] if "lib" in manifest else ["src/lib.rs"]  # a library Cargo finds without a `[lib]`
     roots += declared_roots(manifest, ("lib", "bin", "example"), files)
@@ -506,9 +493,12 @@ class Reach:
     via: str  # the first declaration that reached it, `file:line`
 
 
-def walk(crate: Path, files: set[str], roots: Sequence[str]) -> tuple[dict[str, Reach], list[str], int]:
+def walk(crate: Path, files: set[str], roots: Sequence[str],
+         outside: Callable[[str], bool] = lambda path: False) -> tuple[dict[str, Reach], list[str], int]:
     """Every file reached from the roots, whether the build reads it, the unresolved declarations,
-    and the number of includes whose path is not a string the check reads."""
+    and the number of includes whose path is not a string the check reads. A module file that lies
+    `outside` the package (a path from it that starts with `../`, in the repository) is reached but not
+    read: the walk of its own package reads it. A published package's build cannot have one (`check`)."""
     reach: dict[str, Reach] = {}
     mod_rs: dict[str, bool] = {}
     parsed: dict[str, tuple[list[Edge], int]] = {}
@@ -529,7 +519,7 @@ def walk(crate: Path, files: set[str], roots: Sequence[str]) -> tuple[dict[str, 
             via = f"{path}:{edge.line}"
             if edge.kind == "mod":
                 candidates = module_candidates(path, mod_rs[path], edge)
-                target = next((c for c in candidates if c in files), None)
+                target = next((c for c in candidates if c in files or c.startswith("../") and outside(c)), None)
                 if target is None:
                     unresolved.append(f"{via}: mod {edge.name} (looked for {', '.join(candidates)})")
                     continue
@@ -595,8 +585,11 @@ def check(root: Path) -> tuple[list[str], str, list[str]]:
         if not roots:
             raise ValueError(f"{name('Cargo.toml')}: no crate root found")
         targets = test_roots(manifest, file_set)
-        reach, unresolved, crate_unread = walk(root / crate, file_set, roots)
-        test_reach, test_unresolved, _ = walk(root / crate, file_set, targets)
+        def outside(path: str) -> bool:
+            return posixpath.normpath(name(path)) in in_repo
+
+        reach, unresolved, crate_unread = walk(root / crate, file_set, roots, outside)
+        test_reach, test_unresolved, _ = walk(root / crate, file_set, targets, outside)
         unread += crate_unread
         findings += [f"{name('Cargo.toml')}: {missing}: Cargo cannot build the target; fix its `path` or name, "
                      f"or add the file"

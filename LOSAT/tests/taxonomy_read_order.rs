@@ -641,15 +641,15 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
     )
     .into_owned()
 }
-// Line RG item X7-1r (NCBI 2.17.0, probe 2 of x71r, cells `*.o.one.bad.*`; X7-2a-2 review 1 S3,
-// probe_A_2 `n_ci.*`): a database sequence with a taxid that NCBI's scope finds as the batch's
-// query by its generated id (`x7r/r4ptaxo1` and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy,
-// has taxid 9606, the other two sequences none). NCBI loads nothing of it, so with the damaged
+// NCBI 2.17.0 (probe 2 of x71r, cells `*.o.one.bad.*`; probe_A_2 `n_ci.*`): a database sequence
+// with a taxid that NCBI's scope finds as the batch's query by its generated id (`x7r/r4ptaxo1`
+// and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
+// none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
 // (`found.<program>.txt`), an empty standard error. BLASTP, TBLASTX and BLASTN write the same
-// (line RG item X7-2a-2: their prefetch leaves the found sequence out); BLASTX and TBLASTN, which
-// note no find for the prefetch (X7-4), still refuse it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch_reading`).
+// (their prefetch leaves the found sequence out); BLASTX and TBLASTN, whose prefetch notes no
+// find, still refuse it, with no text of the taxonomy database
+// before the refusal (`common::database::batch_prefetch`).
 #[test]
 fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
     for (program, db, query) in [

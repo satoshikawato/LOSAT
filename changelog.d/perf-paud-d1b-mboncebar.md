@@ -1,0 +1,1 @@
+- BLASTN: megablast and blastn build their lookup table faster on several threads: the table's fill no longer waits for idle threads to wake at each of its steps (`LOSAT_X_MBONCEBAR`, on by default); the reports do not change.

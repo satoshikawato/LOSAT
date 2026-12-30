@@ -6,7 +6,8 @@
 //! c++/src/objtools/blast/seqdb_writer/build_db.cpp:1104-1105 (the log's current time),
 //! c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:88-97 (the database's date).
 //!
-//! The oracle is the UCRT of the machine that runs the test: this test binary starts itself
+//! The oracle is the UCRT linked into this test binary (`+crt-static`, LOSAT/.cargo/config.toml: the
+//! static library of the Windows SDK that built it, not `ucrtbase.dll`): the binary starts itself
 //! (`ucrt_child`) with `TZ` in its environment, as makeblastdb is started, and prints what
 //! `_localtime64_s` gives. Each process sets UCRT's zone once, at its first `localtime`.
 //!
@@ -46,7 +47,7 @@ struct Tm {
     tm_isdst: i32,
 }
 
-// The C runtime that Rust programs link on Windows (`ucrtbase.dll`); `long` is 32 bits.
+// The C runtime (UCRT) linked into this test binary; `long` is 32 bits.
 extern "C" {
     fn _localtime64_s(tm: *mut Tm, time: *const i64) -> i32;
     fn _get_timezone(seconds: *mut i32) -> i32;
@@ -193,10 +194,10 @@ fn vector_tz(text: &str) -> Vec<u16> {
     out
 }
 
-// The UCRT of this machine gives the zones and times of the vectors, which LOSAT's port gives
+// The UCRT linked into this binary gives the zones and times of the vectors, which LOSAT's port gives
 // (`windows_zone.rs`, `ucrt_tz_values_match_the_c_runtime`).
 #[test]
-fn ucrt_of_this_machine_gives_the_vectors() {
+fn ucrt_of_this_binary_gives_the_vectors() {
     let mut zones: Vec<(String, String, Vec<(i64, String)>)> = Vec::new();
     for line in VECTORS.lines().filter(|l| !l.starts_with('#')) {
         let f: Vec<&str> = line.split('\t').collect();

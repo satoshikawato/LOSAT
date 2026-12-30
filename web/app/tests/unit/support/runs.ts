@@ -27,6 +27,12 @@ export function newRuns() {
       take();
       becomes('running');
     },
+    /** The self-test takes the engine, which starts a search of it. */
+    selfTest(): void {
+      for (const selfTest of ['preparing', 'running'] as const) state.set({ ...state.get(), selfTest });
+    },
+    /** The self-test ends. */
+    selfTestEnds: (): void => state.set({ ...state.get(), selfTest: undefined }),
     /** Whether the engine has started the last run, which has not ended (`Coordinator.hasStarted`). */
     hasStarted: (): boolean => ['running', 'finalizing'].includes(last()?.status ?? 'queued'),
   };

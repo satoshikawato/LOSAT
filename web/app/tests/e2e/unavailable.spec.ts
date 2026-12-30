@@ -474,28 +474,36 @@ test('what Run LOSAT on the WindowMasker tab says stays while other parts of the
 
 // The second review of the messages of a press, finding 1 (2026-12-21): the search form had no problem of its own, so its run
 // made no other form ask again, and the page went on with "Reload the page; the results of this session are then lost" above
-// the results of a search that had completed.
-test('once a search runs, the page no longer says to reload for a tool tab that was opened while the engine file could not be downloaded', async ({ page }) => {
-  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
-  test.setTimeout(120_000);
-  const file = await engineFile(page);
-  file.mode = 'pass';
-  await openSearch(page);
-  await described(page, 'search-panel', 'ready');
-  // The network is away for a moment, as the user opens the WindowMasker tab.
-  file.mode = 'fail';
-  await openToolTab(page, 'windowmasker');
-  await described(page, 'wm-panel', 'ready');
-  await checked(page, 'wm-panel', 'unavailable');
-  file.mode = 'pass';
-  await page.getByTestId('tab-search').click();
-  await pasteBoth(page);
-  await expect(page.getByTestId('losat-unavailable')).toContainText(RELOAD);
-  await submit(page);
-  await waitStatus(page, 1, 'completed', 60_000);
-  await checked(page, 'wm-panel', 'ok');
-  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
-});
+// the results of a search that had completed. The self-test shows as a run does that LOSAT works.
+for (const what of ['a search', 'the self-test'] as const) {
+  test(`once ${what} runs, the page no longer says to reload for a tool tab that was opened while the engine file could not be downloaded`, async ({ page }) => {
+    test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+    test.setTimeout(120_000);
+    const file = await engineFile(page);
+    file.mode = 'pass';
+    await openSearch(page);
+    await described(page, 'search-panel', 'ready');
+    // The network is away for a moment, as the user opens the WindowMasker tab.
+    file.mode = 'fail';
+    await openToolTab(page, 'windowmasker');
+    await described(page, 'wm-panel', 'ready');
+    await checked(page, 'wm-panel', 'unavailable');
+    file.mode = 'pass';
+    await page.getByTestId('tab-search').click();
+    await pasteBoth(page);
+    await expect(page.getByTestId('losat-unavailable')).toContainText(RELOAD);
+    if (what === 'a search') {
+      await submit(page);
+      await waitStatus(page, 1, 'completed', 60_000);
+    } else {
+      await page.getByTestId('self-test').click();
+      await page.getByTestId('self-test-start').click();
+      await expect(page.getByTestId('self-test-summary')).toContainText(/^All \d+ searches gave/, { timeout: 60_000 });
+    }
+    await checked(page, 'wm-panel', 'ok');
+    await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+  });
+}
 
 // The third review of the messages of a press, finding 1 (2026-12-21): the alert went as the queue took a run, and came back as
 // that run failed, its engine file still not downloaded. The queue takes a tool's run behind another run without a check, and

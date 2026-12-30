@@ -127,7 +127,7 @@ fn subject_split_state_keeps_short_subjects_as_single_chunk() {
 #[test]
 fn a_hard_masked_frame_lists_its_chunks_cut_at_the_frame() {
     let ranges = [(0, 300), (390, 1200)];
-    let frame = |frame: i8, aa_len: usize| QueryFrame {
+    let frame = |frame: i8, aa_len: usize| OwnedFrame {
         frame,
         aa_seq: Vec::new(),
         aa_seq_nomask: None,
@@ -723,8 +723,12 @@ fn run_as(running: &str, options: &[&str]) -> TblastxArgs {
     ];
     argv.extend_from_slice(options);
     let cli = crate::cli::try_parse_from(argv).unwrap();
-    let command =
-        crate::report::archive::read::import::apply(cli.command, None, &mut Vec::new()).unwrap();
+    let command = crate::report::archive::read::import::apply(
+        cli.command,
+        crate::report::archive::read::import::Source::File,
+        &mut Vec::new(),
+    )
+    .unwrap();
     let crate::cli::Commands::Tblastx(args) = command else {
         panic!("{running} running a tblastx strategy");
     };
@@ -1105,4 +1109,74 @@ fn held_results_are_split_into_the_batches_the_stream_takes() {
         }
     }
     assert!(SearchedBatches::default().into_batches().is_empty());
+}
+
+// The letters of a chunk's soft scan reach the furthest right of its ranges: with masks stored out
+// of order in a chunked frame, a range before the last can run further into the frame than the
+// chunk plus a word, and NCBI scans the frame's letters there (blast_aascan.c:76-77). The frame
+// here: 100 residues between its sentinels; the chunk: residues [10, 30).
+#[test]
+fn soft_scan_letters_reach_the_furthest_range() {
+    let subject_full: Vec<u8> = (0..102u8).collect();
+    let chunk = SubjectChunk {
+        offset: 10,
+        length: 20,
+        overlap: DBSEQ_CHUNK_OVERLAP,
+        ncbi_length: 20,
+        overlap_past_list: false,
+    };
+    let subject = &subject_full[11..31];
+    let ranges = [(0, 50), (5, 20)];
+    let (letters, lead) = x_soft_scan_letters(Some(&ranges), subject, &subject_full, &chunk, 3);
+    assert_eq!(lead, 0);
+    assert_eq!(letters, &subject_full[11..61]);
+    // In order, to the word past the chunk (two letters for a word of 3).
+    let (letters, _) = x_soft_scan_letters(Some(&[(0, 20)]), subject, &subject_full, &chunk, 3);
+    assert_eq!(letters, &subject_full[11..33]);
+    // A range before the chunk: the letters start there; past the frame: to its end sentinel.
+    let (letters, lead) = x_soft_scan_letters(
+        Some(&[(-4, 10), (0, 95)]),
+        subject,
+        &subject_full,
+        &chunk,
+        3,
+    );
+    assert_eq!(lead, 4);
+    assert_eq!(letters, &subject_full[7..102]);
+    // Without soft ranges: the chunk alone.
+    assert_eq!(
+        x_soft_scan_letters(None, subject, &subject_full, &chunk, 3),
+        (subject, 0)
+    );
+}
+
+// The set-up's checks of a `-db` whose sequences cannot be read, in NCBI's order (NCBI 2.17.0,
+// probe `tx.nqh` of line DBID dlz-alias-sl: `NSEQ 100`, `LENGTH 72` over a volume without its
+// `.nsq`): an average length of 0 fails with the length error before the search's read; a
+// positive one with the read's error; without totals the setup's read of OID 0's length fails.
+#[test]
+fn unreadable_subjects_meet_the_average_length_check_first() {
+    let numbers = |total: i64, count: i64| SubjectSetNumbers {
+        total,
+        count,
+        link_total: total,
+        average: None,
+        dbsize: None,
+        searchsp: None,
+        statistics: None,
+        program: "tblastx",
+    };
+    let short = subject_setup_checks(Subjects::Unreadable, &numbers(72, 100), "TBLASTX")
+        .expect_err("an average length of 0 fails the set-up");
+    assert!(!short.is::<SubjectsUnreadable>());
+    let failure = short
+        .downcast_ref::<ErrorAfterBatchReports>()
+        .expect("the length error comes after the reports of the batches before");
+    assert!(format!("{:#}", failure.error).contains(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT));
+    let read = subject_setup_checks(Subjects::Unreadable, &numbers(72, 1), "TBLASTX")
+        .expect_err("the search's read fails");
+    assert!(read.is::<SubjectsUnreadable>());
+    let oid0 = subject_setup_checks(Subjects::Unreadable, &numbers(0, 0), "TBLASTX")
+        .expect_err("the read of OID 0's length fails");
+    assert!(oid0.is::<SubjectsUnreadable>());
 }

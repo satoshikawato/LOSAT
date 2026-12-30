@@ -283,10 +283,32 @@ export function outputNumber(argv: readonly string[], output: RunOutput): number
  */
 export const FILES_OUT = 'results';
 
-/** Whether an output of a run of `argv` is the archive of the files of outfmt 13 or 14. */
+/**
+ * The formats whose output is several files under -out's name, which the engine gives as one ZIP file of them (13 and 14),
+ * each with the extension of the files that it writes beside -out, one for each query (`results_1.json`, `results_2.json`,
+ * … with -out results; `sideFileExtension`).
+ */
+const FILES_FORMATS: ReadonlyMap<number, string> = new Map([
+  [13, '.json'],
+  [14, '.xml'],
+]);
+
+/** Whether an output of a run of `argv` is the archive of the files of outfmt 13 or 14 (FILES_FORMATS). */
 export function isFilesOutput(argv: readonly string[], output: RunOutput): boolean {
-  const number = outputNumber(argv, output);
-  return output === CUSTOM_OUTPUT && (number === 13 || number === 14);
+  return output === CUSTOM_OUTPUT && FILES_FORMATS.has(outputNumber(argv, output));
+}
+
+/** Whether -outfmt `value` writes several files (FILES_FORMATS), its number read as the CLI reads it (`formatNumber`: `013`, `+14`). */
+export function isFilesFormat(value: string): boolean {
+  return sideFileExtension(value) !== undefined;
+}
+
+/**
+ * The extension of the files that -outfmt `value` writes beside -out (FILES_FORMATS: `.json` for 13, `.xml` for 14), its number
+ * read as the CLI reads it (`formatNumber`); undefined for a format of one file.
+ */
+export function sideFileExtension(value: string): string | undefined {
+  return FILES_FORMATS.get(formatNumber(value) ?? 0);
 }
 
 /** The formats whose output is binary: outfmt 9, and the ZIP archive of the files of 13 and 14. */
@@ -376,7 +398,7 @@ export function outputFileName(run: ExportedRun, output: RunOutput): string {
  * The file name of -outfmt `value` of a run, stored (`outputFileName`) or made from its archive (DESIGN §5.3): the run's
  * start of names, the format's number (`-custom` after it where words configure it) and its extension.
  */
-export function formatFileName(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>, value: string): string {
+export function formatFileName(run: NamedRun, value: string): string {
   const number = formatNumber(value) ?? 0;
   const format = configures(value) ? `${number}-custom` : String(number);
   const { extension } = FILE_TYPES[number] ?? TEXT_FILE;
@@ -407,6 +429,9 @@ export function storedOutputOf(argv: readonly string[], value: string, fields?: 
   return undefined;
 }
 
+/** What the start of the names of a run's files is made of (`exportPrefix`). */
+type NamedRun = Pick<ExportedRun, 'number' | 'program' | 'task' | 'strategy' | 'queuedAt'>;
+
 /**
  * What names the files of a run: its number, program, task and the time of its "Run LOSAT". A search's names are given
  * its snapshot itself (`RunSnapshot`), whose task was resolved once, when the run was queued, so that every file of the
@@ -417,6 +442,8 @@ export interface ExportedRun {
   readonly program: string;
   /** The run's task (`RunSnapshot.task`; a tool run's stage); absent for none. */
   readonly task?: string;
+  /** The search strategy file of a run that has one (`RunSnapshot.strategy`): the search's program and task are the file's. */
+  readonly strategy?: unknown;
   readonly queuedAt: number;
   readonly argv: readonly string[];
 }
@@ -428,7 +455,7 @@ export interface ExportedRun {
  * Format Archive's run directory and the session's archive list (`sessionArchiveOf`) all use it, and `outputFileName`
  * gives it for the output of a run's own -outfmt 11.
  */
-export function archiveFileName(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>): string {
+export function archiveFileName(run: NamedRun): string {
   return `${exportPrefix(run)}.outfmt${ARCHIVE_FORMAT}.${FILE_TYPES[ARCHIVE_FORMAT]!.extension}`;
 }
 
@@ -437,11 +464,16 @@ export function archiveMediaType(): string {
   return FILE_TYPES[ARCHIVE_FORMAT]!.type;
 }
 
-/** The start of the name of every file of a run that the page saves (`losat-run3-blastn-megablast-20261104T111530Z`). */
-export function exportPrefix(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>): string {
+/**
+ * The start of the name of every file of a run that the page saves (`losat-run3-blastn-megablast-20261104T111530Z`). A run
+ * with a search strategy file has the file's program and task, which nothing tells when its inputs are named: its files say
+ * `search-strategy` in their place, all of them alike.
+ */
+export function exportPrefix(run: NamedRun): string {
   const time = new Date(run.queuedAt).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
   const task = run.task === undefined ? '' : `-${run.task}`;
-  return `losat-run${run.number}-${run.program}${task}-${time}`;
+  const search = run.strategy === undefined ? `${run.program}${task}` : 'search-strategy';
+  return `losat-run${run.number}-${search}-${time}`;
 }
 
 /**
@@ -461,7 +493,7 @@ export function printedFileType(bytes: Uint8Array): { readonly extension: string
  * (`losat-run3-tblastx-20261123T101530Z.query.fa`). It is the name in the run's argv and the name the page saves the file under; it has
  * only letters, digits, `-` and `.`, which every browser keeps, and it differs from the file of any other run (number and time).
  */
-export function inputFileName(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>, role: 'query' | 'subject'): string {
+export function inputFileName(run: NamedRun, role: 'query' | 'subject'): string {
   return `${exportPrefix(run)}.${role}.fa`;
 }
 

@@ -1,0 +1,82 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+
+
+<b>Query=</b> qxg1 code 2
+
+Length=267
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:18>21.6</a>    0.77 
+BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:74>20.4</a>    1.7  
+BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:82>20.0</a>    3.0  
+BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:81>19.2</a>    5.6  
+BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]       <a href=#BL_ORD_ID:31>18.5</a>    8.9  
+
+
+
+For reading frame +3 of query sequence:
+
+Query_1  63   DHAAHLLFSANRWEVCSKIKQLLDDGIHVV  152
+74       82   NFGGYI.L.G.SG.II.GLGEPI..EL..L  113
+                                    \       
+                                    |       
+                                   RD
+31       291     .YMM..RH.VQSGDC...F.         310
+
+For reading frame -2 of query sequence:
+
+Query_1  173   GNGRWGTNNMNTIIQQLFNF*TNFSTIS*KQQMSSMIIQFNFFSQMISLY*LSEKIP  3
+82       4773  A..LLS...D.N..KSVDE.N.                                     4794
+81       1239                                   ..E.EDA..LCAL.NK.GSAS...  1262
+
+For reading frame -3 of query sequence:
+
+Query_1  145   WMPSSSSCLI  116
+18       2310  .V......IL  2319
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2369376
+
+
+  Database: PajaWSV proteins
+    Posted date:  Oct 13, 2026  1:44 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

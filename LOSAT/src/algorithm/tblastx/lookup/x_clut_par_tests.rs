@@ -1,5 +1,6 @@
 use super::super::tests::{queries, XorShift, FEW_LETTERS, LETTERS};
 use super::*;
+use crate::utils::thread_wait_tests::{Signal, GUARD};
 
 // Item SC9i of line NP: a one-latch pass makes every item once, in order, at any thread count,
 // and an item that panics on a spawned task or on the calling thread ends the pass with its
@@ -118,11 +119,11 @@ fn gang_passes_make_each_item_once_and_pass_a_panic_on() {
 
 // Item SC9i of line NP: helpers that start after a gang's last pass is posted join it while it
 // is open (a build of one wave has only that pass): the caller's first item waits until another
-// thread has made one (a minute at most).
+// thread has made one (`Signal`: the wait gives up only after a minute, and the test then fails).
 #[test]
 fn helpers_join_a_gangs_last_pass_while_it_is_open() {
     for threads in [2usize, 4] {
-        let others = AtomicUsize::new(0);
+        let others = Signal::<usize>::default();
         let joined = in_pool(threads, || {
             let caller = std::thread::current().id();
             x_with_gang(threads, |gang| {
@@ -132,25 +133,19 @@ fn helpers_join_a_gangs_last_pass_while_it_is_open() {
                     || (),
                     |_, index| {
                         if std::thread::current().id() != caller {
-                            others.fetch_add(1, Ordering::AcqRel);
+                            others.update(|others| *others += 1);
                         } else if index == 0 {
-                            let deadline =
-                                std::time::Instant::now() + std::time::Duration::from_secs(60);
-                            while others.load(Ordering::Acquire) == 0
-                                && std::time::Instant::now() < deadline
-                            {
-                                std::thread::yield_now();
-                            }
+                            others.wait_until(|&others| others > 0);
                         }
                         index
                     },
                 );
                 assert_eq!(made, (0..64).collect::<Vec<_>>());
-                others.load(Ordering::Acquire) > 0
+                others.read(|&others| others > 0)
             })
         });
         assert!(
-            joined,
+            !others.gave_up() && joined,
             "threads {threads}: no helper made an item of the last pass"
         );
     }
@@ -250,45 +245,37 @@ fn gang_passes_run_each_extra_task_and_item_once_extras_first() {
     assert_eq!(log.into_inner().unwrap(), in_order(5, 3), "one-latch order");
 }
 
-// Whether `done` holds before `limit` has passed (yielding meanwhile, running no job of the pool).
-fn holds_within(limit: std::time::Duration, done: impl Fn() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + limit;
-    loop {
-        if done() {
-            return true;
-        }
-        if std::time::Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::yield_now();
-    }
-}
-
-/// The cap on the waits for an event that happens in a few milliseconds.
-const X_LONG_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
 // No NCBI counterpart: line RG item X 3a (S.6 4 t). Every pass of a gang gets the helpers that are
 // free, also where they came after its first pass (the first was short, or their threads were busy):
 // a helper serves one pass and posts its seat again, which its thread, idle, takes back for the next
 // pass (`XGang::serve`). On a pool of 2 threads, the caller's first item of a pass waits for an item
 // made by the other thread: with the other thread free from the start its helper makes items of all
 // three passes; with it held by a job until the first pass has ended, of the second and the third.
+// The test's threads wait on one `Signal` (a thread that waits runs no job of the pool), which
+// gives up only after a minute and then ends every wait of the test, and the test fails.
 #[test]
 fn a_gang_helper_that_comes_after_the_first_pass_serves_each_later_pass() {
+    /// The other thread held by a job, its release, and the items it made in each pass.
+    #[derive(Default)]
+    struct Steps {
+        held: bool,
+        release: bool,
+        others: [usize; 3],
+    }
     for late in [false, true] {
-        let others: [AtomicUsize; 3] = Default::default();
-        let (held, release) = (AtomicBool::new(false), AtomicBool::new(false));
+        let steps = Signal::<Steps>::default();
         let seen = in_pool(2, || {
             let caller = std::thread::current().id();
             rayon::scope(|scope| {
                 if late {
                     // Holds the other thread (this one runs no job while it waits here).
                     scope.spawn(|_| {
-                        held.store(true, Ordering::Release);
-                        let _ = holds_within(X_LONG_WAIT, || release.load(Ordering::Acquire));
+                        steps.update(|steps| steps.held = true);
+                        steps.wait_until(|steps| steps.release);
                     });
+                    steps.wait_until(|steps| steps.held);
                     assert!(
-                        holds_within(X_LONG_WAIT, || held.load(Ordering::Acquire)),
+                        steps.read(|steps| steps.held),
                         "the other thread takes the job"
                     );
                 }
@@ -296,7 +283,7 @@ fn a_gang_helper_that_comes_after_the_first_pass_serves_each_later_pass() {
                     (0..3)
                         .map(|pass| {
                             if late && pass == 1 {
-                                release.store(true, Ordering::Release);
+                                steps.update(|steps| steps.release = true);
                             }
                             let made = gang.pass(
                                 16,
@@ -304,24 +291,26 @@ fn a_gang_helper_that_comes_after_the_first_pass_serves_each_later_pass() {
                                 || true,
                                 |first, index| {
                                     if std::thread::current().id() != caller {
-                                        others[pass].fetch_add(1, Ordering::AcqRel);
+                                        steps.update(|steps| steps.others[pass] += 1);
                                     } else if std::mem::take(first) && (pass > 0 || !late) {
-                                        let _ = holds_within(X_LONG_WAIT, || {
-                                            others[pass].load(Ordering::Acquire) > 0
-                                        });
+                                        steps.wait_until(|steps| steps.others[pass] > 0);
                                     }
                                     index
                                 },
                             );
                             assert_eq!(made, (0..16).collect::<Vec<_>>());
-                            others[pass].load(Ordering::Acquire) > 0
+                            steps.read(|steps| steps.others[pass] > 0)
                         })
                         .collect::<Vec<_>>()
                 });
-                release.store(true, Ordering::Release);
+                steps.update(|steps| steps.release = true);
                 seen
             })
         });
+        assert!(
+            !steps.gave_up(),
+            "late {late}: a wait of the test lasted a minute"
+        );
         let want = if late {
             [false, true, true]
         } else {
@@ -343,21 +332,26 @@ fn a_gang_helper_that_comes_after_the_first_pass_serves_each_later_pass() {
 // of each pass up to pass `freed` waits for an item made by it. Its first item of pass `freed` lets
 // the half go and waits for a task that the half posts on its own thread's queue: that thread runs
 // it only after the half has ended and set the join's latch, so from then on the job can go on. The
-// caller posts passes until it sees the job ended (30 s at most), then the last one. A seat posted
-// again only after every second pass holds the job's thread for the pass after `freed` too, for
-// `freed` 0 or 1.
+// caller posts passes until it sees the job ended (`GUARD`, a minute, at most; then the test
+// fails), then the last one. A seat posted again only after every second pass holds the job's
+// thread for the pass after `freed` too, for `freed` 0 or 1. The test's threads wait on one
+// `Signal` (a thread that waits runs no job of the pool), which gives up only after a minute and
+// then ends every wait of the test, and the test fails.
 #[test]
 fn a_thread_that_takes_a_seat_inside_another_job_goes_on_with_it_after_a_pass() {
+    /// The join's other half taken by the third thread, its release, the job free to go on, the
+    /// job's end, and the items the job's thread made in passes 0..=freed.
+    #[derive(Default)]
+    struct Steps {
+        stolen: bool,
+        release: bool,
+        can_go_on: bool,
+        job_done: bool,
+        by_job: [usize; 2],
+    }
     for freed in [0usize, 1] {
-        let (stolen, release, can_go_on, job_done) = (
-            AtomicBool::new(false),
-            AtomicBool::new(false),
-            AtomicBool::new(false),
-            AtomicBool::new(false),
-        );
+        let steps = Signal::<Steps>::default();
         let job_thread: OnceLock<std::thread::ThreadId> = OnceLock::new();
-        // The items the job's thread made in passes 0..=freed.
-        let by_job: [AtomicUsize; 2] = Default::default();
         // The passes in which the job's thread made an item inside the job once it could go on.
         let held: Mutex<Vec<usize>> = Mutex::new(Vec::new());
         let ended_while_open = in_pool(3, || {
@@ -368,28 +362,30 @@ fn a_thread_that_takes_a_seat_inside_another_job_goes_on_with_it_after_a_pass() 
                     rayon::join(
                         // Ends once the other half is taken by the third thread, so that this
                         // thread then waits for it in the join.
-                        || holds_within(X_LONG_WAIT, || stolen.load(Ordering::Acquire)),
+                        || steps.wait_until(|steps| steps.stolen),
                         || {
-                            stolen.store(true, Ordering::Release);
-                            let _ = holds_within(X_LONG_WAIT, || release.load(Ordering::Acquire));
+                            steps.update(|steps| steps.stolen = true);
+                            steps.wait_until(|steps| steps.release);
                             // On this thread's own queue (no other thread looks for work while
                             // the gang's pass holds the caller and the job's thread): it runs once
                             // this half has returned and the join's latch is set.
-                            scope.spawn(|_| can_go_on.store(true, Ordering::Release));
+                            scope.spawn(|_| steps.update(|steps| steps.can_go_on = true));
                         },
                     );
-                    job_done.store(true, Ordering::Release);
+                    steps.update(|steps| steps.job_done = true);
                 });
+                steps.wait_until(|steps| steps.stolen);
                 assert!(
-                    holds_within(X_LONG_WAIT, || stolen.load(Ordering::Acquire)),
+                    steps.read(|steps| steps.stolen),
                     "the third thread takes the join's other half"
                 );
                 let ended_while_open = x_with_gang(3, |gang| {
-                    let deadline = std::time::Instant::now() + X_LONG_WAIT;
+                    let deadline = std::time::Instant::now() + GUARD;
                     let mut pass = 0usize;
                     loop {
-                        let ended = job_done.load(Ordering::Acquire);
-                        let last = ended || std::time::Instant::now() >= deadline;
+                        let ended = steps.read(|steps| steps.job_done);
+                        let last =
+                            ended || steps.gave_up() || std::time::Instant::now() >= deadline;
                         let made = gang.pass(
                             16,
                             last,
@@ -398,25 +394,23 @@ fn a_thread_that_takes_a_seat_inside_another_job_goes_on_with_it_after_a_pass() 
                                 let me = std::thread::current().id();
                                 if job_thread.get() == Some(&me) {
                                     if pass <= freed
-                                        && by_job[pass].fetch_add(1, Ordering::AcqRel) == 0
+                                        && steps.update(|steps| {
+                                            steps.by_job[pass] += 1;
+                                            steps.by_job[pass] == 1
+                                        })
                                         && pass == freed
                                     {
-                                        release.store(true, Ordering::Release);
-                                        let _ = holds_within(X_LONG_WAIT, || {
-                                            can_go_on.load(Ordering::Acquire)
-                                        });
+                                        steps.update(|steps| steps.release = true);
+                                        steps.wait_until(|steps| steps.can_go_on);
                                     }
                                     // This thread ends the job: inside it, it has not.
-                                    if can_go_on.load(Ordering::Acquire)
-                                        && !job_done.load(Ordering::Acquire)
-                                    {
+                                    if steps.read(|steps| steps.can_go_on && !steps.job_done) {
                                         held.lock().expect("held").push(pass);
                                     }
                                 } else if me == caller && std::mem::take(first) && pass <= freed {
+                                    steps.wait_until(|steps| steps.by_job[pass] > 0);
                                     assert!(
-                                        holds_within(X_LONG_WAIT, || {
-                                            by_job[pass].load(Ordering::Acquire) > 0
-                                        }),
+                                        steps.read(|steps| steps.by_job[pass] > 0),
                                         "freed {freed}: the waiting thread serves pass {pass}"
                                     );
                                 }
@@ -431,12 +425,16 @@ fn a_thread_that_takes_a_seat_inside_another_job_goes_on_with_it_after_a_pass() 
                         std::thread::yield_now();
                     }
                 });
-                release.store(true, Ordering::Release);
+                steps.update(|steps| steps.release = true);
                 ended_while_open
             })
         });
         assert!(
-            job_done.load(Ordering::Acquire),
+            !steps.gave_up(),
+            "freed {freed}: a wait of the test lasted a minute"
+        );
+        assert!(
+            steps.read(|steps| steps.job_done),
             "freed {freed}: the job ends"
         );
         assert!(
@@ -1738,4 +1736,137 @@ fn a_refused_allocation_ends_the_parallel_build_out_of_memory() {
         }
     }
     assert!(refused_seen > 0 && built_seen > 0);
+}
+
+// Item M8-FIX-DPPX7 of line RG-X: on a build board (`XBuildBoard`) the one-latch passes, the gang's
+// passes and `x_take_on_board`'s loops make each item once, in order, while threads that wait for
+// the build (as the flow's helpers wait for a chunk's setup) take items of the open pass; a pass an
+// item would post runs on that item's thread alone; a panic in an item (of the one-latch pass, item
+// 0 or 37, or of the gang's first pass only, item 50) passes on and leaves no thread waiting.
+// Outside a build nothing is posted on a board. A case that hangs ends the process within 120 s,
+// naming the case (a watchdog thread), instead of running to the shard's timeout.
+#[test]
+fn a_build_board_shares_its_passes_with_the_threads_waiting_for_the_build() {
+    struct Done<'a>(&'a AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    assert!(!x_take_on_board(&|| true), "no board outside a build");
+    for joiners in [0usize, 1, 3, 7] {
+        for bad in [None, Some(0usize), Some(37), Some(50)] {
+            let case = format!("joiners {joiners}, bad {bad:?}");
+            let (ended, watched) = std::sync::mpsc::channel::<()>();
+            let watchdog = {
+                let case = case.clone();
+                std::thread::spawn(move || {
+                    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                        watched.recv_timeout(std::time::Duration::from_secs(120))
+                    {
+                        eprintln!("build board HANG: {case}: no end within 120 s");
+                        std::process::exit(3);
+                    }
+                })
+            };
+            // The building thread's items wait for a joiner's item until this deadline at most (a
+            // minute for the whole case), so that a join that never takes an item fails the case.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let board = XBuildBoard::new();
+            let done = AtomicBool::new(false);
+            let builder = std::thread::current().id();
+            let elsewhere = AtomicUsize::new(0);
+            let extra_runs: Vec<AtomicUsize> = (0..5).map(|_| AtomicUsize::new(0)).collect();
+            let parts: Vec<AtomicUsize> = (0..24).map(|_| AtomicUsize::new(0)).collect();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                std::thread::scope(|scope| {
+                    for _ in 0..joiners {
+                        scope.spawn(|| {
+                            let mut drained = 0;
+                            while !done.load(Ordering::Acquire) {
+                                if !board.join(&mut drained) {
+                                    std::thread::yield_now();
+                                }
+                            }
+                        });
+                    }
+                    let _done = Done(&done);
+                    board.build(|| {
+                        // An item on the building thread waits (until the case's deadline at most)
+                        // until a joiner has made one, so that the joiners are seen to take items.
+                        let item = |index: usize| {
+                            if std::thread::current().id() != builder {
+                                elsewhere.fetch_add(1, Ordering::Relaxed);
+                            } else if joiners > 0 {
+                                while elsewhere.load(Ordering::Relaxed) == 0
+                                    && std::time::Instant::now() < deadline
+                                {
+                                    std::thread::yield_now();
+                                }
+                            }
+                            assert_ne!(Some(index), bad, "item {index} fails");
+                            index * 3
+                        };
+                        let latched = x_one_latch_pass(
+                            8,
+                            40,
+                            5,
+                            || (),
+                            |_, index| item(index),
+                            |index| {
+                                extra_runs[index].fetch_add(1, Ordering::Relaxed);
+                            },
+                        );
+                        let ganged = x_with_gang(8, |gang| {
+                            let first = gang.pass(64, false, || (), |_, index| item(index));
+                            let last = gang.pass(
+                                16,
+                                true,
+                                || (),
+                                |_, index| {
+                                    let inner =
+                                        x_one_latch_pass(4, 4, 0, || (), |_, j| j + index, |_| {});
+                                    assert_eq!(inner, (index..index + 4).collect::<Vec<_>>());
+                                    item(index)
+                                },
+                            );
+                            (first, last)
+                        });
+                        let next = AtomicUsize::new(0);
+                        let posted = x_take_on_board(&|| {
+                            let mut took = false;
+                            loop {
+                                let index = next.fetch_add(1, Ordering::Relaxed);
+                                if index >= parts.len() {
+                                    return took;
+                                }
+                                took = true;
+                                item(index);
+                                parts[index].fetch_add(1, Ordering::Relaxed);
+                            }
+                        });
+                        (latched, ganged, posted)
+                    })
+                })
+            }));
+            drop(ended);
+            watchdog.join().unwrap();
+            match (bad, outcome) {
+                (None, Ok((latched, (first, last), posted))) => {
+                    let made = |items: usize| (0..items).map(|i| i * 3).collect::<Vec<_>>();
+                    assert_eq!(latched, made(40), "{case}");
+                    assert_eq!(first, made(64), "{case}");
+                    assert_eq!(last, made(16), "{case}");
+                    assert!(posted, "{case}");
+                    let once = |runs: &[AtomicUsize]| {
+                        runs.iter().all(|runs| runs.load(Ordering::Relaxed) == 1)
+                    };
+                    assert!(once(&extra_runs) && once(&parts), "{case}");
+                    assert_eq!(elsewhere.load(Ordering::Relaxed) > 0, joiners > 0, "{case}");
+                }
+                (Some(_), Err(_)) => {}
+                (_, outcome) => panic!("{case}: passed {}", outcome.is_ok()),
+            }
+        }
+    }
 }

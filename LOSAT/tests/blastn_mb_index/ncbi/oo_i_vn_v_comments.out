@@ -1,0 +1,6 @@
+# BLASTN 2.17.0+
+# Query: v_n
+# Database: v1
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+v_n	sbj2	100.000	940	0	0	1	940	301	1240	0.0	1736

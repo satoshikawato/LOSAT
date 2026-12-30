@@ -53,5 +53,8 @@ another one. Run it on a branch as CI does, with the number of its pull request:
 python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <n>
 ```
 
+A pull request that merges `main` into dev brings the fragments of `main`'s pull requests; they pass
+with the content they have on `main` (`--main origin/main`; CI passes it).
+
 Without `--base` it checks only the names and the first lines of the fragments.
 `LOSAT/tests/check_pd_numbers.py` checks the version lists of the records' files.

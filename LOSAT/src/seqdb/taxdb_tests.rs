@@ -611,6 +611,69 @@ fn lazy_handle_opens_once_and_hands_over_the_open_messages_once() {
     assert!(lazy.is_open());
 }
 
+/// Line LIB-SESSION: a handle tells whether a lookup has taken its texts of opening
+/// ([`LazyTaxDb::handed`]), for the later query batch of a run, which goes on where the batches
+/// before left them: a read that is no lookup leaves them, and a handle started again
+/// ([`LazyTaxDb::restart`]), also one that nothing had opened, has them to give, once.
+#[test]
+fn a_handle_tells_whether_its_open_messages_were_taken() {
+    let searching = path_of(&fixture_dir().join("bad_magic"));
+    let lazy = LazyTaxDb::new(searching.search.clone());
+    lazy.restart();
+    assert!(!lazy.is_open() && !lazy.handed());
+    lazy.database().unwrap();
+    assert!(lazy.is_open() && !lazy.handed(), "still to give");
+    for _ in 0..2 {
+        assert_eq!(lazy.open().unwrap(), [MSG_WRONG_MAGIC]);
+        assert!(lazy.handed());
+        assert!(lazy.open().unwrap().is_empty(), "given once");
+        lazy.restart();
+        assert!(lazy.is_open() && !lazy.handed());
+    }
+}
+
+// The readers of a search's database read its taxonomy files (`SeqDb::taxdb`, `TaxDbFiles`)
+// without the texts of opening, and each run's handle over those files (`LazyTaxDb::over`, one
+// per `algorithm::common::database::TaxdbRun`) takes them at its own first lookup, whoever opened
+// the files, as each NCBI process writes them at its first lookup: the files open once, the texts
+// are each run's (review 6 of #2162, S2; the searches of one database in
+// `algorithm::common::database::taxdb_prepass_tests`).
+#[test]
+fn a_read_that_is_no_lookup_leaves_the_open_messages_for_each_runs_first_lookup() {
+    let searching = path_of(&fixture_dir().join("bad_magic"));
+    let files = std::sync::Arc::new(TaxDbFiles::new(searching.search.clone()));
+    assert!(!files.is_open());
+    assert_eq!(files.database().unwrap().open_messages(), [MSG_WRONG_MAGIC]);
+    assert_eq!(files.entry_count().unwrap(), 0);
+    assert!(!files.any_lookup_may_fail().unwrap());
+    assert!(files.is_open());
+    let first = LazyTaxDb::over(std::sync::Arc::clone(&files));
+    assert!(first.is_open());
+    let mut messages = Vec::new();
+    assert_eq!(first.names(9606, &mut messages).unwrap(), None);
+    assert_eq!(messages, [MSG_WRONG_MAGIC]);
+    assert_eq!(first.open().unwrap(), Vec::<String>::new());
+    first.database().unwrap();
+    assert_eq!(names_of_lazy(&first, 9606), (None, vec![]));
+    // Another run of the same database: its first lookup takes them, after a read that is none.
+    let second = LazyTaxDb::over(std::sync::Arc::clone(&files));
+    second.database().unwrap();
+    assert_eq!(second.open().unwrap(), [MSG_WRONG_MAGIC]);
+    assert_eq!(names_of_lazy(&second, 9606), (None, vec![]));
+    assert_eq!(names_of_lazy(&first, 9606), (None, vec![]));
+    // After a restart the next lookup takes them again, and a read before it leaves them; the
+    // other run's handle is as it was.
+    first.restart();
+    first.database().unwrap();
+    files.database().unwrap();
+    assert_eq!(
+        names_of_lazy(&first, 9606),
+        (None, vec![MSG_WRONG_MAGIC.to_owned()])
+    );
+    assert_eq!(names_of_lazy(&first, 9606), (None, vec![]));
+    assert_eq!(names_of_lazy(&second, 9606), (None, vec![]));
+}
+
 #[test]
 fn err_post_line_is_what_blast_prints() {
     assert_eq!(
@@ -974,40 +1037,135 @@ fn a_taxonomy_file_that_does_not_open_throws_at_every_lookup() {
 }
 
 #[test]
-fn lookup_files_includes_bti_and_paired_btd_when_bti_exists() {
-    use crate::algorithm::common::database::OutfmtTaxdbUse;
-    let dir = TempDir::unique("taxdb-lookup-files");
-    let dir_bytes = dir.as_os_str().as_encoded_bytes();
-    let has_path = crate::utils::test_dir::lists_file;
-    let lookup = |u, btd| super::lookup_files_for_use(Some(dir_bytes), u, btd);
-    // Without taxdb.bti in `dir`, Always lists taxdb.bti (not taxdb.btd), while WhenPresent and
-    // None return empty (when no taxdb exists on disk).
-    let without = super::lookup_files(Some(dir_bytes));
-    let dir_bti = dir.join("taxdb.bti");
-    let dir_btd = dir.join("taxdb.btd");
-    assert!(without.iter().any(|p| p == b"taxdb.bti"));
-    assert!(has_path(&without, &dir_bti));
-    assert!(!has_path(&without, &dir_btd));
-    assert!(lookup(OutfmtTaxdbUse::WhenPresent, true).is_empty());
-    assert!(lookup(OutfmtTaxdbUse::None, true).is_empty());
-    // When only taxdb.btd exists in `dir`, prefetch / WhenPresent lists its paired taxdb.bti.
-    std::fs::write(&dir_btd, [0u8; 32]).unwrap();
-    let with_btd_only = lookup(OutfmtTaxdbUse::None, true);
-    assert!(has_path(&with_btd_only, &dir_bti));
-    assert!(!with_btd_only.iter().any(|p| p == b"taxdb.bti"));
-    assert!(lookup(OutfmtTaxdbUse::None, false).is_empty());
-    std::fs::remove_file(&dir_btd).unwrap();
-    // Once taxdb.bti exists in `dir`, both Always and WhenPresent list cwd taxdb.bti (shadow) and
-    // dir's paired taxdb.btd, while None remains empty.
-    std::fs::write(&dir_bti, [0u8; 32]).unwrap();
-    let with = super::lookup_files(Some(dir_bytes));
-    assert!(has_path(&with, &dir_btd));
-    let when_present = lookup(OutfmtTaxdbUse::WhenPresent, false);
-    assert!(when_present.iter().any(|p| p == b"taxdb.bti"));
-    assert!(has_path(&when_present, &dir_btd));
-    assert!(
-        lookup(OutfmtTaxdbUse::None, true).is_empty(),
-        "None stays empty when taxdb.bti exists"
+fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
+    // Line WQA D35 (WQA DECISIONS 62): the taxonomy files that a run checks or opens, as the
+    // native open trace shows them: `taxdb.bti` in each directory of the search path up to the
+    // first that holds one, the `taxdb.btd` beside that one, and `taxonomy4blast.sqlite3` in the
+    // same way for a taxonomy filter that is widened.
+    use crate::seqdb::DbUse;
+    use crate::seqdb::TaxonomyRead;
+    let cwd = TempDir::unique("taxdb-read-cwd");
+    let dir = TempDir::unique("taxdb-read-dir");
+    let search = SearchPath::new(&cwd, Some(dir.as_os_str()), None);
+    let bytes = |path: PathBuf| path.into_os_string().into_encoded_bytes();
+    // The search path's directories with their links followed (`NormalizePath`, `ncbi_dir`:
+    // under `/private/var` on macOS).
+    let at = |root: &Path, name: &str| bytes(crate::utils::test_dir::ncbi_dir(root).join(name));
+    // What the walk hands over: each path, with whether it read no regular file there.
+    let read = |db_use: DbUse, database: TaxonomyRead| {
+        let mut out = Vec::new();
+        read_paths(&search, db_use, database, |path, not_a_file| {
+            out.push((bytes(path.to_path_buf()), not_a_file));
+        });
+        out
+    };
+    let listed = |db_use: DbUse, database: TaxonomyRead| -> Vec<Vec<u8>> {
+        read(db_use, database)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect()
+    };
+    let not_a_file = |db_use: DbUse, database: TaxonomyRead| -> Vec<bool> {
+        read(db_use, database)
+            .into_iter()
+            .map(|(_, not_a_file)| not_a_file)
+            .collect()
+    };
+    let search_use = DbUse::of_program("blastp");
+    // The organism report reads the names; the plural names of a `-subject` search the index
+    // alone (WQA DECISIONS 190).
+    let mut every_taxid = DbUse::of_program("blastp");
+    every_taxid.note_report_taxonomy(TaxonomyRead::Names);
+    let mut plural_names = DbUse::of_program("blastp");
+    plural_names.note_report_taxonomy(TaxonomyRead::Index);
+    let mut filtered = DbUse::of_program("blastp");
+    filtered.note_option("db", Some(std::ffi::OsStr::new("protdb")));
+    filtered.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
+    // NCBI's database arguments make the taxonomy filter under `-db` alone (R-D35r1a L1).
+    let mut no_db = DbUse::of_program("blastp");
+    no_db.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
+    let mut kept = filtered;
+    kept.note_option("no_taxid_expansion", None);
+    // The taxids of an imported strategy are kept as they are; `blastdbcmd` widens its own
+    // `-taxids` only.
+    let mut strategy = DbUse::of_program("blastp");
+    strategy.note_option("import_search_strategy", None);
+    let mut tool_taxids = DbUse::TOOL;
+    tool_taxids.note_option("db", Some(std::ffi::OsStr::new("protdb")));
+    tool_taxids.note_option("taxids", Some(std::ffi::OsStr::new("9606")));
+
+    // No taxonomy file anywhere: a search that loads its database's subjects looks in every
+    // directory; a `-subject` search only for a report that looks every taxid up.
+    let nowhere = vec![at(&cwd, "taxdb.bti"), at(&dir, "taxdb.bti")];
+    assert_eq!(listed(search_use, TaxonomyRead::Names), nowhere);
+    assert_eq!(listed(strategy, TaxonomyRead::Names), nowhere);
+    assert_eq!(listed(DbUse::TOOL, TaxonomyRead::Names), nowhere);
+    assert_eq!(listed(tool_taxids, TaxonomyRead::Names), {
+        let mut with_tree = nowhere.clone();
+        with_tree.extend([
+            at(&cwd, "taxonomy4blast.sqlite3"),
+            at(&dir, "taxonomy4blast.sqlite3"),
+        ]);
+        with_tree
+    });
+    assert!(listed(search_use, TaxonomyRead::None).is_empty());
+    assert_eq!(listed(every_taxid, TaxonomyRead::None), nowhere);
+    assert_eq!(listed(plural_names, TaxonomyRead::None), nowhere);
+    assert_eq!(listed(search_use, TaxonomyRead::Index), nowhere);
+    // Each was read and passed: no regular file there.
+    assert_eq!(not_a_file(search_use, TaxonomyRead::Names), [true, true]);
+
+    // The database in `dir` (`BLASTDB`): the working directory's name is looked at first (a
+    // `-logfile taxdb.bti` would be found there), then `dir`'s, and its data file is opened.
+    std::fs::write(dir.join("taxdb.bti"), [0u8; 32]).unwrap();
+    std::fs::write(dir.join("taxdb.btd"), [0u8; 32]).unwrap();
+    let in_dir = vec![
+        at(&cwd, "taxdb.bti"),
+        at(&dir, "taxdb.bti"),
+        at(&dir, "taxdb.btd"),
+    ];
+    assert_eq!(listed(search_use, TaxonomyRead::Names), in_dir);
+    assert_eq!(listed(every_taxid, TaxonomyRead::None), in_dir);
+    assert_eq!(listed(every_taxid, TaxonomyRead::Index), in_dir);
+    let index_alone = vec![at(&cwd, "taxdb.bti"), at(&dir, "taxdb.bti")];
+    assert_eq!(listed(plural_names, TaxonomyRead::None), index_alone);
+    assert_eq!(listed(search_use, TaxonomyRead::Index), index_alone);
+    assert_eq!(listed(plural_names, TaxonomyRead::Index), index_alone);
+    assert_eq!(listed(plural_names, TaxonomyRead::Names), in_dir);
+    // The working directory's name was read and passed; `dir`'s was found, and the data file
+    // beside it was not read.
+    assert_eq!(
+        not_a_file(search_use, TaxonomyRead::Names),
+        [true, false, false]
+    );
+
+    // A widened taxonomy filter looks for `taxonomy4blast.sqlite3` the same way; with
+    // `-no_taxid_expansion` it does not.
+    std::fs::write(dir.join("taxonomy4blast.sqlite3"), [0u8; 32]).unwrap();
+    let mut with_tree = in_dir.clone();
+    with_tree.extend([
+        at(&cwd, "taxonomy4blast.sqlite3"),
+        at(&dir, "taxonomy4blast.sqlite3"),
+    ]);
+    assert_eq!(listed(filtered, TaxonomyRead::Names), with_tree);
+    assert_eq!(listed(kept, TaxonomyRead::Names), in_dir);
+    assert_eq!(listed(no_db, TaxonomyRead::Names), in_dir);
+    // The filter is made before the run reads the database and whatever its report (R-D35r1a
+    // M2): the tree without the names.
+    assert_eq!(
+        listed(filtered, TaxonomyRead::None),
+        vec![
+            at(&cwd, "taxonomy4blast.sqlite3"),
+            at(&dir, "taxonomy4blast.sqlite3"),
+        ]
+    );
+
+    // A database in the working directory hides `dir`'s: the run looks no further, and a name
+    // in `dir` is not one that it reads.
+    std::fs::write(cwd.join("taxdb.bti"), [0u8; 32]).unwrap();
+    assert_eq!(
+        listed(search_use, TaxonomyRead::Names),
+        vec![at(&cwd, "taxdb.bti"), at(&cwd, "taxdb.btd")]
     );
 }
 

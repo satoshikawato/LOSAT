@@ -1,0 +1,587 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: a0; a1
+           4 sequences; 410 total letters
+
+Results from round 1
+
+
+Query= q0
+
+Length=90
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001 t                                                            200     1e-73
+BBB00002.1 other                                                      199     9e-73
+BBB00001.1 other                                                      180     4e-65
+AAA00001 t                                                            122     4e-43
+
+
+>AAA00001 t
+Length=90
+
+ Score = 200 bits (509),  Expect = 1e-73
+ Identities = 86/90 (96%), Positives = 86/90 (96%), Gaps = 0/90 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKC  60
+           WEFRWRQATFVGT  NPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVA RMKC
+Sbjct  1   WEFRWRQATFVGTNMNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAFRMKC  60
+
+Query  61  YIWVVCEHHRTDCFQQEAMDWSRTVTYGWQ  90
+           YIWVVCEHHRTD FQQEAMDWSRTVTYGWQ
+Sbjct  61  YIWVVCEHHRTDPFQQEAMDWSRTVTYGWQ  90
+
+
+>BBB00002.1 other
+Length=130
+
+ Score = 199 bits (507),  Expect = 9e-73
+ Identities = 84/90 (93%), Positives = 85/90 (94%), Gaps = 0/90 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKC  60
+           WEFRWR ATFV TYFNPYPLANCIMDQEW FFCFRPP+KRPYDLSMWVWE FVVAHRMKC
+Sbjct  1   WEFRWRYATFVMTYFNPYPLANCIMDQEWFFFCFRPPMKRPYDLSMWVWEEFVVAHRMKC  60
+
+Query  61  YIWVVCEHHRTDCFQQEAMDWSRTVTYGWQ  90
+           YIWVVCEHHR DCFQQEAMDWSRTVTYGWQ
+Sbjct  61  YIWVVCEHHRDDCFQQEAMDWSRTVTYGWQ  90
+
+
+>BBB00001.1 other
+Length=130
+
+ Score = 180 bits (457),  Expect = 4e-65
+ Identities = 78/88 (89%), Positives = 79/88 (90%), Gaps = 0/88 (0%)
+
+Query  3   FRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYI  62
+           FRWRQATFVGT FNPYPLANCI+DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMK Y 
+Sbjct  3   FRWRQATFVGTEFNPYPLANCIIDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKWYE  62
+
+Query  63  WVVCEHHRTDCFQQEAMDWSRTVTYGWQ  90
+           WVVCEHHR DCFQQE MDW   VTYG Q
+Sbjct  63  WVVCEHHRMDCFQQEDMDWPNCVTYGLQ  90
+
+
+>AAA00001 t
+Length=90
+
+ Score = 122 bits (307),  Expect = 4e-43
+ Identities = 48/50 (96%), Positives = 48/50 (96%), Gaps = 0/50 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           WEFRWRQATFVGT  NPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  1   WEFRWRQATFVGTNMNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+
+Lambda      K        H        a         alpha
+   0.332    0.141    0.571    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 24336
+Results from round 2
+
+
+Query= q0
+
+Length=90
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+BBB00002.1 other                                                      215     6e-79
+AAA00001 t                                                            214     6e-79
+BBB00001.1 other                                                      206     3e-75
+AAA00001 t                                                            127     6e-45
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>BBB00002.1 other
+Length=130
+
+ Score = 215 bits (548),  Expect = 6e-79
+ Identities = 84/90 (93%), Positives = 85/90 (94%), Gaps = 0/90 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKC  60
+           WEFRWR ATFV TYFNPYPLANCIMDQEW FFCFRPP+KRPYDLSMWVWE FVVAHRMKC
+Sbjct  1   WEFRWRYATFVMTYFNPYPLANCIMDQEWFFFCFRPPMKRPYDLSMWVWEEFVVAHRMKC  60
+
+Query  61  YIWVVCEHHRTDCFQQEAMDWSRTVTYGWQ  90
+           YIWVVCEHHR DCFQQEAMDWSRTVTYGWQ
+Sbjct  61  YIWVVCEHHRDDCFQQEAMDWSRTVTYGWQ  90
+
+
+>AAA00001 t
+Length=90
+
+ Score = 214 bits (544),  Expect = 6e-79
+ Identities = 86/90 (96%), Positives = 86/90 (96%), Gaps = 0/90 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKC  60
+           WEFRWRQATFVGT  NPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVA RMKC
+Sbjct  1   WEFRWRQATFVGTNMNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAFRMKC  60
+
+Query  61  YIWVVCEHHRTDCFQQEAMDWSRTVTYGWQ  90
+           YIWVVCEHHRTD FQQEAMDWSRTVTYGWQ
+Sbjct  61  YIWVVCEHHRTDPFQQEAMDWSRTVTYGWQ  90
+
+
+>BBB00001.1 other
+Length=130
+
+ Score = 206 bits (524),  Expect = 3e-75
+ Identities = 78/88 (89%), Positives = 79/88 (90%), Gaps = 0/88 (0%)
+
+Query  3   FRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYI  62
+           FRWRQATFVGT FNPYPLANCI+DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMK Y 
+Sbjct  3   FRWRQATFVGTEFNPYPLANCIIDQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKWYE  62
+
+Query  63  WVVCEHHRTDCFQQEAMDWSRTVTYGWQ  90
+           WVVCEHHR DCFQQE MDW   VTYG Q
+Sbjct  63  WVVCEHHRMDCFQQEDMDWPNCVTYGLQ  90
+
+
+>AAA00001 t
+Length=90
+
+ Score = 127 bits (319),  Expect = 6e-45
+ Identities = 48/50 (96%), Positives = 48/50 (96%), Gaps = 0/50 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           WEFRWRQATFVGT  NPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  1   WEFRWRQATFVGTNMNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+
+Lambda      K        H        a         alpha
+   0.320    0.144    0.570    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0441    0.140     1.90     42.6     43.6 
+
+Effective search space used: 24336
+
+Search has CONVERGED!
+Results from round 1
+
+
+Query= q1
+
+Length=65
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001 t                                                            148     2e-53
+BBB00002.1 other                                                      147     1e-52
+BBB00001.1 other                                                      134     4e-47
+AAA00001 t                                                            65.1    1e-20
+
+
+>AAA00001 t
+Length=90
+
+ Score = 148 bits (374),  Expect = 2e-53
+ Identities = 63/65 (97%), Positives = 63/65 (97%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEWGFFCFRPPVKRPYDLSMWVWEAFVVA RMKCYIWVVCEHHRTD FQQEAMDWSRTV
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAFRMKCYIWVVCEHHRTDPFQQEAMDWSRTV  85
+
+Query  61  TYGWQ  65
+           TYGWQ
+Sbjct  86  TYGWQ  90
+
+
+>BBB00002.1 other
+Length=130
+
+ Score = 147 bits (372),  Expect = 1e-52
+ Identities = 61/65 (94%), Positives = 62/65 (95%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEW FFCFRPP+KRPYDLSMWVWE FVVAHRMKCYIWVVCEHHR DCFQQEAMDWSRTV
+Sbjct  26  DQEWFFFCFRPPMKRPYDLSMWVWEEFVVAHRMKCYIWVVCEHHRDDCFQQEAMDWSRTV  85
+
+Query  61  TYGWQ  65
+           TYGWQ
+Sbjct  86  TYGWQ  90
+
+
+>BBB00001.1 other
+Length=130
+
+ Score = 134 bits (336),  Expect = 4e-47
+ Identities = 57/65 (88%), Positives = 57/65 (88%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMK Y WVVCEHHR DCFQQE MDW   V
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKWYEWVVCEHHRMDCFQQEDMDWPNCV  85
+
+Query  61  TYGWQ  65
+           TYG Q
+Sbjct  86  TYGLQ  90
+
+
+>AAA00001 t
+Length=90
+
+ Score = 65.1 bits (157),  Expect = 1e-20
+ Identities = 25/25 (100%), Positives = 25/25 (100%), Gaps = 0/25 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWE  25
+           DQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+
+Lambda      K        H        a         alpha
+   0.331    0.140    0.570    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 16954
+Results from round 2
+
+
+Query= q1
+
+Length=65
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001 t                                                            156     2e-56
+BBB00002.1 other                                                      155     1e-55
+BBB00001.1 other                                                      140     7e-50
+AAA00001 t                                                            68.8    3e-22
+
+
+>AAA00001 t
+Length=90
+
+ Score = 156 bits (394),  Expect = 2e-56
+ Identities = 63/65 (97%), Positives = 63/65 (97%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEWGFFCFRPPVKRPYDLSMWVWEAFVVA RMKCYIWVVCEHHRTD FQQEAMDWSRTV
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAFRMKCYIWVVCEHHRTDPFQQEAMDWSRTV  85
+
+Query  61  TYGWQ  65
+           TYGWQ
+Sbjct  86  TYGWQ  90
+
+
+>BBB00002.1 other
+Length=130
+
+ Score = 155 bits (392),  Expect = 1e-55
+ Identities = 61/65 (94%), Positives = 62/65 (95%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEW FFCFRPP+KRPYDLSMWVWE FVVAHRMKCYIWVVCEHHR DCFQQEAMDWSRTV
+Sbjct  26  DQEWFFFCFRPPMKRPYDLSMWVWEEFVVAHRMKCYIWVVCEHHRDDCFQQEAMDWSRTV  85
+
+Query  61  TYGWQ  65
+           TYGWQ
+Sbjct  86  TYGWQ  90
+
+
+>BBB00001.1 other
+Length=130
+
+ Score = 140 bits (354),  Expect = 7e-50
+ Identities = 57/65 (88%), Positives = 57/65 (88%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMK Y WVVCEHHR DCFQQE MDW   V
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKWYEWVVCEHHRMDCFQQEDMDWPNCV  85
+
+Query  61  TYGWQ  65
+           TYG Q
+Sbjct  86  TYGLQ  90
+
+
+>AAA00001 t
+Length=90
+
+ Score = 68.8 bits (167),  Expect = 3e-22
+ Identities = 25/25 (100%), Positives = 25/25 (100%), Gaps = 0/25 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWE  25
+           DQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+
+Lambda      K        H        a         alpha
+   0.322    0.146    0.600    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0448    0.140     1.90     42.6     43.6 
+
+Effective search space used: 16954
+Results from round 3
+
+
+Query= q1
+
+Length=65
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+AAA00001 t                                                            162     9e-59
+
+Sequences not found previously or not previously below threshold:
+
+BBB00002.1 other                                                      153     5e-55
+BBB00001.1 other                                                      139     3e-49
+
+
+>AAA00001 t
+Length=90
+
+ Score = 162 bits (409),  Expect = 9e-59
+ Identities = 63/65 (97%), Positives = 63/65 (97%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEWGFFCFRPPVKRPYDLSMWVWEAFVVA RMKCYIWVVCEHHRTD FQQEAMDWSRTV
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAFRMKCYIWVVCEHHRTDPFQQEAMDWSRTV  85
+
+Query  61  TYGWQ  65
+           TYGWQ
+Sbjct  86  TYGWQ  90
+
+
+>BBB00002.1 other
+Length=130
+
+ Score = 153 bits (388),  Expect = 5e-55
+ Identities = 61/65 (94%), Positives = 62/65 (95%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEW FFCFRPP+KRPYDLSMWVWE FVVAHRMKCYIWVVCEHHR DCFQQEAMDWSRTV
+Sbjct  26  DQEWFFFCFRPPMKRPYDLSMWVWEEFVVAHRMKCYIWVVCEHHRDDCFQQEAMDWSRTV  85
+
+Query  61  TYGWQ  65
+           TYGWQ
+Sbjct  86  TYGWQ  90
+
+
+>BBB00001.1 other
+Length=130
+
+ Score = 139 bits (350),  Expect = 3e-49
+ Identities = 57/65 (88%), Positives = 57/65 (88%), Gaps = 0/65 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKCYIWVVCEHHRTDCFQQEAMDWSRTV  60
+           DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMK Y WVVCEHHR DCFQQE MDW   V
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWEAFVVAHRMKWYEWVVCEHHRMDCFQQEDMDWPNCV  85
+
+Query  61  TYGWQ  65
+           TYG Q
+Sbjct  86  TYGLQ  90
+
+
+>AAA00001 t
+Length=90
+
+ Score = 68.8 bits (167),  Expect = 3e-22
+ Identities = 25/25 (100%), Positives = 25/25 (100%), Gaps = 0/25 (0%)
+
+Query  1   DQEWGFFCFRPPVKRPYDLSMWVWE  25
+           DQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  26  DQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.147    0.589    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0449    0.140     1.90     42.6     43.6 
+
+Effective search space used: 16954
+
+Search has CONVERGED!
+Results from round 1
+
+
+Query= q2
+
+Length=50
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001 t                                                            122     7e-44
+BBB00002.1 other                                                      112     7e-39
+BBB00001.1 other                                                      111     1e-38
+
+
+>AAA00001 t
+Length=90
+
+ Score = 122 bits (307),  Expect = 7e-44
+ Identities = 48/50 (96%), Positives = 48/50 (96%), Gaps = 0/50 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           WEFRWRQATFVGT  NPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  1   WEFRWRQATFVGTNMNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+ Score = 117 bits (292),  Expect = 3e-41
+ Identities = 48/50 (96%), Positives = 48/50 (96%), Gaps = 0/50 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           WEFRWRQATFVGT  NPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  1   WEFRWRQATFVGTNMNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+>BBB00002.1 other
+Length=130
+
+ Score = 112 bits (280),  Expect = 7e-39
+ Identities = 46/50 (92%), Positives = 47/50 (94%), Gaps = 0/50 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           WEFRWR ATFV TYFNPYPLANCIMDQEW FFCFRPP+KRPYDLSMWVWE
+Sbjct  1   WEFRWRYATFVMTYFNPYPLANCIMDQEWFFFCFRPPMKRPYDLSMWVWE  50
+
+
+>BBB00001.1 other
+Length=130
+
+ Score = 111 bits (278),  Expect = 1e-38
+ Identities = 46/48 (96%), Positives = 47/48 (98%), Gaps = 0/48 (0%)
+
+Query  3   FRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           FRWRQATFVGT FNPYPLANCI+DQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  3   FRWRQATFVGTEFNPYPLANCIIDQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+
+Lambda      K        H        a         alpha
+   0.331    0.146    0.601    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 12744
+Results from round 2
+
+
+Query= q2
+
+Length=50
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001 t                                                            130     1e-46
+BBB00002.1 other                                                      118     2e-41
+BBB00001.1 other                                                      118     3e-41
+
+
+>AAA00001 t
+Length=90
+
+ Score = 130 bits (326),  Expect = 1e-46
+ Identities = 48/50 (96%), Positives = 48/50 (96%), Gaps = 0/50 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           WEFRWRQATFVGT  NPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  1   WEFRWRQATFVGTNMNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+ Score = 123 bits (310),  Expect = 6e-44
+ Identities = 48/50 (96%), Positives = 48/50 (96%), Gaps = 0/50 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           WEFRWRQATFVGT  NPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  1   WEFRWRQATFVGTNMNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+>BBB00002.1 other
+Length=130
+
+ Score = 118 bits (297),  Expect = 2e-41
+ Identities = 46/50 (92%), Positives = 47/50 (94%), Gaps = 0/50 (0%)
+
+Query  1   WEFRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           WEFRWR ATFV TYFNPYPLANCIMDQEW FFCFRPP+KRPYDLSMWVWE
+Sbjct  1   WEFRWRYATFVMTYFNPYPLANCIMDQEWFFFCFRPPMKRPYDLSMWVWE  50
+
+
+>BBB00001.1 other
+Length=130
+
+ Score = 118 bits (296),  Expect = 3e-41
+ Identities = 46/48 (96%), Positives = 47/48 (98%), Gaps = 0/48 (0%)
+
+Query  3   FRWRQATFVGTYFNPYPLANCIMDQEWGFFCFRPPVKRPYDLSMWVWE  50
+           FRWRQATFVGT FNPYPLANCI+DQEWGFFCFRPPVKRPYDLSMWVWE
+Sbjct  3   FRWRQATFVGTEFNPYPLANCIIDQEWGFFCFRPPVKRPYDLSMWVWE  50
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.150    0.624    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0459    0.140     1.90     42.6     43.6 
+
+Effective search space used: 12744
+
+Search has CONVERGED!
+
+
+  Database: a0
+    Posted date:  Dec 28, 2026  4:18 PM
+  Number of letters in database: 220
+  Number of sequences in database:  2
+
+  Database: a1
+    Posted date:  Dec 28, 2026  4:18 PM
+  Number of letters in database: 190
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

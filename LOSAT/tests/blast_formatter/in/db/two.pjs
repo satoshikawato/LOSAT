@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "two",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "two",
+  "number-of-letters": 320,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-26T09:40:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49837,
+  "bytes-to-cache": 419,
+  "files": [
+    "two.pdb",
+    "two.phr",
+    "two.pin",
+    "two.pog",
+    "two.pos",
+    "two.pot",
+    "two.psq",
+    "two.ptf",
+    "two.pto"
+  ]
+}

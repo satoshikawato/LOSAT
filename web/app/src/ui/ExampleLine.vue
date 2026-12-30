@@ -8,7 +8,7 @@
 // behind "?" (stop-describing-ui). A set that loads, or that cannot, is told to a screen reader
 // (WA2-AX-03), and a button that cannot be pressed for a while is marked aria-disabled, so that it
 // keeps the focus (WA2-AX-04).
-import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { ProgramId } from 'losat/domain';
 import { failedSentence, type ExampleLoader } from '../application/examples';
 import {
@@ -27,6 +27,7 @@ import { announce } from './announcer';
 import { formatBytes } from './format';
 import HelpTip from './HelpTip.vue';
 import LosatLoader from './LosatLoader.vue';
+import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
 const props = defineProps<{
@@ -79,10 +80,12 @@ function querySources(sources: readonly string[]): string {
  */
 const lookedUp = (set: ExampleSet) => set.kind === 'bundled' || state.value.saved[set.id] !== undefined;
 /**
- * This tab's Delete of the set's copy runs: the copy in the state is the one before the Delete, which the line neither
- * opens nor offers (Save, Delete) until the store has answered (review r3 L2 of #2023; dev said "Opening the saved copy…"
- * of it when the set was pressed meanwhile). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting
- * the saved copy…" with Cancel, which stopped the press but not the Delete (review r4 L1 of #2023).
+ * A Delete of the set's copy runs, this tab's or another tab's that holds the copy: the copy in the state is the one before
+ * the Delete, which the line neither opens nor offers (Save, Delete) until the store has answered, or for another tab's
+ * Delete until the copy was read again after it (review r3 L2 of #2023; dev said "Opening the saved copy…" of it when the
+ * set was pressed meanwhile; for another tab's Delete, WUX-WMF-XTAB). The set's button cannot be pressed meanwhile:
+ * pressed, it showed "Deleting the saved copy…" with Cancel, which stopped the press but not the Delete (review r4 L1 of
+ * #2023).
  */
 const deleting = (set: ExampleSet) => set.kind === 'download' && state.value.deleting[set.id] === true;
 /** The row shows the storage's answer for the set: looked up, and no Delete of it running. */
@@ -93,7 +96,7 @@ const answered = (set: ExampleSet) => lookedUp(set) && !deleting(set);
  * said only of a copy that the line knows is there: on dev, a set pressed with nothing saved said it too (round 3 of #2023).
  */
 const LOOKING = 'Looking for a saved copy…';
-/** The words while this tab's Delete removes the copy, until which the set's button cannot be pressed (pressable). */
+/** The words while a Delete removes the copy (this tab's or another's), until which the set's button cannot be pressed (pressable). */
 const DELETING = 'Deleting the saved copy…';
 
 /** The sentence beside a set's button. */
@@ -192,7 +195,7 @@ function keepButton(id: ExampleId, element: unknown): void {
   if (element instanceof HTMLButtonElement) buttons[id] = element;
   else delete buttons[id];
 }
-/** Whether the set's button can be pressed: not while its load runs, nor while this tab's Delete removes its copy. */
+/** Whether the set's button can be pressed: not while its load runs, nor while a Delete (this tab's or another's) removes its copy. */
 const pressable = (set: ExampleSet) => !busy(set) && !deleting(set);
 function press(set: ExampleSet): void {
   if (pressable(set)) props.examples.load(set.id);
@@ -202,16 +205,10 @@ function press(set: ExampleSet): void {
  * Cancel leaves when the load ends (pressed, or the load done), and Save / Delete when the copy is
  * deleted: the focus on one of them goes back to its set's button, not to the page's body (WA2-AX-04).
  */
-let focusedSet: string | undefined;
-onBeforeUpdate(() => {
-  const row = document.activeElement?.closest<HTMLElement>('[data-example-set]');
-  focusedSet = row?.dataset['exampleSet'];
-});
-onUpdated(() => {
-  const active = document.activeElement;
-  if (focusedSet !== undefined && (active === null || active === document.body)) buttons[focusedSet as ExampleId]?.focus();
-  focusedSet = undefined;
-});
+useKeepFocus(
+  (focus) => focus.closest<HTMLElement>('[data-example-set]')?.dataset['exampleSet'] as ExampleId | undefined,
+  (set) => buttons[set]?.focus(),
+);
 function save(set: DownloadExample): void {
   if (state.value.copying !== set.id) props.examples.saveCopy(set.id);
 }

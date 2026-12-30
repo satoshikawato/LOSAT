@@ -140,6 +140,7 @@ describe('a form with options and no input', () => {
     ['a master sequence of the alignment', ({ queryFile }) => ({ queryFile: { ...queryFile, msaMasterIdx: '2' } })],
     ['an ignored master sequence', ({ queryFile }) => ({ queryFile: { ...queryFile, ignoreMsaMaster: true } })],
     ['a filter of the database', ({ database }) => ({ database: { ...database, filterValues: { '-taxids': '9606' } } })],
+    ['a list file to choose again', ({ database }) => ({ database: { ...database, filterFilesAsked: { '-taxidlist': 'taxa.txt' } } })],
   ])('has work open for a new version, and no leave guard: %s', (_, change) => {
     const draft = new Store<DraftState>(newForm());
     const { page, state } = setup({ draft });
@@ -172,6 +173,15 @@ describe('a form with options and no input', () => {
     expect(state().workOpen).toBe(true);
     expect(page.guard).toBe(false);
   });
+});
+
+it('the self-test on the engine is work open for a new version, without a leave guard and without the screen', () => {
+  const { page, runs, state } = setup();
+  runs.set({ runs: [], selfTest: 'preparing' });
+  expect(state()).toMatchObject({ selfTest: true, workOpen: true, busy: false, wakeLock: 'off' });
+  expect(page.guard).toBe(false);
+  runs.set({ runs: [], selfTest: undefined });
+  expect(state()).toMatchObject({ selfTest: false, workOpen: false });
 });
 
 describe('leave guard', () => {

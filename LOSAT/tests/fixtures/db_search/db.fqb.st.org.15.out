@@ -1,0 +1,76 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "psiblast",
+      "version": "PSIBLAST 2.17.0+",
+      "reference": "Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST protein database searches with composition-based statistics and other refinements\", Nucleic Acids Res. 29:2994-3005.",
+      "search_target": {
+        "db": "tests/db_search/paja"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "P69905.2",
+              "query_title": "hemoglobin alpha [Homo sapiens]",
+              "query_len": 30,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "gnl|BL_ORD_ID|12",
+                      "accession": "12",
+                      "title": "BDT63510.1 wsv045-like protein [Pasiphaea japonica whispovirus]"
+                    }
+                  ],
+                  "len": 826,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 16.9026,
+                      "score": 32,
+                      "evalue": 3.66201,
+                      "identity": 7,
+                      "positive": 9,
+                      "query_from": 3,
+                      "query_to": 20,
+                      "hit_from": 639,
+                      "hit_to": 656,
+                      "align_len": 18,
+                      "gaps": 0,
+                      "qseq": "LSPADKTNVKAAWGKVGA",
+                      "hseq": "LSDRGKASLDEMISKVGA",
+                      "midline": "LS   K ++     KVGA"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 86,
+                "db_len": 66738,
+                "hsp_len": 5,
+                "eff_space": 1657700,
+                "kappa": 0.0428502066404726,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "P69905 hemoglobin alpha [.. :  P69905 hemoglobin alpha [.. : Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics "
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

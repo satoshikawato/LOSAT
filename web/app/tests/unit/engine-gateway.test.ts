@@ -4,6 +4,7 @@
 // runs in the browsers (tests/e2e/engine.spec.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type EngineAssets, type LifeLocks, type WasmEngineOptions } from 'losat';
+import { recordKeys } from 'losat/domain';
 import {
   InputMismatchError,
   RunCancelledError,
@@ -116,7 +117,7 @@ function setup(renewal?: { maxRuns?: number; highWaterBytes?: number }, extra: P
 }
 
 function request(runId: string, threads: number | 'auto' = 1): EngineRunRequest {
-  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
+  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: recordKeys([{ id: 's', length: 1 }]) };
   return { runId, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'], query: input, subject: input, requestedThreads: threads };
 }
 
@@ -384,6 +385,22 @@ describe('WasmEngine', () => {
     keeper.close();
   });
 
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the worker never answers a command that it could not read, and the page never got an
+  // answer that it could not read: the search waited for good. `unread` names no generation: it may have been `init`.
+  it.each([
+    ['command the worker could not read', 'to', (worker: FakeWorker) => worker.send({ type: 'unread' })],
+    ['answer the page could not read (Chromium)', 'from', (worker: FakeWorker) => worker.send(null as unknown as EngineEvent)],
+    ['answer the page could not read (WebKit)', 'from', (worker: FakeWorker) => worker.onmessageerror!()],
+  ])('fails a search whose %s, and starts another worker for the next', async (_what, way, lose) => {
+    const { engine, workers } = setup();
+    const run = engine.run(request('r1'), output(), () => undefined);
+    const worker = await posted(() => workers[0], 1);
+    lose(worker);
+    await expect(run).rejects.toThrow(`The browser could not pass a message ${way} the part of LOSAT that runs searches, which can happen when memory runs out`);
+    void engine.run(request('r2'), output(), () => undefined).catch(() => undefined);
+    await posted(() => workers[1], 1);
+  });
+
   it('a thread fault during a threaded search ends the worker once the keeper grew the memory', async () => {
     const { engine, workers } = setup();
     const run = engine.run(request('r1', 4), output(), () => undefined);
@@ -579,9 +596,24 @@ describe('WasmEngine', () => {
     const postedRun = worker.posted.find((m) => m.type === 'run')!;
     expect(postedRun.type === 'run' && postedRun.query?.assembled).toBe(true);
     expect(postedRun.type === 'run' && postedRun.subject?.assembled).toBeUndefined();
-    const readRecords = { query: [{ id: 'q1', length: 120 }] };
+    const readRecords = { query: recordKeys([{ id: 'q1', length: 120 }]) };
     worker.send({ type: 'done', generation: 1, runId: 'r1', ok: true, result: { ...RESULT, readRecords } });
     expect((await run).readRecords).toEqual(readRecords);
+  });
+
+  it('posts the run\'s BLASTDB with its files, and none for a run without one', async () => {
+    const { engine, workers } = setup();
+    const base = request('r1');
+    const run = engine.run({ ...base, blastdb: 'nucdb' }, output(), () => undefined);
+    const worker = await posted(() => workers[0], 1);
+    expect(worker.runs[0]!.blastdb).toBe('nucdb');
+    worker.send({ type: 'done', generation: 1, runId: 'r1', ok: true, result: RESULT });
+    await run;
+    const next = engine.run(request('r2'), output(), () => undefined);
+    await posted(() => workers[0], 2);
+    expect(worker.runs[1]).not.toHaveProperty('blastdb');
+    worker.send({ type: 'done', generation: 1, runId: 'r2', ok: true, result: RESULT });
+    await next;
   });
 
   it('ends the runtime after an error that stopped the instance', async () => {
@@ -790,7 +822,7 @@ describe('WasmEngine', () => {
     const run = engine.run(request('r1'), output(received), () => undefined);
     const worker = await posted(() => workers[0], 1);
     const chunk: RunOutputMessage = { type: 'chunk', stream: 1, bytes: new Uint8Array([1, 2, 3]) };
-    const end: RunOutputMessage = { type: 'end', chunks: 1, bytes: 3 };
+    const end: RunOutputMessage = { type: 'end', chunks: 1, bytes: 3, discards: 0 };
     worker.send({ type: 'output', generation: 1, runId: 'r1', message: chunk });
     worker.send({ type: 'output', generation: 1, runId: 'other', message: chunk });
     worker.send({ type: 'output', generation: 1, runId: 'r1', message: end });

@@ -121,6 +121,12 @@ impl std::error::Error for ReadError {}
 pub trait ReadAt {
     /// Total length in bytes.
     fn len(&self) -> u64;
+    /// The end of the bytes that [`ReadAt::read_exact_at`] gives: [`ReadAt::len`], or for a file
+    /// that NCBI maps whole the end of its last page, where the bytes after the file's end read
+    /// as zeros (`file::DbFile::readable_len`, `file::DbFile::open_memory_file`).
+    fn readable_len(&self) -> u64 {
+        self.len()
+    }
     /// Fill `buf` from `offset`; `Err`: [`ReadError::Format`] when the range is not inside the
     /// source, [`ReadError::Unreadable`] when the system does not give the bytes.
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), ReadError>;
@@ -159,6 +165,9 @@ impl ReadAt for Vec<u8> {
 impl ReadAt for super::file::DbFile {
     fn len(&self) -> u64 {
         super::file::DbFile::len(self)
+    }
+    fn readable_len(&self) -> u64 {
+        super::file::DbFile::readable_len(self)
     }
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), ReadError> {
         super::file::DbFile::read_exact_at(self, buf, offset).map_err(|error| match error {

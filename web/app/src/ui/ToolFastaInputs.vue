@@ -9,6 +9,7 @@ import type { FastaInputForm, FastaInputState } from '../application/fasta-tool-
 import { formatBytes } from './format';
 import LosatLoader from './LosatLoader.vue';
 import OptionName from './OptionName.vue';
+import { inListRow, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{
   draft: FastaInputForm;
@@ -20,6 +21,21 @@ const props = defineProps<{
 const fastaInput = ref<HTMLInputElement | null>(null);
 const inFilesInput = ref<HTMLInputElement | null>(null);
 const inFolderInput = ref<HTMLInputElement | null>(null);
+const fastaBox = ref<HTMLTextAreaElement | null>(null);
+const pasteTools = ref<HTMLElement | null>(null);
+const openFasta = ref<HTMLButtonElement | null>(null);
+const fastaList = ref<HTMLElement | null>(null);
+
+/**
+ * Clear goes as it empties the box, and a file's Remove with its row: the focus on Clear goes to the box, and on a
+ * Remove to the Remove of the file now in its place, else of the last file, else to Open FASTA files…, and not to the
+ * page's body (WA2-AX-04).
+ */
+const inFiles = inListRow(fastaList, 'button', () => openFasta.value);
+useKeepFocus(
+  (focus) => (pasteTools.value?.contains(focus) === true ? () => fastaBox.value : inFiles(focus)),
+  (target) => target()?.focus(),
+);
 
 const usesFasta = computed(() => props.draft.usesFastaBox(props.state));
 /**
@@ -56,6 +72,7 @@ function onInFiles(event: Event): void {
       <div class="param-control fill">
         <textarea
           :id="`${prefix}-fasta-input`"
+          ref="fastaBox"
           rows="5"
           spellcheck="false"
           placeholder="Enter FASTA sequences"
@@ -63,7 +80,7 @@ function onInFiles(event: Event): void {
           :data-testid="`${prefix}-fasta-input`"
           @input="draft.setFastaPaste(($event.target as HTMLTextAreaElement).value)"
         />
-        <div v-if="state.fastaPaste !== ''" class="wm-paste-tools">
+        <div v-if="state.fastaPaste !== ''" ref="pasteTools" class="wm-paste-tools">
           <button type="button" class="link" :data-testid="`${prefix}-fasta-clear`" @click="draft.setFastaPaste('')">Clear</button>
         </div>
       </div>
@@ -72,7 +89,7 @@ function onInFiles(event: Event): void {
     <div class="param-row">
       <span class="param-label">Or, upload files</span>
       <div class="param-control dropzone">
-        <button type="button" :data-testid="`${prefix}-open-fasta`" @click="fastaInput?.click()">Open FASTA files…</button>
+        <button ref="openFasta" type="button" :data-testid="`${prefix}-open-fasta`" @click="fastaInput?.click()">Open FASTA files…</button>
         <input
           ref="fastaInput"
           class="visually-hidden"
@@ -88,7 +105,7 @@ function onInFiles(event: Event): void {
       </div>
     </div>
 
-    <ul v-if="state.fastaFiles.length > 0" class="sources" :data-testid="`${prefix}-fasta-list`">
+    <ul v-if="state.fastaFiles.length > 0" ref="fastaList" class="sources" :data-testid="`${prefix}-fasta-list`">
       <li v-for="(entry, index) in state.fastaFiles" :key="entry.key" class="source" :data-status="entry.status">
         <div class="source-head">
           <strong class="source-name" :data-testid="`${prefix}-fasta-name-${index}`">{{ entry.name }}</strong>

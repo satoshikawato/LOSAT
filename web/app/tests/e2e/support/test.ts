@@ -19,11 +19,17 @@
 // test closes itself in a `finally` when it fails other than by running out of its time (watchStalledTest names
 // them). A stall of a page's call, as press-stays.spec.ts:180's on CI, otherwise said only "Test
 // timeout of 120000ms exceeded". stalled-test.spec.ts fails where a test runs without the fixture.
-import { test as base } from '@playwright/test';
+import { test as base, type TestInfo } from '@playwright/test';
 import { RENAMED_NAMES_FILE, renameUnuploadable } from './artifact-names';
 import { watchStalledTest } from './browser-threads';
 
-export const test = base.extend<{ stalledTest: void; uploadableOutputs: void }>({
+/**
+ * Per test, from the setup of the `ownTime` fixture (before the first beforeEach hook) to its teardown: whether the test's
+ * function has ended. The test's own time runs from that setup to that end, and withStepTime changes its limit alone.
+ */
+const functionEnded = new WeakMap<TestInfo, () => boolean>();
+
+export const test = base.extend<{ stalledTest: void; uploadableOutputs: void; ownTime: void }>({
   context: async ({ context, browserName }, use) => {
     if (browserName === 'webkit') await context.addInitScript(standInWakeLock);
     await use(context);
@@ -50,7 +56,97 @@ export const test = base.extend<{ stalledTest: void; uploadableOutputs: void }>(
     // test's time must not skip the renaming. A worker that dies skips it: global-teardown.ts.
     { auto: true, timeout: 0 },
   ],
+  // The last of the automatic fixtures, so that the setup and teardown of the two above, which have limits of their own,
+  // fall outside it. withStepTime cannot tell the setup of a fixture with a limit of its own set up after it (none of the
+  // e2e tests' fixtures with one runs its helpers) from the test's own time.
+  ownTime: [
+    async ({}, use, testInfo) => {
+      // Playwright sets `duration` when the test's function ends, to the whole milliseconds of the test's own time. Its
+      // value cannot say that the function has ended: zero before, it stays zero for a test whose own time took less than
+      // a millisecond (a step-time.spec.ts test in WebKit). Its setting says it.
+      let duration = testInfo.duration;
+      let ended = false;
+      Object.defineProperty(testInfo, 'duration', {
+        configurable: true,
+        enumerable: true,
+        get: () => duration,
+        set: (value: number) => {
+          duration = value;
+          ended = true;
+        },
+      });
+      functionEnded.set(testInfo, () => ended);
+      try {
+        await use();
+      } finally {
+        functionEnded.delete(testInfo);
+      }
+    },
+    { auto: true },
+  ],
 });
+
+/** Per test: the limit that withStepTime last set, and how many times the test has set its limit itself since. */
+const stepLimits = new WeakMap<TestInfo, { limit: number; settings: number }>();
+
+/**
+ * Whether the test's own time runs: its beforeEach hooks, its function, and the setup of its fixtures. Playwright's
+ * `testInfo.timeout` reads the limit of that time, but `setTimeout` sets the limit of whatever runs: a beforeAll or
+ * afterAll hook, the afterEach hooks and the fixtures' teardown (one limit, after the test), or a fixture with a limit
+ * of its own. The `ownTime` fixture says when the test's function has ended.
+ */
+function inOwnTime(info: TestInfo): boolean {
+  const ended = functionEnded.get(info);
+  return ended !== undefined && !ended();
+}
+
+/**
+ * Runs `step`, a wait inside the running test that bounds itself by `ms` and whose time follows the machine's load, with
+ * `ms` added to the test's time limit while it runs; once it has ended, the part of `ms` that it did not use is taken
+ * back. The step thus ends by its own bound, failing with its own name, and not by the test's limit; and the test's limit
+ * grows by the time the step took, so that the rest of it stays for what the test does in its own time (the browsers it
+ * starts, its pages), however many such steps it has. Each step adds its own time: a test that starts the application
+ * three times gets three starts' time, and steps that run at once (Promise.all) each add theirs. A test without a limit
+ * (0) keeps none.
+ *
+ * It runs in the test's own time alone (beforeEach, the test's function, a fixture's setup) and fails at once, before
+ * the step, elsewhere: in a beforeAll or afterAll hook, an afterEach hook, a fixture's teardown, or a test's function
+ * that goes on after the test has ended, where Playwright gives no way to read the limit that it would change. A limit
+ * that the test sets itself while a step waits (test.setTimeout, buildHarness) stays as the test set it: the steps that
+ * wait then take nothing back. Not told apart from the test's own time: the setup of a fixture with a time limit of its
+ * own (the `ownTime` fixture says which).
+ */
+export async function withStepTime<T>(ms: number, step: () => Promise<T>): Promise<T> {
+  const info = test.info();
+  if (!inOwnTime(info)) {
+    throw new Error(
+      `withStepTime(${ms}) runs in the test's own time (beforeEach, the test's function, a fixture's setup): here (a beforeAll, afterAll ` +
+        `or afterEach hook, a fixture's teardown, or the test's function after the test ended) Playwright gives no way to read the time ` +
+        `limit that it would add the step's time to`,
+    );
+  }
+  if (info.timeout === 0) return step();
+  const ledger = stepLimits.get(info) ?? { limit: Number.NaN, settings: 0 };
+  stepLimits.set(info, ledger);
+  // A limit other than the one that the steps left is one that the test has set itself.
+  const settingsSoFar = () => {
+    if (info.timeout !== ledger.limit) ledger.settings += 1;
+    return ledger.settings;
+  };
+  const settings = settingsSoFar();
+  const start = performance.now();
+  info.setTimeout(info.timeout + ms);
+  ledger.limit = info.timeout;
+  try {
+    return await step();
+  } finally {
+    const unused = Math.floor(ms - (performance.now() - start));
+    if (settingsSoFar() === settings && unused > 0 && inOwnTime(info)) {
+      info.setTimeout(info.timeout - unused);
+      ledger.limit = info.timeout;
+    }
+  }
+}
 
 /** A wake lock that the browser grants at once and that ends on release(), as WakeLockSentinel does. */
 export function standInWakeLock(): void {

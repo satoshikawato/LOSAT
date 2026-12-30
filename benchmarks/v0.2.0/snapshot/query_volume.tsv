@@ -1,0 +1,17 @@
+series	series_label	mode	case	n_queries	db_name	db_bytes	threads	cache	ncbi_status	losat_status	ncbi_wall_s	losat_wall_s	ncbi_rss_mib	losat_rss_mib	ncbi_anon_mib	losat_anon_mib	same_output	speedup	mem_share_pct	source	build
+D2_bp	blastp: human proteins vs Swiss-Prot	blastp	D2_bp_10	10	db_swissprot	365853647	16	warm	ok	ok	0.71610	0.30520	275.8672	17.0000	20.2695	10.2969	yes	2.3463	6.1624	n0_16t_scale	6739af03d
+D2_bp	blastp: human proteins vs Swiss-Prot	blastp	D2_bp_30	30	db_swissprot	365853647	16	warm	ok	ok	1.55890	0.67280	291.7695	19.0000	35.9727	13.0312	yes	2.3170	6.5120	n0_16t_scale	6739af03d
+D2_bp	blastp: human proteins vs Swiss-Prot	blastp	D2_bp_100	100	db_swissprot	365853647	16	warm	ok	ok	4.38530	1.66690	347.5156	23.0000	85.8984	19.1680	yes	2.6308	6.6184	n0_16t_scale	6739af03d
+D2_bp	blastp: human proteins vs Swiss-Prot	blastp	D2_bp_300	300	db_swissprot	365853647	16	warm	ok	ok	21.85900	6.85500	435.5938	60.8828	85.6250	56.1719	yes	3.1888	13.9770	n0_16t_scale	6739af03d
+D2_bp	blastp: human proteins vs Swiss-Prot	blastp	D2_bp_1k	1000	db_swissprot	365853647	16	warm	ok	ok	223.90840	59.55390	626.9961	237.6562	243.6836	231.2617	yes	3.7598	37.9039	n0_16t_scale	6739af03d
+D2_bp	blastp: human proteins vs Swiss-Prot	blastp	D2_bp_3k	3000	db_swissprot	365853647	16	warm	ok	ok	777.16880	236.39320	954.2578	620.0098	568.9902	612.9043	yes	3.2876	64.9730	n0_16t_scale	6739af03d
+D2_bp	blastp: human proteins vs Swiss-Prot	blastp	D2_bp_10k	10000	db_swissprot	365853647	16	warm	ok	ok	2844.70360	911.72290	1354.0039	2072.5195	971.8438	2066.5156	yes	3.1201	153.0660	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_1e3	1000	db_16s_all	15310946	16	warm	ok	ok	0.35060	0.02770	100.0469	28.4688	37.1250	24.2617	yes	12.6570	28.4554	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_3e3	3000	db_16s_all	15310946	16	warm	ok	ok	0.53990	0.04410	175.7188	50.7461	113.7656	41.6562	yes	12.2426	28.8792	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_1e4	10000	db_16s_all	15310946	16	warm	ok	ok	1.21580	0.08380	272.0430	60.4531	215.2578	55.7109	yes	14.5084	22.2219	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_3e4	30000	db_16s_all	15310946	16	warm	ok	ok	3.33790	0.22960	464.1914	142.2812	379.2305	135.6992	yes	14.5379	30.6514	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_1e5	100000	db_16s_all	15310946	16	warm	ok	ok	4.04620	0.98140	1073.9102	192.5352	1006.3750	179.4023	yes	4.1229	17.9284	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_3e5	300000	db_16s_all	15310946	16	warm	ok	ok	4.62430	2.23540	3056.0703	223.8320	2991.3867	215.8828	yes	2.0687	7.3242	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_1e6	1000000	db_16s_all	15310946	16	warm	ok	ok	14.64880	7.76340	5195.0703	290.2266	5102.1328	279.2383	yes	1.8869	5.5866	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_3e6	3000000	db_16s_all	15310946	16	warm	ok	ok	30.27970	22.69555	5487.7246	399.5312	5344.3711	392.5488	yes	1.3342	7.2805	n0_16t_scale	6739af03d
+D2_mb	megablast: short reads vs 16S rRNA	megablast	D2_mb_1e7	10000000	db_16s_all	15310946	16	warm	ok	ok	93.53960	75.54280	8818.2695	750.0859	8731.2422	743.3711	yes	1.2382	8.5060	n0_16t_scale	6739af03d

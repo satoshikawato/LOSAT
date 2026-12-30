@@ -409,14 +409,15 @@ fn a_refused_or_nucleotide_pssm_query_ends_where_ncbis_request_or_set_up_stops()
     }
 }
 
-// NCBI 2.17.0 (probe t.d22 of I-D48w6b1, line WQA D48, 2026-12-07; DECISIONS 153, row 22): the
-// query of `ps9_xml_dl_base.xml` without its title, a `prot` feature in its annotations, with
-// -outfmt 5. NCBI writes the request, then searches and names the query after the feature in its
-// XML report (status 0); LOSAT writes the same request and ends with its refusal of that report,
-// status 1, with nothing on the standard output.
+// NCBI 2.17.0 (probe t.d22 of I-D48w6b1, line WQA D48, 2026-12-07; DECISIONS 153, row 22; its
+// standard output frozen again on 2026-12-13): the query of `ps9_xml_dl_base.xml` without its
+// title, a `prot` feature in its annotations, with -outfmt 5. NCBI writes the request, then
+// searches and names the query after the feature in its XML report (`myprot`, status 0); LOSAT
+// writes the same request and the same report, the query's definition being the title of its
+// whole Bioseq (`in_pssm::query_source`).
 #[cfg(target_os = "linux")]
 #[test]
-fn a_refused_query_definition_comes_after_the_request() {
+fn a_query_definition_named_after_its_feature_comes_after_the_request() {
     let dir = temp_support::unique_dir("losat_tblastn_in_pssm_annot_twin");
     let file = dir.join("s.asn");
     let input = pssm_variant(
@@ -435,15 +436,15 @@ fn a_refused_query_definition_comes_after_the_request() {
         .expect("run LOSAT CLI");
     assert_eq!(
         output.status.code(),
-        Some(1),
+        Some(0),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(output.stdout, b"");
     assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        "Error: XML and JSON output (formats 5 and 13 to 16) with a PSSM query without a title whose annot holds features (NCBI BLAST+ names the query in XML and JSON from those features, which LOSAT does not yet) is not supported by LOSAT's TBLASTN\n"
+        output.stdout,
+        temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.w6b1_annot_twin.out"))
     );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     assert_eq!(
         std::fs::read(&file).unwrap(),
         ncbi_file("db.xml.tbn.w6b1_annot_twin.strat.asn")

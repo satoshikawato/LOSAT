@@ -7,7 +7,8 @@ LOSAT reads environment variables and NCBI configuration files (`.ncbirc`, `<pro
 Refused settings exit with status 1, naming the variable or file and entry:
 
 - **Program start (before output):** toolkit variables, `NCBI_CONFIG_*`, configuration files (`-version` answers first; `-h`/`-help` answer unless configuration load hits a refused file like UTF-16).
-- **Opening `-db` (before empty-query exit):** `SEQ_ID_PREFER_ACCESSION_OVER_GI`, `SEQ_ID_AVOID_GI`, unreadable `[BLAST] BLASTDB` (also stops `-subject` reports looking up `taxdb.bti`: `sscinames`, `scomnames`, `sblastnames`, `sskingdoms`, `-outfmt 18`; the singular names (`ssciname`, ...) look nothing up for `-subject` records, which have no taxid, and do not read it).
+- **Opening `-db` (before empty-query exit):** unreadable `[BLAST] BLASTDB` (also stops `-subject` reports looking up `taxdb.bti`: `sscinames`, `scomnames`, `sblastnames`, `sskingdoms`, `-outfmt 18`; the singular names (`ssciname`, ...) look nothing up for `-subject` records, which have no taxid, and do not read it).
+- **Before output (after the empty-query exit and NCBI's error for `-outfmt 13` or `14` without a file `-out`):** `SEQ_ID_PREFER_ACCESSION_OVER_GI`, `SEQ_ID_AVOID_GI` on a database with parsed ids.
 - **Before searching (after options/inputs):** other search variables; an empty query file ends the run first (`Query is Empty!`, exit status 0).
 - **At a query batch:** query-splitting variables in `blastx` (each batch) and `tblastx`, and refused splitting values elsewhere (earlier batches or opening lines may already be written).
 
@@ -38,9 +39,9 @@ Syntax matches NCBI BLAST+ 2.17.0: comments, sections, pre-section entries ignor
 
 - A file that NCBI BLAST+ reports as malformed gets NCBI BLAST+'s messages where NCBI BLAST+ writes them.
 - **`.ncbirc`:** read once at configuration load (after `<program>.ini` and `-version`, before options including `-h`), matching `BLAST_USAGE_REPORT=false`. Malformed `.ncbirc` prints `Critical:` once and keeps entries above the error line.
-- **`<program>.ini`:** malformed files exit with status 2 before options, printing the report twice.
+- **`<program>.ini`:** malformed files exit with status 2 before options, printing the report twice (once in `segmasker`, `convert2blastmask` and `blastdbcheck`).
 - **Either file:** LOSAT stops instead of writing NCBI BLAST+'s messages for a file in UTF-16 or a malformed line that is not UTF-8.
-- **`-logfile FILE`:** receives configuration messages (`-logfile /dev/null` and `-logfile ""` discard them), except `blastn`, `blastp`, `blastx`, `tblastn` and `psiblast` send failed `<program>.ini` replays to stderr. Run messages go to `-logfile` in `tblastx`, `rpsblast` and `rpstblastn`, else stderr.
+- **`-logfile FILE`:** receives configuration messages (`-logfile /dev/null` and `-logfile ""` discard them), except `blastn`, `blastp`, `blastx`, `tblastn`, `psiblast` and `deltablast` send failed `<program>.ini` replays to stderr. Run messages go to `-logfile` in `tblastx`, `rpsblast`, `rpstblastn` and `blastdbcmd`; `blastn`, `blastp`, `blastx`, `tblastn`, `psiblast` and `deltablast` send them to stderr.
 - **`-conffile FILE`:** replaces `<program>.ini` (bare names use the configuration path; directory paths open directly); non-files exit with status 255 before `-h`.
 - **`-dryrun`:** loads configuration, enforces refusals (e.g. `[DEBUG]`), and stops after options.
 - **`rpsbproc`:** sends log messages to `-logfile` and info, progress and dry-run status to stderr; malformed `.ncbirc` is reported once at load as NCBI's `rpsbproc` reports it, naming a source file of its build (Linux x64, NCBI's package of 2025-05-13), and the run goes on; its `-dryrun` writes its start, then its status line.
@@ -68,7 +69,7 @@ Any of `windowmasker`'s four counts formats (optimized binary, binary, optimized
 | `ADAPTIVE_CBS` | Any value (including empty; default: unset) with composition-based statistics in `blastp`, `psiblast`, `rpsblast`, `blastx`, `tblastn`: preliminary hitlist grows to 1,500 (or `2 * hitlist + 50` from 1,000) and, for `-max_target_seqs` < 1,000, filters by E-value before final alignments except in `psiblast`. Reported hits can grow or shrink. |
 | `CTOOLKIT_COMPATIBLE` | Any value (default: unset): `-outfmt 0` prints `(bits)` instead of `(Bits)`. |
 | `OLD_FSC` | Any value (including empty; default: unset): `blastp`, `blastx`, `tblastn`, `psiblast` (every round) and `rpsblast` compute E-values and cutoffs without the finite-size correction, as NCBI BLAST+ does for any `-searchsp`; no effect in `blastn`, `tblastx` or ungapped `blastx`. |
-| `PRE_FETCH_SEQS_LIMIT` | With `-db`, max batch alignments prefetched (`0` = never; default: NCBI's built-in limit). Non-numeric/empty stops after batch 1 search before formatting (after `-outfmt 0` headers), unless `-outfmt 11` is the sole format outside `psiblast`. `blast_formatter` checks after archive results (non-numeric: exit 255; `2147483647` refused for `-outfmt` `0`–`5`, `8`, `9`, `12`, `13`–`16`; [blast_formatter](programs/blast_formatter.md#what-losat-refuses)). |
+| `PRE_FETCH_SEQS_LIMIT` | In searches and in `blast_formatter` (`-db` or `-subject`), max alignments of a query batch (in `blast_formatter`, of an archive object) prefetched (`0` = never; default: unset, no limit). A non-numeric or empty value stops after batch 1 search before formatting (after `-outfmt 0` headers; in `deltablast -show_domain_hits` with `-num_iterations` other than 1, after batch 1's domain reports, in `-outfmt` `13`–`16` without the last query's, or those of queries right before it with a matching ID, which share its report). It does not stop when `-outfmt 11` is the sole format, except in `psiblast` and in `deltablast` with `-num_iterations` other than 1. `blast_formatter` checks after archive results (non-numeric: exit 255; `2147483647` refused for `-outfmt` `0`–`5`, `8`, `9`, `12`, `13`–`16`; [blast_formatter](programs/blast_formatter.md#what-losat-refuses)). |
 
 ## makeblastdb
 
@@ -97,7 +98,7 @@ Any of `windowmasker`'s four counts formats (optimized binary, binary, optimized
 | `OBJECTS_SEQ_DESCR_ALLOW_EMPTY` (any value, archive input) | `rpsbproc` | Alters object-stream reading. |
 | `NCBI_CONFIG_*` other than `NCBI_CONFIG_PATH` and the entries above | Every program (stops at startup) | Unsupported NCBI configuration entries. |
 
-**Matrix files:** non-built-in `-matrix` names (ungapped `tblastx`, and `blastx`/`blastp`/`tblastn` `-ungapped -comp_based_stats 0`) are checked in upper case under `NCBI_DATA_PATH`, `[NCBI] Data`, `BLASTMAT`, `BLASTMAT/nt` and `./data`: readable files are refused before searching; missing/unreadable files fail with `Unknown error code -1`.
+**Matrix files:** non-built-in `-matrix` names (ungapped `tblastx`, and `blastx`/`blastp`/`tblastn` `-ungapped -comp_based_stats 0`) are checked in upper case under `NCBI_DATA_PATH`, `[NCBI] Data`, `BLASTMAT`, `BLASTMAT/nt` and `./data`. A found file is read as NCBI reads it: a well-formed matrix is refused (exit status 1) for a query batch with a query that can be scored (after earlier batch reports), and in `blastp`, `blastx` and `tblastn` at word sizes `5`–`7` (default `5` in `-task blastp-fast`, `blastx-fast`, `tblastn-fast`) for every query batch, also one in which no query can be scored (NCBI BLAST+ 2.17.0 crashes in both cases). Otherwise, a batch in which no query can be scored gives NCBI's result: no hits and NCBI's warning (not written with `-outfmt` `8`, `9`, `11` and `12`), exit status 0; `-outfmt` `5` and `13`–`16`: `unsupported score matrix`, exit status 3. A file that is not a well-formed matrix gives NCBI's `Unknown error code 2` (exit status 3); missing/unreadable files fail with `Unknown error code -1` (exit status 3).
 
 ## Variables that LOSAT does not read
 

@@ -47,6 +47,8 @@ pub(crate) struct SeqMap<'a> {
     declared: u32,
     /// Whether the Bioseq is a protein (`CAlnVec`'s vector reads it in ncbieaa, else IUPACna).
     protein: bool,
+    /// Whether the map's letters can be the gap character `-` (`gap_letters`).
+    gap_letters: bool,
 }
 
 impl<'a> SeqMap<'a> {
@@ -54,6 +56,40 @@ impl<'a> SeqMap<'a> {
     pub(crate) fn is_protein(&self) -> bool {
         self.protein
     }
+
+    /// The map's segments, in order.
+    pub(super) fn pieces(&self) -> &[Piece<'a>] {
+        &self.pieces
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+    /// Whether every read of a letter of the Bioseq throws: it has letters, the map's positions
+    /// resolve, and each of its segments with letters is a Seq-data of a coding that the vector
+    /// does not convert to its own (`x_FillCache`'s `Incompatible sequence codings`,
+    /// `SeqVector::fill_cache`), such as the protein letters of psiblast's PSSM query of the
+    /// molecule `other` (a Bioseq that is not a protein, read in IUPACna). A gap's letters read.
+    pub(crate) fn reads_no_letter(&self) -> bool {
+        let target = if self.protein { NCBIEAA } else { IUPACNA };
+        self.first_invalid.is_none()
+            && self.starts.last().is_some_and(|&end| end > 0)
+            && self.pieces.iter().all(|piece| match *piece {
+                Piece::Data(data, length) => {
+                    length == 0 || incompatible(coding(data.choice().0), target)
+                }
+                Piece::Gap(length) => length == 0,
+            })
+    }
+
+    /// Whether the map's letters can be the gap character `-`: a protein's (a stored gap, a gap
+    /// residue), or a nucleotide's where a segment's data are IUPACna, whose bytes the letters are
+    /// as they are (`data_range_letters`: a `-`, or on the minus strand a byte that is not an
+    /// IUPACna letter, which the complement makes `-`). Other nucleotide data and a gap read as
+    /// IUPACna letters and `N`.
+    #[inline]
+    pub(crate) fn gap_letters(&self) -> bool {
+        self.gap_letters
+    }
+
     /// The map of `bioseq`, or the constructor's throw. A Bioseq without its length is LOSAT's
     /// refusal (NCBI's reader of the archive keeps none); so are segments whose positions reach
     /// 2^32 - 1 (`Sequence position overflow`, which LOSAT does not reproduce).
@@ -109,12 +145,21 @@ impl<'a> SeqMap<'a> {
         if first_invalid.is_none() {
             starts.push(at);
         }
+        let protein = bioseq.molecule() == MOL_AA;
+        // A protein's letters can be `-` whatever their coding: only a nucleotide map's data are
+        // tested (by the variant's index, `iupacna`).
+        let gap_letters = protein
+            || pieces.iter().any(|piece| {
+                matches!(piece, Piece::Data(data, _)
+                    if data.choice_index().0 == member::seq_data::IUPACNA.at)
+            });
         Ok(SeqMap {
+            gap_letters,
             pieces,
             starts,
             first_invalid,
             declared,
-            protein: bioseq.molecule() == MOL_AA,
+            protein,
         })
     }
 
@@ -284,6 +329,15 @@ fn map_throw(line: u32, message: &str) -> RenderError {
         },
         message,
     ))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+/// Whether `x_FillCache` throws `Incompatible sequence codings` for a segment of the coding
+/// `source` that the vector reads in `target`: neither the same coding nor one that it converts
+/// (`convertible`). One test for the reads (`SeqVector::fill_cache`) and for a Bioseq whose every
+/// read throws (`SeqMap::reads_no_letter`).
+fn incompatible(source: u32, target: u32) -> bool {
+    source != target && !convertible(source, target)
 }
 
 /// Whether `CSeqVector` converts the coding `source` to `target` (`sx_GetConvertTable`): the
@@ -513,7 +567,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
         let seg = it.seg.expect("a segment found");
         if let Piece::Data(data, _) = map.pieces[seg.idx - 1] {
             let source = coding(data.choice().0);
-            if source != target && !convertible(source, target) {
+            if incompatible(source, target) {
                 return Err(RenderError::Exception(NcbiException::new(
                     INCOMPATIBLE_CODINGS,
                     format!("Incompatible sequence codings: {source} -> {target}"),
@@ -810,6 +864,12 @@ impl<'m, 'a> RowVector<'m, 'a> {
         } else {
             vector.get_seq_data(seq_from, seq_to.wrapping_add(1))
         }
+    }
+
+    /// `m_Size` of the row's vector (the map's length when the first read made it), which bounds
+    /// what a read gives (`row_letters::seq_string_range`); `None` before the first read.
+    pub(crate) fn size(&self) -> Option<u32> {
+        self.vector.as_ref().map(|vector| vector.size)
     }
 }
 

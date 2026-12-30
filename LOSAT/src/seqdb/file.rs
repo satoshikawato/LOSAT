@@ -5,7 +5,13 @@
 //! instead (no memory mapping), so that the same reader code serves native
 //! builds and WebAssembly, and the threads of a search read a file at the same
 //! time: `std`'s positioned read, and WASI's `fd_pread` through `rustix`, which
-//! `std` gives in no stable form. Only this file differs by platform.
+//! `std` gives in no stable form. Only this file differs by platform; it also
+//! grows the process's table of open files before a search's threads start
+//! (`reserve_descriptors`; deltablast's domain database is prepared while the
+//! pool of the search runs, the CLI's too, and its files are in the room of
+//! `-db`; blastn's `-filtering_db` repeat database opens before the threads
+//! start, and the table holds the larger of its room and the search's own
+//! database's).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -50,7 +56,8 @@ pub struct DbFile {
     in_order: bool,
     /// Whether reads past the file's end up to its last 4 KiB mapped page (`mapped_length`) read
     /// as zeros, matching POSIX `mmap` of a volume's `.pin`/`.nin`, `.psq`/`.nsq`, and
-    /// `.phr`/`.nhr` files (`CSeqDBFileMemMap`, `DbFile::zero_pad_last_page`). Empty files still
+    /// `.phr`/`.nhr` files (`CSeqDBFileMemMap`, `DbFile::zero_pad_last_page`) and of the files
+    /// NCBI maps with `CMemoryFile` (`DbFile::open_memory_file`). Empty files still
     /// have `mapped_length(0) == 0`.
     zero_page: bool,
     file: File,
@@ -170,6 +177,56 @@ impl DbFile {
         Self::open_existing(path)
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:537-538
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:631-632
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:714-715
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:739-740
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:890-892
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1238
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1451-1459
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1484-1487
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqidlist_reader.cpp:58-108
+    // NCBI maps the lookup files of a version 5 database (`.pos`/`.nos`, `.pot`/`.not`,
+    // `.pto`/`.nto`) and a seqid list file with `CMemoryFile` itself, outside the reader's atlas,
+    // so `CMemoryFile`'s exception reaches the program as it is: the search programs write
+    // `Error: ` and the report and exit with status 255; blastdbcmd writes `Error: [blastdbcmd] `
+    // and its message and exits with status 1 where the request's own catch meets it (`-taxids`,
+    // `-taxidlist`), and the report with status 255 where its `CATCH_ALL` does (`-tax_info`,
+    // `-metadata`). Its constructor first asks for the file's size, which is -1 for a path that
+    // is missing or no regular file (`stat`, as `alias::exists`), and throws there (NCBI BLAST+
+    // 2.17.0 with a lookup file that is missing or a directory:
+    // tests/seqdb/expected/unreadable_files.tsv); it then opens and maps the file (NCBI BLAST+
+    // 2.17.0 with a lookup file without read permission, or its `open()` or `mmap()` made to
+    // fail, EMFILE included: line WQA D18 probes 5-7, 2026-11-21). The mapping holds the whole
+    // file from offset 0, so NCBI's reads of the lookup files (the lists `tax_files` reads), which
+    // it does not bound by the file's length, read zeros after its end to the end of its last
+    // page, and past the mapping after that, where LOSAT refuses: a lookup file is read so
+    // (`DbFile::zero_pad_last_page`; NCBI BLAST+ 2.17.0 with a `.pto`, `.pot` or `.pos` list
+    // that runs past the end of the file into its last page:
+    // tests/seqdb/expected/unreadable_files.tsv).
+    // A seqid list file and an alias's taxid list file (`seqidlist::read_memory_file`) are read to
+    // their length: NCBI bounds their text forms by the file's size. A binary seqid list whose
+    // header or last id runs past the end of the file, which NCBI reads from the zeros of the last
+    // page and past the mapping after that, LOSAT refuses (`seqidlist::read_binary_into`).
+    /// Opens `path` as NCBI's `CMemoryFile` maps a file that NCBI maps outside the reader's atlas:
+    /// a path that is no regular file is the exception of `CMemoryFileMap`'s constructor
+    /// (`seqdb::memory_file_missing`), a file that does not open or whose first byte cannot be read
+    /// that of [`SeqDbError::memory_file_exception`], each [`SeqDbError::Ncbi`]; another error is
+    /// as [`DbFile::open_existing`] gives it. The file reads zeros after its end to the end of its
+    /// last page ([`DbFile::zero_pad_last_page`], [`DbFile::readable_len`]).
+    pub(crate) fn open_memory_file(path: &Path) -> Result<Self, SeqDbError> {
+        if !super::alias::exists(path) {
+            return Err(SeqDbError::Ncbi(super::memory_file_missing(
+                &crate::utils::os_bytes::path_bytes(path),
+            )));
+        }
+        Self::open_existing(path)
+            .map(Self::zero_pad_last_page)
+            .map_err(SeqDbError::into_memory_file_error)
+    }
+
     /// Opens `path`, a file whose caller found it a regular file (`alias::exists`, as
     /// `isam::index_exists` does for both files of an ISAM), for reading: [`DbFile::open`] after
     /// its test, which the file then needs no second time. A file that cannot be opened is
@@ -233,7 +290,8 @@ impl DbFile {
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:123-134
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1839
     /// Enables POSIX `mmap` last-page zero reads up to [`mapped_length`] for a volume's index,
-    /// sequence, and header files (not for `CSeqDBRawFile::GetFileDataPtr` callers such as
+    /// sequence, and header files and for the files NCBI maps whole with `CMemoryFile`
+    /// ([`DbFile::open_memory_file`]) (not for `CSeqDBRawFile::GetFileDataPtr` callers such as
     /// columns or OID lists, which assert that the read end does not pass the file length).
     pub(crate) fn zero_pad_last_page(mut self) -> Self {
         self.zero_page = true;
@@ -492,6 +550,8 @@ impl DbFile {
     #[cfg(unix)]
     fn read_exact_at_impl(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
         use std::os::unix::fs::FileExt;
+        #[cfg(all(test, target_os = "linux"))]
+        failing_ranges::check(&self.path, offset, buf.len())?;
         self.file.read_exact_at(buf, offset)
     }
 
@@ -516,6 +576,56 @@ impl DbFile {
         Ok(())
     }
 }
+
+// No NCBI counterpart: NCBI's threads also open the files of a search at their first use (a
+// volume's at its first read, `x_OpenSeqFile`, `x_OpenHdrFile`); this only moves the system's
+// growth of the process's table of open files for the files that a search opens whatever its hits,
+// at their first use while its threads run (`SeqDb::on_demand_files`), to before the threads
+// start.
+/// Grows the process's table of open files to hold the next `more` openings from the lowest free
+/// descriptor on, before a search's threads start (`SeqDb::reserve_on_demand_files`; those of a
+/// library call's run pool also start at the search, after it: `utils::threading::with_run_pool`;
+/// deltablast's domain database is prepared while the pool of a search runs, the CLI's too, and
+/// the room of `-db` holds its files: `seqdb::DOMAIN_FILES`; blastn's `-filtering_db` repeat
+/// database opens before the threads start, `RepeatFilter::open_before_threads`), and leaves no
+/// file open. Linux grows a table that threads share only after an RCU grace period (the kernel's
+/// `expand_fdtable`): the threads of a search waited ~100 ms at an opening past fd 63.
+/// Nothing is reserved past the limit of open files (`RLIMIT_NOFILE`); a failure reserves
+/// nothing, and the openings then grow the table as without the call.
+#[cfg(unix)]
+pub(crate) fn reserve_descriptors(more: usize) {
+    use rustix::io::fcntl_dupfd_cloexec;
+    use std::os::fd::AsRawFd;
+    let Some(above) = more.checked_sub(1).and_then(|n| u64::try_from(n).ok()) else {
+        return;
+    };
+    // The lowest free descriptor, which the next opening takes.
+    let Ok(low) = fcntl_dupfd_cloexec(rustix::stdio::stdin(), 0) else {
+        return;
+    };
+    let Ok(first) = u64::try_from(low.as_raw_fd()) else {
+        return;
+    };
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile)
+        .current
+        .unwrap_or(u64::MAX);
+    let Ok(last) = i32::try_from(first.saturating_add(above).min(limit.saturating_sub(1))) else {
+        return;
+    };
+    if last > low.as_raw_fd() {
+        // A descriptor at `last` makes the system grow the table to hold it; both close here.
+        drop(fcntl_dupfd_cloexec(&low, last));
+    }
+}
+
+/// No table of open files to grow before a search's threads start.
+#[cfg(not(unix))]
+pub(crate) fn reserve_descriptors(_more: usize) {}
+
+/// `reserve_descriptors` on Linux, in a child process of its own.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "file_reserve_tests.rs"]
+mod reserve_tests;
 
 /// One positioned read of `file`: the threads of a search read a file at the same time.
 #[cfg(windows)]
@@ -545,3 +655,11 @@ fn read_at(_: &File, _: &mut [u8], _: u64) -> std::io::Result<usize> {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "file_refused_reads_tests.rs"]
 pub(crate) mod refused_reads;
+
+/// The tests' failing byte ranges: a read of `DbFile` that overlaps a range registered for its
+/// path fails (`SeqDbError::Read` through `DbFile::read_exact_at`, naming the lowest such range),
+/// and the reads of a watched path are counted. Unlike `refused_reads`, which can fail only the
+/// bytes past a shorter file's end, it fails a middle range of a file whose later bytes read.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "file_failing_ranges_tests.rs"]
+pub(crate) mod failing_ranges;

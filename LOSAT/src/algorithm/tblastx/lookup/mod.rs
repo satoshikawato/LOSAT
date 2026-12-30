@@ -149,8 +149,8 @@ pub(crate) fn pv_set(pv: &mut [u32], index: usize) {
 pub struct QueryContext {
     pub q_idx: u32,
     pub frame: i8,
-    pub aa_seq: Vec<u8>,
-    pub aa_seq_nomask: Option<Vec<u8>>,
+    pub aa_seq: crate::sequence::shared_letters::SharedLetters,
+    pub aa_seq_nomask: Option<crate::sequence::shared_letters::SharedLetters>,
     pub aa_len: usize,
     pub orig_len: usize,
     pub frame_base: i32,
@@ -221,10 +221,13 @@ pub(crate) use backbone::{x_assert_same_table_as, x_same_table};
 pub(crate) use backbone::{
     x_bx_pooled_for, x_give_back_pooled, x_give_back_pooled16, x_hits_per_cell_hundredths, XBxTable,
 };
+// The mapped backbone and overflow of a dropped table of 4-letter words, kept for the next build
+// of those tables (BLASTX and BLASTP; x_pair_lut_wide.rs).
+pub(crate) use x_pair_lut::x_pair_lut_wide::x_wide_give_back;
 
 // EXPERIMENT (LOSAT_X_TBXLUT): TBLASTX's full table built in place
 // (lookup/x_lut_direct.rs); no NCBI counterpart for the re-export itself.
-pub(crate) use backbone::{x_tbx_build_ncbi_lookup, x_tbxlut_reach_stub};
+pub(crate) use backbone::x_tbx_build_ncbi_lookup;
 
 // EXPERIMENT (PAIRLUT): the direct builder of the TBLASTX unit
 // path's group tables (lookup/x_pair_lut.rs); no NCBI counterpart for the re-export itself.

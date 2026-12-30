@@ -2,14 +2,17 @@
 //! line takes 0 or more): NCBI's one-hit steps (`two_hits` is `window > 0`) over a diagonal table
 //! that starts at the window and keeps its state from one word finder call to the next.
 //!
-//! With a window of 0 or more every entry of an earlier call is older than the window, so the
-//! other word finders of this folder need no state from the call before. With a window below 0
-//! the table's offset starts at the window and its cells start at 0 (the array's and the hash's
-//! missing record), so a word with `s_off + window < 0` on an untouched diagonal is never
-//! extended, and what an earlier chunk or subject stored (`last_hit`) blocks words of the next:
-//! the table is one per search thread and its state carries (`Blast_ExtendWordExit`, which also
-//! clears it once the offset passes a quarter of `INT4_MAX`). The search runs on one thread for such a
-//! window (`run.rs` `search`), the subjects in NCBI's one-thread order on one table.
+//! With a window of 0 or more every entry of an earlier call is older than the window, so it
+//! rejects no word of the next call. (The other word finders of this folder still need the lengths
+//! of the diagonal hash's chains from the calls before when one hit is enough, and with two hits
+//! where the scan ranges step back: `diag_spec.rs`.)
+//! With a window below 0 the table's offset starts at the window and its cells start at 0 (the
+//! array's and the hash's missing record), so a word with `s_off + window < 0` on an untouched
+//! diagonal is never extended, and what an earlier chunk or subject stored (`last_hit`) blocks
+//! words of the next: the table is one per search thread and its state carries
+//! (`Blast_ExtendWordExit`, which also clears it once the offset passes a quarter of `INT4_MAX`).
+//! The search runs on one thread for such a window (`run.rs` `search`), the subjects in NCBI's
+//! one-thread order on one table.
 //!
 //! Arithmetic: NCBI's `Int4` values are held in `i64` here, so a sum that NCBI's `Int4` would
 //! overflow (undefined behaviour there) is its value without the wrap and no operation panics;
@@ -30,13 +33,13 @@
 //! This module is a child of `run` for the items it keeps private.
 
 use super::pair_extend::{word_extend_pair, LutHit, PairExtendInputs, WordExtend};
-use super::prelim_subject::{chunk_hsp_list, PrelimSubject, ScanBatch};
+use super::prelim_subject::{chunk_hsp_list, scans_past, PrelimSubject, ScanBatch};
 use super::two_stage_scan::{scan_two_stage_lookup, TwoStageScanInputs, TwoStageScanState};
 use super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
     packed_kmer_at_seed_mask, scan_subject_kmers_with_ranges, select_mb_scan_kind, type_of_word,
     x_push_ungapped, GapAlignScratch, OffsetPair, PrelimHit, QueryContext, SubjectChunk,
-    SubjectScratch, UngappedHit, COMPRESSION_RATIO,
+    SubjectScratch, UngappedHit,
 };
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:164,173
@@ -371,12 +374,14 @@ pub(super) fn extend_offset_pairs(
         let q_off0 = pair.q_off;
         let kmer_start = pair.s_off;
         let s_range = pair.s_range;
+        // (as `extend_pairs_in`: the scan stops at the range's last word)
+        debug_assert!(kmer_start + lut_word_length <= s_range);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
         let context_idx = scan.query_context_index.context_for_offset(q_off0);
         let ctx = &scan.query_contexts[context_idx];
         let q_context_start = ctx.query_offset as usize;
         let q_context_end = q_context_start + ctx.len;
-        if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+        if q_off0 + lut_word_length > q_context_end {
             continue;
         }
         let Some((q_ext_start, s_ext_start, _, _)) = word_extend_pair(
@@ -400,7 +405,7 @@ pub(super) fn extend_offset_pairs(
             continue;
         };
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -547,8 +552,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
         chunk.offset as i32,
         s_len as i32,
     );
-    let packed_offset = chunk.offset / COMPRESSION_RATIO;
-    let s_seq_packed = &subject.s_seq_packed_full[packed_offset..];
+    let s_seq_packed = subject.chunk_packed(chunk);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65,109-157
     // The table: the array of the query block's length plus the window (a power of 2, which
@@ -571,7 +575,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
     };
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
-    if s_len < batch.effective_word_size {
+    if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {
         table.exit(s_len);
         return Vec::new();
     }
@@ -627,7 +631,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
         gap_scratch,
         subject_scratch,
         reuse_prelim_hits,
-        batch.good_init_extends,
+        true,
     );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     if let Some(table) = subject_scratch.neg.as_mut() {

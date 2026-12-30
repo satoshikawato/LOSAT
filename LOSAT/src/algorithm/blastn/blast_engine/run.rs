@@ -383,6 +383,12 @@ pub fn x_tb_range_print_summary() {
     database::x_tb_range_print_summary();
 }
 
+/// LOSAT_X_STATS: the summary line of the second scans of `diag_spec.rs`, which `main` prints at exit.
+/// No NCBI counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_diag_spec_print_summary() {
+    diag_spec::print_summary();
+}
+
 /// EXPERIMENT (LOSAT_X_BNSORTINPLACE, LOSAT_X_STATS): the summary line `main` prints at exit. No
 /// NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_bn_sort_print_summary() {
@@ -1055,12 +1061,12 @@ impl DiagHashTable {
     }
 
     /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch), on a table
-    /// that has the one-thread history (`is_spec` is false): the reference folds
-    /// (`pair_extend::extend_offset_pairs` for a two-stage table, `na_scan::scan_na_lookup` for the
-    /// other tables; `insert_of`), which never read the memo (it lives in the strips stages of
-    /// dc-megablast only, made again at a stage's start after such a fold: `x_diag_lv.rs`), the
-    /// one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips
-    /// fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a table without the memo.
+    /// that has the one-thread history (`is_spec` is false): the reference fold of a two-stage table
+    /// (`pair_extend::extend_offset_pairs`; `insert_of`), which never reads the memo (it lives in the
+    /// strips stages of dc-megablast only, made again at a stage's start after such a fold:
+    /// `x_diag_lv.rs`), the one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs`
+    /// `fold_na`), and the strips fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a
+    /// table without the memo.
     #[inline(never)]
     fn insert_history(
         &mut self,
@@ -1096,7 +1102,8 @@ impl DiagHashTable {
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
     /// The body of `insert_memo` (`MEMO`), `insert_plain` and `insert_history`, inlined into its
     /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
-    /// (`x_pair_seed_disc.rs` `fold_two_hit`).
+    /// (`x_pair_seed_disc.rs` `fold_two_hit`), and the reference fold of the tables that are not
+    /// two-stage always (`na_scan::word_hits`).
     /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
     /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
     #[inline(always)]
@@ -3914,14 +3921,27 @@ fn merge_prelim_hit_lists(
         });
     }
 
-    Ok(append_prelim_hit_list(combined, incoming))
+    Ok(combine_prelim_hits_by_score(combined, incoming))
 }
 
 /// NCBI's `s_BlastHSPListsCombineByScore` when every HSP is kept (`hsp_num_max` is
 /// `INT4_MAX`): the HSPs of the second list follow those of the first, then the list is sorted
-/// by score. `Blast_HSPListAppend` is this alone.
+/// by score, also when the merge left nothing of the second list: its swaps and the scores
+/// it raised have changed the order of the first.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2757-2766
+fn combine_prelim_hits_by_score(
+    combined: &mut Vec<PrelimHit>,
+    mut incoming: Vec<PrelimHit>,
+) -> Vec<PrelimHit> {
+    combined.append(&mut incoming);
+    sort_prelim_hits_by_score(combined);
+    incoming
+}
+
+/// NCBI's `Blast_HSPListAppend`: an empty second list changes nothing.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2809-2855
 fn append_prelim_hit_list(
     combined: &mut Vec<PrelimHit>,
     mut incoming: Vec<PrelimHit>,
@@ -3933,9 +3953,7 @@ fn append_prelim_hit_list(
         combined.append(&mut incoming);
         return incoming;
     }
-    combined.append(&mut incoming);
-    sort_prelim_hits_by_score(combined);
-    incoming
+    combine_prelim_hits_by_score(combined, incoming)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1414-1435
@@ -9247,7 +9265,10 @@ enum Subjects<'a> {
 /// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
 /// codes of the subject (`s_blastna`, whole, without sentinel bytes), the ones below the
 /// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
-/// score again, and the ones above the e-value (`evalue_of`) are deleted. The reap by the
+/// score again, and the ones above the e-value are deleted. The e-value is `evalue_of` the HSP,
+/// which depends on its context and score only: an HSP that comes out of the re-evaluation with
+/// the score it had keeps the one that the reap before this finish gave it
+/// (`prelim_subject::reap_prelim`), where NCBI computes every one again. The reap by the
 /// query coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the
 /// collector (`ungapped_reap_query_coverage`).
 ///
@@ -9290,6 +9311,7 @@ fn ungapped_subject_stage(
         ) else {
             return false;
         };
+        let rescored = reevaluated.score != hit.prelim_score;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:453-456
         // A kept piece before the context (the part there reaches the cutoff and the context's
         // letters score no more; the sentinel before the context starts the sum over,
@@ -9309,15 +9331,23 @@ fn ungapped_subject_stage(
         );
         // `Blast_HSPTest` (cited above); NCBI's `min_hit_length` is always 0
         // (`core::blast_hits::hsp_test`).
-        !crate::core::blast_hits::hsp_test(
+        let deleted = crate::core::blast_hits::hsp_test(
             identities as i64,
             align_length as i64,
             percent_identity,
             0,
-        )
+        );
+        if rescored && !deleted {
+            hit.prelim_evalue = evalue_of(hit);
+        }
+        debug_assert!(
+            deleted || hit.prelim_evalue.to_bits() == evalue_of(hit).to_bits(),
+            "an HSP with the score it had keeps the e-value of that score"
+        );
+        !deleted
     });
     sort_prelim_hits_by_score(hits);
-    reap.reap(hits, evalue_of);
+    reap.reap(hits, |hit| hit.prelim_evalue);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1542-1547

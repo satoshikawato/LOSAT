@@ -1,7 +1,8 @@
 // The SHA-256 beside the OPFS store's writing (infra/data-worker/hashing.ts, hash-service.ts): the hash worker's service
 // over rpc.ts, here on in-memory endpoints whose messages are cloned with their buffers moved, as a worker's are.
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { DOWNLOAD_STALL_MS } from '../../../packages/losat/src/infra/reactor/download';
 import { Sha256 } from '../../src/domain/sha256';
 import { HASH_METHODS } from '../../src/infra/data-worker/hash-service';
 import { hashingOver } from '../../src/infra/data-worker/hashing';
@@ -67,5 +68,19 @@ describe('the SHA-256 beside the writing', () => {
     target.dispatchEvent(new Event('error'));
     await expect(part).rejects.toThrow('the worker stopped');
     await expect(hashing.update(bytesOf(10, 2))).rejects.toThrow('the worker stopped');
+  });
+
+  // The writing waits for a part's state (counts-store.ts): it went on no more.
+  it('rejects every part when its worker does not start in time', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const target = new EventTarget();
+      const endpoint: RpcEndpoint = { postMessage: () => undefined, addEventListener: (type, listener) => target.addEventListener(type, listener) };
+      const part = hashingOver(endpoint, new Sha256().state(), () => undefined).update(bytesOf(10, 1)).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS);
+      expect(await part).toMatchObject({ message: 'the worker stopped: its script did not run in time' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

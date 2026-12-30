@@ -195,6 +195,9 @@ pub struct Diagonals {
     /// at its first subject with an initial hit. The loops of this file do not touch it; it is here
     /// because the table is what each worker of every subject loop has for its own.
     pub(crate) x_gapped: Option<Box<super::preliminary::XGapped>>,
+    /// The worker's lists of the ungapped search's statistics (`statistics::UngappedBuffers`), made
+    /// at its first subject with an HSP; here for the same reason.
+    pub(crate) x_ungapped: Option<Box<super::statistics::UngappedBuffers>>,
 }
 impl Diagonals {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
@@ -206,6 +209,7 @@ impl Diagonals {
             wide_offset: i64::from(window),
             x_db_masks: None,
             x_gapped: None,
+            x_ungapped: None,
         })
     }
     /// `diag_array_length` above: the power of two just at least `qlen + window_size`. A negative
@@ -252,6 +256,7 @@ impl Diagonals {
         self.wide_offset = i64::from(window);
         self.x_db_masks = None;
         self.x_gapped = None;
+        self.x_ungapped = None;
         Ok(())
     }
     // No NCBI counterpart: buffer reuse only (LOSAT_X_BXDIAGKEEP, blastx/x_bx_mem.rs). The same

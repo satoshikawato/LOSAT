@@ -13,6 +13,7 @@
 //! `-parse_deflines` (`fParseRawID`) is `believed`; `fSkipCheck` is not set by the BLAST programs.
 
 pub mod believed;
+mod input_bytes;
 pub(crate) mod reader;
 pub(crate) mod seq_id;
 pub(crate) mod stream;
@@ -22,6 +23,7 @@ mod tests;
 use std::borrow::Cow;
 use std::io::{Read, Seek};
 
+pub use input_bytes::{BytesReader, InputBytes};
 pub(crate) use stream::FastaStream;
 use stream::LineReader;
 
@@ -825,6 +827,13 @@ impl<'a> FastaInputSource<&'a [u8]> {
     /// `bytes_read_as_a_file_with_the_same_bytes`).
     pub fn from_bytes(bytes: &'a [u8], config: ReaderConfig) -> Self {
         Self::from_stream(FastaStream::from_bytes(bytes), config)
+    }
+}
+
+impl<R: BytesReader> FastaInputSource<R> {
+    /// `from_bytes` of an input's bytes wherever they are (`InputBytes::reader`).
+    pub fn from_reader(reader: R, config: ReaderConfig) -> Self {
+        Self::from_stream(FastaStream::from_reader(reader), config)
     }
 }
 

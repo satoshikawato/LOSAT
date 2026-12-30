@@ -297,6 +297,8 @@ pub struct ResolvedTblastnArgs {
     pub use_sw_tback: bool,
     /// The matrix name as typed (the report prints it so).
     pub matrix_name: String,
+    /// The bytes of `matrix_name` as typed.
+    pub matrix_bytes: Vec<u8>,
     pub threshold: f64,
     pub window_size: i32,
     /// The hit list size (`ReportCounts::hitlist_size`): the -max_target_seqs value, the
@@ -707,6 +709,7 @@ impl TblastnArgs {
             lcase_masking: self.lcase_masking,
             use_sw_tback: self.use_sw_tback,
             matrix_name,
+            matrix_bytes,
             threshold,
             window_size,
             hitlist_size: counts.hitlist_size,
@@ -879,7 +882,7 @@ pub(super) fn search_settings(args: &ResolvedTblastnArgs) -> Result<SearchSettin
             gapped: args.gapped,
             unlisted_matrix: args.unknown_matrix.map(|_| {
                 crate::algorithm::common::unknown_matrix::NamedMatrix {
-                    name: args.matrix_name.as_bytes(),
+                    name: &args.matrix_bytes,
                     file: args.matrix_file.as_deref(),
                     compressed_word: args.compressed_lookup.then_some(args.word_size),
                     program: "TBLASTN",

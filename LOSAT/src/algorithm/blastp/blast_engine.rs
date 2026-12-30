@@ -10758,7 +10758,7 @@ fn write_reports_without_queries(
                     // rpsblast's options name a matrix once a query batch's search has set it up
                     // (`CreateRpsStructures`): without a batch the epilog's matrix name is null
                     // (`write_matrix_line`).
-                    matrix_name: args.rps_search.is_none().then(|| args.matrix_name.clone()),
+                    matrix_name: args.rps_search.is_none().then(|| args.matrix_bytes.clone()),
                     gap_open: args.scoring.gap_open,
                     gap_extend: args.scoring.gap_extend,
                     word_threshold: args.threshold,

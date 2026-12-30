@@ -196,3 +196,26 @@ fn the_compressed_lookup_table_is_refused_without_a_valid_context() {
         }
     }
 }
+
+// NCBI BLAST+ 2.17.0 prints the bytes of the name as typed.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_utf8_is_printed_as_typed() {
+    use std::os::unix::ffi::OsStrExt;
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["tblastn", "-query", "tests/fixtures/tblastn_matrix/x.faa"])
+        .args(SUBJECT)
+        .args(["-ungapped", "-comp_based_stats", "0", "-matrix"])
+        .arg(std::ffi::OsStr::from_bytes(b"IDENTITY\xff"))
+        .output()
+        .expect("run LOSAT");
+    assert_eq!(output.status.code(), Some(0));
+    let line = b"\nMatrix: IDENTITY\xff\n";
+    let report = output.stdout.as_slice();
+    assert!(
+        report.windows(line.len()).any(|window| window == line),
+        "{}",
+        String::from_utf8_lossy(report)
+    );
+}

@@ -55,5 +55,24 @@ it('"Make database" of a file that was read whole but had no memory for its reco
   form.draft.addFiles('subject', [file]);
   await form.draft.idle();
   file.now = S.replace('ACGT', 'TTTT');
-  await expect(form.draft.subjectDatabaseInput(subjectForDatabase(form.draft.state.get())!)).rejects.toThrow('was changed');
+  const { blocks } = await form.draft.subjectDatabaseInput(subjectForDatabase(form.draft.state.get())!);
+  await expect(form.data.compareFile(file, blocks!)).rejects.toThrow('was changed');
+});
+
+it('a search keeps its results, and its record names the file, when the file cannot be read again; one failed reading says nothing', async () => {
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  const file = new DiskFile(S, 's.fa');
+  form.draft.addFiles('subject', [file]);
+  await form.draft.idle();
+  await runEnd(form.coordinator, await press(form));
+  const record = (runId: string) => form.coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)!.record;
+  for (const [busy, unchecked] of [[1, undefined], [2, ['s.fa']]] as const) {
+    file.busy = busy;
+    const runId = await press(form);
+    expect(await runEnd(form.coordinator, runId)).toMatchObject({ status: 'completed' });
+    expect(record(runId).uncheckedFiles).toEqual(unchecked);
+  }
+  // The text that was pasted is not read again.
+  expect(file.streams).toBe(4);
 });

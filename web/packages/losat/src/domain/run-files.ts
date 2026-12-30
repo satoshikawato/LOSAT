@@ -35,17 +35,21 @@ export interface DirectoryFile {
   /**
    * What the page read of `file`, for a file on the user's disk, which can change after that (a browser may then give its bytes
    * as they are now, without a word): the run compares each block that it reads, and a block with other bytes, or one that
-   * the browser does not give, ends the run with a RunFileChangedError in place of a result. The run reads no byte past
+   * the browser does not give, ends the run with a RunFileChangedError in place of a result. A block that the page did not read
+   * has no mark: the run's first reading of it gives one, for its later readings (`ToolRunResult.marks`). The run reads no byte past
    * `file.size`: a file that only grew, which Firefox gives cut at its size of the choice, passes (a reading of the whole file as
    * a stream finds it). Without it the run takes the bytes that the browser gives.
    */
   readonly blocks?: FileBlocks;
 }
 
-/** The bytes of a file as the marks (`blockMark`) of its blocks: each of `blockBytes`, the last one of the rest. */
+/** The marks (`blockMark`) of the blocks of a file, one for each: undefined for a block that was not read. */
+export type BlockMarks = readonly (string | undefined)[];
+
+/** The bytes of a file as the marks of its blocks: each of `blockBytes`, the last one of the rest. */
 export interface FileBlocks {
   readonly blockBytes: number;
-  readonly marks: readonly string[];
+  readonly marks: BlockMarks;
 }
 
 /**

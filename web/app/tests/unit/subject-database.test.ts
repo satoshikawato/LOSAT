@@ -241,7 +241,8 @@ describe('Make database: the makeblastdb request', () => {
       expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
       expect(await ctx.service.make()).toBe(true);
       expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', given.name, '-dbtype', 'prot']);
-      expect(ctx.requests[0]!.directory).toEqual([await chosen(given)]);
+      // The page read nothing of it: the run's own reading gives the marks.
+      expect(ctx.requests[0]!.directory).toEqual([{ ...(await chosen(given)), blocks: { blockBytes: 8 * 1024 * 1024, marks: [undefined] } }]);
       expect(ctx.draft.state.get().subjectSource).toBe('database');
       expectNoSubs(ctx);
       // Not beside another input: one database is not made of both.
@@ -679,7 +680,7 @@ describe('SearchDraft.subjectDatabaseInput', () => {
     expect(await textOf(file)).toBe(PROTEIN);
   });
 
-  it('gives the subject that was searched, built once, and refuses it once one of its files changed on the disk', async () => {
+  it('gives the subject that was searched, built once, of which no database is made once one of its files changed on the disk', async () => {
     const ctx = setup();
     const file = new DiskFile('>z\nMKVLAAGI\n', 'b.fa');
     ctx.draft.setPaste('query', PROTEIN);
@@ -691,7 +692,9 @@ describe('SearchDraft.subjectDatabaseInput', () => {
     expect(made.name).toBe('subject.fa');
     expect(await textOf(made.file)).toBe(`${PROTEIN}>z\nMKVLAAGI\n`);
     file.now = '>z\nMKVLAAGI\n>y\nMKV\n';
-    await expect(input()).rejects.toThrow(changedFileMessage('b.fa', 'card'));
+    expect(made.madeOf).toHaveLength(2);
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('b.fa', 'card') });
   });
 });
 
@@ -753,10 +756,36 @@ describe('a FASTA file that changes on the disk after it was chosen', () => {
     file.now = text;
     expect(await ctx.service.make()).toBe(false);
     expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('s.fa', 'card') });
-    expect(ctx.requests).toEqual([]);
     file.now = PROTEIN;
     expect(await ctx.service.make()).toBe(true);
     expect(ctx.requests[0]!.directory[0]!.blocks?.marks).toEqual([blockMark(new TextEncoder().encode(PROTEIN))]);
+  });
+
+  it('is read beside the run that makes a database of it: Cancel ends the reading, and one that fails twice stands in the record', async () => {
+    const ctx = setup();
+    const file = new DiskFile(PROTEIN, 's.fa');
+    await subjectOf(ctx, 'blastp', [file]);
+    file.hold = new Promise(() => undefined);
+    const making = ctx.service.make();
+    await vi.waitFor(() => expect(file.streams).toBe(1));
+    expect(lastRunId(ctx)).toBeDefined();
+    ctx.service.cancel();
+    expect(await making).toBe(false);
+    await vi.waitFor(() => expect(file.stopped).toBe(1));
+    file.hold = undefined;
+    file.busy = 2;
+    expect(await ctx.service.make()).toBe(true);
+    expect(await runEnd(ctx.coordinator, lastRunId(ctx))).toMatchObject({ status: 'completed', record: { uncheckedFiles: ['s.fa'] } });
+  });
+
+  it('is made no database of where the run read other bytes than the reading beside it', async () => {
+    const engine = new FakeEngine();
+    const ctx = setup(engine);
+    await subjectOf(ctx, 'blastp', [new DiskFile(PROTEIN, 's.fa')]);
+    const runTool = engine.runTool.bind(engine);
+    vi.spyOn(engine, 'runTool').mockImplementation(async (...args) => ({ ...(await runTool(...args)), marks: new Map([['s.fa', ['another']]]) }));
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('s.fa', 'card') });
   });
 
   it.each(['validateTool', 'runTool'] as const)('is made no database of where the engine finds it changed (%s)', async (call) => {

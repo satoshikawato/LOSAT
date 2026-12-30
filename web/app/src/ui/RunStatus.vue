@@ -10,7 +10,7 @@
 import { computed, onUnmounted, ref, watch, watchEffect } from 'vue';
 import type { AnyRunView, Coordinator } from '../application/coordinator';
 import { isToolRun } from '../application/run-kept';
-import { isTerminal, type RunStatus } from '../domain/run';
+import { isTerminal, runTime, type RunStatus } from '../domain/run';
 import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatDuration } from './format';
@@ -43,8 +43,8 @@ watchEffect(() => {
 onUnmounted(() => clearInterval(timer));
 
 const elapsed = computed(() => {
-  const { startedAt, endedAt } = props.run.record;
-  return startedAt === undefined ? undefined : formatDuration((endedAt ?? now.value) - startedAt);
+  const time = runTime(props.run.record, now.value);
+  return time === undefined ? undefined : formatDuration(time);
 });
 
 /** The share of a running tool's input that it has read, where it has one. */

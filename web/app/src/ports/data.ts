@@ -138,7 +138,7 @@ export interface DatasetStore {
    * compressed one as soon as that many bytes have come out of it. Rejects with InputMemoryError when there is no memory for
    * the bytes of a compressed one.
    */
-  addSource(file: File, reader?: FastaReader, onRead?: (read: number, size: number) => void, signal?: AbortSignal): Promise<SourceRef>;
+  addSource(file: File, reader?: FastaReader, onRead?: (read: number, size: number) => void, signal?: AbortSignal, inMemory?: boolean): Promise<SourceRef>;
   /**
    * Builds the record table of a source with the index scan of the engine's reader `reader` (its
    * program, role and data loaders), with the kind that each record's residues suggest. `onRead` is
@@ -170,16 +170,20 @@ export interface DatasetStore {
   /**
    * Reads the user's files of the revisions once more, each whole (a compressed one itself), and rejects with a ChangedFileError
    * (domain/chosen-file.ts) unless they are what was read of them: for a run that takes a run input built before,
-   * and for one that `buildRunInput` did not read them whole for (`RunInput.filesUnread`). One such reading at a time; `signal`
-   * ends it.
+   * and for one that `buildRunInput` did not read them whole for (`RunInput.filesUnread`). `signal` ends it. Resolves with the names
+   * of the files that could not be checked, whose reading failed twice for a reason that says nothing of the file.
    */
-  unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<void>;
+  unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<readonly string[]>;
   /**
-   * What a run that reads `file` itself is to find in it (`DirectoryFile.blocks`): the marks of its blocks, after a reading of
-   * the whole file that rejects as `unchanged` does for the file of the source `sourceId`; without one the page read none of
-   * the file before, and only its size is compared.
+   * What a run that reads `file` itself is to find in it (`DirectoryFile.blocks`): the marks of the blocks that
+   * were read of the file of the source `sourceId`; none without a source, as the page read nothing of the file. Reads nothing.
    */
   fileAsRead(file: File, sourceId?: string): Promise<FileBlocks>;
+  /**
+   * Reads `file` once more as `unchanged` does, for a run that reads it itself and was given `blocks` (`fileAsRead`), and gives the
+   * marks of all its blocks, or undefined for a file that could not be checked.
+   */
+  compareFile(file: File, blocks: FileBlocks, signal?: AbortSignal): Promise<readonly string[] | undefined>;
   /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;

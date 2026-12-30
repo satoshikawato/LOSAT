@@ -1,23 +1,17 @@
 // The one reader of a source's file (DataService). The record table, the check and the run read the same file at different
 // times, and a file on the disk can change between them (domain/chosen-file.ts): each block of it is told apart by the mark of
 // its first reading (`blockMark`), and a later reading that gives other bytes fails with a ChangedFileError.
-import { blockMark, isInstanceOf, type FileBlocks, type RangeReader } from 'losat';
+import { blockMark, failureText, isInstanceOf, type BlockMarks, type FileBlocks, type RangeReader } from 'losat';
 import { ChangedFileError } from '../../domain/chosen-file';
 import { InputMemoryError } from '../../ports/data';
 import { pageMemory } from './input-memory';
 
-/** The marks of the blocks of a file that were read so far (`FileBlocks` has them all). */
-export interface FileMarks {
-  readonly blockBytes: number;
-  readonly marks: readonly (string | undefined)[];
-}
-
 /** `SourceFile.unchanged` of `file`, of which `read` was read so far, wherever it runs: gives the marks of all its blocks. */
-export type CompareFile = (file: File, read: FileMarks, signal?: AbortSignal) => Promise<readonly string[]>;
+export type CompareFile = (file: File, read: FileBlocks, signal?: AbortSignal) => Promise<readonly string[]>;
 
 /** The reading on the thread that asks for it. */
 export const compareHere: CompareFile = async (file, { blockBytes, marks }, signal) =>
-  (await new SourceFile(file, blockBytes, true, marks).unchanged(signal)).marks;
+  new SourceFile(file, blockBytes, true, marks).unchanged(signal);
 
 export class SourceFile {
   /** The mark of each block of `blockBytes`, from its first reading; none are kept of a file in memory (`onDisk` false). */
@@ -26,9 +20,9 @@ export class SourceFile {
   constructor(
     readonly file: File,
     private readonly blockBytes: number,
-    /** Whether the file is the user's own, not one that LOSAT inflated: only that one can change. */
-    private readonly onDisk: boolean,
-    marks: readonly (string | undefined)[] = [],
+    /** Whether the file is the user's own, not text that the page made or LOSAT inflated: only that one can change. */
+    readonly onDisk: boolean,
+    marks: BlockMarks = [],
   ) {
     this.marks = [...marks];
   }
@@ -94,10 +88,10 @@ export class SourceFile {
   /**
    * Reads the whole file once more, one block in memory at a time, and rejects with a ChangedFileError unless each block is the
    * one that was read first, and the file ends at its size: a stream of the file, as a read of the whole of it, gives the bytes
-   * after the size that the file had too (`read`). Gives the marks of the blocks, for a run that reads the file itself. Ends
+   * after the size that the file had too (`read`). Gives the marks of the blocks. Ends
    * with the reason of `signal` once that is given, also where the disk does not answer.
    */
-  async unchanged(signal?: AbortSignal): Promise<FileBlocks> {
+  async unchanged(signal?: AbortSignal): Promise<readonly string[]> {
     signal?.throwIfAborted();
     const { blockBytes, size } = this;
     const block = await pageMemory(async () => new Uint8Array(Math.min(blockBytes, size)));
@@ -131,15 +125,32 @@ export class SourceFile {
       stop();
     }
     if (index * blockBytes < size) throw this.changed();
-    return { blockBytes, marks: this.marks.map((mark) => mark!) };
+    return this.marks.map((mark) => mark!);
   }
 
-  /** Has `compare` read the whole file once more (`unchanged`), and takes the marks of the blocks that were not read before. */
-  async compared(compare: CompareFile, signal?: AbortSignal): Promise<FileBlocks> {
-    const { blockBytes } = this;
-    const marks = await compare(this.file, { blockBytes, marks: this.marks }, signal);
-    marks.forEach((mark, i) => (this.marks[i] ??= mark));
-    return { blockBytes, marks };
+  /** What was read of the file so far: the mark of each block, none for one that was not read. */
+  get blocksRead(): FileBlocks {
+    return { blockBytes: this.blockBytes, marks: Array.from({ length: Math.ceil(this.size / this.blockBytes) }, (_, i) => this.marks[i]) };
+  }
+
+  /**
+   * Has `compare` read the whole file once more (`unchanged`), takes the marks of the blocks that were not read before, and gives
+   * all of them. A reading that fails while the browser still reads the file (no memory, a busy disk, a worker that does not
+   * start) says nothing of the file: it is done once more, and undefined when that fails too, for a file that could not be checked.
+   */
+  async compared(compare: CompareFile, signal?: AbortSignal): Promise<readonly string[] | undefined> {
+    for (let reading = 0; reading < 2; reading++) {
+      try {
+        const marks = await compare(this.file, this.blocksRead, signal);
+        marks.forEach((mark, i) => (this.marks[i] ??= mark));
+        return marks;
+      } catch (error) {
+        // By its name: the error of a reading in a worker comes as its name and message.
+        if (failureText(error).name === 'ChangedFileError') throw error;
+        signal?.throwIfAborted();
+      }
+    }
+    return undefined;
   }
 
   /** The first bytes of the file as it is now, at most `length`: for the page to show, not to search. */

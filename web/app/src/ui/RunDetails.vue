@@ -13,7 +13,7 @@ import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
-import { runInputRecords } from '../domain/run';
+import { runInputRecords, runTime } from '../domain/run';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
@@ -64,9 +64,10 @@ const inputsNote = computed(() => commandInputsNote(snapshot.value.argv, command
 const threadsText = computed(() => formatThreadsDetail(snapshot.value.requestedThreads, record.value.threads));
 /** A time in ISO 8601 form, local time (S13 screen review L5: "09/10/2026" read either way). */
 const time = (ms: number | undefined) => (ms === undefined ? '' : formatDateTime(ms));
-const duration = computed(() =>
-  record.value.startedAt !== undefined && record.value.endedAt !== undefined ? formatDuration(record.value.endedAt - record.value.startedAt) : '',
-);
+const duration = computed(() => {
+  const ms = runTime(record.value);
+  return ms === undefined ? '' : formatDuration(ms);
+});
 /** The counts of a taxonomy ID: the file's name, its origin and date (downloaded or made in this browser). */
 const countsFile = COUNTS_FILE;
 const countsHost = computed(() => {

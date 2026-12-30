@@ -81,7 +81,7 @@ async function fullRun(): Promise<SavedRun> {
     runtimePath: 'threaded', threads: 3, fallbackReason: 'x', engineBuild: 'e', program: 'blastn', runtimeGeneration: 2, memory: { linearBytesBefore: 1, linearBytesAfter: 2, instanceRuns: 3 },
     subjectRetained: true, messages: 'logfile', shownIds: { query: idsOf('A', 'E'), subject: idsOf('s'), foundIds: { 0: 'found' }, subjectLengths: { 0: 9 } },
     windowMasker: { name: 'w', size: 3, sha256: SHA, ends: SHA, retained: false, loadMs: 1.25, origin }, runFiles: [{ name: 'l.log', option: 'logfile', bytes: bytesOf('log') }, { name: 'empty', bytes: new Uint8Array() }],
-    printed: bytesOf('USAGE'), startedAt: 12, phaseTimes: { preparing: 12, running: 13, finalizing: 14 }, endedAt: 15, readRecords: { query: keys('a', 'é'), subject: keys('s') }, databaseListApplied: true,
+    printed: bytesOf('USAGE'), startedAt: 12, phaseTimes: { preparing: 12, running: 13, finalizing: 14 }, endedAt: 15, fileWait: { from: 13, to: 14 }, uncheckedFiles: ['s.fa'], readRecords: { query: keys('a', 'é'), subject: keys('s') }, databaseListApplied: true,
   };
   return { snapshot, record, result: { hitCount: 0, failed: [{ output: 4, error: 'logfile' }], archiveLost: { reason: 'failed', error: 'diagnostics' } }, blocks: blocksOf({ outcustom: 0 }), conffile: bytesOf('cfg'), madeOutputs: 2 };
 }

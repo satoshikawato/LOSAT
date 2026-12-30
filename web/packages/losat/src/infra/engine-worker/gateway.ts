@@ -745,11 +745,11 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       const router = active.tool;
       if (router === undefined) return;
       active.finishing = true;
-      const { status, memory, countsBytes } = event.result;
+      const { status, memory, countsBytes, marks } = event.result;
       generation.renew = renewalReason(memory, limitsHolding(this.renewal, countsBytes));
       // The result comes once the router has handed every chunk and frame that the worker posted before it to the sinks.
       router.finish().then(
-        (collected) => this.settle(active, undefined, { status, ...collected }),
+        (collected) => this.settle(active, undefined, { status, ...collected, ...(marks === undefined ? {} : { marks }) }),
         (error: unknown) => this.settle(active, toError(error)),
       );
       return;
@@ -923,7 +923,10 @@ function errorOfWorker(error: WorkerError): Error {
   if (error.name === 'InputMismatchError' && error.role !== undefined && error.detail !== undefined) {
     return new InputMismatchError(error.role, error.detail);
   }
-  if (error.name === 'RunFileChangedError' && error.fileName !== undefined) return new RunFileChangedError(error.fileName);
+  if (error.name === 'RunFileChangedError' && error.fileName !== undefined) {
+    const { reason } = error;
+    return new RunFileChangedError(error.fileName, reason === undefined ? undefined : { cause: Object.assign(new Error(reason.message), { name: reason.name }) });
+  }
   const rebuilt = new Error(error.message);
   rebuilt.name = error.name;
   const failed = error.outputFailed === true ? withRunOutputFailed(rebuilt) : rebuilt;

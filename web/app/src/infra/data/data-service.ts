@@ -305,13 +305,14 @@ export class DataService implements DataGateway {
     reader?: FastaReader,
     onRead?: (read: number, size: number) => void,
     signal?: AbortSignal,
+    inMemory = false,
   ): Promise<SourceRef> {
     if (!(given instanceof Blob)) throw new TypeError('a source must be a File');
     const scan =
       reader === undefined
         ? undefined
         : (chunks: AsyncIterable<Uint8Array>, stop?: AbortSignal) => this.deps.scanner.scan(reader, chunks, stop);
-    const compressed = new SourceFile(given, SLICE_BYTES, true);
+    const compressed = new SourceFile(given, SLICE_BYTES, !inMemory);
     const first = await withinMemory(() =>
       inflateAndScan(compressed, this.deps.inflater, { maxBytes: this.maxInputBytes, scan, onRead, signal }),
     ).catch((error: unknown) => {
@@ -320,7 +321,7 @@ export class DataService implements DataGateway {
     const file = first?.file ?? given;
     if (file.size > this.maxInputBytes) throw new InputTooLargeError();
     const sourceId = this.deps.newToken();
-    const text = new SourceFile(file, this.chunkBytes, first === undefined);
+    const text = new SourceFile(file, this.chunkBytes, first === undefined && !inMemory);
     this.sources.set(sourceId, { text, given: first === undefined ? text : compressed });
     if (reader !== undefined && first?.scanned !== undefined) this.firstScans.set(sourceId, { reader, scanned: first.scanned });
     return { sourceId, name: file.name, size: file.size, ...(first === undefined ? {} : { inflatedFrom: given.name }) };
@@ -398,18 +399,28 @@ export class DataService implements DataGateway {
         records: includedKeys(parts.map(({ revision }) => revision)),
         ...includedPlaces(parts),
         ...(assembled ? { assembled: true } : {}),
-        ...(readWholly ? {} : { filesUnread: true }),
+        ...(readWholly || this.filesOnDisk(revisionIds).length === 0 ? {} : { filesUnread: true }),
       };
     });
   }
 
-  async unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<void> {
-    const files = new Set(revisionIds.map((revisionId) => this.sourceOf(this.revision(revisionId).sourceId).given));
-    for (const file of files) await file.compared(this.compare, signal);
+  async unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<readonly string[]> {
+    const unchecked: string[] = [];
+    for (const file of this.filesOnDisk(revisionIds)) if ((await file.compared(this.compare, signal)) === undefined) unchecked.push(file.file.name);
+    return unchecked;
+  }
+
+  /** The user's files that the revisions were read from, each once. */
+  private filesOnDisk(revisionIds: readonly string[]): readonly SourceFile[] {
+    return [...new Set(revisionIds.map((revisionId) => this.sourceOf(this.revision(revisionId).sourceId).given))].filter(({ onDisk }) => onDisk);
   }
 
   async fileAsRead(file: File, sourceId?: string): Promise<FileBlocks> {
-    return (sourceId === undefined ? new SourceFile(file, this.chunkBytes, true) : this.sourceOf(sourceId).given).compared(this.compare);
+    return (sourceId === undefined ? new SourceFile(file, this.chunkBytes, true) : this.sourceOf(sourceId).given).blocksRead;
+  }
+
+  async compareFile(file: File, { blockBytes, marks }: FileBlocks, signal?: AbortSignal): Promise<readonly string[] | undefined> {
+    return new SourceFile(file, blockBytes, true, marks).compared(this.compare, signal);
   }
 
   /**

@@ -432,6 +432,7 @@ describe('the Data worker while the storage opens', () => {
       buildRunInput: [[]],
       unchanged: [[]],
       fileAsRead: [file],
+      compareFile: [file, { blockBytes: 8, marks: [] }],
       checkInput: [NUCLEOTIDE, []],
       indexInput: [NUCLEOTIDE, file],
       openResidues: [[]],

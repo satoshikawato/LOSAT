@@ -118,6 +118,8 @@ export const RECORD_FIELDS = {
   startedAt: 'as it is',
   phaseTimes: 'as it is',
   endedAt: 'as it is',
+  fileWait: 'as it is',
+  uncheckedFiles: 'as it is',
   error: 'not in the file', // of a run that did not complete
   diagnostics: 'not in the file', // of a run that did not complete; a completed run's are a stored stream
   readRecords: 'another form', // as tables

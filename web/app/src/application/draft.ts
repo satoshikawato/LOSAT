@@ -189,8 +189,10 @@ export interface SubjectSourceForDatabase {
 export interface SubjectDatabaseInput {
   readonly name: string;
   readonly file: Blob;
-  /** What the page read of the user's file, which the run compares (`DirectoryFile.blocks`). */
+  /** What the page read of the user's file (`ToolDirectoryFile.blocks`). */
   readonly blocks?: FileBlocks;
+  /** The revisions whose files the page made the bytes of (`ToolDirectoryFile.madeOf`). */
+  readonly madeOf?: readonly string[];
   readonly origin: ToolFileOrigin;
 }
 
@@ -288,6 +290,8 @@ export interface DraftSource {
   readonly inflatedFrom?: string;
   /** The File of the source (pasted text is a File too); a source is indexed again from it. */
   readonly file: File;
+  /** `file` is text that the page holds (pasted, of an Example, the input of a run), not a file on the disk: it cannot change. */
+  readonly inMemory?: true;
   /** The Example set whose copy the file is (useExample). */
   readonly example?: ExampleId;
   readonly status: 'indexing' | 'ready' | 'failed';
@@ -468,7 +472,7 @@ export interface DraftDeps {
     'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'previewFile' | 'dropSource' | 'buildRunInput' | 'unchanged' | 'fileAsRead'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
-  /** The run input that a search of these dataset revisions takes (`Coordinator.runInput`). */
+  /** The run input that a search of these dataset revisions takes (`Coordinator.runInput`); whether their files changed is not looked at. */
   readonly runInput: (revisionIds: readonly string[]) => Promise<RunInput>;
   /** The lower-case hex SHA-256 of bytes (the package's `sha256Hex`), for the files that a run's snapshot tells (`FileMark`). */
   readonly digest: (bytes: Uint8Array) => Promise<string>;
@@ -844,9 +848,9 @@ export class SearchDraft {
   /**
    * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed as it is, under its own name (a
-   * .gz too, which makeblastdb reads as the command line does), once it was read again and found as the page read it, and with
-   * the marks by which the run tells the same (`DataGateway.fileAsRead`); pasted text, several files and a file with records left out are
-   * the bytes that the search's `-subject` reads (`runInput`), as `subject.fa`. Refused when the subject is no longer that
+   * .gz too, which makeblastdb reads as the command line does), with
+   * the marks of what the page read of it (`DataGateway.fileAsRead`); pasted text, several files and a file with records left out are
+   * the bytes that the search's `-subject` reads (`runInput`), as `subject.fa`, with the revisions they are of. The run looks whether the files changed (`Coordinator.checkFiles`). Refused when the subject is no longer that
    * one, and when several files hold more together than one input may (MAX_FASTA_BYTES), with where their database is made. The
    * sources stay held while their bytes are read, also when the form lets them go meanwhile.
    */
@@ -880,6 +884,7 @@ export class SearchDraft {
         name: PASTED_NAMES.subject,
         // The data layer gives the bytes in an ArrayBuffer of their own (never a shared one): no copy.
         file: new Blob([bytes as Uint8Array<ArrayBuffer>]),
+        madeOf: revisionIds,
         origin: pastedAlone ? { kind: 'pasted' } : { kind: 'combined', parts: parts.map(partText) },
       };
     } finally {
@@ -1187,6 +1192,7 @@ export class SearchDraft {
       name: PASTED_NAMES[role],
       size: file.size,
       file,
+      inMemory: true,
       status: 'indexing',
       parser: this.parserOf(role),
       excluded: [],
@@ -1238,14 +1244,14 @@ export class SearchDraft {
     if (paste.startsWith('\uFEFF')) this.setPaste(role, paste.slice(1));
   }
 
-  /** Adds files; each is indexed at once (S12 instructions). */
-  addFiles(role: InputRole, files: readonly File[]): void {
-    for (const file of files) this.addFile(role, file, undefined);
+  /** Adds files; each is indexed at once (S12 instructions). `inMemory`: the page holds their text (`DraftSource.inMemory`). */
+  addFiles(role: InputRole, files: readonly File[], inMemory = false): void {
+    for (const file of files) this.addFile(role, file, inMemory ? { inMemory } : {});
     this.set({ message: undefined });
     this.scheduleValidation();
   }
 
-  private addFile(role: InputRole, file: File, example: ExampleId | undefined): void {
+  private addFile(role: InputRole, file: File, { example, inMemory }: Pick<DraftSource, 'example' | 'inMemory'> = {}): void {
     const key = `file-${this.nextKey++}`;
     const parser = this.parserOf(role);
     const source: DraftSource = {
@@ -1255,6 +1261,7 @@ export class SearchDraft {
       size: file.size,
       file,
       ...(example === undefined ? {} : { example }),
+      ...(inMemory === undefined ? {} : { inMemory }),
       status: 'indexing',
       parser,
       excluded: [],
@@ -1283,7 +1290,7 @@ export class SearchDraft {
     this.set({ querySource: 'fasta', subjectSource: 'fasta', database: Object.freeze(restDb) });
     for (const role of ROLES) this.emptyRole(role);
     this.setPaste('query', query);
-    this.addFile('subject', subject, example);
+    this.addFile('subject', subject, { example, inMemory: true });
     this.scheduleValidation();
   }
 
@@ -1864,7 +1871,7 @@ export class SearchDraft {
     for (const role of kept) if (this.role(role).sources.length > 1) this.setMode(role, 'combined');
     for (const { role, file } of restored) {
       this.setMode(role, 'combined');
-      this.addFiles(role, [file]);
+      this.addFiles(role, [file], true);
     }
     this.scheduleValidation();
     const loaded = this.state.get();
@@ -2050,7 +2057,11 @@ export class SearchDraft {
         lengths.length === 0 ? source.size <= input.bytes.length : hasRow(input.records.lengths, lengths),
       );
       if (alike.length === 0) continue;
-      const input = await ifReadable(() => this.deps.runInput([id]));
+      const input = await ifReadable(async () => {
+        const read = await this.deps.runInput([id]);
+        await this.deps.data.unchanged([id]);
+        return read;
+      });
       if (input === undefined) return false;
       if (alike.some(({ bytes }) => recordsWithin(bytes, [input.bytes])[0])) return true;
     }
@@ -2874,6 +2885,7 @@ export class SearchDraft {
       this.updateSource(role, key, (s) => ({ ...s, readPercent }));
     };
     let ref: SourceRef | undefined;
+    const inMemory = this.role(role).sources.find((source) => source.key === key)?.inMemory === true;
     let sourceId: string | undefined;
     let head: string | undefined;
     // The index holds its source until the form shows it; a superseded or failed index lets it go.
@@ -2885,7 +2897,7 @@ export class SearchDraft {
     try {
       // The source is added once: its other kind's index reads the same data (no second inflation of a .gz).
       // A compressed file is scanned while it is inflated; indexSource then answers at once.
-      ref = known === undefined ? await this.deps.data.addSource(file, reader, onRead, stop.signal) : undefined;
+      ref = known === undefined ? await this.deps.data.addSource(file, reader, onRead, stop.signal, inMemory) : undefined;
       const id = known ?? ref!.sourceId;
       sourceId = id;
       this.refs.set(holder, [id]);

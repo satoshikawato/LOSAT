@@ -3,8 +3,9 @@
 // that it had when it was chosen. The rule for a FASTA file, a list, a PSSM and an alignment is the same in each browser: a run
 // reads what the page read of the file, or the whole file as it is now where the page read none of it, else it stops with
 // `changedFileMessage`. A FASTA file (a .gz itself) is read whole at each "Run LOSAT" and "Make database", also where the run
-// has its bytes already (infra/data/source-file.ts): a search then goes on beside that reading, and has no results before its
-// end (Coordinator.checkFiles). The files of a database (`-db`), a counts file of WindowMasker and the
+// has its bytes already (infra/data/source-file.ts): the run goes on beside that reading, and has no results before its
+// end (Coordinator.checkFiles). Where that reading fails twice, which says nothing of the file, the run keeps its results, with
+// `uncheckedFilesMessage`. The files of a database (`-db`), a counts file of WindowMasker and the
 // files of the Tools pages are given to the engine as the browser gives them.
 
 /** What to do about a changed file, by where the form keeps it. */
@@ -19,6 +20,12 @@ type ChosenIn = keyof typeof AGAIN;
 /** Why a run cannot read the chosen file `name` any more. */
 export function changedFileMessage(name: string, chosenIn: ChosenIn): string {
   return `The file ${name} was changed, moved or deleted after it was chosen. ${AGAIN[chosenIn]}`;
+}
+
+/** What stands with the results of a run whose files `names` could not be read again (`RunRecord.uncheckedFiles`). */
+export function uncheckedFilesMessage(names: readonly string[]): string {
+  const [last, ...before] = [...names].reverse();
+  return `The ${before.length === 0 ? 'file' : `files ${before.reverse().join(', ')} and`} ${last} could not be checked for changes.`;
 }
 
 /** Thrown where a chosen file is not the one that was read, or can no longer be read. */

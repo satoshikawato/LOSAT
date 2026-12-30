@@ -45,6 +45,7 @@ import {
   type FileInfo,
   type RegisteredInputs,
   type RunResponse,
+  EngineStoppedError,
 } from '../reactor/abi.js';
 import { sha256Hex } from '../digest.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
@@ -260,11 +261,13 @@ export class EngineRuntime {
       const { refused } = loaded.directory;
       if (refused !== undefined) throw refused;
       loaded.directory.giveWritten();
+      const { marks } = loaded.directory;
       loaded.runs++;
       return {
         status,
         memory: { linearBytesBefore, linearBytesAfter: abi.memoryBytes(), instanceRuns: loaded.runs },
         ...(loaded.counts === undefined ? {} : { countsBytes: loaded.counts.info.size }),
+        ...(marks.size === 0 ? {} : { marks }),
       };
     } catch (error) {
       throw failureOf(loaded.directory, error);
@@ -681,11 +684,13 @@ function unused(loaded: Loaded): boolean {
 
 /**
  * What a run on the files of `directory` that failed with `error` is told as: the file that it was refused, where there is one
- * (`RunDirectory.refused`), because the engine's error or stop came of that.
+ * (`RunDirectory.refused`), because the engine's error or stop came of that. Its `cause` is a stop, which the page is to know of
+ * (engine-worker.ts), else the browser's error, else the engine's.
  */
 function failureOf(directory: RunDirectory, error: unknown): unknown {
   const { refused } = directory;
-  return refused === undefined || error instanceof RunFileChangedError ? error : new RunFileChangedError(refused.fileName, { cause: error });
+  if (refused === undefined || error instanceof RunFileChangedError) return error;
+  return refused.cause === undefined || error instanceof EngineStoppedError ? new RunFileChangedError(refused.fileName, { cause: error }) : refused;
 }
 
 /**

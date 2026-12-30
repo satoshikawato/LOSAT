@@ -163,7 +163,7 @@ function typedWorkerError(error: unknown): WorkerError {
   }
   if (error instanceof RunFileChangedError) {
     const stopped = error.cause instanceof EngineStoppedError;
-    return { name: error.name, message: error.message, fileName: error.fileName, ...(stopped ? { stopped } : {}) };
+    return { name: error.name, message: error.message, fileName: error.fileName, ...(error.cause === undefined ? {} : { reason: failureText(error.cause) }), ...(stopped ? { stopped } : {}) };
   }
   if (error instanceof Error) {
     const runFiles = runFilesOf(error);

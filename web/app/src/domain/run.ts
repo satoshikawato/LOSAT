@@ -258,6 +258,13 @@ export interface RunRecord {
   /** When each engine phase started. */
   readonly phaseTimes?: { readonly preparing?: number; readonly running?: number; readonly finalizing?: number };
   readonly endedAt?: number;
+  /**
+   * When the run, its engine ended, began to wait for the reading that tells whether its files changed, and when that ended
+   * (`Coordinator.checkFiles`): no part of the run's time (`runTime`). Absent for a run that did not wait.
+   */
+  readonly fileWait?: { readonly from: number; readonly to?: number };
+  /** The names of the user's files that could not be read again for that (`uncheckedFilesMessage`); absent when each was. */
+  readonly uncheckedFiles?: readonly string[];
   readonly error?: string;
   /**
    * What a failed run wrote to the command line's standard error before its error (engine stream 3:
@@ -391,7 +398,21 @@ export interface ToolRunRecord {
   readonly startedAt?: number;
   readonly phaseTimes?: { readonly preparing?: number; readonly running?: number; readonly finalizing?: number };
   readonly endedAt?: number;
+  /**
+   * When the run, its engine ended, began to wait for the reading that tells whether its files changed, and when that ended
+   * (`Coordinator.checkFiles`): no part of the run's time (`runTime`). Absent for a run that did not wait.
+   */
+  readonly fileWait?: { readonly from: number; readonly to?: number };
+  /** The names of the user's files that could not be read again for that (`uncheckedFilesMessage`); absent when each was. */
+  readonly uncheckedFiles?: readonly string[];
   readonly error?: string;
+}
+
+/** How long a run took, or has taken at `now`, in ms, without its `fileWait`; undefined for one that has not started, or without `now`, not ended. */
+export function runTime({ startedAt, endedAt, fileWait }: AnyRunRecord, now?: number): number | undefined {
+  const end = endedAt ?? now;
+  if (startedAt === undefined || end === undefined) return undefined;
+  return end - startedAt - (fileWait === undefined ? 0 : (fileWait.to ?? end) - fileWait.from);
 }
 
 export type AnyRunSnapshot = RunSnapshot | ToolRunSnapshot;

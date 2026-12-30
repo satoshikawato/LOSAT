@@ -59,8 +59,9 @@ export function comparingOver(start: () => CompareEndpoint): CompareFile {
       ready.push(worker);
       return marks;
     } catch (error) {
-      // It may still read, or be short of memory: the next reading gets a new one.
+      // It may still read, or be short of memory: the next reading gets a new one. The idle ones give their memory back too.
       worker?.end();
+      for (const idle of ready.splice(0)) idle.end();
       throw error;
     } finally {
       if (stopped !== undefined) signal?.removeEventListener('abort', stopped);

@@ -253,7 +253,7 @@ describe.each([
     for (const now of [gzipSync(CHANGES.longer), new Uint8Array([...packed, 0])]) {
       file.now = now;
       await expect(data.unchanged([revisionId])).rejects.toMatchObject(said);
-      await expect(data.fileAsRead(file, sourceId)).rejects.toMatchObject(said);
+      await expect(data.compareFile(file, await data.fileAsRead(file, sourceId))).rejects.toMatchObject(said);
     }
   });
 
@@ -276,18 +276,47 @@ describe.each([
     const { sourceId } = await chosen(data, file);
     const size = blockBytes ?? 8 * 1024 * 1024;
     const marks = Array.from({ length: Math.ceil(OLD.length / size) }, (_, i) => blockMark(new TextEncoder().encode(OLD.slice(i * size, (i + 1) * size))));
-    expect(await data.fileAsRead(file, sourceId)).toEqual({ blockBytes: size, marks });
+    const blocks = await data.fileAsRead(file, sourceId);
+    expect(blocks).toEqual({ blockBytes: size, marks });
+    expect(file.streams).toBe(0);
+    expect(await data.compareFile(file, blocks)).toEqual(marks);
     // One that the page read nothing of (too large to search): as it is now, unless its size is another.
-    const edited = CHANGES['the same names and lengths'];
-    file.now = edited;
-    await expect(data.fileAsRead(file, sourceId)).rejects.toMatchObject(refused);
-    expect((await data.fileAsRead(file)).marks).toHaveLength(marks.length);
+    const unread = await data.fileAsRead(file);
+    expect(unread).toEqual({ blockBytes: size, marks: marks.map(() => undefined) });
+    file.now = CHANGES['the same names and lengths'];
+    await expect(data.compareFile(file, blocks)).rejects.toMatchObject(refused);
+    expect(await data.compareFile(file, unread)).toHaveLength(marks.length);
     for (const now of [CHANGES.longer, CHANGES.shorter]) {
       file.now = now;
-      await expect(data.fileAsRead(file)).rejects.toMatchObject(refused);
+      await expect(data.compareFile(file, unread)).rejects.toMatchObject(refused);
     }
     file.refuse = true;
-    await expect(data.fileAsRead(file)).rejects.toMatchObject(refused);
+    await expect(data.compareFile(file, unread)).rejects.toMatchObject(refused);
+  });
+
+  it('is said not to be checked when its reading fails twice while the browser still reads it', async () => {
+    const data = service(blockBytes);
+    const file = new DiskFile(OLD, 'q.fa');
+    const { revisionId } = await chosen(data, file);
+    file.busy = 1;
+    expect(await data.unchanged([revisionId])).toEqual([]);
+    expect(file.streams).toBe(2);
+    file.busy = 2;
+    expect(await data.unchanged([revisionId])).toEqual(['q.fa']);
+    // A changed file is one after a failed reading too.
+    file.busy = 1;
+    file.now = CHANGES['the same names and lengths'];
+    await expect(data.unchanged([revisionId])).rejects.toMatchObject(refused);
+  });
+
+  it('is not read again when it is text that the page holds', async () => {
+    const data = service(blockBytes);
+    const file = new DiskFile(OLD, 'pasted.fa');
+    const { sourceId } = await data.addSource(file, undefined, undefined, undefined, true);
+    const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+    expect(await data.unchanged([revisionId])).toEqual([]);
+    expect((await data.buildRunInput([revisionId, revisionId])).filesUnread).toBeUndefined();
+    expect(file.streams).toBe(0);
   });
 });
 

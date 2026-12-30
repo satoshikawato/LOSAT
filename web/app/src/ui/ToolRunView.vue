@@ -15,7 +15,7 @@ import type { Coordinator, MadeDatabase, MaskDataHandover, SessionCountsEntry, T
 import type { TakesValue } from '../application/results';
 import { primaryBlastDb } from '../domain/blast-db';
 import { parseTaxid, type CountsMadeMeta } from '../domain/counts';
-import type { ToolFileOrigin, ToolOutputEntry } from '../domain/run';
+import { runTime, type ToolFileOrigin, type ToolOutputEntry } from '../domain/run';
 import { handedOverName, maskDataName, toolCommandWords } from '../domain/tool-argv';
 import { decodeUtf8Preview, toolRunTitle, toolWritesDirectory } from '../domain/tools';
 import type { CountsCopy } from '../ports/counts';
@@ -366,8 +366,8 @@ const command = computed(() => {
 });
 const toolHeading = computed(() => toolRunTitle(props.run.snapshot.tool, props.run.snapshot.stage));
 const duration = computed(() => {
-  const { startedAt, endedAt } = props.run.record;
-  return startedAt !== undefined && endedAt !== undefined ? formatDuration(endedAt - startedAt) : '';
+  const time = runTime(props.run.record);
+  return time === undefined ? '' : formatDuration(time);
 });
 
 function downloadLabel(tab: OutputTab): string {

@@ -68,6 +68,7 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
+import { filesWaiting } from '../../src/ui/run-phase';
 import { DiskFile } from './support/disk-file';
 import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
@@ -2934,7 +2935,7 @@ describe('a search of a file whose run input the page holds', () => {
   it('says nothing of the reading where that ends first', async () => {
     const { engine, coordinator, file, press, view, read } = await searched();
     const said: unknown[] = [];
-    coordinator.state.subscribe(() => said.push(...coordinator.state.get().runs.map((run) => 'checksFiles' in run && run.checksFiles)));
+    coordinator.state.subscribe(() => said.push(...coordinator.state.get().runs.map((run) => filesWaiting(run) !== undefined)));
     const [runId] = await press();
     await waitFor(coordinator, runId!, 'running');
     read();

@@ -61,3 +61,11 @@ it('starts no worker for a reading that is stopped at once', async () => {
   expect(await compare(local, read)).toEqual([local.name]);
   expect(counts).toEqual({ started: 1, ended: 0 });
 });
+
+it('ends the idle workers with one whose reading failed', async () => {
+  const { compare, counts } = workers({ compare: (file) => (file.name === never.name ? settle().then(() => Promise.reject(new RangeError('no memory'))) : Promise.resolve([])) });
+  const failing = compare(never, read);
+  await compare(local, read);
+  await expect(failing).rejects.toThrow('no memory');
+  expect(counts).toEqual({ started: 2, ended: 2 });
+});

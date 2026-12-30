@@ -611,6 +611,8 @@ function checkRecord(f: Fields, value: unknown, where: string, tables: readonly 
     'startedAt',
     'phaseTimes',
     'endedAt',
+    'fileWait',
+    'uncheckedFiles',
     'readRecords',
     'databaseListApplied',
   ]);
@@ -677,6 +679,8 @@ function checkRecord(f: Fields, value: unknown, where: string, tables: readonly 
       ...f.optional(times, w, 'finalizing', f.time),
     })),
     ...f.optional(record, where, 'endedAt', f.time),
+    ...object('fileWait', ['from', 'to'], [], (wait, w) => ({ from: f.time(wait.from, `${w}.from`), to: f.time(wait.to, `${w}.to`) })),
+    ...f.optional(record, where, 'uncheckedFiles', (v, w) => (Array.isArray(v) && v.length === 0 ? f.fail(w, 'names no file') : f.list(v, w, f.name))),
     ...(readRecords === undefined ? {} : { readRecords }),
     ...f.optional(record, where, 'databaseListApplied', f.boolean),
   } as SessionRunRecord;

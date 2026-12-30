@@ -5,7 +5,7 @@
 // main thread drops messages of an older one.
 import type { RecordKeys, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
-import type { DirectoryFile, MessagePlace, RegistryFile, RunFile, StrategyFile } from '../../domain/run-files.js';
+import type { BlockMarks, DirectoryFile, MessagePlace, RegistryFile, RunFile, StrategyFile } from '../../domain/run-files.js';
 import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
 import type { EngineDownloadProgress, EnginePhase, ToolValidation } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
@@ -249,6 +249,8 @@ export interface WorkerToolResult {
   readonly memory: MemoryRecord;
   /** The bytes of the counts file that the instance holds after the run; absent when it holds none. */
   readonly countsBytes?: number;
+  /** `ToolRunResult.marks`; absent when there are none. */
+  readonly marks?: ReadonlyMap<string, BlockMarks>;
 }
 
 export interface WorkerError {
@@ -259,6 +261,8 @@ export interface WorkerError {
   readonly detail?: string;
   /** RunFileChangedError: the file's name in the run's directory. */
   readonly fileName?: string;
+  /** RunFileChangedError: the error of the read, the browser's or the engine's, where there was one. */
+  readonly reason?: { readonly name: string; readonly message: string };
   /** The instance stopped; the worker must not be used again. */
   readonly stopped?: boolean;
   /** The files that the failed run made besides its outputs (stream 8; `runFilesOf`). */

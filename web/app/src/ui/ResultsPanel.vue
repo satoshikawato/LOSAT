@@ -17,6 +17,7 @@ import { OutputSaver } from '../application/outputs';
 import type { HspId, ResultsBrowser } from '../application/results';
 import { archiveOf, archiveProblem, formatProblem, isToolRun, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
+import { uncheckedFilesMessage } from '../domain/chosen-file';
 import { recordName, subjectLength } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
@@ -294,6 +295,8 @@ defineExpose({ showHeading, focusEditSearch });
 const choices = computed(() => [...props.runs].reverse());
 const selected = computed(() => props.runs.find((run) => run.snapshot.runId === state.value.runId));
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
+/** The files of the ended run that could not be checked for changes, of a search and of a tool run. */
+const uncheckedFiles = computed(() => (selected.value !== undefined && isTerminal(selected.value.status) ? selected.value.record.uncheckedFiles : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
 // The page keeps the reader's place (the list of queries, the plots' canvases and the tables' rows: `usePreferredPlace`) at
@@ -609,6 +612,7 @@ function clearFilters(): void {
       >
         {{ state.message }}
       </p>
+      <p v-if="uncheckedFiles !== undefined" class="notice" data-testid="results-unchecked-files">{{ uncheckedFilesMessage(uncheckedFiles) }}</p>
       <!-- A failed run keeps the output that the command line leaves before its error, as the Outputs of a completed
            run show it (line WQA's sweep, D15, 2026-11-20). -->
       <section

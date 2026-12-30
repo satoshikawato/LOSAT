@@ -19,7 +19,7 @@ use super::gapalign::{
     pssm_gapped_alignment_with_traceback, pssm_get_offsets_for_gapped_alignment, PssmGapScratch,
 };
 use super::prelim::{purge_hsps_with_common_endpoints, score_compare};
-use super::rows::PssmRows;
+use super::rows::{a_side_can_overflow, PssmRows};
 use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
 use crate::algorithm::blastp::gapalign::{adjust_subject_range, BlastpPreliminaryHsp};
 use crate::algorithm::blastp::hsp::{
@@ -295,6 +295,9 @@ pub(crate) trait TraceReads {
     /// Whether the traced alignment from the query (profile) position `query_start` with
     /// `edit_script` reads only what NCBI reads.
     fn traced(&self, query_start: i32, edit_script: &[GapEditOp]) -> bool;
+    /// The 32-bit scores of a traced alignment of the score `score` can have overflowed
+    /// (`rows::a_side_can_overflow`); the list's traceback ends.
+    fn score_overflows(&self, score: i32);
     /// The composition-based redo's near-identical walk read past the profile's copy of its
     /// letters or past their words (`redo1::RedoRun::with_profile_reads`).
     fn copy_read_past(&self);
@@ -403,6 +406,15 @@ pub(crate) fn trace_hsps<R: PssmRows>(
         // `Blast_HSPTest` deletes nothing (psiblast has no percent identity or minimum hit
         // length).
         if let Some(reads) = inputs.reads {
+            let sides = (
+                aligned.query_start,
+                hsp.gapped_query_start,
+                aligned.query_stop,
+            );
+            if a_side_can_overflow(inputs.rows, aligned.score, sides) {
+                reads.score_overflows(aligned.score);
+                return (Vec::new(), 0);
+            }
             if !reads.traced(aligned.query_start, &aligned.edit_script) {
                 return (Vec::new(), 0);
             }

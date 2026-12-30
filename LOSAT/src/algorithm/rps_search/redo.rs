@@ -23,6 +23,7 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
 
 use super::profile::ProfileRead;
+use super::scoring::overflow_refusal;
 use super::traceback::{sort_by_score, swap_roles, RpsTraceScratch, RpsTraceback, RpsTraced};
 use super::RPS_K_MULT;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
@@ -31,7 +32,7 @@ use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::redo1::smith_waterman::SwEndless;
 use crate::algorithm::pssm_search::redo1::{RedoMatch, RedoRun, RedoSubject, SCALING_FACTOR};
-use crate::algorithm::pssm_search::rows::QueryPssm;
+use crate::algorithm::pssm_search::rows::{QueryPssm, HIGHEST_SIDE_SCORE};
 use crate::common::GapEditOp;
 use crate::core::composition_adjustment::compo_scale::{PosMatrixInfo, RedoInstance};
 use crate::core::psi::PsiScoreBlk;
@@ -266,6 +267,17 @@ impl RpsTraceback<'_> {
                 continue;
             };
             hsp_list.query_index = q_idx;
+            // The redo's scores on matrices whose sums of row maxima are bounded by `INT4_MAX` only
+            // (above and in the redo), without the two sides of `a_side_can_overflow`: the list
+            // holds the best alignment, whose score is the scaled one (a raw list) or that over
+            // `SCALING_FACTOR`. At that factor it takes a profile of about 3 million rows.
+            for hsp in &hsp_list.hsps {
+                let factor = [SCALING_FACTOR as i64, 1][usize::from(hsp.engine_uncounted)];
+                let score = i64::from(hsp.raw_score) * factor;
+                if score > i64::from(HIGHEST_SIDE_SCORE) {
+                    return Err(overflow_refusal(score, program));
+                }
+            }
             // A frame's HSPs take the frame's length (a protein query's: its length).
             swap_roles(&mut hsp_list, |frame| {
                 kind.frame_letters(query, frame).len()

@@ -254,3 +254,62 @@ fn a_substituted_letter_past_the_score_matrix_is_refused() {
     assert!(reads.traced(0, &[GapEditOp::Sub(22)]));
     assert_eq!(profile.fault(), None);
 }
+
+// The traceback without the composition-based redo: an alignment of 1,200,000,000 whose two sides
+// score 240,000,000 and 960,000,000 is reported; where a row of a side has a higher score of another
+// letter, so that the side could pass half of `INT4_MAX`, the list ends with LOSAT's refusal.
+#[test]
+fn a_traced_alignment_whose_side_can_overflow_is_refused() {
+    use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
+    use crate::algorithm::pssm_search::gapalign::PssmGapScratch;
+    use crate::algorithm::pssm_search::rows::QueryPssm;
+    use crate::algorithm::pssm_search::traceback0::{trace_hsps, TraceHsps, TraceSubject};
+    let own = [1u8; 30];
+    let offsets = [0, 31];
+    let mut row = [-4; BLASTAA_SIZE];
+    row[1] = 40_000_000;
+    let mut pssm = QueryPssm::new(vec![row; 30]);
+    let trace = |rows: &QueryPssm, profile: &TracebackProfile<'_>| {
+        let hsp = BlastpPreliminaryHsp {
+            query_start: 0,
+            query_end: 30,
+            subject_start: 0,
+            subject_end: 30,
+            gapped_query_start: 5,
+            gapped_subject_start: 5,
+            raw_score: 1,
+            query_context: 0,
+            query_frame: 0,
+            subject_frame: 0,
+            query_length: 30,
+            q_idx: 0,
+            s_idx: 0,
+        };
+        let reads = profile.trace_reads(ProfileRead::Start);
+        let inputs = TraceHsps {
+            rows,
+            query_nomask: &own,
+            query_length: 30,
+            tree_query_bound: 31,
+            subject: TraceSubject::One(&own),
+            gap_open: 11,
+            gap_extend: 1,
+            x_drop_final: 30,
+            contained_before: false,
+            matrix: crate::config::ScoringMatrix::Blosum62,
+            reads: Some(&reads),
+        };
+        trace_hsps(&inputs, [hsp].into_iter(), &mut PssmGapScratch::new()).0
+    };
+    let profile = TracebackProfile::new(0, 0, &offsets, &own, true, "RPSTBLASTN");
+    let hsps = trace(&pssm, &profile);
+    assert_eq!(hsps[0].raw_score, 1_200_000_000);
+    assert!(profile.check().is_ok());
+    pssm.rows[25][20] = 400_000_000;
+    assert!(trace(&pssm, &profile).is_empty());
+    let error = profile.check().unwrap_err().to_string();
+    assert!(
+        error.contains("scores 1200000000, where the 32-bit scores"),
+        "{error}"
+    );
+}

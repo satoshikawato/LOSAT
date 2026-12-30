@@ -1324,26 +1324,32 @@ impl RpsVolumeSetup {
             );
         }
         // The scores of an alignment of a profile add up to at most the sum of its rows' best
-        // scores. The gapped extension subtracts from an alignment's score that of a cell which
-        // the X-drop test left (half of the least 32-bit integer) and adds a row's score to such
-        // a cell, and the starts of the extensions add the scores of 11 letters before they
-        // compare them: past these limits, which only a damaged file passes, NCBI's 32-bit scores
-        // overflow (undefined behavior). The file is read through a small buffer, not the mapping.
-        const HIGHEST_SUM: i64 = (i32::MAX / 2) as i64;
-        const LOWEST_SCORE: i32 = i32::MIN / 16;
+        // scores; above `INT4_MAX` NCBI's 32-bit scores overflow (undefined behavior). Below it
+        // only an extension that scores more than half of `INT4_MAX` can, which is refused where it
+        // is made (`pssm_search::rows::a_side_can_overflow`). The file is read through a small
+        // buffer, not the mapping.
         let (bounds, lowest) = files.profile_score_bounds(volume.base()).ok_or_else(|| {
             anyhow::anyhow!(
                 "a profile database whose .rps file cannot be read is not supported by LOSAT's {}",
                 self.program
             )
         })?;
-        if let Some(profile) = bounds.iter().position(|&bound| bound > HIGHEST_SUM) {
+        if let Some(profile) = bounds.iter().position(|&bound| bound > i64::from(i32::MAX)) {
             bail!(
-                "a profile database whose profile {profile} can score {} (above {HIGHEST_SUM}, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {}",
+                "a profile database whose profile {profile} can score {} (above 2147483647, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {}",
                 bounds[profile],
                 self.program
             );
         }
+        // The start of a gapped extension adds up 11 scores before it compares the sum
+        // (`HSP_MAX_WINDOW`), and the extension adds one to a cell of half of `INT4_MIN`: from this
+        // score on no such sum overflows. A margin below it: 11 of them must meet. makeprofiledb
+        // writes such a score only from a scoremat that holds its scores at a scaling factor of more
+        // than 195,225,786 over the size of its lowest score at factor 1 (39 million for the -5 of
+        // unconserved positions, 24 million for -8), and a sum of at most `INT4_MAX` then leaves a
+        // profile of about 11 to 18 rows; from ratios it makes scores up to a scale of about 600.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
+        const LOWEST_SCORE: i32 = i32::MIN / 11;
         if lowest < LOWEST_SCORE {
             bail!(
                 "a profile database with a score of {lowest} (below {LOWEST_SCORE}, where NCBI BLAST+'s 32-bit scores can overflow) is not supported by LOSAT's {}",

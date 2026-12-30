@@ -7,6 +7,7 @@
 use anyhow::{bail, Result};
 
 use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
+use crate::algorithm::pssm_search::rows::HIGHEST_SIDE_SCORE;
 use crate::blastinput::ncbi_environment::MatrixSearch;
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::seqdb::rps::RpsAux;
@@ -118,6 +119,15 @@ impl RpsScoring {
         .ok()?
         .ok()
     }
+}
+
+/// LOSAT's refusal of a gapped alignment of the score `score`, one of whose extensions can have
+/// passed `HIGHEST_SIDE_SCORE` (undefined behavior in NCBI's C).
+#[cold]
+pub(super) fn overflow_refusal(score: i64, program: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "a gapped alignment of a profile that scores {score}, where the 32-bit scores of NCBI BLAST+'s gapped extension can overflow (above {HIGHEST_SIDE_SCORE}), is not supported by LOSAT's {program}"
+    )
 }
 
 #[cfg(test)]

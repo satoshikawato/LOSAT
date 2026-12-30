@@ -265,7 +265,7 @@ Refusals follow the stage at which NCBI BLAST+ reads each field (shared by `psib
 
 | `rpsblast` input or option | What LOSAT does |
 | :--- | :----- |
-| X-drop and profile score overflows | Refuses X-drop raw scores (or `raw * scale`) outside 32-bit integers, gapped X-drop whose raw score over the scaled gap extension reaches `1,073,741,721` (about `4.1e8` bits at scales `1` and `2`), `.freq` rows yielding no Karlin-Altschul parameters, profiles whose `.rps` row maxima sum above `1,073,741,823` or whose rescaled or composition-adjusted ones sum above `2,147,483,647`, and `.rps` scores below `-134,217,728`. |
+| X-drop and profile score overflows | Refuses X-drop raw scores (or `raw * scale`) outside 32-bit integers, gapped X-drop whose raw score over the scaled gap extension reaches `1,073,741,721` (about `4.1e8` bits at scales `1` and `2`), `.freq` rows yielding no Karlin-Altschul parameters, profiles whose row maxima sum above `2,147,483,647`, gapped alignments one of whose two extensions from the start can score above `1,073,741,823` (raw, times the database's scale), and `.rps` scores below `-195,225,786`. |
 | `-use_sw_tback` endless redo | Refused when all three hold: the E-value of a score of 0 (the query's search space times K) passes `-evalue`, the profile has `>= 2` preliminary HSPs, and profile position 1 scores query residue 1 above `0`. |
 | Non-BLOSUM62-`11/1` or non-integer-scale profile DB | Refused when scaled gap costs, X-drop or cutoff leave 32-bit integers, or when NCBI's Lambda changes from one E-value to the next at that scale (such as `531`, where NCBI divides Lambda by the scale and multiplies it back). |
 

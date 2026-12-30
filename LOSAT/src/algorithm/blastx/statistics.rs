@@ -434,3 +434,7 @@ fn evaluate_ungapped(
     };
     Ok(LinkedHspList { hsps, best_evalue })
 }
+
+#[cfg(test)]
+#[path = "statistics_reap_tests.rs"]
+mod reap_tests;

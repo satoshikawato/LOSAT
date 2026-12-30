@@ -1529,3 +1529,7 @@ fn worker_probe(event: &str, oid: usize) {
         )
     });
 }
+
+#[cfg(test)]
+#[path = "search_sink_tests.rs"]
+mod sink_tests;

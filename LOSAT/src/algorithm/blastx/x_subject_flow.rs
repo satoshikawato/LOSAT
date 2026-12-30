@@ -339,8 +339,9 @@ fn x_shadow_check(kept: &[(usize, SubjectComputation)], failed_at: Option<usize>
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 /// The subject loop of one query chunk: every subject of `subjects` in oid order, with the sink
-/// calls of the waves' replay loop (`SubjectComputation::hand_to`); `diagonals` is the owner's table, `helper_tables` one table per helper (its own, or
-/// with `LOSAT_X_BXDIAGKEEP` the one its thread keeps, `x_bx_mem::XScratch`); `leaving` = the
+/// calls of the waves' replay loop (`SubjectComputation::hand_to`); `diagonals` is the owner's
+/// table, `helper_tables` one table per helper (its own, or with `LOSAT_X_BXDIAGKEEP` the one its
+/// thread keeps, `x_bx_mem::XScratch`); `leaving` = the
 /// helpers leave once every task is claimed: the chunk's batch is one of the capped batch flow
 /// (`x_bx_mem::in_capped_batch`) or a reader batch searched whole
 /// (`x_bx_mem::whole_batch_threads`), which other units may search beside it.
@@ -728,8 +729,6 @@ pub(super) fn run_chunks(
                 // No valid context: the serial loop goes on to the next chunk.
                 continue;
             };
-            let batch = &chunk.prepared;
-            let params = &ready.params;
             for task in 0..tasks {
                 let index = first + task;
                 offer(index);

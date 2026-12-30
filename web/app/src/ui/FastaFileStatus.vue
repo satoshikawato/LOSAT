@@ -5,7 +5,7 @@
 import { computed, ref } from 'vue';
 import type { NotWritten } from '../application/sequence-files';
 import type { Interval } from '../domain/coordinates';
-import { savedText, type FastaFiles } from './fasta-files';
+import { savedText, shorterText, type FastaFiles } from './fasta-files';
 import { formatCount, formatCounted } from './format';
 import LosatLoader from './LosatLoader.vue';
 import { useKeepFocus } from './useKeepFocus';
@@ -57,7 +57,7 @@ useKeepFocus(root, () => emit('focus-lost'));
       </template>
       <!-- Common, as many a hit reaches near an end of its subject: closed until it is asked for. -->
       <details v-if="clipped.length > 0" data-testid="fasta-shorter">
-        <summary>{{ formatCount(clipped.length) }} of {{ formatCounted(summary.sequences, 'sequence') }} shorter than asked, as the subject ends there</summary>
+        <summary>{{ shorterText(summary) }}</summary>
         <ul>
           <li v-for="(clip, i) in clipped.slice(0, LISTED)" :key="i" data-testid="fasta-clipped">
             {{ clip.name }} ({{ placeOf(clip) }}): {{ range(clip.actual) }} of {{ formatCount(clip.recordLength) }}&nbsp;{{ clip.unit }}, asked

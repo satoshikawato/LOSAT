@@ -1,7 +1,7 @@
 // The "Download" of hit sequences (ui/FastaDownload.vue) as it is drawn and pressed.
-// In the band of the shown subject (AlignmentsView's box of its buttons, `listIn`) the open list goes into that box, after
-// the buttons' row. The box can leave the page and come back: Vue writes null into its template ref when it leaves, and the
-// Download drawn with the new box gets that null until the new box is in the page. The list still opens in the box.
+// In the band of the shown subject (AlignmentsView, `listIn`) the open list goes into the band, after
+// the buttons' row. The band can leave the page and come back: Vue writes null into its template ref when it leaves, and the
+// Download drawn with the new band gets that null until the new band is in the page. The list still opens in the band.
 // The last item of the list, the file with flanks, is a form: its button and Enter in a box of its lengths submit it.
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -83,7 +83,7 @@ const { descriptor } = parse(readFileSync(new URL('../../src/ui/FastaDownload.vu
 const render = compile(descriptor.template!.content, { prefixIdentifiers: true, bindingMetadata: compileScript(descriptor, { id: 'download' }).bindings! });
 const Download = { ...(FastaDownload as object), ssrRender: undefined, render } as Component;
 
-/** AlignmentsView's band, whose box of its buttons is in the page while `shown`; what Vue warns of, and what threw. */
+/** AlignmentsView's band, in the page while `shown`; what Vue warns of, and what threw. */
 function band() {
   const shown = ref(true);
   const files = { state: shallowRef({}), flanks: shallowRef({ left: '100', right: '100' }) } as unknown as FastaFiles;
@@ -253,6 +253,28 @@ describe('the file with flanks', () => {
     }
   });
 
+  it('names its boxes by the file that they are for, and describes each by its unit', async () => {
+    const page = twoPlaces('aa');
+    await page.press('table');
+    const boxes = page.part('table-flank-left').parent!.parent!;
+    expect(boxes.props).toMatchObject({ role: 'group', 'aria-labelledby': page.part('table-flanking').props.id });
+    const unit = boxes.children.at(-1)!;
+    expect(unit.text).toBe('aa');
+    for (const side of ['left', 'right']) expect(page.part(`table-flank-${side}`).props['aria-describedby']).toBe(unit.props.id);
+    page.stop();
+  });
+
+  it('tells what is wrong once, also with the lists of both places open', async () => {
+    const page = twoPlaces();
+    await page.press('table');
+    await page.press('subject');
+    expect([page.isOpen('table'), page.isOpen('subject')]).toEqual([true, true]);
+    await page.type('subject-flank-left', 'x');
+    await nextTick();
+    expect(told.alert.value.text).toBe('A flank is a whole number, 0 or more.');
+    page.stop();
+  });
+
   it.each([
     ['left', '-1', 'A flank is a whole number, 0 or more.'],
     ['right', '1.5', 'A flank is a whole number, 0 or more.'],
@@ -267,7 +289,8 @@ describe('the file with flanks', () => {
     const error = page.part('table-flank-error');
     expect(error.text).toBe(reason);
     expect(told.alert.value.text).toBe(reason);
-    expect(page.part(`table-flank-${side}`).props).toMatchObject({ 'aria-invalid': 'true', 'aria-describedby': error.props.id });
+    expect(page.part(`table-flank-${side}`).props).toMatchObject({ 'aria-invalid': 'true', 'aria-describedby': expect.stringMatching(new RegExp(` ${String(error.props.id)}$`)) });
+    expect(page.part('table-flanking').props['aria-describedby']).toBe(error.props.id);
     expect(page.part(`table-flank-${other}`).props['aria-invalid']).toBeUndefined();
     expect(page.part('table-flanking').props['aria-disabled']).toBe(true);
     await page.submit('table-flanking');
@@ -278,6 +301,7 @@ describe('the file with flanks', () => {
     await page.type(`table-flank-${side}`, '3');
     expect(page.has('table-flank-error')).toBe(false);
     expect(page.part(`table-flank-${side}`).props['aria-invalid']).toBeFalsy();
+    expect(page.part('table-flanking').props['aria-describedby']).toBeUndefined();
     await page.submit(`table-flank-${side}`);
     expect(page.asked.map(({ options }) => options.region)).toEqual([{ kind: 'flanked', flanks: { left: 100, right: 100, [side]: 3 } }]);
     page.stop();

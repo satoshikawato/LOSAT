@@ -2175,6 +2175,7 @@ label.inline {
 
 .flank-boxes input {
   box-sizing: border-box;
+  margin-left: 4px;
   width: calc(7ch + 18px);
 }
 

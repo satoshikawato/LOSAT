@@ -57,11 +57,11 @@ export function flankOf(text: string): number | string {
  */
 export const FLANKING_FILE = { label: 'FASTA (aligned and flanking sequences)', item: 'flanking', name: 'flanking' } as const;
 
-/** The lengths that the boxes ask for, or what is wrong with the first one that has no length. */
+/** The lengths that the boxes ask for, or what is wrong with them, said once where it is the same. */
 export function flanksOf(texts: FlankTexts): Flanks | string {
   const [left, right] = [flankOf(texts.left), flankOf(texts.right)];
-  if (typeof left === 'string') return left;
-  return typeof right === 'string' ? right : { left, right };
+  if (typeof left === 'number' && typeof right === 'number') return { left, right };
+  return [...new Set([left, right].filter((flank) => typeof flank === 'string'))].join(' ');
 }
 
 export interface AskedFile {
@@ -92,6 +92,12 @@ export function savedText(summary: SequencesSummary): string {
   return `Saved ${summary.fileName}: ${formatCounted(summary.sequences, 'sequence').replace(' ', '\u00a0')}, ${formatBytes(summary.bytes)}`;
 }
 
+/** "2 of 3 sequences shorter than asked, as the subject ends there"; undefined where none is. */
+export function shorterText({ clipped, sequences }: SequencesSummary): string | undefined {
+  if (clipped.length === 0) return undefined;
+  return `${formatCount(clipped.length)} of ${formatCounted(sequences, 'sequence')} shorter than asked, as the subject ends there`;
+}
+
 export function fastaFiles(files: SequenceFiles, state: Readonly<ShallowRef<SequenceFilesState>>, app: Readonly<ShallowRef<AppState>>): FastaFiles {
   const asked = shallowRef<AskedFile>();
   const flanks = shallowRef<FlankTexts>(FIRST_FLANKS);
@@ -115,7 +121,7 @@ export function fastaFiles(files: SequenceFiles, state: Readonly<ShallowRef<Sequ
     asked.value = { place };
     const result = await files.extract(options);
     asked.value = { place, result };
-    if (result.ok) announce(savedText(result.summary));
+    if (result.ok) announce([savedText(result.summary), shorterText(result.summary)].filter((text) => text !== undefined).join('. '));
     else announce(problem(result) ?? 'Cancelled', result.cancelled ? 'status' : 'alert');
   }
   return {

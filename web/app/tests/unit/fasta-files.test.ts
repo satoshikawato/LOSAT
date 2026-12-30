@@ -92,11 +92,14 @@ describe('the lengths of the flanks', () => {
     expect(flankOf(text)).toBe(taken);
   });
 
-  it('are the two boxes together, or what is wrong with the first that has no length', () => {
+  it('are the two boxes together, or what is wrong with them, said once where it is the same', () => {
     expect(flanksOf({ left: ' 10 ', right: '' })).toEqual({ left: 10, right: 0 });
     expect(flanksOf({ left: 'ten', right: '5' })).toBe(NOT_WHOLE);
     expect(flanksOf({ left: '5', right: '-5' })).toBe(NOT_WHOLE);
-    expect(flanksOf({ left: '1000000000000001', right: 'ten' })).toMatch(/^A flank is at most /);
+    expect(flanksOf({ left: '1000000000000001', right: 'ten' })).toBe(
+      'A flank is at most 1,000,000,000,000,000. A flank is a whole number, 0 or more.',
+    );
+    expect(flanksOf({ left: 'x', right: '-1' })).toBe('A flank is a whole number, 0 or more.');
   });
 });
 
@@ -108,6 +111,14 @@ describe('savedText', () => {
 });
 
 describe('fastaFiles', () => {
+  it('tells with a saved file how many of its sequences are shorter than asked', async () => {
+    const page = files();
+    page.files.extract(LIST, EXTRACT);
+    const clipped: ClippedSequence = { name: 'chr1', runNumber: 3, round: 0, hsps: ['1.1'], recordLength: 1000, unit: 'nt', requested: { from: -99, to: 160 }, actual: { from: 1, to: 160 } };
+    page.end({ ok: true, summary: { ...SEQUENCES, clipped: [clipped] } });
+    expect((await toldNow()).status).toMatch(/Saved run-3\.sequences\.fa: 3 sequences, 485 bytes\. 1 of 3 sequences shorter than asked, as the subject ends there$/);
+  });
+
   it('keeps the place that asked, tells what is done, and then the file saved', async () => {
     const page = files();
     expect(page.files.phase.value).toBeUndefined();

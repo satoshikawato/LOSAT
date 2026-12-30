@@ -54,13 +54,18 @@ const SIDES = [
   { key: 'right', label: 'Right' },
 ] as const;
 const texts = props.files.flanks;
+const errorId = `${id}-flank-error`;
+const unitId = `${id}-flank-unit`;
 const flanks = computed(() => flanksOf(texts.value));
 const flankError = computed(() => (typeof flanks.value === 'string' ? flanks.value : undefined));
-const flankMark = (side: keyof FlankTexts) => refusedMark(typeof flankOf(texts.value[side]) === 'string', `${id}-flank-error`);
-const setFlank = (side: keyof FlankTexts, event: Event) => (texts.value = { ...texts.value, [side]: (event.target as HTMLInputElement).value });
-watch(flankError, (now) => {
-  if (now !== undefined && open.value) announce(now, 'alert');
-});
+const flankMark = (side: keyof FlankTexts) =>
+  typeof flankOf(texts.value[side]) === 'string' ? refusedMark(true, `${unitId} ${errorId}`) : { 'aria-describedby': unitId };
+/** Another "Download" may have its list open with the same boxes: the one typed in tells what is wrong. */
+function setFlank(side: keyof FlankTexts, event: Event): void {
+  const before = flankError.value;
+  texts.value = { ...texts.value, [side]: (event.target as HTMLInputElement).value };
+  if (flankError.value !== undefined && flankError.value !== before) announce(flankError.value, 'alert');
+}
 function chooseFlanking(): void {
   if (typeof flanks.value !== 'string') choose(FLANKING_FILE.name, { kind: 'flanked', flanks: flanks.value });
 }
@@ -98,10 +103,16 @@ function choose(name: string, region: ExtractionRegion): void {
       </li>
       <li>
         <form class="download-flanks" @submit.prevent="chooseFlanking">
-          <button type="submit" :aria-disabled="flankError !== undefined || undefined" :data-testid="`${testid}-${FLANKING_FILE.item}`">
+          <button
+            :id="`${id}-flanking`"
+            type="submit"
+            :aria-disabled="flankError !== undefined || undefined"
+            :aria-describedby="flankError === undefined ? undefined : errorId"
+            :data-testid="`${testid}-${FLANKING_FILE.item}`"
+          >
             {{ FLANKING_FILE.label }}
           </button>
-          <div class="flank-boxes">
+          <div class="flank-boxes" role="group" :aria-labelledby="`${id}-flanking`">
             <label v-for="side in SIDES" :key="side.key">
               {{ side.label }}
               <input
@@ -113,9 +124,9 @@ function choose(name: string, region: ExtractionRegion): void {
                 @input="setFlank(side.key, $event)"
               />
             </label>
-            <span class="muted">{{ state.loaded?.units.subject }}</span>
+            <span :id="unitId" class="muted">{{ state.loaded?.units.subject }}</span>
           </div>
-          <p v-if="flankError" :id="`${id}-flank-error`" class="error" :data-testid="`${testid}-flank-error`">{{ flankError }}</p>
+          <p v-if="flankError" :id="errorId" class="error" :data-testid="`${testid}-flank-error`">{{ flankError }}</p>
         </form>
       </li>
     </ul>

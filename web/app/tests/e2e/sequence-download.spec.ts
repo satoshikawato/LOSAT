@@ -529,7 +529,8 @@ test.describe('engine build', () => {
         await right.fill(text);
         await expect(error).toHaveText(message);
         await expect(right).toHaveAttribute('aria-invalid', 'true');
-        await expect(right).toHaveAccessibleDescription(message);
+        await expect(right).toHaveAccessibleDescription(`nt ${message}`);
+        await expect(item).toHaveAccessibleDescription(message);
         await expect(left).not.toHaveAttribute('aria-invalid');
         await expect(item).toHaveAttribute('aria-disabled', 'true');
         await expect.poll(() => told(page, 'alert')).toContain(message);

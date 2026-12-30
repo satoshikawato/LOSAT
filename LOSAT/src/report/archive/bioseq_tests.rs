@@ -13,7 +13,7 @@ fn the_defline_field_quotes_a_line_feed() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">a\nb"),
         title: b"a",
-        letters: b"MKV",
+        letters: BioseqLetters::Ascii(b"MKV"),
         protein: true,
         hist: false,
     };

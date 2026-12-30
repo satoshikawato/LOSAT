@@ -17,8 +17,9 @@ import {
   reopening,
   sha256Hex,
   toProgramDescription,
+  ROLE_SUBJECT,
 } from 'losat';
-import { INFLATED_TOO_LARGE, InputMismatchError, type EngineDownloadProgress } from 'losat/ports';
+import { INFLATED_TOO_LARGE, InputMismatchError, type EngineDownloadProgress, type InputSource } from 'losat/ports';
 import { parseToolDescription, recordAt, recordId, recordKeyList, recordKeys } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
@@ -38,6 +39,7 @@ import {
   DEFAULT_RENEWAL,
   renewalReason,
 } from '../../../packages/losat/src/infra/engine-worker/policy';
+import { engineVersion } from '../../../packages/losat/build/build';
 import { inputPieces } from '../../../packages/losat/src/infra/engine-worker/input-pieces';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
@@ -50,6 +52,12 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (import
   return { ...actual, warmUp: vi.fn(actual.warmUp) };
 });
 import { RECORD_SCANNER_CASES } from '../contract/record-scanner.contract';
+
+/** A tool's `-xmlhelp` as FakeEngine's files hold it: 0.0.0 for the crate's version, so that a new version leaves the files as they are. */
+function withoutVersion(xml: string): string {
+  expect(xml).toContain(`<version>${engineVersion()}</version>`);
+  return xml.replaceAll(engineVersion(), '0.0.0');
+}
 
 describe('chooseThreads', () => {
   it('keeps an explicit request', () => {
@@ -1364,7 +1372,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/windowmasker-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/windowmasker-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of WINDOWMASKER_USAGE_ORDER) expect(flags, flag).toContain(flag);
@@ -1380,7 +1388,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/blast_formatter-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/blast_formatter-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of BLAST_FORMATTER_USAGE_ORDER) expect(flags, flag).toContain(flag);
@@ -1397,7 +1405,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
       });
       expect(status).toBe(0);
       const xml = Buffer.concat(chunks).toString('utf8');
-      await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot(`../../src/infra/fake/${tool}-xmlhelp.json`);
+      await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot(`../../src/infra/fake/${tool}-xmlhelp.json`);
       const flags = new Set(parseToolDescription(xml).parameters.map((param) => param.flag));
       for (const flag of MASKING_USAGE_ORDER[tool]) expect(flags, flag).toContain(flag);
     });
@@ -1413,7 +1421,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/makeblastdb-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/makeblastdb-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of MAKEBLASTDB_USAGE_ORDER) expect(flags, flag).toContain(flag);
@@ -1430,7 +1438,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
   });
 
   // The linear memory of an instance cannot shrink: a check on the shared one left up to 4 GiB beside the search (line WPUB, 2026-12-21).
-  it('checks each input on an instance of its own', async () => {
+  it('checks an input on the instance that it is given: a new one holds no memory of the check before', async () => {
     const grown: Array<() => number> = [];
     const checker = new ReactorInputChecker(async () => {
       const abi = await open();
@@ -1443,6 +1451,46 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     expect(grown).toHaveLength(2);
     expect(grown[0]!()).toBeGreaterThan(16_000_000);
     expect(grown[1]!()).toBeLessThan(8_000_000);
+  });
+
+  // In steps of a few pages it grew 25,000 times for 2 GB, and WebKit's check took a third longer (line WPUB-BIGFA, 2026-12-30).
+  it('has the memory for its inputs before it reads them, and grows none for a short one, also after a long one', async () => {
+    const abi = await open();
+    /** `read` with sources of these texts: the bytes of the memory before it, at each read of a source, and after it. */
+    const sizes = (texts: readonly string[], read: (sources: InputSource[]) => ReadonlyArray<{ readonly handle: number } | undefined>): readonly number[] => {
+      const at = [abi.memoryBytes()];
+      const sources = texts.map((text) => {
+        const bytes = new TextEncoder().encode(text);
+        return {
+          size: bytes.length,
+          read: (offset: number, into: Uint8Array) => {
+            into.set(bytes.subarray(offset, offset + into.length));
+            at.push(abi.memoryBytes());
+          },
+        };
+      });
+      for (const registered of read(sources)) abi.release(registered!.handle);
+      return [...at, abi.memoryBytes()];
+    };
+    const alone = (text: string) => sizes([text], ([input]) => [abi.register('blastn', ROLE_SUBJECT, true, false, input!)]);
+    const short = `>a\n${'ACGT'.repeat(250)}\n`;
+    const [opened, ...later] = alone(short);
+    expect(new Set(later)).toEqual(new Set([opened]));
+    const long = `>a\n${'ACGT'.repeat(8_000_000)}\n`;
+    const [before, first] = alone(long);
+    expect(first! - before!).toBeGreaterThan(0.9 * long.length);
+    // One that is not over it finds its memory there.
+    const [grown, ...again] = alone(long);
+    expect(new Set(again)).toEqual(new Set([grown]));
+    expect(new Set(alone(short))).toEqual(new Set([grown]));
+    // Two together: there is memory for both before the first read.
+    const [held, both] = sizes([long.repeat(2), long.replace('>a', '>b').repeat(2)], ([query, subject]) => {
+      const inputs = abi.registerInputs(['blastn', '-query', 'q.fa', '-subject', 's.fa'], query!, subject!);
+      return [inputs.query, inputs.subject];
+    });
+    const together = 0.9 * 4 * long.length;
+    expect(held!).toBeLessThan(together);
+    expect(both!).toBeGreaterThan(together);
   });
 
   it("checks an input with the engine's register: the verdict and the message", async () => {

@@ -27,6 +27,7 @@ use crate::blastinput::seq_range::Placements;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::pairwise::{PairwiseHit, PairwiseView};
 use crate::report::query_warnings::QueryWarnings;
+use crate::report::subject_titles::SubjectTitles;
 
 /// The refusal of outfmt 1 to 4 with an ungapped HSP of length 0 among the alignments shown where
 /// NCBI BLAST+ crashes (`refuse_merge_frees`).
@@ -186,7 +187,7 @@ pub(super) fn refuse_merge_frees(
     hit_lists: &[Option<BlastpHitList>],
     pairwise_hits: Option<&[PairwiseHit]>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     (parsed, found_records): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
         &dyn Fn(usize) -> Vec<crate::report::pairwise::FoundRecord>,

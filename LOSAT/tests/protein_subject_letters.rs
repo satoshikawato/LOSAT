@@ -149,8 +149,9 @@ fn succeeds(dir: &Path, args: &[&str]) -> Vec<u8> {
     output.stdout
 }
 
-/// Compares the library's reports of `formats` in one search with the command line's of each
-/// format, and the messages.
+/// Compares the library's reports of `formats` (outfmt 0 among them) in one search with the
+/// command line's of each format, and the messages: outfmt 0 has all of them, and a format without
+/// a text for the query's messages (5 or 11, say) fewer.
 fn same_reports(program: Program, name: &str, dir: &Path, formats: &[&str], options: &[&str]) {
     let (query, subject) = (dir.join("q.faa"), dir.join("s.faa"));
     let mut files = Files::new(program, &query, &subject);
@@ -159,9 +160,10 @@ fn same_reports(program: Program, name: &str, dir: &Path, formats: &[&str], opti
     library
         .result
         .unwrap_or_else(|error| panic!("{name} {options:?}: {error}"));
+    let messages = String::from_utf8_lossy(&library.diagnostics);
     std::thread::scope(|scope| {
         for (outfmt, expected) in formats.iter().zip(&library.outputs) {
-            let messages = &library.diagnostics;
+            let messages = &messages;
             scope.spawn(move || {
                 let mut args = vec![name, "-query", "q.faa", "-subject", "s.faa"];
                 args.extend(options);
@@ -170,7 +172,13 @@ fn same_reports(program: Program, name: &str, dir: &Path, formats: &[&str], opti
                 assert!(output.status.success(), "{args:?}: {output:?}");
                 assert!(!expected.is_empty(), "{args:?}");
                 assert!(output.stdout == *expected, "{args:?}: the reports differ");
-                assert_eq!(output.stderr, *messages, "{args:?}");
+                let shown = String::from_utf8_lossy(&output.stderr);
+                if *outfmt == "0" {
+                    assert_eq!(shown, *messages, "{args:?}");
+                }
+                for line in shown.lines() {
+                    assert!(messages.lines().any(|one| one == line), "{args:?}: {line}");
+                }
             });
         }
     });
@@ -222,34 +230,27 @@ fn blastp_with_a_subject_range_reports_the_letters_of_the_interval_and_of_the_re
 }
 
 #[test]
-fn a_subject_range_past_a_records_end_and_a_set_without_letters_stop_as_in_the_library() {
+fn a_subject_range_past_a_records_end_stops_as_in_the_library() {
     let dir = inputs(&subjects());
     let (query, subject) = (dir.join("q.faa"), dir.join("s.faa"));
-    let library = |options: &[&str]| {
-        let written = Files::new(Program::Blastp, &query, &subject).write(&["6"], options);
-        let error = written.result.expect_err("the search stops").to_string();
-        (error, written.diagnostics)
-    };
-    let command_line = |options: &[&str]| {
-        let mut args = vec![
-            "blastp", "-query", "q.faa", "-subject", "s.faa", "-outfmt", "6",
-        ];
-        args.extend(options);
-        let output = losat(&dir, &args);
-        assert!(!output.status.success(), "{output:?}");
-        String::from_utf8(output.stderr).expect("messages")
-    };
     let range = ["-subject_loc", "3-180"];
-    let (error, messages) = library(&range);
-    let stderr = command_line(&range);
+    let library = Files::new(Program::Blastp, &query, &subject).write(&["6"], &range);
+    let error = library.result.expect_err("the search stops").to_string();
+    let mut args = vec!["blastp", "-query", "q.faa", "-subject", "s.faa"];
+    args.extend(range);
+    let output = losat(&dir, &args);
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).expect("messages");
     assert!(error.contains("Invalid from coordinate"), "{error}");
     assert!(stderr.contains("Invalid from coordinate"), "{stderr}");
-    assert!(stderr.starts_with(&*String::from_utf8_lossy(&messages)));
+    assert!(stderr.starts_with(&*String::from_utf8_lossy(&library.diagnostics)));
+}
 
-    std::fs::write(&subject, b">e1\n>e2 second\n").expect("empty subjects");
-    let (error, _) = library(&[]);
-    let stderr = command_line(&[]);
-    assert!(stderr.contains(error.trim_end()), "{stderr} / {error}");
+#[test]
+fn a_set_without_letters_is_reported_as_in_the_library() {
+    let dir = inputs(&[("e1", Vec::new()), ("e2 second", Vec::new())]);
+    let formats = ["0", "5", "7", "11"];
+    same_reports(Program::Blastp, "blastp", &dir, &formats, &[]);
 }
 
 #[test]
@@ -302,6 +303,9 @@ fn psiblast_reads_the_coded_letters_in_every_round_and_in_its_pssm() {
     records.pop();
     let dir = inputs(&records);
     std::fs::write(dir.join("q.faa"), fasta(&[("q1", parent())])).expect("the query");
+    // The archive of one round: NCBI's fails at round 2 of a subject file.
+    let formats = ["0", "11"];
+    same_reports(Program::Psiblast, "psiblast", &dir, &formats, &[]);
     for (at, options) in [
         &["-num_iterations", "2"][..],
         &["-num_iterations", "3", "-lcase_masking"],
@@ -317,7 +321,7 @@ fn psiblast_reads_the_coded_letters_in_every_round_and_in_its_pssm() {
     .into_iter()
     .enumerate()
     {
-        let formats = ["0", ROWS, "4", "5", "7", "11"];
+        let formats = ["0", ROWS, "4", "5", "7"];
         same_reports(Program::Psiblast, "psiblast", &dir, &formats, options);
         // The PSSM of the last round, which the subjects' letters make.
         let pssm = |side: &str| dir.join(format!("{side}{at}.pssm")).display().to_string();

@@ -687,9 +687,9 @@ impl<'a> CompressedInput<'a> {
     /// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441, 566-605
     /// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:650-657
     fn appears_fasta(&mut self, compression: Compression) -> bool {
-        self.room = NCBI_CHUNK as usize;
-        self.file.piece.set(NCBI_CHUNK as usize);
-        let calls = std::io::BufReader::with_capacity(NCBI_CHUNK as usize, &mut *self);
+        self.room = NCBI_CHUNK;
+        self.file.piece.set(NCBI_CHUNK);
+        let calls = std::io::BufReader::with_capacity(NCBI_CHUNK, &mut *self);
         let (fasta, mut ahead, calls) = guess_fasta(calls);
         ahead.extend_from_slice(calls.buffer());
         self.ahead = std::io::Cursor::new(ahead);
@@ -730,7 +730,7 @@ impl Read for CompressedInput<'_> {
         }
         let room = buf.len().min(self.room);
         let mut given = self.inflate(&mut buf[..room])?;
-        if self.room <= NCBI_CHUNK as usize && given > 0 {
+        if self.room <= NCBI_CHUNK && given > 0 {
             // At the end of the file one read of makeblastdb's stream goes on while bytes come and
             // its buffer has room: a fault after them (a `.gz` file cut short whose last member is
             // under 4 KiB) is met by the same read.
@@ -741,7 +741,7 @@ impl Read for CompressedInput<'_> {
                     _ => break,
                 }
             }
-            self.room = NCBI_CHUNK as usize - 1;
+            self.room = NCBI_CHUNK - 1;
         }
         Ok(given)
     }

@@ -213,8 +213,8 @@ authoritative, current guidance for agent behavior in LOSAT.
        that gives it (for example the same input with unique ids). A reviewer who did not write
        it checks the proof. With that proof and check the pull request needs no further word of
        the Owner's. It waits for the Owner's merge where it changes an Owner's decision on a
-       named case that no record marks as changed, or where the reviewer doubts that the result
-       is a bug. A difference whose cause is not found is a LOSAT defect.
+       named case that the records on dev, before the pull request, do not mark as superseded, or
+       where the reviewer doubts that the result is a bug. A difference whose cause is not found is a LOSAT defect.
    - Damaged and hand-made input (Owner, 2026-12-29): two kinds of input need not match NCBI
      where LOSAT ends with an error and a nonzero exit code, where only the words or the order of
      messages differ, or where NCBI itself fails: a damaged file (cut short, or with bytes that its
@@ -268,8 +268,8 @@ authoritative, current guidance for agent behavior in LOSAT.
      longer judges LOSAT: its expectation comes from an NCBI run of a near input, in a form that
      `LOSAT/tests/db_search_manifest/README.md` describes (`ncbi-near` where that run writes the
      same bytes, `ncbi-copies`), and the record of the difference shows NCBI's own output.
-     The comparisons skip or replace only what their tools name: the CL tag of SAM's @PG line (OWNER_DECISIONS 7,
-     `db_search_fixtures.strip_sam_cl`), the database lines of the approved
+     The comparisons skip or replace only what their tools name: the CL tag of SAM's @PG line
+     (OWNER_DECISIONS 7, `db_search_fixtures.strip_sam_cl`), the database lines of the approved
      TBLASTX `-db_gencode` rows (`check_losat.py` `normalize_database_lines`),
      the run directory and makeblastdb's time and path lines of the drop-in
      corpus (`dropin_corpus.py`), the `-out` and binary paths in captured stderr

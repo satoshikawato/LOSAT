@@ -359,9 +359,6 @@ pub(super) fn pssm_prelim(
     prelim_filter: Option<&mut PrelimFilter>,
     x_compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
 ) -> Result<()> {
-    let BlastpRuntimeLookup::Aa(table) = lookup else {
-        unreachable!("the lookup table of a PSSM search is `pssm_lookup`'s");
-    };
     let ctx = &run.contexts[0];
     // A query whose Karlin-Altschul parameters cannot be computed is not searched (psiblast
     // stops at it before, `psiblast_stop_at_invalid_query`).
@@ -402,7 +399,7 @@ pub(super) fn pssm_prelim(
     let window = run.window;
     let prelim = PssmPrelim {
         rows: &psi.pssm,
-        lookup: table,
+        lookup,
         word_size: args.word_size as i32,
         window,
         x_dropoff,
@@ -492,7 +489,7 @@ pub(super) fn pssm_prelim(
             .soft_subjects
             .and_then(|all| all.get(s_idx))
             .filter(|ranges| !ranges.is_empty())
-            .map(|ranges| (lookup, ranges.as_slice()));
+            .map(Vec::as_slice);
         let list = PSSM_SCRATCH.with(|own| {
             prelim.search_subject(
                 &mut own.borrow_mut(),

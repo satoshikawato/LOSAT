@@ -12,9 +12,6 @@ fn init_hsps(
     ranges: Option<&[(i32, i32)]>,
 ) -> Vec<(i32, i32, BlastpUngappedData)> {
     let lookup = BlastpRuntimeLookup::Aa(build_pssm_lookup(rows, 3, 11));
-    let BlastpRuntimeLookup::Aa(table) = &lookup else {
-        unreachable!()
-    };
     let karlin = KarlinParams {
         lambda: 0.267,
         k: 0.041,
@@ -24,7 +21,7 @@ fn init_hsps(
     };
     let prelim = PssmPrelim {
         rows,
-        lookup: table,
+        lookup: &lookup,
         word_size: 3,
         window,
         x_dropoff: 16,
@@ -50,7 +47,7 @@ fn init_hsps(
         &raw[1..],
         subject,
         subject.len(),
-        ranges.map(|ranges| (&lookup, ranges)),
+        ranges,
     );
     found
         .iter()

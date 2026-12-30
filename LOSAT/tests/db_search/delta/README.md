@@ -82,4 +82,6 @@ moves (1 or 0); NCBI builds the PSSM of OID 2's columns (rows `db.dlz.dlr.dtf2.*
 E-values and subjects) over `dt_f2`, and over `dt_f3` OID 0, whose Seq-align id the range does not hold (LOSAT's refusal).
 
 Line RG-XT (2026-12-30) adds `subj_slc.faa` for the rows `db.slc.dl.*` (`-subject` with `-lcase_masking`): `s1` of
-`subj_serpin.faa` six times, with the lower-case letters of `../../fasta/psiblast/slc_tk.faa` (README.md there).
+`subj_serpin.faa` six times, with the lower-case letters of `../../fasta/psiblast/slc_tk.faa` (README.md there);
+`subj_slc_up.faa` holds its `slc_upper`, `slc_all` and `slc_head` in this order: deltablast makes the PSSM of a second round only
+where the first record has a hit.

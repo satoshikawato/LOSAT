@@ -38,6 +38,7 @@ import {
   DEFAULT_RENEWAL,
   renewalReason,
 } from '../../../packages/losat/src/infra/engine-worker/policy';
+import { engineVersion } from '../../../packages/losat/build/build';
 import { inputPieces } from '../../../packages/losat/src/infra/engine-worker/input-pieces';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
@@ -50,6 +51,12 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (import
   return { ...actual, warmUp: vi.fn(actual.warmUp) };
 });
 import { RECORD_SCANNER_CASES } from '../contract/record-scanner.contract';
+
+/** A tool's `-xmlhelp` as FakeEngine's files hold it: 0.0.0 for the crate's version, so that a new version leaves the files as they are. */
+function withoutVersion(xml: string): string {
+  expect(xml).toContain(`<version>${engineVersion()}</version>`);
+  return xml.replaceAll(engineVersion(), '0.0.0');
+}
 
 describe('chooseThreads', () => {
   it('keeps an explicit request', () => {
@@ -1364,7 +1371,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/windowmasker-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/windowmasker-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of WINDOWMASKER_USAGE_ORDER) expect(flags, flag).toContain(flag);
@@ -1380,7 +1387,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/blast_formatter-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/blast_formatter-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of BLAST_FORMATTER_USAGE_ORDER) expect(flags, flag).toContain(flag);
@@ -1397,7 +1404,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
       });
       expect(status).toBe(0);
       const xml = Buffer.concat(chunks).toString('utf8');
-      await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot(`../../src/infra/fake/${tool}-xmlhelp.json`);
+      await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot(`../../src/infra/fake/${tool}-xmlhelp.json`);
       const flags = new Set(parseToolDescription(xml).parameters.map((param) => param.flag));
       for (const flag of MASKING_USAGE_ORDER[tool]) expect(flags, flag).toContain(flag);
     });
@@ -1413,7 +1420,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/makeblastdb-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/makeblastdb-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of MAKEBLASTDB_USAGE_ORDER) expect(flags, flag).toContain(flag);

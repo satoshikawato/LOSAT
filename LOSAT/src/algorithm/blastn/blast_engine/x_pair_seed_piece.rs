@@ -42,7 +42,7 @@
 //! in order, a piece's seeds of the partition in scan order (the blocks of its chain), so each
 //! partition folds the seeds of the reference order (`x_pair_seed_part.rs` module comment); the
 //! seeds' positions in the strip's scan order count on across the pieces (`PieceSink::k`), so
-//! the keys (strip, position), the order of the hits and the numbers of the appended cells are
+//! the keys (strip, position) and the order of the hits are
 //! those of the strips stage; the scan gives the same pairs in the same order (`Cut`: a scan
 //! started again at a word gives the words from that one on, and the first pairs of that word
 //! that an earlier piece took are passed over); the fold's statements do not change.
@@ -715,7 +715,6 @@ pub(super) fn seed_stage_pieces<FP, FF>(
     hits: &mut Vec<UngappedHit>,
     scratch: &mut PartScratch,
     parts: usize,
-    occ0: u32,
     piece_seeds: usize,
     scan: &FP,
     fold: &FF,
@@ -1167,15 +1166,7 @@ where
         stats.ungapped_ns += st.out.ungapped_ns;
         stats.ungapped_calls += st.out.ungapped_calls;
     }
-    merge(
-        hash,
-        hits,
-        &mut states,
-        occ0,
-        n,
-        &mut scratch.order,
-        &mut scratch.apps,
-    );
+    merge(hash, hits, &mut states, n, &mut scratch.order);
     if let Some(t0) = t_merge {
         stats.merge_ns = t0.elapsed().as_nanos() as u64;
     }

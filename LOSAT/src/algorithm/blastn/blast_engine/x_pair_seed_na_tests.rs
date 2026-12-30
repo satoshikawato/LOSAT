@@ -26,19 +26,10 @@ fn random_dna(rng: &mut Lcg, len: usize) -> Vec<u8> {
     (0..len).map(|_| b"ACGT"[rng.below(4) as usize]).collect()
 }
 
-type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
+type HashState = (Vec<Vec<DiagHashCell>>, i32);
 
 fn hash_state(h: &DiagHashTable) -> HashState {
-    (
-        h.backbone.clone(),
-        h.chain[..h.occupancy as usize]
-            .iter()
-            .map(|c| (c.diag, c.level, c.hit_saved, c.hit_len, c.next))
-            .collect(),
-        h.occupancy,
-        h.capacity,
-        h.offset,
-    )
+    (h.cells.test_cells(), h.offset)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684

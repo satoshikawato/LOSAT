@@ -20,32 +20,17 @@ impl Lcg {
 }
 
 type HashState = (
-    Vec<u32>,
-    Vec<(i32, i32, bool, i32, u32)>,
-    u32,
-    u32,
+    Vec<Vec<DiagHashCell>>,
     i32,
     Vec<i32>,
     Vec<super::super::super::x_diag_lv::LvLast>,
 );
 
-/// Everything of a table a later seed can read: the heads, the cells up to
-/// the occupancy, the occupancy, the capacity, the offset, the level bounds and the memo
-/// (LOSAT_X_DIAGLV2).
+/// Everything of a table a later seed can read: the cells of every bucket in their order, the
+/// offset, the level bounds and the memo (LOSAT_X_DIAGLV2).
 fn hash_state(h: &DiagHashTable) -> HashState {
-    assert_eq!(
-        h.chain.len(),
-        h.capacity as usize,
-        "capacity and chain length"
-    );
     (
-        h.backbone.clone(),
-        h.chain[..h.occupancy as usize]
-            .iter()
-            .map(|c| (c.diag, c.level, c.hit_saved, c.hit_len, c.next))
-            .collect(),
-        h.occupancy,
-        h.capacity,
+        h.cells.test_cells(),
         h.offset,
         h.max_level.clone(),
         h.x_last.clone(),
@@ -175,17 +160,8 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
         let mut hits: Vec<UngappedHit> = Vec::with_capacity(capacity);
         hits.extend((0..before).map(|i| hit_of(1_000_000 + i)));
         let mut hash = DiagHashTable::new(16);
-        let occ0 = hash.occupancy;
-        let (mut order, mut apps) = (Vec::new(), Vec::new());
-        merge(
-            &mut hash,
-            &mut hits,
-            &mut states,
-            occ0,
-            1,
-            &mut order,
-            &mut apps,
-        );
+        let mut order = Vec::new();
+        merge(&mut hash, &mut hits, &mut states, 1, &mut order);
         assert!(hits.capacity() <= 50, "capacity {}", hits.capacity());
         hits.iter()
             .map(|hit| hit.seed_q_off as usize)
@@ -302,12 +278,10 @@ fn the_merge_grows_its_list_as_the_pushes_do() {
     hits_by_strips_here(&mut here, &lists_of(&states), strips, &mut Vec::new());
     let mut merged = Vec::new();
     let mut hash = DiagHashTable::new(16);
-    let occ0 = hash.occupancy;
     merge(
         &mut hash,
         &mut merged,
         &mut states,
-        occ0,
         strips,
         &mut Vec::new(),
         &mut Vec::new(),
@@ -534,7 +508,7 @@ fn partitioned_on(
 }
 
 /// `partitioned_on`; with `lists` the stage of LOSAT_X_DCSEEDLEAN (`seed_stage_part_lists`):
-/// the folds do not record their buckets (`insert_t` without `TRACK`) and the home stage
+/// the home stage
 /// scans the strips into the partitions' lists (`PartSink`), or with `home` and
 /// `scratch.x_pieces` `Some(k)` (k > 0) into pieces of `k` seeds (LOSAT_X_SEEDPIECE,
 /// `piece::seed_stage_pieces`; the scan stops at the first seed a piece has no room for and
@@ -654,29 +628,6 @@ fn partitioned_in(
             }
             None
         };
-        #[allow(clippy::too_many_arguments)]
-        fn put(
-            lists: bool,
-            hash: &mut DiagHashTable,
-            out: &mut PartOut,
-            key: u64,
-            diag: i32,
-            level: i32,
-            hit_len: i32,
-            hit_saved: bool,
-            s_off: i32,
-            window: i32,
-        ) {
-            if lists {
-                insert_t::<true, false, true, false, true>(
-                    hash, out, key, diag, level, hit_len, hit_saved, s_off, window,
-                );
-            } else {
-                insert::<true, false, true>(
-                    hash, out, key, diag, level, hit_len, hit_saved, s_off, window,
-                );
-            }
-        }
         let fold = |st: &mut PartState, seeds: &[Seed], pos: &[u32]| {
             if nested {
                 use rayon::prelude::*;
@@ -710,11 +661,8 @@ fn partitioned_in(
                 if op.pass {
                     st.hits.push(hit_of(index));
                     st.out.hit_keys.push(key);
-                    put(
-                        lists,
+                    insert_t::<false, true, true>(
                         &mut st.hash,
-                        &mut st.out,
-                        key,
                         op.diag,
                         op.ungapped_end,
                         0,
@@ -723,11 +671,8 @@ fn partitioned_in(
                         window,
                     );
                 } else {
-                    put(
-                        lists,
+                    insert_t::<false, true, true>(
                         &mut st.hash,
-                        &mut st.out,
-                        key,
                         op.diag,
                         op.s_end_pos,
                         op.s_end_pos - op.s_off_pos,
@@ -740,8 +685,7 @@ fn partitioned_in(
         };
         let mut hits = Vec::new();
         let stats = if let Some(piece_seeds) = pieces {
-            rebuild(scratch, hash, parts, true, None);
-            let occ0 = hash.occupancy;
+            rebuild(scratch, hash, parts, None);
             piece::seed_stage_pieces(
                 cuts.len() - 1,
                 threads,
@@ -750,7 +694,6 @@ fn partitioned_in(
                 &mut hits,
                 scratch,
                 parts,
-                occ0,
                 piece_seeds,
                 &scan_piece,
                 &fold,
@@ -852,11 +795,11 @@ fn advance(hash: &mut DiagHashTable, subject_len: usize) {
 // `seed_stage_part` (and LOSAT_X_DCSEEDLEAN's `seed_stage_part_lists`, alternating with it
 // and with LOSAT_X_PAIRPARHOME's two ways) against the reference on random op streams, for 2,
 // 3, 7 and 16 partitions on 1..8 threads, with and without level bounds, all stages of a case
-// on one scratch (its strip buffers passing from one form to the other): a stage on a new table that grows past 256 cells (many diagonals within the
+// on one scratch (its strip buffers passing from one form to the other): a stage on a new table that grows past 255 cells (many diagonals within the
 // insert window), a second stage after the offset moved on (the next subject or chunk), a
-// third after the clear of the offset (occupancy 1), a chunk the reference folds, a stage
+// third after the clear of the offset (no cell), a chunk the reference folds, a stage
 // after it, a stage of no strips, and a stage with another partition count. Every stage
-// gives the reference's hits and table cell for cell (heads, cells, occupancy, capacity,
+// gives the reference's hits and table cell for cell (every chain, the offset, the
 // bounds). In every other case on 2+ threads the owner sleeps in its folds until a helper
 // has folded (`partitioned`, at most 200 ms in a stage), so that these cases check the
 // equality on folds by several threads on any machine. That a helper folded is not
@@ -910,7 +853,7 @@ fn seed_stage_part_equals_the_reference_fold() {
                             hash.offset = i32::MAX / 4;
                             advance(&mut reference_hash, 3000);
                             advance(&mut hash, 3000);
-                            assert_eq!(hash.occupancy, 1);
+                            assert!(hash.cells.is_empty());
                             s = 50;
                         }
                         _ => {}
@@ -980,8 +923,7 @@ fn seed_stage_part_equals_the_reference_fold() {
                             // both ways of sharing the folds (LOSAT_X_PAIRPARHOME), the
                             // stages of a case alternating
                             (case + stage) % 2 == 1,
-                            // and with or without LOSAT_X_DCSEEDLEAN's lists and untracked
-                            // folds: every pairing with the above, for each `levels`, over
+                            // and with or without LOSAT_X_DCSEEDLEAN's lists: every pairing with the above, for each `levels`, over
                             // two neighbouring cases' stages
                             (case / 2 + stage / 2).is_multiple_of(2),
                         );
@@ -1029,9 +971,9 @@ fn seed_stage_part_equals_the_reference_fold() {
                     );
                     if stage == 0 {
                         assert!(
-                            hash.occupancy > 256,
+                            hash.cells.test_count() > 255,
                             "{at}: the table did not grow ({})",
-                            hash.occupancy
+                            hash.cells.test_count()
                         );
                     }
                     first += n;
@@ -1367,8 +1309,7 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
                         st.counts.seeds += seeds.len() as u64;
                     };
                     let mut hits = Vec::new();
-                    rebuild(&mut scratch, &hash, threads, true, None);
-                    let occ0 = hash.occupancy;
+                    rebuild(&mut scratch, &hash, threads, None);
                     piece::seed_stage_pieces(
                         strips,
                         threads,
@@ -1377,7 +1318,6 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
                         &mut hits,
                         &mut scratch,
                         threads,
-                        occ0,
                         PIECE,
                         &scan,
                         &fold,
@@ -1603,7 +1543,7 @@ fn a_stall_is_seen_on_the_first_turn_after_helper_stall() {
 }
 
 // Every stage starts from a copy of the stage's table: a change of the table between two
-// partitioned stages on one scratch that keeps the occupancy (here the level of every cell
+// partitioned stages on one scratch that keeps the number of cells (here the level of every cell
 // raised, which no fold does) is seen by the next stage, which gives the reference's result
 // on the changed table and not the one on the table before the change.
 #[test]
@@ -1651,10 +1591,13 @@ fn a_table_changed_between_stages_is_seen() {
         })
         .collect();
     let unchanged = reference::<true>(&mut copy_hash(&reference_hash), &more, 2000, 40);
-    let occupancy = hash.occupancy;
     for h in [&mut hash, &mut reference_hash] {
-        for cell in &mut h.chain[1..occupancy as usize] {
-            cell.level = i32::MAX / 2;
+        for bucket in 0..DIAGHASH_NUM_BUCKETS {
+            for at in 0..h.cells.len(bucket) {
+                let level = i32::MAX / 2;
+                let cell = h.cells.cell(bucket, at);
+                h.cells.set(bucket, at, DiagHashCell { level, ..cell });
+            }
         }
         // the bounds (LOSAT_X_DIAGLV) and the memo (LOSAT_X_DIAGLV2) describe the cells the
         // inserts wrote; made again from the changed cells
@@ -1704,10 +1647,10 @@ fn the_stages_of_a_batch_share_its_scratches() {
     let mut rng = Lcg(0x0D2B_3001);
     let folds = PartPool::default();
     // the free scratches, each by an allocation it keeps
-    let free = || -> Vec<*const bool> {
+    let free = || -> Vec<*const ()> {
         lock(&folds.0)
             .iter()
-            .map(|scratch| scratch.parts[0].out.touched.as_ptr())
+            .map(|scratch| scratch.parts[0].hash.cells.test_place())
             .collect()
     };
     // a subject's stage, its first seed at `s`

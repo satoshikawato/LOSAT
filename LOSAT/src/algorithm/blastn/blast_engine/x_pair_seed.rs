@@ -1185,42 +1185,12 @@ struct FoldCounts {
 ///
 /// With `PT` (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`) the seeds are one partition's seeds
 /// of one strip, `diag_hash` and `ungapped_hits` are the partition's, and `out` gets the key
-/// (`out.strip`, `pos[k]`) of every pushed hit and of every insert that appends a cell, the
-/// buckets the inserts change, and the time of the ungapped extensions (instead of the shared
-/// LOSAT_TIMING counters); without it `out` and `pos` are not read.
+/// (`out.strip`, `pos[k]`) of every pushed hit and the time of the ungapped extensions (instead of
+/// the shared LOSAT_TIMING counters); without it `out` and `pos` are not read.
 /// `HISTORY`: the table has the one-thread history (`is_spec` is false), asked once per stage; without
 /// it the fold keeps what the check in ordinal order needs (`diag_spec.rs`).
 #[allow(clippy::too_many_arguments)]
-#[inline(always)]
 fn fold<const PT: bool, const HISTORY: bool>(
-    x: &Inputs<'_>,
-    seeds: &[Seed],
-    diag_hash: &mut DiagHashTable,
-    ungapped_hits: &mut Vec<UngappedHit>,
-    timing: Option<&BlastnTiming>,
-    scan_pause_ns: &mut u64,
-    counts: &mut FoldCounts,
-    out: &mut part::PartOut,
-    pos: &[u32],
-) {
-    fold_t::<PT, true, HISTORY>(
-        x,
-        seeds,
-        diag_hash,
-        ungapped_hits,
-        timing,
-        scan_pause_ns,
-        counts,
-        out,
-        pos,
-    );
-}
-
-/// `fold`; EXPERIMENT (LOSAT_X_BNSEEDLISTS): without `TRACK` the inserts of a partition do not
-/// record the buckets they change (`part::insert_t`; the merge then writes back every bucket of
-/// the partition).
-#[allow(clippy::too_many_arguments)]
-fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -1337,10 +1307,8 @@ fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
         // (`hit_ready` is still 1 in one-hit mode; the reference keeps this test.)
         if !hit_ready {
-            part::insert_t::<PT, false, false, TRACK, HISTORY>(
+            part::insert_t::<false, false, HISTORY>(
                 diag_hash,
-                out,
-                x_key,
                 diag as i32,
                 s_end_pos as i32,
                 (s_end_pos - s_off_pos) as i32,
@@ -1414,10 +1382,8 @@ fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
         if !(off_found || ungapped_score >= cutoff_score) {
             hit_ready = false;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK, HISTORY>(
+            part::insert_t::<false, false, HISTORY>(
                 diag_hash,
-                out,
-                x_key,
                 diag as i32,
                 s_end_pos as i32,
                 if hit_ready {
@@ -1442,10 +1408,8 @@ fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, false, false, TRACK, HISTORY>(
+        part::insert_t::<false, false, HISTORY>(
             diag_hash,
-            out,
-            x_key,
             diag as i32,
             ungapped_s_end_pos as i32,
             0,
@@ -1793,9 +1757,8 @@ const PART_AHEAD_PER_THREAD: usize = 2;
 /// No NCBI counterpart: reads LOSAT_X_BNSEEDLISTS once (a strict-set switch: on unless it is
 /// `0`). With it the partitioned stages of this module and of `na` (LOSAT_X_PAIRPARFOLD) take
 /// LOSAT_X_DCSEEDLEAN's form (`part::seed_stage_part_lists`): the home loop scans each strip
-/// into its partitions' lists, and the folds do not record the buckets they change, the merge
-/// writing back every bucket of each partition. Each partition folds the same seeds in the same
-/// order, so the hits and the table are those of the cut and the tracked folds.
+/// into its partitions' lists. Each partition folds the same seeds in the same
+/// order, so the hits and the table are those of the cut.
 pub(super) fn seed_lists_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSEEDLISTS"))
@@ -1885,8 +1848,7 @@ fn seed_stage_in<const HISTORY: bool>(
     let produce = |i: usize, out: &mut Vec<Seed>| scan_strip(x, &jobs[i], out);
     if let Some(fold_part) = fold_part {
         let parts = fold_part.parts;
-        // EXPERIMENT (LOSAT_X_BNSEEDLISTS): every partitioned stage takes the partitions' lists and
-        // the folds that do not record their buckets.
+        // EXPERIMENT (LOSAT_X_BNSEEDLISTS): every partitioned stage takes the partitions' lists.
         if lists {
             crate::utils::xreach::x_reach!("LOSAT_X_BNSEEDLISTS", true);
             let produce_lists =
@@ -1905,7 +1867,7 @@ fn seed_stage_in<const HISTORY: bool>(
                     scan_pause_ns,
                     ..
                 } = st;
-                fold_t::<true, false, HISTORY>(
+                fold::<true, HISTORY>(
                     x,
                     seeds,
                     hash,
@@ -2018,11 +1980,7 @@ fn seed_stage_in<const HISTORY: bool>(
 #[cfg(test)]
 fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
     let mut copy = DiagHashTable {
-        num_buckets: h.num_buckets,
-        occupancy: h.occupancy,
-        capacity: h.capacity,
-        backbone: h.backbone.clone(),
-        chain: h.chain.clone(),
+        cells: h.cells.clone(),
         offset: h.offset,
         window: h.window,
         max_level: h.max_level.clone(),
@@ -2043,7 +2001,7 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
 /// threads or more) and has its helpers (`has_helpers`); `true` means it has run and the
 /// reference scan is skipped. `fold_scratch` gives the allocations of
 /// LOSAT_X_PAIRPARFOLD's partition tables and buffers (`x_pair_seed_part.rs`; every
-/// partitioned stage copies `diag_hash` into them).
+/// partitioned stage copies the buckets of `diag_hash` into them).
 pub(super) fn run(
     x: &Inputs<'_>,
     diag_hash: &mut DiagHashTable,

@@ -35,21 +35,18 @@
 //! that helper waits for the stage while the stage waits for that work (the pattern that hung
 //! LOSAT_X_BNSTREAM, #218; test `a_nested_parallel_call_in_every_participant_does_not_hang`)
 //! until the stall exit releases it. At the end the hits are put in the order of their seeds'
-//! keys (strip, position in the strip's scan order) and the changed buckets of every partition
-//! are written into the stage's table with the reference's cell numbers (`merge`).
+//! keys (strip, position in the strip's scan order) and the buckets of every partition
+//! go back into the stage's table (`merge`).
 //! EXPERIMENT (`seed_stage_part_lists`: LOSAT_X_DCSEEDLEAN for dc-megablast's stages,
 //! LOSAT_X_BNSEEDLISTS for those of `x_pair_seed.rs` and `na`): the home loop's strips are
 //! scanned straight into the partitions' lists (`PartSink`: each seed in the partition of the
-//! cut, numbered in scan order, so the lists are those of the stable cut), and the folds do not
-//! record the buckets they change, so the merge writes back every bucket of each partition (an
-//! unchanged one has the stage's chain, its cells below the stage's occupancy, so writing it
-//! back changes nothing).
+//! cut, numbered in scan order, so the lists are those of the stable cut).
 //! With LOSAT_X_PAIRPARHOME (on by default) the participants share the folds otherwise: each
 //! partition has a home participant that folds it run by run of ready strips, and the others
 //! fold it only in the cases `seed_stage_home` lists; the argument below needs only that each
 //! partition folds its strips in order with one folder at a time, which both ways keep.
 //!
-//! Every stage on the chains copies the stage's table into every partition's table
+//! Every stage on the chains copies each partition's buckets of the stage's table into its table
 //! (`rebuild`), so the partition tables never carry anything from one stage to the next; only
 //! their allocations (and those of the strip and merge buffers) stay, in the batch's free list
 //! (`PartPool`, LOSAT_X_BNUNITS) or, without the batch's registry, in the subject scratch
@@ -63,11 +60,10 @@
 //!
 //! Why the output is the same:
 //! - A seed's fold reads and writes the table only through its own diagonal's bucket: the
-//!   retrieve walks `backbone[bucket]`'s chain, the insert walks the same chain and changes a
-//!   cell of it (the cell of the diagonal, or a stale cell it takes over) or appends a cell and
-//!   links it at that bucket's head, and `LOSAT_X_DIAGLV` reads and raises `max_level[bucket]`.
-//!   The append also reads and writes `occupancy` and `capacity`, the only state shared by the
-//!   buckets (below). `s_TypeOfWord` (the lookup table, the query masks, the subject) and the
+//!   retrieve walks the bucket's chain, the insert walks the same chain and changes a
+//!   cell of it (the cell of the diagonal, or a stale cell it takes over) or makes one at that
+//!   chain's head, and `LOSAT_X_DIAGLV` reads and raises `max_level[bucket]`.
+//!   `s_TypeOfWord` (the lookup table, the query masks, the subject) and the
 //!   ungapped extension (the query, the subject, the matrix) read only the inputs, and with
 //!   `scan_range == 0` (in the scope of both strips paths) `Delta` is 0 and the off-diagonal
 //!   loop, the only reader of other diagonals, runs no iteration. The hit list is only appended
@@ -78,15 +74,8 @@
 //!   of p's buckets, every seed makes the reference's decisions (the `last_hit` test, the
 //!   window test, `s_TypeOfWord`, the extension and the cutoff) and the reference's changes to
 //!   its chain, by induction over the reference order.
-//! - The reference numbers an appended cell `occupancy` at the time of the append, so the
-//!   appends of the stage get the numbers occ0, occ0 + 1, ... in the reference order of the
-//!   appending seeds, which is the order of their keys (one insert per seed). The merge gives
-//!   the append of rank r among all partitions' appends the number occ0 + r and maps the
-//!   `next` links and the heads that point to appended cells; a cell's contents and its place in
-//!   its chain are those of its partition. The capacity: the reference doubles it before an
-//!   append when `occupancy == capacity`, so from c0 at the stage's start it ends at the
-//!   smallest c0 * 2^k that holds the final occupancy, which the merge sets. The bounds of
-//!   `LOSAT_X_DIAGLV` are per bucket. The table is therefore the reference's cell for cell.
+//! - The merge takes each bucket's chain, its bound (`LOSAT_X_DIAGLV`) and its memo from the
+//!   partition that folded its seeds, so the table is the reference's, chain for chain.
 //! - The reference pushes a seed's hit when the seed is folded and each seed pushes at most
 //!   one, so the hits in key order are the reference's list element for element.
 //! - No floating-point value is computed in the fold, so no order of floating-point
@@ -94,10 +83,9 @@
 //! - A one-hit table searched without the one-thread history (`diag_spec.rs`, "Where it is used")
 //!   keeps, beside the chains, a state per bucket for the check in ordinal order. The folds without
 //!   `HISTORY` keep it in the partition's table, by the steps of the reference scan, and the merge
-//!   takes the state of each partition's buckets instead of the chains, which nothing reads again:
-//!   no cell needs its number, so the appends are not recorded.
+//!   takes the state of each partition's buckets instead of the chains, which nothing reads again.
 
-use super::super::{DiagHashCell, DiagHashTable, UngappedHit, DIAGHASH_NUM_BUCKETS};
+use super::super::{DiagCells, DiagHashTable, UngappedHit, DIAGHASH_NUM_BUCKETS};
 use super::latest::DiagLatest;
 use super::{FoldCounts, Resume, Seed, SeedOut};
 
@@ -169,22 +157,13 @@ fn bucket_of(seed: &Seed) -> usize {
 }
 
 /// What a fold call of one partition writes besides the table and the hit list: the keys of
-/// its hits and of its inserts that appended a cell, the buckets its inserts changed, and its
-/// time in ungapped extensions (LOSAT_TIMING, flushed once per stage). A fold without
+/// its hits and its time in ungapped extensions (LOSAT_TIMING, flushed once per stage). A fold without
 /// partitions (`PT` false) writes nothing here.
 #[derive(Default)]
 pub(super) struct PartOut {
     /// The strip being folded (the high half of the keys).
     pub(super) strip: u64,
     pub(super) hit_keys: Vec<u64>,
-    appends: Vec<(u64, u32)>,
-    touched: Vec<bool>,
-    dirty: Vec<u16>,
-    /// EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): the stage's folds do not record the
-    /// buckets they change
-    /// (`touched`, `dirty`; `insert_t` without `TRACK`), and the merge writes back every bucket of
-    /// the partition.
-    all_dirty: bool,
     /// EXPERIMENT (LOSAT_X_DCLATEST, `x_dc_latest.rs`): the stage's folds keep the partition's map
     /// of the latest inserts (`PartState::latest`) instead of its table, and the merge writes
     /// back no bucket (the stage's table is not read again before it is dead, module comment
@@ -200,26 +179,17 @@ pub(super) struct PartOut {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 impl PartOut {
-    /// Tests of the folds with partitions (`PT`): an `out` as a partition's has it, for the
-    /// stage of strip 3 whose folds record their buckets (`track`) or not (`all_dirty`).
-    pub(super) fn of_test_strip(track: bool) -> Self {
+    /// Tests of the folds with partitions (`PT`): an `out` as a partition's has it, for strip 3.
+    pub(super) fn of_test_strip() -> Self {
         PartOut {
             strip: 3,
-            touched: vec![false; DIAGHASH_NUM_BUCKETS],
-            all_dirty: !track,
             ..PartOut::default()
         }
     }
 
-    /// Everything a fold wrote here: the keys of its hits and of its appending inserts, the
-    /// buckets it changed, and its count of ungapped extensions.
-    pub(super) fn recorded(&self) -> (Vec<u64>, Vec<(u64, u32)>, Vec<u16>, u64) {
-        (
-            self.hit_keys.clone(),
-            self.appends.clone(),
-            self.dirty.clone(),
-            self.ungapped_calls,
-        )
+    /// Everything a fold wrote here: the keys of its hits and its count of ungapped extensions.
+    pub(super) fn recorded(&self) -> (Vec<u64>, u64) {
+        (self.hit_keys.clone(), self.ungapped_calls)
     }
 }
 
@@ -236,56 +206,12 @@ impl PartOut {
 /// A fold's insert (`DiagHashTable::insert_memo`; with `LEAN`, LOSAT_X_FOLDLEAN, the same statements
 /// inlined, `insert_inl`). Without `MEMO` the table has no memo (LOSAT_X_DIAGLV2) and the insert
 /// does not test for one: `insert_history`, the statements before that switch (with `LEAN` inlined,
-/// `insert_inl` without `MEMO`). With partitions (`PT`) it also records
-/// the diagonal's bucket and, when the insert appended a cell, the seed's key with the cell's
-/// number in the partition's table.
-#[cfg(all(
-    test,
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
+/// `insert_inl` without `MEMO`). Without `HISTORY` the table is a one-hit one searched without the
+/// one-thread history (`diag_spec.rs`): the insert keeps the bucket's state.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) fn insert<const PT: bool, const LEAN: bool, const MEMO: bool>(
+pub(super) fn insert_t<const LEAN: bool, const MEMO: bool, const HISTORY: bool>(
     hash: &mut DiagHashTable,
-    out: &mut PartOut,
-    key: u64,
-    diag: i32,
-    level: i32,
-    hit_len: i32,
-    hit_saved: bool,
-    s_off: i32,
-    window_size: i32,
-) {
-    insert_t::<PT, LEAN, MEMO, true, true>(
-        hash,
-        out,
-        key,
-        diag,
-        level,
-        hit_len,
-        hit_saved,
-        s_off,
-        window_size,
-    );
-}
-
-/// `insert`; EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): without `TRACK` a partition's
-/// insert does not record the diagonal's bucket (`PartOut::all_dirty`). Without `HISTORY` the table
-/// is a one-hit one searched without the one-thread history (`diag_spec.rs`): the insert keeps the
-/// bucket's state, and a partition records nothing (`merge`).
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-pub(super) fn insert_t<
-    const PT: bool,
-    const LEAN: bool,
-    const MEMO: bool,
-    const TRACK: bool,
-    const HISTORY: bool,
->(
-    hash: &mut DiagHashTable,
-    out: &mut PartOut,
-    key: u64,
     diag: i32,
     level: i32,
     hit_len: i32,
@@ -297,36 +223,6 @@ pub(super) fn insert_t<
         debug_assert!(!LEAN && !MEMO, "a two-hit fold without the history");
         debug_assert!(hash.is_spec());
         hash.insert_plain(diag, level, hit_len, hit_saved, s_off, window_size);
-        return;
-    }
-    if PT {
-        // a stage whose folds do not record their buckets merges every bucket
-        debug_assert!(
-            TRACK || out.all_dirty,
-            "an untracked fold outside its stage"
-        );
-        debug_assert!(
-            !out.latest,
-            "LOSAT_X_DCLATEST: a table insert in a map stage"
-        );
-        let occupancy = hash.occupancy;
-        if LEAN {
-            hash.insert_inl::<MEMO, true>(diag, level, hit_len, hit_saved, s_off, window_size);
-        } else if MEMO {
-            hash.insert_memo(diag, level, hit_len, hit_saved, s_off, window_size);
-        } else {
-            hash.insert_history(diag, level, hit_len, hit_saved, s_off, window_size);
-        }
-        if TRACK {
-            let bucket = bucket_of_diag(diag);
-            if !out.touched[bucket] {
-                out.touched[bucket] = true;
-                out.dirty.push(bucket as u16);
-            }
-        }
-        if hash.occupancy != occupancy {
-            out.appends.push((key, occupancy));
-        }
     } else if LEAN {
         hash.insert_inl::<MEMO, true>(diag, level, hit_len, hit_saved, s_off, window_size);
     } else if MEMO {
@@ -349,8 +245,8 @@ struct OwnLines<T>(T);
 
 /// The fold state of one partition (its allocations kept in the `PartScratch` between stages; its contents set by `rebuild` at the start of every stage).
 pub(super) struct PartState {
-    /// The partition's table: a copy of the stage's table at the start of the stage, of which
-    /// the partition reads and changes only the chains of its own buckets.
+    /// The partition's table: its own buckets, those of the stage's table at the start of the
+    /// stage.
     pub(super) hash: DiagHashTable,
     pub(super) hits: Vec<UngappedHit>,
     pub(super) out: PartOut,
@@ -360,8 +256,6 @@ pub(super) struct PartState {
     fold_ns: u64,
     /// The next strip this partition folds.
     next: usize,
-    /// The numbers of the partition's appended cells in the stage's table.
-    map: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_DCLATEST): the partition's map of the latest inserts, in a stage
     /// whose folds keep it (`PartOut::latest`) instead of `hash`; carried from stage to stage
     /// (`DiagLatest::begin`).
@@ -372,11 +266,7 @@ impl PartState {
     fn new() -> Self {
         PartState {
             hash: DiagHashTable {
-                num_buckets: 0,
-                occupancy: 0,
-                capacity: 0,
-                backbone: Vec::new(),
-                chain: Vec::new(),
+                cells: DiagCells::default(),
                 offset: 0,
                 window: 0,
                 max_level: Vec::new(),
@@ -388,15 +278,11 @@ impl PartState {
                 handed_over: None,
             },
             hits: Vec::new(),
-            out: PartOut {
-                touched: vec![false; DIAGHASH_NUM_BUCKETS],
-                ..PartOut::default()
-            },
+            out: PartOut::default(),
             counts: FoldCounts::default(),
             scan_pause_ns: 0,
             fold_ns: 0,
             next: 0,
-            map: Vec::new(),
             latest: DiagLatest::default(),
         }
     }
@@ -406,18 +292,12 @@ impl PartState {
         self.hits.clear();
         self.out.strip = 0;
         self.out.hit_keys.clear();
-        self.out.appends.clear();
-        for &bucket in &self.out.dirty {
-            self.out.touched[bucket as usize] = false;
-        }
-        self.out.dirty.clear();
         self.out.ungapped_ns = 0;
         self.out.ungapped_calls = 0;
         self.counts = FoldCounts::default();
         self.scan_pause_ns = 0;
         self.fold_ns = 0;
         self.next = 0;
-        self.map.clear();
     }
 
     /// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): room for the keys of the hits of `seeds`
@@ -508,8 +388,8 @@ impl SeedOut for PartSink<'_> {
 
 /// No NCBI counterpart (scheduling only): the allocations of the partitioned fold's partition
 /// tables and buffers, kept from one stage to the next in the batch's free list (`PartPool`) or
-/// the subject scratch (`run.rs` `SubjectScratch`). No content is carried over: every stage copies the stage's table into the
-/// partition tables (`rebuild`); only the maps of LOSAT_X_DCLATEST go on to the next stage,
+/// the subject scratch (`run.rs` `SubjectScratch`). No content is carried over: every stage copies the buckets of the stage's table into
+/// the partition tables (`rebuild`); only the maps of LOSAT_X_DCLATEST go on to the next stage,
 /// whose entries are all dead there, or the map is emptied (`begin`; `x_dc_latest.rs`, module
 /// comment (vii)).
 #[derive(Default)]
@@ -518,7 +398,6 @@ pub(in super::super) struct PartScratch {
     spare: Vec<StripBuf>,
     raw: Vec<Vec<Seed>>,
     order: Vec<(u64, u32, u32)>,
-    apps: Vec<(u64, u32, u32)>,
     /// EXPERIMENT (LOSAT_X_SEEDPIECE): the chains of the pool's slots (allocated when first
     /// used) and the pool's seeds (`piece::Store`).
     arenas: Vec<piece::Links>,
@@ -813,10 +692,8 @@ type NoLists = fn(usize, &mut PartSink<'_>);
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS)
 /// `seed_stage_part` of
-/// a caller whose `fold` does not record the buckets it changes (`insert_t` without `TRACK`):
-/// the merge writes back every bucket of each partition (`PartOut::all_dirty`; a bucket no fold
-/// changed has the stage's chain, cells below the stage's occupancy, so writing it back changes
-/// nothing). With LOSAT_X_PAIRPARHOME the strips are scanned by `scan_lists` into their
+/// a caller with the scans below.
+/// With LOSAT_X_PAIRPARHOME the strips are scanned by `scan_lists` into their
 /// partitions' lists (`PartSink`) instead of by `scan` into one list that `produce` cuts.
 /// EXPERIMENT (LOSAT_X_SEEDPIECE): with LOSAT_X_PAIRPARHOME the strips are scanned by
 /// `scan_piece` in pieces of a fixed size (`piece::seed_stage_pieces`) instead.
@@ -863,8 +740,7 @@ where
             (1..=DIAGHASH_NUM_BUCKETS).contains(&parts),
             "LOSAT_X_PAIRPARFOLD: {parts} partitions"
         );
-        rebuild(scratch, hash, parts, true, latest);
-        let occ0 = hash.occupancy;
+        rebuild(scratch, hash, parts, latest);
         return piece::seed_stage_pieces(
             n,
             threads,
@@ -873,7 +749,6 @@ where
             hits,
             scratch,
             parts,
-            occ0,
             piece_seeds,
             scan_piece,
             fold,
@@ -899,8 +774,7 @@ where
 /// No NCBI counterpart (scheduling only): `seed_stage_part` with the sharing of the folds given
 /// (`home`: LOSAT_X_PAIRPARHOME, `seed_stage_home`; else any participant folds any partition it
 /// can lock). EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): with `scan_lists`
-/// (`seed_stage_part_lists`) the folds do not record their buckets, and the home stage scans
-/// into the partitions' lists.
+/// (`seed_stage_part_lists`) the home stage scans into the partitions' lists.
 #[allow(clippy::too_many_arguments)]
 fn seed_stage_in<FS, FL, FF>(
     home: bool,
@@ -931,12 +805,10 @@ where
         "LOSAT_X_PAIRPARFOLD: {parts} partitions"
     );
     let ahead = ahead.max(1);
-    rebuild(scratch, hash, parts, scan_lists.is_some(), latest);
-    let occ0 = hash.occupancy;
+    rebuild(scratch, hash, parts, latest);
     if home {
         return seed_stage_home(
-            n, threads, ahead, hash, hits, scratch, parts, occ0, scan, scan_lists, fold, timed,
-            helpers,
+            n, threads, ahead, hash, hits, scratch, parts, scan, scan_lists, fold, timed, helpers,
         );
     }
 
@@ -1139,15 +1011,7 @@ where
         stats.ungapped_ns += st.out.ungapped_ns;
         stats.ungapped_calls += st.out.ungapped_calls;
     }
-    merge(
-        hash,
-        hits,
-        &mut states,
-        occ0,
-        n,
-        &mut scratch.order,
-        &mut scratch.apps,
-    );
+    merge(hash, hits, &mut states, n, &mut scratch.order);
     if let Some(t0) = t_merge {
         stats.merge_ns = t0.elapsed().as_nanos() as u64;
     }
@@ -1238,7 +1102,6 @@ fn seed_stage_home<FS, FL, FF>(
     hits: &mut Vec<UngappedHit>,
     scratch: &mut PartScratch,
     parts: usize,
-    occ0: u32,
     scan: &FS,
     scan_lists: Option<&FL>,
     fold: &FF,
@@ -1571,15 +1434,7 @@ where
         stats.ungapped_ns += st.out.ungapped_ns;
         stats.ungapped_calls += st.out.ungapped_calls;
     }
-    merge(
-        hash,
-        hits,
-        &mut states,
-        occ0,
-        n,
-        &mut scratch.order,
-        &mut scratch.apps,
-    );
+    merge(hash, hits, &mut states, n, &mut scratch.order);
     if let Some(t0) = t_merge {
         stats.merge_ns = t0.elapsed().as_nanos() as u64;
     }
@@ -1736,7 +1591,7 @@ fn run_participants(
     participant(0, true, &|_| {})
 }
 
-/// No NCBI counterpart: every partition's table made a copy of the stage's table, and its
+/// No NCBI counterpart: every partition's table made a copy of its buckets of the stage's table, and its
 /// per-stage fields reset (at the start of every stage; only the allocations are reused).
 /// On a one-hit table searched without the one-thread history the copies have its state too
 /// (`DiagHashTable::x_begin_part`).
@@ -1747,31 +1602,21 @@ fn rebuild(
     scratch: &mut PartScratch,
     hash: &DiagHashTable,
     parts: usize,
-    all_dirty: bool,
     latest: Option<super::latest::Start>,
 ) {
     scratch.parts.truncate(parts);
     while scratch.parts.len() < parts {
         scratch.parts.push(PartState::new());
     }
-    for st in &mut scratch.parts {
+    for (p, st) in scratch.parts.iter_mut().enumerate() {
         st.reset();
-        st.out.all_dirty = all_dirty;
         st.out.latest = latest.is_some();
         if let Some(start) = latest {
             st.latest.begin(start.bound0);
             continue;
         }
         let t = &mut st.hash;
-        t.num_buckets = hash.num_buckets;
-        t.occupancy = hash.occupancy;
-        t.backbone.clone_from(&hash.backbone);
-        t.chain.clear();
-        t.chain
-            .extend_from_slice(&hash.chain[..hash.occupancy as usize]);
-        t.chain
-            .resize(hash.capacity as usize, DiagHashCell::default());
-        t.capacity = hash.capacity;
+        t.cells.copy_part(&hash.cells, p, parts);
         t.offset = hash.offset;
         t.window = hash.window;
         t.max_level.clone_from(&hash.max_level);
@@ -2095,11 +1940,8 @@ fn fill_hits(hits: &mut Vec<UngappedHit>, states: &[PartState]) {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:428-447
 /// The end of a partitioned stage of `strips` strips (module comment): the hits in key order
-/// after `hits`; the appended cells numbered `occ0 + rank` of their keys; the chains of the
-/// changed buckets of every partition (of all its buckets where its folds did not record them,
-/// `PartOut::all_dirty`) written into `hash` with those numbers (each cell at its
-/// number, its link and the bucket's head mapped; the partition tables themselves are left as
-/// they are); the capacity of the reference's doublings. EXPERIMENT (LOSAT_X_DCLATEST): in a
+/// after `hits`, and in `hash` every bucket as its partition has it (the partition tables are left
+/// as they are). EXPERIMENT (LOSAT_X_DCLATEST): in a
 /// stage whose partitions folded into their maps (`PartOut::latest`) the hits only. On a one-hit table
 /// searched without the one-thread history (`diag_spec.rs`) the hits, the state of the buckets and
 /// their level bounds, no chain: the chunk's end empties them.
@@ -2107,10 +1949,8 @@ fn merge(
     hash: &mut DiagHashTable,
     hits: &mut Vec<UngappedHit>,
     states: &mut [PartState],
-    occ0: u32,
     strips: usize,
     order: &mut Vec<(u64, u32, u32)>,
-    apps: &mut Vec<(u64, u32, u32)>,
 ) {
     let parts = states.len();
     // No NCBI counterpart: hits that would fill the list (`X_HITS_MAX`; also a full partition's,
@@ -2143,11 +1983,9 @@ fn merge(
     let latest = states.first().is_some_and(|st| st.out.latest);
     debug_assert!(states.iter().all(|st| st.out.latest == latest));
     if latest {
-        debug_assert!(states.iter().all(|st| st.out.appends.is_empty()));
         return;
     }
     if hash.is_spec() {
-        debug_assert!(states.iter().all(|st| st.out.appends.is_empty()));
         for (p, st) in states.iter().enumerate() {
             hash.x_end_part(&st.hash, |bucket| bucket % parts == p);
             let bounds = hash.max_level.iter_mut().zip(&st.hash.max_level);
@@ -2158,78 +1996,17 @@ fn merge(
         return;
     }
 
-    apps.clear();
     for (p, st) in states.iter().enumerate() {
-        apps.extend(
-            st.out
-                .appends
-                .iter()
-                .map(|&(key, local)| (key, p as u32, local)),
-        );
-    }
-    apps.sort_unstable();
-    for st in states.iter_mut() {
-        st.map.clear();
-        st.map.resize(st.out.appends.len(), 0);
-    }
-    for (rank, &(_, p, local)) in apps.iter().enumerate() {
-        // a partition numbers its appends occ0, occ0 + 1, ... in its key order
-        states[p as usize].map[(local - occ0) as usize] = occ0 + rank as u32;
-    }
-    let occ_final = occ0 + apps.len() as u32;
-    let mut capacity = hash.capacity;
-    while capacity < occ_final {
-        capacity = capacity.saturating_mul(2);
-    }
-    if capacity as usize > hash.chain.len() {
-        hash.chain
-            .resize(capacity as usize, DiagHashCell::default());
-    }
-    hash.capacity = capacity;
-    hash.occupancy = occ_final;
-    let levels = hash.x_lv_on();
-    for (p, st) in states.iter().enumerate() {
-        let PartState {
-            hash: t, out, map, ..
-        } = st;
-        // a cell's number in the stage: the cells below occ0 keep theirs
-        let remap = |index: u32| -> u32 {
-            if index < occ0 {
-                index
-            } else {
-                map[(index - occ0) as usize]
-            }
-        };
-        let mut put = |b: usize| {
-            debug_assert_eq!(b % parts, p);
-            let mut local = t.backbone[b];
-            hash.backbone[b] = remap(local);
-            while local != 0 {
-                let mut cell = t.chain[local as usize];
-                let next = cell.next;
-                cell.next = remap(next);
-                hash.chain[remap(local) as usize] = cell;
-                local = next;
-            }
-            if levels {
-                hash.max_level[b] = t.max_level[b];
-            }
-            // EXPERIMENT (LOSAT_X_DIAGLV2): the bucket's memo is its partition's.
-            if let Some(last) = hash.x_last.get_mut(b) {
-                *last = t.x_last[b];
-            }
-        };
-        if out.all_dirty {
-            // EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): every bucket of the partition
-            // (an unchanged one has the stage's chain, its cells below occ0, so writing it back
-            // changes nothing).
-            for b in (p..DIAGHASH_NUM_BUCKETS).step_by(parts) {
-                put(b);
-            }
-        } else {
-            for &bucket in &out.dirty {
-                put(bucket as usize);
-            }
+        let t = &st.hash;
+        hash.cells.copy_part(&t.cells, p, parts);
+        let bounds = hash.max_level.iter_mut().zip(&t.max_level);
+        for (bound, &of_part) in bounds.skip(p).step_by(parts) {
+            *bound = of_part;
+        }
+        // EXPERIMENT (LOSAT_X_DIAGLV2): the bucket's memo is its partition's.
+        let memos = hash.x_last.iter_mut().zip(&t.x_last);
+        for (memo, &of_part) in memos.skip(p).step_by(parts) {
+            *memo = of_part;
         }
         #[cfg(debug_assertions)]
         {

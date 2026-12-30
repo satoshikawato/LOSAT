@@ -145,7 +145,8 @@
 //! table double too, `DiagHashTable::insert_inl`), the same code for every input; it chooses no
 //! path.
 
-use super::super::{DiagHashCell, DiagHashTable};
+use super::super::diag_cells::{eq_mask, lt_mask};
+use super::super::{DiagHashCell, DiagHashTable, DIAGHASH_NUM_BUCKETS};
 use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -260,7 +261,7 @@ pub(super) fn take_over_live(
     let Some(s0) = start.from_s else {
         return;
     };
-    for (bucket, &head) in hash.backbone.iter().enumerate() {
+    for bucket in 0..DIAGHASH_NUM_BUCKETS {
         if hash
             .max_level
             .get(bucket)
@@ -268,13 +269,10 @@ pub(super) fn take_over_live(
         {
             continue;
         }
-        let mut index = head;
-        while index != 0 {
-            let cell = &hash.chain[index as usize];
+        for cell in hash.chain(bucket) {
             if cell.level >= start.bound0 {
-                take(bucket, cell, s0);
+                take(bucket, &cell, s0);
             }
-            index = cell.next;
         }
     }
 }
@@ -342,90 +340,6 @@ impl Default for DiagLatest {
             trace: None,
         }
     }
-}
-
-/// Bit k set where lane k of `lanes` is `v`.
-#[inline(always)]
-fn eq_mask(lanes: &[i32; 8], v: i32) -> u32 {
-    lanes_mask::<false>(lanes, v)
-}
-
-/// Bit k set where lane k of `lanes` is below `v`.
-#[inline(always)]
-fn lt_mask(lanes: &[i32; 8], v: i32) -> u32 {
-    lanes_mask::<true>(lanes, v)
-}
-
-/// Bit k set where lane k of `lanes` is below `v` (`LT`) or is `v`: two 128-bit compares and one
-/// mask where the target has them (x86_64's SSE2, wasm32's simd128), else `scalar_mask`. The
-/// compiler does not make the loop over the lanes into the compares (it kept about 30
-/// instructions of scalar compares and shuffles per mask, against 10).
-#[inline(always)]
-fn lanes_mask<const LT: bool>(lanes: &[i32; 8], v: i32) -> u32 {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use core::arch::x86_64::{
-            _mm_cmpeq_epi32, _mm_cmplt_epi32, _mm_loadu_si128, _mm_movemask_epi8, _mm_packs_epi16,
-            _mm_packs_epi32, _mm_set1_epi32,
-        };
-        // SAFETY: SSE2 is part of every x86_64 target; the two loads read the 32 bytes of
-        // `lanes`.
-        unsafe {
-            let v = _mm_set1_epi32(v);
-            let lo = _mm_loadu_si128(lanes.as_ptr().cast());
-            let hi = _mm_loadu_si128(lanes.as_ptr().add(4).cast());
-            let (lo, hi) = if LT {
-                (_mm_cmplt_epi32(lo, v), _mm_cmplt_epi32(hi, v))
-            } else {
-                (_mm_cmpeq_epi32(lo, v), _mm_cmpeq_epi32(hi, v))
-            };
-            // lanes of all ones or zeros, narrowed to one byte each (saturation keeps them)
-            let words = _mm_packs_epi32(lo, hi);
-            _mm_movemask_epi8(_mm_packs_epi16(words, words)) as u32 & 0xff
-        }
-    }
-    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
-    {
-        use core::arch::wasm32::{i32x4_bitmask, i32x4_eq, i32x4_lt, i32x4_splat, v128_load};
-        // SAFETY: the two loads read the 32 bytes of `lanes` (no alignment needed).
-        let (lo, hi) = unsafe {
-            (
-                v128_load(lanes.as_ptr().cast()),
-                v128_load(lanes.as_ptr().add(4).cast()),
-            )
-        };
-        let v = i32x4_splat(v);
-        let (lo, hi) = if LT {
-            (i32x4_lt(lo, v), i32x4_lt(hi, v))
-        } else {
-            (i32x4_eq(lo, v), i32x4_eq(hi, v))
-        };
-        u32::from(i32x4_bitmask(lo)) | (u32::from(i32x4_bitmask(hi)) << 4)
-    }
-    #[cfg(not(any(
-        target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
-    )))]
-    {
-        scalar_mask::<LT>(lanes, v)
-    }
-}
-
-/// `lanes_mask` lane by lane (the targets without the compares, and the tests' reference).
-#[cfg(any(
-    test,
-    not(any(
-        target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
-    ))
-))]
-#[inline(always)]
-fn scalar_mask<const LT: bool>(lanes: &[i32; 8], v: i32) -> u32 {
-    let mut mask = 0u32;
-    for (k, &lane) in lanes.iter().enumerate() {
-        mask |= u32::from(if LT { lane < v } else { lane == v }) << k;
-    }
-    mask
 }
 
 /// The level below which a slot is free at a seed of bound `bound`: the bound, and above

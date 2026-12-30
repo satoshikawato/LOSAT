@@ -30,35 +30,23 @@ fn table(window: i32, levels: bool) -> DiagHashTable {
     h
 }
 
-type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
+type HashState = (Vec<Vec<DiagHashCell>>, i32);
 
 fn hash_state(h: &DiagHashTable) -> HashState {
-    (
-        h.backbone.clone(),
-        h.chain[..h.occupancy as usize]
-            .iter()
-            .map(|c| (c.diag, c.level, c.hit_saved, c.hit_len, c.next))
-            .collect(),
-        h.occupancy,
-        h.capacity,
-        h.offset,
-    )
+    (h.cells.test_cells(), h.offset)
 }
 
 /// (i): `max_level` bounds every reachable cell's level; a bucket's walk from its head.
 fn check_bounds(h: &DiagHashTable, step: usize) {
-    for bucket in 0..h.num_buckets {
-        let mut index = h.backbone[bucket];
-        while index != 0 {
-            let cell = &h.chain[index as usize];
+    for bucket in 0..DIAGHASH_NUM_BUCKETS {
+        for (at, cell) in h.chain(bucket).enumerate() {
             assert_eq!(bucket_of(cell.diag), bucket, "step {step}");
             assert!(
                 cell.level <= h.max_level[bucket],
-                "step {step}: bucket {bucket} cell {index} level {} above its bound {}",
+                "step {step}: bucket {bucket} cell {at} level {} above its bound {}",
                 cell.level,
                 h.max_level[bucket]
             );
-            index = cell.next;
         }
     }
 }
@@ -118,7 +106,7 @@ fn the_bounds_hold_under_inserts_advances_and_clears() {
                     );
                     if cleared {
                         clears += 1;
-                        assert_eq!(on.occupancy, 1);
+                        assert!(on.cells.is_empty());
                         assert!(on.max_level.iter().all(|&m| m == i32::MIN));
                     }
                 }
@@ -133,7 +121,7 @@ fn the_bounds_hold_under_inserts_advances_and_clears() {
                     off.insert_memo(diag, level, hit_len, saved, s_off, stale);
                 }
             }
-            grown |= on.capacity > 256;
+            grown |= on.cells.test_count() > 255;
             check_bounds(&on, step);
             assert_eq!(hash_state(&on), hash_state(&off), "case {case} step {step}");
             assert!(off.max_level.is_empty());
@@ -232,12 +220,10 @@ fn retrieve_below_makes_the_decisions_of_retrieve() {
 /// LOSAT_X_DIAGLV2 (iv) and (v): in every bucket the first cell of the latest insert's
 /// diagonal holds the latest insert's values and every other cell lies at or below `other`.
 fn check_memo(h: &DiagHashTable, at: &str) {
-    for bucket in 0..h.num_buckets {
+    for bucket in 0..DIAGHASH_NUM_BUCKETS {
         let last = h.x_last[bucket];
         let mut first = true;
-        let mut index = h.backbone[bucket];
-        while index != 0 {
-            let cell = &h.chain[index as usize];
+        for (index, cell) in h.chain(bucket).enumerate() {
             if first && cell.diag == last.diag {
                 first = false;
                 assert_eq!(
@@ -252,10 +238,9 @@ fn check_memo(h: &DiagHashTable, at: &str) {
                     cell.level
                 );
             }
-            index = cell.next;
         }
         assert!(
-            !first || h.backbone[bucket] == 0 || last.diag == LvLast::NO_DIAG,
+            !first || h.cells.len(bucket) == 0 || last.diag == LvLast::NO_DIAG,
             "{at}: bucket {bucket} has no cell of the memo's diagonal ({last:?})"
         );
     }

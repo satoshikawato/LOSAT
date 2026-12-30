@@ -37,11 +37,11 @@
 //!   `b`, at all times. Every level is written by `insert`, which raises `max_level` of the
 //!   diagonal's bucket to `level` before its walk and writes `level` into one cell of that
 //!   bucket's chain only (the cell of the same diagonal, a stale cell it takes over, both found
-//!   by walking this chain, or the cell it appends and links at this bucket's head; a take-over
+//!   by walking this chain, or the cell it makes at this bucket's head; a take-over
 //!   keeps the cell in its bucket, since the walk visits only this bucket). The clear when the
 //!   offset reaches `INT4_MAX` divided by 4 empties every chain and resets every bound to `i32::MIN`;
-//!   moving the offset between subjects writes no level; the cells the chain grows by are not
-//!   linked; `copy_hash` copies the bounds with the chains. The bound never decreases between
+//!   moving the offset between subjects writes no level; the room a bucket grows by holds
+//!   no cell; `copy_hash` copies the bounds with the chains. The bound never decreases between
 //!   clears, so it stays an upper bound when a cell's level is lowered.
 //! - (ii) When `max_level[b] < bound`, a cell that the walk would return has a level
 //!   `L <= max_level[b] < bound`, and it makes the decisions of no cell (`last_hit` and
@@ -112,7 +112,7 @@
 //!   (a take-over gives the stale cell the diagonal, and no cell before it has that diagonal), or
 //!   appends a cell at the head. Only an insert of the same bucket changes a cell of the bucket
 //!   or links a cell into its chain, and there is none after the latest; the growth of the chain
-//!   and the merge of `LOSAT_X_PAIRPARFOLD` (which renumbers cells but keeps each chain's order)
+//!   and the merge of `LOSAT_X_PAIRPARFOLD` (which takes each chain over as it is)
 //!   change neither. So the walk of the retrieve for that diagonal returns the latest insert's
 //!   values, which the memo returns.
 //! - (v) `other` is at least the level of every other cell of the bucket. Every insert first
@@ -399,15 +399,10 @@ impl DiagHashTable {
     /// Tests only: bounds for a table made without them, from its cells.
     #[cfg(test)]
     pub(super) fn x_lv_start(&mut self) {
-        self.max_level = vec![i32::MIN; self.num_buckets];
-        for bucket in 0..self.num_buckets {
-            let mut index = self.backbone[bucket];
-            while index != 0 {
-                let cell = &self.chain[index as usize];
-                self.max_level[bucket] = self.max_level[bucket].max(cell.level);
-                index = cell.next;
-            }
-        }
+        self.max_level = (0..DIAGHASH_NUM_BUCKETS)
+            .map(|bucket| self.chain(bucket).map(|cell| cell.level).max())
+            .map(|level| level.unwrap_or(i32::MIN))
+            .collect();
     }
 
     /// No NCBI counterpart (LOSAT_X_DIAGLV2): the start of a strips stage of dc-megablast (the only
@@ -452,9 +447,9 @@ impl DiagHashTable {
         {
             self.x_last_fresh = true;
         }
-        self.x_last = (0..self.num_buckets)
+        self.x_last = (0..DIAGHASH_NUM_BUCKETS)
             .map(|bucket| {
-                if self.backbone[bucket] == 0 {
+                if self.cells.len(bucket) == 0 {
                     LvLast::EMPTY
                 } else {
                     LvLast::UNKNOWN

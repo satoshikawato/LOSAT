@@ -1,0 +1,291 @@
+//! Tests of the cells of the diagonal hash: against NCBI's linked chains (`Linked`).
+use super::super::{diag_hash_insert_window, diag_spec, DiagHashTable};
+use super::*;
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-449
+/// NCBI's table: the cells of all buckets in one array, linked, 0 for no cell. With `tail` a new cell
+/// goes to the chain's tail (`diag_spec.rs`), else to its head.
+struct Linked {
+    backbone: Vec<usize>,
+    chain: Vec<(DiagHashCell, usize)>,
+    tail: bool,
+}
+
+impl Linked {
+    fn new(tail: bool) -> Self {
+        Self {
+            backbone: vec![0; DIAGHASH_NUM_BUCKETS],
+            chain: vec![(DiagHashCell::default(), 0)],
+            tail,
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::new(self.tail);
+    }
+
+    /// The cells of a bucket's chain, by their numbers.
+    fn walk(&self, bucket: usize) -> Vec<usize> {
+        let first = Some(self.backbone[bucket]).filter(|&index| index != 0);
+        std::iter::successors(first, |&index| {
+            Some(self.chain[index].1).filter(|&next| next != 0)
+        })
+        .collect()
+    }
+
+    fn cells(&self, bucket: usize) -> Vec<DiagHashCell> {
+        let walk = self.walk(bucket);
+        walk.iter().map(|&index| self.chain[index].0).collect()
+    }
+
+    fn retrieve(&self, diag: i32) -> Option<(i32, i32, bool)> {
+        let mut cells = self.cells(diag_spec::bucket_of(diag)).into_iter();
+        let cell = cells.find(|cell| cell.diag == diag)?;
+        Some((cell.level, cell.hit_len, cell.hit_saved))
+    }
+
+    /// The insert, and the ranks that the writable cells of the chain had before it, from 1.
+    fn insert(&mut self, new: DiagHashCell, s_off: i32, window: i32) -> Vec<u32> {
+        let bucket = diag_spec::bucket_of(new.diag);
+        let walk = self.walk(bucket);
+        let mut writable = Vec::new();
+        for (&index, rank) in walk.iter().zip(1..) {
+            let cell = self.chain[index].0;
+            if cell.diag == new.diag || s_off - cell.level > window {
+                writable.push(rank);
+            }
+        }
+        if let Some(&rank) = writable.first() {
+            self.chain[walk[rank as usize - 1]].0 = new;
+            return writable;
+        }
+        let made = self.chain.len();
+        match walk.last() {
+            Some(&last) if self.tail => {
+                self.chain[last].1 = made;
+                self.chain.push((new, 0));
+            }
+            _ => {
+                self.chain.push((new, self.backbone[bucket]));
+                self.backbone[bucket] = made;
+            }
+        }
+        writable
+    }
+}
+
+fn same(table: &DiagHashTable, linked: &Linked, at: &str) {
+    for bucket in 0..DIAGHASH_NUM_BUCKETS {
+        let cells: Vec<_> = table.chain(bucket).collect();
+        assert_eq!(cells, linked.cells(bucket), "{at}: bucket {bucket}");
+        assert_eq!(table.cells.len(bucket), cells.len());
+    }
+}
+
+/// A table without the bounds of LOSAT_X_DIAGLV, so that every retrieve walks.
+fn table(window: i32) -> DiagHashTable {
+    let mut table = DiagHashTable::new(window);
+    table.max_level = Vec::new();
+    table.x_last = Vec::new();
+    table
+}
+
+// Every form of the table (the one-thread history with one hit and with two, and the search without
+// the history) against the linked chains: each retrieve, and after the inserts of a chunk every chain
+// cell for cell, in its order. Few buckets with hundreds of cells and many with a few; levels before
+// and after the hits, so that inserts find their diagonal, a stale cell or none; several chunks on one
+// table, which is emptied between them or not.
+#[test]
+fn the_cells_are_those_of_the_linked_chains() {
+    let mut rng = Rng(0x5EED_CE11);
+    let (mut found, mut longest, mut taken, mut made) = (0, 0, 0, 0);
+    for case in 0..48 {
+        let (window, word) = [(0, 7), (0, 11), (0, 28), (40, 11)][case % 4];
+        let spec = window == 0 && case % 8 >= 4;
+        let insert_window = diag_hash_insert_window(window, 0, word);
+        let (mut table, mut linked) = (table(16), Linked::new(spec));
+        if spec {
+            table.begin_spec();
+        }
+        // (diagonals of 1, 7 or all buckets)
+        let buckets = [1, 7, DIAGHASH_NUM_BUCKETS][case % 3];
+        let per_bucket = [3, 40, 700][case / 3 % 3];
+        let reach = [4, 60, 5000][case / 9 % 3];
+        for chunk in 0..3 {
+            let at = format!("case {case} chunk {chunk}");
+            for step in 0..6000 {
+                let bucket = rng.below(buckets) as i32;
+                let diag = bucket + 512 * (rng.below(per_bucket) as i32 - per_bucket as i32 / 2);
+                let s_off = table.offset + step / 4;
+                let read = table.retrieve(diag);
+                assert_eq!(read, linked.retrieve(diag), "{at} step {step}");
+                found += usize::from(read.is_some());
+                if s_off < read.map_or(0, |cell| cell.0) {
+                    continue;
+                }
+                let new = DiagHashCell {
+                    diag,
+                    level: s_off + rng.below(reach) as i32,
+                    hit_len: rng.below(90) as i32,
+                    hit_saved: rng.below(2) == 0,
+                };
+                let (level, len, saved) = (new.level, new.hit_len, new.hit_saved);
+                table.insert_plain(diag, level, len, saved, s_off, insert_window);
+                match linked.insert(new, s_off, insert_window).len() {
+                    0 => made += 1,
+                    _ => taken += 1,
+                }
+            }
+            same(&table, &linked, &at);
+            longest = longest.max((0..buckets).map(|b| table.cells.len(b)).max().unwrap_or(0));
+            if spec || chunk == 1 {
+                table.spec_chunk_end(1500);
+                table.cells.clear();
+                linked.clear();
+                same(&table, &linked, &at);
+            }
+            table.offset += 1500 + 16;
+        }
+    }
+    assert!(longest > 300, "{longest}");
+    assert!(
+        found > 10_000 && taken > 10_000 && made > 10_000,
+        "{found} {taken} {made}"
+    );
+}
+
+// The first cell of a chain that has the diagonal, or that is writable, for chains of 0 to 40 cells
+// from a few diagonals and levels, from both ends, with cells of an earlier use after the last one.
+#[test]
+fn a_walk_finds_the_first_cell_from_its_end() {
+    let mut rng = Rng(0x0F1B_5EED);
+    let mut cells = DiagCells::new();
+    for round in 0..4000 {
+        let n = rng.below(41);
+        cells.clear();
+        let mut chain = Vec::new();
+        for _ in 0..n {
+            let cell = DiagHashCell {
+                diag: rng.below(24) as i32 - 12,
+                level: rng.below(24) as i32,
+                hit_len: -1,
+                hit_saved: true,
+            };
+            cells.push(5, cell);
+            chain.push(cell);
+        }
+        assert_eq!(cells.test_cells()[5], chain);
+        let (diag, below) = (rng.below(24) as i32 - 12, rng.below(6) as i32);
+        let is = |cell: &DiagHashCell| cell.diag == diag;
+        let may = |cell: &DiagHashCell| cell.diag == diag || cell.level < below;
+        let at = format!("round {round}: {diag} {below} {chain:?}");
+        assert_eq!(
+            cells.find::<false>(5, diag),
+            chain.iter().position(is),
+            "{at}"
+        );
+        assert_eq!(
+            cells.find::<true>(5, diag),
+            chain.iter().rposition(is),
+            "{at}"
+        );
+        let (first, last) = (chain.iter().position(may), chain.iter().rposition(may));
+        assert_eq!(cells.writable::<false>(5, diag, below), first, "{at}");
+        assert_eq!(cells.writable::<true>(5, diag, below), last, "{at}");
+    }
+}
+
+// The buckets of the partitions of a table, taken out and put back: each partition has the cells of
+// its own buckets and no other, and a bucket that grew, shrank or was emptied there comes back so.
+#[test]
+fn the_partitions_take_their_buckets_out_and_back() {
+    let mut rng = Rng(0x9A27_0015);
+    let cell = |rng: &mut Rng| DiagHashCell {
+        diag: rng.below(1 << 20) as i32,
+        level: rng.below(1 << 20) as i32,
+        hit_len: rng.below(1000) as i32,
+        hit_saved: rng.below(2) == 0,
+    };
+    for parts in [1, 2, 7, 128, DIAGHASH_NUM_BUCKETS] {
+        let mut parts_cells = vec![DiagCells::default(); parts];
+        let mut table = DiagCells::new();
+        for round in 0..4 {
+            let mut want = table.test_cells();
+            for (part, cells) in parts_cells.iter_mut().enumerate() {
+                cells.copy_part(&table, part, parts);
+                for (bucket, held) in cells.test_cells().iter().enumerate() {
+                    let owned = bucket % parts == part;
+                    let theirs = if owned { &want[bucket][..] } else { &[] };
+                    assert_eq!(held, theirs, "{parts} parts, round {round}: {bucket}");
+                }
+                for bucket in (part..DIAGHASH_NUM_BUCKETS).step_by(parts) {
+                    let new: Vec<_> = (0..rng.below(20)).map(|_| cell(&mut rng)).collect();
+                    match rng.below(4) {
+                        0 => {}
+                        1 => {
+                            cells.fill(bucket, new.len(), DiagHashCell::default());
+                            want[bucket] = vec![DiagHashCell::default(); new.len()];
+                        }
+                        _ => {
+                            new.iter().for_each(|&cell| cells.push(bucket, cell));
+                            want[bucket].extend(&new);
+                        }
+                    }
+                }
+            }
+            for (part, cells) in parts_cells.iter().enumerate() {
+                table.copy_part(cells, part, parts);
+            }
+            assert_eq!(table.test_cells(), want, "{parts} parts, round {round}");
+        }
+        table.clear();
+        assert!(table.is_empty());
+    }
+}
+
+// The masks of the 128-bit compares (`lanes_mask` on x86_64 and wasm32 with simd128) are the lane
+// by lane masks: lanes and values drawn from a few values around each other and the ends of `i32`
+// every lane equal, below and above.
+#[test]
+fn the_lane_masks_are_the_lane_by_lane_masks() {
+    let mut rng = Rng(0x3A5C_0FF1);
+    let values = [
+        i32::MIN,
+        i32::MIN + 1,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        i32::MAX - 1,
+        i32::MAX,
+    ];
+    let pick = |rng: &mut Rng| values[rng.below(values.len())];
+    let (mut some_eq, mut some_lt) = (0, 0);
+    for _ in 0..200_000 {
+        let lanes: [i32; 8] = std::array::from_fn(|_| pick(&mut rng));
+        let v = pick(&mut rng);
+        let (eq, lt) = (eq_mask(&lanes, v), lt_mask(&lanes, v));
+        assert_eq!(eq, scalar_mask::<false>(&lanes, v), "{lanes:?} == {v}");
+        assert_eq!(lt, scalar_mask::<true>(&lanes, v), "{lanes:?} < {v}");
+        some_eq += usize::from(eq != 0 && eq != 0xff);
+        some_lt += usize::from(lt != 0 && lt != 0xff);
+    }
+    assert!(some_eq > 1000 && some_lt > 1000);
+    for v in values {
+        assert_eq!(eq_mask(&[v; 8], v), 0xff);
+        assert_eq!(lt_mask(&[v; 8], v), 0);
+    }
+}

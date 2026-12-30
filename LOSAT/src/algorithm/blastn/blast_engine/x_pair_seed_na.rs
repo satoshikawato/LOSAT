@@ -344,34 +344,6 @@ fn fold_na<const PT: bool, const HISTORY: bool>(
     out: &mut part::PartOut,
     pos: &[u32],
 ) {
-    fold_na_t::<PT, true, HISTORY>(
-        x,
-        seeds,
-        diag_hash,
-        ungapped_hits,
-        timing,
-        scan_pause_ns,
-        counts,
-        out,
-        pos,
-    );
-}
-
-/// `fold_na`; EXPERIMENT (LOSAT_X_BNSEEDLISTS): without `TRACK` the inserts of a partition do
-/// not record the buckets they change (`part::insert_t`; the merge then writes back every
-/// bucket of the partition).
-#[allow(clippy::too_many_arguments)]
-fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
-    x: &NaInputs<'_>,
-    seeds: &[Seed],
-    diag_hash: &mut DiagHashTable,
-    ungapped_hits: &mut Vec<UngappedHit>,
-    timing: Option<&BlastnTiming>,
-    scan_pause_ns: &mut u64,
-    counts: &mut FoldCounts,
-    out: &mut part::PartOut,
-    pos: &[u32],
-) {
     let safe_k = x.word_length;
     let exact_ungapped = x.exact_ungapped;
     let diag_offset = x.diag_offset;
@@ -442,10 +414,8 @@ fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
         // failed extension (below), without the walk.
         if exact_ungapped && x.seed_rejected(q_off0, kmer_start, context_idx, cutoff_score) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK, HISTORY>(
+            part::insert_t::<false, false, HISTORY>(
                 diag_hash,
-                out,
-                x_key,
                 diag as i32,
                 s_end_pos as i32,
                 (s_end_pos - s_off_pos) as i32,
@@ -495,10 +465,8 @@ fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
         if !(off_found || ungapped_score >= cutoff_score) {
             let hit_ready = false;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK, HISTORY>(
+            part::insert_t::<false, false, HISTORY>(
                 diag_hash,
-                out,
-                x_key,
                 diag as i32,
                 s_end_pos as i32,
                 if hit_ready {
@@ -526,10 +494,8 @@ fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, false, false, TRACK, HISTORY>(
+        part::insert_t::<false, false, HISTORY>(
             diag_hash,
-            out,
-            x_key,
             diag as i32,
             ungapped_s_end_pos as i32,
             0,
@@ -630,8 +596,7 @@ fn seed_stage_in<const HISTORY: bool>(
     let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_na(x, &jobs[i], out);
     if let Some(fold_part) = fold_part {
         let parts = fold_part.parts;
-        // EXPERIMENT (LOSAT_X_BNSEEDLISTS): every partitioned stage takes the partitions' lists and
-        // the folds that do not record their buckets.
+        // EXPERIMENT (LOSAT_X_BNSEEDLISTS): every partitioned stage takes the partitions' lists.
         if lists {
             crate::utils::xreach::x_reach!("LOSAT_X_BNSEEDLISTS", true);
             let produce_lists =
@@ -650,7 +615,7 @@ fn seed_stage_in<const HISTORY: bool>(
                     scan_pause_ns,
                     ..
                 } = st;
-                fold_na_t::<true, false, HISTORY>(
+                fold_na::<true, HISTORY>(
                     x,
                     seeds,
                     hash,

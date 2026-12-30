@@ -5608,13 +5608,8 @@ Scheduling (each value computed by one thread with the original function; order 
     one list that a stable counting sort then cuts by partition (two more passes over the strip's seeds and a copy of
     each 16-byte seed and its 4-byte position). A partition gets the same seeds in the same order with the same
     positions, so its folds and the merge's key order are the same.
-  - the folds of that stage (home loop or not) do not record the buckets their inserts change (`insert_t` without
-    `TRACK`), and the merge writes back every bucket of each partition: a bucket no fold changed has the stage's chain,
-    cells below the stage's occupancy, so writing it back changes nothing. That is one copy of the table's cells per
-    stage, where `rebuild` copies the table into each partition at the stage's start; the stages of dc-megablast begin
-    with a nearly empty table (at most 256 cells in the 27 stages of the 31,168 cDNAs below).
-  The scan into lists and the untracked folds are dc-megablast's only: the partitioned stages of `-task blastn` and
-  `blastn-short` (`LOSAT_X_PAIRPAR`, `LOSAT_X_PAIRPARNA`) keep the cut and the tracked folds. `x_reach!` at each pool
+  The scan into lists is dc-megablast's only: the partitioned stages of `-task blastn` and
+  `blastn-short` (`LOSAT_X_PAIRPAR`, `LOSAT_X_PAIRPARNA`) keep the cut. `x_reach!` at each pool
   build and each partitioned stage, always the switch's side while it is on. Tests: `csr_on_a_pool_lists_the_chains`
   (`csr_on_pool` and `csr_on_pool_steps` on pools of 2, 3 and 5 threads, chunks of 1, 97, 5,000 and `CHUNK_POSITIONS`
   positions, against the chains of the serial loop), `seed_stage_part_equals_the_reference_fold` (the stage with and
@@ -5660,9 +5655,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the table are the same:
   - in the home loop (`LOSAT_X_PAIRPARHOME`) a strip's scan pushes each seed into its partition's list (`PartSink`)
     instead of into one list that a stable counting sort then cuts by partition (`produce`: a count pass, the
-    partition of each seed's bucket, and a copy of each 16-byte seed and its 4-byte position);
-  - the folds (`fold_t`, `fold_na_t` without `TRACK`) do not record the buckets their inserts change, and the merge
-    writes back every bucket of each partition (an unchanged one as it was).
+    partition of each seed's bucket, and a copy of each 16-byte seed and its 4-byte position).
   The scans (`scan_strip`, `scan_strip_csr`, `scan_strip_na`) take the receiver as a type parameter (`SeedOut`), so
   the lists are one more instance of each; the stages without partitions and one thread are unchanged. `x_reach!` at
   each partitioned stage, always the switch's side while it is on. Tests: `seed_stage_on_strips_equals_one_scan` of
@@ -5745,7 +5738,7 @@ Scheduling (each value computed by one thread with the original function; order 
     scan for its folds only when the pool has no slot for the strip's next piece (one piece per turn cut
     blastn-short's strips into 2.3 turns on average and its folds took +1.2 % cycles at the same instructions, their
     loads missing L1 evenly more); a partition folds the pieces of a strip in order, then the next strip, and
-    the positions count on across a strip's pieces, so the keys, the hits' order and the appended cells' numbers are
+    the positions count on across a strip's pieces, so the keys and the hits' order are
     those of the strips.
   `x_reach!` at each such stage, always the switch's side while it is on. Tests: the part tests of
   `x_pair_seed_part.rs` (`seed_stage_part_equals_the_reference_fold` in pieces of 1, a few and hundreds to thousands
@@ -6315,14 +6308,13 @@ Scheduling (each value computed by one thread with the original function; order 
   lock (each partition's state on cache lines of its own, 128-byte aligned: the participants poll every
   partition's lock while one of them folds into it, perf/dc-fold-lean; the same in the one-hit and NA strips stages), into p's own table, with the folds of the
   strips paths (`fold`, `fold_two_hit`, a const
-  parameter and a sink of (strip, position) keys for every pushed hit and every insert that appends a
-  cell). The merge puts the hits in key order and gives every appended cell the number `occ0 + rank` of
-  its key (links and heads mapped; the capacity of the reference's doublings; the bounds of
-  `LOSAT_X_DIAGLV` per bucket), and writes the changed buckets into the chunk's table. Exact because a
+  parameter and a sink of (strip, position) keys for every pushed hit). The merge puts the hits in key
+  order and takes every bucket's chain (and the bounds of `LOSAT_X_DIAGLV`) from its partition into the
+  chunk's table. Exact because a
   seed's fold reads and writes only its own diagonal's bucket chain (retrieve, the `last_hit` and window
   tests, insert), `s_TypeOfWord` and the ungapped extension read only inputs, and with `scan_range == 0`
   there is no off-diagonal read; the argument is written out in the module's header. Every stage copies
-  the chunk's table into every partition table; only their allocations stay in the subject scratch (until
+  each partition's buckets of the chunk's table into its table; only their allocations stay in the subject scratch (until
   the query batch ends). A helper job returns at once on a participant's thread; a helper on any other
   thread leaves once the stage has stalled (no strip scanned, no partition folded) for 10 ms. Only that
   exit ends the wait of a helper that a thread runs while it waits inside a piece of a participant's
@@ -6338,8 +6330,9 @@ Scheduling (each value computed by one thread with the original function; order 
   fold's own shadow (`LOSAT_X_PAIRPARSHADOW`) went with PAIRPAR's graduation on 2026-10-22: the `=0` runs
   of `LOSAT/tests/blastn_pairpar_fold.rs` compare the reports, and the `[TIMING] x_pairpardisc_seed` fields
   (`merges=` equal to `chunks=`, `partitions=` the thread count) show that every chunk folded in partitions.
-  RSS grows with the thread count: every partition table is a full copy of the chunk's table (P =
-  threads, at most 512; about P x the table's capacity x 20 bytes), and up to `2 x threads` strips of
+  RSS grows with the thread count: every partition has a table (P =
+  threads, at most 512; all of them together hold one copy of the chunk's cells, 12 bytes each, since 2026-12-31;
+  P copies of 20 bytes before, also in the figures below), and up to `2 x threads` strips of
   seeds are in flight. On the inputs below the tables are small (thousands of cells per chunk), so the
   growth stayed below the spread of single runs, and max RSS with the switch did not rise from 16 to 64
   threads (one run each on the workstation's node 1, 64 threads on 60 CPUs): dc-megablast one batch 104 /

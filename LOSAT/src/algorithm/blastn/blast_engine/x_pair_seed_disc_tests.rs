@@ -38,7 +38,7 @@ fn random_dna(rng: &mut Lcg, len: usize) -> Vec<u8> {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
+type HashState = (Vec<Vec<DiagHashCell>>, i32);
 
 /// `seed_stage_of` in the instance of `lean` (LOSAT_X_FOLDLEAN) and of the table's memo
 /// (LOSAT_X_DIAGLV2), with LOSAT_X_DCSEEDLEAN's stage or not (`lists`), whatever the
@@ -115,16 +115,7 @@ fn fold_serial(
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn hash_state(h: &DiagHashTable) -> HashState {
-    (
-        h.backbone.clone(),
-        h.chain[..h.occupancy as usize]
-            .iter()
-            .map(|c| (c.diag, c.level, c.hit_saved, c.hit_len, c.next))
-            .collect(),
-        h.occupancy,
-        h.capacity,
-        h.offset,
-    )
+    (h.cells.test_cells(), h.offset)
 }
 
 /// A query of two contexts (plus and minus strand, masks on the plus strand) and a
@@ -389,11 +380,9 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     &mut pause,
                     &mut counts,
                 );
-                let saved = serial_hash.chain[1..serial_hash.occupancy as usize]
-                    .iter()
-                    .filter(|cell| cell.hit_saved)
-                    .count();
-                let first_hits = serial_hash.chain[1..serial_hash.occupancy as usize]
+                let cells = serial_hash.cells.test_cells().concat();
+                let saved = cells.iter().filter(|cell| cell.hit_saved).count();
+                let first_hits = cells
                     .iter()
                     .filter(|cell| !cell.hit_saved && cell.hit_len > 0)
                     .count();
@@ -986,7 +975,7 @@ fn scope_is_the_two_hit_discontiguous_stage() {
                 },
             ));
             assert!(hits.is_empty());
-            assert_eq!(hash.occupancy, 1);
+            assert!(hash.cells.is_empty());
         });
     }
 }
@@ -1029,8 +1018,6 @@ impl<T: FoldTable> FoldTable for Traced<'_, T> {
 
     fn insert(
         &mut self,
-        out: &mut part::PartOut,
-        key: u64,
         diag: i32,
         level: i32,
         hit_len: i32,
@@ -1039,16 +1026,8 @@ impl<T: FoldTable> FoldTable for Traced<'_, T> {
         window_size: i32,
     ) {
         self.inserts.push((diag, level, hit_saved, s_off));
-        self.inner.insert(
-            out,
-            key,
-            diag,
-            level,
-            hit_len,
-            hit_saved,
-            s_off,
-            window_size,
-        );
+        self.inner
+            .insert(diag, level, hit_len, hit_saved, s_off, window_size);
     }
 }
 
@@ -1122,14 +1101,14 @@ fn plain_table(window: usize, offset: i32) -> DiagHashTable {
     h
 }
 
-/// `fold_two_hit_t::<PT, LEAN, MEMO, TRACK>` (the chains' own fold) against `fold_two_hit_on` on
+/// `fold_two_hit::<PT, LEAN, MEMO>` (the chains' own fold) against `fold_two_hit_on` on
 /// `Chains` of the same constants, from equal tables: the hits, the table (with its level bounds
 /// and memo), the counts, and what a partition's fold writes to `out`.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRACK: bool>(
+fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     w: usize,
@@ -1148,11 +1127,11 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
         h
     };
     let pos: Vec<u32> = (0..seeds.len() as u32).collect();
-    let at = format!("{at}: PT {PT} LEAN {LEAN} MEMO {MEMO} TRACK {TRACK} levels {levels}");
+    let at = format!("{at}: PT {PT} LEAN {LEAN} MEMO {MEMO} levels {levels}");
     let (mut own, mut own_hits, mut own_out) =
-        (table(), Vec::new(), part::PartOut::of_test_strip(TRACK));
+        (table(), Vec::new(), part::PartOut::of_test_strip());
     let mut own_counts = FoldCounts::default();
-    fold_two_hit_t::<PT, LEAN, MEMO, TRACK>(
+    fold_two_hit::<PT, LEAN, MEMO>(
         x,
         seeds,
         &mut own,
@@ -1163,12 +1142,12 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
         &mut own_out,
         if PT { &pos } else { &[] },
     );
-    let (mut hash, mut hits, mut out) = (table(), Vec::new(), part::PartOut::of_test_strip(TRACK));
+    let (mut hash, mut hits, mut out) = (table(), Vec::new(), part::PartOut::of_test_strip());
     let mut counts = FoldCounts::default();
     fold_two_hit_on::<PT, LEAN, _>(
         x,
         seeds,
-        &mut Chains::<PT, LEAN, MEMO, TRACK>::new(x, &mut hash),
+        &mut Chains::<PT, LEAN, MEMO>::new(x, &mut hash),
         &mut hits,
         None,
         &mut 0,
@@ -1188,9 +1167,8 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
     assert_eq!(own_out.recorded(), out.recorded(), "{at}: out");
 }
 
-/// `copies_agree_in` for every instance the production folds use: `fold_two_hit` (PT either,
-/// LEAN either, MEMO either, TRACK on) and the partitions' lists (`seed_stage_lists`: PT, LEAN
-/// either, MEMO either, TRACK off); a table with level bounds where it has a memo, with and
+/// `copies_agree_in` for every instance of `fold_two_hit` the production folds use (PT, LEAN and
+/// MEMO either); a table with level bounds where it has a memo, with and
 /// without them where it has none.
 #[cfg(all(
     feature = "parallel",
@@ -1198,23 +1176,22 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
 ))]
 fn copies_agree_in_every_instance(x: &Inputs<'_>, seeds: &[Seed], w: usize, offset: i32, at: &str) {
     macro_rules! each {
-        ($pt:literal, $track:literal) => {
+        ($pt:literal) => {
             for levels in [false, true] {
-                copies_agree_in::<$pt, false, false, $track>(x, seeds, w, offset, levels, at);
-                copies_agree_in::<$pt, true, false, $track>(x, seeds, w, offset, levels, at);
+                copies_agree_in::<$pt, false, false>(x, seeds, w, offset, levels, at);
+                copies_agree_in::<$pt, true, false>(x, seeds, w, offset, levels, at);
             }
-            copies_agree_in::<$pt, false, true, $track>(x, seeds, w, offset, true, at);
-            copies_agree_in::<$pt, true, true, $track>(x, seeds, w, offset, true, at);
+            copies_agree_in::<$pt, false, true>(x, seeds, w, offset, true, at);
+            copies_agree_in::<$pt, true, true>(x, seeds, w, offset, true, at);
         };
     }
-    each!(false, true);
-    each!(true, true);
-    each!(true, false);
+    each!(false);
+    each!(true);
 }
 
 // EXPERIMENT (LOSAT_X_DCLATEST): seed by seed, the fold on the map of the latest inserts makes the
 // decisions (rejected, two-hit branch) and the inserts of the fold on the chains, and gives its
-// hits (and that fold on the chains gives the hits and the table of `fold_two_hit_t`, the chains'
+// hits (and that fold on the chains gives the hits and the table of `fold_two_hit`, the chains'
 // own fold), for every template and windows from 1 to 64: with NCBI's take-over window in the scope (w
 // + 1, module comment (iii) of `x_dc_latest.rs`) at every window, with LOSAT's
 // (`diag_hash_insert_window`) outside the band 2w + 2 < wl; inside the band, and wherever w < wl,
@@ -1286,10 +1263,10 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                             &mut part::PartOut::default(),
                             &[],
                         );
-                        // the chains' own fold (`fold_two_hit_t`, written out) is that fold
+                        // the chains' own fold (`fold_two_hit`, written out) is that fold
                         let mut own = plain_table(w, diag_offset as i32);
                         let mut own_hits = Vec::new();
-                        fold_two_hit_t::<false, false, false, true>(
+                        fold_two_hit::<false, false, false>(
                             &xw,
                             &seeds,
                             &mut own,
@@ -1300,10 +1277,10 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                             &mut part::PartOut::default(),
                             &[],
                         );
-                        assert_eq!(hit_keys(&own_hits), hit_keys(&hits), "{at}: fold_two_hit_t");
+                        assert_eq!(hit_keys(&own_hits), hit_keys(&hits), "{at}: fold_two_hit");
                         assert!(
                             hash_state(&own) == hash_state(&hash),
-                            "{at}: fold_two_hit_t's table"
+                            "{at}: fold_two_hit's table"
                         );
                         // and so in every instance of the production folds
                         copies_agree_in_every_instance(&xw, &seeds, w, diag_offset as i32, &at);
@@ -1826,7 +1803,7 @@ fn map_fold<const PT: bool, const LEAN: bool>(
     map.trace = Some(Vec::new());
     let timing = super::super::super::BlastnTiming::new();
     let (mut hits, mut counts) = (Vec::new(), FoldCounts::default());
-    let mut out = part::PartOut::of_test_strip(false);
+    let mut out = part::PartOut::of_test_strip();
     let pos = if PT { pos } else { &[] };
     if reg {
         fold_reg::fold_two_hit_reg::<PT, LEAN>(

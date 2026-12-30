@@ -577,7 +577,6 @@ const OVERLAP_DIAG_CLOSE: i32 = 10;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:50-54
 const DIAGHASH_NUM_BUCKETS: usize = 512;
-const DIAGHASH_CHAIN_LENGTH: usize = 256;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:122-143
 struct SubjectSplitState {
@@ -936,9 +935,8 @@ fn advance_diag_table_offset(
         diag_hash.spec_chunk_end(subject_len);
         if diag_hash.offset >= i32::MAX / 4 {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
-            diag_hash.occupancy = 1;
+            diag_hash.cells.clear();
             diag_hash.offset = diag_hash.window;
-            diag_hash.backbone.fill(0);
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
             // counterpart (empty while the switch is off).
             diag_hash.max_level.fill(i32::MIN);
@@ -958,23 +956,15 @@ fn advance_diag_table_offset(
     }
 }
 
-// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:62-71
-#[derive(Clone, Copy, Default)]
-struct DiagHashCell {
-    diag: i32,
-    level: i32,
-    hit_saved: bool,
-    hit_len: i32,
-    next: u32,
-}
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:62-71,97-106
+// The cells of the diagonal hash, those of a bucket side by side.
+#[path = "diag_cells.rs"]
+mod diag_cells;
+use diag_cells::{DiagCells, DiagHashCell};
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:97-106
 struct DiagHashTable {
-    num_buckets: usize,
-    occupancy: u32,
-    capacity: u32,
-    backbone: Vec<u32>,
-    chain: Vec<DiagHashCell>,
+    cells: DiagCells,
     offset: i32,
     window: i32,
     // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): per bucket, an upper bound of the levels of
@@ -1009,15 +999,10 @@ struct DiagHashTable {
 impl DiagHashTable {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:122-134
     fn new(window: i32) -> Self {
-        let capacity = DIAGHASH_CHAIN_LENGTH as u32;
         // EXPERIMENT (LOSAT_X_DIAGLV): the level bounds when the switch is on.
         let max_level = x_diag_lv::new_levels();
         Self {
-            num_buckets: DIAGHASH_NUM_BUCKETS,
-            occupancy: 1,
-            capacity,
-            backbone: vec![0; DIAGHASH_NUM_BUCKETS],
-            chain: vec![DiagHashCell::default(); capacity as usize],
+            cells: DiagCells::new(),
             offset: window,
             window,
             max_level,
@@ -1033,17 +1018,24 @@ impl DiagHashTable {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-381
     fn retrieve(&self, diag: i32) -> Option<(i32, i32, bool)> {
-        let bucket =
-            ((diag as u32).wrapping_mul(0x9E370001) % DIAGHASH_NUM_BUCKETS as u32) as usize;
-        let mut index = self.backbone[bucket];
-        while index != 0 {
-            let cell = &self.chain[index as usize];
-            if cell.diag == diag {
-                return Some((cell.level, cell.hit_len, cell.hit_saved));
-            }
-            index = cell.next;
-        }
-        None
+        let bucket = diag_spec::bucket_of(diag);
+        let at = if self.spec.is_some() {
+            self.cells.find::<false>(bucket, diag)
+        } else {
+            self.cells.find::<true>(bucket, diag)
+        }?;
+        let cell = self.cells.cell(bucket, at);
+        Some((cell.level, cell.hit_len, cell.hit_saved))
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:369-379
+    /// The cells of `bucket` in the order of its chain.
+    fn chain(&self, bucket: usize) -> impl Iterator<Item = DiagHashCell> + '_ {
+        let (n, oldest_first) = (self.cells.len(bucket), self.spec.is_some());
+        (0..n).map(move |k| {
+            let at = if oldest_first { k } else { n - 1 - k };
+            self.cells.cell(bucket, at)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:342-449
@@ -1173,40 +1165,16 @@ impl DiagHashTable {
             return self.insert_first(bucket, diag, level, hit_len, hit_saved, s_off, window_size)
                 || self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
         }
-        let mut index = self.backbone[bucket];
-        while index != 0 {
-            let cell = &mut self.chain[index as usize];
-            if cell.diag == diag {
-                cell.level = level;
-                cell.hit_len = hit_len;
-                cell.hit_saved = hit_saved;
-                return true;
-            }
-            if s_off - cell.level > window_size {
-                cell.diag = diag;
-                cell.level = level;
-                cell.hit_len = hit_len;
-                cell.hit_saved = hit_saved;
-                return true;
-            }
-            index = cell.next;
+        let cell = DiagHashCell {
+            diag,
+            level,
+            hit_len,
+            hit_saved,
+        };
+        match (self.cells).writable::<true>(bucket, diag, s_off - window_size) {
+            Some(at) => self.cells.set(bucket, at, cell),
+            None => self.cells.push(bucket, cell),
         }
-
-        if self.occupancy == self.capacity {
-            self.capacity = self.capacity.saturating_mul(2);
-            self.chain
-                .resize(self.capacity as usize, DiagHashCell::default());
-        }
-
-        let cell_index = self.occupancy;
-        let cell = &mut self.chain[cell_index as usize];
-        cell.diag = diag;
-        cell.level = level;
-        cell.hit_len = hit_len;
-        cell.hit_saved = hit_saved;
-        cell.next = self.backbone[bucket];
-        self.backbone[bucket] = cell_index;
-        self.occupancy = self.occupancy.saturating_add(1);
         true
     }
 }

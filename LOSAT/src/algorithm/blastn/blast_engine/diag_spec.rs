@@ -214,7 +214,7 @@
 //! two-hit search of such a chunk by a pool's worker can therefore still differ from the
 //! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)
 
-use super::{DiagHashTable, OffsetPair, DIAGHASH_NUM_BUCKETS};
+use super::{DiagHashCell, DiagHashTable, OffsetPair, DIAGHASH_NUM_BUCKETS};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -235,9 +235,8 @@ const DEAD_LEVEL: i32 = i32::MIN / 2;
 /// its cell is the first of the chain there too, so its decisions are the one-thread ones.
 #[derive(Clone, Copy, Debug, Default)]
 struct SpecBucket {
-    /// The last cell of its chain, the cells the chunk made, and its reach over the runs that count
-    /// (`u32::MAX`: the scan stepped back into a closed run).
-    tail: u32,
+    /// The cells the chunk made, and its reach over the runs that count (`u32::MAX`: the scan
+    /// stepped back into a closed run).
     made: u32,
     reach: u32,
     /// The cells made before the open run.
@@ -249,11 +248,10 @@ struct SpecBucket {
 }
 
 impl SpecBucket {
-    /// The bucket whose chain is cell `cell`, of `level`, when it gets a second one: no run of it
-    /// was closed.
-    fn of_one(cell: u32, level: i32) -> Self {
+    /// The bucket whose chain is one cell, of `level`, when it gets a second one: no run of it was
+    /// closed.
+    fn of_one(level: i32) -> Self {
         Self {
-            tail: cell,
             made: 1,
             reach: 0,
             run_made: 0,
@@ -860,13 +858,7 @@ impl ChainLengths {
     /// The lengths after a chunk searched on the one-thread table (`begin_exact`): its chains'.
     pub(super) fn take_table(&mut self, table: &DiagHashTable) {
         for (bucket, len) in self.len.iter_mut().enumerate() {
-            let mut n = 0;
-            let mut index = table.backbone[bucket];
-            while index != 0 {
-                n += 1;
-                index = table.chain[index as usize].next;
-            }
-            *len = n;
+            *len = table.cells.len(bucket) as u32;
         }
     }
 
@@ -1089,12 +1081,11 @@ impl DiagHashTable {
     /// (`Spec::end_chunk`).
     pub(super) fn begin_spec(&mut self) {
         if self.spec.is_none() {
-            self.backbone.fill(0);
-            self.occupancy = 1;
+            self.cells.clear();
             self.spec = Some(Box::new(Spec::new()));
         }
         // (The end of the previous chunk emptied its chains.)
-        debug_assert!(self.backbone.iter().all(|&head| head == 0));
+        debug_assert!(self.cells.is_empty());
         debug_assert!((self.spec.as_ref()).is_some_and(|spec| spec.several == [0; LANES]));
     }
 
@@ -1103,24 +1094,15 @@ impl DiagHashTable {
     pub(super) fn begin_exact(&mut self, lengths: &ChainLengths) {
         self.spec = None;
         self.offset = lengths.offset;
-        self.backbone.fill(0);
-        self.occupancy = 1;
-        for bucket in 0..DIAGHASH_NUM_BUCKETS {
-            for _ in 0..lengths.of(bucket as u16) {
-                if self.occupancy == self.capacity {
-                    self.capacity = self.capacity.saturating_mul(2);
-                    self.chain
-                        .resize(self.capacity as usize, super::DiagHashCell::default());
-                }
-                let cell_index = self.occupancy;
-                let cell = &mut self.chain[cell_index as usize];
-                cell.diag = DEAD_DIAG;
-                cell.level = DEAD_LEVEL;
-                cell.hit_len = 0;
-                cell.hit_saved = false;
-                cell.next = self.backbone[bucket];
-                self.backbone[bucket] = cell_index;
-                self.occupancy += 1;
+        self.cells.clear();
+        let dead = DiagHashCell {
+            diag: DEAD_DIAG,
+            level: DEAD_LEVEL,
+            ..DiagHashCell::default()
+        };
+        for (bucket, &len) in lengths.len.iter().enumerate() {
+            if len > 0 {
+                self.cells.fill(bucket, len as usize, dead);
             }
         }
     }
@@ -1233,10 +1215,7 @@ impl DiagHashTable {
         } else {
             spec.end_chunk(subject_len as u32);
         }
-        if self.occupancy > 1 {
-            self.backbone.fill(0);
-            self.occupancy = 1;
-        }
+        self.cells.clear();
     }
 
     /// What was searched since the last hand-over: the lengths after it when it was searched on the
@@ -1493,8 +1472,7 @@ impl DiagHashTable {
 
     /// The insert on a table searched without the history into a bucket with no cell, or with one
     /// that is writable, as most are: nothing is to be kept for the check (`SpecBucket`). `false`,
-    /// with nothing done, for any other insert, for one that finds the chains' buffer full and in
-    /// the second scan, which `insert_spec` makes.
+    /// with nothing done, for any other insert and in the second scan, which `insert_spec` makes.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(super) fn insert_first(
@@ -1510,22 +1488,23 @@ impl DiagHashTable {
         if self.is_verify() {
             return false;
         }
-        let head = self.backbone[bucket];
-        let index = if head != 0 { head } else { self.occupancy };
-        let Some(cell) = self.chain.get_mut(index as usize) else {
-            return false;
+        let cell = DiagHashCell {
+            diag,
+            level,
+            hit_len,
+            hit_saved,
         };
-        if head == 0 {
-            cell.next = 0;
-            self.backbone[bucket] = index;
-            self.occupancy += 1;
-        } else if cell.next != 0 || (cell.diag != diag && s_off - cell.level <= window_size) {
-            return false;
+        match self.cells.len(bucket) {
+            0 => self.cells.push(bucket, cell),
+            1 => {
+                let one = self.cells.cell(bucket, 0);
+                if one.diag != diag && s_off - one.level <= window_size {
+                    return false;
+                }
+                self.cells.set(bucket, 0, cell);
+            }
+            _ => return false,
         }
-        cell.diag = diag;
-        cell.level = level;
-        cell.hit_len = hit_len;
-        cell.hit_saved = hit_saved;
         true
     }
 
@@ -1553,68 +1532,42 @@ impl DiagHashTable {
         if let Some(verify) = spec.verify.as_deref_mut() {
             verify.chains[bucket].insert(diag, level, s_off, window_size);
         }
-        let mut index = self.backbone[bucket];
-        let mut rank = 0u32;
-        let mut first = 0u32;
-        let mut last_rank = 0u32;
-        let several = index != 0 && self.chain[index as usize].next != 0;
+        let cell = DiagHashCell {
+            diag,
+            level,
+            hit_len,
+            hit_saved,
+        };
+        let made = self.cells.len(bucket);
+        let several = made > 1;
         if several && spec.at_insert(bucket, s_off, level, 1 - window_size) {
             // The first cell is the one to write, and the last one's rank is the number of cells
             // the run starts with, which does not count (module doc, item 5): no walk.
-            first = index;
-            index = 0;
-        }
-        while index != 0 {
-            rank += 1;
-            let cell = &self.chain[index as usize];
-            if cell.diag == diag || s_off - cell.level > window_size {
-                if first == 0 {
-                    first = index;
-                } else {
-                    last_rank = rank;
-                }
-            }
-            index = cell.next;
-        }
-        if first != 0 {
-            // (0 in a bucket with one cell.)
-            if last_rank != 0 {
-                spec.buckets[bucket].note_rank(last_rank);
-            }
-            let cell = &mut self.chain[first as usize];
-            cell.diag = diag;
-            cell.level = level;
-            cell.hit_len = hit_len;
-            cell.hit_saved = hit_saved;
+            self.cells.set(bucket, 0, cell);
             return true;
         }
-        if self.occupancy == self.capacity {
-            self.capacity = self.capacity.saturating_mul(2);
-            self.chain
-                .resize(self.capacity as usize, super::DiagHashCell::default());
+        let stale_below = s_off - window_size;
+        if let Some(first) = self.cells.writable::<false>(bucket, diag, stale_below) {
+            if several {
+                // (The first one is found again where no other cell is writable.)
+                let last = self.cells.writable::<true>(bucket, diag, stale_below);
+                if let Some(last) = last.filter(|&last| last != first) {
+                    spec.buckets[bucket].note_rank(last as u32 + 1);
+                }
+            }
+            self.cells.set(bucket, first, cell);
+            return true;
         }
-        let cell_index = self.occupancy;
-        let cell = &mut self.chain[cell_index as usize];
-        cell.diag = diag;
-        cell.level = level;
-        cell.hit_len = hit_len;
-        cell.hit_saved = hit_saved;
-        cell.next = 0;
-        let head = self.backbone[bucket];
-        if head == 0 {
-            self.backbone[bucket] = cell_index;
-        } else {
+        if made > 0 {
             let b = &mut spec.buckets[bucket];
             if !several {
                 spec.several[bucket / u64::BITS as usize] |= 1 << (bucket % u64::BITS as usize);
-                *b = SpecBucket::of_one(head, self.chain[head as usize].level);
+                *b = SpecBucket::of_one(self.cells.cell(bucket, 0).level);
                 b.max_level = b.max_level.max(level);
             }
-            self.chain[b.tail as usize].next = cell_index;
-            b.tail = cell_index;
             b.made += 1;
         }
-        self.occupancy = self.occupancy.saturating_add(1);
+        self.cells.push(bucket, cell);
         true
     }
 }

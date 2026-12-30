@@ -53,23 +53,14 @@ impl Lcg {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
+type HashState = (Vec<Vec<DiagHashCell>>, i32);
 
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn hash_state(h: &DiagHashTable) -> HashState {
-    (
-        h.backbone.clone(),
-        h.chain[..h.occupancy as usize]
-            .iter()
-            .map(|c| (c.diag, c.level, c.hit_saved, c.hit_len, c.next))
-            .collect(),
-        h.occupancy,
-        h.capacity,
-        h.offset,
-    )
+    (h.cells.test_cells(), h.offset)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-425

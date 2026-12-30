@@ -19,7 +19,8 @@ pub(crate) struct XContextTable {
     /// Context index at offset `b << shift`.
     coarse: Vec<u32>,
     shift: u32,
-    span: usize,
+    /// The offsets the table covers, at most `i32::MAX` (`get` relies on it).
+    span: u32,
 }
 
 impl XContextTable {
@@ -35,6 +36,10 @@ impl XContextTable {
     }
 
     pub(crate) fn with_shift(frame_bases: &[i32], span: usize, shift: u32) -> Self {
+        // `get` shifts a `u32`.
+        assert!(shift < u32::BITS);
+        // Offsets are `i32`: no caller asks for one past `i32::MAX`.
+        let covered = u32::try_from(span.min(i32::MAX as usize)).expect("span must fit u32");
         let mut starts = Vec::with_capacity(frame_bases.len() + 2);
         starts.extend_from_slice(frame_bases);
         starts.push(i32::MAX);
@@ -56,23 +61,29 @@ impl XContextTable {
             starts,
             coarse,
             shift,
-            span,
+            span: covered,
         }
     }
 
     /// The context of `query_offset`, or `None` outside the table.
     #[inline(always)]
     pub(crate) fn get(&self, query_offset: i32) -> Option<usize> {
-        let q = usize::try_from(query_offset)
-            .ok()
-            .filter(|&q| q < self.span)?;
-        let mut idx = self.coarse[q >> self.shift] as usize;
-        // starts[last] = i32::MAX ends the walk; the coarse entry is a context index, so idx + 1
-        // is always inside `starts`.
-        while self.starts[idx + 1] <= query_offset {
-            idx += 1;
+        // A negative offset is above every span (at most `i32::MAX`) as a `u32`.
+        let q = query_offset as u32;
+        if q >= self.span {
+            return None;
         }
-        Some(idx)
+        // SAFETY: `q < span` and `shift < 32`, so `q >> shift` is a block of `coarse` (`(span >> shift) + 1` of them).
+        // A coarse entry is a context index (0 without contexts), so `idx + 1` is inside `starts`,
+        // which ends in `i32::MAX`: an offset below `span <= i32::MAX` stops there at the latest.
+        // `with_shift` makes the arrays and nothing changes them.
+        unsafe {
+            let mut idx = *self.coarse.get_unchecked((q >> self.shift) as usize) as usize;
+            while *self.starts.get_unchecked(idx + 1) <= query_offset {
+                idx += 1;
+            }
+            Some(idx)
+        }
     }
 
     /// [`XContextTable::get`] and the context's frame base (`starts[idx]`, the table's copy of
@@ -80,13 +91,8 @@ impl XContextTable {
     /// search just read instead of the context's record.
     #[inline(always)]
     pub(crate) fn get_with_start(&self, query_offset: i32) -> Option<(usize, i32)> {
-        let q = usize::try_from(query_offset)
-            .ok()
-            .filter(|&q| q < self.span)?;
-        let mut idx = self.coarse[q >> self.shift] as usize;
-        while self.starts[idx + 1] <= query_offset {
-            idx += 1;
-        }
-        Some((idx, self.starts[idx]))
+        let idx = self.get(query_offset)?;
+        // SAFETY: `get`'s index is inside `starts`.
+        Some((idx, unsafe { *self.starts.get_unchecked(idx) }))
     }
 }

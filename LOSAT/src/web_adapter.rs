@@ -125,12 +125,15 @@ pub use crate::report::log_inputs::SearchDatabases;
 /// BLASTN's `-filtering_db` and a strategy's repeat filter database with the reads of their
 /// sequences alone, `DbUse::REPEATS`: the repeat search looks up no Seq-id nor name of its hits;
 /// `report::log_inputs::db_use`), and the taxonomy files that the search looks for along the
-/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` for a search of a database or one whose
-/// report looks every taxid up, the `taxdb.btd` beside it where it looks names up,
-/// `seqdb::TaxonomyRead`, and `taxonomy4blast.sqlite3` for a
-/// taxonomy filter that is widened), as the command line's refusal of `-logfile` reads them (lines
-/// WQA D19b, D26, D35). The databases of an imported strategy are opened as the type of its
-/// program's subjects (line RG-F item F2f).
+/// search path (`seqdb::taxdb::lookup_files`: `taxdb.bti` for a search that loads the subjects of
+/// a database or whose report looks every taxid up, the `taxdb.btd` beside it where it looks names
+/// up, `seqdb::TaxonomyRead`, and `taxonomy4blast.sqlite3` for a taxonomy filter that is widened),
+/// as the command line's refusal of `-logfile` reads them (lines WQA D19b, D26, D35). The answer is
+/// for the `-outfmt` of `arguments`, as for the shown command: a run of LOSAT Web writes its
+/// program's own formats (0, 6 and 7) beside it, so its engine looks for the name database at 8, 9,
+/// 11 and 12 too. That is safe: its log goes to a stream of the run's, never into the run's
+/// directory, where the engine would find it. The databases of an imported strategy are opened as
+/// the type of its program's subjects (line RG-F item F2f).
 pub fn search_database_read_files(
     program: crate::api::Program,
     arguments: &[&str],
@@ -296,11 +299,12 @@ pub use crate::report::archive::strategy::StrategyFile;
 
 /// What LOSAT Web reads of the arguments of a search that may write `-export_search_strategy`
 /// (`search_files`): the name of the strategy file, the program's label in NCBI's messages, the
-/// files that the search reads, `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`) and
-/// BLASTN's `-window_masker_db`, and what the search reads from the run's working directory: the
-/// filters of the database of `-db` (`filter`, `None` without `-db`) and BLASTN's `-filtering_db`
-/// (`repeats`). The files that the run writes (`-logfile`, `-out_pssm`, `-out_ascii_pssm`) are
-/// files of its table, which the strategy file shares as on the command line (line WQA D37).
+/// files that the search reads, `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`),
+/// psiblast's PHI-BLAST pattern file (`-phi_pattern`) and BLASTN's `-window_masker_db`, and what
+/// the search reads from the run's working directory: the filters of the database of `-db`
+/// (`filter`, `None` without `-db`) and BLASTN's `-filtering_db` (`repeats`). The files that the
+/// run writes (`-logfile`, `-out_pssm`, `-out_ascii_pssm`) are files of its table, which the
+/// strategy file shares as on the command line (line WQA D37).
 struct SearchFiles<'a> {
     strategy: Option<&'a std::path::Path>,
     label: &'a str,
@@ -308,6 +312,7 @@ struct SearchFiles<'a> {
     subject: Option<&'a std::path::Path>,
     in_pssm: Option<&'a std::path::Path>,
     in_msa: Option<&'a std::path::Path>,
+    phi_pattern: Option<&'a std::path::Path>,
     masker: Option<&'a std::ffi::OsStr>,
     filter: Option<&'a crate::blastinput::db_filter::DbFilterArgs>,
     repeats: Option<&'a std::ffi::OsStr>,
@@ -328,6 +333,7 @@ impl<'a> SearchFiles<'a> {
             subject,
             in_pssm: None,
             in_msa: None,
+            phi_pattern: None,
             masker: None,
             filter,
             repeats: None,
@@ -354,6 +360,7 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
             if let Some(pssm) = args.psiblast_pssm.as_ref() {
                 files.in_pssm = pssm.in_pssm.as_deref();
                 files.in_msa = pssm.in_msa.as_ref().map(|m| m.path.as_path());
+                files.phi_pattern = pssm.phi_pattern.as_deref();
             }
             Some(files)
         }
@@ -361,6 +368,7 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
             let mut files = base_files!("PSIBLAST", args);
             files.in_pssm = args.in_pssm.as_deref();
             files.in_msa = args.in_msa.as_deref();
+            files.phi_pattern = args.phi_pattern.as_deref();
             Some(files)
         }
         Commands::Blastn(args) => {
@@ -387,7 +395,8 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
 /// open, also a name in a folder that the run's files do not have); the file is named as the
 /// command line's file (`s.asn` for `./s.asn`). The files that the search reads, which the command
 /// line's strategy file empties before the search reads them and LOSAT Web refuses under their
-/// option, are its `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`), BLASTN's
+/// option, are its `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`), psiblast's
+/// `-phi_pattern` (the command line then reads no pattern: `PHI pattern not read`), BLASTN's
 /// `-window_masker_db`, and the files of the run's working directory that the search reads (`-db`,
 /// the lists of its filters, BLASTN's `-filtering_db`); any other file of the run's files and a
 /// file that the search reads or checks, present or missing, is LOSAT Web's refusal of a file of
@@ -417,6 +426,10 @@ pub fn open_strategy_file(
     others.extend(files.in_msa.map(|in_msa| RunFileName {
         option: "in_msa",
         name: in_msa.as_os_str(),
+    }));
+    others.extend(files.phi_pattern.map(|pattern| RunFileName {
+        option: "phi_pattern",
+        name: pattern.as_os_str(),
     }));
     others.extend(files.masker.map(|masker| RunFileName {
         option: "window_masker_db",
@@ -474,7 +487,7 @@ pub fn open_strategy_file(
 /// (`StrategyExport::for_args`, the program's `StrategyArgs`), with the `HitlistSize` of the argv's
 /// format numbered `outfmt`, none for a value that the early reading left to the formatting
 /// handler (`early_format_choice`), as the command line's (the archive's request shares the
-/// export's options handle, `run_local` and `run_local_database`).
+/// export's options handle, `run_local` and `run_database`).
 pub fn give_strategy(command: &mut Commands, file: StrategyFile, outfmt: Option<i32>) {
     use crate::report::archive::strategy::{StrategyArgs, StrategyExport};
     let options = crate::report::archive::OptionsHandle::default();
@@ -905,6 +918,11 @@ pub fn blastn_report_counts(
     crate::algorithm::blastn::scoring::report_counts_of(args, outfmts).map(|(counts, _)| counts)
 }
 
+// The databases of a run, which its searches (one per format group, and each run alone of a format
+// or an archive) share: the first search opens the database of `-db`, and each later one reads it,
+// as a library call's searches do. A run makes one (`Default`), of the argv whose database it holds.
+pub use crate::api::held::HeldDatabases as RunDatabases;
+
 /// Gives BLASTN's `-filtering_db` its repeat search with the run's `settings` (the lookup of the
 /// database as of `-db`: the run's working directory and registry), as the command line does
 /// before a search; nothing without the option (`BlastnArgs::resolve_repeat_filter`).
@@ -912,12 +930,30 @@ pub fn resolve_blastn_repeat_filter(args: &mut BlastnArgs, settings: &Applicatio
     args.resolve_repeat_filter(settings);
 }
 
+/// One search of the records `query` against the database of `-db` of `command`, opened by name
+/// with the run's application `settings`, as the command line opens it (LOSAT Web's host gives the
+/// engine the run's working directory, line WQA D12a), or read from the run's `databases` where a
+/// search before has opened it: the library's dispatch to the program
+/// (`api::run::search_database`).
+pub fn run_database(
+    command: Commands,
+    query: &[crate::api::FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: ApplicationSettings,
+    databases: &mut RunDatabases,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    // The host's records hold their letters.
+    crate::api::search_database(
+        command, query, None, query_end, settings, databases, outputs,
+    )
+}
+
 // A search of records takes the start's settings for the file of an unknown `-matrix`
 // (`give_subject_matrix_search`, as `api::run`'s call takes its own; line RG-XT
 // web-matrix-search-path).
 pub use crate::api::start::give_subject_matrix_search;
 
-pub use crate::algorithm::blastp::args::ListCut;
 pub use crate::algorithm::blastp::blast_engine::check_options as check_blastp_options;
 pub use crate::algorithm::blastx::check_options as check_blastx_options;
 pub use crate::algorithm::blastx::BlastxArgs;
@@ -944,38 +980,24 @@ pub fn check_psiblast_outfmt(outfmt: &str, strategy: bool) -> anyhow::Result<()>
     )
 }
 
-/// Refuses `-phi_pattern` in LOSAT Web's `psiblast` (PHI-BLAST pattern files are not supported in
-/// the browser host yet; `records_refused_options`).
-pub fn refuse_psiblast_phi_pattern(
-    args: &crate::algorithm::blastp::BlastpArgs,
-) -> anyhow::Result<()> {
-    if args
-        .psiblast_pssm
-        .as_ref()
-        .is_some_and(|pssm| pssm.phi_pattern.is_some())
-    {
-        anyhow::bail!("option -phi_pattern is not supported by LOSAT Web's PSIBLAST yet");
-    }
-    Ok(())
-}
-
 /// Refuses the names of `psiblast`'s PSSM files that LOSAT Web does not write, as the run does
 /// before its search.
 pub use crate::algorithm::psiblast::pssm::refuse_pssm_files as refuse_psiblast_pssm_files;
 
-/// The cuts by which `psiblast`'s output formats `numbers` (in the order in which the run's
-/// searches write them) are searched with others, with the options of `command`
-/// (`BlastpApp::search_cuts`, the library's `api::run` grouping), used by `web/adapter` to group
-/// formats into searches.
-pub fn psiblast_search_cuts(command: &Commands, numbers: &[i32]) -> Vec<ListCut> {
-    crate::api::search_cuts(command, numbers)
+/// The searches of a run of the output formats `numbers` (in the caller's order) with the options
+/// of `command`, each the positions in `numbers` of its formats in the order in which it writes
+/// them, `lead` (LOSAT Web's argv format) first in its search: the library's grouping
+/// (`api::run::search_groups`, by hit list size and by the cut of the hit lists), used by
+/// `web/adapter` to group its formats into searches.
+pub fn search_groups(command: &Commands, numbers: &[i32], lead: Option<usize>) -> Vec<Vec<usize>> {
+    crate::api::search_groups(command, numbers, lead)
 }
 
 /// The counts (the hit list size and the pairwise format's numbers) that the command line derives
 /// for the output format `outfmt` from the options of `command`, from an imported search
 /// strategy's `HitlistSize` where it has one, as each program counts the format
-/// (`api::report_counts_of`), used by `web/adapter` to group formats into searches and for the
-/// formatting handler's warnings of a format.
+/// (`api::report_counts_of`), used by `web/adapter` for the formatting handler's warnings of a
+/// format.
 pub fn report_counts_of(
     command: &Commands,
     outfmt: i32,
@@ -983,22 +1005,29 @@ pub fn report_counts_of(
     crate::api::report_counts_of(command, outfmt)
 }
 
-// psiblast's archive that shares a search of rounds with other formats, through the one owner of a
-// format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
+// psiblast's archive that shares a search that makes a PSSM with other formats, through the one
+// owner of a format's run alone in a call (`api::alone`): whether it joins the search (`joined_archives_of`),
 // how it ended (`joined_ends`) and its run alone (`rerun_archives`), which `web/adapter` runs for
-// LOSAT Web's archive as `api::run` does for a joined archive.
-pub use crate::api::alone::{joined_archives_of, joined_ends, rerun_archives};
+// LOSAT Web's archive as `api::run` does for a joined archive; and the command of the run alone of
+// a format that a search cannot serve (`alone_command`, for `ReportOutputs::search_formats_alone`,
+// which LOSAT Web's searches run as `api::run`'s).
+pub use crate::api::alone::{alone_command, joined_archives_of, joined_ends, rerun_archives};
 
-// The searches: each program's `run_local` over records in memory and its `run_local_database`
-// over the database of `-db` (opened by name with the run's application settings, as the command
-// line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the
-// pool that the searches of one argv share, and the routing of their outputs (`api/local_blast.rs`).
+/// The error of a format's run alone whose command LOSAT Web's adapter could not make again (its
+/// argv parsed again for that run, `alone_command`): the text `text`, as the engine's own errors of
+/// a text come (`anyhow::Error::msg`), for the run alone's result and the format's refusal, whose
+/// error type `web/adapter` does not name.
+pub fn alone_command_error(text: String) -> anyhow::Error {
+    anyhow::Error::msg(text)
+}
+
+// The searches of records in memory, each program's `run_local` (a `-db` search is `run_database`),
+// the pool that the searches of one argv share, and the routing of their outputs
+// (`api/local_blast.rs`).
 pub use crate::api::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, ReportOutputs,
-    ReportedSubject,
+    common_lines, run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn,
+    run_local_tblastx, with_run_pool, AlonePosts, FormatObserver, FormatOutput, FormatRefusal,
+    FoundSubject, HspIndex, LaterPosts, OutputSink, PhiOccurrence, ReportOutputs, ReportedSubject,
 };
 pub use crate::report::blast_xml2::SideFileSink;
 pub use crate::report::subject_scores::{SubjectScores, TableRow};
@@ -1040,11 +1069,9 @@ pub use crate::report::tabular::field_names;
 // before the reader's error, and the error, which the run meets in its batch. What the run writes
 // of the records (`RecordFiles`: the BLAST archive, the search strategy) sets what its reader keeps.
 // The archive that a run does not ask for is read with the run's reader, which keeps the deflines
-// for it and does not refuse its records: LOSAT's refusal of those records in the archive
-// (`archive_records_refusal`) fails it alone.
+// for it.
 pub use crate::api::input::{
-    archive_records_refusal, parse_deflines_of, read_query_records, read_search_inputs,
-    set_id_scope, RecordFiles,
+    parse_deflines_of, read_query_records, read_search_inputs, set_id_scope, RecordFiles,
 };
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).
@@ -1082,17 +1109,6 @@ pub use crate::blastinput::fasta_reader::{
 /// API sets.
 pub fn described_parameters(program: crate::api::Program) -> Vec<crate::api::Parameter> {
     crate::api::described_parameters(program).collect()
-}
-
-/// The options of `program`'s command line that the browser's searches of records do not take.
-/// Since line PS's PSW1, tblastn's `-in_pssm` and psiblast's `-in_pssm`/`-in_msa`/`-out_pssm`/
-/// `-out_ascii_pssm` are supported in the browser; psiblast's `-phi_pattern` (item PS8a) is
-/// refused in LOSAT Web until pattern files are wired.
-pub fn records_refused_options(program: crate::api::Program) -> &'static [&'static str] {
-    match program {
-        crate::api::Program::Psiblast => &["phi_pattern"],
-        _ => &[],
-    }
 }
 
 // A search strategy file given as bytes (`-import_search_strategy`, `file_begin` kind 3): the

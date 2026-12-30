@@ -7,6 +7,8 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { ArchiveSourceKind, BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator } from '../application/coordinator';
+import type { EngineDownloads } from '../application/engine-downloads';
+import type { Store } from '../application/store';
 import { changedBlastFormatterOptionsCount, toolValidationSummary } from '../domain/tool-argv';
 import {
   BLAST_FORMATTER_OUTFMT_CHOICES,
@@ -22,11 +24,15 @@ import ParameterForm from './ParameterForm.vue';
 import ToolRunBar from './ToolRunBar.vue';
 import ToolRunFiles from './ToolRunFiles.vue';
 import { useKeepFocus } from './useKeepFocus';
+import { useEngineWait } from './useEngineWait';
 import { useStore } from './useStore';
 
 const props = defineProps<{
   draft: BlastFormatterDraft;
   coordinator: Coordinator;
+  /** Whether the tab is shown: the tool panels stay in the page, hidden, while another tab is (AppView). */
+  shown?: boolean;
+  engineDownloads?: Store<EngineDownloads>;
 }>();
 
 const emit = defineEmits<{ submitted: [runId: string] }>();
@@ -75,6 +81,8 @@ const describeState = computed(() => {
   if (state.value.description !== undefined) return 'ready';
   return state.value.descriptionError === undefined ? 'loading' : 'failed';
 });
+/** What the form waits for of the engine, in the row of Run LOSAT that was pressed last, where its message goes. */
+const engineWait = useEngineWait('tool', props, () => describeState.value === 'loading');
 
 const summary = computed(
   () =>
@@ -258,7 +266,7 @@ function onSessionChange(event: Event): void {
               @change="onSessionChange"
             >
               <option v-for="entry in sessionArchives" :key="entry.runId" :value="entry.runId">
-                Run {{ entry.runNumber }} · {{ entry.program }} ({{ entry.name }})
+                Run {{ entry.runNumber }} · {{ entry.program ?? 'search strategy' }} ({{ entry.name }})
               </option>
             </select>
           </span>
@@ -339,6 +347,7 @@ function onSessionChange(event: Event): void {
       :command-words="commandWords"
       :takes-value="takesValue"
       command-test-id="bf-command"
+      :engine-wait="messageBelow ? undefined : engineWait"
       @run="submit('top')"
     />
 
@@ -381,6 +390,7 @@ function onSessionChange(event: Event): void {
           button-test-id="bf-run-losat-bottom"
           :command-words="commandWords"
           :takes-value="takesValue"
+          :engine-wait="messageBelow ? engineWait : undefined"
           @run="submit('bottom')"
         />
         <p v-if="state.message && messageBelow" class="error" data-testid="bf-message-bottom">{{ state.message.text }}</p>

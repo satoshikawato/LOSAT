@@ -1,0 +1,1 @@
+- Library API: `run_collect` and `run_batches` no longer copy the aligned rows of each HSP when they make its record (`HspRecord::query_aligned`, `subject_aligned`): the record takes the search's own rows, so the rows are held once, not twice, at the end of a call or of a batch. The results are the same.

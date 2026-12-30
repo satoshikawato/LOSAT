@@ -19,22 +19,23 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::archive::{
-    cerr_line, check_queries, invalid_archive, post_line, prune_seqalign_len, psi_round,
-    stop_error, Output,
+    cerr_line, check_queries, invalid_archive, is_serial_exception, post_line, prune_seqalign_len,
+    psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
-    LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups, ScopeBioseqs,
-    ScopeInputs, SubjectRead, SubjectSource, Subjects,
+    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, DeflinesField,
+    LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
+    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, pairwise_database, prefetch_messages, prefetch_warning_of,
-    read_reported_taxonomy, ReportedHeader, TaxdbNotes, TaxdbPrinter, TaxdbRun,
+    read_reported_taxonomy, HitLookups, ReportedHeader, TaxdbNotes, TaxdbPrinter, TaxdbRun,
+    TaxdbSetting,
 };
 use crate::blastinput::app::{prefetch_seqs_limit, FormatChoice, ReportFormat};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -66,6 +67,7 @@ use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_warnings::{HitPosts, PartCarry};
 use crate::report::record::ProgramType;
+use crate::report::serial::asn_types::read::SeqIdsRead;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
@@ -499,6 +501,8 @@ pub(super) struct ObjectArgs<'a> {
     /// The run's index of outfmt 7's subjects (`tabular::ObjectInputs::subject_index`), which the
     /// scope's inputs carry.
     pub(super) subject_index: &'a std::cell::Cell<u32>,
+    /// What the reader saw of the object's Seq-ids (`tabular::ObjectInputs::seq_ids`).
+    pub(super) seq_ids: SeqIdsRead,
 }
 
 /// Publication reference string by BLAST task (`s_GetBlastPublication`).
@@ -875,19 +879,23 @@ impl Document {
             loaders: args.loaders,
             iteration: args.iteration,
             subject_index: args.subject_index,
+            seq_ids: args.seq_ids,
+            seq_loc_list: matches!(request_queries, Queries::SeqLocList(_)),
         };
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
-        // query Bioseqs are the request's.
-        let located = matches!(request_queries, Queries::SeqLocList(_));
-        let queries: Vec<QueryEntry<'_>> = if located {
-            object_queries(
+        // query Bioseqs are the request's. With them, whether a query can have located ids, which
+        // alone `load_names` walks: a `seq-loc-list`'s, or object 1's that a later object's query
+        // Bioseqs are (`QueryEntry::kept`).
+        let (queries, locations): (Vec<QueryEntry<'_>>, bool) = if inputs.seq_loc_list {
+            let queries = object_queries(
                 &inputs,
                 request_queries,
                 &subject_bioseqs,
                 STRUCTURED_FORMATS,
-            )?
+            )?;
+            (queries, true)
         } else {
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
@@ -945,7 +953,7 @@ impl Document {
                 };
                 entries.push(QueryEntry::new(resolved, self.head.believe));
             }
-            entries
+            (entries, obj1_entries.is_some())
         };
         if sets.len() > queries.len() {
             return Err(refused("a result set without its query Bioseq"));
@@ -954,11 +962,22 @@ impl Document {
         // before the object's first byte where none (`shown_or_refused`), of one ask of each
         // query's ids (`QueryEntry::seq_ids`): object 1's query Bioseqs' as `open` asked them
         // (`Obj1Queries`), else as the scope asks them here.
+        let load_names = super::tabular::load_names(
+            inputs.database.is_some(),
+            if locations { queries.as_slice() } else { &[] },
+            sets,
+            alignments,
+            inputs.seq_ids,
+        );
         let (scope, shown_by_result) = match obj1 {
             Some(Obj1Queries { ids, shown }) => (
-                ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
-                    ids[at]
-                }),
+                ScopeBioseqs::with_query_ids(
+                    &queries,
+                    &subject_bioseqs,
+                    inputs.loaders,
+                    load_names,
+                    |at| ids[at],
+                ),
                 shown,
             ),
             None => {
@@ -967,6 +986,7 @@ impl Document {
                     &queries,
                     &subject_bioseqs,
                     inputs.loaders,
+                    load_names,
                     |at| {
                         let ids = queries[at].seq_ids();
                         asked.push(ids);
@@ -1004,7 +1024,8 @@ impl Document {
         // an object without a database that no Bioseq of it holds (`ScopeBioseqs::holds_none`;
         // NCBI's offline bytes, also where it asks a server first) and those that a database
         // lacks and NCBI asks no server for (`SubjectSource::NoBioseq`). The `Hit` of each is the
-        // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
+        // `catch`'s (`SubjectNames::of_unloaded`; `of_lookup_throw` where the database's lookup
+        // throws on the id, `SubjectSource::load_throws`), named after the object's subjects.
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
         // Each block's query is the sequence that NCBI's scope gives, at its result set's turn
@@ -1022,9 +1043,10 @@ impl Document {
         };
         let mut lookups = QueryLookups::new();
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
-        // The FASTA ids of the hits' subjects that no Bioseq holds, in the order first seen, and
+        // The FASTA ids of the hits' subjects that no Bioseq holds, in the order first seen, with
+        // the exception that each load of the subject throws (`SubjectSource::load_throws`), and
         // each one's place among them.
-        let mut unscoped: Vec<Vec<u8>> = Vec::new();
+        let mut unscoped: Vec<(Vec<u8>, Option<crate::ncbi_exception::NcbiException>)> = Vec::new();
         let mut unscoped_at: rustc_hash::FxHashMap<Vec<u8>, usize> =
             rustc_hash::FxHashMap::default();
         let formats = inputs.formats();
@@ -1039,7 +1061,7 @@ impl Document {
         // starts a new subject there (`prune_seqalign_len`).
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         for (q, set) in sets.iter().enumerate() {
-            if located {
+            if inputs.seq_loc_list {
                 let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
@@ -1050,6 +1072,9 @@ impl Document {
             })
             .map_err(stop_error)?;
             let mut groups: Vec<HitGroup<'_, HitSubject>> = Vec::new();
+            // Whether a hit before ended the query's report: XML2 and JSON leave it at the load of
+            // a subject whose lookup throws, and read none of the hits after it.
+            let mut left = false;
             let mut prev_id: Option<&ParsedSeqId> = None;
             for (&align, &(sid, new_subject)) in all[..kept].iter().zip(&subject_ids) {
                 let Some(sid) = sid else {
@@ -1066,13 +1091,17 @@ impl Document {
                 };
                 if same {
                     if let Some(group) = groups.last_mut() {
-                        // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
+                        // A Seq-align of another Bioseq than the hit's first Seq-align's
                         // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
                         // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
-                        // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
+                        // BLAST+ 2.17.0, line DBID s7wk S1).
                         if let HitSubject::Source(first) = group.subject {
-                            if inputs.database.is_none() && !unheld(sid)? {
-                                let source = subjects.index_of(&inputs, &scope, sid)?;
+                            if !unheld(sid)? {
+                                let source = if left {
+                                    subjects.index_unread(&inputs, &scope, sid)?
+                                } else {
+                                    subjects.index_of(&inputs, &scope, sid)?
+                                };
                                 if source != first {
                                     group.own.push((group.aligns.len(), source));
                                 }
@@ -1084,6 +1113,8 @@ impl Document {
                 } else {
                     let source = if unheld(sid)? {
                         None
+                    } else if left {
+                        Some(subjects.index_unread(&inputs, &scope, sid)?)
                     } else {
                         // The hit's report reads its subject's Bioseq.
                         let source = subjects.index_of(&inputs, &scope, sid)?;
@@ -1091,6 +1122,7 @@ impl Document {
                             &subjects.sources[source],
                             SubjectRead::Extracts(&scope),
                         );
+                        left = is_xml2 && subjects.sources[source].load_throws().is_some();
                         Some(source)
                     };
                     let subject = if let Some(source) =
@@ -1100,9 +1132,11 @@ impl Document {
                     } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
+                        let throws =
+                            source.and_then(|at| subjects.sources[at].load_throws().cloned());
                         let next = unscoped.len();
                         let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
-                            unscoped.push(fasta_id.clone());
+                            unscoped.push((fasta_id.clone(), throws));
                             next
                         });
                         HitSubject::Unscoped(at)
@@ -1182,28 +1216,41 @@ impl Document {
         psi_round(args.iteration, sets.len())?;
 
         // Build `SubjectNames` (and XML2 taxonomy notes if needed) for every referenced subject;
-        // a `Hit` is written of each subject of a group.
-        let mut written = vec![false; subjects.sources.len()];
-        for group in query_groups.iter().flatten() {
-            if let Some(hit) = written.get_mut(group.subject) {
-                *hit = true;
+        // a `Hit` is written of each subject of a group, but in XML2 and JSON of none after one
+        // whose lookup throws (the report ends there): no names are made of those.
+        let mut written = vec![false; sources];
+        for groups in &query_groups {
+            for group in groups {
+                match written.get_mut(group.subject) {
+                    Some(hit) => *hit = true,
+                    None if is_xml2 && unscoped[group.subject - sources].1.is_some() => break,
+                    None => {}
+                }
             }
         }
         let (mut subject_names, mut subject_lengths, taxdb_notes) = build_subject_names(
-            &subjects.sources,
+            &subjects,
             &written,
             &scope,
             inputs.database.map(|(_, db)| db),
             inputs.taxdb,
             self.head.protein_subjects,
             is_xml2,
+            inputs.settings,
         )?;
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:405-417
         // The ids that no Bioseq holds: XML2's and JSON's `len` is `sequence::GetLength` of the
-        // id, `kInvalidSeqPos` as NCBI's `int`.
-        for fasta_id in unscoped {
-            subject_names.push(SubjectNames::of_unloaded(fasta_id));
+        // id, `kInvalidSeqPos` as NCBI's `int`. Of an id whose lookup in the database throws on
+        // the id itself (`SubjectSource::thrown`), the load throws in its place: outfmt 5 writes
+        // the `catch`'s `Hit`, XML2 and JSON leave the query's report there
+        // (`SubjectNames::of_lookup_throw`; NCBI BLAST+ 2.17.0, line DBID pig-bf-throws).
+        for (fasta_id, throws) in unscoped {
+            subject_names.push(match throws {
+                Some(exception) => SubjectNames::of_lookup_throw(fasta_id, exception),
+                None => SubjectNames::of_unloaded(fasta_id),
+            });
             subject_lengths.push(-1);
         }
 
@@ -1448,7 +1495,7 @@ impl Document {
             let serial_end = doc_posts
                 .ends_run
                 .as_deref()
-                .is_some_and(|e| e.is_class("CSerialException"));
+                .is_some_and(|e| is_serial_exception(&e.exception));
             if let Some(post) = caught {
                 hit_posts.caught(post);
             }
@@ -1457,7 +1504,7 @@ impl Document {
                 &self.buf, &hit_posts, q_idx, serial_end, &mut carry, output, diag,
             )?;
         }
-        if is_xml2 && located && self.obj1_queries.is_none() {
+        if is_xml2 && inputs.seq_loc_list && self.obj1_queries.is_none() {
             // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its
             // query locations resolved stay in the XML2/JSON scope.
             let mut obj1_located = IndexedIds::default();
@@ -1543,7 +1590,7 @@ impl Document {
             let serial_end = doc_posts
                 .ends_run
                 .as_deref()
-                .is_some_and(|e| e.is_class("CSerialException"));
+                .is_some_and(|e| is_serial_exception(&e.exception));
             let mut hit_posts = HitPosts::default();
             if let Some(post) = caught {
                 hit_posts.caught(post);
@@ -1575,7 +1622,7 @@ impl Document {
         let serial_end = doc_posts
             .ends_run
             .as_deref()
-            .is_some_and(|e| e.is_class("CSerialException"));
+            .is_some_and(|e| is_serial_exception(&e.exception));
         let mut hit_posts = HitPosts::default();
         if let Some(post) = caught {
             if let Some(rest) = doc_posts.place_caught(post) {
@@ -1866,7 +1913,7 @@ fn flush_held_iters(
     let serial_end = doc_posts
         .ends_run
         .as_deref()
-        .is_some_and(|e| e.is_class("CSerialException"));
+        .is_some_and(|e| is_serial_exception(&e.exception));
     let mut hit_posts = HitPosts::default();
     if let Some(post) = caught {
         if let Some(rest) = doc_posts.place_caught(post) {
@@ -1991,7 +2038,7 @@ fn write_held(
     let serial_end = doc_posts
         .ends_run
         .as_deref()
-        .is_some_and(|e| e.is_class("CSerialException"));
+        .is_some_and(|e| is_serial_exception(&e.exception));
     if let Some(post) = caught {
         hit_posts.caught(post);
     }
@@ -2018,14 +2065,16 @@ fn convert_masks(masks: &[MaskRange<'_>]) -> Vec<QueryMask> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:365-415
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:355-430
 fn build_subject_names(
-    sources: &[SubjectSource],
+    subjects: &Subjects<'_>,
     written: &[bool],
     scope: &ScopeBioseqs<'_, '_>,
     db: Option<&SeqDb>,
     taxdb: &TaxdbRun,
     protein: bool,
     is_xml2: bool,
+    settings: &ApplicationSettings,
 ) -> Result<(Vec<SubjectNames>, SubjectLengths, TaxdbNotes)> {
+    let sources = &subjects.sources;
     // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
     let mut db_ordinals = Vec::new();
     let mut db_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>> = Vec::new();
@@ -2046,7 +2095,8 @@ fn build_subject_names(
             db_reported.insert(rank);
         }
     }
-    let (taxids, taxonomy, parsed_taxonomy, taxdb_notes) = if is_xml2 && !db_ordinals.is_empty() {
+    let (taxids, taxonomy, parsed_taxonomy, mut taxdb_notes) = if is_xml2 && !db_ordinals.is_empty()
+    {
         let db = db.expect("database subjects have a database");
         read_reported_taxonomy(
             db,
@@ -2060,6 +2110,22 @@ fn build_subject_names(
         (Vec::new(), Vec::new(), Vec::new(), TaxdbNotes::default())
     };
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:379-386
+    // XML2 and JSON look the taxid of each definition line that a request's Bioseq carries up as
+    // a database sequence's (`HitLookups`), made at the first line with a taxid (and with them
+    // the run's setting of the search path, `TaxdbSetting`).
+    let mut request_lookups = None;
+    let mut taxonomy_of = |deflines: &[crate::seqid::BlastDefline]| -> Result<Vec<HitTaxonomy>> {
+        if !is_xml2 || deflines.iter().all(|line| line.taxid.unwrap_or(0) == 0) {
+            return Ok(Vec::new());
+        }
+        match request_lookups.get_or_insert_with(|| {
+            HitLookups::for_request_lines(taxdb, db, &TaxdbSetting::of(settings), PROGRAM)
+        }) {
+            Some(lookups) => lookups.of_deflines(deflines),
+            None => Ok(Vec::new()),
+        }
+    };
     let mut names_out = Vec::with_capacity(sources.len());
     let mut lengths_out = SubjectLengths::with_capacity(sources.len());
     for (idx, source) in sources.iter().enumerate() {
@@ -2095,13 +2161,27 @@ fn build_subject_names(
             }
             SubjectSource::Bioseq(index) => {
                 let bioseq = scope.subjects[*index];
-                let (names, len) = bioseq_subject_names(bioseq, protein, written[idx])?;
+                let alignment_id = || subjects.alignment_id(idx);
+                let (names, len) = bioseq_subject_names(
+                    (bioseq, || scope.deflines_field(source)),
+                    (protein, is_xml2),
+                    written[idx],
+                    alignment_id,
+                    &mut taxonomy_of,
+                )?;
                 names_out.push(names);
                 lengths_out.push(len);
             }
             SubjectSource::Query(index) => {
                 let bioseq = query_bioseq(&scope.queries[*index]);
-                let (names, len) = bioseq_subject_names(bioseq, protein, written[idx])?;
+                let alignment_id = || subjects.alignment_id(idx);
+                let (names, len) = bioseq_subject_names(
+                    (bioseq, || scope.deflines_field(source)),
+                    (protein, is_xml2),
+                    written[idx],
+                    alignment_id,
+                    &mut taxonomy_of,
+                )?;
                 names_out.push(names);
                 lengths_out.push(len);
             }
@@ -2110,10 +2190,16 @@ fn build_subject_names(
             SubjectSource::NoBioseq(subject) => {
                 let mut fasta_id = Vec::new();
                 crate::seqid::label::fasta(subject.alignment_id(), &mut fasta_id);
-                names_out.push(SubjectNames::of_unloaded(fasta_id));
+                names_out.push(match subject.lookup_throws() {
+                    Some(exception) => SubjectNames::of_lookup_throw(fasta_id, exception),
+                    None => SubjectNames::of_unloaded(fasta_id),
+                });
                 lengths_out.push(-1);
             }
         }
+    }
+    if let Some(Some(lookups)) = request_lookups {
+        lookups.into_notes(taxdb, &mut taxdb_notes);
     }
     Ok((names_out, lengths_out, taxdb_notes))
 }
@@ -2121,20 +2207,60 @@ fn build_subject_names(
 /// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq. Its titles
 /// (`tabular::bioseq_titles`) are made where the report writes a `Hit` of the subject
 /// (`written`), whose title NCBI makes there, and a title that LOSAT does not make is refused
-/// there; the names of a subject without a `Hit` are never read, and are not made.
+/// there; the names of a subject without a `Hit` are never read, and are not made. Its
+/// definition lines are those that the scope's walk of its descriptors found (`field`,
+/// `ScopeBioseqs::deflines_field`), decoded here. The `catch` of a throw of its definition lines
+/// names it by its Seq-align id (`alignment_id`, the first that found it, and whether another id
+/// found it too: refused there, as each `Hit` of NCBI's `catch` writes its own).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264
-fn bioseq_subject_names(
-    bioseq: Bioseq<'_>,
-    protein: bool,
+fn bioseq_subject_names<'s, 'r>(
+    (bioseq, field): (Bioseq<'r>, impl FnOnce() -> Option<DeflinesField<'r>>),
+    (protein, is_xml2): (bool, bool),
     written: bool,
+    alignment_id: impl FnOnce() -> Option<(&'s ParsedSeqId, bool)>,
+    taxonomy_of: &mut dyn FnMut(&[crate::seqid::BlastDefline]) -> Result<Vec<HitTaxonomy>>,
 ) -> Result<(SubjectNames, SubjectPos)> {
     let len = bioseq.length().unwrap_or(0);
     if !written {
         return Ok((SubjectNames::of_unloaded(Vec::new()), len));
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-396
+    // The `Hit_id` and `Hit_def` of a Bioseq with definition lines of its own are theirs.
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
+    let request =
+        field().map(|field| field.and_then(crate::writedb::deflines::decode_request_deflines));
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:365
+    // A set without a line takes the branch of a Bioseq without definition lines: the Bioseq's
+    // names, but outfmt 5's `Hit_id` and `Hit_def` (`GetBioseqHandleDeflineAndId`) are those of
+    // no line: empty, and `No definition line`.
+    let lineless = matches!(&request, Some(Ok(set)) if set.deflines.is_empty());
+    if let Some(deflines) = request.filter(|_| !lineless) {
+        let mut catch_fasta = Vec::new();
+        let (id, several) =
+            alignment_id().expect("a subject with a Hit has the Seq-align id that found it");
+        crate::seqid::label::fasta(id, &mut catch_fasta);
+        let taxonomy = match &deflines {
+            Ok(set) => taxonomy_of(&set.deflines)?,
+            Err(_) => Vec::new(),
+        };
+        let (names, stopped) =
+            SubjectNames::of_bioseq_deflines(deflines, &ids, catch_fasta, &taxonomy)
+                .map_err(|what| refused(&what))?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372,401
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:357,412-415
+        // Each `Hit`'s `catch`, and XML2's and JSON's stop of the walk of the lines (a taxid
+        // the taxonomy database lacks, a line without a Seq-id), write that Hit's own Seq-align
+        // id; LOSAT names a subject once, by the first.
+        if several && (names.defline_thrown || names.unloaded || (is_xml2 && stopped)) {
+            return Err(refused(
+                "a subject Bioseq found by more than one Seq-align id, whose definition lines \
+                 NCBI BLAST+ names in each Hit by that Hit's id",
+            ));
+        }
+        return Ok((names, len));
+    }
     let title = bioseq.title().unwrap_or_default();
     let titles = super::tabular::bioseq_titles(bioseq, &ids)
         .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
@@ -2153,6 +2279,10 @@ fn bioseq_subject_names(
                 taxid: 0,
                 taxonomy: HitTaxonomy::Unnamed,
             });
+    }
+    if lineless && !is_xml2 {
+        names.id = Vec::new();
+        names.title = Vec::new();
     }
     Ok((names, len))
 }
@@ -2888,8 +3018,10 @@ fn flush_prolog(bytes: &[u8], output: &mut Output<'_>, diag: &mut Diag) -> Resul
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:517-524
 /// Writes `report`, a query's report or the document's end, with its posts `hit_posts`
 /// (`Output::write_structured`). The exception of a 13 or 14 side file that ends the run
-/// (`DocumentPosts::ends_run`), a `CSerialException` (`serial_end`), leaves NCBI's formatting loop
-/// through its `catch` of serial exceptions: `Invalid input format for BLAST Archive.`, exit
+/// (`DocumentPosts::ends_run`), a serial exception (`serial_end`, `archive::is_serial_exception`:
+/// `CSerialException` and its subclasses, such as the `CInvalidChoiceSelection` of a subject
+/// whose lookup throws on its id), leaves NCBI's formatting loop through its `catch` of serial
+/// exceptions: `Invalid input format for BLAST Archive.`, exit
 /// status 1. A failure of the stream is the stream's (`Output::end_object`).
 fn flush_hit_posts(
     report: &[u8],

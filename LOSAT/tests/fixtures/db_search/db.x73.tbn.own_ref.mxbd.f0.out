@@ -1,0 +1,81 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= NM_912002.1 q own_ref holder
+
+Length=90
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.132    0.509    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 148480
+
+
+Query= kcz1 q own_ref reporter
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NM_912002.1 q own_ref holder                                          253     5e-92
+
+
+>NM_912002.1 q own_ref holder
+Length=90
+
+ Score = 253 bits (647),  Expect = 5e-92, Method: Compositional matrix adjust.
+ Identities = 0/120 (0%), Positives = 0/120 (0%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    RGQAMKRYEVGVDMFLHKMIWMHKDIEWDRWTAKMMTMHYTGCERWCENTMGKTACYTVN  60
+                                                                        
+Sbjct  1    XXGXXXXXX*XXXXXXXXXXVXXAIXXXXX------------------------------  180
+
+Query  61   AMKQLEVMNNWLLSDYIQNSDRCVCFMGNDFSMEMTKIKWDWHIIYLPRREYFRLRIYTG  120
+                                                                        
+Sbjct  181  ------------------------------------------------------------  360
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.136    0.488    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 302580
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

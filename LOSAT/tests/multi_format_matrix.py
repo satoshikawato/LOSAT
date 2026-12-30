@@ -858,7 +858,7 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
             kept = diff.KEPT_ERROR_TEXT.get((kept_cell, diff.list_text(formats))) if kept_cell else None
             for position, outfmt in enumerate(formats):
                 result = results[outfmt]
-                cls = diff.classify(outfmt, position, formats, results, multi, kept)
+                cls = diff.classify(outfmt, position, formats, results, multi, kept, case.argv)
                 note = ("timeout; " if multi.timeout or result.timeout else "") + (
                     diff.first_line(multi.stderr) if multi.rc else "")
                 row = [case.stem, diff.list_text(formats), outfmt, cls, case.program, str(result.rc), str(multi.rc),

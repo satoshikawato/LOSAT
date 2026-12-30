@@ -543,7 +543,7 @@ impl StringIsam {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1646-1665
     /// `GetIdBounds` with two strings and an int, all by reference: the lower-cased first and last
     /// key and the number of lines; count 0 and empty keys for an uninitialised index.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn id_bounds(&self) -> (Vec<u8>, Vec<u8>, i32) {
         if !self.initialized {
             return (Vec::new(), Vec::new(), 0);
@@ -862,7 +862,7 @@ impl StringIsam {
     /// `x_StringSearch` for one term: every line of the volume that matches it, ignoring ASCII
     /// case, in file order (see the quirks of `x_DiffChar` above). Empty for an uninitialised
     /// index.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn string_search(&self, term_in: &[u8]) -> Result<Vec<IsamLine>, SeqDbError> {
         let mut lines = Vec::new();
         self.string_search_into(term_in, &mut lines)?;

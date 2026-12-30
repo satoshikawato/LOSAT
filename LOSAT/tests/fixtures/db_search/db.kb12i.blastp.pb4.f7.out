@@ -1,0 +1,8 @@
+# BLASTP 2.17.0+
+# Query: lcl|zzq other query
+# Database: tests/db_search/kb12i/pb4
+# Fields: query id, subject id, subject ids, subject length, subject title, subject seq, identical
+# 2 hits found
+lcl|zzq	pdb|1ABC|AB	pdb|1ABC|AB	19	pb4 chain AB	KTPAIRLLDKAKIPYELHK	19
+lcl|zzq	Unknown	pdb|1ABC|AB;pdb|1ABC| 	0	pb4 chain AB		0
+# BLAST processed 1 queries

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tests for db_search_fixtures.py's limits on the runs it starts, its expectation of a run that fails a write,
-its reader's rule on comment lines and its writer's rule on the manifest files that another run wrote (no LOSAT
-binary is run).
+its reader's rule on comment lines, its writer's rule on the manifest files that another run wrote, the form of
+the frozen bytes on Windows and the mapping of the frozen bytes to LOSAT's words that it compares with
+(losat_wording.py; no LOSAT binary is run).
 
 No NCBI counterpart: the harness's process settings, not ported behavior."""
 from __future__ import annotations
@@ -11,6 +12,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import random
 import resource
 import subprocess
 import sys
@@ -24,6 +26,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 
 import db_search_fixtures  # noqa: E402
+import losat_wording  # noqa: E402
 
 
 def soft_core_zero() -> None:
@@ -288,6 +291,149 @@ class ManifestWriteTests(unittest.TestCase):
         # The second freeze's row stays as it wrote it; the first wrote nothing.
         self.assertEqual(self.hashes(), {"db.wm.bp.a.6": "a", "db.wm.bp.b.6": "b", "db.wm.ps.6": "a"})
         self.assertEqual(self.written, ["blastp.tsv"])
+
+
+class WindowsFormTests(unittest.TestCase):
+    """`check` on Windows: the frozen Linux bytes in the form that NCBI's code writes there, and the rows that it
+    leaves out. Run on Linux and macOS, where `WINDOWS`, which `check_row` and `temp_dir_of_length` read, is false
+    (this module does not import on Windows: `resource`)."""
+
+    @staticmethod
+    def row(**cells) -> dict[str, str]:
+        return {**dict.fromkeys(db_search_fixtures.COLUMNS, ""), "row_id": "db.wt.bp.6", "program": "blastp",
+                "kind": "ncbi", "db": "tests/db_search/paja", "query": "tests/fasta/psiblast/tk.faa", "outfmt": "6",
+                **cells}
+
+    def test_the_paths_of_messages_get_the_separators_of_windows(self):
+        for linux, windows in (
+                (rb"protein database [d/nosuch] in search path [{cwd}::]. Please verify",
+                 rb"protein database [d\nosuch] in search path [{cwd};;]. Please verify"),
+                (rb"RPS-BLAST database file: tests/db_search/delta/prof_rps.wcounts",
+                 rb"RPS-BLAST database file: tests\db_search\delta\prof_rps.wcounts"),
+                (rb"RPS-BLAST auxiliary file: {cwd}/tests/dbs.aux", rb"RPS-BLAST auxiliary file: {cwd}\tests\dbs.aux"),
+                (rb"Error: File ({db_dir}/v/rps_mini.psq) not found.",
+                 rb"Error: File ({db_dir}\v\rps_mini.psq) not found."),
+                # NCBI writes the name as the argument gives it, or the path of the volume it found.
+                (b"tests/d/given contains no frequency ratios\nwhen searching against tests/d/given.",
+                 b"tests/d/given contains no frequency ratios\nwhen searching against tests/d/given."),
+                (b"tests/d/found contains no frequency ratios\nwhen searching against tests/d/found.",
+                 b"tests\\d\\found contains no frequency ratios\nwhen searching against tests\\d\\found."),
+                (b"{db_dir}/v.01 contains no frequency ratios\nwhen searching against {db_dir}/v.01.",
+                 b"{db_dir}\\v.01 contains no frequency ratios\nwhen searching against {db_dir}\\v.01."),
+                # The rest of a report is no path.
+                (b"Identities = 3/4 (75%)\nhttps://a.example/b::c", b"Identities = 3/4 (75%)\nhttps://a.example/b::c")):
+            with self.subTest(linux):
+                self.assertEqual(db_search_fixtures.windows_text(linux, {}, ["-rpsdb", "tests/d/given"]), windows)
+
+    def test_an_absolute_list_path_of_an_alias_file_is_joined_to_a_directory(self):
+        def joined(name: str) -> bytes:
+            paths = db_search_fixtures.alias_list_paths(self.row(db=f"tests/db_search/{name}"), None)
+            return db_search_fixtures.windows_text(b"must exist: '/losat-idlist-fixture-missing/none.txt', "
+                                                   b"'/losat-oidlist-fixture-missing/none.msk', '/'", paths, [])
+        base = str(db_search_fixtures.ENGINE / "tests" / "db_search").replace("\\", "/").encode()
+        # OIDLIST: the first volume's directory, or the alias file's when it lists alias files alone (`tfn` is one);
+        # the others: the alias file's.
+        self.assertIn(b"'" + base + b"/taxfilter//losat-oidlist-fixture-missing/none.msk'", joined("oidlist/p_miss"))
+        self.assertIn(b"'" + base + b"/oidlist//losat-oidlist-fixture-missing/none.msk'", joined("oidlist/n_miss"))
+        self.assertTrue(joined("oidlist/p_dir").endswith(b", '" + base + b"/taxfilter//'"))
+        self.assertIn(b"'" + base + b"/idlist//losat-idlist-fixture-missing/none.txt'", joined("idlist/n_sqml"))
+        self.assertEqual(db_search_fixtures.alias_list_paths(self.row(), None), {})
+        self.assertEqual(db_search_fixtures.alias_list_paths(self.row(db="subject:tests/fasta/psiblast/tk.faa"), None),
+                         {})
+
+    def test_the_paths_of_an_argv_are_the_same_text_on_every_platform(self):
+        row = self.row(extra_args="cwd=tests/db_search/html/rc_dir", db="tests/db_search/paja")
+        relpath = db_search_fixtures.os.path.relpath
+        with mock.patch.object(db_search_fixtures.os.path, "relpath",
+                               lambda *paths: relpath(*paths).replace("/", "\\")), \
+                mock.patch.object(db_search_fixtures.os, "sep", "\\"):
+            self.assertEqual(db_search_fixtures.rebased(row["db"], row), "../../paja")
+
+    def test_dev_null_is_given_by_the_name_of_the_platform(self):
+        row = self.row(extra_args="-out_pssm /dev/null")
+        with mock.patch.object(db_search_fixtures.os, "devnull", "nul"):
+            argv = db_search_fixtures.search_argv(row)
+        self.assertEqual(argv[argv.index("-out_pssm") + 1], "nul")
+
+    def test_a_directory_of_an_exact_length(self):
+        length = len(str(Path(tempfile.gettempdir()).resolve())) + 30
+        directory = db_search_fixtures.temp_dir_of_length("wt_", length)
+        self.addCleanup(directory.rmdir)
+        self.assertEqual(len(str(directory)), length)
+
+    def test_the_rows_that_windows_cannot_run(self):
+        self.assertFalse(db_search_fixtures.windows_cannot(self.row()))
+        self.assertTrue(db_search_fixtures.windows_cannot(self.row(query="pssm:tests/fixtures/pssm")))
+        with tempfile.TemporaryDirectory(prefix="db_search_wt_") as name:
+            root = Path(name)
+            (root / "tests" / "of_file").mkdir(parents=True)
+            (root / "tests" / "of_file" / ".ncbirc").write_text("")
+            (root / "tests" / "of_dir" / ".ncbirc").mkdir(parents=True)
+            (root / "db.wt.bp.6.err").write_bytes(
+                b"Critical: (110.6) CNcbiRegistry: Syntax error in system-wide configuration file: "
+                b"NCBI C++ Exception:\n")
+            with mock.patch.object(db_search_fixtures, "ENGINE", root), \
+                    mock.patch.object(db_search_fixtures, "FROZEN", root):
+                self.assertFalse(db_search_fixtures.windows_cannot(self.row(extra_args="cwd=tests/of_file")))
+                self.assertTrue(db_search_fixtures.windows_cannot(self.row(extra_args="cwd=tests/of_dir")))
+                self.assertTrue(db_search_fixtures.windows_cannot(self.row(stderr_sha256="a" * 64)))
+                (root / "db.wt.bp.6.err").write_bytes(b"Error: (110.4) [blastp] Error reading the registry\n")
+                self.assertFalse(db_search_fixtures.windows_cannot(self.row(stderr_sha256="a" * 64)))
+
+
+class LosatWordsTests(unittest.TestCase):
+    """losat_wording.py tries its rules at the positions of `_rule_starts` alone, and reads many outputs in one
+    process (`hash-forms`)."""
+
+    # The texts that the rules read, whole and cut, and the bytes around them that the rules look at.
+    PIECES = [*losat_wording._RULE_TEXTS, *(text for pair in losat_wording.INTERNAL_NAMES for text in pair),
+              *(text for pair in losat_wording.ERROR_PREFIXES for text in pair),
+              losat_wording.LOSAT_VERSION, losat_wording.REPORT_VERSION, losat_wording.VERSION_LINE_SUFFIX,
+              b"BLASTP ", b"blastn: ", b"\x1a\x07", b"# ", b" error:", b"Post-RPSBLAST Processing Utility", b"C", b"T", b"(",
+              b"CC", b"TT", b"((", b"CUser_field::C_Data::GetStr(): Invalid choice selection: ", b"User-field.data.int",
+              b"CSeq_id::GetGi(): ", b"Invalid choice selection: Seq-id::Seq-id.local", b".not set",
+              b"CDate_std::GetYear(): Attempt to get unassigned member NCBI-General::Date-std.year",
+              b'T0 "a.cpp", line 12: Error: ', b'T10 "', b'", line 3: ', b"Critical: ", b"NCBI C++ Exception:\n    ",
+              b"(CSeqIdException::eFormat) ", b"(CInvalidChoiceSelection::eFail) CSeq_id::f() - ", b"(CObject", b"Exception::eX) ",
+              b' T10 "b.cpp", line 3: Critical: (CDbIndex_Exception::eX) f() - ', b"(CDbIndex_Exception::eX) ",
+              b"(CBlast4Exception::eX) ",
+              b"ncbi::objects::operator() - ", b'<program type="local">\n<name>blastn</name>\n', b"2.17.0</version>",
+              b"41] in string at line 7\nA", b"FF] in string at byte 9 ", b"A", b"::", b":", b": ", b" ", b"\n", b"\t", b'"', b">",
+              b"0", b"9", b"MKTCC", b"_x"]
+
+    def test_no_rule_applies_away_from_its_starts(self):
+        rng = random.Random(20261226)
+        samples = [line.partition("\t")[0] for path in (losat_wording.SAMPLES, losat_wording.OUTPUT_SAMPLES)
+                   for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+        texts = [losat_wording.unescape_sample(sample).encode("latin-1", "replace") for sample in samples]
+        for _ in range(20000):
+            pieces = [rng.choice(self.PIECES) for _ in range(rng.randrange(1, 9))]
+            if rng.random() < 0.3:
+                cut = rng.randrange(len(pieces))
+                pieces[cut] = pieces[cut][rng.randrange(2):rng.randrange(1, len(pieces[cut]) + 1)]
+            texts.append(b"".join(pieces))
+        changed = 0
+        for text in texts:
+            names = losat_wording._internal_name_starts(text)
+            every = losat_wording._mapped_at(text, names, range(len(text)))
+            self.assertEqual(losat_wording.losat_bytes(text), every, text)
+            changed += every != text
+        self.assertGreater(changed, 10000)
+
+    def test_hash_forms_reads_each_output_as_alone(self):
+        outputs = [b"", b"# BLASTP (" + losat_wording.LOSAT_VERSION + b")\n", b"a\n12\n", b"\n",
+                   b"BLASTP " + losat_wording.NCBI_VERSION + b"\n",
+                   b"terminate called after throwing an instance of 'std::__ios_failure'\n  what():  other"]
+        stream = b"".join(b"%d\n" % len(output) + output for output in outputs)
+        command = [sys.executable, "-I", str(TESTS / "losat_wording.py"), "hash-forms", "-"]
+        run = subprocess.run(command, input=stream, capture_output=True, timeout=300)
+        self.assertEqual((run.returncode, run.stderr), (0, b""))
+        # NCBI's words of two lines (the last output's) are written on one.
+        self.assertIn("\n", losat_wording.ncbi_words_sha256(outputs[-1]))
+        self.assertEqual(run.stdout.decode().splitlines(),
+                         [losat_wording.ncbi_words_sha256(output).replace("\n", "\\n") for output in outputs])
+        # An output cut short is no output of its own.
+        self.assertNotEqual(subprocess.run(command, input=b"5\nabc", capture_output=True, timeout=300).returncode, 0)
 
 
 if __name__ == "__main__":

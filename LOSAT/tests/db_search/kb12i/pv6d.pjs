@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pv6d",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pv6d.faa",
+  "number-of-letters": 180,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-26T22:41:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49655,
+  "bytes-to-cache": 278,
+  "files": [
+    "pv6d.pdb",
+    "pv6d.phr",
+    "pv6d.pin",
+    "pv6d.pog",
+    "pv6d.pos",
+    "pv6d.pot",
+    "pv6d.psq",
+    "pv6d.ptf",
+    "pv6d.pto"
+  ]
+}

@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastp::hsp::BlastpHspList;
+use crate::algorithm::blastx::parameters::score_block;
 use crate::common::GapEditOp;
 
 fn options(extra: &[&str]) -> ResolvedOptions {
@@ -38,7 +39,8 @@ fn the_frames_of_a_query_are_blastxs_contexts() {
     let prepared = prepare_unit_queries(&records, None, &options).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     assert_eq!(queries.len(), 2);
     let frames: Vec<i8> = queries[0].frames.iter().map(|f| f.frame).collect();
     assert_eq!(frames, [1, 2, 3, -1, -2, -3]);
@@ -78,7 +80,8 @@ fn options_and_frames(extra: &[&str]) -> Vec<usize> {
     let prepared = prepare_unit_queries(&records, None, &options).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     for frame in &queries[0].frames {
         assert_eq!(frame.valid, frame.length() > 0);
     }
@@ -93,21 +96,24 @@ fn the_preliminary_stat_length_is_the_last_frame_with_letters() {
     let prepared = prepare_unit_queries(&records, None, &options_both).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     // Frames of 59 letters: +1 19, +2 19, +3 19, -1 19, -2 19, -3 19 ((59 - i) / 3).
     assert_eq!(queries[0].stat_length(), queries[0].frames[5].length());
     let options_plus = options(&["-strand", "plus"]);
     let prepared = prepare_unit_queries(&[record("b", DNA)], None, &options_plus).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     assert_eq!(queries[0].stat_length(), 19);
     // A query of 4 letters: one letter in frames +1, -1 only (frames +2, +3: (4 - 1) / 3 =
     // 1, (4 - 2) / 3 = 0 letters).
     let prepared = prepare_unit_queries(&[record("c", b"ACGT")], None, &options_both).unwrap();
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
-    let queries = frame_queries(&prepared, &parameters, &masked, true);
+    let segs = RpsFrameSegs::new(prepared.contexts.len());
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
     let lengths: Vec<usize> = queries[0].frames.iter().map(RpsFrame::length).collect();
     assert_eq!(lengths, [1, 1, 0, 1, 1, 0]);
     assert_eq!(queries[0].stat_length(), 1);
@@ -124,7 +130,8 @@ fn the_translation_buffer_has_ncbis_layout() {
         let prepared = prepare_unit_queries(&[record("a", letters)], None, &options).unwrap();
         let parameters = score_block(&prepared);
         let masked = vec![None; prepared.contexts.len()];
-        let queries = frame_queries(&prepared, &parameters, &masked, true);
+        let segs = RpsFrameSegs::new(prepared.contexts.len());
+        let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
         let first = prepared.contexts[0].offset;
         let contexts: Vec<(usize, usize)> = prepared.contexts[..NUM_FRAMES]
             .iter()
@@ -411,6 +418,7 @@ fn a_window_replays_the_readers_events_up_to_the_first_failed_batch() {
                     .push(format!("{}={results}", ids.join("+")));
                 Ok(())
             },
+            &mut || Ok(()),
         );
         (
             log.into_inner(),
@@ -687,6 +695,51 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
     let _ = std::fs::remove_dir_all(missing_dir);
 }
 
+// blast_aux_priv.cpp:158-164 (cited at `search_window`): NCBI opens a batch's RPS files, the
+// `.freq` with composition-based statistics, before its search. A missing `.freq` passes
+// `for_database` and is the first batch's error, before LOSAT's refusal of `-sum_stats true`;
+// without composition-based statistics it is not opened, and `-ungapped` is refused.
+#[test]
+fn a_missing_freq_file_fails_the_first_batch_before_the_options_refusals() {
+    let (dir, database) = rps_database("rps_mini", &[".freq"], "optsf");
+    let n_only = [record("n", &[b'N'; 90])];
+    let valid = [hit_record()];
+    let mut search = TranslatedRpsSearch {
+        search: RpsSearch::default(),
+        ungapped: false,
+        several_volumes: false,
+        costs: None,
+        strategy_db_length: None,
+        units: None,
+        strategy: false,
+        setup: None,
+    };
+    search.search.sum_stats = true;
+    search.search.requested_cbs = 1;
+    assert!(search
+        .for_database(&options(&[]), Some(&database), false)
+        .is_ok());
+    let outcome = window_errors(&search, &database, &[&n_only, &valid]);
+    assert!(
+        matches!(&outcome[0], Some(Err(error)) if error.contains("frequency ratios")),
+        "{outcome:?}"
+    );
+    assert!(outcome[1].is_none(), "{outcome:?}");
+    search.search.sum_stats = false;
+    search.search.requested_cbs = 0;
+    search.ungapped = true;
+    assert!(search
+        .for_database(&options(&[]), Some(&database), false)
+        .is_ok());
+    let outcome = window_errors(&search, &database, &[&n_only, &valid]);
+    assert!(matches!(outcome[0], Some(Ok(()))), "{outcome:?}");
+    assert!(
+        matches!(&outcome[1], Some(Err(error)) if error.contains("crashes after an ungapped search")),
+        "{outcome:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // Line RG D1a-4 fix round 2: NCBI's cut of a merged list to the hit list size counts following
 // profiles of one Seq-align id as one subject (`PruneSeqalign`; `report_ordinal_ids`'s
 // `formatter_kept`), and its reports find a reported profile that the range leaves out by its
@@ -814,6 +867,119 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
         );
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// Line DBID pig-rps-range: a reported profile that the alias files' range (`dpig_r23`:
+// `FIRST_OID 2`, `LAST_OID 3`) or OID list (`dpig_ol`: OIDs 1 and 2) leaves out, whose Seq-align
+// id `gnl|PIG|abc` NCBI's lookup throws on (`CObject_id::GetId`), is kept as an included profile
+// whose id throws (NCBI's reports: `Unknown`, as over `dpig` itself): under the ordinal id past
+// the included ones (`SeqDb::outside_ordinal`), which every read by ordinal id maps back to its
+// OID; an ordinal id past the included ones that names an included OID, or none, reads nothing.
+#[test]
+fn a_profile_out_of_the_range_whose_id_lookup_throws_is_kept_by_its_oid() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    for alias in ["dpig_r23", "dpig_ol"] {
+        let db = crate::seqdb::SeqDb::open(
+            fixtures.join(alias).to_str().unwrap(),
+            crate::seqdb::SeqType::Protein,
+        )
+        .unwrap();
+        assert_eq!(
+            (0..3)
+                .map(|oid| db.included_ordinal(oid))
+                .collect::<Vec<_>>(),
+            [None, Some(0), Some(1)],
+            "{alias}"
+        );
+        assert_eq!(db.outside_ordinal(0), Some(2), "{alias}");
+        let mut lists = vec![Some(BlastpHitList {
+            hsplist_count: 1,
+            hsplist_max: 1,
+            worst_evalue: 0.0,
+            low_score: 0,
+            heapified: false,
+            hsplist_array: vec![BlastpHspList {
+                oid: 0,
+                query_index: 0,
+                hsps: vec![hsp(1, 10, (1, 9), (1, 9))],
+                best_evalue: 0.0,
+            }],
+            hsplist_current: 0,
+            num_hits: 0,
+        })];
+        assert_eq!(
+            report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false).unwrap(),
+            None,
+            "{alias}"
+        );
+        assert_eq!(
+            lists[0]
+                .as_ref()
+                .unwrap()
+                .hsplist_array
+                .iter()
+                .map(|list| list.oid)
+                .collect::<Vec<_>>(),
+            [2],
+            "{alias}"
+        );
+        assert_eq!(db.oid(2).get(), 0, "{alias}");
+        assert_eq!(
+            db.read_header(2).unwrap(),
+            db.read_header_of_oid(0).unwrap(),
+            "{alias}"
+        );
+        for ordinal in [3, 4, 5] {
+            assert!(db.read_header(ordinal).is_err(), "{alias} {ordinal}");
+        }
+    }
+}
+
+// Review 1 of line DBID pig-rps-range, S2: past the formatter's cut, a profile that the alias
+// files' range leaves out keeps its list where its Seq-align id's lookup throws on the id
+// (`dmx2_f3`, `FIRST_OID 3`: OID 1, `gnl|PIG|abc`, under the ordinal id past the included ones),
+// which NCBI's prefetch meets as an included one (its warning); one whose lookup does not throw
+// (OID 0, `lcl|one`) leaves it, its HSPs counted (`Unlisted`).
+#[test]
+fn a_profile_out_of_the_range_past_the_cut_keeps_its_list_where_its_id_lookup_throws() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let db = crate::seqdb::SeqDb::open(
+        fixtures.join("dmx2_f3").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    let list_of = |oid: u32| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![hsp(1, 10, (1, 9), (1, 9))],
+        best_evalue: 0.0,
+    };
+    let mut lists = vec![Some(BlastpHitList {
+        hsplist_count: 3,
+        hsplist_max: 3,
+        worst_evalue: 0.0,
+        low_score: 0,
+        heapified: false,
+        hsplist_array: vec![list_of(2), list_of(0), list_of(1)],
+        hsplist_current: 0,
+        num_hits: 0,
+    })];
+    let unlisted = report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(unlisted.hsps, [1]);
+    assert!(!unlisted.subject_row_throws);
+    let list = lists[0].as_ref().unwrap();
+    assert_eq!(list.hsplist_count, 2);
+    assert_eq!(
+        list.hsplist_array
+            .iter()
+            .map(|list| (list.oid, list.hsps[0].s_idx))
+            .collect::<Vec<_>>(),
+        [(0, 0), (2, 2)]
+    );
+    assert_eq!(db.outside_ordinal(1), Some(2));
+    assert_eq!(db.oid(2).get(), 1);
 }
 
 // S1 of the review of PS12s: in a batch, a query's refusal of its cutoffs comes before an

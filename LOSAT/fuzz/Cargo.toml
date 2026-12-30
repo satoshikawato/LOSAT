@@ -1,0 +1,59 @@
+# The fuzz targets of LOSAT's readers of files from outside (README.md). A workspace and a lock file
+# of its own: libfuzzer-sys is no dependency of the product.
+[package]
+name = "losat-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+build = "build.rs"
+autobins = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+# LOSAT's own dependencies on Linux (../Cargo.toml), at the versions of its lock file: this package
+# compiles LOSAT's sources itself.
+[dependencies]
+anyhow = "1.0"
+bzip2 = "0.6"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+indicatif = "0.18"
+jiff = { version = "1.0.2", default-features = false, features = ["alloc"] }
+jiff-core = { version = "1.0.2", default-features = false, features = ["alloc"] }
+libc = { version = "0.2.186", default-features = false }
+libfuzzer-sys = "0.4.10"
+rayon = "1.11"
+rustc-hash = "2.1"
+rustix = { version = "1.1.6", default-features = false, features = ["std", "param", "mm", "fs", "process", "stdio", "termios", "try_close"] }
+ruzstd = "0.9"
+
+[lints.rust]
+# Most of LOSAT is dead code in this program, and LOSAT's other features do not exist here.
+dead_code = "allow"
+unexpected_cfgs = "allow"
+unused_imports = "allow"
+
+[features]
+default = ["parallel"]
+parallel = []
+
+# The crate root of LOSAT as a program, not LOSAT as a dependency: ../src/fuzz_entry.rs says why.
+[[bin]]
+name = "readers"
+path = "../src/lib.rs"
+test = false
+doc = false
+bench = false
+
+# Fast code with the checks of a debug build (cargo-fuzz builds in release), and a small build: no
+# LTO (`false` would still run it over the codegen units of a crate), line tables only.
+[profile.release]
+opt-level = 3
+lto = "off"
+codegen-units = 16
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true

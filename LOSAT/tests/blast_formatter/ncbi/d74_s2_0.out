@@ -1,0 +1,124 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 180 total letters
+
+
+
+Query= q1 query one
+
+Length=140
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_000102.1 single line protein                                       16.2    0.26 
+
+
+>NP_000102.1 single line protein
+Length=180
+
+ Score = 16.2 bits (30),  Expect = 0.26, Method: Compositional matrix adjust.
+ Identities = 4/7 (57%), Positives = 5/7 (71%), Gaps = 0/7 (0%)
+
+Query  83  IAPCECP  89
+           + PC CP
+Sbjct  74  MGPCPCP  80
+
+
+ Score = 13.1 bits (22),  Expect = 2.1, Method: Compositional matrix adjust.
+ Identities = 5/15 (33%), Positives = 7/15 (47%), Gaps = 0/15 (0%)
+
+Query  20  YLILNKQDNSQTGWL  34
+           Y I + QD  +  W 
+Sbjct  19  YEINHWQDGDRDCWF  33
+
+
+ Score = 12.7 bits (21),  Expect = 2.9, Method: Compositional matrix adjust.
+ Identities = 5/24 (21%), Positives = 11/24 (46%), Gaps = 0/24 (0%)
+
+Query  11   IYKAFYARRYLILNKQDNSQTGWL  34
+            ++KA    ++ I+  +      WL
+Sbjct  137  LHKASAHDQFWIMQWEKAMGNQWL  160
+
+
+
+Lambda      K        H
+   0.327    0.139    0.462 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 20049
+
+
+Query= q2 query two
+
+Length=225
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_000102.1 single line protein                                       253     2e-91
+
+
+>NP_000102.1 single line protein
+Length=180
+
+ Score = 253 bits (647),  Expect = 2e-91, Method: Compositional matrix adjust.
+ Identities = 115/115 (100%), Positives = 115/115 (100%), Gaps = 0/115 (0%)
+
+Query  1    FRGEHADNLEFCGYEINHWQDGDRDCWFFGHQCNEPQKEYPYHNRNQANHDHPQCWHQVM  60
+            FRGEHADNLEFCGYEINHWQDGDRDCWFFGHQCNEPQKEYPYHNRNQANHDHPQCWHQVM
+Sbjct  6    FRGEHADNLEFCGYEINHWQDGDRDCWFFGHQCNEPQKEYPYHNRNQANHDHPQCWHQVM  65
+
+Query  61   CTPNAFQIMGPCPCPRCFAGHWLYWQACETVAFMYYDWVLRFYQLWYQVDFYCLK  115
+            CTPNAFQIMGPCPCPRCFAGHWLYWQACETVAFMYYDWVLRFYQLWYQVDFYCLK
+Sbjct  66   CTPNAFQIMGPCPCPRCFAGHWLYWQACETVAFMYYDWVLRFYQLWYQVDFYCLK  120
+
+
+ Score = 11.9 bits (19),  Expect = 8.5, Method: Compositional matrix adjust.
+ Identities = 3/8 (38%), Positives = 4/8 (50%), Gaps = 0/8 (0%)
+
+Query  193  WETHYIPK  200
+            W    +PK
+Sbjct  128  WSAEEMPK  135
+
+
+
+Lambda      K        H
+   0.327    0.139    0.462 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 20049
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 180
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

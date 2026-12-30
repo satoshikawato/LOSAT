@@ -1,0 +1,103 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_join_lead.fna).
+           2 sequences; 600 total letters
+
+
+
+Query= qry
+
+Length=870
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+LOCUSY x                                                              667     0.0  
+
+
+>LOCUSY x
+Length=450
+
+ Score = 667 bits (739),  Expect = 0.0
+ Identities = 416/447 (93%), Gaps = 0/447 (0%)
+ Strand=Plus/Plus
+
+Query  1    TCTGCTAACGACCACGGTGAAACCGTTCACAACGGTGTTATGGCTAACGACTGGAACGGT  60
+            ||||||||||||||| | |||||||||||||||||||||||||||||||||   ||||||
+Sbjct  1    TCTGCTAACGACCACTGGGAAACCGTTCACAACGGTGTTATGGCTAACGACGCTAACGGT  60
+
+Query  61   CCGTGGGCTCGTACCGTTCCGCACGCTTGGCTGAAAGGTTCTTGCTGGCACGACGCTAAA  120
+            |||||||||||||||||||||||||||   ||||||||||||||||||||||||||||||
+Sbjct  61   CCGTGGGCTCGTACCGTTCCGCACGCTGCTCTGAAAGGTTCTTGCTGGCACGACGCTAAA  120
+
+Query  121  TGGTGGCACCCGCACTACGTTATCTTCGCTGACTGCCGTATCATCTCTAAATACTCTGGT  180
+            |||   |||||||||||||||||||||||||||||||||   ||||||||||||||||||
+Sbjct  121  TGGGCTCACCCGCACTACGTTATCTTCGCTGACTGCCGTTGGATCTCTAAATACTCTGGT  180
+
+Query  181  GCTATCAACGGTACCATGGGTATCGAATGCTGGGAAAACTACTTCTGCTCTCTGTGGGTT  240
+            |||||||||||||||  ||||||||||||||||||||||||||||||||||  |||||||
+Sbjct  181  GCTATCAACGGTACCTGGGGTATCGAATGCTGGGAAAACTACTTCTGCTCTTGGTGGGTT  240
+
+Query  241  TGGACCATCGCTAAAATCCACCAGAAAGTTTGGATCCAGAAAATCGGTGGTTGCCAGGAA  300
+            |||||||||||||||||||||||||||   ||||||||||||||||||||||||||||||
+Sbjct  241  TGGACCATCGCTAAAATCCACCAGAAATGGTGGATCCAGAAAATCGGTGGTTGCCAGGAA  300
+
+Query  301  ACCCCGATGCTGCTGCGTTACGACGAAGTTCAGCCGAACCAGAAACAGCGTCAGAACGAC  360
+            |||  ||||||||||||||||||||||||||||||||||  |||||||||||||||||||
+Sbjct  301  ACCTGGATGCTGCTGCGTTACGACGAAGTTCAGCCGAACTGGAAACAGCGTCAGAACGAC  360
+
+Query  361  TCTTACATGCAGTACGCTATGGACTTCCTGATCGGTCGTGCTACCCACTCTGTTAACCAC  420
+            |||||||||||||||   |||||||||||||||||||||||||||||||||   ||||||
+Sbjct  361  TCTTACATGCAGTACTGGATGGACTTCCTGATCGGTCGTGCTACCCACTCTTGGAACCAC  420
+
+Query  421  GACCAGATGGCTCCGCGTCACTACGGT  447
+            |||||||||||||||||||||||||||
+Sbjct  421  GACCAGATGGCTCCGCGTCACTACGGT  447
+
+
+ Score = 271 bits (300),  Expect = 7e-77
+ Identities = 150/150 (100%), Gaps = 0/150 (0%)
+ Strand=Plus/Plus
+
+Query  721  GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  780
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  60
+
+Query  781  CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  840
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  120
+
+Query  841  ATGGACACCAAAGACTGGATCTACCCGTGC  870
+            ||||||||||||||||||||||||||||||
+Sbjct  121  ATGGACACCAAAGACTGGATCTACCCGTGC  150
+
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 491918
+
+
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_join_lead.fna).
+    Posted date:  Unknown
+  Number of letters in database: 600
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

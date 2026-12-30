@@ -504,12 +504,19 @@ def _scan_manifest(manifest: Path, root: Path) -> list[Finding]:
     return findings
 
 
-# NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
-# PD-PURE-RUST-RUNTIME-AUTHORITY excludes compiler/thread startup internals.
-def _is_reviewed_wasi_crt(path: Path, root: Path) -> bool:
+def _is_reviewed_engine_script(path: Path, root: Path) -> bool:
+    """LOSAT's build script, pinned: std only, no native code, no link argument."""
     return path.is_file() and _relative(path, root) == "LOSAT/build.rs" and hashlib.sha256(
         path.read_text(encoding="utf-8").encode("utf-8")
-    ).hexdigest() == "8c4040a56422cb6ad580ea29d84b9993852896fe3534153fb8c825a86db1dc51"
+    ).hexdigest() == "927a43c9ea7ea2774ca8926c9f930c49905d5fe54bb3a06ea731412fbc680b58"
+
+
+def _is_reviewed_fuzz_script(path: Path, root: Path) -> bool:
+    """The build script of the fuzz targets (LOSAT/fuzz), a package outside the product: the same
+    argument tables, one cfg and LOSAT's directory, std only, no native code. Pinned like the other."""
+    return path.is_file() and _relative(path, root) == "LOSAT/fuzz/build.rs" and hashlib.sha256(
+        path.read_text(encoding="utf-8").encode("utf-8")
+    ).hexdigest() == "6df2a17470d401e8f498a71b73d0d52debebc98ba6d89c90e097f35ac3bc2144"
 
 
 def _scan_build_scripts(root: Path) -> list[Finding]:
@@ -523,15 +530,11 @@ def _scan_build_scripts(root: Path) -> list[Finding]:
     for path in sorted(build_scripts):
         text = _strip_rust_comments(path.read_text(encoding="utf-8"))
         rel = _relative(path, root)
-        # NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
-        # Reviewed Rust WASI startup only: query the selected Rust sysroot and
-        # link its bundled reactor CRT, with no NCBI or algorithm dependency; and
-        # the argument tables of `ncbi_app::args`, written in Rust from the
+        # Reviewed: the argument tables of `ncbi_app::args`, written in Rust from the
         # embedded `-xmlhelp` XML (`build/ncbi_args.rs`, std only, no native code); and two
         # cfgs read from Cargo's environment (`losat_wasi_threads`, `losat_web_abi_v1`).
         # Pin the complete normalized source; every modification requires review.
-        reviewed_wasi_crt = _is_reviewed_wasi_crt(path, root)
-        if not reviewed_wasi_crt:
+        if not (_is_reviewed_engine_script(path, root) or _is_reviewed_fuzz_script(path, root)):
             findings.append(
                 Finding(
                     "build.project_script",
@@ -650,8 +653,6 @@ def audit_repository(
         manifest_findings = [f for f in manifest_findings if f.key != reviewed_dependency]
     findings.extend(manifest_findings)
     findings.extend(_scan_build_scripts(root))
-    if _is_reviewed_wasi_crt(root / "LOSAT/build.rs", root):
-        observations.append(Observation("build.rust_wasi_crt", "LOSAT/build.rs", "crt1-reactor.o", 1, "reviewed_rust_toolchain_startup"))
     findings.extend(_scan_obsolete_adapter_paths(root))
     if metadata is None:
         metadata = load_cargo_metadata(root)

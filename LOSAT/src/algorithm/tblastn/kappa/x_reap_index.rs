@@ -8,7 +8,7 @@
 //! of the search's user time, and the index of this file visited 6,326 candidates in 0.30
 //! thread-s with the same answers. The answer for an HSP is whether some earlier HSP still kept,
 //! of the same context and frame, contains both of its end points (`CONTAINED_IN_HSP`,
-//! `blast_hits_priv.h` 65-70) and scores at least as much; it does not depend on the order the
+//! blast_hits_priv.h:65-70) and scores at least as much; it does not depend on the order the
 //! earlier HSPs are met in, so the index may meet them in any order. Lists shorter than
 //! `X_REAP_INDEX_FROM` HSPs keep NCBI's loop.
 use std::collections::BTreeSet;

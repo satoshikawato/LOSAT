@@ -1,0 +1,13 @@
+# BLASTP 2.17.0+
+# Query: qp test protein query
+# Database: in/db/6h_p
+# Fields: query id, subject id, q. start, q. end, s. start, s. end, % query coverage per subject, % query coverage per hsp
+# 7 hits found
+qp	Unknown	0	0	0	0	100	100
+qp	Unknown	0	0	0	0	100	7
+qp	Unknown	0	0	0	0	100	100
+qp	Unknown	0	0	0	0	100	10
+qp	Unknown	0	0	0	0	100	100
+qp	AB000012.1	1	100	31	130	100	100
+qp	fill1	26	34	19	27	9	9
+# BLAST processed 1 queries

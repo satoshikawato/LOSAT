@@ -1,0 +1,112 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+
+
+Conserved Domain Database: pdbdualdomok
+           1 sequences; 240 total letters
+
+Database: pdbtitleg
+           1 sequences; 212 total letters
+
+Results from domain search
+
+
+Query= qdn the letters of pdbdualdomn's dual record
+
+Length=200
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.139    0.524    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 38804
+
+
+Query= qdn the letters of pdbdualdomn's dual record
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB600003.1 mine                                                       405     3e-151
+
+
+>AB600003.1 mine
+Length=212
+
+ Score = 405 bits (1041),  Expect = 3e-151, Method: Composition-based stats.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+
+Query  1    EWVHGKSQAKGQIILQKKPGDLECSYHGVHQYWAPQHYYDADGYSFREQWCKLHKKCAMD  60
+            EWVHGKSQAKGQIILQKKPGDLECSYHGVHQYWAPQHYYDADGYSFREQWCKLHKKCAMD
+Sbjct  1    EWVHGKSQAKGQIILQKKPGDLECSYHGVHQYWAPQHYYDADGYSFREQWCKLHKKCAMD  60
+
+Query  61   IAQLFCPMMISCCFAQFGQPLAMCYAQLAMHYVQAILVTCADNGFYRAHVWKLTGTTFMH  120
+            IAQLFCPMMISCCFAQFGQPLAMCYAQLAMHYVQAILVTCADNGFYRAHVWKLTGTTFMH
+Sbjct  61   IAQLFCPMMISCCFAQFGQPLAMCYAQLAMHYVQAILVTCADNGFYRAHVWKLTGTTFMH  120
+
+Query  121  FKACTWLNDSRWQVRIANIRPGANQHFHNGSGNNCYNNESRFLWKYWCHEDQWTCWAEPV  180
+            FKACTWLNDSRWQVRIANIRPGANQHFHNGSGNNCYNNESRFLWKYWCHEDQWTCWAEPV
+Sbjct  121  FKACTWLNDSRWQVRIANIRPGANQHFHNGSGNNCYNNESRFLWKYWCHEDQWTCWAEPV  180
+
+Query  181  ACTGHYGCIPFHLPVFLDDC  200
+            ACTGHYGCIPFHLPVFLDDC
+Sbjct  181  ACTGHYGCIPFHLPVFLDDC  200
+
+
+
+Lambda      K        H        a         alpha
+   0.315    0.141    0.580    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0431    0.140     1.90     42.6     43.6 
+
+Effective search space used: 34189
+
+
+Conserved Domain  Database: pdbdualdomok
+    Posted date:  Dec 26, 2026  10:21 PM
+  Number of letters in database: 240
+  Number of sequences in database:  1
+
+  Database: pdbtitleg
+    Posted date:  Dec 28, 2026  2:50 AM
+  Number of letters in database: 212
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

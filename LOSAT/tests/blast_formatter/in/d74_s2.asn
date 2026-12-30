@@ -1,0 +1,479 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q1 query one"
+                  }
+                }
+              },
+              title "q1 query one"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 140,
+              seq-data ncbieaa "IIALLMFYLAIYKAFYARRYLILNKQDNSQTGWLWCLDATNISFLL
+MRRDGSARSASERYDSAFIPNCVCPYMSTDIMEDVEIAPCECPFKIGWAITIEEFKPQCPRRRKCCAHQKTPEHEQEL
+ERQFPIFFPQTIPGNS"
+            }
+          },
+          seq {
+            id {
+              local str "Query_2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q2 query two"
+                  }
+                }
+              },
+              title "q2 query two"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 225,
+              seq-data ncbieaa "FRGEHADNLEFCGYEINHWQDGDRDCWFFGHQCNEPQKEYPYHNRN
+QANHDHPQCWHQVMCTPNAFQIMGPCPCPRCFAGHWLYWQACETVAFMYYDWVLRFYQLWYQVDFYCLKPIYHLGIGG
+PNDFAHFQDKLQMMPHMIRAVANARVQTQWDTFIVIAGCGKINSCSFIMSQNMILQAQAHQFAHYYFAWETHYIPKAR
+CMLMMIICTLFKMNEIDSCLIKP"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            other {
+              accession "NP_000102",
+              version 1
+            }
+          },
+          descr {
+            title "single line protein",
+            user {
+              type str "ASN1_BlastDefLine",
+              data {
+                {
+                  label str "ASN1_BlastDefLine",
+                  num 1,
+                  data oss {
+                    '30803080A0801A1373696E676C65206C696E652070726F7465696E0000
+A1803080A9803080A1801A094E505F3030303130320000A38002010100000000000000000000A2
+800202276A000000000000'H
+                  }
+                }
+              }
+            },
+            source {
+              org {
+                db {
+                  {
+                    db "taxon",
+                    tag id 10090
+                  }
+                }
+              }
+            }
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 180,
+            seq-data ncbistdaa '081114110D061007050801040D0B050603071605090D08
+140F04070410040314060607080F030D050E0F0A05160E16080D100D0F010D0804080E0F031408
+0F130C03120E0D01060F090C070E030E030E100306010708140B16140F010305121301060C1616
+0414130B1006160F0B14160F13040616030B0A0B100C040A0E0B14110105050C0E0A100B080A01
+110108040F0614090C0F14050A010C070D0F140B0D080708120313040A010113050A0805051111
+0D'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 20049
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 30
+          },
+          {
+            id str "blast_score",
+            value int 30
+          },
+          {
+            id str "e_value",
+            value real { 257413131962046, 10, -15 }
+          },
+          {
+            id str "bit_score",
+            value real { 161642195575646, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 4
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 6
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 55, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            other {
+              accession "NP_000102",
+              version 1
+            }
+          },
+          starts {
+            82,
+            73
+          },
+          lens {
+            7
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 22
+          },
+          {
+            id str "blast_score",
+            value int 22
+          },
+          {
+            id str "e_value",
+            value real { 211844914994209, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 130826229502258, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 5
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 9
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 112142857142857, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            other {
+              accession "NP_000102",
+              version 1
+            }
+          },
+          starts {
+            19,
+            18
+          },
+          lens {
+            15
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 21
+          },
+          {
+            id str "blast_score",
+            value int 21
+          },
+          {
+            id str "e_value",
+            value real { 291969164333201, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 126974233743084, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 5
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 12
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 176428571428571, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            other {
+              accession "NP_000102",
+              version 1
+            }
+          },
+          starts {
+            10,
+            136
+          },
+          lens {
+            24
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 647
+          },
+          {
+            id str "blast_score",
+            value int 647
+          },
+          {
+            id str "e_value",
+            value real { 210135171696576, 10, -105 }
+          },
+          {
+            id str "bit_score",
+            value real { 253832357898572, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 115
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 115
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 516111111111111, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_2",
+            other {
+              accession "NP_000102",
+              version 1
+            }
+          },
+          starts {
+            0,
+            5
+          },
+          lens {
+            115
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 19
+          },
+          {
+            id str "blast_score",
+            value int 19
+          },
+          {
+            id str "e_value",
+            value real { 854911999816507, 10, -14 }
+          },
+          {
+            id str "bit_score",
+            value real { 119270242224737, 10, -13 }
+          },
+          {
+            id str "num_ident",
+            value int 3
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 5
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 405555555555556, 10, -14 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_2",
+            other {
+              accession "NP_000102",
+              version 1
+            }
+          },
+          starts {
+            192,
+            127
+          },
+          lens {
+            8
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 326734298780611, 10, -15 },
+        k { 139202423974997, 10, -15 },
+        h { 462288086292597, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 20049",
+      "Effective search space used: 20049",
+      "Length adjustment: 17"
+    }
+  }
+}

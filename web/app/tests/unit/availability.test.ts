@@ -19,7 +19,7 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeFileDownloader, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { newRuns } from './support/runs';
 import { settle } from './support/wait';
@@ -57,6 +57,7 @@ function setup(
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });
@@ -96,6 +97,8 @@ function setup(
       onQueued();
       return { ok: true, runIds: batch.map((_, i) => `r${i}`) };
     },
+    runInput: (revisionIds) => data.buildRunInput(revisionIds),
+    digest: sha256Hex,
     fetcher: new FakeAccessionFetcher(),
     now: () => 0,
     debounceMs: 0,
@@ -352,9 +355,9 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     expect(sourceOf(draft, 'query').status).toBe('ready');
   });
 
-  // The fourth review, L1 (2026-11-19): a question in flight at the press, which failed after it, was not asked again:
-  // Run LOSAT said "Reload the page", and the next press succeeded.
-  it('Run LOSAT asks once more a question that was in flight at the press and failed after it', async () => {
+  // A question in flight at the press, which fails after it, is not asked again by that press (line WPUB, 2026-12-29; the
+  // fourth review of 2026-11-19, L1, asked it once more): the download has asked three times then, and the press says so.
+  it('Run LOSAT asks nothing twice that was in flight at the press and failed after it, and the next press succeeds', async () => {
     const fail = { index: true };
     const gate = newGate();
     const { draft, calls } = setup(fail, gate);
@@ -367,22 +370,9 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     const pressed = draft.submit();
     await later(5);
     gate.release();
-    expect(await pressed).toEqual({ ok: true, runIds: ['r0'] });
-    expect(calls.index).toBe(4);
-  });
-
-  it('and once only, when the engine still cannot answer', async () => {
-    const fail = { index: true };
-    const gate = newGate();
-    const { draft, calls } = setup(fail, gate);
-    gate.on = true;
-    draft.setPaste('query', '>q\nACGT\n');
-    draft.setPaste('subject', '>s\nACGT\n');
-    await until(() => gate.held.length === 2);
-    const pressed = draft.submit();
-    await later(5);
-    gate.release();
     expect(await pressed).toEqual({ ok: false, message: `${SERIAL}. Reload the page.` });
+    expect(calls.index).toBe(2);
+    expect(await draft.submit()).toEqual({ ok: true, runIds: ['r0'] });
     expect(calls.index).toBe(4);
   });
 
@@ -815,6 +805,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
 describe('the remedy', () => {
   it('ends the message as a sentence, and says what a reload loses', () => {
     expect(withRemedy(SERIAL)).toBe(`${SERIAL}. Reload the page.`);
+    expect(withRemedy('The part of LOSAT that keeps the results stopped.', false)).toBe('The part of LOSAT that keeps the results stopped. Reload the page.');
     expect(withRemedy('The part of LOSAT that keeps the results stopped.', true)).toBe(
       'The part of LOSAT that keeps the results stopped. Reload the page; the results of this session are then lost.',
     );

@@ -142,9 +142,12 @@ pub(crate) struct IndexedVolume {
 pub(crate) struct LoadedIndex {
     pub(crate) old_style: bool,
     pub(crate) volumes: Vec<IndexedVolume>,
-    /// The searches of the index so far (`DoPreSearch` calls: one a query batch or query chunk
-    /// with a valid context).
+    /// The searches of the index so far ([`LoadedIndex::next_search`]).
     pub(crate) searches: AtomicU32,
+    /// Of an old-style index with a volume that `CDbIndex::Load` does not load: the exception that
+    /// `CIndexedDb_Old::PreSearch` throws at the index's first search, which ends the run
+    /// (`volumes` then holds the volumes before that one, which the search reads first).
+    pub(crate) load_failure: Option<crate::ncbi_exception::NcbiException>,
 }
 
 impl LoadedIndex {
@@ -155,7 +158,17 @@ impl LoadedIndex {
             old_style,
             volumes,
             searches: AtomicU32::new(0),
+            load_failure: None,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:233-306
+    /// Counts a `PreSearch` of the index (one for a query batch with a valid context searched
+    /// whole and one for every query chunk, valid or not) and gives its number, from 1.
+    pub(crate) fn next_search(&self) -> u32 {
+        self.searches
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1)
     }
 
     /// Whether some database volume has no index (NCBI's `partial` of a new-style index: the
@@ -187,6 +200,13 @@ impl LoadedIndex {
                 .saturating_sub(1);
             (at, oid.wrapping_sub(self.volumes[at].start_oid))
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734
+    /// Whether the sequence of OID `oid` is in an index volume (`check_oid` is not
+    /// `eNotIndexed`): it has the indexed word finder, which reads no scan range, else the scan.
+    pub(crate) fn covers(&self, oid: u32) -> bool {
+        self.volumes[self.locate(oid).0].has_index
     }
 }
 

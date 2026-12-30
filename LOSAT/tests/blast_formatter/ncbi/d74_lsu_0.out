@@ -1,0 +1,140 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: d74l
+           2 sequences; 560 total letters
+
+
+
+Query= Q1 one
+
+Length=500
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000002.1 second title                                               291     4e-83
+
+
+>AB000001.1 first title
+ AB000002.1 second title
+ AB000003.1 third title
+Length=360
+
+ Score = 291 bits (151),  Expect = 4e-83
+ Identities = 151/151 (100%), Gaps = 0/151 (0%)
+ Strand=Plus/Plus
+
+Query  1    GGATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GGATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTT  60
+
+Query  61   CAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCC  120
+
+Query  121  CTACTGCATGCTCTTGTGGTTCATCTGCATC  151
+            |||||||||||||||||||||||||||||||
+Sbjct  121  CTACTGCATGCTCTTGTGGTTCATCTGCATC  151
+
+
+ Score = 289 bits (150),  Expect = 2e-82
+ Identities = 150/150 (100%), Gaps = 0/150 (0%)
+ Strand=Plus/Plus
+
+Query  351  GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  410
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  211  GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  270
+
+Query  411  ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  470
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  271  ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  330
+
+Query  471  TGCTAATCGACTATGCTACTGCGGTTAACG  500
+            ||||||||||||||||||||||||||||||
+Sbjct  331  TGCTAATCGACTATGCTACTGCGGTTAACG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+Query= Q2 two
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000002.1 second title                                               289     5e-83
+
+
+>AB000002.1 second title
+Length=360
+
+ Score = 289 bits (150),  Expect = 5e-83
+ Identities = 150/150 (100%), Gaps = 0/150 (0%)
+ Strand=Plus/Plus
+
+Query  1    GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  211  GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  270
+
+Query  61   ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  271  ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  330
+
+Query  121  TGCTAATCGACTATGCTACTGCGGTTAACG  150
+            ||||||||||||||||||||||||||||||
+Sbjct  331  TGCTAATCGACTATGCTACTGCGGTTAACG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+Query= Q3 three
+
+Length=200
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+  Database: d74l
+    Posted date:  Dec 26, 2026  9:30 AM
+  Number of letters in database: 560
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2

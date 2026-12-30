@@ -1,21 +1,21 @@
-//! The run alone of a format of a call of several formats for its error (`api::alone`,
-//! `ReportOutputs::alone_stop_errors`) writes to a sink of the kind of the format's (review
+//! The run alone of a format of a call of several formats (`api::alone`,
+//! `ReportOutputs::search_formats_alone`) writes to a sink of the kind of the format's (review
 //! RV-PORTS0 M6 of line RG-XT X7-2h): outfmt 13 and 14 given to a receiver of their side files
 //! (`OutputSink::Files`) fail as their runs alone do. No product entry makes such a call: LOSAT
 //! Web gives that sink only to the argv's own format, the first of its search, which never meets
 //! BLASTP's stop of a later format, and the library's calls have no receiver of side files; a
-//! caller of the program's entries (`run_local_database_blastp`) can give it to a later format.
+//! caller of the owner can give it to a later format.
 
 use std::path::Path;
 
-use super::support::search_called_to;
+use super::support::search_owned_to;
 
 /// A blastp call of `tests/db_search/multidb/ldo_qc.faa` on `lda ldp` (the call of
 /// `blastp::a_format_whose_own_batches_stop_fails_alone_where_the_first_format_goes_on`) of the
 /// formats `formats` (outfmt, whether it fails alone: `FormatRefusal::FailsAlone`, else
-/// `FailsCall`), outfmt 13 and 14 to a receiver of their side files, the others to writers
-/// (`support::search_called_to`): the call's result, each format's bytes and the error of each
-/// format that failed alone.
+/// `FailsCall`), outfmt 13 and 14 to a receiver of their side files, the others to writers,
+/// through the owner of a format's run alone (`support::search_owned_to`): the call's result,
+/// each format's bytes and the error of each format that failed alone.
 fn call(formats: &[(&str, bool)]) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/multidb");
     let database = ["lda", "ldp"]
@@ -29,7 +29,7 @@ fn call(formats: &[(&str, bool)]) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Opti
         "-db",
         database.as_str(),
     ];
-    let called = search_called_to(&argv, formats, false, None, None, true);
+    let called = search_owned_to(&argv, formats, false, true);
     (called.result, called.sinks, called.refused)
 }
 

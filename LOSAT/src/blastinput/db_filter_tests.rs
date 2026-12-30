@@ -198,7 +198,8 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
     });
     let post = QueryReadFailure::of(&read_error)
         .expect("a failed read is SQLite's read error")
-        .finalize_post("blastp");
+        .finalize_post("blastp")
+        .expect("a failed step is finalized");
     assert_eq!(seen, post);
     // The same message as an error post of the text: one message, of severity ERROR.
     let error_post = new_handle();

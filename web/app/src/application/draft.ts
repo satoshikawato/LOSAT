@@ -19,9 +19,11 @@
 // text and its subject set the only subject source.
 import {
   failureText,
+  recordId,
   REGION_FLAG,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
+  type CountsUse,
   type DirectoryFile,
   type FastaParserKind,
   type FastaReader,
@@ -31,7 +33,7 @@ import {
   type RegistryFile,
   type SequenceKind,
 } from 'losat/domain';
-import { isFileReadError, isUnavailable, UnavailableError, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
+import { isFileReadError, isUnavailable, UnavailableError, type EngineGateway, type ProgramDescription, type StartInfo } from 'losat/ports';
 import { ArgvAnswers } from './argv-answer';
 import {
   accessionLines,
@@ -48,6 +50,7 @@ import {
   type FetchGroup,
   type FetchSourceId,
 } from '../domain/accession';
+import { hasRow, recordsWithin } from '../domain/held-records';
 import { MOST_LEFT_OUT_IDS, partText } from '../domain/input-parts';
 import {
   ALL_DB_FILTER_FIELDS,
@@ -78,32 +81,42 @@ import {
   type DatabasePickKind,
   type DbMaskMode,
 } from '../domain/blast-db';
-import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, QueryFileSnapshot, ToolFileOrigin } from '../domain/run';
+import type { DatabaseSnapshot, InputPart, InputSnapshot, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunSnapshot, ToolFileOrigin } from '../domain/run';
+import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
+import { currentFile } from '../domain/chosen-file';
+import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunName, isRunOrigin, markOf, runOrigin, type FileMark } from '../domain/run-file';
 import {
   endsInput,
+  duplicateMarks,
   excludedIndicesFor,
-  includedRecords,
+  forEachIncluded,
+  includedCount,
+  includedIndex,
+  includesLetters,
+  hasLetters,
   MAKE_IN_TOOLS,
   recordExclusionKey,
+  tableRecord,
   type DatasetRecord,
   type DatasetRevision,
 } from '../domain/dataset';
-import { parseTaxid, type CountsOrigin } from '../domain/counts';
+import { countsTaxid, parseTaxid, type CountsOrigin } from '../domain/counts';
 import type { ExampleId } from '../domain/examples';
 import { inputLead, type InputLead } from '../domain/input-format';
 import { changedFields, describedSections, formControlOf, formParameters, setFields, type FieldValue, type FormValues } from '../domain/parameters';
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
-import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type SourceRef } from '../ports/data';
+import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type InputVerdict, type RunInput, type SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
-import { registryName, unreadableConffile } from './conffile';
+import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyNameOf, unreadableFile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
 import { afterChange, unansweredPress } from './press-message';
+import { planSettings, stillLeftOut, type LeftOut } from './settings-plan';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
@@ -182,7 +195,54 @@ export interface SubjectDatabaseInput {
 export interface SubjectDatabaseDraft extends DatabasePickDraft {
   readonly filterValues: Readonly<Record<string, string | boolean>>;
   readonly filterFiles: Readonly<Record<string, File>>;
+  /** The filter list files that the run of "Edit Search" read and the form does not have, by option: no search starts without them. */
+  readonly filterFilesAsked?: Readonly<Record<string, string>>;
 }
+
+/** What an applied settings file, or a run's settings, left to the user (`SearchDraft.applySettings`). */
+export interface AppliedSettings {
+  readonly notApplied: readonly LeftOut[];
+  /** The roles whose PSSM, alignment or database the run read and the form does not hold ("Edit Search"). */
+  readonly missing: readonly InputRole[];
+  /** The taxonomy ID whose counts were being downloaded, where the form names no counts, or others, now: that stops the download. */
+  readonly stopped?: number;
+}
+
+/** An input of the form that "Edit Search" would replace and that no run has searched (`RunInputs.unsearched`). */
+export interface UnsearchedInput {
+  readonly role: InputRole;
+  /** What it is, as the question about it says it: "2 pasted sequences", a file's name. */
+  readonly parts: readonly string[];
+}
+
+/** What "Edit Search" of a run does with the inputs of the form: decided once, before the form is touched (`SearchDraft.inputsFor`). */
+export interface RunInputs {
+  /** The roles whose FASTA in the form is what the run read: it stays. The other roles that the run read FASTA of get the run's. */
+  readonly kept: readonly InputRole[];
+  /** What the form loses for good: the inputs that go and that no search of the session has read. */
+  readonly unsearched: readonly UnsearchedInput[];
+  /** The files that the form has for the run's options (its lists too) and that are the ones that the run read. */
+  readonly files: ReadonlySet<File>;
+  /**
+   * The WindowMasker counts that the run read: those that the browser keeps for its taxonomy ID, with their origin, else the
+   * form's counts file or the run's own; undefined where none of them has the run's bytes any more.
+   */
+  readonly counts?: Pick<SavedCountsFile, 'file'> & Partial<SavedCountsFile>;
+  /** Of the run's taxonomy ID: where its counts came from, with the SHA-256 that tells them (`runOrigin`). */
+  readonly countsOf?: CountsOrigin;
+  /** The inputs of the form that this was decided for (`inputsOf`). */
+  readonly of: readonly unknown[];
+}
+
+/** `run`: the settings are those of a run ("Edit Search"), and `inputs` what `inputsFor` decided about its inputs. */
+export type ApplyOptions = {
+  readonly maxThreads: number;
+  /** The taxonomy ID whose WindowMasker counts are being downloaded (`CountsLoader.downloading`). */
+  readonly downloading: () => number | undefined;
+} & (
+  | { readonly run?: never; readonly inputs?: never }
+  | { readonly run: RunSnapshot; readonly inputs: RunInputs }
+);
 
 /** Result of pressing Run LOSAT on a draft: the queued run IDs, or the refusal message shown to the user. */
 export type SubmitResult = (
@@ -359,6 +419,8 @@ export interface DraftState extends FormAvailability {
    * working session, as the sources do.
    */
   readonly conffiles: Readonly<Partial<Record<ProgramId, File>>>;
+  /** The search strategy file chosen for the `-import_search_strategy` of each program's Additional options, held as `conffiles` are. */
+  readonly strategies: Readonly<Partial<Record<ProgramId, File>>>;
   /** The Job Title of the next runs, as typed ('' for none); never part of the argv. */
   readonly title: string;
   readonly threads: number | 'auto';
@@ -403,6 +465,10 @@ export interface DraftDeps {
     'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'previewFile' | 'dropSource' | 'buildRunInput'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
+  /** The run input that a search of these dataset revisions takes (`Coordinator.runInput`). */
+  readonly runInput: (revisionIds: readonly string[]) => Promise<RunInput>;
+  /** The lower-case hex SHA-256 of bytes (the package's `sha256Hex`), for the files that a run's snapshot tells (`FileMark`). */
+  readonly digest: (bytes: Uint8Array) => Promise<string>;
   /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
   readonly answers?: ArgvAnswers;
   readonly fetcher: AccessionFetcher;
@@ -422,6 +488,8 @@ const TOO_LARGE_REMEDY: Readonly<Record<InputRole, string>> = {
 const tooLargeText = (error: unknown, role: InputRole, lead: InputLead | undefined): string =>
   `${failureText(error).message}${lead === undefined ? ` ${TOO_LARGE_REMEDY[role]}` : ''}`;
 const PASTE_KEY = 'paste';
+/** More bytes than a compressed file has beyond its text where the text does not compress. */
+const COMPRESSED_MORE = 65_536;
 /** Bytes of a source read for its preview, and the lines shown. */
 const HEAD_BYTES = 2048;
 const HEAD_LINES = 6;
@@ -438,7 +506,7 @@ export class SearchDraft {
   /** The descriptions that have arrived, so that a program's form is complete when it is chosen again. */
   private readonly described = new Map<ProgramId, ProgramDescription>();
   /** The engine's verdicts, by program, role and revision: a selection checked once is not checked again. */
-  private readonly verdicts = new Map<string, Promise<InputCheck>>();
+  private readonly verdicts = new Map<string, Promise<InputVerdict>>();
   /** Revisions of a selection, by base revision and excluded records (revisionFor). */
   private readonly revisions = new Map<string, Promise<string>>();
   /** Each read of `subjectDatabaseInput` holds its sources under its own name. */
@@ -456,6 +524,8 @@ export class SearchDraft {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly workers = new Map<string, () => void>();
   private readonly pending = new Set<Promise<unknown>>();
+  /** The readings of a database's folder or files that have not ended (`trackScan`). */
+  private readonly databaseScans = new Set<Promise<void>>();
   /**
    * What askAgain asked the engine again that has not answered yet. While it is on its way, the question reads as
    * asked (the options are described, the input indexing, the validation checking), so a later askAgain, which asks
@@ -478,8 +548,14 @@ export class SearchDraft {
   /** The argv of the latest validation that the engine accepted (the prepare hint's argv). */
   private validArgv: readonly string[] | undefined;
   /** The validation that runs, or the last one: the next waits for it (validateInTurn). */
-  private validationTurn: Promise<void> = Promise.resolve();
+  private validationTurn: Promise<UnavailableError | undefined> = Promise.resolve(undefined);
+  /** The validations that run or wait for their turn. */
+  private validationsOpen = 0;
   private nextKey = 1;
+  /** The settings that are being put into the form (applySettings): one at a time, and "Run LOSAT" waits for them. */
+  private applying: Promise<unknown> = Promise.resolve();
+  /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) wait for it. */
+  private submission: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: DraftDeps) {
     this.answers = deps.answers ?? new ArgvAnswers(deps.engine);
@@ -522,6 +598,7 @@ export class SearchDraft {
       counts: Object.freeze({}),
       extra: Object.fromEntries(PROGRAMS.map((program) => [program.id, ''])) as Record<ProgramId, string>,
       conffiles: Object.freeze({}),
+      strategies: Object.freeze({}),
       title: '',
       threads: 'auto',
       fetchSource: 'fastest',
@@ -765,7 +842,7 @@ export class SearchDraft {
    * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed as it is, under its own name (a
    * .gz too, which makeblastdb reads as the command line does); pasted text, several files and a file with records left out are
-   * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`. Refused when the subject is no longer that
+   * the bytes that the search's `-subject` reads (`runInput`), as `subject.fa`. Refused when the subject is no longer that
    * one, and when several files hold more together than one input may (MAX_FASTA_BYTES), with where their database is made. The
    * sources stay held while their bytes are read, also when the form lets them go meanwhile.
    */
@@ -788,7 +865,7 @@ export class SearchDraft {
     );
     try {
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
-      const { bytes } = await this.deps.data.buildRunInput(revisionIds).catch((error: unknown) => {
+      const { bytes } = await this.deps.runInput(revisionIds).catch((error: unknown) => {
         throw isInputOverLimit(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
       });
       const parts = fromOf(group) ?? [];
@@ -846,8 +923,7 @@ export class SearchDraft {
       this.set({ database: this.subjectDatabaseWith(pick), message: undefined });
       this.scheduleValidation();
     });
-    this.track(work);
-    await work;
+    await this.trackScan(work);
   }
 
   /** Selects one discovered database name for `-db`. */
@@ -921,8 +997,10 @@ export class SearchDraft {
     const next: Record<string, File> = { ...database.filterFiles };
     if (file === undefined) delete next[flag];
     else next[flag] = file;
+    const filterFilesAsked = { ...database.filterFilesAsked };
+    delete filterFilesAsked[flag];
     this.set({
-      database: Object.freeze({ ...database, filterFiles: Object.freeze(next) }),
+      database: Object.freeze({ ...database, filterFiles: Object.freeze(next), filterFilesAsked: Object.freeze(filterFilesAsked) }),
       message: undefined,
     });
     this.scheduleValidation();
@@ -967,8 +1045,7 @@ export class SearchDraft {
       this.set({ filteringDb: pick, ...(onBlastn ? { message: undefined } : {}) });
       this.setFilteringDbField(selected);
     });
-    this.track(scan);
-    await scan;
+    await this.trackScan(scan);
   }
 
   /**
@@ -999,8 +1076,8 @@ export class SearchDraft {
   }
 
   private subjectDatabaseWith(pick: DatabasePickDraft): SubjectDatabaseDraft {
-    const { filterValues, filterFiles } = this.state.get().database;
-    return Object.freeze({ filterValues, filterFiles, ...pick });
+    const { filterValues, filterFiles, filterFilesAsked } = this.state.get().database;
+    return Object.freeze({ filterValues, filterFiles, ...(filterFilesAsked === undefined ? {} : { filterFilesAsked }), ...pick });
   }
 
   /**
@@ -1054,11 +1131,20 @@ export class SearchDraft {
    * own, and "Run LOSAT" reads it once for the runs (Coordinator.enqueueAll).
    */
   setConffile(file: File | undefined): void {
-    const { program, conffiles } = this.state.get();
-    const next = { ...conffiles };
+    this.setNamedFile('conffiles', file);
+  }
+
+  /** Chooses the file of the `-import_search_strategy` that the program's Additional options give, as `setConffile` does. */
+  setStrategy(file: File | undefined): void {
+    this.setNamedFile('strategies', file);
+  }
+
+  private setNamedFile(of: 'conffiles' | 'strategies', file: File | undefined): void {
+    const { program, [of]: chosen } = this.state.get();
+    const next = { ...chosen };
     if (file === undefined) delete next[program];
     else next[program] = file;
-    this.set({ conffiles: Object.freeze(next), message: undefined });
+    this.set({ [of]: Object.freeze(next), message: undefined });
     this.scheduleValidation();
   }
 
@@ -1189,20 +1275,23 @@ export class SearchDraft {
     const { remembered: _rem, ...restDb } = this.state.get().database;
     void _rem;
     this.set({ querySource: 'fasta', subjectSource: 'fasta', database: Object.freeze(restDb) });
-    for (const role of ROLES) {
-      for (const source of this.role(role).sources) {
-        if (source.key !== PASTE_KEY) this.dropSource(role, source.key);
-      }
-      this.updateRole(role, (draft) => {
-        const next = { ...draft };
-        delete next.regions;
-        return next;
-      });
-    }
-    this.setPaste('subject', '');
+    for (const role of ROLES) this.emptyRole(role);
     this.setPaste('query', query);
     this.addFile('subject', subject, example);
     this.scheduleValidation();
+  }
+
+  /** Lets go of everything that a role reads: its pasted text, its files and the subranges chosen on them. */
+  private emptyRole(role: InputRole): void {
+    for (const source of this.role(role).sources) {
+      if (source.key !== PASTE_KEY) this.dropSource(role, source.key);
+    }
+    this.updateRole(role, (draft) => {
+      const next = { ...draft };
+      delete next.regions;
+      return next;
+    });
+    this.setPaste(role, '');
   }
 
   /** Removes the sources made from an Example's copy, which was deleted and can no longer be read. */
@@ -1415,10 +1504,10 @@ export class SearchDraft {
       if (source.base === undefined) return source;
       const excluded = new Set(source.excluded);
       const excludedKeys = new Set(source.excludedKeys);
+      const table = source.base.records;
       for (const index of indices) {
-        const record = source.base.records[index];
-        if (record === undefined) continue;
-        const recordKey = recordExclusionKey(record);
+        if (!Number.isInteger(index) || index < 0 || index >= table.count) continue;
+        const recordKey = recordExclusionKey(tableRecord(table, index));
         if (included) {
           excluded.delete(index);
           excludedKeys.delete(recordKey);
@@ -1469,10 +1558,17 @@ export class SearchDraft {
   }
 
   private onlyRecord(role: InputRole): { readonly source: DraftSource; readonly record: DatasetRecord } | undefined {
-    const included = this.role(role).sources.flatMap((source) =>
-      source.status === 'ready' && source.base !== undefined ? includedOf(source).map((record) => ({ source, record })) : [],
-    );
-    return included.length === 1 ? included[0] : undefined;
+    let only: DraftSource | undefined;
+    let count = 0;
+    for (const source of this.role(role).sources) {
+      if (source.status !== 'ready' || source.base === undefined) continue;
+      const included = includedCountOf(source);
+      count += included;
+      if (count > 1) return undefined;
+      if (included === 1) only = source;
+    }
+    const record = only === undefined ? undefined : includedRecordOf(only, 0);
+    return only === undefined || record === undefined ? undefined : { source: only, record };
   }
 
   /** The source, record table and record of the role's only record. */
@@ -1485,6 +1581,12 @@ export class SearchDraft {
   parameters(): Array<readonly [string, string | true]> {
     const { program, values, description, querySource, queryFile, subjectSource, database } = this.state.get();
     const parameters = formParameters(programById(program), values[program], description?.parameters);
+    // A file that the run reads from its directory is named by its path there (`assembleSearchDirectory`).
+    const optionFiles = this.optionFiles(this.state.get());
+    for (const [index, [flag]] of parameters.entries()) {
+      const file = optionFiles[flag];
+      if (file !== undefined) parameters[index] = [flag, normalizeRunPath(file.name) ?? file.name];
+    }
     const described = description === undefined ? undefined : new Set(description.parameters.map((option) => option.flag));
     if (program === 'psiblast' && querySource === 'msa') {
       if (queryFile.ignoreMsaMaster && (described === undefined || described.has('-ignore_msa_master'))) {
@@ -1604,8 +1706,12 @@ export class SearchDraft {
     // The words shown now: their answer stays kept for the validation of the same argv (`ArgvAnswers.show`).
     this.answers.show(this, argv).then(
       (started) => this.noteStart(key, started.ok ? started.start.prints : null),
-      // A part of LOSAT that could not be loaded answers nothing: the label says what the inputs make.
-      () => this.noteStart(key, null),
+      // A part of LOSAT that could not be loaded answers nothing: the label says what the inputs make, also for words that
+      // changed meanwhile, which would ask for its download once more (the validation asks them, and so does the press).
+      () => {
+        const now = this.extraKey();
+        if (now !== undefined) this.noteStart(now, null);
+      },
     ).finally(() => {
       this.askingStart = false;
       this.askStart();
@@ -1631,7 +1737,356 @@ export class SearchDraft {
     this.set({});
   }
 
+  // --- settings files and "Edit Search" (application/search-settings.ts) ------------------
+
+  /** The search conditions that the form has now. Throws where its "Additional options" cannot be read. */
+  settings(): SearchSettings {
+    const state = this.state.get();
+    const argv = this.currentArgv();
+    const fileQuery = state.querySource !== 'fasta' && state.queryFile.file !== undefined;
+    const database = state.subjectSource === 'database' && state.database.selected !== undefined && dbRefusal(state) === undefined;
+    return {
+      program: state.program,
+      options: [...(fileQuery ? argv.slice(1, 3) : []), ...(database ? argv.slice(3, 5) : []), ...argv.slice(5)],
+      threads: state.threads,
+    };
+  }
+
+  /** What the form has set and `settings` leaves out, as no search can use it yet: each option with the reason. */
+  notInSettings(): readonly string[] {
+    const state = this.state.get();
+    const { program, values, description, querySource, queryFile, subjectSource, database } = state;
+    const reason = (refusal: string | undefined, none: string) => refusal?.replace(/\.$/, '') ?? none;
+    const left: string[] = [];
+    if (querySource !== 'fasta' && queryFile.file === undefined) left.push(`${querySource === 'pssm' ? '-in_pssm' : '-in_msa'} (no file chosen)`);
+    if (subjectSource === 'database') {
+      const refusal = dbRefusal(state);
+      if (database.selected === undefined || refusal !== undefined) left.push(`${DB_FLAG} (${reason(refusal, 'no database chosen')})`);
+      const mask = dbMaskState(database.filterValues);
+      if (mask.mode !== 'none' && mask.value.trim() === '') left.push(`${mask.flag} (no algorithm ID or name)`);
+      for (const [flag, name] of this.askedFilterFiles()) left.push(`${cutText(`${flag} ${name}`)} (no file chosen)`);
+    }
+    for (const { kind, flag, file } of describedSections(programById(program), description?.parameters).flatMap((section) => section.fields)) {
+      if (kind === 'database' && values[program][flag] === true) left.push(`${flag} (${reason(repeatsRefusal(state), 'no database chosen')})`);
+      if (kind === 'file' && values[program][flag] === true) left.push(`${flag} (no file chosen)`);
+      if (kind === 'file' && file?.taxid !== undefined && values[program][file.taxid.flag] === true) left.push(`${file.taxid.flag} (no taxonomy ID)`);
+    }
+    for (const role of ROLES) {
+      if ((role === 'query' ? querySource : subjectSource) !== 'fasta') continue;
+      const [region, record] = [this.region(role), this.regionRecord(role)];
+      if (region === undefined || record === undefined || (region.start.trim() === '' && region.stop.trim() === '')) continue;
+      const problem = regionProblem(region, record.length);
+      if (problem !== undefined) left.push(`${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${reason(problem, '')})`);
+    }
+    return left;
+  }
+
+  /**
+   * Puts the search conditions of a settings file into the form in place of the program's own (`planSettings`); an option that
+   * they do not have has its default, and the inputs stay as they are. With `run` they are the conditions of that run ("Edit
+   * Search"), and its Job Title and inputs come too: FASTA that the form does not have (`inputs`) comes from the bytes that the
+   * run keeps (`restoreInput`); of a PSSM, an alignment or a database, which a run does not keep, another one that the form has
+   * goes, and the user is asked for the run's (`missing`). Rejects, with the form as it was, where the engine cannot describe
+   * the program, and where the query or the subject is no longer what `inputs` was decided for.
+   */
+  applySettings(settings: SearchSettings, options: ApplyOptions): Promise<AppliedSettings> {
+    // A search that is being started takes the form as it was at the press; one started from now on waits for these settings.
+    const { submission } = this;
+    const work = this.applying.then(() => submission).then(() => this.apply(settings, options));
+    this.applying = work.catch(() => undefined);
+    return work;
+  }
+
+  private async apply(settings: SearchSettings, options: ApplyOptions): Promise<AppliedSettings> {
+    const { program } = settings;
+    const { run } = options;
+    if (!this.described.has(program)) void this.loadDescription(program);
+    const description = this.described.get(program) ?? (await this.descriptions.get(program)!);
+    // The settings may name a database of the folder that is being read.
+    await this.databasesRead();
+
+    // From here to the last change of the form nothing is waited for: what can fail fails before the first one.
+    const before = this.state.get();
+    const downloading = options.downloading();
+    const plan = planSettings(settings, description, { ...before, program }, options);
+    const restored: Array<{ readonly role: InputRole; readonly file: File }> = [];
+    let kept: readonly InputRole[] = [];
+    if (options.run !== undefined && options.run.prints === undefined) {
+      const { run: from, inputs } = options;
+      if (!isSame(inputs.of, inputsOf(before))) throw new Error('the query or the subject in the form changed meanwhile');
+      for (const role of ROLES) {
+        const fasta = (role === 'query' ? from.queryFile : from.database) === undefined;
+        if (fasta && !inputs.kept.includes(role)) restored.push({ role, file: inputFile(from[role]) });
+      }
+      kept = inputs.kept;
+    }
+    for (const { role } of restored) this.emptyRole(role);
+    this.setProgram(program);
+    if (program === 'blastn' && plan.filteringDb === undefined && this.state.get().values.blastn[FILTERING_DB_FLAG] !== undefined) this.resetFilteringDbPick();
+    if (plan.querySource !== undefined) this.setQuerySource(plan.querySource);
+    if (plan.subjectSource !== undefined) this.setSubjectSource(plan.subjectSource);
+    if (plan.missing.includes('query')) this.setQueryFile(undefined);
+    if (run?.database !== undefined && plan.missing.includes('subject')) this.askForDatabase(run.database);
+    if (plan.asksConffile) this.setConffile(undefined);
+    if (plan.asksStrategy) this.setStrategy(undefined);
+    const { values, files, extra, queryFile, subjectSource, database } = this.state.get();
+    this.set({
+      values: { ...values, [program]: plan.values },
+      files: { ...files, [program]: plan.files },
+      extra: { ...extra, [program]: plan.extra },
+      threads: plan.threads,
+      ...(program === 'psiblast'
+        ? { queryFile: Object.freeze({ ...queryFile, msaMasterIdx: plan.msaMasterIdx, ignoreMsaMaster: plan.ignoreMsaMaster }) }
+        : {}),
+      ...(subjectSource === 'database'
+        ? {
+            database: Object.freeze({
+              ...database,
+              filterValues: plan.filterValues,
+              filterFiles: plan.filterFiles,
+              filterFilesAsked: plan.filterFilesAsked,
+            }),
+          }
+        : {}),
+      ...(run === undefined ? {} : { title: run.title ?? '' }),
+      message: undefined,
+    });
+    if (plan.database !== undefined) this.selectSubjectDatabase(plan.database);
+    if (plan.filteringDb !== undefined) this.selectFilteringDb(plan.filteringDb);
+    if (plan.asksFilteringDb !== undefined) this.askForFilteringDb(plan.asksFilteringDb);
+    // A run reads one input of each role: files that Separate would search one by one are combined.
+    for (const role of kept) if (this.role(role).sources.length > 1) this.setMode(role, 'combined');
+    for (const { role, file } of restored) {
+      this.setMode(role, 'combined');
+      this.addFiles(role, [file]);
+    }
+    this.scheduleValidation();
+    const loaded = this.state.get();
+    const own = loaded.values[program];
+    const stops = downloading !== undefined && countsTaxid(own[WINDOW_MASKER_FLAG], own[WINDOW_MASKER_TAXID_FLAG]) !== downloading;
+
+    // A subrange belongs to a record as the program's reader gives it: the program or an option (`-parse_deflines`, which the
+    // validation tells) may read the inputs again.
+    await this.sourcesRead();
+    const notApplied = [...plan.notApplied];
+    for (const role of ROLES) {
+      const region = plan.regions[role];
+      const fasta = (role === 'query' ? this.state.get().querySource : this.state.get().subjectSource) === 'fasta';
+      // What the user put in the place of the run's input while it was read is not what the run's subrange is of.
+      const replaced = run !== undefined && !isSame(fastaOf(loaded[role]), fastaOf(this.role(role)));
+      const record = fasta ? this.regionRecord(role) : undefined;
+      let problem = region && record && regionProblem(region, record.length)?.replace(/\.$/, '');
+      if (record === undefined) problem = `the ${role} is not one sequence`;
+      if (replaced) problem = `the ${role} was changed meanwhile`;
+      if (region !== undefined && problem !== undefined) notApplied.push({ text: `${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})` });
+      if (fasta && !replaced) this.setRegion(role, problem === undefined ? region : undefined);
+    }
+    // What the user chose while the inputs were read is not asked for any more.
+    const now = this.state.get();
+    const given = givenOptions(loaded, now);
+    return {
+      notApplied: notApplied.filter((item) => stillLeftOut(item, given, now.counts)),
+      missing: plan.missing.filter((role) => !hasInput(now, role)),
+      ...(stops ? { stopped: downloading } : {}),
+    };
+  }
+
+  /**
+   * What `applySettings` with `run` does with the inputs of the form: which roles keep their FASTA and which options their files,
+   * because they are what the run read, and what goes for good, which none of `runs`, the searches of the session, has read (a
+   * run gives back what it read). An input that cannot be read (a file that changed on the disk) is neither. `counts` is what
+   * the engine says of the counts that the run read (`RunRecord.windowMasker`). Rejects where a part of LOSAT fails.
+   */
+  async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[], counts?: CountsUse): Promise<RunInputs> {
+    // A run that printed the help or the version read no input, so the form keeps its own.
+    if (run.prints !== undefined) return { kept: ROLES, unsearched: [], ...(await this.filesOf(run, counts)), of: inputsOf(this.state.get()) };
+    await this.databasesRead();
+    const inputs = [...new Map([run, ...runs].flatMap(({ query, subject }) => [query, subject]).map((input) => [input.sha256, input])).values()].sort(
+      (a, b) => a.bytes.length - b.bytes.length,
+    );
+    // A file that is still being read is waited for only where a run read as much; a compressed one can be a little longer than its text.
+    const longest = (inputs.at(-1)?.bytes.length ?? 0) + COMPRESSED_MORE;
+    const wanted = ({ status, origin, size }: DraftSource) => status === 'indexing' && (origin === 'paste' || size <= longest);
+    if (ROLES.some((role) => this.role(role).sources.some(wanted))) await this.sourcesRead();
+
+    const state = this.state.get();
+    const kept: InputRole[] = [];
+    const unsearched: UnsearchedInput[] = [];
+    for (const role of ROLES) {
+      let parts: readonly string[];
+      if (role === 'query' && run.queryFile !== undefined) parts = await this.unsearchedQueryFile(state, runs);
+      else if (role === 'subject' && run.database !== undefined) parts = unsearchedDatabase(state, runs);
+      else if (await this.holdsInput(state[role], run[role], fastaParser(programById(run.program), role))) {
+        kept.push(role);
+        continue;
+      } else parts = await this.unsearchedSources(state[role], inputs);
+      if (parts.length > 0) unsearched.push({ role, parts });
+    }
+    const files = await this.filesOf(run, counts);
+    const of = inputsOf(state);
+    // What came into the form meanwhile has not been looked at.
+    return isSame(of, inputsOf(this.state.get())) ? { kept, unsearched, ...files, of } : this.inputsFor(run, runs, counts);
+  }
+
+  /** The files that the form has for the options of a run's program and that are the ones that the run read, and its counts. */
+  private async filesOf(run: RunSnapshot, read: CountsUse | undefined): Promise<Pick<RunInputs, 'files' | 'counts' | 'countsOf'>> {
+    const { program, queryFile, optionFiles, conffile, strategy, database } = run;
+    const state = this.state.get();
+    const named = (of: NamedFileSnapshot | undefined) => of && { name: of.fileName, sha256: of.sha256 };
+    const chosen: ReadonlyArray<readonly [File | undefined, Pick<FileMark, 'name' | 'sha256'> | undefined]> = [
+      [state.queryFile.file, queryFile],
+      [state.conffiles[program], named(conffile)],
+      [state.strategies[program], named(strategy)],
+      ...(optionFiles ?? []).map((of) => [state.files[program][of.flag], of] as const),
+      ...(database?.filterFiles ?? []).map((of) => [state.database.filterFiles[of.flag], of] as const),
+    ];
+    const own = await Promise.all(
+      chosen.map(async ([file, of]) => {
+        const mark = file === undefined || of === undefined ? undefined : await this.markIfReadable(file);
+        return mark !== undefined && isRunFile(mark, of!) ? [file!] : [];
+      }),
+    );
+    const counts = await this.countsOf(run, read);
+    const countsOf = run.windowMasker === undefined ? undefined : runOrigin(run.windowMasker, read);
+    return { files: new Set(own.flat()), ...(counts === undefined ? {} : { counts }), ...(countsOf === undefined ? {} : { countsOf }) };
+  }
+
+  /** The WindowMasker counts of a run, where they are still to be had (`RunInputs.counts`). */
+  private async countsOf({ program, windowMasker: of }: RunSnapshot, read: CountsUse | undefined): Promise<RunInputs['counts']> {
+    if (of === undefined) return undefined;
+    const { counts, files } = this.state.get();
+    const origin = runOrigin(of, read);
+    if (origin !== undefined) {
+      // Downloaded or made anew, the same counts where their bytes are (`isRunOrigin`, as `stillLeftOut`).
+      const kept = counts[origin.taxid];
+      return kept !== undefined && (kept.file === of.file || isRunOrigin(kept.origin, origin)) ? kept : undefined;
+    }
+    const isRead = async (file: File) => (await ifReadable(() => isRunCounts(file, of, read, this.deps.digest))) === true;
+    const own = of.file instanceof File ? of.file : new File([of.file], of.name, { lastModified: of.lastModified });
+    for (const file of new Set([files[program][WINDOW_MASKER_FLAG], own])) {
+      if (file !== undefined && isRunName(file.name, of.name) && (await isRead(file))) return { file };
+    }
+    return undefined;
+  }
+
+  /** The mark of a chosen file as it is now; undefined for one that cannot be read any more, which is no run's. */
+  private markIfReadable(file: File): Promise<FileMark | undefined> {
+    return ifReadable(() => markOf(file, this.deps.digest));
+  }
+
+  /** The PSSM or the alignment of the form, if no search of the session has read it. */
+  private async unsearchedQueryFile({ queryFile: { file } }: DraftState, runs: readonly RunSnapshot[]): Promise<readonly string[]> {
+    if (file === undefined) return [];
+    const searched = runs.flatMap(({ queryFile }) => queryFile ?? []);
+    const mark = searched.length === 0 ? undefined : await this.markIfReadable(file);
+    return mark !== undefined && searched.some((of) => isRunFile(mark, of)) ? [] : [file.name];
+  }
+
+  /**
+   * Whether a search of all that a role of the form has takes the input of a run, whose program reads it with `parser`: the same
+   * bytes. They are read from the sources and not taken from what the run keeps (`DraftDeps.runInput`): the program and the
+   * options of the run can make the form read its files again, and a file that changed on the disk since cannot be read then.
+   * A role that no search can start with (a file that could not be read, accessions that are not fetched) does not have it.
+   */
+  private async holdsInput({ paste, sources }: RoleDraft, input: InputSnapshot, parser: FastaParserKind): Promise<boolean> {
+    if (sources.length === 0 || accessionLines(paste) !== undefined) return false;
+    const read = sources.flatMap((source) => readBy(source, parser, sources.length === 1) ?? []);
+    if (read.length < sources.length) return false;
+    const searched = readSources(read);
+    // Nor can one start with every record left out, though they have as many bytes as an empty file.
+    if (read.every(isLeftOut)) return false;
+    // A file after one that the reader ends the input in is not read: the run did not have it.
+    if (searched.length < sources.length) return false;
+    // Sources joined have a line end between them where one has none at its end.
+    const size = searched.reduce((sum, source) => sum + sizeRead(source), 0);
+    if (input.bytes.length < size || input.bytes.length >= size + searched.length) return false;
+    const held = await ifReadable(async () => {
+      const revisionIds = await Promise.all(searched.map((source) => this.revisionFor(source)));
+      return (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256;
+    });
+    return held === true;
+  }
+
+  /** What of a role's FASTA none of `inputs`, those of the searches of the session, has, as the question names it. */
+  private async unsearchedSources({ paste, sources }: RoleDraft, inputs: readonly InputSnapshot[]): Promise<readonly string[]> {
+    const accessions = accessionLines(paste);
+    const parts = accessions === undefined ? [] : [counted(accessions.length, 'accession')];
+    for (const source of sources) {
+      if (source.origin === 'file') {
+        if (!(await this.isSearched(source, inputs))) parts.push(source.name);
+      } else if (paste.trim() !== '') parts.push(...(await unsearchedText(source, inputs)));
+    }
+    return parts;
+  }
+
+  /**
+   * Whether one of `inputs` has a file, or what the form reads of it (the user can open the file again for the records left out):
+   * a run read the file itself, under the reader of any program, or its input has the same text (a file opened again, one
+   * searched together with others, or the input that "Edit Search" gave back).
+   */
+  private async isSearched(source: DraftSource, inputs: readonly InputSnapshot[]): Promise<boolean> {
+    const read = readings(source);
+    const parts: Array<{ readonly id: string; readonly lengths: Float64Array }> = [];
+    for (const reading of read) {
+      const { revisionId, records } = reading.base!;
+      parts.push({ id: revisionId, lengths: records.lengths });
+      if (reading.excluded.length === 0 || includedCountOf(reading) === 0) continue;
+      const id = await ifReadable(() => this.revisionFor(reading));
+      if (id !== undefined) parts.push({ id, lengths: includedLengths(reading) });
+    }
+    if (inputs.some(({ revisionIds }) => parts.some(({ id }) => revisionIds.includes(id)))) return true;
+    for (const { id, lengths } of parts) {
+      // The file is read only where a run's input has as many records of the same lengths in a row.
+      const alike = inputs.filter((input) =>
+        lengths.length === 0 ? source.size <= input.bytes.length : hasRow(input.records.lengths, lengths),
+      );
+      if (alike.length === 0) continue;
+      const input = await ifReadable(() => this.deps.runInput([id]));
+      if (input === undefined) return false;
+      if (alike.some(({ bytes }) => recordsWithin(bytes, [input.bytes])[0])) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Lets the chosen database go for the one that a run searched, which its files are not here for: the form names it and asks
+   * for the folder or files again, as it does after a reload (`remembered`); one that a makeblastdb run made has none to choose.
+   */
+  private askForDatabase({ name, folder, madeBy }: DatabaseSnapshot): void {
+    this.clearSubjectDatabase();
+    if (madeBy !== undefined) return;
+    const remembered: RememberedDatabase = folder === undefined ? { name } : { name, folder };
+    this.deps.databaseMemory?.write('subject', remembered);
+    this.set({ database: this.subjectDatabaseWith({ remembered }) });
+  }
+
+  /** The same for the repeats database of a run. */
+  private askForFilteringDb({ name, folder, madeBy }: DatabaseSnapshot): void {
+    this.resetFilteringDbPick();
+    if (madeBy !== undefined) return;
+    const remembered: RememberedDatabase = folder === undefined ? { name } : { name, folder };
+    this.deps.databaseMemory?.write('filtering', remembered);
+    this.set({ filteringDb: Object.freeze({ remembered }) });
+  }
+
+  /** Settles once the validation of the argv has run and no input is being read. */
+  private async sourcesRead(): Promise<void> {
+    await this.validationSettled();
+    if (ROLES.some((role) => this.role(role).sources.some((source) => source.status === 'indexing'))) await this.idle();
+  }
+
   // --- submit -----------------------------------------------------------------------------
+
+  /**
+   * What another press of the form ("Edit Search", "Load settings") that LOSAT could not answer shows: the sentence of a press of
+   * Run LOSAT (`unansweredPress`). The form's check is the question when no other is left unanswered, so that the page says it
+   * too and the message can go once LOSAT answers the form (`SearchDraft.state.unavailable` undefined).
+   */
+  unavailablePress(error: Error): string {
+    const { message, validation } = unansweredPress(this.state.get(), error);
+    if (validation !== undefined) this.set({ validation });
+    return message.text;
+  }
 
   /** Freezes the draft into runs (one, or a group of separate searches) and starts them. */
   async submit(): Promise<SubmitResult> {
@@ -1640,7 +2095,9 @@ export class SearchDraft {
     try {
       let result: SubmitResult;
       try {
-        result = await this.prepareAndEnqueue();
+        const work = this.prepareAndEnqueue();
+        this.submission = work.catch(() => undefined);
+        result = await work;
       } catch (error) {
         if (isUnavailable(error)) {
           const press = unansweredPress(this.state.get(), error);
@@ -1686,26 +2143,27 @@ export class SearchDraft {
   }
 
   private async prepareAndEnqueue(): Promise<SubmitResult> {
+    // Settings that are on their way into the form, with a run's inputs, are what the user sees and searches.
+    await this.applying;
+    const accessions = () => ROLES.map((role) => this.accessionProblem(role)).find((problem) => problem !== undefined);
+    // Without words of the user's own the run is a search (only they can ask for the help or the version), and accessions
+    // that are not fetched end the press before it waits for an engine file (the review of line WPUB's DLSTALL, R1).
+    const { program: shown, extra: words } = this.state.get();
+    const unfetched = words[shown].trim() === '' ? accessions() : undefined;
+    if (unfetched !== undefined) return { ok: false, message: unfetched };
+    // What the engine could not answer while a part of LOSAT could not be loaded is asked again first: Run LOSAT was
+    // refused with "Reload the page" and asked nothing, also once the engine file downloaded again (the third review of
+    // line WQA's D1 and D2, M1, 2026-11-19). What is still on its way at the press is waited for and not asked twice: a
+    // download asks three times itself before it fails, and the press then says so (line WPUB, 2026-12-29).
+    void this.askAgain();
     // Run never fetches, nor waits for a fetch that is running (fetchAccessions). A run that prints the command line's
     // help or version reads no input (the engine's start says so, `prints`; line WQA's D14, 2026-11-20): it is read once the
     // validation of the draft's argv has answered (not `idle`, which waits for a fetch too), so that a word typed just before
     // Run, or taken out, decides as the engine's answer for the argv says (line WQA's D20 round 4, 2026-11-23).
     await this.validationSettled();
-    for (const role of ROLES) {
-      const problem = this.printsText() ? undefined : this.accessionProblem(role);
-      if (problem !== undefined) return { ok: false, message: problem };
-    }
-    // What the engine could not answer while a part of LOSAT could not be loaded is asked again first: Run LOSAT was
-    // refused with "Reload the page" and asked nothing, also once the engine file downloaded again (the third review of
-    // line WQA's D1 and D2, M1, 2026-11-19). A question still in flight at the press, which fails only after it, was not
-    // among those, and the next press then succeeded (its fourth review, L1): such a question is asked once more.
-    const failed = this.unavailableQuestions();
-    void this.askAgain();
+    const problem = this.printsText() ? undefined : accessions();
+    if (problem !== undefined) return { ok: false, message: problem };
     await this.idle();
-    if ([...this.unavailableQuestions()].some((question) => !failed.has(question))) {
-      void this.askAgain();
-      await this.idle();
-    }
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();
     for (const role of ROLES) {
@@ -1741,16 +2199,39 @@ export class SearchDraft {
     // The file of the argv's -conffile, which the engine's start named at the validation (idle).
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
+    const strategy = this.strategyFile(program)?.file;
 
     // Assemble local BLAST database metadata and read-only run directory files (WQA D12b + RG-D4 W2).
-    const activeFilterFiles = this.activeDatabaseFilterFiles(state);
-    const filterFileSnapshots: DatabaseFilterFileSnapshot[] = Object.entries(activeFilterFiles).map(([flag, file]) =>
-      Object.freeze({ flag, name: normalizeRunPath(file.name) ?? file.name, size: file.size }),
-    );
+    // The files of the options, the lists of its filters and the query's PSSM or alignment are read as they are on the disk
+    // now (`currentFile`).
+    const snapshotFiles = async (chosen: Readonly<Record<string, File>>) => {
+      const files: Record<string, File> = {};
+      const marks: OptionFileSnapshot[] = [];
+      for (const [flag, file] of Object.entries(chosen)) {
+        const now = (files[flag] = await currentFile(file));
+        marks.push(Object.freeze({ flag, ...(await markOf(now, this.deps.digest)) }));
+      }
+      return { files, marks };
+    };
+    let optionFiles: Awaited<ReturnType<typeof snapshotFiles>>;
+    let filterFiles: Awaited<ReturnType<typeof snapshotFiles>>;
+    let queryFileNow: File | undefined;
+    let queryFileMark: FileMark | undefined;
+    try {
+      optionFiles = await snapshotFiles(this.optionFiles(state));
+      filterFiles = await snapshotFiles(this.activeDatabaseFilterFiles(state));
+      if (querySource !== 'fasta' && queryFile.file !== undefined) {
+        queryFileNow = await currentFile(queryFile.file);
+        queryFileMark = await markOf(queryFileNow, this.deps.digest);
+      }
+    } catch (error) {
+      return { ok: false, message: failureText(error).message };
+    }
     const usesFilteringDb = program === 'blastn' && parameters.some(([flag]) => flag === FILTERING_DB_FLAG);
     let assembled: AssembledSearchDirectory;
     try {
-      assembled = this.assembleRunDirectory(state, activeFilterFiles, usesFilteringDb);
+      const current = queryFileNow === undefined ? state : { ...state, queryFile: { ...queryFile, file: queryFileNow } };
+      assembled = this.assembleRunDirectory(current, optionFiles.files, filterFiles.files, usesFilteringDb);
     } catch (error) {
       return { ok: false, message: failureText(error).message };
     }
@@ -1764,10 +2245,11 @@ export class SearchDraft {
         kind: programById(program).subject,
         fileCount: database.discovery.files.length,
         totalBytes: database.discovery.totalBytes,
+        files: databaseMarks(database.discovery),
         taxdb: tax.taxdb,
         sqlite: tax.sqlite,
         ...(assembled.blastdbEnv === undefined ? {} : { blastdbEnv: assembled.blastdbEnv }),
-        ...(filterFileSnapshots.length === 0 ? {} : { filterFiles: Object.freeze(filterFileSnapshots) }),
+        ...(filterFiles.marks.length === 0 ? {} : { filterFiles: Object.freeze(filterFiles.marks) }),
         ...(database.madeBy === undefined ? {} : { madeBy: database.madeBy }),
       });
       this.rememberDb('subject', database);
@@ -1781,6 +2263,7 @@ export class SearchDraft {
         kind: 'nucleotide' as const,
         fileCount: filteringDb.discovery.files.length,
         totalBytes: filteringDb.discovery.totalBytes,
+        files: databaseMarks(filteringDb.discovery),
         taxdb: fTax.taxdb,
         sqlite: fTax.sqlite,
         ...(filteringDb.madeBy === undefined ? {} : { madeBy: filteringDb.madeBy }),
@@ -1789,26 +2272,24 @@ export class SearchDraft {
     }
 
     let queryFileSnapshot: QueryFileSnapshot | undefined;
-    if (querySource !== 'fasta' && queryFile.file !== undefined) {
-      const name = normalizeRunPath(queryFile.file.name);
-      if (name === undefined) return { ok: false, message: `Invalid file name: "${queryFile.file.name}".` };
-      queryFileSnapshot = Object.freeze({
-        flag: querySource === 'pssm' ? ('-in_pssm' as const) : ('-in_msa' as const),
-        name,
-        size: queryFile.file.size,
-      });
+    if (querySource !== 'fasta' && queryFileMark !== undefined) {
+      const name = normalizeRunPath(queryFileMark.name);
+      if (name === undefined) return { ok: false, message: `Invalid file name: "${queryFileMark.name}".` };
+      queryFileSnapshot = Object.freeze({ flag: querySource === 'pssm' ? ('-in_pssm' as const) : ('-in_msa' as const), ...queryFileMark, name });
     }
 
     const common = {
       program,
       ...(filteringSnapshot === undefined ? {} : { filteringDb: filteringSnapshot }),
       ...(runFiles.length === 0 ? {} : { files: runFiles }),
+      ...(optionFiles.marks.length === 0 ? {} : { optionFiles: Object.freeze(optionFiles.marks) }),
       parameters,
       ...(extra.length === 0 ? {} : { extra }),
       requestedThreads: threads,
       ...(windowMasker === undefined ? {} : { windowMasker }),
       ...(kept === undefined ? {} : { windowMaskerOrigin: kept.origin }),
       ...(conffile === undefined ? {} : { conffile }),
+      ...(strategy === undefined ? {} : { strategy }),
       ...(title.trim() === '' ? {} : { title }),
     };
 
@@ -1883,6 +2364,7 @@ export class SearchDraft {
     }
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
+    const strategy = this.strategyFile(program)?.file;
     return this.queue([
       {
         program,
@@ -1892,6 +2374,7 @@ export class SearchDraft {
         ...(extra.length === 0 ? {} : { extra }),
         requestedThreads: threads,
         ...(conffile === undefined ? {} : { conffile }),
+        ...(strategy === undefined ? {} : { strategy }),
         ...(title.trim() === '' ? {} : { title }),
       },
     ]);
@@ -1923,6 +2406,8 @@ export class SearchDraft {
     if (subjectSource === 'database') {
       const mask = dbMaskState(database.filterValues);
       if (mask.mode !== 'none' && mask.value.trim() === '') return dbMaskMissingMessage(mask.mode);
+      const [asked] = this.askedFilterFiles();
+      if (asked !== undefined) return `Choose the file ${asked[1]} again (${asked[0]}).`;
     }
     if (wmTaxidConflict && validation.state !== 'invalid') return windowMaskerTaxidConflictMessage(taxidBlockers);
     for (const section of describedSections(programById(program), description?.parameters)) {
@@ -1957,11 +2442,37 @@ export class SearchDraft {
     const usesFilteringDb =
       program === 'blastn' && typeof values.blastn[FILTERING_DB_FLAG] === 'string' && values.blastn[FILTERING_DB_FLAG] !== '';
     try {
-      this.assembleRunDirectory(state, this.activeDatabaseFilterFiles(state), usesFilteringDb);
+      this.assembleRunDirectory(state, this.optionFiles(state), this.activeDatabaseFilterFiles(state), usesFilteringDb);
     } catch (error) {
       return failureText(error).message;
     }
     return undefined;
+  }
+
+  /** The filter list files to choose again (`filterFilesAsked`) whose options the program has. */
+  private askedFilterFiles(): ReadonlyArray<readonly [string, string]> {
+    const { database, description } = this.state.get();
+    const has = (flag: string) => description === undefined || description.parameters.some((option) => option.flag === flag);
+    return Object.entries(database.filterFilesAsked ?? {}).filter(([flag]) => has(flag));
+  }
+
+  /**
+   * The chosen files of the program's options of the kind `file` that the run reads from its directory
+   * (PSIBLAST's `-phi_pattern`), by flag: those whose box is checked with a file. The WindowMasker
+   * counts reach the run by their own path (the request's `windowMasker`).
+   */
+  private optionFiles(state: DraftState): Readonly<Record<string, File>> {
+    const { program, values, files, description } = state;
+    const chosen: Record<string, File> = {};
+    for (const section of describedSections(programById(program), description?.parameters)) {
+      for (const field of section.fields) {
+        if (field.kind !== 'file' || field.flag === WINDOW_MASKER_FLAG) continue;
+        const file = files[program][field.flag];
+        const value = values[program][field.flag];
+        if (file !== undefined && typeof value === 'string' && value !== '') chosen[field.flag] = file;
+      }
+    }
+    return chosen;
   }
 
   private activeDatabaseFilterFiles(state: DraftState): Readonly<Record<string, File>> {
@@ -1978,6 +2489,7 @@ export class SearchDraft {
 
   private assembleRunDirectory(
     state: DraftState,
+    optionFiles: Readonly<Record<string, File>>,
     activeFilterFiles: Readonly<Record<string, File>>,
     usesFilteringDb: boolean,
   ): AssembledSearchDirectory {
@@ -1992,6 +2504,7 @@ export class SearchDraft {
       ...(usesFilteringDb && filteringDb.discovery !== undefined && filteringDb.selected !== undefined
         ? { filteringDb: { discovery: filteringDb.discovery, selectedName: filteringDb.selected } }
         : {}),
+      optionFiles,
       ...(querySource !== 'fasta' && queryFile.file !== undefined ? { queryFile: queryFile.file } : {}),
     });
   }
@@ -2076,7 +2589,7 @@ export class SearchDraft {
         return { message, short: message };
       }
     }
-    if (draft.sources.every((source) => includedOf(source).length === 0 && (source.base?.records.length ?? 0) > 0)) {
+    if (draft.sources.every(isLeftOut)) {
       const message = `Every ${title} record is excluded.`;
       return { message, short: message };
     }
@@ -2124,9 +2637,7 @@ export class SearchDraft {
     const usable = draft.sources.filter((source) => source.status === 'ready');
     if (draft.mode === 'separate' && usable.length > 1) {
       // A source whose records are all excluded has nothing to search alone.
-      return usable
-        .filter((source) => includedOf(source).length > 0 || (source.base?.records.length ?? 0) === 0)
-        .map((source) => [source]);
+      return usable.filter((source) => !isLeftOut(source)).map((source) => [source]);
     }
     return usable.length === 0 ? [] : [usable];
   }
@@ -2135,9 +2646,11 @@ export class SearchDraft {
    * An input of a run, from its sources: the user's file name where it is the user's file as given, otherwise (it is a file that
    * LOSAT makes) what it is made of, and the revisions. The name of a made input is the run's, given by the coordinator. What it
    * is made of is made here, when the run is resolved, not when the runs are counted (runCount): it reads the record tables.
+   * The revisions are those that the run reads (readSources): what an input has is asked of them ("Edit Search").
    */
   private async resolveGroup(sources: readonly DraftSource[]) {
-    const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
+    const read = readSources(sources);
+    const revisionIds = await Promise.all(read.map((source) => this.revisionFor(source)));
     const from = fromOf(sources);
     if (from !== undefined) return { revisionIds, from };
     // The source of a compressed file has the name that it has decompressed (addSource).
@@ -2225,11 +2738,6 @@ export class SearchDraft {
       }),
     );
     return [...formQuestions(state), ...sources];
-  }
-
-  /** The questions that LOSAT could not answer and that are not asked again yet. */
-  private unavailableQuestions(): Set<string> {
-    return new Set(this.questions(this.state.get()).flatMap(({ key, unavailable }) => (unavailable === undefined ? [] : [key])));
   }
 
   /**
@@ -2361,6 +2869,7 @@ export class SearchDraft {
     const started = this.deps.now();
     // Kept for a source that cannot be read too: a byte order mark says why.
     let lead: InputLead | undefined;
+    let unavailable = false;
     try {
       // The source is added once: its other kind's index reads the same data (no second inflation of a .gz).
       // A compressed file is scanned while it is inflated; indexSource then answers at once.
@@ -2395,10 +2904,13 @@ export class SearchDraft {
       this.recheckReaderErrors(role, key);
       void this.askAgain();
     } catch (error) {
+      // Also of a read that a newer one took the place of: it schedules no check (`finally`).
+      unavailable = isUnavailable(error);
       if (!current()) return;
       const tooLarge = isInputTooLarge(error);
       const overLimit = isInputOverLimit(error);
-      if (!overLimit && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
+      // Nor is a source read again for another reader here: askAgain reads it with the reader then in force.
+      if (!overLimit && !unavailable && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       if (tooLarge) {
         // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
         // the card says what it is.
@@ -2410,7 +2922,7 @@ export class SearchDraft {
         ...source,
         status: 'failed',
         error: tooLarge ? tooLargeText(error, role, lead) : failureText(error).message,
-        ...(isUnavailable(error) ? { unavailable: true } : {}),
+        ...(unavailable ? { unavailable: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(overLimit ? { overLimit: true } : {}),
         ...(lead === undefined ? {} : { lead }),
@@ -2418,7 +2930,9 @@ export class SearchDraft {
     } finally {
       if (this.reads.get(task) === stop) this.reads.delete(task);
       this.refs.release(holder);
-      this.scheduleValidation();
+      // Not after a source that LOSAT could not read: the check would download the engine file once more, and one follows the
+      // next index, without which no run starts.
+      if (!unavailable) this.scheduleValidation();
     }
   }
 
@@ -2479,7 +2993,7 @@ export class SearchDraft {
     if (source?.status !== 'ready' || source.base === undefined) return;
     // An input whose reading ends with the reader's error is checked whatever it includes: its run
     // input keeps the error (line WQA's D10, 2026-11-19).
-    if (includedOf(source).length === 0 && source.base.readerError === undefined) {
+    if (includedCountOf(source) === 0 && source.base.readerError === undefined) {
       this.updateSource(role, key, (s) => ({ ...s, check: { state: 'ok', records: 0 } }));
       return;
     }
@@ -2600,11 +3114,21 @@ export class SearchDraft {
     }
   }
 
+  /**
+   * A validation that waited for one which a part of LOSAT was unavailable for ends as that one did, and asks nothing: the
+   * part would be downloaded once more, up to 90 s, for a question that waited for the download that failed.
+   */
   private validateInTurn(): Promise<void> {
     const generation = this.generations.get('validate');
-    const turn = this.validationTurn.then(() => (this.generations.get('validate') === generation ? this.validate() : undefined));
+    const waits = this.validationsOpen++ > 0;
+    const turn = this.validationTurn
+      .then((failed) => {
+        const before = waits ? failed : undefined;
+        return this.generations.get('validate') === generation ? this.validate(before) : before;
+      })
+      .finally(() => this.validationsOpen--);
     this.validationTurn = turn.catch(() => undefined);
-    return turn;
+    return turn.then(() => undefined);
   }
 
   /** The program and the words of the Additional options as one key; undefined where they cannot be read (an unclosed quote, a word that the form sets). */
@@ -2643,7 +3167,8 @@ export class SearchDraft {
     });
   }
 
-  private async validate(): Promise<void> {
+  /** Validates the draft; `failed`: why LOSAT could not answer the validation that this one waited for. Gives the same for the next one. */
+  private async validate(failed: UnavailableError | undefined): Promise<UnavailableError | undefined> {
     const generation = this.generations.get('validate');
     const extraKey = this.extraKey();
     const state = this.state.get();
@@ -2660,12 +3185,14 @@ export class SearchDraft {
       // No argv, so no start of one: the -conffile row goes with the words that named the file, and the words print nothing.
       if (extraKey !== undefined) this.noteStart(extraKey, null);
       this.set({ validation: { state: 'invalid', message: failureText(error).message }, start: undefined });
-      return;
+      return failed;
     }
     this.set({ validation: { state: 'checking' } });
+    let unavailable: UnavailableError | undefined;
     let validation: Validation;
     let start: StartInfo | undefined;
-    let registry: ChosenRegistryFile | undefined;
+    let registry: ChosenFile | undefined;
+    let strategy: ChosenFile | undefined;
     // The reader settings of the argv's run, where the engine read them.
     let dataLoaders: boolean | undefined;
     let parseDeflines: boolean | undefined;
@@ -2676,11 +3203,12 @@ export class SearchDraft {
       // reads, under which the chosen file is checked. An argv that it cannot start (a program that
       // ABI v2 does not run) has the engine's message, as validate gives it.
       // The answer that `askStart` asked for the same argv, if it did: one start of the engine per argv.
+      if (failed !== undefined) throw failed;
       const started = await this.answers.start(argv);
       answered = true;
       if (extraKey !== undefined) this.noteStart(extraKey, started.ok ? started.start.prints : null);
       // A newer change came meanwhile: its validation follows, and this one reads no file.
-      if (this.generations.get('validate') !== generation) return;
+      if (this.generations.get('validate') !== generation) return undefined;
       if (refusal !== undefined && !(started.ok && started.start.prints !== null)) {
         validation = { state: 'invalid', message: refusal };
       } else if (!started.ok) {
@@ -2688,7 +3216,8 @@ export class SearchDraft {
       } else {
         start = started.start;
         registry = this.registryFile(program, start);
-        const result = await this.deps.engine.validate(argv, registry);
+        strategy = this.strategyFile(program);
+        const result = await this.deps.engine.validate(argv, registry, strategy);
         validation = result.ok ? { state: 'ok' } : { state: 'invalid', message: result.message };
         // Also from a refused argv whose registry the engine read (line WQA's D13 round 3, L1): the setting does not depend
         // on the option that it refuses.
@@ -2696,25 +3225,42 @@ export class SearchDraft {
         if (result.parseDeflines !== undefined) parseDeflines = result.parseDeflines;
       }
     } catch (error) {
-      // The chosen file changed or went after it was chosen: the browser no longer reads it.
-      const message =
-        registry !== undefined && isFileReadError(error) ? unreadableConffile(registry.name, registry.file.name, error) : failureText(error).message;
+      // The chosen file changed or went after it was chosen: the browser no longer reads it. Of two, the one that it refuses is named.
+      const message = isFileReadError(error) ? await this.unreadable(registry, strategy, error) : failureText(error).message;
       // A part of LOSAT that could not be loaded is not a refusal of the options (line WQA's sweep, D1).
-      validation = isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message };
+      if (isUnavailable(error)) unavailable = error;
+      validation = unavailable !== undefined ? { state: 'unavailable', message } : { state: 'invalid', message };
     }
-    if (this.generations.get('validate') !== generation) return;
+    if (this.generations.get('validate') !== generation) return unavailable;
     this.validArgv = validation.state === 'ok' ? argv : undefined;
     this.set({ validation, start });
     this.setReaderSettings(dataLoaders, parseDeflines);
     this.prepareEngine();
     if (answered) void this.askOptionsAgain();
+    return unavailable;
   }
 
   /** The registry file of the argv's `-conffile`: the chosen file under the argv's name (`registryName`); undefined without either. */
-  private registryFile(program: ProgramId, start: StartInfo): ChosenRegistryFile | undefined {
+  private registryFile(program: ProgramId, start: StartInfo): ChosenFile | undefined {
     const name = registryName(start);
     const file = this.state.get().conffiles[program];
     return name === undefined || file === undefined ? undefined : { name, file };
+  }
+
+  /** The search strategy file of the words' `-import_search_strategy`: the chosen file under the name that they give; undefined without either. */
+  private strategyFile(program: ProgramId): ChosenFile | undefined {
+    const name = strategyNameOf(this.state.get().extra[program]);
+    const file = this.state.get().strategies[program];
+    return name === undefined || file === undefined ? undefined : { name, file };
+  }
+
+  /** What to say of the file, of the two that a validation was given, that the browser no longer reads. */
+  private async unreadable(registry: ChosenFile | undefined, strategy: ChosenFile | undefined, error: unknown): Promise<string> {
+    const reads = async (file: File): Promise<boolean> => file.slice(0, 1).arrayBuffer().then(() => true, () => false);
+    if (registry !== undefined && (strategy === undefined || !(await reads(registry.file)))) {
+      return unreadableFile(CONFFILE_FLAG, registry.name, registry.file.name, error);
+    }
+    return strategy === undefined ? failureText(error).message : unreadableFile(STRATEGY_FLAG, strategy.name, strategy.file.name, error);
   }
 
   /**
@@ -2786,6 +3332,18 @@ export class SearchDraft {
   private track(work: Promise<unknown>): void {
     this.pending.add(work);
     void work.finally(() => this.pending.delete(work));
+  }
+
+  /** The reading of a database's folder or files, for which settings wait (`databasesRead`). */
+  private trackScan(work: Promise<void>): Promise<void> {
+    this.track(work);
+    this.databaseScans.add(work);
+    return work.finally(() => this.databaseScans.delete(work));
+  }
+
+  /** Settles once no database's folder or files are being read. */
+  private async databasesRead(): Promise<void> {
+    while (this.databaseScans.size > 0) await Promise.all(this.databaseScans);
   }
 
   private role(role: InputRole): RoleDraft {
@@ -2882,8 +3440,8 @@ function fetchProblem(result: Exclude<FetchResult, { ok: true }>, source: FetchS
   }
 }
 
-/** The registry file of a validation: the File chosen for `-conffile`, under the argv's name. */
-interface ChosenRegistryFile extends RegistryFile {
+/** A named file of a validation: the File chosen for `-conffile` or `-import_search_strategy`, under the argv's name. */
+interface ChosenFile extends RegistryFile {
   readonly file: File;
 }
 
@@ -2917,6 +3475,131 @@ export function holdsInputs(state: DraftState): boolean {
   );
 }
 
+/** What of the form "Edit Search" may replace, each part by its identity: another text, file, selection or database is another part. */
+function inputsOf({ query, subject, queryFile, database }: DraftState): readonly unknown[] {
+  return [...fastaOf(query), ...fastaOf(subject), queryFile.file, database.discovery, database.selected];
+}
+
+/** The same for the FASTA of one role. */
+function fastaOf({ paste, sources }: RoleDraft): readonly unknown[] {
+  return [paste, sources.length, ...sources.flatMap((source) => [source.file, source.excludedKeys])];
+}
+
+const isSame = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((part, i) => part === b[i]);
+
+/**
+ * The FASTA of a run as a file under the name that the run shows: the bytes that the run read, without the records that it left
+ * out. A run that read a compressed file keeps it inflated, so the file has the name without the suffix that would have it
+ * inflated again.
+ */
+function inputFile({ bytes, name, plainName }: InputSnapshot): File {
+  // The data layer gave the bytes in an ArrayBuffer of their own (never a shared one); the File is the browser's, no copy here.
+  return new File([bytes as Uint8Array<ArrayBuffer>], plainName ?? name);
+}
+
+/** What `read` gives; undefined where the input cannot be read. A part of LOSAT that failed says nothing about the input: rejects. */
+async function ifReadable<T>(read: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (error) {
+    if (isUnavailable(error)) throw error;
+    return undefined;
+  }
+}
+
+/** The source under each reader that has read it, the form's own first, with the records that are left out of it. */
+function readings(source: DraftSource): readonly DraftSource[] {
+  const others = Object.values(source.tables ?? {}).map(({ base }) => ({
+    ...source,
+    parser: base.parser,
+    base,
+    excluded: excludedIndicesFor(base.records, source.excludedKeys),
+  }));
+  return source.base === undefined ? others : [source, ...others];
+}
+
+/**
+ * The source as the reader `parser` reads it. Where that reader has not read it, its reading by the other one does if a search
+ * reads the same of both: no record is left out, and it is `alone` or read to its end.
+ */
+function readBy(source: DraftSource, parser: FastaParserKind, alone: boolean): DraftSource | undefined {
+  const own = readings(source).find(({ base }) => base!.parser === parser);
+  if (own !== undefined) return own;
+  return source.status === 'ready' && source.excludedKeys.size === 0 && (alone || !endsInput(source.base)) ? source : undefined;
+}
+
+/** The lengths of the records of a source that are not left out, in order. */
+function includedLengths(source: DraftSource): Float64Array {
+  const { records } = source.base!;
+  const lengths = new Float64Array(includedCountOf(source));
+  let at = 0;
+  forEachIncluded(records, source.excluded, (i) => (lengths[at++] = records.lengths[i]!));
+  return lengths;
+}
+
+/** The bytes that a run reads of a source: the whole file, or its records that are not left out and what the reader's error ends it with. */
+function sizeRead(source: DraftSource): number {
+  if (source.excluded.length === 0) return source.size;
+  const stop = source.base?.readerError?.offset ?? source.size;
+  let size = source.size - stop;
+  const { records } = source.base!;
+  forEachIncluded(records, source.excluded, (i) => (size += records.endOffsets[i]! - records.headerOffsets[i]!));
+  return size;
+}
+
+/**
+ * What of a pasted or fetched text none of `inputs` has, as the question names it: its records, also those that are left out,
+ * as the text is nowhere else. Nothing where they have all of it.
+ */
+async function unsearchedText(source: DraftSource, inputs: readonly InputSnapshot[]): Promise<readonly string[]> {
+  const text = new Uint8Array(await source.file.arrayBuffer());
+  const table = readings(source)[0]?.base;
+  const records: Uint8Array[] = [];
+  if (table !== undefined) {
+    const { count, headerOffsets, endOffsets } = table.records;
+    for (let i = 0; i < count; i++) records.push(text.subarray(headerOffsets[i]!, endOffsets[i]!));
+  }
+  let left = [...records, ...(table?.readerError === undefined ? [] : [text.subarray(table.readerError.offset)])];
+  for (const { bytes } of inputs) {
+    const [whole, ...held] = recordsWithin(bytes, [text, ...left]);
+    if (whole) return [];
+    left = left.filter((_, i) => !held[i]);
+    if (left.length === 0 && records.length > 0) return [];
+  }
+  return [records.length === 0 ? 'pasted text' : counted(left.length, 'pasted sequence')];
+}
+
+function unsearchedDatabase({ database: pick }: DraftState, runs: readonly RunSnapshot[]): readonly string[] {
+  // One that a makeblastdb run made is still that run's.
+  if (pick.discovery === undefined || pick.selected === undefined || pick.madeBy !== undefined) return [];
+  return runs.some(({ database }) => database !== undefined && isRunDatabase(pick, database)) ? [] : [`database ${pick.selected}`];
+}
+
+/** What the form has chosen for the options that take a file or a database, by option; none for an option that has none. */
+export function chosenFor({ program, values, files, conffiles, strategies, querySource, queryFile, database, filteringDb }: DraftState): Readonly<Record<string, unknown>> {
+  return {
+    ...files[program],
+    [WINDOW_MASKER_TAXID_FLAG]: parseTaxid(String(values[program][WINDOW_MASKER_TAXID_FLAG] ?? '')),
+    ...database.filterFiles,
+    [CONFFILE_FLAG]: conffiles[program],
+    [STRATEGY_FLAG]: strategies[program],
+    ...(querySource === 'fasta' ? {} : { [querySource === 'pssm' ? '-in_pssm' : '-in_msa']: queryFile.file }),
+    [DB_FLAG]: database.selected === undefined ? undefined : database.discovery,
+    [FILTERING_DB_FLAG]: filteringDb.selected === undefined ? undefined : filteringDb.discovery,
+  };
+}
+
+/** The options that got a file, a database or a taxonomy ID between two states of the form, or another one. */
+export function givenOptions(before: DraftState, now: DraftState): readonly string[] {
+  const had = chosenFor(before);
+  return Object.entries(chosenFor(now)).flatMap(([option, chosen]) => (chosen !== undefined && chosen !== had[option] ? [option] : []));
+}
+
+/** Whether the form has the PSSM, the alignment or the database of a role, or searches FASTA for it. */
+export function hasInput({ querySource, queryFile, subjectSource, database }: DraftState, role: InputRole): boolean {
+  return role === 'query' ? querySource === 'fasta' || queryFile.file !== undefined : subjectSource === 'fasta' || database.selected !== undefined;
+}
+
 /**
  * Whether the form has options, words in Additional options or a Job Title that differ from those of a new form, in any
  * program; of a program that is not shown, any value set counts, as the draft's state has no defaults of it.
@@ -2928,7 +3611,7 @@ export function holdsOptions(state: DraftState): boolean {
     threads !== 'auto' ||
     queryFile.msaMasterIdx.trim() !== '' ||
     queryFile.ignoreMsaMaster ||
-    Object.keys(database.filterValues).length + Object.keys(database.filterFiles).length > 0 ||
+    Object.keys({ ...database.filterValues, ...database.filterFiles, ...database.filterFilesAsked }).length > 0 ||
     PROGRAMS.some((each) => extra[each.id].trim() !== '' || changedFields(each, values[each.id], each.id === program ? description?.parameters : undefined) > 0)
   );
 }
@@ -2941,9 +3624,21 @@ function withoutReadPercent(source: DraftSource): DraftSource {
   return next;
 }
 
-/** The included records of a ready source. */
-export function includedOf(source: DraftSource): readonly DatasetRecord[] {
-  return source.base === undefined ? [] : includedRecords({ ...source.base, excluded: source.excluded });
+/** The number of included records of a ready source. */
+export function includedCountOf(source: DraftSource): number {
+  return source.base === undefined ? 0 : includedCount(source.base.records, source.excluded);
+}
+
+/** The `n`-th (from 0) included record of a ready source, if it has one. */
+export function includedRecordOf(source: DraftSource, n: number): DatasetRecord | undefined {
+  if (source.base === undefined) return undefined;
+  const index = includedIndex(source.base.records, source.excluded, n);
+  return index === undefined ? undefined : tableRecord(source.base.records, index);
+}
+
+/** Whether the source has records and none of them is included. */
+function isLeftOut(source: DraftSource): boolean {
+  return includedCountOf(source) === 0 && (source.base?.records.count ?? 0) > 0;
 }
 
 /**
@@ -2953,7 +3648,7 @@ export function includedOf(source: DraftSource): readonly DatasetRecord[] {
  */
 function combinedSources(sources: readonly DraftSource[]): readonly DraftSource[] {
   return readSources(sources.filter((source) => source.status === 'ready')).filter(
-    (source) => includedOf(source).length > 0 || endsInput(source.base),
+    (source) => includedCountOf(source) > 0 || endsInput(source.base),
   );
 }
 
@@ -2979,7 +3674,7 @@ function readSources(sources: readonly DraftSource[]): readonly DraftSource[] {
 
 /** Whether what a run reads of a source starts without a defline (review M2, 2026-11-20). */
 function startsWithoutDefline(source: DraftSource): boolean {
-  const first = includedOf(source)[0];
+  const first = includedRecordOf(source, 0);
   return first !== undefined ? first.sequence_offset === 0 : source.base?.readerError?.defline === false;
 }
 
@@ -2994,7 +3689,7 @@ export function cannotFollow(sources: readonly DraftSource[], source: DraftSourc
 
 /** What a source that cannot follow another input starts with (`cannotFollow`), after its name. */
 export function cannotFollowText(source: DraftSource): string {
-  return includedOf(source).length > 0
+  return includedCountOf(source) > 0
     ? 'starts with a sequence without a defline (">"), which cannot follow another input.'
     : 'starts with a line that is not a defline (">"), which cannot follow another input. Correct that line or remove this input.';
 }
@@ -3028,10 +3723,9 @@ export function queryEndBefore(sources: readonly DraftSource[], source: DraftSou
 export function noSequenceOf(source: DraftSource): 'none' | 'excluded' | undefined {
   if (source.status !== 'ready' || source.base === undefined) return undefined;
   const { records } = source.base;
-  if (records.length === 0) return 'none';
-  const included = includedOf(source);
-  if (included.length === 0 || included.some((record) => record.length > 0)) return undefined;
-  return records.some((record) => record.length > 0) ? 'excluded' : 'none';
+  if (records.count === 0) return 'none';
+  if (includedCountOf(source) === 0 || includesLetters(records, source.excluded)) return undefined;
+  return hasLetters(records) ? 'excluded' : 'none';
 }
 
 /**
@@ -3057,7 +3751,7 @@ export function subjectForDatabase(state: DraftState): SubjectForDatabase | unde
       (sources.length === 1 && source.lead === undefined && source.check?.state === 'error' && source.check.tooLarge === true)) &&
     noSequenceOf(source) === undefined &&
     !(mode === 'combined' && cannotFollow(sources, source));
-  if (!sources.every(accepted) || !sources.some((source) => includedOf(source).some((record) => record.length > 0))) return undefined;
+  if (!sources.every(accepted) || !sources.some((source) => source.base !== undefined && includesLetters(source.base.records, source.excluded))) return undefined;
   return {
     kind: programById(state.program).subject,
     sources: sources.map((source) => ({
@@ -3107,7 +3801,7 @@ function fromOf(sources: readonly DraftSource[]): readonly InputPart[] | undefin
   return readSources(sources).map((source) => ({
     // The user's file by its own name (a compressed file by the name that the user gave), pasted text as such.
     name: source.origin === 'paste' ? 'pasted text' : source.file.name,
-    records: includedOf(source).length,
+    records: includedCountOf(source),
     leftOut: leftOutIdsOf(source),
     leftOutCount: source.excluded.length,
   }));
@@ -3118,19 +3812,20 @@ function fromOf(sources: readonly DraftSource[]): readonly InputPart[] | undefin
  * file (`record 3`), a record whose ID another record has too by its place (`r1 (#2)`, the number of the card's list).
  */
 function leftOutIdsOf(source: DraftSource): readonly string[] {
-  const table = source.base?.records ?? [];
+  const table = source.base?.records;
+  if (table === undefined) return [];
   const named = source.excluded.slice(0, MOST_LEFT_OUT_IDS);
-  // How many records have the ID of each, in one pass over the table.
-  const counts = new Map<string, number>(named.map((index) => [table[index]?.id ?? '', 0]));
-  for (const record of table) {
-    const count = counts.get(record.id);
-    if (count !== undefined) counts.set(record.id, count + 1);
-  }
+  const shared = named.length === 0 ? undefined : duplicateMarks(table);
   return named.map((index) => {
-    const id = table[index]?.id ?? '';
+    const id = index < table.count ? recordId(table, index) : '';
     if (id === '') return `record ${index + 1}`;
-    return (counts.get(id) ?? 0) > 1 ? `${id} (#${index + 1})` : id;
+    return shared![index] === 1 ? `${id} (#${index + 1})` : id;
   });
+}
+
+/** "1 accession", "1,200 pasted sequences". */
+function counted(count: number, noun: string): string {
+  return `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 function describeSource(source: DraftSource): string {
@@ -3138,13 +3833,13 @@ function describeSource(source: DraftSource): string {
 }
 
 /** The engine's verdict, with the record its message names mapped to the record table. */
-function toSourceCheck(check: InputCheck, source: DraftSource): SourceCheck {
+function toSourceCheck(check: InputVerdict, source: DraftSource): SourceCheck {
   if (check.ok) {
     const { readerError } = check;
-    return { state: 'ok', records: check.records.length, ...(readerError === undefined ? {} : { readerError }) };
+    return { state: 'ok', records: check.records, ...(readerError === undefined ? {} : { readerError }) };
   }
   const match = RECORD_IN_MESSAGE.exec(check.message);
-  const record = match === null ? undefined : includedOf(source)[Number(match[1]) - 1];
+  const record = match === null ? undefined : includedRecordOf(source, Number(match[1]) - 1);
   return { state: 'refused', message: check.message, ...(record === undefined ? {} : { record: record.index }) };
 }
 

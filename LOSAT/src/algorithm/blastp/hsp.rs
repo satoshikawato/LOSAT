@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 
 use crate::common::{evalue_comp, GapEditOp, Hit};
+use crate::core::blast_hits::has_seqalign;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 #[derive(Debug, Clone)]
@@ -705,20 +706,55 @@ pub(crate) fn sort_hsplist_by_evalue<H: HitListHsp>(list: &mut BlastpHspList<H>)
 // ScoreCompareHSPs order here, the smaller subject offset first. An HSP of score 0 (kept by a
 // very large -evalue) is in no report, and a subject with only such HSPs has none (blastp's hit
 // list was already cut to -max_target_seqs; psiblast's is cut afterwards, `psiblast_hits_found`).
-pub(crate) fn hit_list_to_seqalign_order(hit_list: &mut BlastpHitList) {
+/// `left` gets the place and the subject (`oid`) of each list that leaves.
+pub(crate) fn hit_list_to_seqalign_order(
+    hit_list: &mut BlastpHitList,
+    mut left: impl FnMut(usize, u32),
+) {
     let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-    let mut kept: Vec<_> = hit_list
+    let mut any_left = false;
+    for hsp_list in &mut hit_list.hsplist_array[..count] {
+        sort_hsplist_by_evalue(hsp_list);
+        hsp_list.hsps.retain(|hsp| has_seqalign(hsp.raw_score));
+        any_left |= hsp_list.hsps.is_empty();
+    }
+    hit_list.hsplist_count = count;
+    if any_left {
+        let mut place = 0;
+        hit_list.hsplist_array.retain(|hsp_list| {
+            let leaves = place < count && hsp_list.hsps.is_empty();
+            if leaves {
+                left(place, hsp_list.oid);
+                hit_list.hsplist_count -= 1;
+            }
+            place += 1;
+            !leaves
+        });
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582
+/// Whether a subject's HSP list has a Seq-align (`core::blast_hits::has_seqalign`).
+pub(crate) fn list_has_seqalign(hsp_list: &BlastpHspList) -> bool {
+    hsp_list.hsps.iter().any(|hsp| has_seqalign(hsp.raw_score))
+}
+
+/// [`hit_list_to_seqalign_order`] of one volume's list, before the merge of the volumes
+/// (`rps_search::volumes::merge_volume`): a subject whose HSPs all have score 0 stays, in its
+/// place, for NCBI reads its id there (its title's posts, its reader error), and leaves with the
+/// merged list's Seq-aligns.
+pub(crate) fn hit_list_to_seqalign_reads(hit_list: &mut BlastpHitList) {
+    hit_list.hsplist_array.truncate(hit_list.hsplist_count);
+    for hsp_list in &mut hit_list.hsplist_array {
+        sort_hsplist_by_evalue(hsp_list);
+        if list_has_seqalign(hsp_list) {
+            hsp_list.hsps.retain(|hsp| has_seqalign(hsp.raw_score));
+        }
+    }
+    hit_list
         .hsplist_array
-        .drain(..count)
-        .filter_map(|mut hsp_list| {
-            sort_hsplist_by_evalue(&mut hsp_list);
-            hsp_list.hsps.retain(|hsp| hsp.raw_score != 0);
-            (!hsp_list.hsps.is_empty()).then_some(hsp_list)
-        })
-        .collect();
-    hit_list.hsplist_count = kept.len();
-    kept.append(&mut hit_list.hsplist_array);
-    hit_list.hsplist_array = kept;
+        .retain(|hsp_list| !hsp_list.hsps.is_empty());
+    hit_list.hsplist_count = hit_list.hsplist_array.len();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
@@ -830,16 +866,20 @@ fn create_hsplist_heap<H: HitListHsp>(lists: &mut [BlastpHspList<H>]) {
 
 impl BlastCompoHeap {
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:414-424
+    /// An empty heap in its list form. NCBI's `BlastCompo_HeapInitialize` allocates the list's
+    /// records at once (one more than the smaller of 100 and the threshold); LOSAT allocates the
+    /// same records at the heap's first insert (`insert`), so that a heap no match enters holds no
+    /// memory (rpsblast makes one per query and inserts into none; a blastp or psiblast query
+    /// without a redone match leaves its heap untouched). Nothing reads a record before the first
+    /// insert: `would_insert` at `n` 0 answers before the root (`heap_threshold` is the hit list
+    /// size, 1 or more), `records` is empty and `pop` returns at `n` 0.
     pub(crate) fn new(heap_threshold: usize, ecutoff: f64) -> Self {
-        let capacity = COMPO_HEAP_INITIAL_CAPACITY.min(heap_threshold);
-        let mut array = Vec::with_capacity(capacity.saturating_add(1));
-        array.push(BlastCompoHeapRecord::default());
         Self {
             n: 0,
             heap_threshold,
             ecutoff,
             worst_evalue: 0.0,
-            array: Some(array),
+            array: Some(Vec::new()),
             heap_array: None,
             x_ends_early: true,
         }
@@ -984,6 +1024,17 @@ impl BlastCompoHeap {
             self.convert_to_heap();
         }
         if let Some(array) = self.array.as_mut() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:421-424
+            // The list's first records, one more than the smaller of 100 and the threshold (the
+            // unused record 0 and the list), as NCBI's initialization allocates them; LOSAT
+            // allocates them here, at the first insert (`new`).
+            if array.capacity() == 0 {
+                array.reserve_exact(
+                    COMPO_HEAP_INITIAL_CAPACITY
+                        .min(self.heap_threshold)
+                        .saturating_add(1),
+                );
+            }
             self.n += 1;
             while array.len() <= self.n {
                 array.push(BlastCompoHeapRecord::default());
@@ -1066,8 +1117,17 @@ impl BlastCompoHeap {
         self.x_ends_early && self.n.saturating_add(more) >= self.heap_threshold
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:443-444
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:443-468
+    /// The worst list of the heap, or `None` on an empty heap. NCBI converts the list to its
+    /// heap form (:448) before it tests `n` (:449); LOSAT returns at `n` 0 first, so that an
+    /// untouched heap (no records allocated, `new`) stays without memory when
+    /// `fill_results_from_compo_heaps` pops it. An empty heap's form is read by nothing after
+    /// it: that function, the only caller, pops every heap, and its callers do not read the
+    /// heaps again.
     pub(crate) fn pop(&mut self) -> Option<BlastpHspList> {
+        if self.n == 0 {
+            return None;
+        }
         if self.heap_array.is_none() {
             self.convert_to_heap();
         }
@@ -1075,9 +1135,6 @@ impl BlastCompoHeap {
             .heap_array
             .as_mut()
             .expect("compo heap storage exists when popping");
-        if self.n == 0 {
-            return None;
-        }
         let results = heap_array[1].hsplist.take();
         let last = std::mem::take(&mut heap_array[self.n]);
         self.n -= 1;
@@ -1155,6 +1212,19 @@ impl<H: HitListHsp> BlastpHitList<H> {
             hsplist_array: Vec::new(),
             hsplist_current: 0,
             num_hits: 0,
+        }
+    }
+
+    /// An empty hit list (`new`) whose lists go into `array`, emptied first: the memory of an
+    /// earlier list kept for reuse (the RPS traceback's, `RpsTraceScratch::lists`). The list
+    /// reads `hsplist_current` and `hsplist_count`, never the array's capacity, and
+    /// `grow_hsplist_array` reserves only past the capacity, so the values are `new`'s.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3125-3133
+    pub(crate) fn on_array(hitlist_size: usize, mut array: Vec<BlastpHspList<H>>) -> Self {
+        array.clear();
+        Self {
+            hsplist_array: array,
+            ..Self::new(hitlist_size)
         }
     }
 

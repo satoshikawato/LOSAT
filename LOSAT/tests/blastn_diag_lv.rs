@@ -7,9 +7,12 @@
 //! of the diagonal's bucket, or returns "no cell" without the walk when every cell of the
 //! bucket lies below the seed's level bound. So the property under test is that the report does
 //! not depend on it: with the switch the searches give the bytes of the search without it at one
-//! thread, and the reference fold ran with the bounds (`LOSAT_X_REACH`). That the skipped walks
-//! change no decision is checked by the unit tests of `x_diag_lv.rs`. That those bytes equal
-//! NCBI's is the business of the BLASTN fixtures.
+//! thread. The switch has no rule of its own (the diagonal array of a shorter block is NCBI's
+//! other structure), so it is not recorded (`LOSAT_X_REACH`); at one thread the reference fold
+//! reads the diagonal hash with the bounds in some chunk, and without the switch in none
+//! (`LOSAT_X_STATS`: `[X_STATS] DIAGLV hash_chunks= bounds_chunks=`). That the skipped walks
+//! change no decision, and that the retrieves skip them, is checked by the unit tests of
+//! `x_diag_lv.rs`. That those bytes equal NCBI's is the business of the BLASTN fixtures.
 //!
 //! The query (LC738874, 287 kb) makes a query block longer than 8000 letters, so the searches use
 //! the diagonal hash. The folds reached: at one thread the reference folds (`extend_offset_pairs`
@@ -52,6 +55,7 @@ const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
 ];
 
 const SWITCH: (&str, &str) = ("LOSAT_X_DIAGLV", "1");
+const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const PAIRPARDISC: (&str, &str) = ("LOSAT_X_PAIRPARDISC", "1");
 
 fn fasta(name: &str) -> PathBuf {
@@ -157,32 +161,67 @@ fn blastn_with(
     (output.stdout, stderr)
 }
 
-/// For one task, query and subject: the search without the switch at one thread, then with
-/// the switch at 1 and 4 threads (the same bytes, nothing on standard error; at one thread the
-/// reference fold ran with the bounds), and the search without the switch at 4 threads; `extra`
-/// adds variables to every run but the first (the strips fold of dc-megablast).
+/// The chunks whose reference fold read the diagonal hash and those of them that took the level
+/// bounds (`[X_STATS] DIAGLV hash_chunks=<n> bounds_chunks=<n>`, with `LOSAT_X_STATS`; `(0, 0)`
+/// without the line), and the lines of `stderr` that are not `[X_STATS]` lines.
+fn hash_chunks(stderr: &str) -> ((u64, u64), Vec<&str>) {
+    let field = |line: &str, name: &str| -> u64 {
+        line.split_whitespace()
+            .find_map(|word| word.strip_prefix(name))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("no {name} in {line:?}"))
+    };
+    let chunks = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("[X_STATS] DIAGLV "))
+        .map_or((0, 0), |line| {
+            (field(line, "hash_chunks="), field(line, "bounds_chunks="))
+        });
+    let other = stderr
+        .lines()
+        .filter(|line| !line.starts_with("[X_STATS] "))
+        .collect();
+    (chunks, other)
+}
+
+/// For one task, query and subject: the search without the switch at one thread (the reference
+/// fold read the diagonal hash, never with bounds), then with the switch at 1 and 4 threads (the
+/// same bytes, nothing on standard error, not recorded; at one thread the reference fold took the
+/// bounds), and the search without the switch at 4 threads; `extra` adds variables to every run
+/// but the first (the strips fold of dc-megablast).
 fn check(dir: &Path, query: &Path, subject: &Path, task: &str, extra: &[(&str, &str)]) -> Vec<u8> {
-    let (expected, expected_stderr) = blastn(dir, query, subject, task, 1, &[]);
+    let (expected, expected_stderr) = blastn(dir, query, subject, task, 1, &[STATS]);
     assert!(!expected.is_empty(), "{task}: no hits");
-    assert_eq!(expected_stderr, "", "{task}");
+    let ((hash, bounds), other) = hash_chunks(&expected_stderr);
+    assert!(hash > 0 && bounds == 0, "{task}: {expected_stderr}");
+    assert!(other.is_empty(), "{task}: {other:?}");
     for threads in [1, 4] {
         let at = format!("{task} {extra:?} threads {threads}");
         let reach = reach_support::Reach::new("diaglv");
         let mut on = extra.to_vec();
         on.push(SWITCH);
         on.push(reach.var());
+        if threads == 1 {
+            on.push(STATS);
+        }
         let (report, stderr) = blastn(dir, query, subject, task, threads, &on);
         assert!(
             report == expected,
             "{at}: the report differs with {SWITCH:?}"
         );
-        assert_eq!(stderr, "", "{at}");
+        let ((_, bounds), other) = hash_chunks(&stderr);
+        assert!(other.is_empty(), "{at}: {other:?}");
         if threads == 1 {
             assert!(
-                reach.sides("LOSAT_X_DIAGLV").0,
-                "{at}: the reference fold did not run with the bounds"
+                bounds > 0,
+                "{at}: the reference fold did not run with the bounds:\n{stderr}"
             );
         }
+        assert_eq!(
+            reach.sides("LOSAT_X_DIAGLV"),
+            (false, false),
+            "{at}: recorded"
+        );
     }
     let (report, stderr) = blastn(dir, query, subject, task, 4, extra);
     assert!(

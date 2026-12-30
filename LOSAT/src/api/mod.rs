@@ -56,7 +56,8 @@
 //!
 //! - The options are one argv, parsed by the command line's parser ([`validate`]). The inputs
 //!   (`-query`, `-subject`, `-db`), the output file and the output format are not options here:
-//!   the records come from [`read_fasta`] in an [`Inputs`], a database by its name
+//!   the records come from [`read_fasta`] in an [`Inputs`] (or, for blastn, from
+//!   [`PackedRecords`], which hold them in less memory), a database by its name
 //!   ([`Inputs::database`]), the formats are arguments of [`run_collect`] and [`run`](run()).
 //!   [`validate`] holds an argv for either kind of subject; the search of the inputs fails with
 //!   the parser's message on an option of the other kind (`-subject_loc` excludes a database,
@@ -70,16 +71,35 @@
 //! - An E-value is a value of the whole search, not of the pair: the same pair has another
 //!   E-value among other subjects. [`QueryStats`] holds what fixed it, and `-dbsize` or
 //!   `-searchsp` fix it across searches.
+//! - The search messages of each query (a query of no letters or of `N` only, an `O` replaced by
+//!   `X`) are [`Outcome::query_messages`] and [`Batch::query_messages`], one value per message
+//!   ([`QueryMessage`]), in the words of the query's warning in the diagnostics. A query that was
+//!   not searched has no statistics ([`Outcome::query_stats`]); its message
+//!   ([`Outcome::messages_of`]), where NCBI has one, says why. One searched without a hit has
+//!   statistics, and may have a message too.
 //! - A search writes nothing to the process's standard output or error and never ends the
 //!   process; the command line's warnings come back as `Outcome::diagnostics`, its errors as
 //!   [`Error`], whose message is made from the command line's text for the same failure by the
 //!   rules that [`Error`] states (a search's NCBI message keeps its newlines, and an input's, a
 //!   tool's and that of a start that ends the program lose their last ones; LOSAT's own refusals
-//!   have no `Error: `; text that a search writes before the failure is not in it).
+//!   have no `Error: `; text that a search writes before the failure is not in it). What a call
+//!   wrote before its error, the bytes of each report and the diagnostics, is what the writers of
+//!   [`run()`] hold when it returns the error: [`run_collect_written`] and
+//!   [`run_batches_written`] return it with the error, as a [`Failed`] (the batches write no
+//!   report, and an error of their query batch size from the environment, `BATCH_SIZE` or
+//!   blastn's `CHUNK_SIZE`, comes without the run's warnings that `run` writes before it; a
+//!   `Failed` displays as its error and is a `std::error::Error` over it, so
+//!   `?` takes it into a `Box<dyn std::error::Error>`), and a batch that fails leaves its own in
+//!   [`Batches::failed_diagnostics`]; [`run_collect`] and [`run_batches`] return the error alone.
 //! - `-num_threads` is an option like any other, checked as on the command line. A search of
 //!   two or more threads builds its own thread pool for the call and cannot start from inside
 //!   a Rayon worker; one of one thread can. Searches may run on several threads of a process at
 //!   once; each has its own pool and its own outputs.
+//! - A call that searches a database opens it once: the searches of its formats, a format's or an
+//!   archive's run alone and its query batches ([`run_batches`]) read that one opening, as the
+//!   command line's run reads one opening for all its query batches. A search that is refused right
+//!   after its opening, before it starts, can close the database; the call's next search then opens
+//!   it again.
 //! - The environment variables that the command line reads (`LOSAT_X_*` performance switches,
 //!   which change no output; the diagnostic variables of `docs/agents/diagnostics.md`) are read
 //!   here too. Each search call runs NCBI's application start at its beginning, as the command
@@ -106,9 +126,10 @@
 //!   parser refuses makes no `-logfile` file (the command line's start has made it before its
 //!   parser's error), and one whose start ends the command line's program before its arguments are
 //!   read (a missing `-conffile` file) and that the parser refuses too (two `-conffile`) gets the
-//!   parser's error there. As any error of [`run_collect`] and [`run_batches`], one of the start
-//!   carries its message alone: any start messages before it were in the
-//!   call's diagnostics, which an error does not return; [`run()`] has written them to its writer.
+//!   parser's error there. As any error, one of the start carries its message alone: any start
+//!   messages before it are in the call's diagnostics, which [`run()`] has written to its writer
+//!   and [`run_collect_written`] and [`run_batches_written`] return with the error ([`Failed`]);
+//!   [`run_collect`] and [`run_batches`] return the error alone.
 //! - [`run_batches`] searches one of NCBI's query batches at a time: the host reports progress
 //!   between batches and stops the search by not asking for the next one. Inside a batch only
 //!   the host can stop it, by ending the thread or the process. A run that ends with exit status
@@ -121,11 +142,13 @@
 //!   command line does: in the query batch that reads the record, after the reports of the
 //!   batches before (and, with `-out`, after making the file, as [`run_to_file`] makes it where
 //!   the command line makes `-out`). A subject's reader error fails the reading, as the command
-//!   line reads every subject before the first query. What the command line's reader refuses for
-//!   some formats only (under `-parse_deflines`, an id with a range for the archive, and for the
-//!   other formats two subject records of an accession with and without a version, or of a name
-//!   with and without an accession) is read, and the search of such a format refuses it
-//!   ([`Error::Search`]).
+//!   line reads every subject before the first query. Subject records of
+//!   one weak id family (an accession with and without a version, a name with and without an
+//!   accession) and records of a first word with a range are read, as NCBI's reader reads them,
+//!   and searched for every format, except that a format whose report makes a title for a record
+//!   without one (outfmt 0 to 5, 13 to 16 and 18, and psiblast's archive with `-phi_pattern`)
+//!   refuses such a pair with an untitled record, and an untitled query whose id matches a record
+//!   of a pair.
 //! - Outfmt 13 and 14 write side files next to their report, so they come through
 //!   [`run_to_file`] only; a report in memory has no place for them (the in-memory search under
 //!   the API, `local_blast`, takes a receiver of them, `OutputSink::Files`, which LOSAT Web gives).
@@ -137,7 +160,10 @@
 //!   `-save_pssm_after_last_round` and `-save_each_pssm`) are written where the command line
 //!   writes them, with the argv's names: `-save_each_pssm` numbers them over the call, and over
 //!   the batches of [`run_batches`] as over the command line's run; a call of [`run`](run()) or
-//!   [`run_collect`] whose formats take two searches and that writes them is refused.
+//!   [`run_collect`] whose formats take two searches and that writes them is refused (outfmt 11
+//!   after a tabular or pairwise format shares that format's search, except with outfmt 18 in the
+//!   call, a PHI-BLAST pattern, one round of FASTA queries with `-save_pssm_after_last_round`, or a
+//!   PSSM or alignment query against subject records).
 //! - A PSSM query of psiblast and tblastn (the command line's `-in_pssm`) is an input:
 //!   [`Inputs::pssm`] and [`Inputs::pssm_database`] name the file, which the search reads; its one
 //!   query is the PSSM's sequence, query 0 of the results, in one batch of [`run_batches`].
@@ -169,26 +195,33 @@
 //! - The program: [`Program`], [`describe`](describe()), [`Description`], [`Parameter`],
 //!   [`ValueKind`]
 //! - The inputs: [`read_input_file`], [`read_fasta`], [`read_inputs`], [`read_input_records`],
-//!   [`Role`], [`FastaRecord`], [`Inputs`], [`InputRecords`], [`QueryEnd`], [`QueryError`]
+//!   [`Role`], [`FastaRecord`], [`PackedRecords`], [`Inputs`], [`InputRecords`], [`QueryEnd`],
+//!   [`QueryError`]
 //! - The options: [`validate`], [`Search`], [`API_OWNED`], [`Strategy`]
-//! - The search: [`run_collect`], [`run`](run()), [`run_to_file`], [`run_batches`]
+//! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
+//!   [`run_batches`], [`run_batches_written`]
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
-//!   [`QueryStats`], [`QueryRounds`], [`Strand`], [`QueryHits`], [`SubjectHits`]
+//!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],
+//!   [`QueryHits`], [`SubjectHits`], [`TableRow`], [`TableRowText`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
 //!   [`run_blast_formatter`]
-//! - The failures: [`Error`]
+//! - The failures: [`Error`], [`Failed`]
 //! - The engine's version: [`VERSION`]
 
 pub(crate) mod alone;
 mod batches;
 mod describe;
 pub(crate) mod error;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 mod id;
 pub(crate) mod input;
+pub(crate) mod packed;
 mod parts;
 // The shared local search entry of the command line and the web ABIs: each program's `run_local`
 // and the routing of its outputs. It speaks the engine's types, so it stays outside the API.
+pub(crate) mod held;
 pub(crate) mod local_blast;
 mod program;
 mod run;
@@ -199,7 +232,9 @@ pub(crate) mod tools;
 mod view;
 
 pub use crate::record::FastaRecord;
-pub use batches::{run_batches, Batch, Batches};
+pub use crate::report::query_warnings::MessageSeverity;
+pub use crate::report::subject_scores::{TableRow, TableRowText};
+pub use batches::{run_batches, run_batches_written, Batch, Batches};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};
 pub use error::Error;
@@ -208,10 +243,12 @@ pub use input::{
     read_fasta, read_input_file, read_input_records, read_inputs, InputRecords, Inputs, QueryEnd,
     QueryError, Role,
 };
+pub use packed::PackedRecords;
 pub use program::Program;
-pub(crate) use run::{report_counts_of, search_cuts};
+pub(crate) use run::{report_counts_of, search_database, search_groups};
 pub use run::{
-    run, run_collect, run_to_file, HspRecord, Outcome, QueryRounds, QueryStats, Report, Strand,
+    run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryMessage,
+    QueryRounds, QueryStats, Report, Strand,
 };
 pub use search::{validate, Search, API_OWNED};
 pub use strategy::Strategy;

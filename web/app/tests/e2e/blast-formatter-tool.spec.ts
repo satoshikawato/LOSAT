@@ -292,6 +292,7 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
   await page.getByTestId('bf-archive-file-input').setInputFiles(join(BF_DIR, 'in/db.asn'));
   const dbDir = join(BF_DIR, 'in/db');
   const dbFiles = readdirSync(dbDir)
+    .filter((name) => name.startsWith('s3.'))
     .sort()
     .map((name) => ({
       name: `in/db/${name}`,

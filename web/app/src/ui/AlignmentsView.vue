@@ -5,27 +5,39 @@
 // "Range n: a to b" with "Next Match", "Previous Match" and "First Match", and the HSP's outfmt 0
 // section as written: the run's stored outfmt 0's, else that of the text that blast_formatter makes
 // from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22). The selected HSP's block holds W4's detail (its
-// outfmt 6 row). Nothing of the alignment is drawn again here.
+// outfmt 6 row). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
+// that subject's sequence as FASTA (FastaDownload.vue, as the Descriptions' for the marked subjects), and the state of
+// its file, for a search of FASTA subjects and of a database (-db) alike.
 //
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
 // arrive in the same frame are shown together, so that the page is measured once a frame.
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
+import { sameHsp, sentence, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { windowAround } from '../domain/result-index';
+import FastaDownload from './FastaDownload.vue';
+import FastaFileStatus from './FastaFileStatus.vue';
+import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
+import { jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
+import { subjectPlace } from './subject-marks';
 import { holdFocus, useKeepFocus } from './useKeepFocus';
 
 /**
  * `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`);
  * `cancellable`: that job is queued or making, and its Cancel (`cancel`) ends it (review MAIN N2).
  */
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState; waiting?: string | undefined; cancellable?: boolean | undefined }>();
+const props = defineProps<{
+  results: ResultsBrowser;
+  state: ResultsState;
+  files: FastaFiles;
+  waiting?: string | undefined;
+  cancellable?: boolean | undefined;
+}>();
 const emit = defineEmits<{ cancel: [] }>();
 
 /** Ranges shown on each side of the selected one, and added by "Show earlier/later matches". */
@@ -35,6 +47,16 @@ const root = ref<HTMLElement>();
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 /** The subject's position in the Descriptions' order. */
 const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx === props.state.sIdx));
+/** The subject that NCBI's "Download" takes, and where its file is asked. */
+const shownSubject = computed<readonly number[]>(() => (subject.value === undefined ? [] : [subject.value.sIdx]));
+const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
+/** Its button gets the focus back from the file's Cancel. */
+const download = ref<{ focus(): void }>();
+/**
+ * The band of "Subject N of M" and the buttons, and under them the open list of "Download" (FastaDownload `listIn`); null
+ * once it left the page (Vue's template ref).
+ */
+const band = ref<HTMLElement | null>();
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -86,8 +108,8 @@ const shown = computed(() => ranges.value.slice(win.value.start, win.value.end))
 
 /**
  * Applies a change of the blocks (Ranges added above, a section read) and keeps in its place what is
- * read (keep-in-place.ts): the reader's place first (the Dot Plot under the pointer or with the
- * focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
+ * read (keep-in-place.ts): the reader's place first (the list of queries, a plot or a table under the
+ * pointer or with the focus, or the control that the last key was pressed on, "Show earlier matches"); else the Range
  * being read: the place that the last keeping kept, while nothing moved it since (placeKept: the
  * reader did not scroll, and a click of "Show earlier matches" brought Ranges onto the screen above
  * it), else rangeAnchor, measured only then. Out of view, the Alignments
@@ -149,7 +171,7 @@ async function reveal(id: HspId, focus = false): Promise<void> {
   await nextTick();
   const label = labelOf(id);
   if (label === undefined) return;
-  label.scrollIntoView({ block: 'start' });
+  jumpTo(label);
   if (focus) holdFocus(label);
 }
 /** The label of a Range shown ("Range 2: 1 to 120"), which takes the focus moved to its Range (holdFocus). */
@@ -379,6 +401,15 @@ useKeepFocus(
 /** The name of a Range's section for a screen reader: of the run's outfmt 0, or of the text made from its archive. */
 const sectionLabel = (range: RangeEntry) => (range.text === 'stored' ? `Range ${range.n} in outfmt 0` : `Range ${range.n} from the run's archive`);
 
+/**
+ * Why a Range has no alignment where its subject has text, so that no notice above the Ranges says it: in a PHI-BLAST round
+ * outfmt 0 shows -num_alignments subjects of each pattern occurrence, so a subject can have its alignments in one of them only.
+ */
+const notShownAlone = (range: RangeEntry): string | undefined =>
+  range.text === 'missing' && subject.value?.text === 'stored' && props.state.made?.phase === 'failed'
+    ? sentence(`The alignment of this HSP is not shown: ${props.state.made.reason}`)
+    : undefined;
+
 const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
   const text = sections.get(sectionKey(range.id));
   return text === undefined ? 'pending' : text === null ? 'failed' : 'ready';
@@ -388,9 +419,9 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
 <template>
   <div ref="root" class="alignments" data-testid="alignments">
     <div v-if="subject" class="alignments-subject" data-testid="alignments-subject" :data-subject="subject.sIdx">
-      <div class="tool-band alignments-nav">
+      <div ref="band" class="tool-band alignments-nav">
         <span class="alignments-position muted small">Subject {{ formatCount(position + 1) }} of {{ formatCount(state.subjects.length) }}</span>
-        <span class="alignments-buttons">
+        <div class="alignments-buttons">
           <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
           <button
             type="button"
@@ -400,8 +431,19 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           >
             Next
           </button>
-        </span>
+          <FastaDownload
+            ref="download"
+            :results="results"
+            :state="state"
+            :files="files"
+            :place="place"
+            :s-idxs="shownSubject"
+            :list-in="band"
+            testid="alignments-download"
+          />
+        </div>
       </div>
+      <FastaFileStatus :files="files" :place="place" @focus-lost="download?.focus()" />
       <div ref="madePlace" data-testid="alignments-made">
         <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
         <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
@@ -478,6 +520,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
             it.<template v-if="range.text !== 'missing'"> The <code>Strand=</code> line of its outfmt 0 section below shows it.</template>
           </p>
           <!-- A subject without text: its notice above says why. -->
+          <p v-if="notShownAlone(range) !== undefined" class="notice" data-testid="range-not-shown">{{ notShownAlone(range) }}</p>
           <template v-if="range.text !== 'missing'">
             <p v-if="detail.state === 'failed'" class="error" data-testid="detail-error">The HSP could not be read: {{ detail.error }}</p>
             <p v-if="detail.state === 'loading'" class="muted"><LosatLoader />Reading the alignment…</p>
@@ -518,6 +561,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
             Reading the alignment…
           </p>
         </template>
+        <p v-else-if="notShownAlone(range) !== undefined" class="notice" data-testid="range-not-shown">{{ notShownAlone(range) }}</p>
       </section>
       <p v-if="win.end < ranges.length" class="range-more">
         <button type="button" data-testid="alignments-show-later" @click="showLater">

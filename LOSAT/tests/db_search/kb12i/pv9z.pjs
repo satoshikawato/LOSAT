@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "pv9z",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pv9z",
+  "number-of-letters": 125,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-27T05:07:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 1,
+  "bytes-total": 49510,
+  "bytes-to-cache": 223,
+  "files": [
+    "pv9z.pdb",
+    "pv9z.phr",
+    "pv9z.pin",
+    "pv9z.pog",
+    "pv9z.pos",
+    "pv9z.pot",
+    "pv9z.psq",
+    "pv9z.ptf",
+    "pv9z.pto"
+  ]
+}

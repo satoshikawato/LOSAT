@@ -1,0 +1,170 @@
+Results from domain search
+
+
+Query= qh1 the letters of pdbdualdomh's holder record
+
+Length=220
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB600003.1 dom holder                                                 441     3e-164
+
+
+>AB600003.1 dom holder
+ 1AB1_A dom second
+Length=220
+
+ Score = 441 bits (1134),  Expect = 3e-164, Method: Composition-based stats.
+ Identities = 220/220 (100%), Positives = 220/220 (100%), Gaps = 0/220 (0%)
+
+Query  1    PDCARWDFDQAWKLGDIEFLCLEIENHCCMQSVIHQALEYGFRDFFHVDTTCWAQLKMDI  60
+            PDCARWDFDQAWKLGDIEFLCLEIENHCCMQSVIHQALEYGFRDFFHVDTTCWAQLKMDI
+Sbjct  1    PDCARWDFDQAWKLGDIEFLCLEIENHCCMQSVIHQALEYGFRDFFHVDTTCWAQLKMDI  60
+
+Query  61   KTIAKRVCEQCWGTNETDMMIKYAVPCWPLNIICYGMACGYNPNVFGYNPLYYDEYFVLH  120
+            KTIAKRVCEQCWGTNETDMMIKYAVPCWPLNIICYGMACGYNPNVFGYNPLYYDEYFVLH
+Sbjct  61   KTIAKRVCEQCWGTNETDMMIKYAVPCWPLNIICYGMACGYNPNVFGYNPLYYDEYFVLH  120
+
+Query  121  LFYLAHHTCFYGFDIAGFMVVMHVPMKWGPQCMEEPQWYSYWWGWENSLVMGYIHFKLPQ  180
+            LFYLAHHTCFYGFDIAGFMVVMHVPMKWGPQCMEEPQWYSYWWGWENSLVMGYIHFKLPQ
+Sbjct  121  LFYLAHHTCFYGFDIAGFMVVMHVPMKWGPQCMEEPQWYSYWWGWENSLVMGYIHFKLPQ  180
+
+Query  181  ELREIYYHQMPTIYKVDQYDVHYEEIAESHVPHIAPQKWW  220
+            ELREIYYHQMPTIYKVDQYDVHYEEIAESHVPHIAPQKWW
+Sbjct  181  ELREIYYHQMPTIYKVDQYDVHYEEIAESHVPHIAPQKWW  220
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.143    0.533    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 139104
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "delta_blast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">qh1 the letters of pdbdualdomh\'s holder record"
+                  }
+                }
+              },
+              title "qh1 the letters of pdbdualdomh's holder record"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 220,
+              seq-data ncbieaa "PDCARWDFDQAWKLGDIEFLCLEIENHCCMQSVIHQALEYGFRDFF
+HVDTTCWAQLKMDIKTIAKRVCEQCWGTNETDMMIKYAVPCWPLNIICYGMACGYNPNVFGYNPLYYDEYFVLHLFYL
+AHHTCFYGFDIAGFMVVMHVPMKWGPQCMEEPQWYSYWWGWENSLVMGYIHFKLPQELREIYYHQMPTIYKVDQYDVH
+YEEIAESHVPHIAPQKWW"
+            }
+          }
+        }
+      },
+      subject database "tests/db_search/dlz/pg",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -2 }
+        },
+        {
+          name "InclusionThreshold",
+          value real { 2, 10, -3 }
+        },
+        {
+          name "PseudoCountWeight",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 1
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "GapTrigger",
+          value real { 22, 10, 0 }
+        },
+        {
+          name "DomainInclusionThreshold",
+          value real { 5, 10, -2 }
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 6541
+        }
+      },
+      format-options {
+        {
+          name "Web_StepNumber",
+          value integer 1
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 328163148757316, 10, -15 },
+        k { 14265818365978, 10, -14 },
+        h { 533067581295666, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 64652187947181, 10, -15 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 6541",
+      "Effective search space used: 6541",
+      "Length adjustment: 9"
+    }
+  }
+}

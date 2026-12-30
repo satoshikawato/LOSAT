@@ -10,6 +10,7 @@
 #![warn(missing_docs, unused)]
 
 use super::error::Error;
+use super::packed::PackedRecords;
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
@@ -17,8 +18,10 @@ use crate::blastinput::fasta_reader::{
     ReaderConfig,
 };
 use crate::blastinput::input_files::{open_file_input, read_to_failure};
+use crate::blastinput::packed_records::PackedSides;
 use crate::blastinput::query_batch::QueryReading;
 use crate::cli::Commands;
+use crate::report::archive::bioseq::SeqLocStrand;
 
 /// Which input of a search a FASTA holds. The reader's flags and the generated local IDs
 /// (`Query_N`, `Subject_N`) depend on it.
@@ -45,6 +48,30 @@ pub(super) fn is_protein(program: Program, role: Role) -> bool {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:212-245
+// `shown_id` and `subject_tabular_id` are the first two columns of the default report (`qaccver
+// saccver`), as `s_ReplaceLocalId` makes them from a record's ids and title. The subject's also
+// goes through `GetSeqIdList`, which gives a local id `Subject_N` the first word of the title that
+// NCBI makes for the record: `unnamed` for a protein without a title.
+/// The id that the reports show for `record`, a record of the input `role`: the query's
+/// `shown_id`, and for a subject its `subject_tabular_id` (`protein`: whether the program reads
+/// the subject as protein), or its `shown_id` where that gives none. The one producer of
+/// `HspRecord::query_id` and `HspRecord::subject_id` from records (`run::records`) and of
+/// [`Search::record_id`].
+pub(crate) fn report_id(record: &FastaRecord, role: Role, protein: bool) -> Vec<u8> {
+    match role {
+        Role::Query => record.shown_id().to_vec(),
+        Role::Subject => record
+            .subject_tabular_id(protein)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| record.shown_id().to_vec()),
+    }
+}
+
 /// A query that a file holds in place of FASTA records (`Inputs::pssm`, `Inputs::msa`): the
 /// search reads the file as the command line reads its `-in_pssm` or `-in_msa`, and the one query
 /// is the sequence it gives.
@@ -67,11 +94,7 @@ impl<'a> QueryFile<'a> {
 
 /// The files of a search that show its input records as its reader gives them: the BLAST archive
 /// (outfmt 11) and the search strategy (`-export_search_strategy`). The command line's reader keeps
-/// the deflines for either (`ReaderConfig::with_defline`), and only the archive's list of the
-/// `-subject` records answers two records of one weak id family (`ReaderConfig::with_archive`):
-/// a run that writes the strategy alone reads as the command line's reader of that run does. A
-/// reading without them (`read_inputs`) reads those records as the archive's reader does, and the
-/// search refuses them where it writes another format (`check_subject_id_families`).
+/// the deflines for either (`ReaderConfig::with_defline`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecordFiles {
     /// The search writes the BLAST archive (outfmt 11).
@@ -80,8 +103,7 @@ pub struct RecordFiles {
     pub strategy: bool,
     /// The search writes the BLAST archive besides what its argv asks for (LOSAT Web's every run,
     /// stream 13 of docs/web/abi_v2.md §5): the records keep what the archive shows of them, and
-    /// are read and refused as the argv's own reader reads and refuses them. The archive of a
-    /// record that the reader of `-outfmt 11` refuses fails alone (`archive_records_refusal`).
+    /// are read and refused as the argv's own reader reads and refuses them.
     pub unasked_archive: bool,
 }
 
@@ -100,14 +122,6 @@ impl RecordFiles {
     pub fn keeps_deflines(self) -> bool {
         self.archive || self.strategy || self.unasked_archive
     }
-
-    /// Whether the records keep their deflines for the archive that the argv does not ask for alone
-    /// (`unasked_archive`, neither `archive` nor `strategy`): the reader refuses nothing for that
-    /// archive, which fails alone where it cannot write a record. Where the argv asks for the
-    /// archive or the strategy, the reader refuses as the command line's reader of the argv does.
-    pub(crate) fn for_unasked_archive_only(self) -> bool {
-        self.unasked_archive && !self.archive && !self.strategy
-    }
 }
 
 /// The reader configuration of the command line for the input of `role`: the program's flags,
@@ -115,7 +129,7 @@ impl RecordFiles {
 /// application's settings give them (`data_loaders`, `ApplicationSettings::data_loaders`).
 /// `files` is what the search writes of the records ([`RecordFiles`]), or `None` where its
 /// formats are not known yet (`read_inputs`).
-fn reader_config(
+pub(super) fn reader_config(
     program: Program,
     role: Role,
     files: Option<RecordFiles>,
@@ -129,104 +143,11 @@ fn reader_config(
     };
     match files {
         // The archive (outfmt 11) shows each record's defline as it is written, and the formats of
-        // the searches of the records are not known here (`check_archive_inputs`,
-        // `check_subject_id_families`).
-        None => config.with_defline(true).with_archive_unknown(),
-        // The command line's reader, which keeps the deflines for the archive and the strategy and
-        // refuses as it reads what the archive cannot write (`refuse_range_in_archive`).
+        // the searches of the records are not known here.
+        None => config.with_defline(true),
+        // The command line's reader, which keeps the deflines for the archive and the strategy.
         Some(files) => config.with_record_files(files),
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-640
-// LOSAT's archive does not write this Seq-hist alignment of a record with a range; the command
-// line's reader refuses such a record as it reads it.
-/// The refusal of a search that writes the BLAST archive of records with a range in their first
-/// word under `-parse_deflines` (`archive_records_refusal`). Every search of read records that
-/// writes the archive checks them (`run::check_inputs`, with a reader error that comes first).
-/// The refusal comes with the input of the refused record.
-pub(super) fn check_archive_inputs(
-    program: Program,
-    inputs: Inputs<'_>,
-) -> Result<(), (Error, Role)> {
-    match ranged_input(inputs.query, inputs.subject) {
-        Some(role) => Err((Error::search(&ranged_refusal(program, role)), role)),
-        None => Ok(()),
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-640
-/// The refusal (`refuse_range_in_archive`) of the BLAST archive (outfmt 11) of a search of
-/// `program` over the records `query` and `subject` (none for a database) read under
-/// `-parse_deflines` by a reader that did not refuse them (`ReaderConfig::with_archive_unknown`, or
-/// the reader of a run without the archive): the first record whose first word had a range
-/// (`BelievedIds::ranged`), of the subjects, then of the queries, as the command line reads the
-/// subjects before the queries (NCBI's `InitializeSubject` before the first query batch, a
-/// subject's reader error first). The one check of the library's searches
-/// (`check_archive_inputs`) and of LOSAT Web's archive of a run that does not ask for it, which
-/// fails alone (`web_adapter::archive_records_refusal`).
-pub fn archive_records_refusal(
-    program: Program,
-    query: &[FastaRecord],
-    subject: &[FastaRecord],
-) -> anyhow::Result<()> {
-    match ranged_input(query, subject) {
-        Some(role) => Err(ranged_refusal(program, role)),
-        None => Ok(()),
-    }
-}
-
-/// The input of the first record of `archive_records_refusal`, in its order: the subjects, then
-/// the queries.
-fn ranged_input(query: &[FastaRecord], subject: &[FastaRecord]) -> Option<Role> {
-    [(Role::Subject, subject), (Role::Query, query)]
-        .into_iter()
-        .find(|(_, records)| {
-            records
-                .iter()
-                .any(|record| record.believed().is_some_and(|believed| believed.ranged))
-        })
-        .map(|(role, _)| role)
-}
-
-/// `archive_records_refusal`'s refusal of a record of the input `role`.
-fn ranged_refusal(program: Program, role: Role) -> anyhow::Error {
-    use crate::blastinput::fasta_reader::believed::refuse_range_in_archive;
-    let role = match role {
-        Role::Subject => "subject",
-        Role::Query => "query",
-    };
-    refuse_range_in_archive(role, program.reader_name())
-}
-
-// No NCBI counterpart: NCBI's reader reads for one format; the command line's reader of a run that
-// does not write the archive refuses these records as it reads them (`believed::duplicate_id`).
-/// The refusal of a search that writes a format other than the BLAST archive (outfmt 11) of two
-/// `-subject` records of one weak id family under `-parse_deflines` (a name with and without an
-/// accession, an accession with and without a version), with the message of the command line's
-/// reader of that format, which refuses the second as it reads it. The reader of `read_inputs`,
-/// which does not know the formats, reads them as the archive's reader does: only the archive's
-/// list of the records answers them (`report::db_subject::archive_listed`). The records are
-/// checked in their order as that reader checks them, each id after the ids before it. Every
-/// search of read records checks them (`run::check_inputs`, with a reader error that comes first).
-pub(super) fn check_subject_id_families(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
-    use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
-    let name = program.reader_name();
-    let mut seen = SeenIdSet::default();
-    for record in inputs.subject {
-        let Some(believed) = record
-            .source
-            .as_ref()
-            .and_then(|source| source.believed.as_deref())
-        else {
-            continue;
-        };
-        if let Some(refusal) = duplicate_id(&believed.ids, &mut seen, "subject", name, name, false)
-        {
-            return Err(Error::search(&refusal));
-        }
-    }
-    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-152
@@ -316,6 +237,11 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// (`Error::Input`) where a query record does not read, before any search. [`read_input_records`]
 /// keeps the query records read before that error, and the error, which a search of them meets
 /// where the command line meets it: after the reports of the query batches before.
+///
+/// The records here are plain vectors without the options and the ids of their reading: a search
+/// takes them as read with its own options, and looks for two subject records of one weak family
+/// itself (`subject_pair`). The search's check of those options covers the records of
+/// [`read_input_records`] ([`InputRecords`]), which carry them.
 pub fn read_inputs(
     search: &Search,
     query: &[u8],
@@ -345,11 +271,7 @@ pub fn read_inputs(
 /// after the reports of the batches before (line WQA's D10, 2026-11-19). The records are those
 /// read before the end; a search of [`InputRecords::inputs`] (or of [`Inputs::query_end`]) meets
 /// the end where the command line meets it. A subject's error fails here, as the command line
-/// reads every subject before the first query. A subject record whose refusal depends on the
-/// format (under `-parse_deflines`, an id with a range for the archive, outfmt 11, and two records
-/// of one weak id family for the other formats) is read here and refused by the search
-/// (`Error::Search`), which knows the formats; a reader error of a later record is returned here
-/// first.
+/// reads every subject before the first query.
 pub fn read_input_records(
     search: &Search,
     query: &[u8],
@@ -368,6 +290,22 @@ pub fn read_input_records(
 
 /// The records of a search's inputs as the command line reads its `-query` and `-subject` files
 /// ([`read_input_records`]).
+///
+/// The records of `read_input_records` carry the options of their reading: the program,
+/// `-parse_deflines`, and with `-parse_deflines` the query's `-strand` (the reader keeps the strand
+/// with the ids of the deflines, and without them reads the same records under every `-strand`).
+/// The inputs made of them here ([`inputs`], [`database`], [`against`], [`pssm`], [`msa`]) carry
+/// them too, and a search whose options differ refuses them before it searches (`Error::Argv`,
+/// naming the option): a subject read under another `-strand` is taken (its reader does not take
+/// the option). Records without them (the fields of this value given to [`Inputs::new`],
+/// [`InputRecords::default`], or records of [`read_fasta`], [`read_inputs`] or
+/// [`FastaRecord::new`]) are taken as read with the search's own options, as before.
+///
+/// [`inputs`]: InputRecords::inputs
+/// [`database`]: InputRecords::database
+/// [`against`]: InputRecords::against
+/// [`pssm`]: InputRecords::pssm
+/// [`msa`]: InputRecords::msa
 #[derive(Debug, Clone, Default)]
 pub struct InputRecords {
     /// The query records read before the end of the query input (`query_end`).
@@ -379,26 +317,67 @@ pub struct InputRecords {
     /// With `-parse_deflines`, the ids of both readings (`read_search_inputs`), which the search
     /// of these records keeps as the command line keeps its readers' (`set_id_scope`): it resolves
     /// a query that the scope found as a subject record with other contents, as the command line
-    /// does (line RG-XT item X7-6).
+    /// does (line RG-XT item X7-6). A search of other records than that reading's (`query` and
+    /// `subject` are the caller's to change) reads the ids of its own (`IdScope::has_read`).
     pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// The options of the reading of the records (`read_search_inputs`), which a search of them
+    /// checks (`run::check_inputs`); none for records that no reading made (`Default`).
+    pub(crate) read_options: Option<ReadOptions>,
 }
 
 impl InputRecords {
     /// The query records against the subject records ([`Inputs::new`]), with the query's end
-    /// and the ids of their reading.
+    /// and the ids and options of their reading.
     pub fn inputs(&self) -> Inputs<'_> {
         Inputs {
             id_scope: self.id_scope.as_ref(),
+            query_read: self.read_options.as_ref(),
+            subject_read: self.read_options.as_ref(),
             ..Inputs::new(&self.query, &self.subject).query_end(&self.query_end)
         }
     }
 
     /// The query records against the BLAST database `name` ([`Inputs::database`]), with the
-    /// query's end and the ids of their reading.
+    /// query's end and the ids and options of their reading.
     pub fn database<'a>(&'a self, name: &'a str) -> Inputs<'a> {
         Inputs {
             id_scope: self.id_scope.as_ref(),
+            query_read: self.read_options.as_ref(),
             ..Inputs::database(&self.query, name).query_end(&self.query_end)
+        }
+    }
+
+    /// The query records of these records, with the query's end, against the subject records of
+    /// `subject` ([`Inputs::new`]): records of two readings, such as a query read once and
+    /// searched against several subject sets. Each side keeps the options of its reading, which
+    /// the search checks. The ids of the readings stay behind, as with [`Inputs::new`]: under
+    /// `-parse_deflines` the search reads the records as one reading of both reads them (a query
+    /// that a subject record finds with other contents is refused where the search meets it, a
+    /// query of a subject record's defline and letters is one record with it). The records of one
+    /// reading are searched with [`inputs`](InputRecords::inputs).
+    pub fn against<'a>(&'a self, subject: &'a InputRecords) -> Inputs<'a> {
+        Inputs {
+            query_read: self.read_options.as_ref(),
+            subject_read: subject.read_options.as_ref(),
+            ..Inputs::new(&self.query, &subject.subject).query_end(&self.query_end)
+        }
+    }
+
+    /// The query of the PSSM file `path` against the subject records of these records
+    /// ([`Inputs::pssm`]), with the options of their reading.
+    pub fn pssm<'a>(&'a self, path: &'a std::path::Path) -> Inputs<'a> {
+        Inputs {
+            subject_read: self.read_options.as_ref(),
+            ..Inputs::pssm(path, &self.subject)
+        }
+    }
+
+    /// The query of the alignment file `path` against the subject records of these records
+    /// ([`Inputs::msa`]), with the options of their reading.
+    pub fn msa<'a>(&'a self, path: &'a std::path::Path) -> Inputs<'a> {
+        Inputs {
+            subject_read: self.read_options.as_ref(),
+            ..Inputs::msa(path, &self.subject)
         }
     }
 }
@@ -493,6 +472,19 @@ impl QueryError {
         &self.message
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
+    /// The error that a search of the records meets where it reads the failing record: in the
+    /// query batch that reads it, after the reports of the batches before ([`QueryEnd`]). It is
+    /// the error that [`run`](super::run()), [`run_collect`](super::run_collect),
+    /// [`run_to_file`](super::run_to_file) and [`run_batches`](super::run_batches) return there
+    /// (`Error::Search`, the command line's text as the API reports a search's error), made by the
+    /// same function as theirs. [`read_inputs`] fails before any search with `Error::Input` of
+    /// [`message`](Self::message) instead, whose kind is not the search's (and whose bytes may
+    /// differ in the last line feed).
+    pub fn search_error(&self) -> Error {
+        Error::search(&self.app_error())
+    }
+
     /// The reader's error, as the reader gave it.
     fn read_error(&self) -> ReadError {
         match &self.failure {
@@ -521,9 +513,17 @@ impl QueryError {
         }
     }
 
-    /// The reader's messages about the record before the error, which the search writes before
-    /// the error.
-    pub(crate) fn warnings(&self) -> &[u8] {
+    /// The reader's messages about the failing record, which it wrote before the error: the bytes
+    /// that [`run`](super::run()) and [`run_to_file`](super::run_to_file) of the records write to
+    /// their diagnostics (tblastx with `-logfile`: to that file) before the error
+    /// ([`search_error`](Self::search_error)), after the messages of the records of that batch.
+    /// The error of [`run_collect_written`](super::run_collect_written) holds them the same way
+    /// (`Failed::diagnostics`), and the batch that fails leaves them in
+    /// [`Batches::failed_diagnostics`](super::Batches::failed_diagnostics), of
+    /// [`run_batches`](super::run_batches) as of
+    /// [`run_batches_written`](super::run_batches_written); [`run_collect`](super::run_collect)
+    /// returns the error alone.
+    pub fn warnings(&self) -> &[u8] {
         &self.warnings
     }
 
@@ -619,18 +619,96 @@ fn strand_of(command: &Commands) -> Option<&str> {
     }
 }
 
+/// The options of a search that its reader of records takes (`read_search_inputs`): the program,
+/// whose readers read each input as protein or nucleotide and name it in their messages,
+/// `-parse_deflines`, and with it the query's `-strand` (the subject reader does not take it, and
+/// the query reader keeps it with the ids of the deflines alone, `BelievedIds::strand`). Records of
+/// [`read_input_records`] carry those of their reading ([`InputRecords`]), and a search of other
+/// options refuses them (`refusal`, `run::check_inputs`). The other inputs of the reader are the
+/// same for every reading of `read_input_records`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadOptions {
+    program: Program,
+    parse_deflines: bool,
+    /// The `-strand` with `-parse_deflines`; none without it, and for a program without the option.
+    strand: Option<SeqLocStrand>,
+}
+
+impl ReadOptions {
+    /// The options of a search of `program` with the parsed arguments `command`.
+    pub(crate) fn of(program: Program, command: &Commands) -> Self {
+        let parse_deflines = parse_deflines_of(command);
+        Self {
+            program,
+            parse_deflines,
+            // The reader keeps the strand with the ids of `-parse_deflines` alone
+            // (`BelievedIds::strand`).
+            strand: strand_of(command)
+                .filter(|_| parse_deflines)
+                .map(SeqLocStrand::of_option),
+        }
+    }
+
+    /// Whether the options have `-parse_deflines`.
+    pub(crate) fn parse_deflines(&self) -> bool {
+        self.parse_deflines
+    }
+
+    /// The refusal of a search of the options `search` of the records of the input `role` that were
+    /// read with these options: none where the program and `-parse_deflines` are the search's, and
+    /// for a query read with `-parse_deflines` the `-strand` too; otherwise LOSAT's message
+    /// (`Error::Argv`), which names the option, the records' value and the search's.
+    pub(crate) fn refusal(&self, search: &ReadOptions, role: Role) -> Option<Vec<u8>> {
+        let records = match role {
+            Role::Query => "query",
+            Role::Subject => "subject",
+        };
+        let again = "read the records with a search of the same program and options";
+        let message = if self.program != search.program {
+            format!(
+                "the {records} records were read for {}, not for {}; {again}",
+                self.program, search.program
+            )
+        } else if self.parse_deflines != search.parse_deflines {
+            let (read, searched) = match self.parse_deflines {
+                true => ("with it", "does not have it"),
+                false => ("without it", "has it"),
+            };
+            format!(
+                "-parse_deflines: the {records} records were read {read}, this search \
+                 {searched}; {again}"
+            )
+        } else if role == Role::Query && self.strand != search.strand {
+            format!(
+                "-strand: the query records were read with -strand {}, this search has -strand {}; \
+                 {again}",
+                strand_word(self.strand),
+                strand_word(search.strand)
+            )
+        } else {
+            return None;
+        };
+        Some(message.into_bytes())
+    }
+}
+
+/// The value of `-strand` that `strand` is (`SeqLocStrand::of_option`).
+fn strand_word(strand: Option<SeqLocStrand>) -> &'static str {
+    match strand {
+        Some(SeqLocStrand::Plus) => "plus",
+        Some(SeqLocStrand::Minus) => "minus",
+        Some(SeqLocStrand::Both | SeqLocStrand::Unknown) | None => "both",
+    }
+}
+
 /// The query and subject FASTA bytes of a search of `program` with the parsed arguments `command`
 /// (the command line's, of that program), read as the command line reads its `-query` and
 /// `-subject` files: the reader of `read_fasta`, with `-parse_deflines` the ids of the deflines,
 /// read in one scope of ids, the subjects first, and the query's `-strand`. `files` is whether the
 /// search writes the BLAST archive (outfmt 11) or a search strategy ([`RecordFiles`]), whose
-/// Bioseqs show the deflines as read: the reader keeps them then, and refuses an id with a range as
-/// it reads it, as the command line's reader does (`refuse_range_in_archive`), but for an archive
-/// that the argv does not ask for (`RecordFiles::unasked_archive`); two subject records
-/// of one weak id family are read for the archive alone. `None` where the formats are not known yet
-/// (`read_inputs`): every defline is kept, and the search refuses such a record when it writes the
-/// archive (`check_archive_inputs`); two subject records of one weak id family are read, and the
-/// search refuses them when it writes another format (`check_subject_id_families`).
+/// Bioseqs show the deflines as read: the reader keeps them then (also for an archive that the argv
+/// does not ask for, `RecordFiles::unasked_archive`). `None` where the formats are not known yet
+/// (`read_inputs`): every defline is kept.
 /// `data_loaders` is whether NCBI's data loaders are on (`ApplicationSettings::data_loaders` of
 /// the search's start; the library reads with them on, `CallStart::settings`), under which the
 /// reader refuses a first line that NCBI would fetch as a Seq-id and without which it reads that
@@ -647,7 +725,10 @@ pub fn read_search_inputs(
     query: &[u8],
     subject: &[u8],
 ) -> Result<InputRecords, InputError> {
-    let parse_deflines = parse_deflines_of(command);
+    // The records carry the options of this reading (`InputRecords::read_options`), from the
+    // values its reader takes.
+    let read_options = ReadOptions::of(program, command);
+    let parse_deflines = read_options.parse_deflines();
     let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     let source = |role: Role, bytes| {
         let config =
@@ -667,7 +748,25 @@ pub fn read_search_inputs(
         query_end,
         subject,
         id_scope: scope,
+        read_options: Some(read_options),
     })
+}
+
+// No NCBI counterpart: NCBI's reader reads the records of one file.
+/// Whether two of the `-subject` records `subjects` of a call, read under `-parse_deflines`, are of
+/// one weak family, as the reader notes it (`IdScope::note_subject_pair`); the reader's refusal
+/// (`believed::duplicate_id`) of two records of one id. Records of two readings may join either
+/// (`InputRecords::subject`, `Inputs::new`).
+pub(super) fn subject_pair(program: Program, subjects: &[FastaRecord]) -> Result<bool, Error> {
+    use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
+    let name = program.reader_name();
+    let mut seen = SeenIdSet::default();
+    for believed in subjects.iter().filter_map(FastaRecord::believed) {
+        if let Some(refusal) = duplicate_id(&believed.ids, &mut seen, "subject", name, name) {
+            return Err(Error::search(&refusal));
+        }
+    }
+    Ok(seen.weak_pair())
 }
 
 /// Sets the ids of the reading of a search's records (`InputRecords::id_scope`) as the program's
@@ -726,7 +825,9 @@ fn refuse_subject_finds(
 /// ends it (`QueryEnd::Error`), the query's reader messages with it. The one refusal of such a
 /// query of records without the scope of their reading: `read_inputs` returns it
 /// (`refuse_subject_finds`), and a search of records of two readings meets it where it meets a
-/// reader's error on a query (`run::check_inputs`). None where the scope finds no such query.
+/// reader's error on a query (`run::check_inputs`). None where the scope finds no such query: a
+/// copy of a subject that another subject finds too (`Collision::SharedAndFound`) is searched, in
+/// the scope of the call's own reading (`run::left_reading`).
 #[cold]
 #[inline(never)]
 pub(super) fn subject_find_end(
@@ -739,7 +840,7 @@ pub(super) fn subject_find_end(
         let believed = record.believed()?;
         match scope.collision(&believed.ids, "query") {
             Collision::Differs { id } => Some((at, believed.ids.get(id)?)),
-            Collision::None | Collision::Shared(_) => None,
+            Collision::None | Collision::Shared(_) | Collision::SharedAndFound { .. } => None,
         }
     })?;
     let error = ReadError::Unsupported(crate::seqid::id_scope::subject_find_refusal(id, program));
@@ -753,11 +854,22 @@ pub(super) fn subject_find_end(
 /// `Database:` line of a `-subject` search, `User specified sequence set (Input: NAME)`).
 ///
 /// The records come from [`read_fasta`] with the search's program and the input's role, or
-/// from [`FastaRecord::new`]. A database subject comes from [`Inputs::database`]: the engine
+/// from [`FastaRecord::new`]; blastn also takes records with packed letters ([`Inputs::packed`],
+/// [`Inputs::packed_database`]). A database subject comes from [`Inputs::database`]: the engine
 /// opens it by its name, as the command line opens `-db`. A PSSM query of psiblast and tblastn
 /// comes from [`Inputs::pssm`] and [`Inputs::pssm_database`]: the engine reads the file, as the
 /// command line reads `-in_pssm`. A query alignment of psiblast comes from [`Inputs::msa`] and
 /// [`Inputs::msa_database`]: the engine reads the file as the command line reads `-in_msa`.
+///
+/// The records of [`read_input_records`] carry the options of their reading (the program,
+/// `-parse_deflines`, and with it the query's `-strand`), and so do the inputs that
+/// [`InputRecords`] makes of them ([`InputRecords::inputs`], [`InputRecords::database`],
+/// [`InputRecords::against`], [`InputRecords::pssm`], [`InputRecords::msa`]): a search whose
+/// options differ refuses them (`Error::Argv`, naming the option), except for a subject read under
+/// another `-strand`, which its reader does not take. The constructors here take records without
+/// them (from [`read_fasta`], [`read_inputs`], [`FastaRecord::new`], a strategy, or the fields of
+/// an `InputRecords`): the search takes those as read with its own options, which is the caller's
+/// to hold.
 #[derive(Debug, Clone, Copy)]
 pub struct Inputs<'a> {
     /// The query records (`-query`); none for a query file (`query_file`).
@@ -784,9 +896,20 @@ pub struct Inputs<'a> {
     /// psiblast's PHI-BLAST pattern file, its bytes (`Inputs::phi_pattern`).
     pub(crate) phi_pattern: Option<&'a [u8]>,
     /// The ids of the reading of the records under `-parse_deflines` (`InputRecords::id_scope`),
-    /// which the search keeps (`set_id_scope`); none for records that left their reading
-    /// (`Inputs::new`, `check_inputs`).
+    /// which the search keeps (`set_id_scope`) where the records are that reading's
+    /// (`run::check_inputs`); none for records that left their reading (`Inputs::new`).
     pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// Whether the results carry the values of the description table of each subject
+    /// (`Inputs::subject_rows`, `Outcome::subject_row`).
+    pub(crate) subject_rows: bool,
+    /// The options of the reading of the query records (`InputRecords::read_options`), which the
+    /// search checks (`run::check_inputs`); none for records without them.
+    pub(crate) query_read: Option<&'a ReadOptions>,
+    /// The options of the reading of the subject records, as `query_read`.
+    pub(crate) subject_read: Option<&'a ReadOptions>,
+    /// The packed letters of the query and subject records, whose `sequence` is then empty
+    /// (`Inputs::packed`); none for records that hold their letters.
+    pub(crate) packed: Option<PackedSides<'a>>,
 }
 
 impl<'a> Inputs<'a> {
@@ -794,11 +917,13 @@ impl<'a> Inputs<'a> {
     /// which name each of them as the command line does) where it refuses a `-logfile` that names
     /// a file the run reads (`report::log_inputs`, line WQA D23): the words' options of what the
     /// call holds in memory (`search::IN_MEMORY`), and what the strategy makes the run read (its
-    /// import's, which named the database the inputs show).
+    /// import's, which named the database the inputs show). The formats of the call's reports are
+    /// not the inputs': its start gives them (`CallStart::new`).
     pub(crate) fn supplied(&self) -> crate::report::log_inputs::Supplied<'a> {
         crate::report::log_inputs::Supplied {
             in_memory: super::search::IN_MEMORY,
             strategy: self.strategy.and_then(super::strategy::Strategy::reads),
+            formats: &[],
         }
     }
 
@@ -825,6 +950,10 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            subject_rows: false,
+            query_read: None,
+            subject_read: None,
+            packed: None,
         }
     }
 
@@ -832,6 +961,8 @@ impl<'a> Inputs<'a> {
     /// The query records against the BLAST database `name`: the command line's `-db name`, one
     /// or more space-separated names, resolved as there (the `BLASTDB` search path). The search
     /// opens the database.
+    /// A name may be a path (`/data/db/swissprot`). The names are separated by spaces, so a path
+    /// with a space needs double quotes inside the string (`"\"/data/my db/swissprot\""`).
     pub fn database(query: &'a [FastaRecord], name: &'a str) -> Self {
         Self {
             query,
@@ -844,6 +975,36 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            subject_rows: false,
+            query_read: None,
+            subject_read: None,
+            packed: None,
+        }
+    }
+
+    /// The query and subject records of two sets with packed letters, or of one set in both roles,
+    /// shown as `query` and `subject`: [`Inputs::new`] for blastn records that hold their letters
+    /// in less memory. Every call gives what it gives for the same records in `Inputs::new`; the
+    /// other programs refuse packed records (`Error::Argv`).
+    pub fn packed(query: &'a PackedRecords, subject: &'a PackedRecords) -> Self {
+        Self {
+            packed: Some(PackedSides {
+                query: Some(query.set().side()),
+                subject: Some(subject.set().side()),
+            }),
+            ..Self::new(query.set().records(), subject.set().records())
+        }
+    }
+
+    /// The query records of a set with packed letters against the BLAST database `name`
+    /// ([`Inputs::packed`], [`Inputs::database`]).
+    pub fn packed_database(query: &'a PackedRecords, name: &'a str) -> Self {
+        Self {
+            packed: Some(PackedSides {
+                query: Some(query.set().side()),
+                subject: None,
+            }),
+            ..Self::database(query.set().records(), name)
         }
     }
 
@@ -913,6 +1074,10 @@ impl<'a> Inputs<'a> {
             query_end: Some(strategy.query_end()),
             phi_pattern: None,
             id_scope: strategy.id_scope(),
+            subject_rows: false,
+            query_read: None,
+            subject_read: None,
+            packed: None,
         }
     }
 
@@ -941,10 +1106,86 @@ impl<'a> Inputs<'a> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
+    /// The same inputs, whose results carry, where `ask` is true, the values of each subject's
+    /// row in NCBI's description table (`Outcome::subject_row`, `Batch::subject_row`): the columns
+    /// Max Score, Total Score, Query Cover, E value and Per. Ident, as NCBI's Web table names them,
+    /// which `-outfmt 0 -sorthits` writes as "Score (Bits)", "Total Score", "Query cover", "E
+    /// Value" and "Max Ident" (the identity as a whole number), made by the search with its hit
+    /// list. The calls that hand over records ask the search for them (`run_collect`, `run_batches`
+    /// and their `_written` forms); `run` and `run_to_file`, which hand over none, ignore it. Where
+    /// `ask` is false, as without this call, the search makes none.
+    pub fn subject_rows(self, ask: bool) -> Self {
+        Self {
+            subject_rows: ask,
+            ..self
+        }
+    }
+
     /// How the reading of the query records ended (`Inputs::query_end`).
     pub(crate) fn end(&self) -> &'a QueryEnd {
         static INPUT: QueryEnd = QueryEnd::Input;
         self.query_end.unwrap_or(&INPUT)
+    }
+
+    /// The number of letters of each record of `role`, which the records hold or their packed side.
+    pub(super) fn lengths(self, role: Role) -> impl Iterator<Item = usize> + 'a {
+        let count = match role {
+            Role::Query => self.query.len(),
+            Role::Subject => self.subject.len(),
+        };
+        (0..count).map(move |index| self.length(role, index).unwrap_or(0))
+    }
+
+    /// The number of letters of record `index` of `role`; `None` past the last record.
+    pub(super) fn length(&self, role: Role, index: usize) -> Option<usize> {
+        let (records, packed) = match role {
+            Role::Query => (self.query, self.packed.and_then(|packed| packed.query)),
+            Role::Subject => (self.subject, self.packed.and_then(|packed| packed.subject)),
+        };
+        match packed {
+            Some(side) => side.length(index),
+            None => records.get(index).map(|record| record.seq().len()),
+        }
+    }
+
+    /// The id that the reports show for query record `index` (`report_id`). A packed record holds
+    /// the local ID that it has as a subject (`PackedSide::query_id`).
+    pub(super) fn query_report_id(&self, index: usize) -> Vec<u8> {
+        let record = &self.query[index];
+        let Some(side) = self.packed.and_then(|packed| packed.query) else {
+            return report_id(record, Role::Query, false);
+        };
+        let mut named = record.clone();
+        named.local_id = side.query_id(index, record);
+        report_id(&named, Role::Query, false)
+    }
+
+    /// The same inputs with the query records `range` alone, which keep the IDs that they have in
+    /// the whole (`run_batches`).
+    pub(super) fn query_batch(self, range: std::ops::Range<usize>) -> Self {
+        let packed = self.packed.map(|packed| PackedSides {
+            query: packed.query.map(|side| side.batch(range.clone())),
+            ..packed
+        });
+        Self {
+            query: &self.query[range],
+            packed,
+            ..self
+        }
+    }
+
+    /// The same inputs with the subject records `records`, which hold their letters.
+    pub(super) fn with_subject_letters(self, records: &'a [FastaRecord]) -> Self {
+        let packed = self.packed.map(|packed| PackedSides {
+            subject: None,
+            ..packed
+        });
+        Self {
+            subject: records,
+            packed,
+            ..self
+        }
     }
 
     /// The number of queries: the records, or the one sequence of a PSSM or alignment file.

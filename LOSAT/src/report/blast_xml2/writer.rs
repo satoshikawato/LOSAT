@@ -105,7 +105,7 @@ trait PartFrame {
     fn end_report(
         &mut self,
         out: &[u8],
-        ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+        ends_run: Option<Box<crate::report::blast_xml::writer::RunEnding>>,
     ) -> Result<()>;
     fn take_posts(&mut self) -> DocumentPosts;
     fn report_failed(&mut self, exception: crate::ncbi_exception::NcbiException) -> Result<()>;
@@ -131,7 +131,7 @@ impl<F: SideFiles> PartFrame for Xml2Document<F> {
     fn end_report(
         &mut self,
         out: &[u8],
-        ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+        ends_run: Option<Box<crate::report::blast_xml::writer::RunEnding>>,
     ) -> Result<()> {
         Xml2Document::end_report(self, out, ends_run)
     }
@@ -980,6 +980,7 @@ fn stream_threw(
     thrown: StreamThrow,
     at: usize,
 ) {
+    let own = matches!(&thrown, StreamThrow::Xml(thrown) if !thrown.in_hit());
     let exception = match &thrown {
         StreamThrow::Xml(thrown) => thrown.exception(),
         StreamThrow::Json(thrown) => {
@@ -999,7 +1000,12 @@ fn stream_threw(
             cerr: false,
         });
     } else {
-        made.ends_run = Some(Box::new(exception));
+        // The XML stream's throw outside a `Hit` is at the query's or the run's strings, which
+        // every run of the format writes alike (`RunEnding::own`).
+        made.ends_run = Some(Box::new(crate::report::blast_xml::writer::RunEnding {
+            exception,
+            own,
+        }));
     }
 }
 

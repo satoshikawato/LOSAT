@@ -340,9 +340,10 @@ pub(crate) fn ungapped_matrix(name: impl AsRef<[u8]>) -> TblastxMatrix {
     }
 }
 
-/// LOSAT's refusal of a search with a batch whose `-matrix` name `name` the matrix loader reads
-/// as IDENTITY without IDENTITY's statistics table (`TblastxMatrix::Aborts`), where NCBI BLAST+
-/// 2.17.0 aborts when it sets up the batch; `program` is the program's name in capitals.
+/// LOSAT's refusal of a search whose `-matrix` name `name` the matrix loader reads as IDENTITY
+/// without IDENTITY's statistics table (`TblastxMatrix::Aborts`), at the first batch whose score
+/// block NCBI BLAST+ 2.17.0 makes (`batch_matrix_error`), where NCBI aborts if a query of the batch
+/// has a valid context; `program` is the program's name in capitals.
 pub(crate) fn identity_named_matrix_refusal(
     name: impl AsRef<[u8]>,
     program: &str,
@@ -401,7 +402,7 @@ impl TblastxArgs {
     /// (`MatrixSearch::file`) into `matrix_file`: the first step of the command line's run
     /// (`run`) and of the library's searches (`run_local_database`, `run_local` with
     /// `matrix_search`), before the options and the outputs, as NCBI's score block, which looks for it
-    /// when it sets up a batch, refuses the run there (`run_in_pool`).
+    /// when it sets up a batch, refuses the run there (`batch_matrix_error`).
     pub(crate) fn find_matrix_file(
         &mut self,
         search: &crate::blastinput::ncbi_environment::MatrixSearch,

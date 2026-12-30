@@ -11,12 +11,15 @@
 use std::sync::Arc;
 
 use super::input::Inputs;
-use super::local_blast::{FoundSubject, ReportedSubject};
+use super::local_blast::{FoundSubject, PhiOccurrence, ReportedSubject};
 use super::program::Program;
-use super::run::{query_ordinal, records, HspRecord, QueryRounds, QueryStats};
+use super::run::{query_ordinal, records, HspRecord, QueryMessage, QueryRounds, QueryStats};
+use super::view::SubjectRow;
 use crate::blastinput::seq_range::SequenceRange;
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::query_warnings::SearchMessage;
+use crate::report::subject_scores::{SubjectScores, TableRow};
 use crate::report::PairwiseHit;
 
 /// One search call's part of the results.
@@ -30,12 +33,14 @@ struct Part {
     query_stats: Vec<Option<QueryStats>>,
     /// The sequences that a database search's hit list names, by the call's ranks.
     database_subjects: Option<Vec<ReportedSubject>>,
-    /// The subjects of the call's hit list that the scope finds as queries
-    /// (`FormatObserver::found_subjects`); `None` for a call without them.
+    /// The pairs of the call's hit list whose subjects the reports write with another sequence's
+    /// record (`FormatObserver::found_subjects`): a query that the scope finds for the subject,
+    /// or (tblastn with query batches) a holder of the query's batch alone; `None` for a call
+    /// without them.
     found_subjects: Option<Vec<FoundSubject>>,
-    /// PHI-BLAST's pattern occurrence of each HSP of the call's hit list
+    /// PHI-BLAST's result of each HSP of the call's hit list, its query and pattern occurrence
     /// (`FormatObserver::phi_occurrences`); `None` for a call without a pattern.
-    occurrences: Option<Vec<u32>>,
+    occurrences: Option<Vec<PhiOccurrence>>,
 }
 
 impl Part {
@@ -51,16 +56,41 @@ impl Part {
     }
 }
 
+/// The values of the description table that one search call handed over.
+struct PartScores {
+    /// The part of the call.
+    part: usize,
+    /// The part's searched query (`Part::query`), which the values number 0.
+    query: usize,
+    /// `FormatObserver::subject_scores`.
+    values: Vec<SubjectScores>,
+}
+
 /// The parts of one search, from the observer's events (`FormatObserver`), and the queries whose
 /// rounds converged.
 pub(super) struct Parts {
     parts: Vec<Part>,
+    /// The part that the events now fill: the last, or one that began again
+    /// (`FormatObserver::round_begin`).
+    current: usize,
     /// Whether the search has rounds (a `round_begin` came).
     rounds: bool,
+    /// Whether the search hands over the values of the description table of each subject
+    /// (`FormatObserver::wants_subject_scores`, `Inputs::subject_rows`).
+    rows: bool,
+    /// The values of the description table of each subject of a call's hit list
+    /// (`FormatObserver::subject_scores`), in the order of the parts; empty where the search does
+    /// not hand them over. They are kept apart from the parts, so that a search without them
+    /// holds and finishes its parts as one that cannot hand them over (`finish`, `rows`).
+    scores: Vec<PartScores>,
     /// The searched queries whose rounds converged.
     converged: Vec<usize>,
     /// The query of a PSSM search (`FormatObserver::pssm_query`), which the inputs do not hold.
-    pssm_query: Option<FastaRecord>,
+    /// Boxed: a search's parts move by value.
+    pssm_query: Option<Box<FastaRecord>>,
+    /// The search messages of the queries, in the order of the events: `q_idx` counts the
+    /// searched queries until the search ends (`take_messages`).
+    messages: Vec<QueryMessage>,
 }
 
 /// The records of a search's parts (`Parts::finish`).
@@ -74,22 +104,34 @@ pub(super) struct Finished {
     pub(super) query_stats: Vec<Option<QueryStats>>,
     /// By query record of the inputs: its rounds.
     pub(super) rounds: Vec<QueryRounds>,
+    /// The search messages, by query record of the inputs and round (`Parts::take_messages`).
+    pub(super) query_messages: Vec<QueryMessage>,
 }
 
 impl Parts {
-    /// A search's parts before any event: one part, the whole search.
-    pub(super) fn new() -> Self {
+    /// A search's parts before any event: one part, the whole search. `rows`: whether the search
+    /// hands over the values of the description table of each subject (`Inputs::subject_rows`).
+    pub(super) fn new(rows: bool) -> Self {
         Self {
             parts: vec![Part::new(0, 1)],
+            current: 0,
             rounds: false,
+            rows,
+            scores: Vec::new(),
             converged: Vec::new(),
             pssm_query: None,
+            messages: Vec::new(),
         }
     }
 
     /// The part that the call now running fills.
     pub(super) fn current(&self) -> usize {
-        self.parts.len() - 1
+        self.current
+    }
+
+    /// The part that the events now fill.
+    fn current_mut(&mut self) -> &mut Part {
+        &mut self.parts[self.current]
     }
 
     /// `FormatObserver::round_begin`: the next call is round `round` of the searched query
@@ -97,35 +139,64 @@ impl Parts {
     pub(super) fn round_begin(&mut self, query: usize, round: u32) {
         if self.rounds {
             self.parts.push(Part::new(query, round));
+            self.current = self.parts.len() - 1;
         } else {
             self.rounds = true;
             self.parts[0] = Part::new(query, round);
         }
     }
 
+    /// `FormatObserver::round_again`: the events fill the part of the search's `nth` round (from
+    /// 0) again, which began before (the run alone of a format of a call, `api::alone`).
+    pub(super) fn round_again(&mut self, nth: usize) {
+        if nth < self.parts.len() {
+            self.current = nth;
+        }
+    }
+
     /// `FormatObserver::query_stats`.
     pub(super) fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
-        let part = self.parts.last_mut().expect("a search has a part");
+        let part = self.current_mut();
         if part.query_stats.len() <= q_idx {
             part.query_stats.resize(q_idx + 1, None);
         }
         part.query_stats[q_idx] = QueryStats::of_context(stats);
     }
 
+    /// `FormatObserver::search_messages`.
+    pub(super) fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
+        let part = self.current_mut();
+        let (q_idx, round) = (part.query + q_idx, part.round);
+        self.messages
+            .extend(messages.into_iter().map(|message| QueryMessage {
+                q_idx,
+                round,
+                severity: message.severity,
+                text: message.text,
+            }));
+    }
+
+    /// The search messages received so far, by query record of the inputs (`ordinals`, as
+    /// `finish`'s) and round, those of one query and round in the order of its warning. Also those
+    /// of a search that ended before its results.
+    pub(super) fn take_messages(&mut self, ordinals: Option<&[usize]>) -> Vec<QueryMessage> {
+        let mut messages = std::mem::take(&mut self.messages);
+        for message in &mut messages {
+            message.q_idx = query_ordinal(ordinals, message.q_idx);
+        }
+        // Stable: NCBI's order within a query stays.
+        messages.sort_by_key(|message| (message.q_idx, message.round));
+        messages
+    }
+
     /// `FormatObserver::database_subjects`.
     pub(super) fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
-        self.parts
-            .last_mut()
-            .expect("a search has a part")
-            .database_subjects = Some(subjects);
+        self.current_mut().database_subjects = Some(subjects);
     }
 
     /// `FormatObserver::found_subjects`.
     pub(super) fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
-        self.parts
-            .last_mut()
-            .expect("a search has a part")
-            .found_subjects = Some(subjects);
+        self.current_mut().found_subjects = Some(subjects);
     }
 
     /// `FormatObserver::rounds_converged`.
@@ -135,30 +206,75 @@ impl Parts {
 
     /// `FormatObserver::pssm_query`.
     pub(super) fn pssm_query(&mut self, query: &FastaRecord) {
-        self.pssm_query = Some(query.clone());
+        self.pssm_query = Some(Box::new(query.clone()));
     }
 
     /// `FormatObserver::phi_occurrences`.
-    pub(super) fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
-        self.parts
-            .last_mut()
-            .expect("a search has a part")
-            .occurrences = Some(occurrences);
+    pub(super) fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
+        self.current_mut().occurrences = Some(occurrences);
+    }
+
+    /// `FormatObserver::wants_subject_scores`.
+    pub(super) fn wants_subject_scores(&self) -> bool {
+        self.rows
+    }
+
+    /// `FormatObserver::subject_scores`: the values of the hit list of the part that the call now
+    /// running fills.
+    pub(super) fn subject_scores(&mut self, values: Vec<SubjectScores>) {
+        let part = self.current();
+        let query = self.parts[part].query;
+        match self.scores.last_mut() {
+            Some(last) if last.part == part => last.values = values,
+            _ => self.scores.push(PartScores {
+                part,
+                query,
+                values,
+            }),
+        }
+    }
+
+    /// `finish`, and the rows of the subjects of the records in the description table where the
+    /// calls handed over its values (`SubjectRow`, in the order of their first records; empty
+    /// where none did).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_with_rows(
+        mut self,
+        program: Program,
+        inputs: Inputs<'_>,
+        hits: Vec<Arc<Vec<PairwiseHit>>>,
+        query_range: Option<SequenceRange>,
+        ordinals: Option<&[usize]>,
+        first_index: usize,
+    ) -> Result<(Finished, Vec<SubjectRow>), String> {
+        let scores = std::mem::take(&mut self.scores);
+        // The records take the hit lists; `rows` finds the values by the lists' subject numbers.
+        let subjects: Vec<Vec<u32>> = match scores.is_empty() {
+            true => Vec::new(),
+            false => hits
+                .iter()
+                .map(|list| list.iter().map(|hit| hit.hit.s_idx).collect())
+                .collect(),
+        };
+        let finished = self.finish(program, inputs, hits, query_range, ordinals, first_index)?;
+        let rows = rows(&scores, &subjects, ordinals, &finished);
+        Ok((finished, rows))
     }
 
     /// The records of the parts, from the hit lists that the calls handed over (`hits`, one per
     /// call, in the order of the calls), with `index` counted from `first_index`; the statistics
     /// and rounds of each query of `inputs`, whose searched queries are `ordinals`
     /// (`run::searched_queries`); the query of a PSSM search is the one the search reported
-    /// (`pssm_query`). A search that handed over no hit list has no records. The error is a fault
+    /// (`pssm_query`). A search that handed over no hit list has no records. The lists end here:
+    /// each record takes its hit's aligned rows (`run::records`). The error is a fault
     /// of the engine: a search of rounds whose hit lists are not one per round, a PSSM search with
     /// hits that reported no query.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish(
-        self,
+    fn finish(
+        mut self,
         program: Program,
         inputs: Inputs<'_>,
-        hits: &[Arc<Vec<PairwiseHit>>],
+        hits: Vec<Arc<Vec<PairwiseHit>>>,
         query_range: Option<SequenceRange>,
         ordinals: Option<&[usize]>,
         first_index: usize,
@@ -170,9 +286,10 @@ impl Parts {
                 self.parts.len()
             ));
         }
+        let query_messages = self.take_messages(ordinals);
         let inputs = match (&self.pssm_query, inputs.query_file) {
             (Some(query), Some(_)) => Inputs {
-                query: std::slice::from_ref(query),
+                query: std::slice::from_ref(&**query),
                 ..inputs
             },
             (None, Some(_)) if hits.iter().any(|list| !list.is_empty()) => {
@@ -183,28 +300,36 @@ impl Parts {
         let mut hsps = Vec::new();
         let mut lengths = Vec::with_capacity(self.parts.len());
         for (part, list) in self.parts.iter().zip(hits) {
+            // The search has ended and its report code has dropped the list: this is the last
+            // reference, so the records take the list and nothing is copied.
+            debug_assert_eq!(
+                Arc::strong_count(&list),
+                1,
+                "a hit list held after its search"
+            );
             let mut records = records(
                 program,
                 inputs,
-                list,
+                Arc::unwrap_or_clone(list),
                 query_range,
                 ordinals,
                 (
                     part.database_subjects.as_deref(),
                     part.found_subjects.as_deref(),
                 ),
-                part.query,
+                (part.query, part.occurrences.as_deref()),
             );
-            for (at, record) in records.iter_mut().enumerate() {
+            for record in records.iter_mut() {
                 record.index += first_index + hsps.len();
                 record.round = part.round;
-                record.occurrence = part
-                    .occurrences
-                    .as_ref()
-                    .and_then(|occurrences| occurrences.get(at).copied());
             }
             lengths.push(records.len());
-            hsps.append(&mut records);
+            // The first part's records are taken as they are: most searches have no other.
+            if hsps.is_empty() {
+                hsps = records;
+            } else {
+                hsps.append(&mut records);
+            }
         }
         let queries = inputs.query_count();
         let mut query_stats = vec![None; queries];
@@ -243,6 +368,62 @@ impl Parts {
             lengths,
             query_stats,
             rounds,
+            query_messages,
         })
     }
+}
+
+/// The rows of the subjects of `finished`'s records in the description table, from the values that
+/// the calls handed over, `scores` (in the order of the parts), and the subject numbers of the
+/// calls' hit lists, `subjects` (`Hit::s_idx`; one record per HSP, in their order): one for each
+/// run of HSPs of one query and subject
+/// (`QueryHits::subjects`; in psiblast's PHI-BLAST round, of one pattern occurrence too, whose
+/// table has a row of its own for the subject) that has a row, at its first record, in the order
+/// of the records. The query is the record's (`HspRecord::q_idx`, `records`; `ordinals` as
+/// there): in the PHI-BLAST round the one whose result holds the table, which is not the hit
+/// list's where a query searched without letters (an empty record, or an empty `-query_loc`
+/// interval) heads the batch (`SubjectScores::q_idx`).
+fn rows(
+    scores: &[PartScores],
+    subjects: &[Vec<u32>],
+    ordinals: Option<&[usize]>,
+    finished: &Finished,
+) -> Vec<SubjectRow> {
+    let mut rows = Vec::new();
+    if scores.is_empty() {
+        return rows;
+    }
+    let mut first = 0;
+    let mut scores = scores.iter().peekable();
+    for (part, (list, &length)) in subjects.iter().zip(&finished.lengths).enumerate() {
+        let records = &finished.hsps[first..first + length];
+        first += length;
+        let Some(PartScores { query, values, .. }) = scores.next_if(|of| of.part == part) else {
+            continue;
+        };
+        // Each subject by query, subject and pattern occurrence (`HspRecord::occurrence`).
+        let by_subject: std::collections::HashMap<(usize, u32, Option<u32>), TableRow> = values
+            .iter()
+            .filter_map(|values| {
+                let q_idx = query_ordinal(ordinals, query + values.q_idx as usize);
+                Some(((q_idx, values.s_idx, values.occurrence), values.row?))
+            })
+            .collect();
+        let subjects: Vec<_> = list
+            .iter()
+            .zip(records)
+            .map(|(&s_idx, record)| (record.q_idx, s_idx, record.occurrence))
+            .collect();
+        let mut at = 0;
+        for subject in subjects.chunk_by(|left, right| left == right) {
+            if let Some(&row) = by_subject.get(&subject[0]) {
+                rows.push(SubjectRow {
+                    first: records[at].index,
+                    row,
+                });
+            }
+            at += subject.len();
+        }
+    }
+    rows
 }

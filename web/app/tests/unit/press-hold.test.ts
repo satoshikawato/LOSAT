@@ -1,7 +1,7 @@
 // The hold of a press (ui/press-hold.ts; line WQA, W-2 and W-3, and review r2 of W-2, M1): it starts with a press of
 // the main button and ends with its click, and every way that a press ends without one ends it too.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { holdWhilePressed, pressHeld } from '../../src/ui/press-hold';
+import { holdWhilePressed, onPressEnd, pressHeld } from '../../src/ui/press-hold';
 
 /** A page with one held element of 900 px: its document and window as event targets, what the hold did to both. */
 function page() {
@@ -82,6 +82,34 @@ describe('a press holds until its click', () => {
     expect(p.held()).toBeUndefined();
     expect(p.said).toEqual([true, false]);
   });
+});
+
+describe('onPressEnd', () => {
+  const ENDS: Record<string, (p: ReturnType<typeof page>) => void> = {
+    'its click': (p) => p.click(),
+    'a cancel by the browser (a finger or a pen that scrolls the page)': (p) => p.fire(p.document, 'pointercancel', { pointerId: 1 }),
+    'the window losing the focus': (p) => p.fire(p.view, 'blur'),
+    'no click a second after the release (a long touch)': () => vi.advanceTimersByTime(1000),
+    'the page stopping the hold': (p) => p.stop(),
+  };
+  for (const [how, end] of Object.entries(ENDS))
+    it(`tells the end of a press once, when nothing of it holds any more: ${how}`, () => {
+      const p = page();
+      const heard: unknown[] = [];
+      const stop = onPressEnd(() => heard.push([p.held(), pressHeld(p.document)]));
+      p.press();
+      if (how !== 'the window losing the focus') p.release();
+      if (how.startsWith('a cancel')) p.press();
+      expect(heard).toEqual([]);
+      end(p);
+      expect(heard).toEqual([[undefined, false]]);
+      stop();
+      p.press();
+      p.release();
+      p.click();
+      expect(heard).toHaveLength(1);
+      p.stop();
+    });
 });
 
 describe('a press that ends without a click ends the hold', () => {

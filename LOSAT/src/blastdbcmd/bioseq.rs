@@ -213,6 +213,8 @@ fn write_db_bioseq(
             DbSeqData::Ncbi4na(bytes) => SeqData::Ncbi4na(bytes),
             DbSeqData::Ncbistdaa(bytes) => SeqData::Ncbistdaa(bytes),
         })),
+        // `CSeqDB::GetBioseq` gives a database sequence no history.
+        hist: None,
     };
     out.asn_text(&BioseqDocument {
         ids: &ids,

@@ -1,0 +1,36 @@
+Blast-db-mask-info ::= {
+  algo-id 2,
+  algo-program dust,
+  algo-options "replaced by masks past the end",
+  masks {
+    masks {
+      packed-int {
+        {
+          from 10,
+          to 10,
+          id local id 1
+        },
+        {
+          from 30,
+          to 30,
+          id local id 1
+        }
+      },
+      packed-int {
+        {
+          from 10,
+          to 11,
+          id local id 2
+        }
+      },
+      packed-int {
+        {
+          from 10,
+          to 12,
+          id local id 3
+        }
+      }
+    },
+    more FALSE
+  }
+}

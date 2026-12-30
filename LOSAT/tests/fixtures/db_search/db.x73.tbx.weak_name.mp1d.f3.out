@@ -1,0 +1,79 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= KCNAMEE q weak_name pos1
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+KCNAMEE q weak_name pos1                                              326     4e-93  1
+
+
+
+For reading frame +1 of query sequence:
+
+KCNAMEE  1    FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC  180
+
+KCNAMEE  181  RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK  360
+
+For reading frame +2 of query sequence:
+
+KCNAMEE  2    SSTTTAPTFGANTCAVAL*CVFSRGRRTRVTVCLCRLKTLP*KCVPTTSTSLRTLKVLFA  181
+
+KCNAMEE  182  VLCRRFGSSTTPLS*CVSSKPTKNATRGTRLWTGS*SSTVLNTCTSSGAL  331
+
+For reading frame +3 of query sequence:
+
+KCNAMEE  3    LPLQLHRRLVQTPVPLLYDACSAVAAEPG*PYVSAG*RRYHENAYLQHQHLSGR*RCCLP  182
+
+KCNAMEE  183  CYAAGLVLPPHRYHDAYLRNQRKMRPVAPGSGLVHDHRRC*IHAPVLVR*RPVHQNPEQ  359
+
+For reading frame -1 of query sequence:
+
+KCNAMEE  330  SAPELVHVFSTVDDHEPVQSLVPRVAFFVGFEDTHHDNGVVEEPNRRHSTANSTFSVLRD  151
+
+KCNAMEE  150  VDVVGTHFHGSVFNRQRHTVTRVRRPRLNTHHRATAQVFAPNVGAVVVEE  1
+
+For reading frame -2 of query sequence:
+
+KCNAMEE  359  LFWVLVYWSLAHQNWCMYLAPSMIMNQSRAWCHGSHFSLVSKIRIMITVWWKNQTGGIAR  180
+
+KCNAMEE  179  QTAPSAS*EMLML*VRIFMVASLTGRDIRLPGFGGHG*TRIIEQRHRCLHQTSVQL*WK  3
+
+For reading frame -3 of query sequence:
+
+KCNAMEE  358  CSGFWCTGR*RTRTGACI*HRR*S*TSPEPGATGRIFRWFRRYAS**RCGGRTKPAA*HG  179
+
+KCNAMEE  178  KQHLQRPERC*CCRYAFSW*RL*PAETYGYPGSAATAEHAS*SNGTGVCTKRRCSCSGR  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 375380
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

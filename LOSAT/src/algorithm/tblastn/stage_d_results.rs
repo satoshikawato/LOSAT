@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use anyhow::{ensure, Result};
 
 use crate::common::GapEditOp;
+use crate::core::blast_hits::has_seqalign;
 use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
 
 use super::stage_d_linking::{
@@ -80,6 +81,20 @@ pub(super) struct KappaResultList {
     // One payload per HSP, in the same order as `hsps` after each sort.
     // Empty only in the older numeric-only comparison fixtures.
     pub payloads: Vec<KappaHspPayload>,
+}
+
+impl KappaResultList {
+    /// Whether NCBI makes a Seq-align of the subject: of one of its HSPs.
+    pub(super) fn has_seqalign(&self) -> bool {
+        let mut hsps = self.hsps.hsps.iter();
+        hsps.any(|linked| has_seqalign(linked.hsp.score))
+    }
+
+    /// The number of the subject's HSPs that NCBI makes a Seq-align of.
+    pub(super) fn seqalign_hsps(&self) -> usize {
+        let hsps = self.hsps.hsps.iter();
+        hsps.filter(|linked| has_seqalign(linked.hsp.score)).count()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3125-3135,
@@ -281,12 +296,14 @@ impl KappaResultHitList {
     pub(super) fn drop_zero_score_hsps(&mut self) {
         for list in &mut self.lists {
             if list.payloads.is_empty() {
-                list.hsps.hsps.retain(|linked| linked.hsp.score != 0);
+                list.hsps
+                    .hsps
+                    .retain(|linked| has_seqalign(linked.hsp.score));
             } else {
                 let (hsps, payloads): (Vec<_>, Vec<_>) = std::mem::take(&mut list.hsps.hsps)
                     .into_iter()
                     .zip(std::mem::take(&mut list.payloads))
-                    .filter(|(linked, _)| linked.hsp.score != 0)
+                    .filter(|(linked, _)| has_seqalign(linked.hsp.score))
                     .unzip();
                 list.hsps.hsps = hsps;
                 list.payloads = payloads;
@@ -378,12 +395,12 @@ impl KappaResultHitList {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:672-674
-    /// The subjects (ordinal ids) of the lists that get a Seq-align: those with an HSP of a score
-    /// other than 0 (`drop_zero_score_hsps`' rule), in the lists' order.
+    /// The subjects (ordinal ids) of the lists that get a Seq-align
+    /// (`KappaResultList::has_seqalign`), in the lists' order.
     pub(super) fn aligned_subjects(&self) -> impl Iterator<Item = usize> + '_ {
         self.lists
             .iter()
-            .filter(|list| list.hsps.hsps.iter().any(|linked| linked.hsp.score != 0))
+            .filter(|list| list.has_seqalign())
             .filter_map(|list| usize::try_from(list.oid).ok())
     }
 

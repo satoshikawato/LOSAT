@@ -8,18 +8,17 @@
 //   registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
-import { isOutOfMemory, RunOutputReceiver } from 'losat';
+import { pieceRanges, RunOutputReceiver } from 'losat';
 import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   failureText,
-  isInstanceOf,
   OUTPUT_FORMATS,
   toError,
   type FastaReader,
-  type IndexedRecord,
+  type RecordColumns,
   type OutputPlace,
-  type RecordKey,
+  type RecordKeys,
   type RunOutput,
   type StoredOutput,
 } from 'losat/domain';
@@ -31,33 +30,41 @@ import {
   SUBJECT_SCORES_STREAM,
   type FileInflater,
   type HspRecord,
-  type InputCheck,
   type InputChecker,
+  type InputPieces,
   type OutputStream,
+  type RecordLetterReader,
   type RecordScanner,
   type ScanResponse,
   type RunOutputSink,
   type SubjectScores,
 } from 'losat/ports';
 import {
-  includedRecords,
+  checkRecordIndices,
+  copyRecordTable,
+  forEachIncluded,
+  includedCount,
+  kindCode,
   MAX_FASTA_BYTES,
   normalizeExclusion,
-  recordKey,
   sameReader,
-  type DatasetRecord,
   type DatasetRevision,
+  type RecordTable,
+  type RevisionSelection,
 } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
 import { subjectTable, type SubjectTable } from '../../domain/subject-values';
-import { InputMemoryError, InputTooLargeError } from '../../ports/data';
+import { InputTooLargeError } from '../../ports/data';
 import type {
   ArchiveLoss,
   CleanupState,
   DataGateway,
+  InputIndex,
+  InputVerdict,
   KeptRun,
+  ResidueRead,
   ResultSetRef,
   RunInput,
   SessionFileRef,
@@ -72,6 +79,8 @@ import type {
 import { concatBytes } from '../bytes';
 import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
 import { inflateAndScan, inflateHead, InflatedTooLargeError, inflateToWriter, type Settled } from './inflate';
+import { pageMemory, withinMemory } from './input-memory';
+import { SourceFile } from './source-file';
 import { hasEntryBytes } from './zip-entries';
 
 /** The storage of the working session (session.ts, startDataSession). */
@@ -98,13 +107,17 @@ export interface DataServiceDeps {
   readonly inflater: FileInflater;
   /** The engine's reading of an input (`register`), for checkInput. */
   readonly checker: InputChecker;
+  /** The engine's reading of the letters of records, for openResidues. */
+  readonly letters: RecordLetterReader;
   /** Lower-case hex SHA-256. */
   readonly digest: (bytes: Uint8Array) => Promise<string>;
   /** A new random token; tokens name blocks, so they never contain input names. */
   readonly newToken: () => string;
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
-  /** Largest range read from a source at once; 8 MiB by default. */
+  /** Largest range of a source that a scan reads at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
+  /** The most bytes of a source that a check holds at once, half of them read ahead (SourceFile.pieces); CHECK_PIECE_BYTES by default. */
+  readonly checkPieceBytes?: number;
   /** The most bytes of text of one input; MAX_FASTA_BYTES by default. */
   readonly maxInputBytes?: number;
 }
@@ -126,6 +139,12 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   [SUBJECT_SCORES_STREAM]: 'scores',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
+/** The letters that `nextResidues` gives at a time, about: it gives what it has once it has this many. */
+const RESIDUES_PART = 1024 * 1024;
+/** The bytes of an input after which it gives the letters that it has, however few: a pass over a large input shows how far it is. */
+const RESIDUES_PASS = 8 * 1024 * 1024;
+/** Why `nextResidues` gives nothing of a reading that has ended. */
+const READING_ENDED = 'this reading of records has ended';
 const LF = 0x0a;
 const CR = 0x0d;
 const NEWLINE = new Uint8Array([LF]);
@@ -158,6 +177,8 @@ interface StagedRun {
   failure: Error | undefined;
   /** The commit in progress; a second commitRun waits for the same one. */
   commit: Promise<ResultSetRef> | undefined;
+  /** A message to the Data worker could not be read while the run was staged (`messageUnread`). */
+  unread: boolean;
 }
 
 interface CommittedRun {
@@ -209,15 +230,31 @@ interface CommittedToolRun {
 
 const TOOL_FILE_KEY = /^file:(\d+)$/;
 
+/**
+ * The most bytes of an input that its check holds at once: 64 MiB, half of them being checked and half being read. Each read
+ * of a Blob has a cost of its own, whatever its length: in Chromium, an input of 320 MB read one piece after another took
+ * about 1.4 times as long as one read of it in pieces of 8 MiB, and no longer in pieces of 64 MiB (line WPUB-BIGFA,
+ * 2026-12-26).
+ */
+const CHECK_PIECE_BYTES = 64 * 1024 * 1024;
+
 export class DataService implements DataGateway {
-  private readonly sources = new Map<string, File>();
+  private readonly sources = new Map<string, SourceFile>();
   private readonly firstScans = new Map<string, FirstScan>();
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
+  /** The readings of records in progress (`openResidues`). */
+  private readonly readings = new Map<string, { readonly parts: AsyncGenerator<Uint8Array, void, void>; readonly stop: AbortController }>();
   private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
+  private readonly checkPieceBytes: number;
   private readonly maxInputBytes: number;
+  /**
+   * Settles, never with an error, when the last check of an input larger than one piece has ended (checkInput). It holds no
+   * answer: the records of a large input are not kept for the session.
+   */
+  private largeCheck: Promise<void> = Promise.resolve();
   private cleanup: CleanupState = { state: 'pending' };
   /** The session's storage, once it has opened (`opened`). */
   private session: SessionStorage | undefined;
@@ -229,6 +266,7 @@ export class DataService implements DataGateway {
 
   constructor(private readonly deps: DataServiceDeps) {
     this.chunkBytes = deps.readChunkBytes ?? 8 * 1024 * 1024;
+    this.checkPieceBytes = deps.checkPieceBytes ?? CHECK_PIECE_BYTES;
     this.maxInputBytes = deps.maxInputBytes ?? MAX_FASTA_BYTES;
     const { session } = deps;
     if ('then' in session) {
@@ -270,15 +308,15 @@ export class DataService implements DataGateway {
       reader === undefined
         ? undefined
         : (chunks: AsyncIterable<Uint8Array>, stop?: AbortSignal) => this.deps.scanner.scan(reader, chunks, stop);
-    const first = await inflateAndScan(given, this.deps.inflater, { maxBytes: this.maxInputBytes, scan, onRead, signal }).catch(
-      (error: unknown) => {
-        throw error instanceof InflatedTooLargeError ? new InputTooLargeError() : error;
-      },
-    );
+    const first = await withinMemory(() =>
+      inflateAndScan(given, this.deps.inflater, { maxBytes: this.maxInputBytes, scan, onRead, signal }),
+    ).catch((error: unknown) => {
+      throw error instanceof InflatedTooLargeError ? new InputTooLargeError() : error;
+    });
     const file = first?.file ?? given;
     if (file.size > this.maxInputBytes) throw new InputTooLargeError();
     const sourceId = this.deps.newToken();
-    this.sources.set(sourceId, file);
+    this.sources.set(sourceId, new SourceFile(file, this.chunkBytes, file === given));
     if (reader !== undefined && first?.scanned !== undefined) this.firstScans.set(sourceId, { reader, scanned: first.scanned });
     return { sourceId, name: file.name, size: file.size, ...(first === undefined ? {} : { inflatedFrom: given.name }) };
   }
@@ -294,17 +332,23 @@ export class DataService implements DataGateway {
     const { records, reader_error: stop } = await withinMemory(
       async () =>
         this.firstScan(sourceId, reader) ??
-        (await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead, signal), signal)),
+        (await this.deps.scanner.scan(reader, file.blocks(onRead, signal), signal)),
     );
-    const revision = this.keep({
-      revisionId: this.deps.newToken(),
-      sourceId,
-      parser,
-      records: recordTable(records, file.size, stop?.offset),
-      excluded: Object.freeze([]),
-      ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
+    return pageMemory(() => {
+      const revision: DatasetRevision = {
+        revisionId: this.deps.newToken(),
+        sourceId,
+        parser,
+        records: recordTable(records, file.size, stop?.offset),
+        excluded: Object.freeze([]),
+        ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
+      };
+      // The page gets the table in buffers of its own, which the Data worker's channel moves (rpc.ts): this one stays for runs,
+      // and is kept only once the page's exists.
+      const answer = Object.freeze({ ...revision, records: copyRecordTable(revision.records) });
+      this.keep(revision);
+      return answer;
     });
-    return revision;
   }
 
   /**
@@ -319,28 +363,36 @@ export class DataService implements DataGateway {
     return first.scanned.value;
   }
 
-  async reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision> {
+  async reviseDataset(revisionId: string, excluded: readonly number[]): Promise<RevisionSelection> {
     const base = this.revision(revisionId);
-    const revision = this.keep({
-      ...base,
-      revisionId: this.deps.newToken(),
-      excluded: normalizeExclusion(excluded, base.records.length),
+    // An index outside the table is the caller's error, not a want of memory.
+    checkRecordIndices(excluded, base.records.count);
+    return pageMemory(() => {
+      const { records, ...selection } = this.keep({
+        ...base,
+        revisionId: this.deps.newToken(),
+        excluded: normalizeExclusion(excluded, base.records.count),
+      });
+      void records;
+      return selection;
     });
-    return revision;
   }
 
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
-    const { bytes, records, assembled } = await this.assembleRunInput(revisionIds);
-    return {
-      bytes,
-      sha256: await this.deps.digest(bytes),
-      records,
-      ...(assembled ? { assembled: true } : {}),
-    };
+    return pageMemory(async () => {
+      const { bytes, parts, assembled } = await this.assembleRunInput(revisionIds);
+      return {
+        bytes,
+        sha256: await this.deps.digest(bytes),
+        records: includedKeys(parts.map(({ revision }) => revision)),
+        ...includedPlaces(parts),
+        ...(assembled ? { assembled: true } : {}),
+      };
+    });
   }
 
   /**
-   * Assembles the bytes of a run input from its dataset revisions. A source whose reading ends with
+   * Assembles the bytes of a run input from its dataset revisions; `parts` are those that it reads, and where each starts. A source whose reading ends with
    * the reader's error (`DatasetRevision.readerError`) keeps the bytes from the error on after its
    * included records, so that the run meets the error as the command line meets it in the file, and
    * ends the input: the engine reads no record after it (line WQA's D10, 2026-11-19). Between parts,
@@ -349,44 +401,39 @@ export class DataService implements DataGateway {
    */
   private async assembleRunInput(
     revisionIds: readonly string[],
-  ): Promise<{ readonly bytes: Uint8Array; readonly records: readonly RecordKey[]; readonly assembled: boolean }> {
+  ): Promise<{ readonly bytes: Uint8Array; readonly parts: readonly InputPart[]; readonly assembled: boolean }> {
     if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
     this.checkRunInputBytes(revisionIds);
     const parts: Uint8Array[] = [];
-    const records: RecordKey[] = [];
+    const read: InputPart[] = [];
+    /** The bytes of `parts`. */
+    let size = 0;
+    const add = (part: Uint8Array) => {
+      parts.push(part);
+      size += part.length;
+    };
     let assembled = revisionIds.length > 1;
-    let hasLf = false;
-    let hasCr = false;
+    const joints = new PartJoints();
     for (const revisionId of revisionIds) {
       const revision = this.revision(revisionId);
       const file = this.source(revision.sourceId);
-      const included = includedRecords(revision);
       const stop = revision.readerError?.offset;
       if (revision.excluded.length > 0) assembled = true;
-      const bytes = await readRanges(file, runInputRanges(revision, file.size));
-      const previous = parts[parts.length - 1];
-      if (bytes.length > 0 && previous !== undefined) {
-        const last = previous[previous.length - 1];
-        if (last !== LF) {
-          if (!hasLf && hasCr) {
-            if (last !== CR) parts.push(CR_NEWLINE);
-          } else {
-            parts.push(NEWLINE);
-            hasLf = true;
-          }
-        }
-      }
+      const bytes = revision.excluded.length === 0 ? await file.whole() : await file.ranges(runInputRanges(revision, file.size), this.checkPieceBytes);
       if (bytes.length > 0) {
-        parts.push(bytes);
-        if (!hasLf && bytes.includes(LF)) hasLf = true;
-        if (!hasCr && bytes.includes(CR)) hasCr = true;
+        const joint = joints.next();
+        if (joint !== undefined) add(joint);
       }
-      for (const record of included) records.push(recordKey(record));
+      read.push({ revision, start: size });
+      if (bytes.length > 0) {
+        add(bytes);
+        joints.saw(bytes);
+      }
       if (stop !== undefined) break;
     }
     // The line ends added between the parts count too.
     if (parts.reduce((sum, part) => sum + part.length, 0) > this.maxInputBytes) throw new InputTooLargeError(true);
-    return { bytes: concatBytes(parts), records: Object.freeze(records), assembled };
+    return { bytes: concatBytes(parts), parts: read, assembled };
   }
 
   /** Refuses the revisions whose parts of a run input hold too much together, by their sizes: nothing is read. */
@@ -400,13 +447,171 @@ export class DataService implements DataGateway {
     }
   }
 
-  async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
+  /**
+   * The engine's check of the run input of the revisions: its bytes (assembleRunInput's) go to the engine in pieces read
+   * from the sources as it takes them (runInputPieces), so that the page holds no copy of the whole input beside the
+   * engine's (line WPUB-BIGFA, 2026-12-22). A check that fails before it has taken them all reads the rest, one piece at a
+   * time, and ends with the first error of those reads (a read's, or the line ends that take the input over the limit),
+   * else with its own: as when the input was read whole before the engine started.
+   *
+   * Inputs larger than `checkPieceBytes` are checked one after another. The engine's memory of a check is about
+   * twice its input, and the reads of two large inputs given together would fill both at the same time (two of 1.2 GB: 4.8 GB;
+   * line WPUB-BIGFA, 2026-12-26). A smaller input, such as a query typed meanwhile, waits for none. What the sizes refuse is
+   * refused at once; a source dropped while its check waits is let go, and never read.
+   */
+  async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputVerdict> {
     return withinMemory(async () => {
-      const { bytes } = await this.assembleRunInput(revisionIds).catch((error: unknown) => {
-        throw pageMemory(error);
-      });
-      return this.deps.checker.check(reader, bytes);
+      const check = async (input: InputPieces<AsyncGenerator<Uint8Array>>) => {
+        try {
+          const checked = await this.deps.checker.check(reader, input);
+          // The IDs and lengths that the engine read end here: the page keeps the verdict of each selection, and reads their number.
+          return checked.ok ? { ...checked, records: checked.records.count } : checked;
+        } catch (error) {
+          for await (const piece of input.pieces) void piece;
+          throw error;
+        }
+      };
+      // The list of the ranges to read is the page's too: an entry for each run of included records.
+      const pieces = () => pageMemory(() => this.runInputPieces(revisionIds));
+      const input = await pieces();
+      if (input.size <= this.checkPieceBytes) return check(input);
+      return this.afterLargeCheck(async () => check(await pieces()));
     });
+  }
+
+  async indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex> {
+    const { records, reader_error: stop } = await withinMemory(() => this.deps.scanner.scan(reader, readChunks(bytes, this.chunkBytes)));
+    return pageMemory(() => {
+      const { count, idBytes, idEnds, lengths, headerOffsets, endOffsets } = recordTable(records, bytes.size, stop?.offset);
+      return { records: { count, idBytes, idEnds, lengths }, recordStarts: headerOffsets, recordEnds: endOffsets };
+    });
+  }
+
+  async openResidues(bytes: Blob, reads: readonly ResidueRead[]): Promise<string> {
+    const reading = this.deps.newToken();
+    const stop = new AbortController();
+    this.readings.set(reading, { parts: this.readResidues(bytes, reads, stop.signal), stop });
+    return reading;
+  }
+
+  async nextResidues(reading: string): Promise<Uint8Array | undefined> {
+    const open = this.readings.get(reading);
+    if (open === undefined) throw new Error(READING_ENDED);
+    try {
+      const { value, done } = await open.parts.next();
+      if (done !== true) return value;
+    } catch (error) {
+      this.readings.delete(reading);
+      throw error;
+    }
+    this.readings.delete(reading);
+    return undefined;
+  }
+
+  async closeResidues(reading: string): Promise<void> {
+    const open = this.readings.get(reading);
+    this.readings.delete(reading);
+    // `return` alone waits until the part that is being read is full, which may take a whole pass over a run's input.
+    open?.stop.abort(new Error(READING_ENDED));
+    await open?.parts.return();
+  }
+
+  /** The letters of the intervals of `reads`, from one pass over the bytes of each, in parts of about RESIDUES_PART, or of RESIDUES_PASS bytes. */
+  private async *readResidues(bytes: Blob, reads: readonly ResidueRead[], stop: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
+    let parts: Uint8Array[] = [];
+    let held = 0;
+    const file = new ForwardReader(bytes, this.chunkBytes);
+    for (const { reader, start, end, records } of reads) {
+      /** How many of the bytes the reader has taken, and how many when letters were given last. */
+      let taken = 0;
+      let given = 0;
+      const chunks = file.range(start, end, (count) => (taken = count));
+      /** The record whose letters come, and how many of them were read. */
+      let at = 0;
+      let read = 0;
+      let next = 0;
+      for await (const { record, letters } of this.deps.letters.letters({ reader, records }, untilStopped(chunks, stop))) {
+        for (; records[at]!.record !== record; at++) read = next = 0;
+        const { intervals } = records[at]!;
+        for (; next < intervals.length && intervals[next]!.from <= read + letters.length; next++) {
+          const { from, to } = intervals[next]!;
+          const start = Math.max(0, from - 1 - read);
+          const end = Math.min(letters.length, to - read);
+          const part = start === 0 && end === letters.length ? letters : letters.slice(start, end);
+          parts.push(part);
+          held += part.length;
+          if (to > read + letters.length) break;
+        }
+        read += letters.length;
+        if (held === 0 || (held < RESIDUES_PART && taken - given < RESIDUES_PASS)) continue;
+        given = taken;
+        yield concatBytes(parts);
+        parts = [];
+        held = 0;
+      }
+    }
+    if (held > 0) yield concatBytes(parts);
+  }
+
+  /** Runs `check` once the check of the last large input has ended, well or not. Its closure holds no source. */
+  private afterLargeCheck(check: () => Promise<InputVerdict>): Promise<InputVerdict> {
+    const checked = this.largeCheck.then(check);
+    this.largeCheck = checked.then(
+      () => undefined,
+      () => undefined,
+    );
+    return checked;
+  }
+
+  /**
+   * The bytes of the run input of the revisions, exactly those of assembleRunInput, in pieces read one
+   * ahead of the one given, the two at most `checkPieceBytes` together (SourceFile.pieces): the ranges of each part,
+   * and between two parts the line end that assembleRunInput puts there, decided from the bytes given before it, so that
+   * nothing is read twice. Refuses by their sizes what checkRunInputBytes refuses; the pieces end with
+   * InputTooLargeError(true) where the line ends added between the parts take the input over the limit, and with
+   * InputMemoryError at a range that the page has no memory for (pageMemory). `size`, the engine's memory for them, is
+   * their sum with a line end at each joint, at most the limit.
+   */
+  private runInputPieces(revisionIds: readonly string[]): InputPieces<AsyncGenerator<Uint8Array>> {
+    if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
+    this.checkRunInputBytes(revisionIds);
+    const parts: Array<{ readonly file: SourceFile; readonly ranges: ReadonlyArray<readonly [number, number]> }> = [];
+    let sum = 0;
+    for (const revisionId of revisionIds) {
+      const revision = this.revision(revisionId);
+      const file = this.source(revision.sourceId);
+      const ranges = runInputRanges(revision, file.size);
+      const bytes = ranges.reduce((total, [start, end]) => total + end - start, 0);
+      if (bytes > 0) {
+        parts.push({ file, ranges });
+        sum += bytes;
+      }
+      if (revision.readerError !== undefined) break;
+    }
+    const { checkPieceBytes, maxInputBytes } = this;
+    return {
+      size: Math.min(maxInputBytes, sum + Math.max(0, parts.length - 1)),
+      pieces: (async function* () {
+        let given = 0;
+        const joints = new PartJoints();
+        for (const [index, { file, ranges }] of parts.entries()) {
+          const joint = joints.next();
+          if (joint !== undefined) {
+            if (given + joint.length > maxInputBytes) throw new InputTooLargeError(true);
+            given += joint.length;
+            yield joint;
+          }
+          // No joint follows the last part.
+          const more = index < parts.length - 1;
+          for await (const piece of file.pieces(ranges, checkPieceBytes)) {
+            if (given + piece.length > maxInputBytes) throw new InputTooLargeError(true);
+            given += piece.length;
+            joints.saw(piece, more);
+            yield piece;
+          }
+        }
+      })(),
+    };
   }
 
   async dropSource(sourceId: string): Promise<void> {
@@ -420,8 +625,7 @@ export class DataService implements DataGateway {
   }
 
   async previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array> {
-    const file = this.source(sourceId);
-    return readRange(file, 0, Math.min(file.size, Math.max(0, maxBytes)));
+    return this.source(sourceId).head(maxBytes);
   }
 
   async previewFile(file: File, maxBytes: number): Promise<Uint8Array> {
@@ -457,6 +661,7 @@ export class DataService implements DataGateway {
       hitLineOpen: false,
       failure: undefined,
       commit: undefined,
+      unread: false,
     };
     this.runs.set(runId, run);
     return run.receiver;
@@ -471,6 +676,21 @@ export class DataService implements DataGateway {
     if (run?.state === 'staged') run.receiver.postMessage(message);
   }
 
+  /**
+   * A message to the Data worker could not be read, and the browser does not say which: it may have been a part of the
+   * output of a staged run. The totals of the output's `end` or `fail` show a chunk or a `discard` that is missing. The
+   * page asks for the commit after it posted the whole output (coordinator.ts), so an output of such a run that has not
+   * ended by then lost its last message (`endLost`).
+   */
+  messageUnread(): void {
+    for (const run of this.runs.values()) if (run.state === 'staged') run.unread = true;
+  }
+
+  /** At the commit of `run`, or the keeping of it as a failed run: its output is broken if its last message was lost. */
+  private endLost(run: StagedRun): void {
+    if (run.unread) run.receiver.lose();
+  }
+
   commitRun(runId: string): Promise<ResultSetRef> {
     const run = this.runs.get(runId);
     if (run?.state !== 'staged') return Promise.reject(new Error(`run ${runId} is not staged`));
@@ -479,6 +699,7 @@ export class DataService implements DataGateway {
   }
 
   private async commit(runId: string, run: StagedRun): Promise<ResultSetRef> {
+    this.endLost(run);
     const result = await run.receiver.finished;
     if (this.runs.get(runId) !== run) throw new Error(`run ${runId} was discarded`);
     const failure =
@@ -530,6 +751,7 @@ export class DataService implements DataGateway {
     const run = this.runs.get(runId);
     if (run?.state !== 'staged') return undefined;
     // The chunks of a failed run, then its `fail`: the outputs and stream 3 are whole once `fail` arrived.
+    this.endLost(run);
     const result = await run.receiver.finished;
     if (result.state === 'failed' && run.failure === undefined && this.runs.get(runId) === run) {
       try {
@@ -1061,7 +1283,7 @@ export class DataService implements DataGateway {
     return frozen;
   }
 
-  private source(sourceId: string): File {
+  private source(sourceId: string): SourceFile {
     const file = this.sources.get(sourceId);
     if (file === undefined) throw new Error(`unknown source ${sourceId}`);
     return file;
@@ -1090,110 +1312,193 @@ function sessionFilePrefix(token: string): string {
   return `tool-inputs/${token}`;
 }
 
-/** What `read` gives; InputMemoryError when the engine had no memory for the input (isOutOfMemory), or the page (pageMemory). */
-async function withinMemory<T>(read: () => Promise<T>): Promise<T> {
-  try {
-    return await read();
-  } catch (error) {
-    throw isOutOfMemory(error) ? new InputMemoryError({ cause: error }) : error;
-  }
-}
-
 /**
- * An error of the page's reads and joins of the bytes of an input: InputMemoryError for a RangeError (a buffer the browser could
- * not allocate). Only there: a failure to open an instance of the engine is LOSAT's (openInstance of the package), not the input's.
+ * The record table of a revision, made in one pass over the index scan's columns: its IDs, lengths and offsets as the scan
+ * gives them, and the kind that each record's letter counts suggest (`estimateKind`) in place of the counts. Rejects a record
+ * table whose offsets do not describe ordered records inside the source, and the offset of a reader's error (`stop`) that is
+ * not after them inside the source. Only a first record without a defline starts its sequence at its header offset (both 0).
  */
-function pageMemory(error: unknown): unknown {
-  return isInstanceOf(error, RangeError) ? new InputMemoryError({ cause: error }) : error;
-}
-
-/**
- * The record table of a revision, made in one pass over the index scan's records: each record's fields
- * without its residue counts, and the kind that they suggest (`estimateKind`). Rejects a record table
- * whose offsets do not describe ordered records inside the source, and the offset of a reader's error
- * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
- * sequence at its header offset (both 0).
- */
-function recordTable(records: readonly IndexedRecord[], size: number, stop: number | undefined): readonly DatasetRecord[] {
-  const table: DatasetRecord[] = [];
+function recordTable(columns: RecordColumns, size: number, stop: number | undefined): RecordTable {
+  const { headerOffsets, sequenceOffsets, endOffsets, countEnds, countLetters, countValues } = columns;
+  const kinds = new Uint8Array(columns.count);
   let previousEnd = 0;
-  for (let i = 0; i < records.length; i++) {
-    const record = records[i]!;
+  let countStart = 0;
+  for (let i = 0; i < columns.count; i++) {
+    const header = headerOffsets[i]!;
+    const sequence = sequenceOffsets[i]!;
+    const end = endOffsets[i]!;
     const ordered =
-      record.index === i &&
-      previousEnd <= record.header_offset &&
-      (record.header_offset < record.sequence_offset || (i === 0 && record.header_offset === 0 && record.sequence_offset === 0)) &&
-      record.sequence_offset <= record.end_offset &&
-      record.end_offset <= size;
+      previousEnd <= header && (header < sequence || (i === 0 && header === 0 && sequence === 0)) && sequence <= end && end <= size;
     if (!ordered) throw new Error(`the index scan returned an invalid record table (record ${i + 1})`);
-    previousEnd = record.end_offset;
-    const entry: { -readonly [K in keyof DatasetRecord]: DatasetRecord[K] } = {
-      index: record.index,
-      id: record.id,
-      header_offset: record.header_offset,
-      sequence_offset: record.sequence_offset,
-      end_offset: record.end_offset,
-      length: record.length,
-    };
-    const kind = estimateKind(record.residue_counts);
-    if (kind !== undefined) entry.kind = kind;
-    table.push(Object.freeze(entry));
+    previousEnd = end;
+    const countEnd = countEnds[i]!;
+    kinds[i] = kindCode(estimateKind(countLetters, countValues, countStart, countEnd));
+    countStart = countEnd;
   }
   if (stop !== undefined && !(Number.isSafeInteger(stop) && previousEnd <= stop && stop <= size)) {
     throw new Error('the index scan returned an invalid offset of the reader\'s error');
   }
-  return Object.freeze(table);
+  const { count, idBytes, idEnds, lengths } = columns;
+  return Object.freeze({ count, idBytes, idEnds, lengths, headerOffsets, sequenceOffsets, endOffsets, kinds });
 }
 
 /**
- * The bytes of a source in ranges of `chunkBytes`, in order. `onRead` is told, once the reader has taken
- * a range and asks for the next one (or ends), how many bytes it has taken and the source's size. Ends with the reason of
- * `signal` at the range after it was given, and with InputMemoryError at a range that the page has no memory for (pageMemory).
+ * The IDs and lengths of the records that the revisions include, in order (`RunInput.records`): the bytes of their IDs copied
+ * from the tables, no string per record.
  */
-async function* readChunks(
-  file: Blob,
-  chunkBytes: number,
-  onRead?: (read: number, size: number) => void,
-  signal?: AbortSignal,
-): AsyncGenerator<Uint8Array> {
-  for (let offset = 0; offset < file.size; offset += chunkBytes) {
-    signal?.throwIfAborted();
-    const end = Math.min(file.size, offset + chunkBytes);
-    yield readRange(file, offset, end).catch((error: unknown) => {
-      throw pageMemory(error);
-    });
-    onRead?.(end, file.size);
+function includedKeys(revisions: readonly DatasetRevision[]): RecordKeys {
+  let count = 0;
+  let idLength = 0;
+  for (const { records: table, excluded } of revisions) {
+    count += includedCount(table, excluded);
+    forEachIncluded(table, excluded, (i) => (idLength += table.idEnds[i]! + 1 - (i === 0 ? 0 : table.idEnds[i - 1]! + 1)));
   }
+  const idBytes = new Uint8Array(idLength);
+  const idEnds = new Float64Array(count);
+  const lengths = new Float64Array(count);
+  let record = 0;
+  let at = 0;
+  for (const { records: table, excluded } of revisions) {
+    forEachIncluded(table, excluded, (i) => {
+      const start = i === 0 ? 0 : table.idEnds[i - 1]! + 1;
+      const end = table.idEnds[i]! + 1;
+      idBytes.set(table.idBytes.subarray(start, end), at);
+      at += end - start;
+      idEnds[record] = at - 1;
+      lengths[record] = table.lengths[i]!;
+      record++;
+    });
+  }
+  return Object.freeze({ count, idBytes, idEnds, lengths });
+}
+
+/** A revision that a run input reads, and where its bytes start in the input. */
+interface InputPart {
+  readonly revision: DatasetRevision;
+  readonly start: number;
+}
+
+/**
+ * Where the records that the parts of a run input include start and end in its bytes, in order (`RunInput.recordStarts` and
+ * `recordEnds`): a source without records left out is in the input as it is, else its included records alone, one after another.
+ */
+function includedPlaces(parts: readonly InputPart[]): Pick<RunInput, 'recordStarts' | 'recordEnds'> {
+  const count = parts.reduce((sum, { revision }) => sum + includedCount(revision.records, revision.excluded), 0);
+  const recordStarts = new Float64Array(count);
+  const recordEnds = new Float64Array(count);
+  let record = 0;
+  for (const { revision, start: partStart } of parts) {
+    const { records: table, excluded } = revision;
+    let at = partStart;
+    forEachIncluded(table, excluded, (i) => {
+      const start = excluded.length === 0 ? partStart + table.headerOffsets[i]! : at;
+      at = start + table.endOffsets[i]! - table.headerOffsets[i]!;
+      recordStarts[record] = start;
+      recordEnds[record] = at;
+      record++;
+    });
+  }
+  return { recordStarts, recordEnds };
+}
+
+/** The bytes of a Blob in ranges of `chunkBytes`, in order; InputMemoryError at a range that the page has no memory for (readRange). */
+async function* readChunks(file: Blob, chunkBytes: number): AsyncGenerator<Uint8Array> {
+  for (const [start, end] of pieceRanges(0, file.size, chunkBytes)) yield readRange(file, start, end);
 }
 
 /**
  * The ranges of a source of `size` bytes that a run input takes for a revision: all of it, or its included records and, where
- * its reading ends with the reader's error, the bytes from the error on.
+ * its reading ends with the reader's error, the bytes from the error on. Exported for its test.
  */
-function runInputRanges(revision: DatasetRevision, size: number): ReadonlyArray<readonly [number, number]> {
+export function runInputRanges(revision: DatasetRevision, size: number): ReadonlyArray<readonly [number, number]> {
   if (revision.excluded.length === 0) return [[0, size]];
-  const stop = revision.readerError?.offset;
-  return [
-    ...includedRecords(revision).map((record) => [record.header_offset, record.end_offset] as const),
-    ...(stop === undefined ? [] : [[stop, size] as const]),
-  ];
+  const { records: table, excluded, readerError } = revision;
+  // Ranges that touch are one range: a range for each run of included records, not for each record.
+  const ranges: Array<[number, number]> = [];
+  forEachIncluded(table, excluded, (i) => {
+    const last = ranges[ranges.length - 1];
+    if (last !== undefined && last[1] === table.headerOffsets[i]) last[1] = table.endOffsets[i]!;
+    else ranges.push([table.headerOffsets[i]!, table.endOffsets[i]!]);
+  });
+  if (readerError !== undefined) ranges.push([readerError.offset, size]);
+  return ranges;
 }
 
-async function readRange(file: Blob, start: number, end: number): Promise<Uint8Array> {
-  return new Uint8Array(await file.slice(start, end).arrayBuffer());
-}
+/**
+ * The ranges of a Blob in chunks of at most `chunkBytes`, from reads of `chunkBytes` that go forward: a range that begins
+ * in the chunk read last, as the next reading of `openResidues` does where the last one ended, is given from it, and a
+ * range elsewhere is read from its start.
+ */
+class ForwardReader {
+  private chunk: Uint8Array = new Uint8Array();
+  /** Where `chunk` is in the Blob. */
+  private at = 0;
 
-/** Reads ranges in order, joining ranges that touch into one read. */
-async function readRanges(file: Blob, ranges: ReadonlyArray<readonly [number, number]>): Promise<Uint8Array> {
-  const joined: Array<[number, number]> = [];
-  for (const [start, end] of ranges) {
-    const last = joined[joined.length - 1];
-    if (last !== undefined && last[1] === start) last[1] = end;
-    else joined.push([start, end]);
+  constructor(
+    private readonly file: Blob,
+    private readonly chunkBytes: number,
+  ) {}
+
+  /** The bytes [start, end); `onRead` is told, once the reader has taken a chunk and asks for the next one (or ends), how many of them it has taken. */
+  async *range(start: number, end: number, onRead: (read: number) => void): AsyncGenerator<Uint8Array> {
+    if (!(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start <= end && end <= this.file.size)) {
+      throw new RangeError(`the bytes ${start}-${end} of a reading are not in its ${this.file.size} bytes`);
+    }
+    for (let from = start; from < end; ) {
+      if (from < this.at || from >= this.at + this.chunk.length) {
+        this.at = from;
+        this.chunk = await readRange(this.file, from, Math.min(this.file.size, from + this.chunkBytes));
+      }
+      const to = Math.min(end, this.at + this.chunk.length);
+      yield this.chunk.subarray(from - this.at, to - this.at);
+      from = to;
+      onRead(from - start);
+    }
   }
-  const parts: Uint8Array[] = [];
-  for (const [start, end] of joined) parts.push(await readRange(file, start, end));
-  return concatBytes(parts);
+}
+
+/** The chunks, up to the one during whose reading `stop` is aborted: there it throws the signal's reason. */
+async function* untilStopped(chunks: AsyncIterable<Uint8Array>, stop: AbortSignal): AsyncGenerator<Uint8Array> {
+  for await (const chunk of chunks) {
+    stop.throwIfAborted();
+    yield chunk;
+  }
+}
+
+/**
+ * The bytes of a Blob from `start` to `end`; InputMemoryError when the page has no memory for them (pageMemory). A source that
+ * the user chose is read by its SourceFile.
+ */
+async function readRange(file: Blob, start: number, end: number): Promise<Uint8Array> {
+  return pageMemory(async () => new Uint8Array(await file.slice(start, end).arrayBuffer()));
+}
+
+/**
+ * The line ends that a run input puts between its parts (assembleRunInput, runInputPieces): after a part that does not end
+ * with LF an LF, but none after a CR and a CR after anything else while the parts before held CR and no LF, so that a pure-CR
+ * stream stays in CR mode (line WQA's D17). `saw` takes the bytes of the parts in order, whole or in pieces.
+ */
+class PartJoints {
+  private last: number | undefined;
+  private hasLf = false;
+  private hasCr = false;
+
+  /** The line end that goes before the next part (none before the first). */
+  next(): Uint8Array | undefined {
+    if (this.last === undefined || this.last === LF) return undefined;
+    if (!this.hasLf && this.hasCr) return this.last === CR ? undefined : CR_NEWLINE;
+    this.hasLf = true;
+    return NEWLINE;
+  }
+
+  /** Bytes of the part that is given; `more`: whether a part can follow, which only then needs their line ends. */
+  saw(bytes: Uint8Array, more = true): void {
+    if (bytes.length === 0) return;
+    this.last = bytes[bytes.length - 1];
+    if (!more) return;
+    if (!this.hasLf && bytes.includes(LF)) this.hasLf = true;
+    if (!this.hasCr && bytes.includes(CR)) this.hasCr = true;
+  }
 }
 
 /**

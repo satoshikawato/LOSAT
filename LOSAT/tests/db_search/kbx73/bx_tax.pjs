@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "bx_tax",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "bx_tax",
+  "number-of-letters": 331,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-07T04:17:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 1,
+  "bytes-total": 49719,
+  "bytes-to-cache": 429,
+  "files": [
+    "bx_tax.pdb",
+    "bx_tax.phr",
+    "bx_tax.pin",
+    "bx_tax.pog",
+    "bx_tax.pos",
+    "bx_tax.pot",
+    "bx_tax.psq",
+    "bx_tax.ptf",
+    "bx_tax.pto"
+  ]
+}

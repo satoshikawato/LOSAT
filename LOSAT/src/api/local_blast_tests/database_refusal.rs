@@ -9,7 +9,6 @@
 //!   item X7-2h-V3).
 
 use super::blastp::drawn_protein;
-use super::lib_child_support;
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
     search_refusing, temp_path, TempFasta,
@@ -20,6 +19,7 @@ use crate::api::local_blast::{
 };
 use crate::api::QueryEnd;
 use crate::cli::{try_parse_from, Cli, Commands};
+use crate::lib_child_support;
 
 #[test]
 fn every_program_refuses_db_in_run_local_with_one_text() {
@@ -413,6 +413,13 @@ fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
     }
 }
 
+/// PSIBLAST's search, whose query batches hold one query each (no padding).
+const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
+    program: "psiblast",
+    nucleotide: (false, false),
+    pad: (b'X', 0),
+};
+
 // A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
 // than the one that reports it, read with `-parse_deflines` (by the id itself, `lcl|qz`, or by an id
 // that NCBI BLAST+'s scope takes first, `pir|KCPIR7|`, where the reporting batch's query
@@ -429,11 +436,6 @@ fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
 // found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well.
 #[test]
 fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
-    const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
-        program: "psiblast",
-        nucleotide: (false, false),
-        pad: (b'X', 0),
-    };
     for search in DISPLAY_ID_SEARCHES.iter().chain([&PSIBLAST]) {
         eprintln!("{}", search.program);
         let others: [&str; 2] = match search.program {
@@ -595,6 +597,51 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     }
 }
 
+// The third case above in PSIBLAST (one query a batch), beside outfmt 15, which shares a search
+// with outfmt 5: the run's scope finds `gb|AAQ00001.2|`, whose letters are not the sequence's, and
+// the batch's scope none. NCBI BLAST+ makes each format's next PSSM of its own scope's find and
+// LOSAT one for the call, so a round that makes a PSSM refuses the sequence
+// (`query_bioseq::scopes_pssm_refusal`, which `FoundWriters::search_reads` tells of the PSSM); a
+// round that makes none writes each format as its run alone.
+#[test]
+fn a_psiblast_round_refuses_a_sequence_whose_pssm_letters_two_scopes_take_apart() {
+    const QUERIES: [(&str, bool, bool); 3] = [
+        ("gb|AAQ00001.1| one", false, true),
+        ("gb|AAQ00001.2| two", false, true),
+        ("lcl|qh", true, true),
+    ];
+    fn search(iterations: &str, judge: impl FnOnce(&[&str])) {
+        let options = ["-parse_deflines", "-num_iterations", iterations];
+        PSIBLAST.judged_with("gb|AAQ00001|", &QUERIES, &options, judge);
+    }
+    let orders = [["5", "15"], ["15", "5"]].map(|order| order.map(|outfmt| (outfmt, false)));
+    search("1", |argv| {
+        for formats in &orders {
+            assert_formats_as_alone(argv, formats);
+        }
+    });
+    search("2", |argv| {
+        for (outfmt, hit) in [("5", "gb|AAQ00001.2|"), ("15", "gb|AAQ00001|")] {
+            let (alone, sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+            assert_eq!(alone, Ok(()), "outfmt {outfmt} alone");
+            assert!(
+                String::from_utf8_lossy(&sinks[0]).contains(hit),
+                "outfmt {outfmt} alone finds {hit}"
+            );
+        }
+        for formats in &orders {
+            let refusal = search_refusing(argv, formats)
+                .0
+                .expect_err("one PSSM for two scopes");
+            assert!(
+                refusal.contains("which the run's scope (outfmt 5) and the scope of")
+                    && refusal.contains("(psiblast)"),
+                "{formats:?}: {refusal}"
+            );
+        }
+    });
+}
+
 // TBLASTX's rows of a found query that ends inside a plus-strand HSP's subject row
 // (`query_bioseq::tblastx_rows_throw`, review rv2011b M1): the queries `gb|AAQ00001.1| one` and
 // `gb|AAQ00001.2| two` of 200 nucleotides and `lcl|pad` (unknown bases that end the first query
@@ -700,7 +747,9 @@ fn tblastx_checks_each_formats_rows_in_the_finds_of_its_own_scope() {
 // record (the same ids, title and letters: LOSAT's own rule for `-db`, Owner-delegated, the
 // criterion of Owner decision 15, which X7-6 superseded for `-subject`, Q-X76-15=A) both are the
 // same bytes, and every format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes
-// as its command line alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5;
+// as its command line alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5,
+// and TBLASTX's pairwise report, which writes each query's self-hit in its own batch from the
+// found query's record since line RG item X7-3 PR-D, `db.x72h.tx.self.f0`;
 // PSIBLAST's outfmt 5, which cuts the hit lists before each round's PSSM, is searched apart from
 // its other formats by LOSAT Web and the library, `BlastpApp::search_cuts`: its row
 // `db.x72h.ps.self.f5` checks it alone). Where the later query's title is another
@@ -714,21 +763,19 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
     }
     const FIXTURES: &str = "tests/db_search/x72h";
     // The formats of the call, each with whether its command line alone refuses.
-    let web = |xml: bool, pairwise: bool| {
+    let web = |xml: bool| {
         [
             ("5", xml),
             ("6", false),
             ("7", false),
             ("11", false),
-            ("0", pairwise),
+            ("0", false),
         ]
     };
-    // TBLASTX's pairwise report alone refuses the self-hit of each query in its own batch, which
-    // NCBI writes (Owner decision 19, a known difference that this item leaves).
-    for (program, query, database, pairwise) in [
-        ("blastp", "self_p.faa", "self_p", false),
-        ("blastn", "self_n.fna", "self_n", false),
-        ("tblastx", "self_n.fna", "self_n", true),
+    for (program, query, database) in [
+        ("blastp", "self_p.faa", "self_p"),
+        ("blastn", "self_n.fna", "self_n"),
+        ("tblastx", "self_n.fna", "self_n"),
     ] {
         eprintln!("{program}");
         let (query, database) = (
@@ -744,7 +791,7 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
             &database,
             "-parse_deflines",
         ];
-        assert_formats_as_alone_with(&argv, &web(false, pairwise), true);
+        assert_formats_as_alone_with(&argv, &web(false), true);
     }
     let query = format!("{FIXTURES}/self_p_title.faa");
     let database = format!("{FIXTURES}/self_p");
@@ -767,5 +814,5 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
         ),
         "{refusal}"
     );
-    assert_formats_as_alone_with(&argv, &web(true, false), true);
+    assert_formats_as_alone_with(&argv, &web(true), true);
 }

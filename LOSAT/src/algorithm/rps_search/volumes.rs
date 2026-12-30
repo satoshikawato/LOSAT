@@ -11,7 +11,8 @@ use anyhow::{bail, Result};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::common::database::LineCheck;
 use crate::seqdb::rps::{
-    recorded_volume_path, RpsAux, RpsOpenError, RpsVolumeFault, RpsVolumeFiles, VolumeNamed,
+    recorded_volume_path, FreqNamed, RpsAux, RpsOpenError, RpsVolumeFault, RpsVolumeFiles,
+    VolumeNamed,
 };
 
 /// NCBI's own errors of a volume's files, which its search of a query batch raises (`BLAST
@@ -19,10 +20,15 @@ use crate::seqdb::rps::{
 pub(crate) enum RpsVolumeError {
     /// NCBI's bytes of a missing, short or unreadable file (its path as the system's bytes).
     Files(Vec<u8>),
-    /// An `.aux` without a matrix name (`RpsVolumeFault::NoMatrix`): NCBI's score block fails for
-    /// each query of the batch ("Unknown error code -1").
-    NoMatrix,
+    /// The errors that NCBI's score block posts for each query of the batch: a matrix or gap costs
+    /// of the `.aux` that it does not know (`RpsScoring::of`), or no matrix name
+    /// (`RpsVolumeFault::NoMatrix`).
+    ScoreBlock(ScoreBlockErrors),
 }
+use super::scoring::{RpsScoring, ScoreBlockErrors};
+use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
+use crate::blastinput::ncbi_environment::MatrixSearch;
+use crate::config::ProteinScoringSpec;
 use crate::seqdb::{DbStatistics, SeqDb, Volume};
 
 /// The volumes of a profile database in the order of their search.
@@ -117,8 +123,8 @@ impl RpsUnit {
     }
 
     /// The unit of the `-db` name with all its alias keys, the only unit of one volume: the
-    /// statistics `statistics` that the search took where it opened `db` (`SeqDb::statistics`,
-    /// the one read of OID 0's length).
+    /// statistics `statistics` that the search read of `db` where it made its formatter
+    /// (`SeqDb::statistics`, the one read of OID 0's length).
     fn of_name(db: &SeqDb, statistics: DbStatistics) -> Self {
         Self {
             total: statistics.gumbel_db_length,
@@ -190,9 +196,10 @@ pub(crate) struct RpsUnits {
 }
 
 impl RpsUnits {
-    /// The units of the database `db`, whose statistics the search took where it opened it
-    /// (`statistics`), with the options `-searchsp` (`searchsp`) and `-dbsize` (`dbsize`);
-    /// `program` names a database error.
+    /// The units of the database `db`, whose statistics the search read where it made its
+    /// formatter (`statistics`; rpsblast's `BlastpDatabase::read_at_formatter`, rpstblastn's
+    /// `RpsTblastnSearch::for_database`), with the options `-searchsp` (`searchsp`) and `-dbsize`
+    /// (`dbsize`); `program` names a database error.
     pub(crate) fn of(
         db: &SeqDb,
         statistics: DbStatistics,
@@ -424,7 +431,7 @@ impl RpsUnit {
     /// query (`CLocalBlast::Run`'s `CheckInternalData` before it): rpstblastn checks it at the
     /// first such batch that searches the unit (`search_window`). rpsblast refuses it once before
     /// any output where a query of the call is valid, by the setup's count, which is the first
-    /// unit's, the one that can count 0 (`blastp::blast_engine::call_setup::setup_count_refused`;
+    /// unit's, the one that can count 0 (`common::database::setup_count_refused`;
     /// review C of D1a-4, MF1 and N2; review D, N2).
     pub(crate) fn check_setup_count(&self, gumbel: bool, program: &str) -> Result<()> {
         crate::algorithm::common::database::check_setup_count(
@@ -468,15 +475,11 @@ impl RpsUnit {
         sum_stats: bool,
         gapped: bool,
     ) -> Option<&'static str> {
-        match self.setup_subject_length(gumbel) {
-            None => Some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
-            Some(length)
-                if crate::stats::setup::hit_saving_parameters_fail(sum_stats, gapped, length) =>
-            {
-                Some(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR)
-            }
-            Some(_) => None,
-        }
+        crate::stats::setup::subject_length_error(
+            self.setup_subject_length(gumbel),
+            sum_stats,
+            gapped,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1129-1149 (cited at
@@ -580,14 +583,18 @@ pub(crate) fn search_sets(
 /// descriptions and alignments are within it), after outfmt 7 has counted the HSPs of the whole
 /// list. A profile left out among them is LOSAT's refusal of the batch (the D1a-4 entry of
 /// PD-LOSAT-NCBI-DEFECTS, the classes of 1.10 and 1.37: reported sequences; DECISIONS D1a4-4 of
-/// line RG), one
-/// text for `rpsblast` and `rpstblastn` (`program`). A profile left out past the cut (several
-/// volumes, whose merged lists are longer than the hit list size) leaves its list: nothing reads
-/// it again but its header, which NCBI's Seq-aligns read by OID (a header file that fails there
-/// is the batch's error, as NCBI's), and its HSPs, which outfmt 7's count and the prefetch's
-/// limit still count, and whose subject rows NCBI's prefetch reads (`Unlisted`; `None` where no
-/// list lost a profile). Nothing changes where the ordinal ids are the OIDs
-/// (`SeqDb::ordinal_ids_are_oids`: no range).
+/// line RG), one text for `rpsblast` and `rpstblastn` (`program`), but one whose Seq-align id's
+/// lookup throws on the id itself, which NCBI's reports write as an included one
+/// (`Found::ThrowsOnId`). A profile left out past the cut (several volumes, whose merged lists
+/// are longer than the hit list size) leaves its list, but one whose Seq-align id's lookup
+/// throws on the id, which NCBI's prefetch meets as it meets an included one and keeps its list
+/// under its ordinal id past the included ones (`past_cut_ordinal`): nothing reads it again but
+/// its header, which NCBI's Seq-aligns read by OID (a header file that fails there is the
+/// batch's error, as NCBI's) and its prefetch looks up, and its HSPs, which outfmt 7's count and
+/// the prefetch's limit still count, and whose subject rows NCBI's prefetch reads (`Unlisted`;
+/// `None` where no list lost a profile). One without a Seq-align keeps its list too, for the read
+/// of its header alone: an included one under its ordinal id, a left-out one under one past them.
+/// Nothing changes where the ordinal ids are the OIDs (`SeqDb::ordinal_ids_are_oids`: no range).
 ///
 /// The alias files' `OID_MASK_TYPE` (line RG D1b-2) reaches the Seq-aligns of a database of one
 /// volume, searched by the `-db` name: a profile it leaves without a line gets none. The volumes
@@ -645,14 +652,23 @@ pub(crate) fn report_ordinal_ids(
     // Whether a dropped profile's HSP has a subject row that starts with a gap.
     let starts_with_gap = |hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList| {
         hsp_list.hsps.iter().any(|hsp| {
-            super::redo::starts_with_row_gap(
-                hsp,
-                crate::report::serial::seqalign::AlignRow::Subject,
-            )
+            crate::core::blast_hits::has_seqalign(hsp.raw_score)
+                && super::redo::starts_with_row_gap(
+                    hsp,
+                    crate::report::serial::seqalign::AlignRow::Subject,
+                )
         })
+    };
+    // The HSPs of a profile that are Seq-aligns.
+    let seqaligns = |hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList| {
+        let hsps = hsp_list.hsps.iter();
+        hsps.filter(|hsp| crate::core::blast_hits::has_seqalign(hsp.raw_score))
+            .count()
     };
     // Each profile's read of the bare volumes' erasure, once (as `keeps_line` above).
     let erases_a_line = LineCheck::reading(db, SeqDb::erases_a_line_of_oid);
+    // The lookup of the Seq-align ids past the cut (`past_cut_ordinal`), made at its first use.
+    let mut lookup = None;
     for (index, slot) in lists.iter_mut().enumerate() {
         let Some(list) = slot.as_mut() else {
             continue;
@@ -670,6 +686,21 @@ pub(crate) fn report_ordinal_ids(
             }
             let reported = position < cut;
             position += 1;
+            // No report looks up a profile without a Seq-align: its header alone is read, by OID,
+            // whatever the ranges include.
+            if !crate::algorithm::blastp::hsp::list_has_seqalign(hsp_list) {
+                let ordinal = db
+                    .included_ordinal(hsp_list.oid)
+                    .or_else(|| db.outside_ordinal(hsp_list.oid));
+                let Some(ordinal) = ordinal else {
+                    return false;
+                };
+                hsp_list.oid = ordinal;
+                for hsp in &mut hsp_list.hsps {
+                    hsp.s_idx = ordinal;
+                }
+                return true;
+            }
             // A profile of the bare volumes whose lines the alias files remove (their
             // `OID_MASK_TYPE` or their id lists, `SeqDb::drops_lineless_hits`): the formatter
             // does not find it among those it reports, and nothing reads it past the cut but its
@@ -691,7 +722,7 @@ pub(crate) fn report_ordinal_ids(
                         return true;
                     }
                     Ok(true) => {
-                        dropped_hsps += hsp_list.hsps.len();
+                        dropped_hsps += seqaligns(hsp_list);
                         dropped_gap_start |= starts_with_gap(hsp_list);
                         return false;
                     }
@@ -699,10 +730,11 @@ pub(crate) fn report_ordinal_ids(
                 }
             }
             // A reported profile out of the range is found where an included copy of its record
-            // holds its Seq-align id (`found_as_copy`).
+            // holds its Seq-align id, and kept under its own OID where the lookup of that id
+            // throws on the id (`found_as_copy`).
             let ordinal = match db.included_ordinal(hsp_list.oid) {
                 None if reported => match found_as_copy(db, hsp_list.oid) {
-                    Ok(Found::Copy(ordinal)) => Some(ordinal),
+                    Ok(Found::Copy(ordinal) | Found::ThrowsOnId(ordinal)) => Some(ordinal),
                     Ok(Found::Nothing) => {
                         failed = Some(anyhow::anyhow!(
                             "a hit of the profile of OID {} outside the RPS-BLAST database's alias files' FIRST_OID, LAST_OID and OIDLIST (NCBI BLAST+ 2.17.0's report does not find it: Unknown, or a null pointer exception) is not supported by LOSAT's {program}",
@@ -724,6 +756,17 @@ pub(crate) fn report_ordinal_ids(
                         return true;
                     }
                 },
+                // Past the cut, one whose Seq-align id's lookup throws keeps its list
+                // (`past_cut_ordinal`).
+                None => match past_cut_ordinal(db, &mut lookup, hsp_list.oid, bare) {
+                    Ok(ordinal) => ordinal,
+                    Err(error) => {
+                        failed = Some(crate::algorithm::common::database::database_error(
+                            error, program,
+                        ));
+                        return true;
+                    }
+                },
                 included => included,
             };
             match ordinal {
@@ -735,19 +778,7 @@ pub(crate) fn report_ordinal_ids(
                     true
                 }
                 None => {
-                    let header = if bare {
-                        db.read_stored_header_of_oid(hsp_list.oid)
-                    } else {
-                        db.read_header_of_oid(hsp_list.oid)
-                    };
-                    if let Err(error) = header {
-                        failed = Some(crate::algorithm::common::database::database_error(
-                            error, program,
-                        ));
-                        return true;
-                    }
-                    // Every HSP of the RPS traceback scores above 0: each is a Seq-align.
-                    dropped_hsps += hsp_list.hsps.len();
+                    dropped_hsps += seqaligns(hsp_list);
                     dropped_gap_start |= starts_with_gap(hsp_list);
                     false
                 }
@@ -793,6 +824,13 @@ enum Found {
     /// An included profile of another record, or of other letters, holds its Seq-align id (this
     /// OID).
     Other(u32),
+    /// The lookup of its Seq-align id throws on the id itself (`SeqidLookup::throws_on_id`), as it
+    /// would for an included profile: NCBI's reports write it as they write such a profile
+    /// (probes of line DBID pig-rps-range: `FIRST_OID`, `LAST_OID` or `OIDLIST` over `dpig`, every
+    /// outfmt as over `dpig` itself). The reports read it by this ordinal id, past the included
+    /// ones (`SeqDb::outside_ordinal`), and give it `FoundInstead::ThrowsOnId` where they look the
+    /// id up (`common::database::HeaderReader::resolution`).
+    ThrowsOnId(u32),
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459 (quoted
@@ -808,7 +846,10 @@ enum Found {
 /// profile's HSPs, whose identities LOSAT counts on this profile's consensus
 /// (`traceback::formatter_identities`), so a profile of the same definition lines and other
 /// letters is refused as another record is (`report::db_subject`'s `fetched` refuses such a
-/// subject in blastp's reports; review C of D1a-4, N4).
+/// subject in blastp's reports; review C of D1a-4, N4). A lookup that throws on the id itself (a
+/// `gnl|PIG|abc` that makeblastdb stores with a text tag, `CObject_id::GetId`'s exception) throws
+/// before the ranges count, as for an included profile (`Found::ThrowsOnId`); one that fails on a
+/// file is the error.
 fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError> {
     use crate::seqdb::SequenceHeader;
     let SequenceHeader::Parsed(set) = db.read_header_of_oid(oid)? else {
@@ -817,7 +858,12 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
     let Some(id) = set.alignment_id() else {
         return Ok(Found::Nothing);
     };
-    let Some(&found) = db.seqid_lookup()?.seqid_to_oids(id, false)?.first() else {
+    let lookup = db.seqid_lookup()?;
+    if let Some(ordinal) = thrown_ordinal(db, &lookup, oid, id) {
+        return Ok(Found::ThrowsOnId(ordinal));
+    }
+    let found = lookup.seqid_to_oids(id, false)?;
+    let Some(&found) = found.first() else {
         return Ok(Found::Nothing);
     };
     let record = |set: &crate::seqid::DeflineSet| -> Vec<crate::seqid::BlastDefline> {
@@ -847,6 +893,64 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459 (quoted
+// at `seqdb::SeqidLookup::seqid_to_oids`)
+/// The ordinal id past the included ones (`SeqDb::outside_ordinal`) by which the reports read the
+/// profile of OID `oid`, which the alias files' ranges leave out, where NCBI's lookup of its
+/// Seq-align id `id` throws on the id itself (`SeqidLookup::throws_on_id`), before the ranges
+/// count: NCBI's reports and prefetch meet it as they meet an included profile whose id throws
+/// (`found_as_copy`'s `Found::ThrowsOnId`, `past_cut_ordinal`). `None` where the lookup does not
+/// throw (it then finds the included profiles only, or nothing), and past `u32`, which no
+/// database's OIDs reach (they are NCBI's `int`s).
+fn thrown_ordinal(
+    db: &SeqDb,
+    lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
+    oid: u32,
+    id: &crate::seqid::ParsedSeqId,
+) -> Option<u32> {
+    lookup.throws_on_id(id)?;
+    db.outside_ordinal(oid)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-679 (cited at
+// `blastx::empty_rows::prefetch_reads_unranged_row`)
+/// The ordinal id of the profile of OID `oid`, which the alias files' ranges leave out, in a
+/// list past the formatter's cut (`report_ordinal_ids`): NCBI's Seq-aligns read its header by
+/// OID (the stored header where the volumes are searched bare, `bare`), and its prefetch looks up
+/// the Seq-align id of every Seq-align of the batch, past the cut too, and catches the exception
+/// of one whose lookup throws on the id with its warning (`common::database::batch_prefetch`, at
+/// the subjects of its `prefetch_selection`; the reports ask `BatchPrefetch::prefetch_fails_in`).
+/// Such a profile keeps its list, under the ordinal id past the included
+/// ones that the reports read it by (`thrown_ordinal`), so that their prefetch meets it as it
+/// meets an included one (probe x13 of review 1 of line DBID pig-rps-range: `rpsblast` and
+/// `rpstblastn -max_target_seqs 1` over `DBLIST dbone dtie`, `FIRST_OID 1`, `LAST_OID 3`, whose
+/// left-out `gnl|PIG|xyz` is past the cut: NCBI's `Error pre-fetching sequence data`). `None`
+/// for any other, which leaves its list; a header that cannot be read is the error. `lookup` is
+/// the batch's lookup, made at its first use.
+fn past_cut_ordinal<'a>(
+    db: &'a SeqDb,
+    lookup: &mut Option<crate::seqdb::lookup::SeqidLookup<'a>>,
+    oid: u32,
+    bare: bool,
+) -> Result<Option<u32>, crate::seqdb::SeqDbError> {
+    let header = if bare {
+        db.read_stored_header_of_oid(oid)?
+    } else {
+        db.read_header_of_oid(oid)?
+    };
+    let crate::seqdb::SequenceHeader::Parsed(set) = header else {
+        return Ok(None);
+    };
+    let Some(id) = set.alignment_id() else {
+        return Ok(None);
+    };
+    let lookup = match lookup {
+        Some(lookup) => lookup,
+        None => lookup.insert(db.seqid_lookup()?),
+    };
+    Ok(thrown_ordinal(db, lookup, oid, id))
+}
+
 /// The number of HSP lists at the start of `list` that NCBI's formatter keeps in its cut to `cut`
 /// subjects (`PruneSeqalign`, cited at `report_ordinal_ids`): following lists whose profiles'
 /// Seq-align ids match count as one subject, as NCBI's Seq-aligns name them (the headers read by
@@ -866,9 +970,14 @@ fn formatter_kept(
     if lists.len() <= cut {
         return Ok(lists.len());
     }
-    crate::algorithm::common::database::pruned_kept(
+    // A list without a Seq-align counts for no cut (`merge_volume`).
+    let mut aligned = lists
+        .iter()
+        .enumerate()
+        .filter(|(_, hsp_list)| crate::algorithm::blastp::hsp::list_has_seqalign(hsp_list));
+    let kept = crate::algorithm::common::database::pruned_kept(
         cut,
-        lists.iter().map(|hsp_list| {
+        aligned.clone().map(|(_, hsp_list)| {
             let header = if bare {
                 db.read_stored_header_of_oid(hsp_list.oid)?
             } else {
@@ -882,7 +991,8 @@ fn formatter_kept(
         |previous, id| {
             Ok(matches!((previous, id), (Some(a), Some(b)) if compare(a, b) == Sic::Yes))
         },
-    )
+    )?;
+    Ok(aligned.nth(kept).map_or(lists.len(), |(place, _)| place))
 }
 
 /// The `.psq` letters of a volume's profiles (`TracebackProfile::letters`: the traceback's and
@@ -973,20 +1083,29 @@ pub(crate) struct RpsVolumeSetup {
     /// the volume for each query batch, with this set-up kept from search to search,
     /// `engine::RpsRunState`).
     checked: std::collections::BTreeSet<Vec<u8>>,
+    /// Where NCBI looks for the file of a matrix name that its tables do not have.
+    matrix_search: MatrixSearch,
+    /// The scoring that the run searches with (`with_scoring`; BLOSUM62 11/1 without it):
+    /// `check_files` refuses a volume of another.
+    scoring: ProteinScoringSpec,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529, 594-601
-/// What NCBI's search opens (`CLocalRPSBlast::Run`), which names a volume in its errors of the
-/// volume's files (`CBlastRPSInfo::x_Init`; `rps::recorded_volume_path`).
+/// What NCBI's search opens (`CLocalRPSBlast::Run`; deltablast's domain search:
+/// `with_database`), which names a volume in its errors of the volume's files
+/// (`CBlastRPSInfo::x_Init`; `rps::recorded_volume_path`).
 #[derive(Debug, PartialEq)]
 enum SearchOpens {
-    /// Each volume by its recorded path (a database of several volumes; a set-up without a
-    /// database, `costs`): the `.freq` error names that path, the errors of the other files that
-    /// path found again (`VolumeNamed::FoundAgain`).
+    /// Each volume by its recorded path (rpsblast's and rpstblastn's database of several
+    /// volumes; a set-up without a database, `costs`): the `.freq` error names that path
+    /// (`FreqNamed::Volume`), the errors of the other files that path found again
+    /// (`VolumeNamed::FoundAgain`).
     EachVolume,
-    /// The database of one volume by its `-db` value: the `.freq` error names that value, the
-    /// errors of the other files the volume's recorded path (`VolumeNamed::AsRecorded`).
+    /// The database by its `-db` value (a database of one volume; deltablast's domain database
+    /// of any number, whose first volume alone NCBI sets up): the `.freq` error names that value
+    /// (`FreqNamed::Database`), the errors of the other files the volume's recorded path
+    /// (`VolumeNamed::AsRecorded`).
     Database(Vec<u8>),
 }
 
@@ -998,17 +1117,41 @@ impl RpsVolumeSetup {
             regrouped: std::collections::BTreeSet::new(),
             opens: SearchOpens::EachVolume,
             checked: std::collections::BTreeSet::new(),
+            matrix_search: MatrixSearch::default(),
+            scoring: ProteinScoringSpec::default(),
         }
     }
 
+    /// With the settings by which NCBI looks for the file of an unknown matrix name, and the
+    /// scoring that the run took from the first volume's `.aux` (`RpsScoring::of_database`).
+    pub(crate) fn with_scoring(
+        mut self,
+        search: &MatrixSearch,
+        scoring: ProteinScoringSpec,
+    ) -> Self {
+        self.matrix_search = search.clone();
+        self.scoring = scoring;
+        self
+    }
+
     /// The set-up of the volumes of the database `name` (the `-db` value as NCBI keeps it) of
-    /// `num_volumes` volumes: NCBI searches a database of one volume by its name, so that the
-    /// error of a missing `.freq` names it as given, and each volume of several by its path
-    /// (`SearchOpens`).
+    /// `num_volumes` volumes: NCBI's rpsblast and rpstblastn search a database of one volume by
+    /// its name, so that the error of a missing `.freq` names it as given, and each volume of
+    /// several by its path (`SearchOpens`); deltablast's domain search (`domain_search`) sets up
+    /// the database by its name whatever its volumes (one `CLocalBlast` of `-rpsdb`, whose RPS
+    /// structures are made of the source's name: the first volume of that name's paths,
+    /// `CBlastRPSInfo::x_Init`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
-    pub(crate) fn with_database(mut self, name: &[u8], num_volumes: usize) -> Self {
-        self.opens = if num_volumes == 1 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
+    pub(crate) fn with_database(
+        mut self,
+        name: &[u8],
+        num_volumes: usize,
+        domain_search: bool,
+    ) -> Self {
+        self.opens = if num_volumes == 1 || domain_search {
             SearchOpens::Database(name.to_vec())
         } else {
             SearchOpens::EachVolume
@@ -1053,11 +1196,7 @@ impl RpsVolumeSetup {
             return Some(costs.clone());
         }
         match self.files(volume, false, true) {
-            Ok(Ok(files)) => Some((
-                files.aux.matrix.clone(),
-                files.aux.gap_open,
-                files.aux.gap_extend,
-            )),
+            Ok(Ok(files)) => Some(aux_costs(&files.aux)),
             _ => None,
         }
     }
@@ -1080,7 +1219,7 @@ impl RpsVolumeSetup {
 
     /// The files of `volume` as NCBI's set-up of a batch's search opens them (its RPS files, the
     /// score block of the `.aux`'s matrix and gap costs), with LOSAT's checks of what that set-up
-    /// reads (`check_costs`, `check_scale`: NCBI's set-up may fail there, in ways LOSAT does not
+    /// reads (`check_scale`: NCBI's set-up may fail there, in ways LOSAT does not
     /// follow) and not those of what its search runs (`check_files`' profile score bounds, whose
     /// overflow is in the search, and the costs of other volumes): a batch whose search does not
     /// come (deltablast's batch whose PSSM engine fails, `rps_hooks::rps_set_up`). `Ok(Err)` is
@@ -1095,7 +1234,6 @@ impl RpsVolumeSetup {
             Ok(files) => files,
             Err(error) => return Ok(Err(error)),
         };
-        self.check_costs(&files.aux)?;
         self.check_scale(&files.aux)?;
         Ok(Ok(()))
     }
@@ -1138,16 +1276,20 @@ impl RpsVolumeSetup {
             .map_err(|error| {
                 crate::algorithm::common::database::database_error(error, self.program)
             })?;
-        let named = match self.opens {
-            SearchOpens::Database(_) => VolumeNamed::AsRecorded,
-            SearchOpens::EachVolume => VolumeNamed::FoundAgain,
+        let (named, freq_named) = match &self.opens {
+            SearchOpens::Database(name) => (VolumeNamed::AsRecorded, FreqNamed::Database(name)),
+            SearchOpens::EachVolume => (VolumeNamed::FoundAgain, FreqNamed::Volume),
         };
+        // With composition-based statistics the `.freq` file opens with the others, in NCBI's
+        // order (`RpsVolumeFiles::open_checking`), for every program and number of volumes.
+        let freq = cbs.then_some(freq_named);
         let opened = if check_hits {
             RpsVolumeFiles::open_for_in_pool(
                 volume.base(),
                 named,
                 &lengths,
                 self.program,
+                freq,
                 pool,
                 buffered_loo_check,
             )
@@ -1155,31 +1297,33 @@ impl RpsVolumeSetup {
             let regroup = self
                 .regrouped
                 .contains(&recorded_volume_path(volume.base()));
-            RpsVolumeFiles::open_checked(volume.base(), named, &lengths, self.program, regroup)
+            RpsVolumeFiles::open_checked(
+                volume.base(),
+                named,
+                &lengths,
+                self.program,
+                freq,
+                regroup,
+            )
         };
-        let mut files = match opened {
+        let files = match opened {
             Ok(files) => files,
             Err(RpsVolumeFault::Files(RpsOpenError::Refused(text))) => bail!(text),
             Err(RpsVolumeFault::Files(RpsOpenError::Ncbi(text))) => {
                 return Ok(Err(RpsVolumeError::Files(text)))
             }
-            Err(RpsVolumeFault::NoMatrix) => return Ok(Err(RpsVolumeError::NoMatrix)),
-        };
-        if cbs {
-            let database_name = match &self.opens {
-                SearchOpens::Database(name) => Some(name.as_slice()),
-                SearchOpens::EachVolume => None,
-            };
-            match files.open_freq(volume.base(), self.program, database_name) {
-                Ok(()) => {}
-                Err(RpsOpenError::Refused(text)) => bail!(text),
-                Err(RpsOpenError::Ncbi(text)) => return Ok(Err(RpsVolumeError::Files(text))),
+            Err(RpsVolumeFault::NoMatrix) => {
+                return Ok(Err(RpsVolumeError::ScoreBlock(vec![
+                    UNKNOWN_MATRIX.to_vec()
+                ])))
             }
-        }
+        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
-        // The search's Karlin, Gumbel and cutoff values are those of BLOSUM62 11/1 (blastp's
-        // task); a database of other costs is refused, and so are volumes whose costs differ
-        // (each volume sets its own in NCBI; the statistics are one set).
+        // The score block of the `.aux`'s matrix and gap costs, whose values the run's scoring
+        // holds (`rps_hooks::take_scoring`; `check_files` compares them).
+        if let Err(errors) = RpsScoring::of(&files.aux, &self.matrix_search, self.program)? {
+            return Ok(Err(RpsVolumeError::ScoreBlock(errors)));
+        }
         Ok(Ok(files))
     }
 
@@ -1189,11 +1333,21 @@ impl RpsVolumeSetup {
             self.regrouped.insert(recorded_volume_path(volume.base()));
         }
         let aux = &files.aux;
-        self.check_costs(aux)?;
-        let costs = (aux.matrix.clone(), aux.gap_open, aux.gap_extend);
+        let costs = aux_costs(aux);
         if self.first_costs.get_or_insert_with(|| costs.clone()) != &costs {
             bail!(
                 "a profile database whose volumes differ in the matrix or the gap costs is not supported by LOSAT's {}",
+                self.program
+            );
+        }
+        // The run's scoring was read before the set-up (`RpsScoring::of_database`), which may
+        // have found none in this `.aux`: its search would be another matrix's.
+        let run = self.scoring;
+        if costs.0.parse() != Ok(run.matrix) || (costs.1, costs.2) != (run.gap_open, run.gap_extend)
+        {
+            bail!(
+                "a profile database whose .aux is not a regular file with the matrix name and the gap costs in its first {} bytes is not supported by LOSAT's {}",
+                crate::seqdb::rps::AUX_HEAD_BYTES,
                 self.program
             );
         }
@@ -1214,27 +1368,12 @@ impl RpsVolumeSetup {
             );
         }
         // NCBI's scaled values: `scale` cast to `Int4` multiplies the costs and cutoffs (a whole
-        // scale of 1 or more here; `RpsRun::search_volume` refuses one whose products leave `Int4`
-        // and one that changes Lambda).
+        // scale of 1 or more here; `RpsRun::search_volume` refuses one whose products leave
+        // `Int4`).
         self.check_scale(aux)?;
         // (The concatenated length is refused, or not, by its unit where NCBI's engine first
         // meets it: `RpsUnit::check_engine_length`. The profiles' letters are read as stored,
         // `Blast_TracebackGetEncoding` gives `eBlastEncodingProtein`: `ProfileLetters`.)
-        Ok(())
-    }
-
-    /// LOSAT's refusal of a volume's matrix and gap costs other than BLOSUM62 11/1, whose Karlin,
-    /// Gumbel and cutoff values the search takes (`check_files`).
-    fn check_costs(&self, aux: &RpsAux) -> Result<()> {
-        if aux.matrix != "BLOSUM62" || aux.gap_open != 11 || aux.gap_extend != 1 {
-            bail!(
-                "a profile database of the matrix {} with gap costs {}/{} is not supported by LOSAT's {}",
-                aux.matrix,
-                aux.gap_open,
-                aux.gap_extend,
-                self.program
-            );
-        }
         Ok(())
     }
 
@@ -1249,6 +1388,12 @@ impl RpsVolumeSetup {
         }
         Ok(())
     }
+}
+
+/// The matrix name (one of NCBI's tables, `RpsScoring::of`) and the gap costs of `aux`.
+fn aux_costs(aux: &RpsAux) -> (String, i32, i32) {
+    let matrix = String::from_utf8_lossy(&aux.matrix).into_owned();
+    (matrix, aux.gap_open, aux.gap_extend)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:177-190
@@ -1298,6 +1443,9 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 /// of the input goes in whole before the final group it beats, and when the final side runs out
 /// the rest of the input is appended. Nothing is cut: the formatter keeps the first
 /// `max_target_seqs` subjects of the merged set, and outfmt 7 counts its HSPs before the cut.
+/// A subject whose HSPs all have score 0 has no Seq-align: it is compared with none and counts for
+/// no cut, and it stays among its volume's lists in its place, where NCBI read its id
+/// (`hit_list_to_seqalign_reads`), until the titles are read.
 ///
 /// Returns the first query (the index into `hit_lists`) whose merge compares a Seq-align without
 /// its E-value (`seqalign_evalue_absent`): NCBI then reads a variable that it never set, so the
@@ -1319,7 +1467,7 @@ pub(crate) fn merge_volume(
         let Some(mut input) = input else {
             continue;
         };
-        crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(&mut input);
+        crate::algorithm::blastp::hsp::hit_list_to_seqalign_reads(&mut input);
         if input.hsplist_count == 0 {
             continue;
         }
@@ -1329,7 +1477,7 @@ pub(crate) fn merge_volume(
                 *slot = Some(input);
             }
             Some(final_list) => {
-                crate::algorithm::blastp::hsp::hit_list_to_seqalign_order(final_list);
+                crate::algorithm::blastp::hsp::hit_list_to_seqalign_reads(final_list);
                 if final_list.hsplist_count == 0 {
                     input.hsplist_array.shrink_to_fit();
                     *slot = Some(input);
@@ -1369,10 +1517,33 @@ pub(crate) fn merge_evalue_absent_refusal(program: &str) -> anyhow::Error {
 fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) -> bool {
     final_list.hsplist_array.truncate(final_list.hsplist_count);
     input.hsplist_array.truncate(input.hsplist_count);
+    let unaligned = |list: &crate::algorithm::blastp::hsp::BlastpHspList| {
+        !crate::algorithm::blastp::hsp::list_has_seqalign(list)
+    };
     let mut incoming = input.hsplist_array.into_iter().peekable();
     let mut at = 0usize;
     let mut evalue_absent = false;
-    while let Some(group) = incoming.peek() {
+    loop {
+        // The lists without a Seq-align before each side's next group go with it.
+        let mut before = Vec::new();
+        while let Some(list) = incoming.next_if(unaligned) {
+            before.push(list);
+        }
+        while final_list.hsplist_array.get(at).is_some_and(unaligned) {
+            at += 1;
+        }
+        let Some(group) = incoming
+            .peek()
+            .filter(|_| at < final_list.hsplist_array.len())
+        else {
+            final_list.hsplist_array.extend(before);
+            final_list.hsplist_array.extend(incoming);
+            break;
+        };
+        // Put before the final side's group or, where that one wins, compared again with the next.
+        let count = before.len();
+        final_list.hsplist_array.splice(at..at, before);
+        at += count;
         let (final_first, input_first) = (&final_list.hsplist_array[at].hsps[0], &group.hsps[0]);
         // Only the first Seq-align of each side's current group is compared; the input appended
         // after the final side runs out is not.
@@ -1404,10 +1575,6 @@ fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) -> 
             at += 1;
         } else {
             at += 1;
-            if at == final_list.hsplist_array.len() {
-                final_list.hsplist_array.extend(incoming);
-                break;
-            }
         }
     }
     final_list.hsplist_count = final_list.hsplist_array.len();

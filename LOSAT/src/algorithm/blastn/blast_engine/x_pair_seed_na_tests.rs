@@ -4,6 +4,7 @@ use super::super::super::{
 };
 use super::*;
 use crate::algorithm::blastn::lookup::{build_pv_direct_lookup, reverse_complement};
+use crate::algorithm::blastn::x_ungap_count::SeedBound;
 use crate::core::blast_encoding::{encode_iupac_to_blastna, encode_subject_ncbi2na_packed};
 use crate::utils::dust::MaskedInterval;
 
@@ -175,6 +176,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             score_matrix: &score_matrix,
             nucl_score_table: &nucl_score_table,
             exact_ungapped: word_length < 11,
+            seed_bound: None,
             diag_offset,
             diag_hash_window: diag_hash_insert_window(0, 0, word_length),
             use_array_indexing: false,
@@ -240,6 +242,75 @@ fn seed_stage_on_strips_equals_one_scan() {
         );
         let key = |h: &UngappedHit| (h.context_idx, h.seed_q_off, h.seed_s_off, h.k1, h.k2);
         let serial_keys: Vec<_> = serial_hits.iter().map(key).collect();
+        // LOSAT_X_BNSEEDBOUND: the fold with the seed bound gives the fold's hits and diagonal
+        // hash without it, for several scoring pairs and contexts with unequal cutoffs and
+        // X-drops (an invalid context's cutoff `INT_MAX` and X-drop 0 among them); the bound
+        // rejects seeds in each case where the X-drops are below its limit.
+        let serial_fold = |x: &NaInputs<'_>| {
+            let mut hash = new_hash();
+            let mut hits = Vec::new();
+            fold_na::<false>(
+                x,
+                &seeds,
+                &mut hash,
+                &mut hits,
+                None,
+                &mut 0u64,
+                &mut FoldCounts::default(),
+                &mut part::PartOut::default(),
+                &[],
+            );
+            (hits.iter().map(key).collect::<Vec<_>>(), hash_state(&hash))
+        };
+        let bound_1_3 = SeedBound::new(word_length, &score_matrix).unwrap();
+        for (reward, penalty, cutoffs, drops) in [
+            (1, -3, [16, 16], [20, 20]),
+            (1, -3, [12, 22], [9, 30]),
+            (1, -3, [i32::MAX, 14], [0, 11]),
+            (1, -2, [15, 18], [6, 15]),
+            (2, -3, [24, 30], [20, 10]),
+            (1, -1, [12, 14], [3, 7]),
+        ] {
+            let matrix = build_blastna_matrix(reward, penalty);
+            let bound = SeedBound::new(word_length, &matrix).unwrap();
+            let plain = NaInputs {
+                score_matrix: &matrix,
+                cutoff_scores: &cutoffs,
+                x_dropoff_scores: &drops,
+                reduced_cutoff_scores: &cutoffs,
+                ..x
+            };
+            let bounded = NaInputs {
+                seed_bound: Some(&bound),
+                ..plain
+            };
+            let rejected = seeds
+                .iter()
+                .filter(|seed| {
+                    let c = seed.context as usize;
+                    bound.below_cutoff(
+                        &concat,
+                        &packed,
+                        seed.q as usize,
+                        seed.s as usize,
+                        s_len,
+                        drops[c],
+                        cutoffs[c],
+                    )
+                })
+                .count();
+            assert!(rejected > 0, "{reward}/{penalty} {cutoffs:?} {drops:?}");
+            assert_eq!(
+                serial_fold(&bounded),
+                serial_fold(&plain),
+                "word {word_length} masked {masked} {reward}/{penalty} {cutoffs:?} {drops:?}"
+            );
+        }
+        // (the stage on strips below runs with the bound at even thread counts)
+        let x_bound = NaInputs {
+            seed_bound: Some(&bound_1_3),
+            ..x
+        };
         let grid = s_len - word_length + 1;
         // two small targets whose strips (but the first) start off a multiple of 4
         let odd_targets: Vec<usize> = (2..64)
@@ -291,7 +362,14 @@ fn seed_stage_on_strips_equals_one_scan() {
                             latest: None,
                         });
                         let stats = seed_stage_of(
-                            &x, threads, target, &mut hash, &mut hits, None, false, fold_part,
+                            if threads % 2 == 0 { &x_bound } else { &x },
+                            threads,
+                            target,
+                            &mut hash,
+                            &mut hits,
+                            None,
+                            false,
+                            fold_part,
                             lists,
                         );
                         (

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "zd",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "zd",
+  "number-of-letters": 160,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-28T21:55:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49654,
+  "bytes-to-cache": 259,
+  "files": [
+    "zd.pdb",
+    "zd.phr",
+    "zd.pin",
+    "zd.pog",
+    "zd.pos",
+    "zd.pot",
+    "zd.psq",
+    "zd.ptf",
+    "zd.pto"
+  ]
+}

@@ -42,9 +42,7 @@ const THREADS: [u32; 4] = [1, 4, 8, 16];
 /// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
 /// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
 /// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing. `LOSAT_X_PAIRPARGATE=0` comes first (a test's own
-/// variables may set it again): the fixtures' query batches are short, so the gate, in the strict
-/// set, would send them to the reference frame loop, and these tests are about the unit path.
+/// one thread, and it selects nothing.
 fn losat(switches: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
@@ -52,7 +50,6 @@ fn losat(switches: &[(&str, &str)]) -> Command {
             command.env_remove(name);
         }
     }
-    command.env("LOSAT_X_PAIRPARGATE", "0");
     command.envs(switches.iter().copied());
     command
 }
@@ -183,14 +180,14 @@ fn the_switch_follows_its_variable() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:503-505
-// The cost rule of `LOSAT_X_PAIRPARGATE` (set to 1 after the helper's 0) leaves the fixture pair at
-// one thread to the reference frame loop (`[X_STATS] PAIRPAR units=0`): no unit runs, so no compact
+// `LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1` sends the fixture pair to the reference frame loop
+// (`[X_STATS] PAIRPAR units=0`): no unit runs, so no compact
 // list is made. The line is still printed (the switch is on) with zero counters, and the report is
 // NCBI's.
 #[test]
 fn without_the_unit_path_no_compact_list_is_made() {
     let expected = ncbi_report();
-    let (report, stderr) = pair(1, &[STATS, ("LOSAT_X_PAIRPARGATE", "1")]);
+    let (report, stderr) = pair(1, &[STATS, ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1")]);
     assert_eq!(report, expected);
     assert_eq!(compact(&stderr), [0, 0, 0, 0], "{stderr}");
     assert_eq!(

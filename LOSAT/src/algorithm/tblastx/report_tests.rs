@@ -54,6 +54,7 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &queries,
         &subjects,
         SubjectLetters::Records(&subjects),
+        Default::default(),
         &[TblastxQueryStats::default()],
         &code,
         &code,
@@ -198,6 +199,7 @@ fn engine_counts_read_the_hard_masked_letters() {
     let lengths = [subject.len() as u32];
     let subjects = SubjectLetters::Database {
         lengths: &lengths,
+        own_lengths: &[],
         stores: &stores,
         bioseqs: &[],
     };
@@ -424,6 +426,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(query_row_masks(
         &mut plus,
         1,
+        true,
         0,
         29,
         &masks,
@@ -437,6 +440,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(query_row_masks(
         &mut minus,
         -1,
+        false,
         0,
         29,
         &masks,
@@ -449,6 +453,7 @@ fn query_masks_convert_with_ncbis_frame_formulas() {
     assert!(!query_row_masks(
         &mut other,
         2,
+        true,
         1,
         27,
         &masks,
@@ -469,7 +474,7 @@ fn row_masks_keep_the_order_of_the_shown_masks() {
     let mut row = b"AAAAAAAAAA".to_vec();
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     assert!(
-        query_row_masks(&mut row, -1, 0, 29, &masks, None, &mut row_masks),
+        query_row_masks(&mut row, -1, false, 0, 29, &masks, None, &mut row_masks),
         "masks meet the row"
     );
     assert_eq!(row_masks.row(0), Some((&[(2, 3, -1), (6, 7, -1)][..], -1)));
@@ -552,7 +557,16 @@ fn mask_seek_lowercases_the_letters_of_the_full_scan() {
             let mut full = vec![b'A'; ((high - low + 1) / 3) as usize];
             let mut seek = full.clone();
             lowercase_query_row_full_scan(&mut full, frame, low, high, &masks);
-            let met = query_row_masks(&mut seek, frame, low, high, &masks, None, &mut row_masks);
+            let met = query_row_masks(
+                &mut seek,
+                frame,
+                frame > 0,
+                low,
+                high,
+                &masks,
+                None,
+                &mut row_masks,
+            );
             assert_eq!(seek, full, "frame {frame} low {low} high {high}");
             // A lower-case letter has its mask (an empty range meets a row and shows none).
             assert!(met || !full.iter().any(u8::is_ascii_lowercase));
@@ -647,7 +661,7 @@ fn the_structured_formats_read_no_displayed_counts_and_write_no_query_warnings()
     // P3, which the test process may have set; the XML2 and JSON documents too, line DBID
     // taxpf-1).
     let seq_annots = |number| {
-        crate::algorithm::common::database::seq_annots_prefetch(Some(
+        crate::algorithm::common::database::prefetches_subjects(Some(
             crate::algorithm::common::database::PrefetchFormat::of(number, false),
         ))
     };
@@ -865,10 +879,24 @@ fn each_formats_writer_says_whether_it_translates_the_found_querys_rows() {
     }
 }
 
+/// The formats whose reports make a title for a `-subject` record without one.
+#[test]
+fn the_formats_that_make_titles_are_pinned() {
+    for number in (0..=18).chain([20]) {
+        let writer = output_format(number.to_string()).found_writer(true);
+        assert_eq!(
+            writer.makes_titles(),
+            matches!(number, 0..=5 | 13..=16 | 18),
+            "{number}"
+        );
+    }
+}
+
 /// Line RG-XT item X7-6: a `-subject` search's finds are read by the subject index, a `-db`
 /// search's by the reported sequence's ordinal id (`FoundIds::of_pair`); none where none is noted.
 #[test]
 fn found_ids_read_a_subject_search_by_subject_index() {
+    use crate::report::pairwise::ReportedFinds;
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     let mut seen = FoundShown::default();
     let record = QueryRecordRef {
@@ -880,14 +908,23 @@ fn found_ids_read_a_subject_search_by_subject_index() {
         source: None,
     };
     seen.note_generated((0, 2), Some(record), false);
-    let subjects = FoundIds::of(None, seen.numbered_from(0));
+    let subjects = FoundIds::of(ReportedFinds::new(seen.numbered_from(0), None, &[]));
     assert!(subjects.any());
     assert_eq!(subjects.of_pair(0, 2).map(FoundBioseq::length), Some(179));
     assert!(subjects.of_pair(0, 1).is_none());
     assert!(subjects.of_pair(1, 2).is_none());
-    let database = FoundIds::of(Some(&[5, 9, 2]), seen.numbered_from(0));
+    let database = FoundIds::of(ReportedFinds::new(
+        seen.numbered_from(0),
+        Some(&[5, 9, 2]),
+        &[],
+    ));
     assert_eq!(database.of_pair(0, 2).map(FoundBioseq::length), Some(179));
     assert!(database.of_pair(0, 0).is_none());
     assert!(database.of_pair(0, 3).is_none());
-    assert!(!FoundIds::of(None, FoundShown::default().numbered_from(0)).any());
+    assert!(!FoundIds::of(ReportedFinds::new(
+        FoundShown::default().numbered_from(0),
+        None,
+        &[]
+    ))
+    .any());
 }

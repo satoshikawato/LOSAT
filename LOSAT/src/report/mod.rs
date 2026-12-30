@@ -8,6 +8,7 @@ pub(crate) mod formatter_registry;
 pub mod hit_sort;
 pub(crate) mod html;
 pub(crate) mod html_ids;
+pub(crate) mod left_out;
 pub(crate) mod log_inputs;
 pub mod ostream;
 pub mod outfmt6;
@@ -27,6 +28,7 @@ pub mod subject_scores;
 pub mod tabular;
 pub(crate) mod tabular_seqalign;
 pub mod tax_report;
+pub(crate) mod use_this_seq;
 pub(crate) mod x_pairwise_par;
 
 pub use outfmt6::*;

@@ -1,0 +1,68 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: e
+           3 sequences; 690 total letters
+
+
+
+Query= lcl|pq1 query one
+
+Length=60
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+BBB00002.1 another                                                    152      400    100%   3e-53  97%       
+CCC00003.1 third                                                      152      392    100%   7e-53  97%       
+AAA00005.1 line L1                                                    148      386    100%   2e-51  97%       
+
+
+
+Query_1     1    MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+BBB00002.1  1    ..........................Y...............M.................  60
+BBB00002.1  86   ....T..E.L..Q.............P..........G.I..N.................  145
+BBB00002.1  171  .............K.N.T......LHQ........AIP....HT......ALT.......  230
+CCC00003.1  1    ...............................P......................N.....  60
+CCC00003.1  86   ....W...R..F.T..............F....................GY.N.......  145
+CCC00003.1  171  ....V......ED.T..............F.W...TGW..FE...A......T.M.....  230
+AAA00005.1  1    ................................S.......N...................  60
+NAMEA       86   .......................DDS........C....Y.D.....L.....S......  145
+NAMEA       171  ........V..KR....F..F....K.A.GK.......G.......L.Y......TA...  230
+
+
+Lambda      K        H
+   0.331    0.144    0.682 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 25953
+
+
+  Database: e
+    Posted date:  Dec 27, 2026  8:20 AM
+  Number of letters in database: 690
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

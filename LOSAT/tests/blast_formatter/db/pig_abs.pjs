@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pig_abs",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pig_abs",
+  "number-of-letters": 89,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-27T10:44:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49755,
+  "bytes-to-cache": 205,
+  "files": [
+    "pig_abs.pdb",
+    "pig_abs.phr",
+    "pig_abs.pin",
+    "pig_abs.pog",
+    "pig_abs.pos",
+    "pig_abs.pot",
+    "pig_abs.psq",
+    "pig_abs.ptf",
+    "pig_abs.pto"
+  ]
+}

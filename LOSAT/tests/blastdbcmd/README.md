@@ -131,9 +131,9 @@ output and error in one file (`2>&1`, agent O4-25 of item O-4, 2026-12-01; the s
   branch `characterize/blastdbcmd-batch-eol`, NCBI's archives checked against their md5), the two
   macOS outputs byte-identical but for the build path in the exception of exit status 255
   (`eol/macos` is the arm64 copy). The Windows bytes are NCBI's text-mode output (`\r\n`) and
-  keep it (`eol/.gitattributes`); the test takes the `\r` before each `\n` away. The inputs
+  keep it (`.gitattributes` at the repository root); the test takes the `\r` before each `\n` away. The inputs
   are written by the test.
-- `j/`: whole copies (every file but the build logs; no line-end conversion, `j/.gitattributes`:
+- `j/`: whole copies (every file but the build logs; no line-end conversion:
   the sizes are in `-list %U` and `-metadata`) of probe J's databases: `j/lst` holds `n4`,
   `n5`, `p4`, `p5`, `p5n`, `dv4` (three volumes and their alias file) and `pal`
   (blastdb_aliastool's alias of `p5` and `p5n`); `j/jd` copies of `p4` whose index file has

@@ -208,11 +208,12 @@ Query_1  45  CYYAPVPCSELFC  7
     );
 }
 
-/// `Probe` whose merged groups `unread` (their indexes in `K_FRAME_CONVERSION`) throw at a read of
-/// their rows' letters (`Sequences::group_unread`, blast_formatter's `rows_unread`).
+/// `Probe` whose merged groups of `ends` (their indexes in `K_FRAME_CONVERSION`) end at a read of
+/// their rows' letters that throws, with where (`Sequences::group_end`, blast_formatter's
+/// `LetterCache::display_end`).
 struct Unread<'p> {
     probe: &'p Probe,
-    unread: &'static [usize],
+    ends: &'static [(usize, GroupEnd)],
 }
 
 impl Sequences for Unread<'_> {
@@ -236,15 +237,19 @@ impl Sequences for Unread<'_> {
         self.probe.genetic_code(master)
     }
 
-    fn group_unread(&self, group: usize) -> bool {
-        self.unread.contains(&group)
+    fn group_end(&self, group: usize) -> Option<GroupEnd> {
+        self.ends
+            .iter()
+            .find(|&&(at, _)| at == group)
+            .map(|&(_, end)| end)
     }
 }
 
 // Review r3 M1 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23; NCBI BLAST+ 2.17.0's bytes: rows
 // tx_ord_q1r_1 and bp_ord_q1r_1 of tests/blast_formatter/cases.d/d64-x5.tsv): a merged group whose display
 // throws at a read of its rows' letters writes its heading alone (the group's `catch`), the other
-// groups as without it (f0616.d.nd0.f1 with the groups of frames +3 and -1 unread).
+// groups as without it (f0616.d.nd0.f1 with the groups of frames +3 and -1 unread; -1's at the
+// read of an insertion of its first line, `GroupEnd::Block(0)`, D64-insreads).
 #[test]
 fn a_group_whose_read_throws_writes_its_heading_alone() {
     let (probe, rows) = f0616();
@@ -255,7 +260,7 @@ fn a_group_whose_read_throws_writes_its_heading_alone() {
     };
     let sequences = Unread {
         probe: &probe,
-        unread: &[2, 3],
+        ends: &[(2, GroupEnd::Prepare(1)), (3, GroupEnd::Block(0))],
     };
     let mut out = Vec::new();
     write_section(&mut out, view, 60, &hsps(&probe, rows), &sequences).expect("the section");
@@ -294,28 +299,73 @@ Query_1  45  CYYAPVPCSELFC  7
     );
 }
 
-// Review r3 M1 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `unread_groups` asks each merged
-// group's map once, in the merge's order, and lists the groups whose read throws; an error of the
-// question is the result; a section without HSPs (no alignment shown) asks nothing.
+// D64-insreads (line WQA, agent I-D64ins2, 2026-12-24; NCBI BLAST+ 2.17.0's bytes: row
+// bp_ins1900_d10_1 of tests/blast_formatter/cases.d/d64-insreads.tsv): a merged group whose display
+// throws at the read of an insertion of its line of index k (`GroupEnd::Block(k)`) writes its
+// heading and its lines before that one (NCBI builds each line in a string of its own before it
+// writes it; the group's `catch` takes the throw), the other groups as without it
+// (f0616.d.nd0.f1 at 4 columns a line, frame -2's 10 columns in 3 lines, its lines from the second
+// on left out).
 #[test]
-fn unread_groups_lists_the_groups_whose_read_throws() {
+fn a_group_whose_insertion_read_throws_writes_its_lines_before_it() {
+    let (probe, rows) = f0616();
+    let view = View {
+        identity: true,
+        anchored: true,
+        html: false,
+    };
+    let write = |ends: &'static [(usize, GroupEnd)]| {
+        let sequences = Unread {
+            probe: &probe,
+            ends,
+        };
+        let mut out = Vec::new();
+        write_section(&mut out, view, 4, &hsps(&probe, rows), &sequences).expect("the section");
+        String::from_utf8(out).expect("ASCII")
+    };
+    let whole = write(&[]);
+    let heading = "For reading frame -2 of query sequence:\n\n";
+    let from = whole.find(heading).expect("frame -2") + heading.len();
+    let next = from + whole[from..].find("For reading frame").expect("frame -3");
+    let first_line = from + whole[from..].find("\n\n").expect("its first line") + 2;
+    assert!(first_line < next, "frame -2 has more than one line");
+    let expected = format!("{}{}", &whole[..first_line], &whole[next..]);
+    assert_eq!(write(&[(4, GroupEnd::Block(1))]), expected);
+    // `Block(0)`: the heading alone.
+    let expected = format!("{}{}", &whole[..from], &whole[next..]);
+    assert_eq!(write(&[(4, GroupEnd::Block(0))]), expected);
+}
+
+// Review r3 M1 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `group_ends` (was
+// `unread_groups`) asks each merged group's map once, in the merge's order, and lists the groups
+// whose display ends at a read that throws, with where; an error of the question is the result; a
+// section without HSPs (no alignment shown) asks nothing.
+#[test]
+fn group_ends_lists_the_groups_whose_read_throws() {
     let (probe, rows) = f0616();
     let hsps = hsps(&probe, rows);
     let mut asked = 0;
-    let unread = unread_groups(&hsps, false, |_| {
+    let ends = group_ends(&hsps, false, |_| {
         asked += 1;
-        Ok::<_, ()>(matches!(asked, 2 | 3))
+        Ok::<_, ()>(match asked {
+            2 => Some(GroupEnd::Prepare(1)),
+            3 => Some(GroupEnd::Block(1)),
+            _ => None,
+        })
     });
-    assert_eq!(unread, Ok(vec![2, 3]));
+    assert_eq!(
+        ends,
+        Ok(vec![(2, GroupEnd::Prepare(1)), (3, GroupEnd::Block(1))])
+    );
     assert_eq!(asked, 5);
     assert_eq!(
-        unread_groups(&hsps, false, |_| Err::<bool, _>("refused")),
+        group_ends(&hsps, false, |_| Err::<Option<GroupEnd>, _>("refused")),
         Err("refused")
     );
-    let none = unread_groups(
+    let none = group_ends(
         &Hsps::of_translated_query(0),
         false,
-        |_| -> Result<bool, ()> { panic!("a section without HSPs reads nothing") },
+        |_| -> Result<Option<GroupEnd>, ()> { panic!("a section without HSPs reads nothing") },
     );
     assert_eq!(none, Ok(Vec::new()));
 }

@@ -68,6 +68,75 @@ fn the_domain_search_reads_the_runs_old_fsc() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
+/// Line WQA D35, item E2: the domain database, whose search is a call without formats, looks for
+/// `taxdb.bti` where `-show_domain_hits` puts it in the run's scope and the run itself looks names
+/// up (the rule that `-logfile`'s refusal asks, `DbUse::opened_by`); a run that finds the file
+/// where the refusal says that it looks for none would read its own log.
+#[test]
+fn the_domain_database_looks_names_up_with_shown_domain_hits_where_the_run_does() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let rpsdb = tests.join("db_search/delta/deltatest");
+    let settings = crate::blastinput::ncbi_environment::ApplicationSettings {
+        blastdb: Some(
+            tests
+                .join("seqdb/taxdb/good")
+                .to_str()
+                .unwrap()
+                .as_bytes()
+                .to_vec(),
+        ),
+        ..Default::default()
+    };
+    for (outfmt, extra, found) in [
+        ("0", &["-show_domain_hits"][..], true),
+        ("6", &["-show_domain_hits"], true),
+        ("8", &["-show_domain_hits"], false),
+        ("9", &["-show_domain_hits"], false),
+        ("11", &["-show_domain_hits"], false),
+        ("12", &["-show_domain_hits"], false),
+        ("8", &["-show_domain_hits", "-num_iterations", "2"], true),
+        ("0", &[], false),
+        ("8", &["-num_iterations", "2"], false),
+    ] {
+        let mut argv = vec!["losat", "deltablast", "-query", "q.faa", "-db", "d"];
+        argv.extend(["-rpsdb", rpsdb.to_str().unwrap(), "-outfmt", outfmt]);
+        argv.extend_from_slice(extra);
+        let label = format!("-outfmt {outfmt} {extra:?}");
+        let args = match crate::cli::try_parse_from(argv) {
+            Ok(crate::cli::Cli {
+                command: crate::cli::Commands::Deltablast(args),
+            }) => args.into_blastp_args().unwrap(),
+            Ok(other) => panic!("not deltablast: {other:?}"),
+            Err(error) => panic!("{error}"),
+        };
+        let resolved = args.resolve().unwrap();
+        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+        let outputs = ReportOutputs {
+            formats: vec![FormatOutput {
+                outfmt: outfmt.as_bytes(),
+                sink: OutputSink::Writer(&mut report),
+                refusal: FormatRefusal::FailsCall,
+            }],
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        };
+        let looks_up = super::super::looks_tax_names_up(&args, &resolved, &outputs);
+        let delta = resolved.delta.as_deref().expect("deltablast's run");
+        delta.set_settings(settings.clone(), looks_up);
+        delta
+            .open_domain_side(&mut std::io::sink(), None, None)
+            .unwrap();
+        let side = delta.opened_side().expect("the domain database");
+        assert_eq!(side.database().seqdb().taxdb_found(), found, "{label}");
+    }
+}
+
 /// cdd_pssm_input.cpp:461-466 and blast_setup_cxx.cpp:893-896 (cited at `bioseq_query`): the query
 /// of deltablast's PSSM's Bioseq has the letters of the domain search's query block, so each O
 /// (and o) is X, and so is the lower case that `-lcase_masking` masks; the record's title and id
@@ -167,4 +236,119 @@ fn fill_oids_throws_ncbis_exception_of_the_id_in_the_hits_order() {
         .unwrap();
         fill(Vec::new()).unwrap();
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
+/// `domain_profile` maps the ordinal id that names a domain search's hit list
+/// (`rps_search::volumes::report_ordinal_ids`) back to its OID, whose header gives the Seq-align id
+/// and whose lookup and columns the PSSM input reads, over aliases of `tests/db_search/dlz/dmx2`
+/// (`lcl|one`, `gnl|PIG|abc`, `lcl|two`) and `dtie` (`gnl|PIG|abc`, `lcl|tin`, `gnl|PIG|xyz`) whose
+/// ranges leave profiles out (rows `db.dlz.dlr.*`): an included profile's ordinal id is its rank,
+/// a left-out one's is past the included ones (`SeqDb::outside_ordinal`); read as an OID, either
+/// names another profile. The left-out `gnl|PIG|abc`'s lookup then throws NCBI's exception (exit
+/// status 255), and an included profile's id finds its own OID.
+#[test]
+fn domain_profile_maps_the_lists_ordinal_ids_to_their_oids() {
+    use crate::algorithm::rps_search::cdd_input::Hit;
+    use crate::cli::NativeError;
+    use crate::seqdb::{SeqDb, SeqType};
+    use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
+    fn profile(seqdb: &SeqDb, ordinal: u32) -> (u32, ParsedSeqId) {
+        super::domain_profile(seqdb, ordinal).unwrap()
+    }
+    let local = |tag: &str| ParsedSeqId::Local(ObjectId::Str(tag.as_bytes().to_vec()));
+    let pig = |tag: &str| {
+        ParsedSeqId::General(Dbtag {
+            db: b"PIG".to_vec(),
+            tag: ObjectId::Str(tag.as_bytes().to_vec()),
+        })
+    };
+    let hit = |id: ParsedSeqId, oid: u32| Hit {
+        id,
+        oid,
+        e_value: 1e-5,
+        segments: Vec::new(),
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let open =
+        |name: &str| SeqDb::open(dir.join(name).to_str().unwrap(), SeqType::Protein).unwrap();
+    // dmx2_f3 (FIRST_OID 3): OID 2 is the one included profile (ordinal id 0); OID 1 is named 1 + 1.
+    let seqdb = open("dmx2_f3");
+    assert_eq!(seqdb.outside_ordinal(1), Some(2));
+    assert_eq!(profile(&seqdb, 0), (2, local("two")));
+    assert_eq!(profile(&seqdb, 2), (1, pig("abc")));
+    let error = super::fill_oids(&seqdb, &[hit(pig("abc"), 1)]).unwrap_err();
+    assert_eq!(
+        NativeError::caught(&error).map(|native| native.exit),
+        Some(255),
+        "{error:#}"
+    );
+    super::fill_oids(&seqdb, &[hit(local("two"), 2)]).unwrap();
+    // dtie_r (FIRST_OID 2, LAST_OID 2): OID 1 is included, the one OID of NCBI's list, whose bits
+    // the range clears outside it (seqdboidlist.cpp: the volume's filter is ANDed with the
+    // range); OIDs 0 and 2 are named past it, 1 + 0 and 1 + 2.
+    let seqdb = open("dtie_r");
+    assert_eq!(
+        (seqdb.outside_ordinal(0), seqdb.outside_ordinal(2)),
+        (Some(1), Some(3))
+    );
+    assert_eq!(profile(&seqdb, 0), (1, local("tin")));
+    assert_eq!(profile(&seqdb, 1), (0, pig("abc")));
+    assert_eq!(profile(&seqdb, 3), (2, pig("xyz")));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176 (`CATCH_ALL`)
+/// `domain_search_error` of a domain search on `tests/db_search/dlz/dpigsl` (an alias file whose
+/// `NSEQ` and `LENGTH` cover its id list, which throws `CObject_id::GetId`'s exception at a read of
+/// a profile's header): the batch's error (`ErrorAfterBatchReports`) gives NCBI's exception itself
+/// (exit status 255, not LOSAT's error that names it twice), after the lines of the list's build
+/// where the failed read built it, none for a failure before (rows of line DBID dlz-alias-sl);
+/// another error is given as it is.
+#[test]
+fn a_failed_domain_search_ends_with_its_own_exception_after_the_lists_lines() {
+    use crate::blastinput::app::ErrorAfterBatchReports;
+    use crate::cli::NativeError;
+    let get_id = || {
+        NativeError::exception(&crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
+        ))
+    };
+    let batch_error = || anyhow::Error::from(ErrorAfterBatchReports::of_batch(0, get_id().into()));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    let seqdb = crate::seqdb::SeqDb::open(
+        dir.join("dpigsl").to_str().unwrap(),
+        crate::seqdb::SeqType::Protein,
+    )
+    .unwrap();
+    let lines = seqdb.oid_list_cerr().concat();
+    assert!(!lines.is_empty());
+    // A failure before the list's first use: the exception alone.
+    let mut diagnostics = Vec::new();
+    let error = super::domain_search_error(batch_error(), &seqdb, &mut diagnostics, None).unwrap();
+    assert!(!error.is::<ErrorAfterBatchReports>());
+    let native = NativeError::caught(&error)
+        .expect("NCBI's exception")
+        .into_owned();
+    assert_eq!((native.exit, native.message), (255, get_id().message));
+    assert!(diagnostics.is_empty());
+    // The failed read of a header built the list: its lines, then the exception.
+    assert!(matches!(
+        seqdb.read_header(0),
+        Err(crate::seqdb::SeqDbError::Ncbi(_))
+    ));
+    let error = super::domain_search_error(batch_error(), &seqdb, &mut diagnostics, None).unwrap();
+    assert_eq!(
+        NativeError::caught(&error).map(|native| native.exit),
+        Some(255)
+    );
+    assert_eq!(diagnostics, lines);
+    // Another error, as it is, and nothing written.
+    let mut diagnostics = Vec::new();
+    let error =
+        super::domain_search_error(anyhow::anyhow!("other"), &seqdb, &mut diagnostics, None)
+            .unwrap();
+    assert_eq!(error.to_string(), "other");
+    assert!(diagnostics.is_empty());
 }

@@ -32,7 +32,7 @@ watchEffect(() => {
 onUnmounted(() => clearInterval(timer));
 
 const phase = computed(() =>
-  props.job.startedAt !== undefined ? `Formatting outfmt ${props.job.value}…` : (waitingFor(app.value.runs, app.value.formats, app.value.selfTest) ?? 'Waiting'),
+  props.job.startedAt !== undefined ? `Formatting outfmt ${props.job.value}…` : (waitingFor(app.value.runs, app.value.formats, app.value.letters, app.value.selfTest) ?? 'Waiting'),
 );
 const elapsed = computed(() => (props.job.startedAt === undefined ? undefined : formatDuration(now.value - props.job.startedAt)));
 </script>

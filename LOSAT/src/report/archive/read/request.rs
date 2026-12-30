@@ -5,6 +5,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1717-1741
 
+use super::queries::REPR_VIRTUAL;
 use super::Stop;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::asn_types::table::{member, named};
@@ -125,8 +126,11 @@ impl Request {
     // NCBI reference (598d8ae6): c++/src/objects/blast/blast.asn:156-158
     // (`GetProgram` and `GetService` read the mandatory members `program` and `service` of the
     // `queue-search`.)
-    pub(crate) fn from_value(request: Value) -> Result<Option<Request>, Stop> {
-        Request::read(request, Reader::Archive)
+    /// The search is walked for an element stated as `NULL` in a list (`Stop::NullElement`) only
+    /// where `null_element`: where the reader may have kept one in the value
+    /// (`ObjectStream::null_element_read`; when it kept none, no part of the value holds one).
+    pub(crate) fn from_value(request: Value, null_element: bool) -> Result<Option<Request>, Stop> {
+        Request::read(request, Reader::Archive, null_element)
     }
 
     /// The request of a search strategy (`-import_search_strategy`): `CImportStrategy` over the
@@ -135,7 +139,7 @@ impl Request {
     /// write none; `E.*.ident` of line F2's probes: ignored). A search with an element stated as
     /// `NULL` in a list is refused (`Stop::NullElement`).
     pub(crate) fn from_strategy(request: Value) -> Result<Request, Stop> {
-        match Request::read(request, Reader::Strategy) {
+        match Request::read(request, Reader::Strategy, true) {
             Ok(request) => Ok(request.expect("a strategy's request is a search")),
             Err(stop @ (Stop::Exception(_) | Stop::NullElement)) => Err(stop),
             Err(stop) => unreachable!(
@@ -144,7 +148,11 @@ impl Request {
         }
     }
 
-    fn read(mut request: Value, reader: Reader) -> Result<Option<Request>, Stop> {
+    fn read(
+        mut request: Value,
+        reader: Reader,
+        null_element: bool,
+    ) -> Result<Option<Request>, Stop> {
         // `ident` (`GetCreatedBy`, the version of the program that wrote the archive) changes no
         // output (probes P8.001-012); NCBI's archive reader stops on a search request without it.
         let has_ident = take(&mut request, member::blast4_request::IDENT).is_some();
@@ -176,7 +184,7 @@ impl Request {
             });
         }
         let ty = named::BLAST4_QUEUE_SEARCH_REQUEST;
-        if V::new(ty, &search).holds_null_element() {
+        if null_element && V::new(ty, &search).holds_null_element() {
             return Err(Stop::NullElement);
         }
         use member::blast4_queue_search_request as qs;
@@ -507,71 +515,40 @@ impl<'a> Bioseq<'a> {
             .map(|desc| desc.choice())
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
-    /// The binary definition lines that `CSeqDB::ExtractBlastDefline` deserializes from the
-    /// Bioseq (`s_ExtractBlastDefline`): the octet strings (`oss`) of the first field of the first
-    /// `user` descriptor of type `ASN1_BlastDefLine` whose first field holds octet strings, the
-    /// field's label unread. NCBI builds the class of its definition lines whatever the octets
-    /// (`s_OssToDefline`). A user object of that type without fields, at which NCBI reads past
-    /// the end of the list, is passed over here. Each descriptor and field is told by its
-    /// variant's position (`V::choice_index`), not by its name.
-    pub(crate) fn binary_deflines(self) -> Option<V<'a>> {
-        use crate::report::serial::bioseq::ASN_DEFLINE_LABEL;
-        const USER: u16 = member::seqdesc::USER.at;
-        const STR: u16 = member::object_id::STR.at;
-        const OSS: u16 = member::user_field::data::OSS.at;
+    /// The descriptors of the variant `m` of `Seqdesc` (`member::seqdesc`) in order, each told by
+    /// its variant's index (`V::variant`), not its name.
+    fn descriptors_of(self, m: M) -> impl Iterator<Item = V<'a>> {
         self.0
-            .get(member::bioseq::DESCR)?
-            .items()
-            .filter_map(|desc| match desc.choice_index() {
-                (USER, user) => Some(user),
-                _ => None,
-            })
-            .filter(|user| {
-                let kind = user.field(member::user_object::TYPE).choice_index();
-                matches!(kind, (STR, kind) if kind.str() == ASN_DEFLINE_LABEL)
-            })
-            .find_map(|user| {
-                let first = user.field(member::user_object::DATA).items().next()?;
-                match first.field(member::user_field::DATA).choice_index() {
-                    (OSS, octets) => Some(octets),
-                    _ => None,
-                }
-            })
+            .get(member::bioseq::DESCR)
+            .into_iter()
+            .flat_map(|descr| descr.items())
+            .filter_map(move |desc| desc.variant(m))
     }
 
     /// The `title` descriptors in order, as stored.
     pub(crate) fn titles(self) -> impl Iterator<Item = &'a [u8]> {
-        self.descriptors()
-            .filter(|(variant, _)| *variant == "title")
-            .map(|(_, title)| title.str())
+        self.descriptors_of(member::seqdesc::TITLE).map(V::str)
     }
 
-    /// The first `title` descriptor, as stored.
+    /// The first `title` descriptor, as stored (read for every shown Bioseq: its descriptors are
+    /// walked directly, without the flattening of `descriptors_of`).
     pub(crate) fn title(self) -> Option<&'a [u8]> {
-        self.descriptors()
-            .find(|(variant, _)| *variant == "title")
-            .map(|(_, title)| title.str())
+        self.0
+            .get(member::bioseq::DESCR)?
+            .items()
+            .find_map(|desc| desc.variant(member::seqdesc::TITLE))
+            .map(V::str)
     }
 
     /// The `DefLine` field of the first `CFastaReader` user object, as stored (the raw defline
-    /// line of the FASTA reader, `NStr::PrintableString` of it).
+    /// line of the FASTA reader, `NStr::PrintableString` of it; [`fasta_reader_defline`]).
     #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn fasta_defline(self) -> Option<&'a [u8]> {
         self.descriptors()
             .filter(|(variant, _)| *variant == "user")
             .map(|(_, user)| user)
             .find(|user| matches!(user.field(member::user_object::TYPE).choice(), ("str", kind) if kind.str() == b"CFastaReader"))
-            .and_then(|user| {
-                user.field(member::user_object::DATA).items().find_map(|field| {
-                    match (field.field(member::user_field::LABEL).choice(), field.field(member::user_field::DATA).choice()) {
-                        (("str", label), ("str", text)) if label.str() == b"DefLine" => {
-                            Some(text.str())
-                        }
-                        _ => None,
-                    }
-                })
-            })
+            .and_then(fasta_reader_defline)
     }
 
     /// `inst.mol` (`Seq-inst.mol`, ENUMERATED: 0 not-set, 1 dna, 2 rna, 3 aa, 4 na, 255 other).
@@ -590,6 +567,21 @@ impl<'a> Bioseq<'a> {
             .map(|length| length.int())
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:301-329
+    /// Whether the Bioseq has its sequence itself (`HasRawSequenceData`): Seq-data, a delta of
+    /// literals, or the virtual form of length 0 that NCBI reads from an empty FASTA record.
+    pub(crate) fn has_raw_data(self) -> bool {
+        let inst = self.0.field(member::bioseq::INST);
+        let literals = |ext: V<'_>| match ext.choice() {
+            ("delta", delta) => delta.items().all(|item| item.choice().0 == "literal"),
+            _ => false,
+        };
+        inst.get(member::seq_inst::SEQ_DATA).is_some()
+            || inst.get(member::seq_inst::EXT).is_some_and(literals)
+            || (inst.field(member::seq_inst::REPR).int() == REPR_VIRTUAL
+                && self.length() == Some(0))
+    }
+
     /// `inst.seq-data` as read (a `Seq-data` CHOICE of any coding).
     #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn seq_data(self) -> Option<V<'a>> {
@@ -597,4 +589,20 @@ impl<'a> Bioseq<'a> {
             .field(member::bioseq::INST)
             .get(member::seq_inst::SEQ_DATA)
     }
+}
+
+/// The `DefLine` field of a `CFastaReader` user object (`user`, of type `User-object`), as stored:
+/// the text of its first field labelled `DefLine` whose data is a string.
+pub(crate) fn fasta_reader_defline(user: V<'_>) -> Option<&[u8]> {
+    user.field(member::user_object::DATA)
+        .items()
+        .find_map(|field| {
+            match (
+                field.field(member::user_field::LABEL).choice(),
+                field.field(member::user_field::DATA).choice(),
+            ) {
+                (("str", label), ("str", text)) if label.str() == b"DefLine" => Some(text.str()),
+                _ => None,
+            }
+        })
 }

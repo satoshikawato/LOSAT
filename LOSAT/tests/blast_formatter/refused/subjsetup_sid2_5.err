@@ -1,0 +1,1 @@
+Error: a BLAST archive in a form that LOSAT does not read is not supported by LOSAT's BLAST_FORMATTER (a -subject Bioseq that holds two Seq-ids that NCBI BLAST+ takes as one, on which it stops)

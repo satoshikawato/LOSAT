@@ -1,7 +1,10 @@
-"""The native module. `pylosat` is its public face; only `Hsp`, `HspTable` and the exceptions show."""
+"""The native module. `pylosat` is its public face; only `Hsp`, `HspTable`, `TableRow`,
+`TableRowText` and the exceptions show."""
 
 from collections.abc import Iterator
 from typing import Any, overload
+
+from ._api import QueryMessage
 
 ENGINE_VERSION: str
 
@@ -12,9 +15,59 @@ class LosatError(Exception):
     message of NCBI's keeps its newlines; LOSAT's own refusals have no `Error: ` and no last
     newline; an input's error, a tool's and that of a start that ends the program are the
     command line's text without its last newlines. Every exception that pylosat raises has
-    `message_bytes`."""
+    `message_bytes`.
+
+    Every exception also carries what its call wrote before the failure, as the engine wrote it
+    and apart from any result. Where the call wrote nothing, as for a search that fails before it
+    ran (an option that the parser refuses, an input that is not read), the bytes are empty
+    (`b""`, and `b""` in each of `reports`). An input that is not read (`InputError`) fails
+    before the search's start; the command line, which reads its subjects before it opens its
+    query, writes nothing before that error, unless its start or what it reads before that input
+    writes something or fails first (a malformed line of `.ncbirc`, a `-conffile` that does not
+    load, an `-outfmt` value that it refuses, a `-db` taxid or seqid list, the reader's warnings
+    of the subject records, a subject record that it refuses for the format under
+    `-parse_deflines`; a `-logfile` file, which it opens first and where tblastx writes the
+    error): there the exception is not the command line's. A tool writes its refusal of an option
+    to its diagnostics (`diagnostics_bytes`). What they hold depends on the call, not on the class
+    of the exception."""
 
     message_bytes: bytes
+    diagnostics_bytes: bytes
+    """What the call wrote to its diagnostics before the failure: what the command line writes to
+    its standard error up to its error (with `-logfile`, a post that the command line writes to
+    that file is not in it, as it is not on its standard error). Of `Search.run` without reports,
+    the whole call's, those of the batches before included; of a step of `Search.batches`, what
+    its own batch wrote, the batches before having given theirs: the whole call's is
+    `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, the error
+    of a taxonomy database's last entry (`Offset error at end of taxdb file.`) comes with every
+    batch that looks that entry up, so it can come more often than from the command line, and an
+    error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`)
+    comes without the run's warnings that the command line writes before it. A search's error is
+    not in it: the command line writes the error after it,
+    a message of NCBI's as `message_bytes` holds it (`diagnostics_bytes + message_bytes` is then
+    the command line's standard error; tblastx with `-logfile` writes the error to that file),
+    LOSAT's own refusal after `Error: ` and with a newline (one with causes in Rust's
+    `Caused by:` form), the other errors with their last newlines. A tool writes its error
+    to its diagnostics: `diagnostics_bytes` is the command line's whole standard error, and
+    `message_bytes` that text without its last newlines (LOSAT's refusal of an option: the
+    refusal without `Error: `)."""
+    output_bytes: bytes
+    """What a tool wrote to its standard output before the failure, as the command line writes it
+    (the records that `blastdbcmd -entry_batch` found before it ends with exit status 1); `b""`
+    for a search."""
+    reports: list[tuple[str, bytes]]
+    """Of `Search.run` with reports: one `(outfmt, bytes)` per requested format, in the requested
+    order, the bytes written to that report before the failure: of a format whose search ran,
+    what the command line's run of that format writes to its standard output up to its end, and
+    `b""` of one whose search did not start. `[]` for the other calls; the report of
+    `Search.run_to_file` is in its file."""
+    query_messages: list[QueryMessage]
+    """The search messages of the queries that the call's search (with reports its first search)
+    had given before the failure, as `Outcome.query_messages` holds them: of `Search.run`, those of
+    the query batches before the failure included; of a step of `Search.batches`, those of its own
+    batch, the batches before having given theirs (`Batch.query_messages`). `[]` where the search
+    had not come to its queries' results, and for every other call: `Search.run_to_file` and the
+    tools give no messages as values."""
 
 class ArgumentError(LosatError): ...
 class InputError(LosatError): ...
@@ -143,7 +196,11 @@ class HspTable:
     HSP's row in a report, `report.bytes[report.spans[hsp.index]]`.
     """
 
-    def __new__(cls, ipc_stream: bytes) -> HspTable: ...
+    def __new__(
+        cls,
+        bytes: bytes,
+        subject_rows: list[tuple[int, float, float, int | None, float, float]] | None = None,
+    ) -> HspTable: ...
     @property
     def columns(self) -> list[str]: ...
     def __len__(self) -> int: ...
@@ -154,8 +211,75 @@ class HspTable:
     def __iter__(self) -> Iterator[Hsp]: ...
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object: ...
     def _query(self, q_idx: int) -> HspTable: ...
-    def _subjects(self) -> list[tuple[int, int, HspTable]]: ...
+    def _subjects(self) -> list[tuple[int, int, HspTable, TableRow | None]]: ...
     def _round(self, round: int) -> HspTable: ...
+
+class TableRow:
+    """A subject's row in NCBI's description table of a query (`SubjectHits.row`): the values of
+    its columns Max Score, Total Score, Query Cover, E value and Per. Ident, as NCBI's Web table
+    names them (`-outfmt 0 -sorthits` writes them as Score (Bits), Total Score, Query cover, E
+    Value and Max Ident, the identity as a whole number). `max_score`, `total_score`, `e_value`
+    and `percent_identity` are not rounded, `query_cover` is a whole percent (99 where the
+    rounded value is above 100; `None` for a query of length 0, under which `psiblast`'s PHI-BLAST
+    round can report hits)."""
+
+    def __new__(
+        cls,
+        max_score: float,
+        total_score: float,
+        query_cover: int | None,
+        e_value: float,
+        percent_identity: float,
+    ) -> TableRow: ...
+    @property
+    def max_score(self) -> float:
+        """The highest bit score of the subject's HSPs (0 where none is above 0)."""
+    @property
+    def total_score(self) -> float:
+        """The sum of the bit scores of the subject's HSPs."""
+    @property
+    def query_cover(self) -> int | None:
+        """The part of the query that the subject's HSPs cover together, in percent of the query
+        record's length (not of a `query_loc` range), rounded to a whole number; 99 where that
+        is above 100, as NCBI's table writes it. `None` for a query of length 0."""
+    @property
+    def e_value(self) -> float:
+        """The E-value of the HSP of the highest bit score, the first of equals."""
+    @property
+    def percent_identity(self) -> float:
+        """The identity of that HSP in percent, not rounded."""
+    def text(self) -> TableRowText:
+        """The values as the engine writes them: the scores and the E-value as the table does,
+        the cover as `N%` (`N/A` where it is `None`), and the identity as NCBI's Web table does
+        (two decimals and `%`)."""
+
+class TableRowText:
+    """The values of a `TableRow` as the engine writes them (`TableRow.text`)."""
+
+    def __new__(
+        cls,
+        max_score: str,
+        total_score: str,
+        query_cover: str,
+        e_value: str,
+        percent_identity: str,
+    ) -> TableRowText: ...
+    @property
+    def max_score(self) -> str:
+        """Max Score, as the table writes a bit score (below 10 with a space before it)."""
+    @property
+    def total_score(self) -> str:
+        """Total Score, as the table writes a total bit score."""
+    @property
+    def query_cover(self) -> str:
+        """Query Cover: the whole number and `%`; `N/A` for a query of length 0."""
+    @property
+    def e_value(self) -> str:
+        """E value, as the table writes an E-value."""
+    @property
+    def percent_identity(self) -> str:
+        """Per. Ident as NCBI's Web table writes it: two decimals and `%` (`-outfmt 0 -sorthits`
+        writes it as Max Ident, rounded to a whole number)."""
 
 class Batches:
     def __new__(
@@ -165,6 +289,7 @@ class Batches:
         query: tuple[bytes | str, str] | str | dict[str, str],
         subject: tuple[bytes | str | None, str],
         phi_pattern: bytes | None = None,
+        subject_rows: bool = False,
     ) -> Batches: ...
     @property
     def query_count(self) -> int: ...
@@ -177,6 +302,7 @@ class Batches:
         HspTable,
         list[tuple[int, int, float, float, float] | None],
         list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
+        list[QueryMessage],
         bytes,
     ]: ...
 
@@ -192,11 +318,13 @@ def run(
     subject: tuple[bytes | str | None, str],
     formats: list[str],
     phi_pattern: bytes | None = None,
+    subject_rows: bool = False,
 ) -> tuple[
     list[tuple[str, bytes, list[slice | None], list[slice | None]]],
     HspTable,
     list[tuple[int, int, float, float, float] | None],
     list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
+    list[QueryMessage],
     bytes,
 ]: ...
 def run_to_file(

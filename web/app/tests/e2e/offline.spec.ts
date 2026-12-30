@@ -19,10 +19,11 @@ import { OPENING_MS } from '../../src/infra/browser/release-store';
 import { formatBytes } from '../../src/ui/format';
 import { newPin, PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
 import { LICENSE_LINKS } from '../../src/ui/licenses';
+import { DOWNLOADING_ENGINE } from '../../src/ui/run-phase';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, listen, spoken, type Spoken } from './support/live';
-import { navigate, reload } from './support/navigate';
+import { arrives, navigate, reload } from './support/navigate';
 import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
 import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
@@ -133,8 +134,13 @@ async function pressEnter(page: Page, testid: string): Promise<void> {
   await page.keyboard.press('Enter');
 }
 
-/** What a screen reader was told of the site's versions and of use without a network, in order; `listen` has recorded it. */
-const toldOfReleases = async (page: Page) => (await spoken(page)).filter(({ text }) => /offline|version|Downloading|updated/i.test(text));
+/**
+ * What a screen reader was told of the site's versions and of use without a network, in order; `listen` has recorded it. Not
+ * that a search or the form waits for the engine's file (RunStatus.vue, useEngineWait.ts), which is told only where the wait is
+ * long enough: on a busy machine.
+ */
+const toldOfReleases = async (page: Page) =>
+  (await spoken(page)).filter(({ text }) => /offline|version|Downloading|updated/i.test(text) && text !== DOWNLOADING_ENGINE);
 
 /** Sees that the footer and the notices pass axe and that the page does not scroll sideways, on a wide and on a narrow screen. */
 async function fits(page: Page): Promise<void> {
@@ -190,7 +196,7 @@ async function mask(page: Page, number: number): Promise<void> {
   await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', String(number));
 }
 
-test('after one visit LOSAT opens without a network, cross-origin isolated, and searches, runs a tool and saves an output', async ({
+test('after one visit LOSAT opens without a network, cross-origin isolated, and searches, runs a tool, and saves an output and the sequence of a hit', async ({
   page,
   context,
   profile,
@@ -226,6 +232,14 @@ test('after one visit LOSAT opens without a network, cross-origin isolated, and 
   const download = other.waitForEvent('download');
   await other.getByTestId('export-output').click();
   expect(await readFile((await (await download).path())!, 'latin1')).toContain(BUILD_HAS_ENGINE ? 'BLASTN (LOSAT ' : 'FAKE ENGINE OUTPUT');
+  // The sequence of a hit, whose code loads at the first Download.
+  await chooseRun(other, 1);
+  await other.getByTestId('results-view-hits').click();
+  await other.getByTestId('subject-mark-all').check();
+  await other.getByTestId('subject-download').click();
+  const sequence = other.waitForEvent('download');
+  await other.getByTestId('subject-download-flanking').click();
+  expect(await readFile((await (await sequence).path())!, 'latin1')).toMatch(/^>s1:\d+-\d+ *\n[A-Z\n]+$/);
   await mask(other, modes.length + 1);
   await expect(offlineState(other)).toHaveText('Works offline');
   await expect(notice(other)).toHaveCount(0);
@@ -382,9 +396,8 @@ test('the footer shows the whole release id and opens the licenses, also without
   await fits(page);
   for (const { label, path } of LICENSE_LINKS) {
     const [file] = await Promise.all([context.waitForEvent('page'), footer.getByRole('link', { name: label, exact: true }).click()]);
-    // WebKit can hand over the popup before its navigation commits, when its address is still empty.
-    await expect(file).toHaveURL((url) => url.pathname === path);
-    await file.waitForLoadState();
+    // The tab's address is empty until the file's response comes, which in WebKit it now and then never does.
+    await arrives(file, new URL(path, page.url()).href);
     expect((await file.locator('body').innerText()).length, path).toBeGreaterThan(100);
     await file.close();
   }

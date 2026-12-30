@@ -7,7 +7,9 @@
 // browser refuses that lock (a site whose data is blocked, in Chromium and Firefox), nothing shows
 // such an end, and its calls wait for good as before (worker-life.ts, holdLife).
 import { UnavailableError, watchLife, webLocks } from 'losat';
-import { DATA_WORKER_METHODS, type DataWorkerApi, type RunOutputPost } from './methods';
+import { isUnread } from 'losat/domain';
+import type { EngineDownloadProgress } from 'losat/ports';
+import { DATA_WORKER_METHODS, isEngineDownloadPost, type DataWorkerApi, type RunOutputPost } from './methods';
 import { rpcClient } from './rpc';
 
 /** Why every call fails when the worker's script could not be loaded or did not start (line WQA's sweep, D1). */
@@ -17,9 +19,13 @@ export const DATA_ENDED = 'The part of LOSAT that keeps the results stopped';
 
 /**
  * Starts a Data worker for this tab. It lives as long as the tab (plan §3.1): `onEnd` is told
- * when it could not start or ended, with the error that its calls get from then on.
+ * when it could not start or ended, with the error that its calls get from then on; `onEngineDownload` how much came of
+ * the engine file that it downloads for its calls, and `undefined` once it has the file or could not get it.
  */
-export function startDataWorker(onEnd?: (error: Error) => void): DataWorkerApi {
+export function startDataWorker(
+  onEnd?: (error: Error) => void,
+  onEngineDownload?: (progress: EngineDownloadProgress | undefined) => void,
+): DataWorkerApi {
   const worker = new Worker(new URL('./data-worker.ts', import.meta.url), { type: 'module', name: 'losat-data' });
   let end: (error: Error) => void = () => undefined;
   const ended = new Promise<Error>((resolve) => (end = resolve));
@@ -28,6 +34,14 @@ export function startDataWorker(onEnd?: (error: Error) => void): DataWorkerApi {
     ended,
     ...(onEnd === undefined ? {} : { onEnd }),
   });
+  // A message that cannot be read may be the last one of a download, whose words would then stay: they go, and the next
+  // message of a download that still runs brings them back.
+  const lost = () => onEngineDownload?.(undefined);
+  worker.addEventListener('message', ({ data: post }: MessageEvent<unknown>) => {
+    if (isUnread(post)) lost();
+    else if (isEngineDownloadPost(post)) onEngineDownload?.(post.progress);
+  });
+  worker.addEventListener('messageerror', () => lost());
   // A run's sink posts its output messages to the worker beside the calls (serve.ts), with a chunk's bytes moved.
   const openRun = data.openRun.bind(data);
   data.openRun = async (runId, outputs) => {
@@ -41,7 +55,8 @@ export function startDataWorker(onEnd?: (error: Error) => void): DataWorkerApi {
   };
   const locks = webLocks();
   if (locks !== undefined) {
-    data.lifeLock().then(
+    // Asked again if the answer was lost (rpc.ts): without the name the page never learns that the worker ended.
+    data.lifeLock().catch(() => data.lifeLock()).then(
       (name) => {
         if (name !== undefined) watchLife(locks, name, undefined, () => end(new UnavailableError(DATA_ENDED)));
       },

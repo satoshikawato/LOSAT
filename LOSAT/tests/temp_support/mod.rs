@@ -215,9 +215,9 @@ pub fn empty_home(command: &mut Command, home: impl AsRef<OsStr>) -> &mut Comman
 }
 
 /// Gives `command` an empty home directory (`empty_home`) and a worker log
-/// (`LOSAT_BLASTX_WORKER_LOG`: a binary built with the `blastx-worker-probe` feature needs that
-/// file name as soon as a search has more than one thread, and it selects nothing), both in
-/// directories of their own named after `label`.
+/// (`LOSAT_BLASTX_WORKER_LOG`: a binary built with the `blastx-worker-probe` feature writes its
+/// lines there; it needs no log, and the log selects nothing), both in directories of their own
+/// named after `label`.
 pub fn home_and_worker_log(command: &mut Command, label: &str) -> RunFiles {
     let home = unique_dir(&format!("{label}_home"));
     empty_home(command, &home);
@@ -255,8 +255,8 @@ impl<T, F> Deref for Finished<T, F> {
 }
 
 /// When the test's environment names no `LOSAT_BLASTX_WORKER_LOG`, a worker log of this run alone
-/// (a binary built with the `blastx-worker-probe` feature needs that file name as soon as a search
-/// has more than one thread, and it selects nothing), set on `command`: the caller keeps the
+/// (a binary built with the `blastx-worker-probe` feature writes its lines there; it needs no log,
+/// and the log selects nothing), set on `command`: the caller keeps the
 /// returned guard until its assertions on the run are done; the log is removed when it is dropped
 /// and kept when the test panics.
 pub fn worker_log_if_unset(command: &mut Command, label: &str) -> Option<TempFile> {

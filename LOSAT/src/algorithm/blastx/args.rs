@@ -287,6 +287,17 @@ impl BlastxArgs {
 /// query batches (`native::run_query_batches`) is this search's, once per run; nothing of BLASTX's
 /// own search runs. It is a trait of BLASTX's so that BLASTX does not depend on the RPS engine.
 pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+    /// Puts the scoring of the `.aux` of `database` in place of the defaults of `options`, as
+    /// rpsblast's `rps_hooks::take_scoring`, once per run where the database opens (a run that
+    /// ends at the check of the XInclude formats opens no RPS file). Returns the search with
+    /// `matrix_search`, where NCBI looks for the file of a matrix that its tables do not have.
+    fn take_scoring(
+        &self,
+        options: &mut ResolvedOptions,
+        database: &super::database::BlastxDatabase,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
+    ) -> std::sync::Arc<dyn RpsTblastnSearch>;
     /// The run's search over `database`, once per run before the first byte of the reports
     /// (`native::run_inner`): LOSAT's refusals of the database's files and of the options come
     /// there, NCBI's own errors of the files where NCBI's search of a batch raises them.
@@ -301,15 +312,19 @@ pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
     /// `native::run_query_batches` of RPSTBLASTN: the query batches of `read`, searched against
     /// the profile volumes of `database`, each handed to `take` (the search strategy's request,
     /// before its search, and NCBI's posts of the bytes replaced in it to the diagnostics, after
-    /// the batch's reader messages) and to `render` in the reader's order. Returns the number of
-    /// queries reported.
+    /// the batch's reader messages) and to `render` in the reader's order. `diagnostics`: the
+    /// stream, and the handle of the run's BLAST archive, which saves the stream's posts and not
+    /// NCBI's standard error lines of a failed batch. Returns the number of queries reported.
     #[allow(clippy::too_many_arguments)]
     fn run_query_batches(
         &self,
         options: &ResolvedOptions,
         database: Option<&super::database::BlastxDatabase>,
         read: &mut super::native::QueryBatchReader<'_>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: (
+            &mut dyn std::io::Write,
+            Option<&crate::report::archive::ArchiveHandle>,
+        ),
         search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
         render: &mut super::native::BatchRender<'_>,
         take: &mut dyn FnMut(
@@ -496,6 +511,15 @@ impl ResolvedOptions {
         }
     }
 
+    /// The format as `common::database::TitleReads::of_outfmts` takes it.
+    pub(crate) fn title_format(&self) -> (i32, bool) {
+        let loads = crate::algorithm::common::database::rows_load_subject(
+            self.tabular,
+            crate::blastinput::app::Program::Blastx,
+        );
+        (i32::from(self.outfmt), loads)
+    }
+
     /// The format as NCBI's prefetch of each query batch asks it
     /// (`common::database::PrefetchFormat`, the one owner of whether a batch prefetches): outfmt
     /// 10, 18 and 20 as the tabular 6, which NCBI prefetches for alike (`s_IsPrefetchFormat`).
@@ -564,6 +588,12 @@ pub struct ResolvedOptions {
     /// The matrix of `matrix` (BLOSUM62 for a name that NCBI's matrices do not know, which only an
     /// ungapped search takes: `unknown_matrix`).
     pub scoring: crate::config::ScoringMatrix,
+    /// The matrix that outfmt 0 counts the positives and draws the middle line with: `scoring`,
+    /// or BLOSUM62 for RPSTBLASTN, whose formatter is made before the database's `.aux` gives the
+    /// search its matrix (`RpsTblastnSearch::take_scoring`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:160-190
+    pub shown_scoring: crate::config::ScoringMatrix,
     /// An ungapped search's `-matrix` that NCBI's matrix loader does not know: NCBI's set-up of the
     /// first query batch fails with "Unknown error code -1" (`query_setup.rs`).
     pub unknown_matrix: bool,
@@ -665,6 +695,23 @@ pub(crate) const AA_LOOKUP_TABLE: i32 = 3;
 pub(crate) const COMPRESSED_AA_LOOKUP_TABLE: i32 = 4;
 
 impl ResolvedOptions {
+    /// What the run's opened `database` gives the options: whether a list kept no sequence of it
+    /// and, for an RPSTBLASTN run that `runs` past the check of the XInclude formats, the scoring
+    /// of its `.aux` (`RpsTblastnSearch::take_scoring`): before what is decided from the matrix
+    /// (`blast_xml::xml_matrix_failure`).
+    pub(crate) fn take_database(
+        &mut self,
+        database: Option<&super::database::BlastxDatabase>,
+        runs: bool,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
+    ) {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+        self.filtered_empty = database.is_some_and(|database| database.filtered_empty());
+        if let (Some(search), Some(database), true) = (self.rpstblastn.clone(), database, runs) {
+            self.rpstblastn = Some(search.take_scoring(self, database, matrix_search));
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1306 (cited at
     // `ncbi_environment::ApplicationSettings::matrix_file`: `BlastFindMatrixPath`)
     /// Looks up the file that NCBI reads for `unknown_matrix`'s name with `search`
@@ -999,6 +1046,7 @@ impl BlastxArgs {
             matrix: String::from_utf8_lossy(&matrix_bytes).into_owned(),
             matrix_bytes,
             scoring: scoring.unwrap_or(crate::config::ScoringMatrix::Blosum62),
+            shown_scoring: scoring.unwrap_or(crate::config::ScoringMatrix::Blosum62),
             unknown_matrix: scoring.is_none(),
             matrix_file: None,
             gap_open,

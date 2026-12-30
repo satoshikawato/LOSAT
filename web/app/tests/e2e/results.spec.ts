@@ -3043,7 +3043,16 @@ for (const { above, reads, stays } of [
 ]) {
   test(`the dot plot: as it comes, the page stays where the reader reads ${reads}`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
-    await openRepeats(page);
+    // One HSP, so one Range, and it is read: a Range read near the window's top while the plot comes keeps its own top, and
+    // moves the section below it.
+    const record = `>r\n${dna(51, 1800)}\n`;
+    await program(page, 'blastn');
+    await paste(page, 'query', record);
+    await paste(page, 'subject', record);
+    await run(page, 1);
+    await openRun(page, 1);
+    await expect(rangeBlocks(page)).toHaveCount(1);
+    await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
     const section = page.getByTestId('results-dotplot');
     await expect(section).toBeAttached();
     if (!above) await showHeadingAtEnd(page, section);

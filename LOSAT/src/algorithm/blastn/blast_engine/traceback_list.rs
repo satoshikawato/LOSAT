@@ -673,6 +673,7 @@ pub(super) fn traceback_subject_hits(
         // only): the list here gets that count once, instead of growing by doubling (up to
         // twice the traced count) and being copied or shrunk afterwards.
         hits.reserve_exact(prelim_hits.len());
+        let msr_t0 = std::time::Instant::now();
         trace_hsp_list(
             traceback_ctx,
             schedule,
@@ -694,6 +695,9 @@ pub(super) fn traceback_subject_hits(
         let (list, s1, s2, s3, s4) =
             traceback_finish::traceback_post_purge(traceback_ctx, std::mem::take(hits));
         let (list, s5) = traceback_finish::traceback_final_list(traceback_ctx, list, interval_tree);
+        if x_trace_census.as_ref().is_some_and(|c| c.len() >= 2) {
+            x_qgroup_par::msr(2, msr_t0.elapsed());
+        }
         (SubjectHits::Mixed(list), [s1, s2, s3, s4, s5])
     }
 }

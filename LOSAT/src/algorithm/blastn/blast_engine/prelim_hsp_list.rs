@@ -967,7 +967,11 @@ fn cut_rest(
     .is_some();
     let Some(order) = x_qgroup_par::plan(&mut census, x_qgroup_par::Stage::Prelim, ahead_possible)
     else {
+        let msr_t0 = std::time::Instant::now();
         let (calls, skipped, _) = gapped_score_list(gapped, rest, x_ask::Ask::NEVER, state);
+        if census.len() >= 2 {
+            x_qgroup_par::msr(1, msr_t0.elapsed());
+        }
         return (calls, skipped);
     };
     let GappedListState { prelim_hits, .. } = state;
@@ -1190,9 +1194,13 @@ pub(super) fn gapped_hsp_list(
             x_may_have_helpers,
             prelim_hits,
         };
+        let msr_t0 = std::time::Instant::now();
         let (calls, skipped, x_stopped) = x_ask::with_ask(x_asks, |ask| {
             gapped_score_list(gapped, ungapped_hits, ask, state.reborrow())
         });
+        if x_census.as_ref().is_some_and(|c| c.len() >= 2) {
+            x_qgroup_par::msr(0, msr_t0.elapsed());
+        }
         dbg_gapped_calls = calls;
         dbg_containment_skipped = skipped;
         if let Some(at) = x_stopped {

@@ -339,6 +339,17 @@ impl Census {
     }
 }
 
+/// MEASUREMENT ONLY (never for dev): nanoseconds and stages; 0 = loop chosen at the start, 1 = the
+/// rest after a cut, 2 = traceback (owner loops over two or more queries); 3 = prelim, 4 =
+/// traceback per-query stages' wall; 5, 6 = their tails after the last query was taken; 7, 8 =
+/// the idle share of those tails (thread time / workers).
+pub(super) static MSR_NS: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+pub(super) static MSR_N: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+pub(super) fn msr(slot: usize, t: std::time::Duration) {
+    MSR_NS[slot].fetch_add(t.as_nanos() as u64, Ordering::Relaxed);
+    MSR_N[slot].fetch_add(1, Ordering::Relaxed);
+}
+
 /// What a stage does with its HSPs per query.
 #[derive(Debug, PartialEq, Eq)]
 enum Choice {
@@ -496,12 +507,31 @@ where
         );
         if pool.enabled() && workers > 1 {
             let slots: Vec<Mutex<Option<R>>> = order.iter().map(|_| Mutex::new(None)).collect();
+            let msr_t0 = std::time::Instant::now();
+            let msr_at: Vec<[AtomicU64; 2]> = order
+                .iter()
+                .map(|_| [AtomicU64::new(0), AtomicU64::new(0)])
+                .collect();
             pool.install(|| {
                 x_each_state(order.len(), &new_state, &|state: &mut S, at| {
+                    msr_at[at][0].store(msr_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     let result = task(state, order[at]);
+                    msr_at[at][1].store(msr_t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
                     *slots[at].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                 });
             });
+            {
+                let wall = msr_t0.elapsed().as_nanos() as u64;
+                let get = |i: usize, k: usize| msr_at[i][k].load(Ordering::Relaxed);
+                let last = (0..order.len()).map(|i| get(i, 0)).max().unwrap_or(0);
+                let busy: u64 = (0..order.len()).map(|i| get(i, 1).saturating_sub(last)).sum();
+                let tail = wall.saturating_sub(last);
+                let k = usize::from(matches!(stage, Stage::Traceback));
+                let ns = std::time::Duration::from_nanos;
+                msr(3 + k, ns(wall));
+                msr(5 + k, ns(tail));
+                msr(7 + k, ns(tail.saturating_sub(busy / workers as u64)));
+            }
             for (&item, slot) in order.iter().zip(slots) {
                 results[item as usize] = slot.into_inner().unwrap_or_else(|e| e.into_inner());
             }
@@ -558,6 +588,13 @@ pub(super) fn print_summary() {
             super::x_ask::posts(),
             HELPER_ITEMS.load(Ordering::Relaxed)
         );
+        for (i, name) in ["own_start", "own_cut", "own_tb", "pq_prelim", "pq_tb", "tail_prelim", "tail_tb", "idle_prelim", "idle_tb"].iter().enumerate() {
+            crate::report::ostream::diag_line!(
+                "[MSR] {} n={} s={:.4}", name,
+                MSR_N[i].load(Ordering::Relaxed),
+                MSR_NS[i].load(Ordering::Relaxed) as f64 / 1e9
+            );
+        }
     }
 }
 

@@ -694,7 +694,7 @@ fn resting_walks_hold_no_heap_piece() {
     let walks = Walks::of(vec![Default::default(), Default::default()]);
     assert!(matches!(walks, Walks::Resting(2)));
     assert_eq!(walks.iter().count(), 2);
-    assert!(walks[1].is_resting());
+    assert!(walks.of_answer(1).is_resting());
 }
 
 // Lists whose entries are all the resting value are held as their length (`Blanks`) and read back

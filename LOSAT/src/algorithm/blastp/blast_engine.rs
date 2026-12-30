@@ -14200,7 +14200,7 @@ impl<'a> FormatReads<'a> {
     /// formats.
     fn enter(&mut self, view: &mut report_write::ReportView<'a>, format_index: usize) -> usize {
         let answer = self.answers.answer_of(format_index);
-        view.hit_loads = &self.walks[answer];
+        view.hit_loads = self.walks.of_answer(answer);
         view.rank_reads = self.answer_records.reads_of(answer);
         view.scoped_records = report_prep::ReportedPrefetch::records_in(
             self.answer_records,
@@ -14253,7 +14253,7 @@ where
         let (shown, scoped) = prefetched.records_of(reader);
         let found = found_in(scope);
         database::ListedTitles::show_holders(&mut set.parsed, shown);
-        let walk = &prefetched.walks[reader];
+        let walk = prefetched.walks.of_answer(reader);
         let scope_reports = |scope: u32| walk.scope_reports(scope);
         if let (Some(phi), Some(lists)) = (phi_call.as_mut(), set.occurrences.as_mut()) {
             phi.swap_occurrences(lists);
@@ -16162,7 +16162,12 @@ fn prefetch_call<'a>(
         None => Vec::new(),
     };
     // And the holders' records that only some batches' reports write (`scoped_records`, DBID hlb).
-    let scope_reports = |scope: u32| prefetched.walks[set_readers[0]].scope_reports(scope);
+    let scope_reports = |scope: u32| {
+        prefetched
+            .walks
+            .of_answer(set_readers[0])
+            .scope_reports(scope)
+    };
     let next = reports
         .domain_results
         .and_then(|results| results.scope_next)
@@ -16976,7 +16981,9 @@ fn report_call(
         subject_accessions: &subject_accessions,
         subject_stitles: &subject_stitles,
         hit_lists: &hit_lists,
-        hit_loads: &prefetched.walks[crate::report::db_subject::FormatAnswers::FIRST],
+        hit_loads: prefetched
+            .walks
+            .of_answer(crate::report::db_subject::FormatAnswers::FIRST),
         rank_reads: prefetched
             .answer_records
             .reads_of(crate::report::db_subject::FormatAnswers::FIRST),

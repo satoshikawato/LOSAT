@@ -1169,15 +1169,20 @@ impl Walks {
             Self::Resting(count) => *count,
             Self::Held(walks) => walks.len(),
         };
-        (0..count).map(move |answer| &self[answer])
+        (0..count).map(move |answer| self.of_answer(answer))
     }
 
-    fn walk_of(
-        walk: &Option<Box<crate::report::db_subject::HitLoads>>,
-    ) -> &crate::report::db_subject::HitLoads {
-        match walk {
-            Some(walk) => walk,
-            None => Self::resting_walk(),
+    /// The walk of the throw answer `answer` of the call.
+    pub(super) fn of_answer(&self, answer: usize) -> &crate::report::db_subject::HitLoads {
+        match self {
+            Self::Resting(count) => {
+                assert!(answer < *count, "a walk of an answer of the call");
+                Self::resting_walk()
+            }
+            Self::Held(walks) => match &walks[answer] {
+                Some(walk) => walk,
+                None => Self::resting_walk(),
+            },
         }
     }
 
@@ -1185,20 +1190,6 @@ impl Walks {
         static RESTING: std::sync::LazyLock<crate::report::db_subject::HitLoads> =
             std::sync::LazyLock::new(Default::default);
         &RESTING
-    }
-}
-
-impl std::ops::Index<usize> for Walks {
-    type Output = crate::report::db_subject::HitLoads;
-
-    fn index(&self, answer: usize) -> &Self::Output {
-        match self {
-            Self::Resting(count) => {
-                assert!(answer < *count, "a walk of an answer of the call");
-                Self::resting_walk()
-            }
-            Self::Held(walks) => Self::walk_of(&walks[answer]),
-        }
     }
 }
 
@@ -1469,7 +1460,8 @@ impl ReportedPrefetch {
     /// The walk of the call's first format's throw answer (`db_subject::FormatAnswers::FIRST`),
     /// which the run-wide reads take (the posts and texts of the first format's own).
     pub(super) fn hit_loads(&self) -> &crate::report::db_subject::HitLoads {
-        &self.walks[crate::report::db_subject::FormatAnswers::FIRST]
+        self.walks
+            .of_answer(crate::report::db_subject::FormatAnswers::FIRST)
     }
 
     /// The throw answer whose records are `shown_records` and `scoped_records` (the first
@@ -1493,10 +1485,10 @@ impl ReportedPrefetch {
         let same = |reader: usize, answer: usize| {
             same_record_set(
                 (self.records_of(reader), &|scope: u32| {
-                    self.walks[reader].scope_reports(scope)
+                    self.walks.of_answer(reader).scope_reports(scope)
                 }),
                 (self.records_of(answer), &|scope: u32| {
-                    self.walks[answer].scope_reports(scope)
+                    self.walks.of_answer(answer).scope_reports(scope)
                 }),
             )
         };

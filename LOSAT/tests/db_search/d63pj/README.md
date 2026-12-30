@@ -26,7 +26,8 @@ Seq-align's id with the one before, the XML, JSON and coverage groups with the h
 - `l2db/`: `ldb` made from `l2db/s.fna` (two records with a 70-byte name, the second with the accession AB000001) and the
   query `l2db/q.fna` (TBLASTX): unsorted, NCBI describes the joined hit by the first record's 70-byte id and pads the
   description line without end (LOSAT refuses it); `-sorthsps 2` puts AB000001's alignment first, whose short id NCBI
-  describes the hit by.
+  describes the hit by (that row keeps the
+  description table alone, `-num_alignments 0`).
 - The profile database `../rps/d63pj_rps_a.*.gz` (db cell `rps-gz:d63pj_rps_a`): one PSSM of each record of shape a
   (`psiblast -query <record> -db <the shape with the second record's id changed so that it does not match>
   -parse_deflines -num_iterations 1 -save_pssm_after_last_round -out_pssm a_<n>.smp`), then `makeprofiledb -in a.pn -out

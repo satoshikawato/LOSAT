@@ -17,7 +17,9 @@ use super::{
     database, open_search_database, run_resolved_in_pool, BlastpRanges, BlastpReports,
     BlastpSubjectSource, PrelimOnly,
 };
-use crate::algorithm::blastp::args::{BlastpArgs, DeltaOptions, ResolvedBlastpArgs};
+use crate::algorithm::blastp::args::{
+    BlastpArgs, BlastpCompositionMode, DeltaOptions, ResolvedBlastpArgs,
+};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::psiblast::pssm::{cdd_query_pssm, PssmQueryRecord, PssmRequest, QueryPssm};
 use crate::algorithm::pssm_search::in_pssm::{engine_score_block, query_ungapped_block};
@@ -92,6 +94,11 @@ pub(crate) struct DomainFormatter {
     pub(crate) gap_extend: i32,
     /// deltablast's `-seg` / `-soft_masking` filter string (outfmt 5 `<Parameters_filter>`).
     pub(crate) filter: Vec<u8>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:188-201
+    /// deltablast's `-comp_based_stats` (`cbs` in outfmt 13 to 16), not the domain search's own: 2
+    /// and 3 are 1 by then, as the search of the query's PSSM sets it in the options that the
+    /// formatter reads before the domain sections are written (`in_pssm::position_based_mode`).
+    pub(crate) cbs: i32,
     /// `true` when `-num_iterations 1`: NCBI writes only the archive for `-outfmt 11` and skips
     /// domain results. `false` when `-num_iterations != 1`: NCBI calls `PrintOneResultSet` on
     /// domain results even for `-outfmt 11`, falling through to pairwise format.
@@ -481,6 +488,9 @@ impl DeltaRun {
             gap_open: args.scoring.gap_open,
             gap_extend: args.scoring.gap_extend,
             filter,
+            cbs: i32::from(
+                args.comp_based_stats.mode != BlastpCompositionMode::NoCompositionBasedStats,
+            ),
             skip_archive: one_round,
             scope_cerr: Arc::clone(&self.shown_scope_cerr),
         }));

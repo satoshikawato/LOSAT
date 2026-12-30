@@ -279,15 +279,17 @@ fn own_message(
 /// id is not found, so the catch names it by that id (`fasta_id`, the record's `local_id` or the
 /// best of the ids that `-parse_deflines` read of its own record,
 /// `FastaRecord::seq_loc_believed`) with no title; its message is its result's
-/// (`own_message`). NCBI generates no title of the record, so none is refused (`Refusal`).
+/// (`own_message`), which names the query with `warning_title` (the record's title, or that of the
+/// PSSM's Bioseq that the search read, as [`query_texts_with_warning_title`]). NCBI generates no title of the record, so none is refused (`Refusal`).
 pub fn dropped_query_text(
     record: &crate::blastinput::fasta_reader::FastaRecord,
+    warning_title: &[u8],
     warnings: &[String],
     has_hits: bool,
 ) -> QueryText {
     QueryText {
         title: Vec::new(),
-        message: own_message(record.warning_id(), &record.title, warnings, has_hits),
+        message: own_message(record.warning_id(), warning_title, warnings, has_hits),
         id: Some(fasta_id(
             record.local_id.as_bytes(),
             record.seq_loc_believed(),

@@ -650,3 +650,27 @@ fn another_matrix_takes_the_unit_path_with_the_reference_output() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+// NCBI BLAST+ 2.17.0 prints the bytes of the name as typed.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_utf8_is_printed_as_typed() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unlisted_matrix");
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .current_dir(fixtures)
+        .args([
+            "tblastx", "-query", "n.x.fa", "-subject", "n.v.fa", "-matrix",
+        ])
+        .arg(std::ffi::OsStr::from_bytes(b"IDENTITY\xff"))
+        .output()
+        .expect("run LOSAT");
+    assert_eq!(output.status.code(), Some(0));
+    let line = b"\nMatrix: IDENTITY\xff\n";
+    let report = output.stdout.as_slice();
+    assert!(
+        report.windows(line.len()).any(|window| window == line),
+        "{}",
+        String::from_utf8_lossy(report)
+    );
+}

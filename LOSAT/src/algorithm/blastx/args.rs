@@ -185,8 +185,9 @@ pub struct BlastxArgs {
     /// The settings by which a search of the library or of LOSAT Web looks up the file of an
     /// unknown matrix (`ResolvedOptions::find_matrix_file`), from its run's application start: set
     /// for a `-subject` search whose ungapped `-matrix` NCBI looks for as a file by
-    /// `api::start::give_subject_matrix_search` (`api::run`'s call and LOSAT Web's run) and by `run_local_database`; `None` for the command line, which looks it up
-    /// with its own settings (`native::run`). Not a public option.
+    /// `api::start::give_subject_matrix_search` (`api::run`'s call and LOSAT Web's run) and by
+    /// `run_local_database`; `None` for the command line, which looks it up with its own settings
+    /// (`native::run`). Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     /// The position in the whole input of the first of these records, where the library searches
     /// each query batch as a call of its own (`api::run_batches`); 0 on the command line, whose

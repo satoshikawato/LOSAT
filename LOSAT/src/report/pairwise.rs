@@ -1216,8 +1216,8 @@ pub struct BlastpPairwiseReport {
     /// its sums here (an alias file's `LENGTH` can pass 2^32 on a 32-bit target).
     pub database_num_sequences: i64,
     pub database_total_letters: i64,
-    /// `options.GetMatrixName()`, its bytes as typed; `None` where NCBI's options name no matrix (a null `const
-    /// char*`: an RPS search that set up no query batch, `write_matrix_line`).
+    /// `options.GetMatrixName()`, its bytes as typed; `None` where NCBI's options name no matrix (a
+    /// null `const char*`: an RPS search that set up no query batch, `write_matrix_line`).
     pub matrix_name: Option<Vec<u8>>,
     pub gap_open: i32,
     pub gap_extend: i32,

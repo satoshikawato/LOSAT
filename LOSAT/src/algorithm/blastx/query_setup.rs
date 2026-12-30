@@ -134,8 +134,8 @@ pub(crate) fn unit_places(
 /// Whether BLASTX searches each reader batch of a search of `db` (`None`: `-subject`) as one
 /// unit (`unit_ranges`): with a `-matrix` that NCBI's tables do not have, whose batches fail or go
 /// unsearched as a whole (`matrix_error`), with `-use_sw_tback`, and where the `-db_hard_mask` walk
-/// keeps a database sequence apart (`keeps_sequences_apart`). NCBI's Smith-Waterman redo keeps state over the whole
-/// query batch, which a unit cannot see alone: the status of the batch's last redone match, the
+/// keeps a database sequence apart (`keeps_sequences_apart`). NCBI's Smith-Waterman redo keeps state
+/// over the whole query batch, which a unit cannot see alone: the status of the batch's last redone match, the
 /// heap of its first query, and, in e-value mode, the heaps that a window's query context indexes
 /// among the batch's queries (`runtime::kappa_batch`).
 pub(crate) fn searches_batch_whole(
@@ -229,7 +229,7 @@ fn matrix_error(
         NamedMatrix {
             name: &options.matrix_bytes,
             file: options.matrix_file.as_deref(),
-            compressed_word: (options.word_size > 4).then_some(options.word_size),
+            compressed_word: options.compressed_lookup().then_some(options.word_size),
             program: options.app.name(),
         },
         |scores| {

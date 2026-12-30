@@ -17287,8 +17287,8 @@ fn report_call(
 
 /// NCBI's error of a query batch whose score block posts `errors` for each query, the matrix of an
 /// RPS database's `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::ScoreBlock`: rpsblast's batch and
-/// deltablast's domain search): the errors of each query, then the messages of its reader, as NCBI's `TSearchMessages::ToString` writes them: the O warning of a protein
-/// query and `Sequence contains no data` of a record without letters (`query_messages`), or the
+/// deltablast's domain search): the errors of each query, then the messages of its reader, as NCBI's
+/// `TSearchMessages::ToString` writes them: the O warning of a protein query and `Sequence contains no data` of a record without letters (`query_messages`), or the
 /// failure of a query's read past its earlier record (`scopes`' repeat of the record's place in
 /// the call: `start` is that of `records`' first).
 ///

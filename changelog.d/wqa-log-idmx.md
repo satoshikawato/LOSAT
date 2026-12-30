@@ -6,5 +6,5 @@
   with `-outfmt` 5 and 13 to 16; a file that is not a matrix gives NCBI's `Unknown error code 2`. A batch
   that can be scored, where NCBI BLAST+ crashes, is still refused, after the reports of the batches
   before it; `blastp` and `blastx` end that refusal with exit status 1 as the other two do, not 3 for a
-  matrix file. At word sizes 5 to 7 (the `-fast` tasks), where NCBI BLAST+ crashes on every batch of such
-  a search, LOSAT refuses it.
+  matrix file. At word sizes 5 to 7 (the `-fast` tasks), such a name or a well-formed matrix file is
+  refused for every batch with letters, as NCBI BLAST+ crashes there.

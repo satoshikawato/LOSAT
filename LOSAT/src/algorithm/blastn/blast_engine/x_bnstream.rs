@@ -227,8 +227,8 @@ impl<'a, R> Window<'a, R> {
 
     /// EXPERIMENT (LOSAT_X_BNUNITS, stage D2d): counts the window as a source of items to claim, or
     /// not, by what it holds now: called where a claim took the pass's last item or found none left,
-    /// where a thread has found the window full for a while (`participant`) and where the window
-    /// moved. It looks again after it set the source, so that of two threads that set it at once the
+    /// where a thread of the stage (`participant`) has seen no room in the window for a while, and
+    /// where the window moved. It looks again after it set the source, so that of two threads that set it at once the
     /// later one leaves it by what both see.
     fn note_source(&self) {
         let Some(source) = &self.source else {

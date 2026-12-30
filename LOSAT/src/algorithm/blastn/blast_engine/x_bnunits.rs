@@ -84,7 +84,8 @@
 //! when it opens new indexes, spawns a helper job only for a thread idle in the batch's count (one
 //! token each, `XIdle::try_take`), and none while a source has an item to claim (`XUnits::to_claim`,
 //! the count of the sources, `XSource`: a subject whose chunks are not all claimed,
-//! `x_claim_chunks`, and the pass's window while it is neither full nor done, `x_bnstream`). A
+//! `x_claim_chunks`, and the pass's window until it is done or found full for a while,
+//! `x_bnstream`). A
 //! helper stays on one loop, counted helping, and evaluates the indexes it claims there, waiting
 //! while none is open, until the loop ends or
 //! until a source has an item (then its job ends: the thread is back in the pass's loop, the claims'

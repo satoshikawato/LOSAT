@@ -124,7 +124,8 @@
 //! subject's own table, when that table has it. Both hand over the lengths after them
 //! (`HandOver::After`).
 //!
-//! A worker's long sequence is checked at the merge of its first chunk batch already, when every
+//! A worker's long sequence is checked at the merge of its first chunk batch already (of its
+//! first chunk where the chunks are claimed one by one, LOSAT_X_BNUNITS), when every
 //! sequence before it has been handed over by then (`HandedOver`, `take_over`): the merge goes on
 //! from the one-thread table, as for a subject whose own table has the history, and a chunk that
 //! does not pass is searched again alone. Whether that happens depends on the threads' timing; the

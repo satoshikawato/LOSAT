@@ -48,7 +48,7 @@
 //! 1 ms; `Window::wake` wakes it too) in place of `Window::sleep`; the owner and the helpers of
 //! LOSAT_X_BNHANDANY=0 run pending jobs where they find no item to claim, whatever `assist` says.
 //! The window is one of the registry's sources of items to claim (`Window::source`, stage D2d): on
-//! while it is neither full nor done, so that the look-ahead helpers (`x_bnunits::x_ahead_loop`),
+//! until it is done or a thread has found it full for `X_FULL_TURNS` looks, so that the look-ahead helpers (`x_bnunits::x_ahead_loop`),
 //! pending jobs that run in `Window::participant`'s wait, leave their loop when the window moves,
 //! and their thread claims.
 
@@ -508,9 +508,10 @@ impl<'a, R> Window<'a, R> {
     /// while the one at the start of the window is there (`hand_over_ready`); with no item to claim
     /// it does so whoever held the hand-over, looks again for `X_FULL_TURNS` turns where the window is
     /// a source, then runs a pending job of the pool, else sleeps until the window moves; it leaves
-    /// when no item is left, or when a search or a hand-over failed. EXPERIMENT (LOSAT_X_BNUNITS, stage D1): with the batch's registry it also runs a
-    /// pending job before it claims an item while a subject's chunk claims have a claimant job
-    /// spawned and not yet started (`XUnits::claims_open`), and sleeps on the registry's wakeup.
+    /// when no item is left, or when a search or a hand-over failed. EXPERIMENT (LOSAT_X_BNUNITS,
+    /// stage D1): with the batch's registry it also runs a pending job before it claims an item while
+    /// a subject's chunk claims have a claimant job spawned and not yet started
+    /// (`XUnits::claims_open`), and sleeps on the registry's wakeup.
     fn participant<S>(
         &self,
         me: usize,

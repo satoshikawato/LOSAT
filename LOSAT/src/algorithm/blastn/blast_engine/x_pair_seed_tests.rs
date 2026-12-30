@@ -1066,6 +1066,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         past.push((left as i32, packed_end as i32));
         layouts.push((past, true));
         layouts.push(halves_out_of_order(s_len));
+        // One scratch for the stages with and without the history, as the batch's free list gives it.
+        let mut scratch = part::PartScratch::default();
         for ((li, (seq_ranges, masked)), history) in layouts
             .iter()
             .enumerate()
@@ -1290,7 +1292,6 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             .unwrap();
                         let mut hash = copy_hash(&prefix_hash);
                         let mut hits = prefix_hits.clone();
-                        let mut scratch = part::PartScratch::default();
                         scratch.x_pieces = Some(pieces);
                         let stats = pool.install(|| {
                             seed_stage_of(

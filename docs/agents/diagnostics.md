@@ -2187,7 +2187,8 @@ Rebuilding less:
   Any chunk in a stage's scope can take it: a subject task of the pool, a chunk task of a long subject, a chunk of a database search. The reports do not change: a stage from the
   start is the strips' own exactness, and a reference scan stopped before a segment has passed the same words to the
   same closures and drained its pipelines and last batch (a batch's boundary does not change the steps of a pair), so
-  the stage from that point leaves the table and initial hits of the stage from the start. With `=0` the stages take
+  the stage from that point leaves the table and initial hits of the stage from the start (a one-hit table without the
+  one-thread history gets no chain back, only what the chunk hands over: `diag_spec.rs`). With `=0` the stages take
   only a chunk that one subject's owner searches by itself, with every other thread of the pool and no split, and
   `LOSAT_X_BNFEWSUBJ` gives a `-subject` search its serial shapes (the previous path; that switch acts only then); a
   search on one thread runs this arm in both settings. `x_reach!` marks the switch's side where a chunk is in the
@@ -2230,13 +2231,13 @@ Rebuilding less:
   each loop registers while it runs. Look-ahead is for threads that have nothing to claim: when the loop's owner opens
   new hits it spawns a helper job only for a thread idle in the batch's count (`XIdle`, one token per job), and none
   while a source has an item to claim (`XUnits::to_claim`: a subject whose chunks are not all claimed, or the pass's
-  window while it is neither full nor done). A helper stays on one loop: it evaluates the hits it claims there and
+  window until it is done or a thread has found it full for `X_FULL_TURNS` looks). A helper stays on one loop: it evaluates the hits it claims there and
   waits while none is open, until the loop ends or until a source has an item (its job ends before the next hit, and its
   thread goes back to its own work or to claim; another loop gets it by an offer of its own). The owner
   evaluates itself a hit nobody took, and while a helper produces the hit it needs, later hits of its own loop only.
   The board keeps one scratch per thread of the pool, used by whichever loop that thread evaluates. BLASTX's
   composition redo uses the same board with helpers that go from loop to loop per match, as before. With `=0`, and on
-  one thread, the helpers are as before (`utils::xahead::with_helpers`: one per scratch, held to the loop's end).
+  one thread, the helpers are those of `utils::xahead::with_blocking_helpers`, each with a scratch it makes when it joins.
   Memory: a stage's scratch goes back to the batch's free scratches without the partitions' long hit and key lists and
   without the pieces' seeds, the merged list of initial hits is a mapped buffer (`LOSAT_X_BNMAPPED`), and the gapped
   loop over a chunk's whole list (not the per-query lists of `LOSAT_X_QGROUPPAR`) gives the pages of its initial hits

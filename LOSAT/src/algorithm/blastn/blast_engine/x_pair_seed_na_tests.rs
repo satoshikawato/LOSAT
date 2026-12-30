@@ -459,6 +459,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         let bound = SeedBound::new(word_length, &score_matrix);
         let mut layouts = range_layouts(rng.next(), s_len).to_vec();
         layouts.push(halves_out_of_order(s_len));
+        // One scratch for the stages with and without the history, as the batch's free list gives it.
+        let mut scratch = PartScratch::default();
         for ((li, (seq_ranges, masked)), history) in layouts
             .iter()
             .enumerate()
@@ -668,7 +670,6 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             .unwrap();
                         let mut hash = super::super::copy_hash(&prefix_hash);
                         let mut hits = prefix_hits.clone();
-                        let mut scratch = PartScratch::default();
                         scratch.x_pieces = Some(pieces);
                         let stats = pool.install(|| {
                             seed_stage_of(

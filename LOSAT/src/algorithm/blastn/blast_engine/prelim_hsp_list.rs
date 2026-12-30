@@ -985,12 +985,13 @@ fn x_group_state(q_max: i32, s_max: i32) -> XGroupState {
     )
 }
 
-/// The hits left (`rest`, in score order; the first one has place `first` in the chunk's list) when
-/// `gapped_score_list` stopped for an idle thread, per query on the pool: each query's task fills a tree of its own with the HSPs that the loop has
-/// kept for the query (`state.prelim_hits`), in their order, and runs the loop over the query's
-/// hits left. The new HSPs follow the kept ones, both grouped by query. Where
-/// `x_qgroup_par::plan` keeps the owner loop, it goes on over `rest` with the same tree. Returns
-/// the alignments run and the hits the trees held.
+/// The hits left (`rest`, in score order; the first one has place `first` in the chunk's list)
+/// when `gapped_score_list` stopped for an idle thread, per query on the pool: each query's task
+/// fills a tree of its own with the HSPs that the loop has kept for the query
+/// (`state.prelim_hits`), in their order, and runs the loop over the query's hits left. The new
+/// HSPs follow the kept ones, both grouped by query. Where `x_qgroup_par::plan` keeps the owner
+/// loop, it goes on over `rest` with the same tree. Returns the alignments run and the hits the
+/// trees held.
 ///
 /// Why no result depends on where the loop stopped: the HSPs kept for a query are all the HSPs
 /// added to the tree for it, the tree's answers for a query depend on those alone (header of

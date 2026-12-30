@@ -11,7 +11,7 @@
 //! `logs/split2_report.md`).
 //!
 //! The block search's subjects (`x_query_blocks::XBlockSubjects::new`, made
-//! once per search with the subjects' encoding) also hold an `XSubjectMeta`: the shown IDs
+//! once per search) also hold an `XSubjectMeta`: the shown IDs
 //! (`tabular_subject_ids`: each subject's `tabular_subject_id`, `None` where NCBI's `GenerateDefline`
 //! would throw) and the title `Arc`s. A block borrows the titles (`subject_titles` in `run_resolved_in_pool`) and
 //! the shown IDs, which the rows' writers (and their stops where NCBI has no result,
@@ -21,7 +21,7 @@
 //! Why the reports do not change: `tabular_subject_id(local_id, title, true)` and
 //! `Arc::from(title)` are functions of the subject record only (its local ID and title bytes), and
 //! the stored values are those of the same records (`x_query_blocks::x_block_subject_meta` checks
-//! the slice's address and count, as `x_block_subjects` does for the encoding), so every block
+//! the slice's address and count), so every block
 //! reads the values it would make. No floating-point operation is involved. In the block search
 //! no subject's ID fails: the block search is taken only when none does (`x_query_block_plan`).
 //!

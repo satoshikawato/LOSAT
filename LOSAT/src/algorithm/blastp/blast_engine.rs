@@ -5293,7 +5293,7 @@ fn read_cli_subjects(
     files: crate::api::input::RecordFiles,
 ) -> Result<SubjectSet<'static>> {
     use crate::blastinput::app;
-    use crate::blastinput::fasta_reader::{read_subjects, FastaInputSource, ReaderConfig};
+    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
     use crate::blastinput::input_files;
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2553-2562
     // The handler of the database arguments reads the subjects (an empty subject set
@@ -5319,7 +5319,7 @@ fn read_cli_subjects(
     // The subjects of blastp are read as proteins (`IsProtein()`). NCBI reads the records
     // one at a time, writes each one's messages as it reads it, and checks each one's range
     // after reading it: a range that starts past the end of a record stops the reading
-    // there (`read_subjects`). Records without residues (and intervals without letters) are
+    // there (`read_subjects_map`). Records without residues (and intervals without letters) are
     // read without a message and reported when the formatter sets up the subjects
     // (`make_formatter`).
     let mut subject_source = FastaInputSource::from_file(
@@ -5329,38 +5329,28 @@ fn read_cli_subjects(
             .with_parse_deflines(args.parse_deflines),
     );
     subject_source.set_id_scope(args.id_scope.clone());
-    // Diagnostic (LOSAT_TIMING): the subject FASTA for the common line (utils/xtiming.rs). No NCBI
-    // counterpart.
+    // Diagnostic (LOSAT_TIMING): the subject FASTA, read and coded, for the common line
+    // (utils/xtiming.rs). No NCBI counterpart.
     let t_read_fasta = crate::utils::xtiming::clock();
-    let mut read_subject_records = read_subjects(
+    let (records, coded, placements) = crate::blastinput::coded_subjects::read_coded_subjects(
         &mut subject_source,
         subject_range.as_ref(),
+        args.lcase_masking,
         &mut |message: &[u8]| std::io::Write::write_all(&mut *diagnostics, message),
     )?;
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     drop(subject_source);
-    if args.lcase_masking && subject_range.is_some() {
-        x_soft_subject::x_keep_whole_letters(&mut read_subject_records);
-    }
-    let subjects = match seq_range::cut_subjects(&read_subject_records, subject_range.as_ref())? {
-        Some((cut, placements)) => SubjectSet {
-            records: std::borrow::Cow::Owned(cut),
-            coded: CodedOnce::of_records(args.lcase_masking),
-            placements,
-        },
-        None => SubjectSet {
-            records: std::borrow::Cow::Owned(read_subject_records),
-            coded: CodedOnce::of_records(args.lcase_masking),
-            placements: seq_range::Placements::default(),
-        },
-    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
     // `Reset` of `m_Subjects` with a new `blast::CObjMgr_QueryFactory` of `subjects` (blast_args.cpp:2557)
     // fails for a subject input without records.
-    if subjects.records.is_empty() {
+    if records.is_empty() {
         return Err(app::empty_subjects_error());
     }
-    Ok(subjects)
+    Ok(SubjectSet {
+        records: std::borrow::Cow::Owned(records),
+        coded,
+        placements,
+    })
 }
 
 /// The checks of the options alone, without the inputs (the `validate` of web ABI v2):
@@ -6574,8 +6564,9 @@ fn check_shown_in_pairwise(
 /// The subjects of a search as it searches them (each cut to its `-subject_loc` interval)
 /// and where each lies in its record.
 struct SubjectSet<'a> {
+    /// Their names; those that the command line read hold no letters (`read_cli_subjects`).
     records: std::borrow::Cow<'a, [FastaRecord]>,
-    /// The letters of `records` as every part of the search reads them.
+    /// Their letters, as every part of the search reads them (`SubjectSet::subjects`).
     coded: CodedOnce,
     placements: seq_range::Placements,
 }
@@ -6595,8 +6586,8 @@ impl SubjectSet<'_> {
     }
 }
 
-/// What a search reads its subjects from: the records of a FASTA subject set (`-subject`;
-/// every record is encoded and kept for the whole search), or a database (`-db`; read in
+/// What a search reads its subjects from: a FASTA subject set (`-subject`; its records' names and
+/// coded letters are kept for the whole search), or a database (`-db`; read in
 /// blocks, and only the sequences of the hit lists are kept, `database`).
 #[derive(Clone, Copy)]
 enum BlastpSubjectSource<'a> {
@@ -8696,9 +8687,10 @@ fn search_after_formatter(
                 }
 
                 super::x_query_blocks::x_reach_block_search(true);
-                // EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks
-                // (`x_query_blocks::XBlockSubjects`), on the search's pool.
-                // Diagnostic (LOSAT_TIMING): the blocks' shared subject encoding for the common
+                // EXPERIMENT (LOSAT_X_BPQBLOCK): what the blocks share of the set's coded subjects
+                // (`x_query_blocks::XBlockSubjects`); a library caller's set is coded here, on the
+                // search's pool.
+                // Diagnostic (LOSAT_TIMING): that coding for the common
                 // line (utils/xtiming.rs). No NCBI counterpart.
                 let t_encode = crate::utils::xtiming::clock();
                 subjects.subjects().code_on(pool);

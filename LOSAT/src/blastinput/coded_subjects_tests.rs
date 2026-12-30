@@ -109,3 +109,92 @@ fn a_set_coded_on_a_pool_is_the_set_coded_in_order() {
     })
     .unwrap();
 }
+
+/// The records of `fasta` read by the command line's reader and by `read_subjects` with
+/// `cut_subjects` (the library's), or the text of their errors.
+#[allow(
+    clippy::type_complexity,
+    reason = "the two readers' own results, side by side"
+)]
+fn both_readers(
+    fasta: &[u8],
+    range: Option<&SequenceRange>,
+    keep_case: bool,
+) -> (
+    Result<(Vec<FastaRecord>, CodedOnce, Placements), String>,
+    Result<(Vec<FastaRecord>, Placements), String>,
+) {
+    use crate::blastinput::fasta_reader::{read_subjects, ReaderConfig};
+    use crate::blastinput::seq_range::cut_subjects;
+    let source =
+        || FastaInputSource::from_bytes(fasta, ReaderConfig::subject("BLASTP", true, false));
+    let mut messages = (Vec::new(), Vec::new());
+    let coded = read_coded_subjects(&mut source(), range, keep_case, &mut |message| {
+        messages.0.extend_from_slice(message);
+        Ok(())
+    });
+    let whole = read_subjects(&mut source(), range, &mut |message| {
+        messages.1.extend_from_slice(message);
+        Ok(())
+    })
+    .map(|records| {
+        match cut_subjects(&records, range).expect("no record starts past its end") {
+            Some(cut) => cut,
+            None => (records, Placements::default()),
+        }
+    });
+    assert_eq!(messages.0, messages.1);
+    (
+        coded.map_err(|error| format!("{error:#}")),
+        whole.map_err(|error| format!("{error:#}")),
+    )
+}
+
+#[test]
+fn records_coded_as_they_are_read_keep_no_letters_and_give_those_of_the_whole_records() {
+    let fasta = b">a first\nMKTAYIOKQRooSFVK\n>b\nO\n>c\nOOOO\n>d last\nacdMKouJBZ*xLACDef\n";
+    for range in [
+        None,
+        Some(SequenceRange { from: 1, to: 9 }),
+        Some(SequenceRange { from: 1, to: 1 }),
+    ] {
+        for keep_case in [false, true] {
+            let (coded, whole) = both_readers(fasta, range.as_ref(), keep_case);
+            let ((records, once, placements), (cut, cut_placements)) =
+                (coded.unwrap(), whole.unwrap());
+            assert_eq!(placements.0, cut_placements.0);
+            let subjects = FastaSubjects::new(&records, &once);
+            assert_eq!(records.len(), 4);
+            for (index, (record, cut)) in records.iter().zip(&cut).enumerate() {
+                assert_eq!(record.sequence.capacity(), 0);
+                assert_eq!(
+                    (&record.local_id, &record.title),
+                    (&cut.local_id, &cut.title)
+                );
+                assert_eq!(subjects.length(index), cut.seq().len());
+                let letters = subjects.letters(index).unwrap().to_ascii();
+                assert_eq!(letters, cut.seq().to_ascii_uppercase());
+                if !keep_case {
+                    continue;
+                }
+                let runs: Vec<_> = subjects.lowercase(index).collect();
+                assert_eq!(runs, lowercase_runs(cut.seq()));
+                // The whole record's letters stay for the masks that the rows show.
+                let whole = record.source.as_ref().and_then(|one| one.uncut_letters());
+                assert_eq!(whole.is_some(), range.is_some());
+                assert!(whole.is_none_or(|whole| whole.ends_with(cut.seq())
+                    || whole.windows(cut.seq().len()).any(|part| part == cut.seq())));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_range_past_a_records_end_stops_both_readers_with_one_error() {
+    let fasta = b">a\nMKTAYIAK\n>b\nMK\n>c\nMKTAYIAK\n";
+    let range = SequenceRange { from: 4, to: 6 };
+    let (coded, whole) = both_readers(fasta, Some(&range), false);
+    let error = coded.unwrap_err();
+    assert!(error.contains("Invalid from coordinate"), "{error}");
+    assert_eq!(error, whole.unwrap_err());
+}

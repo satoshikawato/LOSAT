@@ -71,9 +71,8 @@ use crate::stats::{
 use crate::utils::threading::SearchPool;
 
 /// What `query_frames_of`, `call_subjects` and `call_lookup` read of `search_call`: each field is
-/// `search_call`'s value of the same name, by reference where it is not `Copy` (`subject_records`
-/// are those of a FASTA subject set, none for a database; `x_block_inputs` are a query block's
-/// subjects, query frames and subject scan ranges, LOSAT_X_BPQBLOCK). `'a` is the lifetime of
+/// `search_call`'s value of the same name, by reference where it is not `Copy` (`x_block_inputs` are
+/// a query block's subjects, query frames and subject scan ranges, LOSAT_X_BPQBLOCK). `'a` is the lifetime of
 /// what the query frames and the subjects borrow, which the search hands on (`SearchedCall`); `'s`
 /// that of what the search reads only (`args`, `prelim`, `ranges`, `reports`), whose borrow ends
 /// with the last call.
@@ -250,7 +249,7 @@ pub(super) fn query_frames_of<'a>(
     }
 }
 
-/// The call's encoded subjects by subject index, the block search's subject IDs and titles
+/// The set's coded subjects by subject index (borrowed), the block search's subject IDs and titles
 /// (`x_meta`, LOSAT_X_BPQBLOCK) and the subjects' titles as the reports write them
 /// (`call_subjects`).
 ///
@@ -261,9 +260,9 @@ pub(super) struct BlastpCallSubjects<'a> {
     pub(super) subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
 }
 
-/// The subjects of a FASTA subject set encoded once, owned where the call encodes them (none for a
-/// database, whose sequences are read in blocks; the block search's encoded once for all blocks,
-/// LOSAT_X_BPQBLOCK, borrowed), the block search's subject IDs and titles, and the subjects'
+/// The coded subjects of a FASTA subject set, which the set holds once for all calls (coded here
+/// where nothing has coded them yet: a library caller's records; none for a database, whose
+/// sequences are read in blocks), the block search's subject IDs and titles, and the subjects'
 /// titles (none for a call of the preliminary stage only).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_query_factory.cpp:101-102

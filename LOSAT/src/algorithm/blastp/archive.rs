@@ -144,12 +144,8 @@ pub(crate) fn handle_for(
     ))
 }
 
-/// The requests of a run's batches (`RunRequests`): protein queries and subjects (the `-subject`
-/// records `subjects`, `None` for `-db`), and with `-lcase_masking` (`lcase_masking`) one `notset`
-/// mask of each query's lower-case runs (SEG is never one); `pssm` is the PSSM that every request
-/// holds in place of the queries (`RunRequests::with_pssm_query`): the search strategy's of
-/// psiblast's `-in_pssm` as read (`PsiSearch::request`), the archive's of a PSSM round
-/// (`PsiArchive::pssm`).
+/// The `-subject` records as the Bioseqs of the requests: their coded letters, or the whole record's
+/// where a `-subject_loc` cut keeps them beside it.
 fn subject_bioseqs(subjects: FastaSubjects<'_>) -> Vec<BioseqInput<'_>> {
     (subjects.records().iter().enumerate())
         .map(|(index, record)| {
@@ -158,7 +154,6 @@ fn subject_bioseqs(subjects: FastaSubjects<'_>) -> Vec<BioseqInput<'_>> {
                 (record.source.as_ref()).is_some_and(|source| source.uncut_letters().is_some());
             BioseqInput {
                 seq_loc: None,
-                // A record that a `-subject_loc` cut keeps its whole letters beside it.
                 letters: match subjects.letters(index).filter(|_| !cut) {
                     Some(letters) => BioseqLetters::Coded(letters),
                     None => bioseq.letters,
@@ -169,6 +164,12 @@ fn subject_bioseqs(subjects: FastaSubjects<'_>) -> Vec<BioseqInput<'_>> {
         .collect()
 }
 
+/// The requests of a run's batches (`RunRequests`): protein queries and subjects (the `-subject`
+/// records `subjects`, `None` for `-db`), and with `-lcase_masking` (`lcase_masking`) one `notset`
+/// mask of each query's lower-case runs (SEG is never one); `pssm` is the PSSM that every request
+/// holds in place of the queries (`RunRequests::with_pssm_query`): the search strategy's of
+/// psiblast's `-in_pssm` as read (`PsiSearch::request`), the archive's of a PSSM round
+/// (`PsiArchive::pssm`).
 pub(crate) fn requests(
     subjects: Option<FastaSubjects<'_>>,
     lcase_masking: bool,

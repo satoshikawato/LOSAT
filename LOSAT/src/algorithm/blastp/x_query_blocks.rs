@@ -705,15 +705,16 @@ impl Write for XBlockSink<'_> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-// NCBI reads each subject again for each query batch; the encoded subject is a function of the
-// subject's record only, so one encoding serves every block. Reuse only.
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects encoded once for all blocks (attached to the search's
-/// pool, `SearchPool::x_with_ext`), with the records they encode; and the vectors of the last
+// NCBI reads each subject again for each query batch; what is held here of a subject is a function
+// of its record only, so one value serves every block. Reuse only.
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): what the blocks share of the subject set (attached to the search's
+/// pool, `SearchPool::x_with_ext`): the set's tabular IDs and titles and the SEG-masked ranges of
+/// its coded letters (`coded_subjects::FastaSubjects::encoded`); and the vectors of the last
 /// block's flat lookup table, for the next block's build (LOSAT_X_BPLKPFLAT, `x_bp_lookup_spare`),
 /// and those of exact blastp's tables built ahead (LOSAT_X_BPLKPAHEAD, `x_bp_aa_spares`) or by the
 /// next block (LOSAT_X_BPLKREUSE, `x_bp_aa_block_spare`).
 pub(crate) struct XBlockSubjects {
-    /// The address and count of the records encoded.
+    /// The address and count of the set's records.
     records: (usize, usize),
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): the records' tabular IDs and titles (`None` for `-db`).
     x_meta: Option<super::blast_engine::x_subject_meta::XSubjectMeta>,
@@ -737,7 +738,8 @@ pub(crate) struct XBlockSubjects {
 }
 
 impl XBlockSubjects {
-    // No NCBI counterpart: keeps the encoding of `records` (module comment above).
+    // No NCBI counterpart: LOSAT's own store between blocks.
+    /// The shared values of the subjects `records`, whose coded letters are `encoded`.
     pub(crate) fn new(records: &[FastaRecord], encoded: &[EncodedProtein]) -> Self {
         assert_eq!(records.len(), encoded.len());
         Self {

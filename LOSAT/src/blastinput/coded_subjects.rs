@@ -8,7 +8,8 @@
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
-use super::fasta_reader::FastaRecord;
+use super::fasta_reader::{read_subjects_map, FastaInputSource, FastaRecord};
+use super::seq_range::{cut_subject_in_place, Placements, SequenceRange};
 use crate::algorithm::blastp::encoding::{
     encode_protein_marked, ncbistdaa_to_ascii, EncodedProtein,
 };
@@ -239,7 +240,8 @@ impl<'a> CodedLetters<'a> {
 }
 
 /// The coded letters of a subject set where they are made once: as the command line reads the
-/// records, or from a library caller's records at their first use (`FastaSubjects::code_on`).
+/// records (`read_coded_subjects`), or from a library caller's records at their first use
+/// (`FastaSubjects::code_on`).
 #[derive(Debug, Default)]
 pub(crate) struct CodedOnce {
     coded: OnceLock<CodedSubjects>,
@@ -248,13 +250,52 @@ pub(crate) struct CodedOnce {
 }
 
 impl CodedOnce {
-    /// The letters to be made of the records.
+    /// The letters to be made of the records, which keep theirs.
     pub(crate) fn of_records(keep_case: bool) -> Self {
         Self {
             coded: OnceLock::new(),
             keep_case,
         }
     }
+
+    /// The letters `coded` of records that keep none; their lower-case runs with `keep_case`.
+    fn of_coded(coded: CodedSubjects, keep_case: bool) -> Self {
+        Self {
+            coded: OnceLock::from(coded),
+            keep_case,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:198-219
+/// The protein subjects of `source`, read as `fasta_reader::read_subjects` reads them: each record
+/// is cut to `range` (`-subject_loc`) and its letters are coded as soon as it has been read. The
+/// records keep their names and no letters (`FastaSubjects` gives them), so the letters of the set
+/// are never held beside their codes. With `keep_case` (`-lcase_masking`) the codes keep the
+/// lower-case runs. The records' placements are empty without a range.
+pub(crate) fn read_coded_subjects<R: std::io::Read>(
+    source: &mut FastaInputSource<R>,
+    range: Option<&SequenceRange>,
+    keep_case: bool,
+    warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
+) -> anyhow::Result<(Vec<FastaRecord>, CodedOnce, Placements)> {
+    let mut coded = CodedSubjects::default();
+    let mut placements = Vec::new();
+    let records = read_subjects_map(source, range, warn, |mut record| {
+        if let Some(range) = range {
+            if keep_case {
+                // The outfmt 0 rows show the lower-case runs of the whole record, whose letters
+                // the cut then keeps in the record's source.
+                record.source.get_or_insert_with(Default::default);
+            }
+            placements.push(cut_subject_in_place(&mut record, range)?);
+        }
+        coded.push(record.seq(), keep_case);
+        record.sequence = Vec::new();
+        Ok(record)
+    })?;
+    let coded = CodedOnce::of_coded(coded, keep_case);
+    Ok((records, coded, Placements(placements)))
 }
 
 /// The subjects of a set (or one of them, `one`): their records, and their letters coded once. The

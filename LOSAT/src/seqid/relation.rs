@@ -1641,6 +1641,14 @@ impl AddedHandles {
         handles
     }
 
+    /// [`Self::new`] with every Bioseq that holds a handle under it, not only the first: for a
+    /// caller whose `ids_of` leaves Bioseqs out ([`Self::finds`]).
+    pub(crate) fn of_every_holder<'i>(
+        added: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
+    ) -> Self {
+        Self::new(added, |_| std::iter::empty())
+    }
+
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
     /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where neither `item` nor a
     /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it).

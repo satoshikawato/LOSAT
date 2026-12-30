@@ -16,6 +16,23 @@ fn capacity_is_mapped_from_the_bound_on_glibc_only() {
 }
 
 #[test]
+fn zeros_have_their_length_and_the_mapped_capacity() {
+    for length in [
+        0,
+        1,
+        X_MAPPED_FROM - 1,
+        X_MAPPED_FROM,
+        X_MAPPED_FROM + 5000,
+        40 << 20,
+    ] {
+        let zeros = x_mapped_zeros(length);
+        assert_eq!(zeros.len(), length);
+        assert!(zeros.iter().all(|&b| b == 0));
+        assert_eq!(zeros.capacity(), x_mapped_capacity(length, 1));
+    }
+}
+
+#[test]
 fn reserve_doubles_as_vec_below_the_bound() {
     let mut v: Vec<u8> = Vec::with_capacity(1000);
     v.resize(1000, 7);

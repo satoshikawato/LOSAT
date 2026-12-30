@@ -74,6 +74,18 @@ pub(crate) fn x_mapped_capacity(elements: usize, size: usize) -> usize {
     }
 }
 
+/// No NCBI counterpart: `length` zeros, from `X_MAPPED_FROM` bytes on in a block of the mapped
+/// capacity (`x_mapped_capacity`). The allocator gives the zeros of a mapped block as pages that
+/// nobody has touched, so the threads that write them fault them; the pages beyond `length` are never
+/// touched, and are kept off the huge page that would hold the last bytes.
+pub(crate) fn x_mapped_zeros(length: usize) -> Vec<u8> {
+    let mut zeros = vec![0; x_mapped_capacity(length, 1)];
+    zeros.truncate(length);
+    let beyond = zeros.spare_capacity_mut();
+    x_advise_no_huge_pages(beyond.as_ptr().cast(), beyond.len());
+    zeros
+}
+
 /// No NCBI counterpart: a buffer that its thread keeps for its next subject: freed here when it
 /// has `below` bytes or more, on every allocator, so that a thread keeps little.
 pub(crate) fn x_keep_small<T>(v: &mut Vec<T>, below: usize) {

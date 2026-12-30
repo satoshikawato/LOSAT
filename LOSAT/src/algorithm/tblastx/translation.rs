@@ -606,8 +606,11 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
         let aa_len = (len - i) / 3;
         let mut aa_seq = std::mem::take(&mut frame.aa_seq);
         if aa_seq.capacity() < aa_len + 2 {
-            // Zeroed by the allocator, which gives a long frame untouched pages.
-            aa_seq = vec![SENTINEL_BYTE; aa_len + 2];
+            // Sentinels are zeros. A frame of 1 MiB or more is mapped: the subjects of a genome differ
+            // in length, so the room that the frames of one left in glibc's heap was too short for
+            // the next one's and stayed resident beside them.
+            const { assert!(SENTINEL_BYTE == 0) };
+            aa_seq = crate::utils::x_mapped::x_mapped_zeros(aa_len + 2);
         } else {
             aa_seq.clear();
             aa_seq.resize(aa_len + 2, SENTINEL_BYTE);

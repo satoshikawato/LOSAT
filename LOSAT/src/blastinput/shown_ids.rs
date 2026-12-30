@@ -205,8 +205,9 @@ struct Noted {
 /// writes a find ([`Self::read`]), by their spelling, not by a hash of it ([`NamedId`]).
 #[derive(Debug, Default)]
 struct NamedIds {
-    /// In the order read: the sequences and records, the queries that [`may_be_first`], and those whose
-    /// key one of these has, each as [`NamedId::list`] writes it.
+    /// In the order read: the sequences and records, the queries with a lower-case letter in the name or
+    /// with an id without one that may be the first of its spelling (no text id, or a long accession), and
+    /// those whose key one of these has, each as [`NamedId::list`] writes it.
     unread: Vec<u64>,
     /// The sequences and records of `unread`, each once.
     shown: FxHashSet<NamedId>,
@@ -228,14 +229,15 @@ impl NamedIds {
     /// Notes the id `id`, of the scope's key `key`, of a query or not; `repeats`: of a query that repeats an
     /// earlier one.
     fn note(&mut self, id: &ParsedSeqId, key: u64, of_query: bool, repeats: bool) {
-        if !of_query || may_be_first(id) {
+        let lower = lower_name(id);
+        if !of_query || lower || id.textseq().is_none() || long_accession(id) {
             self.kept.insert(key);
         } else if !self.kept.has(key) {
             self.upper.insert(key);
             return;
         }
         // A record in the letters of such a query, noted after the queries, shows as itself.
-        let after_upper = lower_name(id) && self.upper.has(key);
+        let after_upper = lower && self.upper.has(key);
         let flag = |set: bool, flag: u64| if set { flag } else { 0 };
         let flags = flag(after_upper, NamedId::AFTER_UPPER) | flag(repeats, NamedId::REPEATS);
         let listed = self.unread.len();
@@ -321,31 +323,20 @@ impl NamedId {
     fn list(id: &ParsedSeqId, key: u64, flags: u64, listed: &mut Vec<u64>) -> bool {
         let place = listed.len();
         listed.push(0);
-        let mut spelling = Spelling {
-            listed,
-            word: 0,
-            at: 0,
-        };
+        let mut spelling = Spelling::new(listed);
         let text = id.textseq().filter(|_| !long_accession(id));
         let handle = match text {
             Some(text) => {
                 let name = text.name.as_deref().unwrap_or_default();
                 let mut handle = FxHasher::default();
                 (key, id.alternative(), &text.release, name.len()).hash(&mut handle);
-                let (steps, last) = name.as_chunks::<8>();
-                for letters in steps {
-                    handle.write_u64(spelling.add_step(u64::from_le_bytes(*letters)));
-                }
-                if !last.is_empty() {
-                    let letters = last.iter().rev();
-                    let letters = letters.fold(0, |word, &letter| word << 8 | u64::from(letter));
-                    handle.write_u64(spelling.add_step(letters));
-                }
-                (!name.is_empty()).then(|| handle.finish())
+                spelling.add_letters(name, |step| handle.write_u64(step));
+                // The key has 64 bits on every target, the hash 32 on a 32-bit one.
+                (!name.is_empty()).then(|| handle.finish() ^ key)
             }
             None if handle_is_own(id) => None,
             None => {
-                info_letters(id).for_each(|lower| spelling.add(u64::from(lower), 1));
+                spelling.add_letters(&info_letters(id).collect::<Vec<u8>>(), |_| {});
                 if let Some(doc_type) = info_doc_type(id) {
                     spelling.end_word(doc_type.len() as u64 + 1);
                     for &letter in doc_type {
@@ -414,7 +405,7 @@ impl NamedId {
 
 /// Writes which letters of an id are lower-case, a bit each from the first, 56 a word: the last word is
 /// `word`, those before it are added to `listed` with [`Self::MORE`]. Two ids of one handle have as many
-/// letters, so they have the same words where they are spelled alike alone.
+/// letters, which differ in their case alone, so they have the same words where they are spelled alike alone.
 struct Spelling<'l> {
     listed: &'l mut Vec<u64>,
     word: u64,
@@ -427,13 +418,32 @@ impl Spelling<'_> {
     /// Another word follows.
     const MORE: u64 = 1 << 63;
 
-    /// Adds `count` letters, `lower` of them lower-case.
-    fn add(&mut self, lower: u64, count: u32) {
-        self.word |= lower << self.at;
-        self.at += count;
-        if self.at == Self::LETTERS {
-            self.end_word(0);
+    /// The spelling of an id of which `listed` holds no word yet.
+    fn new(listed: &mut Vec<u64>) -> Spelling<'_> {
+        Spelling {
+            listed,
+            word: 0,
+            at: 0,
         }
+    }
+
+    /// Adds the letters `letters` of an id, all that it has, and gives them to `each` in one case, 8 a step
+    /// ([`Self::add_step`]).
+    #[inline]
+    fn add_letters(&mut self, letters: &[u8], mut each: impl FnMut(u64)) {
+        let (steps, last) = letters.as_chunks::<8>();
+        for step in steps {
+            each(self.add_step(u64::from_le_bytes(*step)));
+        }
+        if last.is_empty() {
+            return;
+        }
+        // The last 8 letters, less those of the step before.
+        let last = match letters.last_chunk::<8>() {
+            Some(step) => u64::from_le_bytes(*step) >> (8 * (8 - last.len())),
+            None => (last.iter().rev()).fold(0, |step, &letter| step << 8 | u64::from(letter)),
+        };
+        each(self.add_step(last));
     }
 
     /// Ends the word, and goes on with `next`.
@@ -444,19 +454,20 @@ impl Spelling<'_> {
     }
 
     /// Adds the 8 letters `letters`, the first in the lowest byte (0 after the last of an id), and gives
-    /// them in capitals.
+    /// them in one case: two steps of two ids of one handle alike.
     #[inline]
     fn add_step(&mut self, letters: u64) -> u64 {
-        const EACH: u64 = u64::MAX / 0xff;
-        const HIGH: u64 = EACH << 7;
-        let low = letters & !HIGH;
-        // In the high bit of a byte: from `a` on, and past `z`.
-        let from = low + EACH * (0x80 - b'a' as u64);
-        let past = low + EACH * (0x7f - b'z' as u64);
-        let lower = from & !past & !letters & HIGH;
+        const CASE: u64 = u64::MAX / 0xff * (b'a' ^ b'A') as u64;
+        // A digit has the bit too, but not the one above it, which every letter has.
+        let lower = letters & letters >> 1 & CASE;
         // The product takes the bit of byte n to bit 56 + n.
-        self.add((lower >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56, 8);
-        letters & !(lower >> 2)
+        let spelled = (lower >> 5).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        self.word |= spelled << self.at;
+        self.at += 8;
+        if self.at == Self::LETTERS {
+            self.end_word(0);
+        }
+        letters | CASE
     }
 }
 
@@ -506,12 +517,6 @@ fn lower_name(id: &ParsedSeqId) -> bool {
 fn long_accession(id: &ParsedSeqId) -> bool {
     let accession = id.textseq().and_then(|text| text.accession.as_ref());
     accession.is_some_and(|accession| accession.len() > 64)
-}
-
-/// Whether the id `id` is listed of a query too ([`NamedIds`]): a name with a lower-case letter, a text id
-/// whose accession's letters its handle does not hold all, and every other one.
-fn may_be_first(id: &ParsedSeqId) -> bool {
-    id.textseq().is_none() || lower_name(id) || long_accession(id)
 }
 
 /// A set of keys in 64 KiB, made with its first key: it holds every key inserted, and may hold

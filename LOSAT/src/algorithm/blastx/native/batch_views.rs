@@ -512,7 +512,7 @@ pub(super) fn run_earlier_records<'a>(
 /// The input records `inputs` (ascending; `RepeatQuery::first_input`: the records of the query
 /// input in the order read, those that `-query_loc` skips among them) of the command line's query
 /// file `args.query`, read again, whole, as the read before the search reads it
-/// (`QueryStreamSettings::stream_before_search` of `settings`, keeping each defline line where the
+/// (`QueryStreamSettings::stream_again` of `settings`, keeping each defline line where the
 /// search keeps them, `files`): earlier records that the batches no longer hold, which a repeat
 /// reads (`BatchTake::deliver_views`), and records found as queries (`whole_records`), where the
 /// input can be read again (`query_read_again`), as a repeat reads them (`HeldRecord`; `around`: the
@@ -538,7 +538,7 @@ fn reread_query_records(
             else {
                 return Ok(Vec::new());
             };
-            RecordsAgain::new(settings.stream_before_search(file, files))
+            RecordsAgain::new(settings.stream_again(file, files))
         }
     };
     let records = again.records(inputs, args.lcase_masking, around > 0);

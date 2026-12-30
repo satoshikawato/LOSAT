@@ -2089,12 +2089,12 @@ impl KeptHandles {
 }
 
 /// Each of the queries `items` with each of its ids.
-fn with_ids<'f, 'i: 'f, I: 'f>(
+fn with_ids<'f, 'i: 'f, I>(
     items: impl Iterator<Item = usize> + 'f,
     ids_of: &'f impl Fn(usize) -> I,
 ) -> impl Iterator<Item = (usize, &'i ParsedSeqId)> + 'f
 where
-    I: IntoIterator<Item = &'i ParsedSeqId>,
+    I: IntoIterator<Item = &'i ParsedSeqId> + 'f,
 {
     items.flat_map(move |item| ids_of(item).into_iter().map(move |id| (item, id)))
 }

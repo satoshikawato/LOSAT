@@ -666,10 +666,12 @@ fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
     let dir = dir("settings");
     let settings = settings(true, false);
     let error = read_all(
-        &mut settings.stream_before_search(
-            file(&dir, "nodef", b"ACGT\n>q1 x\nACGT\n"),
-            Default::default(),
-        ),
+        &mut settings
+            .stream_in_copy(
+                file(&dir, "nodef", b"ACGT\n>q1 x\nACGT\n"),
+                Default::default(),
+            )
+            .0,
         100,
     )
     .unwrap_err();
@@ -680,10 +682,12 @@ fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
         "{error}"
     );
     let queries = read_all(
-        &mut settings.stream_before_search(
-            file(&dir, "query", b">q1 x\nACGTACGT\n"),
-            Default::default(),
-        ),
+        &mut settings
+            .stream_in_copy(
+                file(&dir, "query", b">q1 x\nACGTACGT\n"),
+                Default::default(),
+            )
+            .0,
         100,
     )
     .unwrap();
@@ -695,10 +699,12 @@ fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
     subjects.set_id_scope(settings.id_scope.clone());
     fasta_reader::read_subjects(&mut subjects, None, &mut |_| Ok(())).unwrap();
     let queries = read_all(
-        &mut settings.stream_before_search(
-            file(&dir, "again", b">q1 x\nACGTACGT\n"),
-            Default::default(),
-        ),
+        &mut settings
+            .stream_in_copy(
+                file(&dir, "again", b">q1 x\nACGTACGT\n"),
+                Default::default(),
+            )
+            .0,
         100,
     )
     .unwrap();

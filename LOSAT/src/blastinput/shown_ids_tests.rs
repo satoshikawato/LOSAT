@@ -518,27 +518,27 @@ fn a_name_in_two_letter_cases_is_told_in_either_order() {
     }
 }
 
-// `Spelling::add_step` against the letters one by one, every byte at every place.
+// `Spelling::add_step`, every byte at every place: two steps that differ in the case of letters alone give one
+// result, and one word where they are spelled alike alone.
 #[test]
-fn a_step_of_letters_tells_the_lower_case_ones() {
+fn a_step_of_letters_tells_their_case() {
+    let step = |letters: [u8; 8]| {
+        let mut listed = Vec::new();
+        let mut spelling = Spelling::new(&mut listed);
+        let alike = spelling.add_step(u64::from_le_bytes(letters));
+        assert_eq!(spelling.at, 8);
+        (alike, spelling.word)
+    };
     for byte in 0..=u8::MAX {
         for at in 0..8 {
             let mut letters = *b"aZz{@`[A";
             letters[at] = byte;
-            let mut listed = Vec::new();
-            let mut spelling = Spelling {
-                listed: &mut listed,
-                word: 0,
-                at: 0,
-            };
-            let capitals = spelling.add_step(u64::from_le_bytes(letters));
-            let lower = |(at, letter): (usize, &u8)| u64::from(letter.is_ascii_lowercase()) << at;
-            let lower: u64 = letters.iter().enumerate().map(lower).sum();
-            assert_eq!((spelling.word, spelling.at), (lower, 8), "{byte} {at}");
-            assert_eq!(
-                capitals.to_le_bytes(),
-                letters.map(|letter| letter.to_ascii_uppercase())
-            );
+            let (alike, word) = step(letters);
+            letters[at] = byte.to_ascii_uppercase();
+            let (capital, unlike) = step(letters);
+            assert_eq!(alike, capital, "{byte} {at}");
+            let lower = u64::from(byte.is_ascii_lowercase());
+            assert_eq!(word ^ unlike, lower << at, "{byte} {at}");
         }
     }
 }

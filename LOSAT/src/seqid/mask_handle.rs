@@ -107,6 +107,8 @@ impl StackKeyBuf {
 trait KeySink {
     fn push(&mut self, byte: u8);
     fn extend_from_slice(&mut self, bytes: &[u8]);
+    /// The bytes written so far.
+    fn written(&mut self) -> &mut [u8];
 }
 
 impl KeySink for Vec<u8> {
@@ -118,6 +120,11 @@ impl KeySink for Vec<u8> {
     #[inline]
     fn extend_from_slice(&mut self, bytes: &[u8]) {
         Vec::extend_from_slice(self, bytes);
+    }
+
+    #[inline]
+    fn written(&mut self) -> &mut [u8] {
+        self
     }
 }
 
@@ -153,6 +160,14 @@ impl KeySink for StackKeyBuf {
                 *self = Self::Heap(vec);
             }
             Self::Heap(vec) => vec.extend_from_slice(bytes),
+        }
+    }
+
+    #[inline]
+    fn written(&mut self) -> &mut [u8] {
+        match self {
+            Self::Stack { buf, len } => &mut buf[..*len],
+            Self::Heap(vec) => vec,
         }
     }
 }
@@ -564,10 +579,10 @@ pub(crate) fn info_doc_type(id: &ParsedSeqId) -> Option<&Vec<u8>> {
     }
 }
 
-/// Of the letters of `id` that its handle does not give back in their case, whether
-/// each is in lower case: a name's, a patent's country's and number's, and those after the first 64 of a
-/// local string id, a general id's database and string tag, or an accession.
-pub(crate) fn info_letters(id: &ParsedSeqId) -> impl Iterator<Item = bool> + '_ {
+/// The letters of `id` that its handle does not give back in their case: a name's, a patent's country's and
+/// number's, and those after the first 64 of a local string id, a general id's database and string tag, or an
+/// accession.
+pub(crate) fn info_letters(id: &ParsedSeqId) -> impl Iterator<Item = u8> + '_ {
     let ([variant, more], shown): ([&[u8]; 2], [&[u8]; 2]) = match id {
         ParsedSeqId::Local(ObjectId::Str(text)) => ([text, &[]], [&[], &[]]),
         ParsedSeqId::General(dbtag) => match &dbtag.tag {
@@ -596,7 +611,7 @@ pub(crate) fn info_letters(id: &ParsedSeqId) -> impl Iterator<Item = bool> + '_ 
     };
     (past.into_iter().flat_map(letters).skip(VARIANT_LETTERS))
         .chain(shown.into_iter().flat_map(letters))
-        .map(u8::is_ascii_lowercase)
+        .copied()
 }
 
 /// Whether `AsString()` of `id`'s handle writes `id`'s FASTA text whatever Seq-id of the handle
@@ -1122,10 +1137,10 @@ fn push_bytes(key: &mut impl KeySink, bytes: &[u8]) {
 
 /// `push_bytes` of the bytes in lower case (ASCII).
 fn push_lower(key: &mut impl KeySink, bytes: &[u8]) {
-    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    for &byte in bytes {
-        key.push(byte.to_ascii_lowercase());
-    }
+    push_bytes(key, bytes);
+    let written = key.written();
+    let from = written.len() - bytes.len();
+    written[from..].make_ascii_lowercase();
 }
 
 /// `push_opt_bytes` of the bytes in lower case (ASCII).

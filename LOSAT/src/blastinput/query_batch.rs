@@ -2489,10 +2489,10 @@ pub(crate) struct QueryScopes {
     /// range (`with_query_range`), and in a `-subject` search that finds a record as a query, or in BLASTX
     /// may find one (`with_subject_ids`); `None` in every other run.
     shown: Option<std::sync::Arc<ShownIds>>,
-    /// The queries (ascending; twice the number in the scope, and 1 where it repeats an earlier one) that
-    /// `shown` reads as the search adds their batches: from the first on that met one of a batch before in a
-    /// read whose caller could not give that one (`add_records`, `add_deferred`).
-    deferred: Vec<usize>,
+    /// The first record of the first batch with a query that met one of a batch before in a read whose
+    /// caller could not give that one: from it on, `shown` reads the queries that repeat an earlier one as
+    /// the search adds their batches (`add_records`, `add_deferred`).
+    deferred: Option<usize>,
     /// The queries that the tests added (`add_batch`), by number.
     #[cfg(test)]
     read: Vec<(usize, FastaRecord)>,
@@ -3796,7 +3796,7 @@ impl QueryScopes {
             repeats: Vec::new(),
             holders: Default::default(),
             shown: None,
-            deferred: Vec::new(),
+            deferred: None,
             #[cfg(test)]
             read: Vec::new(),
             drops_queries: false,
@@ -4419,10 +4419,8 @@ impl QueryScopes {
         }
         if let Some(notes) = notes.as_mut().filter(|_| !met.met.is_empty()) {
             let of_before = met.firsts.iter().any(|&first| first < before);
-            if earlier.is_none() && (of_before || !self.deferred.is_empty()) {
-                let each = met.met.iter();
-                self.deferred
-                    .extend(each.map(|&(item, repeats)| item << 1 | usize::from(repeats)));
+            if earlier.is_none() && (of_before || self.deferred.is_some()) {
+                self.deferred.get_or_insert(before);
             } else {
                 met.list(notes, (batch_records.clone(), before), contents, earlier);
             }
@@ -4512,7 +4510,9 @@ impl QueryScopes {
     }
 
     /// Reads the ids of the queries that the read before the search left (`deferred`) of the run's batch
-    /// `batch` of the records `records`, as `add_records` does.
+    /// `batch` of the records `records`, as `add_records` does. The scope of the run, which holds the later
+    /// batches too, tells which repeat an earlier one: a key keeps its first query. A batch with a query that
+    /// meets the scope otherwise (`Meets::Other`) was refused.
     fn add_deferred<'r>(
         &self,
         batch: usize,
@@ -4520,35 +4520,32 @@ impl QueryScopes {
         contents: &dyn Fn(usize) -> u64,
         earlier: Option<&EarlierIds<'_>>,
     ) -> anyhow::Result<()> {
-        let start_of = |batch: usize| self.batch_starts.get(batch).map(|&(_, before)| before);
-        let (Some(shown), Some(before), false) =
-            (&self.shown, start_of(batch), self.deferred.is_empty())
+        let (Some(shown), Some(deferred), Some(&(_, before))) =
+            (&self.shown, self.deferred, self.batch_starts.get(batch))
         else {
             return Ok(());
         };
-        let end = start_of(batch + 1).unwrap_or(self.input_records);
-        let place = |item: usize| self.deferred.partition_point(|&met| met >> 1 < item);
-        let of_batch = &self.deferred[place(before)..place(end)];
-        if of_batch.is_empty() {
+        if before < deferred {
             return Ok(());
         }
         let records = records.into_iter();
         let mut met = MetQueries::default();
         let mut keys = Vec::new();
-        let mut each = records.clone().enumerate();
-        for &query in of_batch {
-            let item = query >> 1;
-            met.met.push((item, query & 1 == 1));
-            let Some((_, (Some(believed), ..))) = each.find(|&(place, _)| before + place == item)
-            else {
-                continue;
-            };
+        for (place, (believed, ..)) in records.clone().enumerate() {
+            let item = before + place;
             keys.clear();
-            for id in &believed.ids {
+            for id in believed.iter().flat_map(|believed| &believed.ids) {
                 crate::seqid::defline_set::scope_keys(id, &mut keys);
             }
             let firsts = (keys.iter()).filter_map(|&key| self.adding.index.first_holder(key));
-            met.firsts.extend(firsts);
+            let listed = met.firsts.len();
+            met.firsts.extend(firsts.filter(|&first| first < item));
+            if met.firsts.len() > listed {
+                met.met.push((item, true));
+            }
+        }
+        if met.met.is_empty() {
+            return Ok(());
         }
         met.list(
             &mut shown.of_queries(),

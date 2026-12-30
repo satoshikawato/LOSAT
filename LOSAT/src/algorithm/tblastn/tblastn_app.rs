@@ -223,9 +223,9 @@ fn refused_batch_setup_error(
             queries.push(query);
         }
     }
-    let letters: Vec<Vec<u8>> = queries
+    let letters: Vec<&[u8]> = queries
         .iter()
-        .map(|&query| searched_queries[query].seq().to_vec())
+        .map(|&query| searched_queries[query].seq())
         .collect();
     let whole: Vec<(&[u8], usize)> = queries
         .iter()
@@ -1852,7 +1852,7 @@ pub(super) fn write_first_batch_prologs(
 // mode, as the preliminary stage's).
 fn filter_final_hitlists(
     batch_results: &mut [super::stage_d_results::KappaResultHitList],
-    queries: &[Vec<u8>],
+    queries: &[&[u8]],
     resolved: &ResolvedTblastnArgs,
     compo_adjust_mode: BlastCompoAdjustMode,
     sorts_results: bool,
@@ -2723,7 +2723,8 @@ fn query_warning_text(
 /// own (`query_warning_text`); and, where the caller takes each format's (`later`), its own kept by
 /// query for the later formats (the second list, `later_lines`, one line per query). A query whose
 /// ids repeat an earlier record's has the messages of its read (`query_warnings::messages_of`) in
-/// place of those of its letters.
+/// place of those of its letters. The third value is each query's own messages for the caller's
+/// observer (`None` without one), whichever formats the call writes.
 fn own_query_warnings(
     queries: &[FastaRecord],
     query_validity: &[bool],
@@ -2734,8 +2735,22 @@ fn own_query_warnings(
     pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
     first_query_ordinal: usize,
     query_input: &QueryInput,
-    (result_warnings, later): (bool, bool),
-) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    outputs: &ReportOutputs<'_>,
+) -> (
+    Vec<Vec<u8>>,
+    Vec<Vec<u8>>,
+    Option<crate::report::query_warnings::KeptMessages>,
+) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
+    // A structured format (outfmt 8, 12) writes none of a query's own warnings
+    // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
+    // where it writes them, and are also kept by query for the later formats that write them
+    // where the caller takes them (`later_lines`, `Posts::later`,
+    // `ReportOutputs::later_warnings`).
+    let result_warnings = outputs.first_writes_query_warnings();
+    let later = outputs.keeps_later_query_warnings();
+    let observed = outputs.observer.is_some();
+    let mut kept = observed.then(crate::report::query_warnings::KeptMessages::default);
     let mut later_lines: Vec<Vec<u8>> = Vec::new();
     let mut query_warning_lines: Vec<Vec<u8>> = queries
         .iter()
@@ -2743,7 +2758,7 @@ fn own_query_warnings(
         .enumerate()
         .map(|(index, (query, valid))| {
             let mut lines = batches.warnings[index].clone();
-            if !result_warnings && !later {
+            if !result_warnings && !later && !observed {
                 return lines;
             }
             let messages = crate::report::query_warnings::query_messages(
@@ -2752,21 +2767,26 @@ fn own_query_warnings(
                 index < identity_warned,
                 filtered_empty && !query_batch_skipped[index],
             );
-            let text = query_warning_text(
-                pssm,
-                first_query_ordinal,
-                query_input,
-                index,
-                query,
-                &messages,
-            );
-            // Both where the first format writes them and the caller takes each format's (line
-            // WQA's walk F2, plan C', 2026-12-24).
-            if later {
-                later_lines.push(text.clone());
+            if result_warnings || later {
+                let text = query_warning_text(
+                    pssm,
+                    first_query_ordinal,
+                    query_input,
+                    index,
+                    query,
+                    &messages,
+                );
+                // Both where the first format writes them and the caller takes each format's (line
+                // WQA's walk F2, plan C', 2026-12-24).
+                if later {
+                    later_lines.push(text.clone());
+                }
+                if result_warnings {
+                    lines.extend(text);
+                }
             }
-            if result_warnings {
-                lines.extend(text);
+            if let Some(kept) = kept.as_mut() {
+                kept.set(index, messages);
             }
             lines
         })
@@ -2774,7 +2794,7 @@ fn own_query_warnings(
     // A query whose ids repeat an earlier record's has the messages of its read
     // (`query_warnings::messages_of`): its warning replaces the one made above. Every query has one
     // line of `later_lines` where they are kept (`later`).
-    if result_warnings || later {
+    if result_warnings || later || observed {
         let call_queries = query_warning_lines.len();
         let identity = crate::report::query_warnings::IdentityReset::of_call(
             identity_warned,
@@ -2796,25 +2816,30 @@ fn own_query_warnings(
                     identity.filter(|_| index < identity_warned),
                     filtered_empty && !query_batch_skipped[index],
                 );
-                let text = query_warning_text(
-                    pssm,
-                    first_query_ordinal,
-                    query_input,
-                    index,
-                    query,
-                    &messages,
-                );
-                if later {
-                    later_lines[index] = text.clone();
+                if result_warnings || later {
+                    let text = query_warning_text(
+                        pssm,
+                        first_query_ordinal,
+                        query_input,
+                        index,
+                        query,
+                        &messages,
+                    );
+                    if later {
+                        later_lines[index] = text.clone();
+                    }
+                    if result_warnings {
+                        query_warning_lines[index].truncate(batches.warnings[index].len());
+                        query_warning_lines[index].extend(text);
+                    }
                 }
-                if result_warnings {
-                    query_warning_lines[index].truncate(batches.warnings[index].len());
-                    query_warning_lines[index].extend(text);
+                if let Some(kept) = kept.as_mut() {
+                    kept.set(index, messages);
                 }
             },
         );
     }
-    (query_warning_lines, later_lines)
+    (query_warning_lines, later_lines, kept)
 }
 
 fn search(
@@ -3076,7 +3101,7 @@ fn search(
     // that every query batch reuses: the first batch resets the mode and warns its queries, and
     // the later batches start in mode 0 without the warning. These are the searched queries of
     // the reader's first batch (a repeat counts its earlier record's letters).
-    let identity_warned = batches.identity_warned(identity_cbs_reset);
+    let identity_warned = batches.identity_warned(identity_cbs_reset, args.first_query_ordinal);
     // NCBI crashes with IDENTITY's compressed lookup table once it searches a query batch, and
     // LOSAT's limits of the search apply where it searches (`check_search_limits`): a run that
     // stops at its first batch (or before it, `pssm_stop` above) gives NCBI's error.
@@ -3203,7 +3228,7 @@ fn search(
                 )
             })
             .collect();
-        let query_seqs: Vec<_> = queries.iter().map(|record| record.seq().to_vec()).collect();
+        let query_seqs: Vec<&[u8]> = queries.iter().map(|record| record.seq()).collect();
         let seg = resolved.seg.params();
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:172-188:
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1417:
@@ -3638,14 +3663,7 @@ fn search(
         // (`query_warning`): the O characters read as X, and the message of its set-up (a
         // query without letters) or of its Karlin-Altschul parameters (an invalid query
         // with letters).
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
-        // A structured format (outfmt 8, 12) writes none of a query's own warnings
-        // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
-        // where it writes them, and are also kept by query for the later formats that write them
-        // where the caller takes them (`later_lines`, `Posts::later`,
-        // `ReportOutputs::later_warnings`).
         let result_warnings = outputs.first_writes_query_warnings();
-        let later = outputs.keeps_later_query_warnings();
         let filtered_empty = database.is_some_and(|database| database.filtered_empty());
         // The texts of the subjects that the reports of the queries whose batch's prefetch is
         // off read one by one, by query, where the first format places them (`places_reads`).
@@ -3683,7 +3701,7 @@ fn search(
         let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
         // The posts of each batch's prefetch, with its first query (`query_warnings::query_posts`).
         let mut prefetch_posts = Vec::new();
-        let (mut query_warning_lines, mut later_lines) = own_query_warnings(
+        let (mut query_warning_lines, mut later_lines, mut messages) = own_query_warnings(
             queries,
             &query_validity,
             &query_batch_skipped,
@@ -3693,7 +3711,7 @@ fn search(
             pssm.as_deref(),
             args.first_query_ordinal,
             &query_input,
-            (result_warnings, later),
+            outputs,
         );
         // The query batches that were read and searched, by their searched queries (the batches
         // before a database failure or a reader stop): each is reported.
@@ -3977,6 +3995,9 @@ fn search(
                 );
                 query_warning_lines.truncate(at);
                 later_lines.truncate(at);
+                if let Some(messages) = messages.as_mut() {
+                    messages.truncate(at);
+                }
                 batch_spans.retain(|batch| batch.end <= at);
                 failed = Some((span, error));
                 (&queries[..at], None)
@@ -4211,6 +4232,7 @@ fn search(
                 identity_warned,
                 filtered_empty,
                 pssm: pssm.is_some(),
+                messages: messages.as_ref(),
             },
             xml_taxa,
             args.out.as_deref(),

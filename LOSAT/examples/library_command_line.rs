@@ -42,7 +42,7 @@
 //! and, of it, what its reports write to `<out>.<n>.rerun_posts`, each also where it is empty. A
 //! failed call has its error also in `<out>.error`, and `<out>.silent` where the run ended without
 //! a post (`NativeError::silent_end`), an end LOSAT Web's adapter does not have. The records are read as
-//! LOSAT Web's adapter reads them (`read_search_inputs` with what the argv writes of them), and no
+//! LOSAT Web's adapter reads them (`SearchReading` with what the argv writes of them), and no
 //! check of the records for the formats (`run`'s) comes before the call, as the adapter makes none
 //! of the library's.
 
@@ -391,7 +391,7 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// the argv `words` parsed after it (`try_parse_cli`); psiblast's search as BLASTP's arguments,
 /// BLASTN's repeat filter and a `-subject` search's taxonomy database looked up with the start's
 /// settings (`give_subject_taxdb`), the ids of the records' reading
-/// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`read_search_inputs`,
+/// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`SearchReading`,
 /// the reader of the argv's own format `own`: the archive where it is 11, the search strategy of
 /// `-export_search_strategy`); then one call, in the run's pool, of the program's entry that the
 /// adapter calls (`run_database` for `-db`, else `run_local_<program>` with the records), whose
@@ -473,14 +473,15 @@ fn web_call(
         strategy: losat::web_adapter::export_search_strategy_of(&command).is_some(),
         unasked_archive: !own_archive,
     };
-    let records = losat::web_adapter::read_search_inputs(
+    let reading = losat::web_adapter::SearchReading::new(
         program,
         &command,
         Some(record_files),
         settings.data_loaders,
-        inputs.query,
-        inputs.subject,
-    )?;
+    );
+    let subject = reading.subject(inputs.subject)?;
+    let query = reading.query(inputs.query);
+    let records = reading.records(query, subject);
     let database = inputs.database;
     let command = call_command(command, &settings, &records)
         .map_err(|error| Error::Search(error_bytes(&error)))?;

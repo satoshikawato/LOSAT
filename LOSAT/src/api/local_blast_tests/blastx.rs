@@ -135,8 +135,8 @@ fn read_inputs(inputs: &Inputs, extra: &[&str]) -> crate::api::InputRecords {
         &Commands::Blastx(blastx_args(&inputs.query, &inputs.subject, extra)),
         Some(crate::api::input::RecordFiles::default()),
         true,
-        &std::fs::read(Inputs::path(&inputs.query)).expect("query"),
-        &std::fs::read(Inputs::path(&inputs.subject)).expect("subject"),
+        &std::fs::read(Inputs::path(&inputs.query)).expect("query")[..],
+        &std::fs::read(Inputs::path(&inputs.subject)).expect("subject")[..],
     )
     .map_err(|error| crate::api::Error::from(error).to_string())
     .expect("inputs")

@@ -609,7 +609,8 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         format!(
-            "# TBLASTX (LOSAT 0.2.0)\n# Query: qn2 unrelated nucleotide (no hits expected)\n# Database: {}\n# 0 hits found\n",
+            "# TBLASTX (LOSAT {})\n# Query: qn2 unrelated nucleotide (no hits expected)\n# Database: {}\n# 0 hits found\n",
+            env!("CARGO_PKG_VERSION"),
             ids("nrefuse_v5")
         )
     );

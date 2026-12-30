@@ -12,7 +12,7 @@ TypeScript host that runs them. LOSAT Web runs its searches through this package
   needs memory that is shared between threads, which a browser allows only on a cross-origin
   isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 23, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 24, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory; a `-phi_pattern` file, used with a FASTA query, goes there too). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, the search's BLAST archive (its `-outfmt 11`, unless that is the argv's own format), and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
@@ -29,7 +29,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 23 |
+| 0.3.0 | 0.3.0 | 24 |
 
 The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
 package and engine version and speak the ABI version of the row above; it refuses modules of any other.
@@ -44,7 +44,7 @@ added around its shared-memory operations, so its own SHA-256 is the one in `ENG
 SHA-256 of the module (`artifactSha256` is the record's, and `transform` names the guard of the threaded
 one). The package carries each module compressed with gzip, and the URLs are
 `new URL('./losat-web-<serial|threads>.wasm.gzip', import.meta.url)`, a form that bundlers follow: Vite's
-production build, for one, copies both files and the three worker modules of the host into its output.
+production build, for one, copies both files and the five worker modules of the host into its output.
 `loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
 Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it.
 When the download gives no data for 30 seconds, or its connection breaks or ends before the end of the file,
@@ -283,6 +283,30 @@ abi.release(subject.handle);
 
 The package's tests run this example on one of the repository's fixtures (`tests/package.test.ts`):
 its outfmt 6 is byte for byte what NCBI BLAST+ 2.17.0 writes for the same search.
+
+In a page, `WorkerInputChecker` checks an input as `register` does, in a worker of its own, so a large input does not hold the
+page up. A `BlobSource` gives it the input's bytes, and the verdict has the number of records:
+
+```ts
+import { BlobRanges, BlobSource, loadReactor, WorkerInputChecker } from 'losat';
+import { ENGINE_ASSETS } from 'losat/reactors';
+
+const loaded = loadReactor(ENGINE_ASSETS.serial);
+const checker = new WorkerInputChecker(async () => (await loaded).module);
+const file = new File(['>q1\nMKVLAAGIVGLLLA\n'], 'query.faa');
+const reader = { program: 'blastp', role: 'query', dataLoaders: false, parseDeflines: false } as const;
+const verdict = await checker.check(reader, new BlobSource(new BlobRanges([{ blob: file, start: 0, end: file.size }])));
+console.log(verdict.ok ? verdict.records.count : verdict.message);
+checker.end();
+```
+
+The thread that asks for the check reads the input in windows of 16 MiB into memory that it shares with the worker (32 MiB at
+most, and no more than the input), the next window while the engine works on the one before. Where the page is not cross-origin
+isolated, the worker reads the windows itself, one at a time. The verdict is the same, and a file that cannot be read rejects
+the check with the error of that read.
+
+It keeps one worker with its engine ready for the next check. `end()` ends every worker: the checks that still run or wait, and
+those asked for later, reject with an `UnavailableError`.
 
 ## Running CLI tools (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`, `blastdbcmd`)
 

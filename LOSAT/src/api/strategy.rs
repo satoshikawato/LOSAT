@@ -410,8 +410,8 @@ impl Search {
             &applied.command,
             None,
             true,
-            &applied.queries,
-            &applied.subjects,
+            &applied.queries[..],
+            &applied.subjects[..],
         )
         .map_err(|error| match import_run(&applied.command) {
             // The command line's run checks the thread count and `-query_loc` before it reads the

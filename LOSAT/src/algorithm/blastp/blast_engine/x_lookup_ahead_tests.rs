@@ -897,7 +897,7 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
         "{task}: no split batch in the fixture"
     );
     crate::utils::threading::with_search_pool(3, "blastp", |pool| {
-        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let subjects = XBlockSubjects::new(&[], &[]);
         let pool = pool.x_with_ext(&subjects);
         let no_spares = "no spares in the pool (LOSAT_X_BPCLUT or LOSAT_X_BPLKPFLAT is \
                              set to 0)";
@@ -1019,7 +1019,7 @@ fn blocks_closed_in_the_build_hold_the_values_each_block_builds_itself() {
         }
         let what = format!("{matrix:?} threshold {threshold:?} blocks of {block_letters} letters");
         crate::utils::threading::with_search_pool(3, "blastp", |pool| {
-            let subjects = XBlockSubjects::new(&[], Vec::new());
+            let subjects = XBlockSubjects::new(&[], &[]);
             let pool = pool.x_with_ext(&subjects);
             let mut ahead = XLookupAhead::new(&args, &pool, batch_size);
             assert!(
@@ -1121,7 +1121,7 @@ fn a_refused_block_build_ends_the_block_search_out_of_memory() {
             X_TEST_REFUSED_BYTES.set(if refused_from == 0 { limit } else { usize::MAX });
             let mut blocks: Vec<std::ops::Range<usize>> = Vec::new();
             let result = crate::utils::threading::with_search_pool(1, "blastp", |pool| {
-                let subjects = XBlockSubjects::new(&[], Vec::new());
+                let subjects = XBlockSubjects::new(&[], &[]);
                 let pool = pool.x_with_ext(&subjects);
                 let mut ahead = XLookupAhead::new(&args, &pool, batch_size);
                 Ok(ahead.run_compressed_blocks(
@@ -1235,7 +1235,7 @@ fn a_refused_build_ahead_leaves_the_block_to_build_its_own_table() {
     args.threshold = 14.0;
     let out_of_memory = crate::cli::NativeError::out_of_memory().to_string();
     crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
-        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let subjects = XBlockSubjects::new(&[], &[]);
         let pool = pool.x_with_ext(&subjects);
         // Where the builds after the first start: a window carrying records, a window topped up,
         // a new window.
@@ -1479,7 +1479,7 @@ fn values_built_in_two_phases_are_the_values_the_block_builds_itself() {
     args.threshold = 20.0;
     crate::utils::threading::with_search_pool(threads, "blastp", |pool| {
         let caller = std::thread::current().id();
-        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let subjects = XBlockSubjects::new(&[], &[]);
         let pool = pool.x_with_ext(&subjects);
         assert!(
             x_bp_lookup_spare(&pool).is_some(),
@@ -1606,7 +1606,7 @@ fn the_room_of_the_next_words_holds_an_exact_table_and_its_padding() {
     let next = protein_records(0xd1b5_4a32_d192_ed03, 80);
     let next_input = seq_range::QueryInput::whole(&next);
     crate::utils::threading::with_search_pool(3, "blastp", |pool| {
-        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let subjects = XBlockSubjects::new(&[], &[]);
         let pool = pool.x_with_ext(&subjects);
         let first_frames = blastp_query_frames(&args, &first);
         let (first_lookup, _) = own_build(&args, &first, &first_frames, batch_size, &pool);

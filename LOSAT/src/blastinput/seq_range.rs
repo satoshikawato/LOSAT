@@ -313,6 +313,22 @@ pub fn cut_subjects<R: InputRecord>(
     Ok(Some((cut_records, Placements(placements))))
 }
 
+/// `record` cut in place to its interval of `range` as `cut_subjects` cuts it
+/// (`FastaRecord::cut_in_place`), and where the interval lies in the record: for the readers that
+/// keep a smaller form of a subject's letters as soon as the record is read.
+pub(crate) fn cut_subject_in_place(
+    record: &mut crate::blastinput::fasta_reader::FastaRecord,
+    range: &SequenceRange,
+) -> Result<RecordPlacement> {
+    let length = record.sequence.len();
+    let (from, to_exclusive) = record_cut(range, length)?;
+    record.cut_in_place(from, to_exclusive);
+    Ok(RecordPlacement {
+        offset: from,
+        length,
+    })
+}
+
 /// The letters `[from, to_exclusive)` of a record of `length` letters that `cut_subjects` keeps
 /// (`from == to_exclusive == length` for an interval without letters), or the error of an interval
 /// that starts past the end.

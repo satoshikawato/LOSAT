@@ -534,6 +534,7 @@ pub(crate) fn x_word_finder_diag<S: BxScoring>(
         wide_offset: diagonals.wide_offset,
         x_db_masks: None,
         x_gapped: None,
+        x_ungapped: None,
     };
     let reference = word_finder_any(
         scoring,

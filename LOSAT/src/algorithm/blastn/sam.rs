@@ -83,8 +83,8 @@ pub(crate) fn add_blastn_sam<'s>(
             let subject = sam_subjects.len() as u32;
             let seen = (finds.of)(q_idx, s_idx);
             let ((id, key), offset) = match subjects {
-                SubjectNames::Records(records) => (
-                    record_reference(&records[s_idx], seen, s_idx),
+                SubjectNames::Records(_) | SubjectNames::Coded(_) => (
+                    record_reference(&subjects.records()[s_idx], seen, s_idx),
                     subject_placements.remap_offset(subject_kept, q_idx, s_idx) as i32,
                 ),
                 // A sequence with parsed Seq-ids is named by an id of its Bioseq

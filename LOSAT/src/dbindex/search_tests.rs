@@ -482,7 +482,7 @@ fn a_damaged_word_size_hint_does_not_hold_the_search() {
                 two_hits: 0,
             },
             &[],
-            &SearchPool::x_serial(),
+            &SearchPool::x_serial(crate::utils::stop::Stop::NONE),
         )
         .unwrap();
         [0, 1].map(|subject| seeds.seeds(subject, 0).map(<[Seed]>::to_vec))

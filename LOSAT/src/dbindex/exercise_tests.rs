@@ -122,7 +122,7 @@ pub(crate) fn read_index(dir: &Path, trace: &mut Trace) {
                 word_size: WORD_SIZE,
                 two_hits,
             };
-            let pool = SearchPool::x_serial();
+            let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
             let Ok(seeds) = search(&volume, &query, &segments, options, masks, &pool) else {
                 trace.note("corrupt");
                 continue;

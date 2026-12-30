@@ -51,6 +51,7 @@ pub mod seq_range;
 pub mod value_parsers;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:515-520 (`GetCompressedPlusStrand`): EXPERIMENT (LOSAT_X_TBNSTORE,
 // LOSAT_X_TBXSTORE), the records of `-subject` packed as read.
+pub(crate) mod coded_subjects;
 pub(crate) mod x_packed_subjects;
 
 #[cfg(test)]

@@ -683,7 +683,8 @@ pub(crate) struct XBlockSubjects {
     records: (usize, usize),
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): the records' tabular IDs and titles (`None` for `-db`).
     x_meta: Option<super::blast_engine::x_subject_meta::XSubjectMeta>,
-    encoded: Vec<EncodedProtein>,
+    /// The address and count of the records' coded letters.
+    encoded: (usize, usize),
     x_lookup_spare: XFlatSpare,
     /// Item SC2d-2: the record buffers kept from one flat build to the next (`x_bp_segments`), and
     /// the lender of `x_lookup_spare`'s hits (`XSegmentPool::dead`, `XDeadHits`): beside the spare,
@@ -703,12 +704,12 @@ pub(crate) struct XBlockSubjects {
 
 impl XBlockSubjects {
     // No NCBI counterpart: keeps the encoding of `records` (module comment above).
-    pub(crate) fn new(records: &[FastaRecord], encoded: Vec<EncodedProtein>) -> Self {
+    pub(crate) fn new(records: &[FastaRecord], encoded: &[EncodedProtein]) -> Self {
         assert_eq!(records.len(), encoded.len());
         Self {
             records: (records.as_ptr() as usize, records.len()),
             x_meta: super::blast_engine::x_subject_meta::XSubjectMeta::x_for_block_search(records),
-            encoded,
+            encoded: (encoded.as_ptr() as usize, encoded.len()),
             x_lookup_spare: XFlatSpare::default(),
             x_segments: XSegmentPool::default(),
             x_aa_spares: XAaSpares::default(),
@@ -750,10 +751,7 @@ pub(crate) fn x_block_seg_store(
         return None;
     };
     pool.x_ext::<XBlockSubjects>()
-        .filter(|block| {
-            std::ptr::eq(block.encoded.as_ptr(), encoded.as_ptr())
-                && block.encoded.len() == encoded.len()
-        })
+        .filter(|block| block.encoded == (encoded.as_ptr() as usize, encoded.len()))
         .map(|block| block.x_seg_store.clone())
 }
 
@@ -777,18 +775,6 @@ pub(crate) fn x_block_appends(pool: &SearchPool<'_>, query_records: &[FastaRecor
         .map_or(0, |&(_, words)| {
             usize::try_from(words).unwrap_or(usize::MAX)
         })
-}
-
-// No NCBI counterpart: reads back the encoding attached by the block search (reuse only).
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the encoded subjects attached to `pool`, when they encode
-/// `records` (the same slice).
-pub(crate) fn x_block_subjects<'p>(
-    pool: &SearchPool<'p>,
-    records: &[FastaRecord],
-) -> Option<&'p [EncodedProtein]> {
-    pool.x_ext::<XBlockSubjects>()
-        .filter(|subjects| subjects.records == (records.as_ptr() as usize, records.len()))
-        .map(|subjects| &subjects.encoded[..])
 }
 
 // No NCBI counterpart: reads back the IDs and titles attached by the block search (reuse only).

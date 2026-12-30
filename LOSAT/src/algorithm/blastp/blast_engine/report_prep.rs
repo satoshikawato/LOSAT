@@ -6885,7 +6885,7 @@ pub(super) fn shown_record_titles(
 pub(super) fn shown_of<'a>(
     listed_shown: Option<&'a database::ListedShown>,
     subjects: &'a [EncodedProtein],
-    set_records: &'a [FastaRecord],
+    subject_source: BlastpSubjectSource<'a>,
     set_titles: &'a [Arc<[u8]>],
     record_titles: Option<&'a [Arc<[u8]>]>,
 ) -> (&'a [FastaRecord], &'a [Arc<[u8]>], ShownSubjects<'a>) {
@@ -6900,7 +6900,10 @@ pub(super) fn shown_of<'a>(
             record_titles.unwrap_or_default(),
             ShownSubjects::Records(records),
         ),
-        None => (set_records, set_titles, ShownSubjects::Records(set_records)),
+        None => match subject_source {
+            BlastpSubjectSource::Fasta(set) => (set.records(), set_titles, ShownSubjects::Set(set)),
+            BlastpSubjectSource::Database(_) => (&[], set_titles, ShownSubjects::Records(&[])),
+        },
     }
 }
 

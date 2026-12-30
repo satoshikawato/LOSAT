@@ -179,7 +179,12 @@ impl<'a> ReportView<'a> {
                     parsed: self.listed_parsed,
                 }
             }
-            _ => crate::report::record::SubjectNames::Records(self.subject_records),
+            _ => match self.shown_subjects {
+                ShownSubjects::Set(subjects) => {
+                    crate::report::record::SubjectNames::Coded(subjects)
+                }
+                _ => crate::report::record::SubjectNames::Records(self.subject_records),
+            },
         }
     }
 
@@ -733,7 +738,7 @@ fn write_xml_of<const PHI: bool>(
     let record_length = |s_idx: usize| {
         ranges
             .subject_placements
-            .length(s_idx, subject_records[s_idx].seq().len())
+            .length(s_idx, subjects[s_idx].aa_len)
     };
     // The taxids of the reported subjects, read for the XML2 and JSON formats only.
     let (xml_taxids, xml_taxonomy, xml_parsed_taxonomy, xml_taxdb_notes): (
@@ -1934,7 +1939,7 @@ pub(super) fn write_pairwise(
                     subject_masks: if args.lcase_masking {
                         x_soft_subject::x_subject_masks(
                             &rows,
-                            subject_records,
+                            shown_subjects,
                             (ranges.subject_placements, ranges.subject_kept),
                         )
                     } else {
@@ -1952,7 +1957,7 @@ pub(super) fn write_pairwise(
             let lcase_masks = if args.lcase_masking {
                 x_soft_subject::x_subject_masks(
                     &rows,
-                    subject_records,
+                    shown_subjects,
                     (ranges.subject_placements, ranges.subject_kept),
                 )
             } else {

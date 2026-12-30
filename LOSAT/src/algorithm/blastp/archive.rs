@@ -9,6 +9,9 @@
 //! context of a batch is its first query (a first query without one gives both blocks the
 //! `-1` triple), and the batch's `EffectiveSearchSpace` option is that query's search space.
 
+use crate::blastinput::coded_subjects::FastaSubjects;
+use crate::report::archive::bioseq::{BioseqInput, BioseqLetters};
+use crate::report::archive::requests::RequestRecord;
 use std::ops::Range;
 
 use anyhow::Result;
@@ -147,18 +150,37 @@ pub(crate) fn handle_for(
 /// holds in place of the queries (`RunRequests::with_pssm_query`): the search strategy's of
 /// psiblast's `-in_pssm` as read (`PsiSearch::request`), the archive's of a PSSM round
 /// (`PsiArchive::pssm`).
+fn subject_bioseqs(subjects: FastaSubjects<'_>) -> Vec<BioseqInput<'_>> {
+    (subjects.records().iter().enumerate())
+        .map(|(index, record)| {
+            let bioseq = record.bioseq(true);
+            let cut =
+                (record.source.as_ref()).is_some_and(|source| source.uncut_letters().is_some());
+            BioseqInput {
+                seq_loc: None,
+                // A record that a `-subject_loc` cut keeps its whole letters beside it.
+                letters: match subjects.letters(index).filter(|_| !cut) {
+                    Some(letters) => BioseqLetters::Coded(letters),
+                    None => bioseq.letters,
+                },
+                ..bioseq
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn requests(
-    subjects: Option<&[FastaRecord]>,
+    subjects: Option<FastaSubjects<'_>>,
     lcase_masking: bool,
     pssm: Option<std::sync::Arc<crate::report::serial::pssm::PssmWithParameters>>,
 ) -> RunRequests<'_> {
-    RunRequests::new(
+    RunRequests::of_bioseqs(
         RequestPolicy {
             query_protein: true,
             subject_protein: true,
             lcase: lcase_masking.then_some(LcaseFrames::NotSet),
         },
-        subjects,
+        subjects.map_or_else(Vec::new, subject_bioseqs),
     )
     .with_pssm_query(pssm)
 }
@@ -173,7 +195,7 @@ pub(crate) struct CallBatches<'a> {
     pub queries: &'a [FastaRecord],
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
-    pub subject_records: Option<&'a [FastaRecord]>,
+    pub subjects: Option<FastaSubjects<'a>>,
     /// The record that the archive lists in each subject record's place (the run's
     /// `db_subject::archive_listed`).
     pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
@@ -314,7 +336,7 @@ pub(crate) fn for_each_batch(
     // The requests' queries are the call's records, or the PSSM of a PSSM search.
     let requests = call.found.requests(
         requests(
-            call.subject_records,
+            call.subjects,
             call.lcase_masking,
             psi.and_then(|psi| psi.pssm.clone()),
         )

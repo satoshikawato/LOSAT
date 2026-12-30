@@ -41,11 +41,11 @@ use super::{
     blastp_query_frames_marked, blastp_seqalign_format, blastp_text_format,
     blastp_x_dropoff_init_for_context, blastp_xml2_kind, build_blastp_concatenated_query,
     build_redone_match_heaps, compute_blosum62_ideal_karlin_params, compute_diag_table_shape,
-    database, prepare_blastp_subjects_preserving_order, psi_round, pssm_hooks, rps_hooks,
-    split_option_space, x_blocks_contexts, x_ih_pool, x_lookup_ahead, x_prelim_block_plan,
-    x_soft_subject, BlastpContextLookupBounds, BlastpPrelimCutoffs, BlastpRanges, BlastpReport,
-    BlastpReports, BlastpRuntimeLookup, BlastpSubjectParameters, BlastpSumStats, CallTableWords,
-    PrelimFilter, PrelimOnly,
+    database, psi_round, pssm_hooks, rps_hooks, split_option_space, x_blocks_contexts, x_ih_pool,
+    x_lookup_ahead, x_prelim_block_plan, x_soft_subject, BlastpContextLookupBounds,
+    BlastpPrelimCutoffs, BlastpRanges, BlastpReport, BlastpReports, BlastpRuntimeLookup,
+    BlastpSubjectParameters, BlastpSubjectSource, BlastpSumStats, CallTableWords, PrelimFilter,
+    PrelimOnly,
 };
 use crate::algorithm::blastp::args::{
     BlastpCompositionMode, BlastpLookupTableType, ResolvedBlastpArgs,
@@ -82,7 +82,7 @@ use crate::utils::threading::SearchPool;
 pub(super) struct CallSetup<'s, 'a> {
     pub(super) args: &'s ResolvedBlastpArgs,
     pub(super) query_records: &'a [FastaRecord],
-    pub(super) subject_records: &'a [FastaRecord],
+    pub(super) subject_source: BlastpSubjectSource<'a>,
     pub(super) prelim: &'s Option<PrelimOnly<'a>>,
     pub(super) query_chunk: bool,
     #[allow(clippy::type_complexity)]
@@ -92,11 +92,6 @@ pub(super) struct CallSetup<'s, 'a> {
         Option<&'a [Vec<(i32, i32)>]>,
     )>,
     pub(super) blastp_parallel_pool: &'s SearchPool<'a>,
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(super) blastp_num_threads: usize,
     pub(super) ranges: &'s BlastpRanges<'s>,
     pub(super) reports: &'s BlastpReports<'s>,
 }
@@ -274,50 +269,18 @@ pub(super) struct BlastpCallSubjects<'a> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_query_factory.cpp:101-102
 pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallSubjects<'a>> {
     let CallSetup {
-        args,
-        subject_records,
+        subject_source,
         prelim,
-        x_block_inputs,
         blastp_parallel_pool,
-        #[cfg(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        ))]
-        blastp_num_threads,
         ..
     } = *setup;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-    // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search encodes the subjects once
-    // (`x_query_blocks::XBlockSubjects`), and so does the search of all queries whose preliminary
-    // stage runs in blocks (`PrelimOnly::Block`); the same values.
-    let subjects: Cow<'a, [EncodedProtein]> = if let Some(encoded) = x_block_inputs
-        .map(|(subjects, _, _)| subjects)
-        .or_else(|| x_query_blocks::x_block_subjects(blastp_parallel_pool, subject_records))
-    {
-        Cow::Borrowed(encoded)
-    } else {
-        #[cfg(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        ))]
-        let prepared_subjects = prepare_blastp_subjects_preserving_order(
-            subject_records,
-            args.num_threads,
-            blastp_num_threads,
-            blastp_parallel_pool,
-        )?;
-        #[cfg(any(
-            not(feature = "parallel"),
-            all(target_arch = "wasm32", not(feature = "wasm-threads"))
-        ))]
-        let prepared_subjects =
-            prepare_blastp_subjects_preserving_order(subject_records, args.num_threads)?;
-        Cow::Owned(
-            prepared_subjects
-                .into_iter()
-                .map(|prepared_subject| prepared_subject.encoded)
-                .collect(),
-        )
+    let subject_records = subject_source.fasta_records();
+    let subjects = match subject_source.fasta() {
+        Some(set) => {
+            set.code_on(blastp_parallel_pool);
+            set.encoded()
+        }
+        None => &[],
     };
     // The subjects' titles by subject index, as the reports write them. EXPERIMENT
     // (LOSAT_X_BPQBLOCK): the block search's titles and tabular IDs, made once for all blocks
@@ -335,7 +298,7 @@ pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallS
         ),
     };
     Ok(BlastpCallSubjects {
-        subjects,
+        subjects: Cow::Borrowed(subjects),
         x_meta,
         subject_titles,
     })
@@ -1598,7 +1561,7 @@ pub(super) fn scan_shape<'a>(
 ) -> Result<BlastpScanShape<'a>> {
     let CallSetup {
         args,
-        subject_records,
+        subject_source,
         x_block_inputs,
         query_chunk,
         ranges,
@@ -1671,9 +1634,10 @@ pub(super) fn scan_shape<'a>(
     let x_soft_subjects: Option<&[Vec<(i32, i32)>]> = match x_block_inputs {
         Some((_, _, soft_subjects)) => soft_subjects,
         None => {
-            *x_owned_soft_subjects = args
-                .lcase_masking
-                .then(|| x_soft_subject::x_subject_scan_ranges(subject_records));
+            *x_owned_soft_subjects = args.lcase_masking.then(|| {
+                (subject_source.fasta())
+                    .map_or_else(Vec::new, x_soft_subject::x_subject_scan_ranges)
+            });
             x_owned_soft_subjects.as_deref()
         }
     };

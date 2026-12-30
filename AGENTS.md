@@ -214,7 +214,8 @@ authoritative, current guidance for agent behavior in LOSAT.
        it checks the proof. With that proof and check the pull request needs no further word of
        the Owner's. It waits for the Owner's merge where it changes an Owner's decision on a
        named case that the records on dev, before the pull request, do not mark as superseded, or
-       where the reviewer doubts that the result is a bug. A difference whose cause is not found is a LOSAT defect.
+       where the reviewer doubts that the result is a bug. A difference whose cause is not found
+       is a LOSAT defect.
    - Damaged and hand-made input (Owner, 2026-12-29): two kinds of input need not match NCBI
      where LOSAT ends with an error and a nonzero exit code, where only the words or the order of
      messages differ, or where NCBI itself fails: a damaged file (cut short, or with bytes that its

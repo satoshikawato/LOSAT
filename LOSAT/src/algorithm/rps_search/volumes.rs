@@ -1219,7 +1219,7 @@ impl RpsVolumeSetup {
             Ok(files) => files,
             Err(error) => return Ok(Err(error)),
         };
-        self.check_files(volume, &files)?;
+        self.check_files(&files)?;
         self.checked
             .insert(path, Arc::new(CheckedVolume::new(&files)));
         Ok(Ok(files))
@@ -1280,7 +1280,7 @@ impl RpsVolumeSetup {
             Ok(files) => files,
             Err(error) => return Ok(Err(error)),
         };
-        self.check_files(volume, &files)?;
+        self.check_files(&files)?;
         self.checked.insert(
             recorded_volume_path(volume.base()),
             Arc::new(CheckedVolume::new(&files)),
@@ -1358,7 +1358,7 @@ impl RpsVolumeSetup {
     }
 
     /// LOSAT's refusals of what NCBI's search does not reproducibly run on the volume's files.
-    fn check_files(&mut self, volume: &Volume, files: &RpsVolumeFiles) -> Result<()> {
+    fn check_files(&mut self, files: &RpsVolumeFiles) -> Result<()> {
         let aux = &files.aux;
         let costs = aux_costs(aux);
         self.admit_costs(costs.clone())?;

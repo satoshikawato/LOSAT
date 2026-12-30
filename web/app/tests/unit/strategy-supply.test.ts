@@ -7,7 +7,7 @@ import type { ProgramId } from 'losat/domain';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { shallowRef } from 'vue';
 import { findReactors } from '../../build/reactors';
-import { SearchDraft } from '../../src/application/draft';
+import { SearchDraft, subjectForDatabase } from '../../src/application/draft';
 import { SearchSettingsFiles } from '../../src/application/search-settings';
 import { recordName } from '../../src/domain/dataset';
 import { inputFileLabel } from '../../src/domain/input-parts';
@@ -58,6 +58,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
   let session: EngineSession;
   let draft: SearchDraft;
   let settings: SearchSettingsFiles;
+  let fetcher: FakeAccessionFetcher;
   /** The database that the browser remembers for the next visit. */
   let databaseMemory: DatabaseMemory | undefined;
   beforeAll(() => {
@@ -72,7 +73,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       enqueueAll: (requests) => session.coordinator.enqueueAll(requests),
       runInput: (revisionIds) => session.coordinator.runInput(revisionIds),
       digest: sha256Hex,
-      fetcher: new FakeAccessionFetcher(),
+      fetcher: (fetcher = new FakeAccessionFetcher()),
       now: () => 1000,
       debounceMs: 0,
       ...(databaseMemory === undefined ? {} : { databaseMemory }),
@@ -268,6 +269,14 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     draft.setStrategy(strategyFile('blastn.sub'));
     await draft.idle();
     expect([draft.state.get().subjectSource, draft.supplied()]).toEqual(['fasta', ['query', 'subject']]);
+    // A user who goes back from it is not sent there again when the file is read again.
+    draft.setStrategy(strategyFile('blastn.db'));
+    await draft.idle();
+    draft.setSubjectSource('fasta');
+    draft.setExtra('-outfmt 6 -parse_deflines -import_search_strategy s.ss');
+    await draft.idle();
+    expect(draft.state.get().subjectSource).toBe('fasta');
+    expect(draft.readiness()).toBe(`${NAMES}. To search it, choose Database, or add the subject sequences.`);
     draft.setSubjectSource('database');
     draft.setStrategy(strategyFile('blastn.sub_range'));
     await draft.idle();
@@ -400,6 +409,11 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     const { snapshot } = await run();
     expect(snapshot.strategy).toMatchObject({ fileName: 'disk.ss', size: chosen!.length, sha256: await sha256Hex(chosen!) });
     expect(snapshot.supplied).toEqual({ roles: ['query', 'subject'], program: 'blastn' });
+    // The same file chosen again is not held a second time.
+    const held = draft.state.get().strategies.blastn;
+    draft.setStrategy(new File([chosen!], 'disk.ss'));
+    await draft.idle();
+    expect(draft.state.get().strategies.blastn).toBe(held);
     disk.content = undefined;
     draft.setStrategy(undefined);
     await edit(snapshot);
@@ -519,7 +533,11 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     draft.setExtra('-outfmt 6 -import_search_strategy s.ss');
     await draft.idle();
     expect([lengths(), draft.supplied(), draft.readiness()]).toEqual([[60], ['query'], undefined]);
-    expect(await panel('subject')).not.toContain('reads the subject as');
+    const html = await panel('subject');
+    expect(html).not.toContain('reads the subject as');
+    expect(html).toContain('<span class="kind">protein</span>');
+    // `Make database` is offered for an accepted input alone.
+    expect(subjectForDatabase(draft.state.get())?.kind).toBe('protein');
     expect(says('subject')).toBe('The subject given here is searched, not the 2 sequences of the search strategy file.');
     const { snapshot } = await run();
     expect([snapshot.subject.reader?.program, Array.from(snapshot.subject.records.lengths), runs().at(-1)!.record.readRecords]).toEqual(['blastx', [60], undefined]);
@@ -541,8 +559,45 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     // Edit Search finds the run's own sequences in the form, and they are read by the program of the file again.
     await edit(both);
     expect([lengths(), draft.supplied(), draft.supply()?.program]).toEqual([[60], [], 'blastx']);
-    draft.setExtra('');
+    // Words that cannot be read name no file.
+    draft.setExtra('-import_search_strategy "s.ss');
     await draft.idle();
-    expect(lengths()).toEqual([40]);
+    expect([lengths(), draft.state.get().validation.state]).toEqual([[40], 'invalid']);
+  }, 60_000);
+
+  it('compares, fetches and keeps the sequences of the form as the program of the file reads them', async () => {
+    await form('blastx.sub', 'tblastx');
+    draft.setPaste('subject', '>p1\nMFPCDVENWCTHCDQQDIDVQ\n>p2\nMKVLAAGIVGLLLAQWERTYIP\n');
+    await draft.idle();
+    const { key } = draft.state.get().subject.sources[0]!;
+    draft.setIncluded('subject', key, [1], false);
+    const { snapshot } = await run();
+    expect(snapshot.subject.records.count).toBe(1);
+    // The form has the run's subject, a record left out: Edit Search asks nothing and leaves it.
+    expect(await settings.edit(snapshot)).toBe(true);
+    await draft.idle();
+    expect(draft.state.get().subject.sources[0]).toMatchObject({ key, excluded: [1] });
+
+    draft.setPaste('subject', 'NP_000509.1');
+    draft.fetchAccessions('subject');
+    await draft.idle();
+    expect([...new Set(fetcher.requests.map(({ kind }) => kind))]).toEqual(['protein']);
+  }, 60_000);
+
+  it('reads no sequences of an answer that comes after the form has gone on', async () => {
+    await form('blastn.sub');
+    const added = vi.spyOn(session.data, 'addSource');
+    const real = session.engine.strategyInputs;
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const asked = vi.spyOn(session.engine, 'strategyInputs').mockImplementationOnce(async (...args) => held.then(() => real(...args)));
+    draft.setStrategy(strategyFile('blastn.sub_range'));
+    await until(() => asked.mock.calls.length > 0, 5_000);
+    draft.setStrategy(undefined);
+    answer();
+    await draft.idle();
+    expect(added).not.toHaveBeenCalled();
+    added.mockRestore();
+    asked.mockRestore();
   }, 60_000);
 });

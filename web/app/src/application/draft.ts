@@ -1897,8 +1897,7 @@ export class SearchDraft {
     if (plan.asksConffile) this.setConffile(undefined);
     if (plan.asksStrategy) this.setStrategy(undefined);
     else if (strategy !== undefined) {
-      // A copy already. What it supplies does not change the Subject, which is the run's now.
-      delete this.strategyToShow;
+      // A copy already, which does not change the Subject: that is the run's now (`showSubjectOf`).
       this.setNamedFile('strategies', strategy);
     }
     const { values, files, extra, queryFile, subjectSource, database } = this.state.get();
@@ -2872,6 +2871,12 @@ export class SearchDraft {
     return { program: readingProgram(this.state.get()), role, dataLoaders, parseDeflines };
   }
 
+  /** Whether the engine reads the input of the reader's role as `reader` does now (`readerOf`). */
+  private isInForce(reader: FastaReader): boolean {
+    const { program, dataLoaders, parseDeflines } = this.readerOf(reader.role);
+    return program === reader.program && dataLoaders === reader.dataLoaders && parseDeflines === reader.parseDeflines;
+  }
+
   /**
    * Applies the reader settings (`dataLoaders` and `parseDeflines`) reported by validation. When
    * `parseDeflines` changes, every source's cached record tables are cleared and every source is
@@ -3063,13 +3068,7 @@ export class SearchDraft {
     reader: FastaReader,
     first: { ref: SourceRef | undefined; sourceId: string | undefined; head: string | undefined; lead: InputLead | undefined },
   ): boolean {
-    const inForce = this.readerOf(role);
-    if (
-      inForce.program === reader.program &&
-      inForce.dataLoaders === reader.dataLoaders &&
-      inForce.parseDeflines === reader.parseDeflines
-    )
-      return false;
+    if (this.isInForce(reader)) return false;
     const { ref, sourceId, head, lead } = first;
     this.updateSource(role, key, (source) => ({
       ...source,
@@ -3140,13 +3139,7 @@ export class SearchDraft {
         ? { state: 'error', message: tooLargeText(error, role, source.lead), tooLarge: true }
         : { state: 'error', message: failureText(error).message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     }
-    if (
-      this.generations.get(task) !== generation ||
-      this.state.get().program !== program ||
-      this.state.get().dataLoaders !== dataLoaders ||
-      this.state.get().parseDeflines !== parseDeflines
-    )
-      return;
+    if (this.generations.get(task) !== generation || !this.isInForce(reader)) return;
     const checkMs = this.deps.now() - started;
     this.updateSource(role, key, (s) =>
       s.excluded === source.excluded && s.base === source.base ? { ...s, check, checkMs } : s,

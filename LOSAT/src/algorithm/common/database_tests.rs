@@ -3821,3 +3821,59 @@ fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
     assert_eq!(super::ascending_distinct(many), sorted);
     assert!(super::ascending_distinct(std::iter::empty()).is_empty());
 }
+
+/// Copies of one record (the same definition lines and letters) are one hit, whichever batch reads
+/// them; sequences with the same lines and other letters, or the same letters and other lines, are
+/// two hits, though their Seq-ids match (`note_copies`).
+#[test]
+fn only_copies_of_one_record_are_one_hit() {
+    use crate::report::db_subject::{
+        joined_in_tax_report, joins_in_hit, rejoins_in_hit, ParsedSubject,
+    };
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let db = loader_test_db(&["multidb/cpYXg", "multidb/pU"]);
+    let same = |a, b| same_sequence_letters(&db, a, b, "tblastx").unwrap();
+    assert!(same(0, 1) && !same(0, 2), "the letters of the fixture");
+    let read = |ordinal: u32, title: &str| {
+        let subject = ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(title.as_bytes().to_vec()),
+                ids: vec![loader_test_id("gb|E00001.1|")],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap()
+        .as_own(ordinal);
+        (
+            ordinal,
+            ReportedHeader::Parsed(std::sync::Arc::new(subject)),
+        )
+    };
+    let joined = |titles: &std::collections::BTreeMap<u32, ReportedHeader>, a: u32, b: u32| {
+        let (ReportedHeader::Parsed(a), ReportedHeader::Parsed(b)) = (&titles[&a], &titles[&b])
+        else {
+            panic!("parsed subjects");
+        };
+        let joined = joins_in_hit(a, b);
+        assert_eq!(rejoins_in_hit(a, b), joined);
+        assert_eq!(joined_in_tax_report(a, b), joined);
+        joined
+    };
+    // One batch, and the copy read in a later batch, before or after the first one's ordinal.
+    for batches in [&[&[0, 1, 2][..]][..], &[&[0, 2], &[1]], &[&[1, 2], &[0]]] {
+        let mut titles = std::collections::BTreeMap::new();
+        for batch in batches {
+            titles.extend(batch.iter().map(|&ordinal| read(ordinal, "one")));
+            // The run's titles stay: a batch names those of its hits, here also earlier ones.
+            let named: Vec<u32> = titles.keys().copied().collect();
+            note_copies(&db, named, &mut titles, "tblastx").unwrap();
+        }
+        assert!(joined(&titles, 0, 1), "{batches:?}: a copy");
+        assert!(!joined(&titles, 0, 2), "{batches:?}: other letters");
+        assert!(!joined(&titles, 1, 2), "{batches:?}: other letters");
+    }
+    let mut titles = std::collections::BTreeMap::from([read(0, "one"), read(1, "two")]);
+    note_copies(&db, [0, 1], &mut titles, "tblastx").unwrap();
+    assert!(!joined(&titles, 0, 1), "other lines");
+}

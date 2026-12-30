@@ -60,8 +60,7 @@ const ROW_FIELDS: [TabularField; 8] = [
 /// Whether the custom tabular report of `fields` reads the alignment's two rows
 /// (`GetWholeAlnSeqString`): a field of `ROW_FIELDS`. Each of them but `nident` opens the block
 /// that reads them; `nident` alone opens it where the Seq-align's identities are above 0
-/// (`write_tblastx_tabular`), which this predicate counts as read: the rows of a found query's
-/// Bioseq can throw (`report::query_bioseq::tblastx_rows_throw`).
+/// (`write_tblastx_tabular`), which this predicate counts as read.
 pub(crate) fn reads_rows(fields: &[TabularField]) -> bool {
     fields.iter().any(|field| ROW_FIELDS.contains(field))
 }
@@ -160,13 +159,15 @@ pub(super) fn write_tblastx_tabular(
     } else {
         Vec::new()
     };
+    // Every subject is loaded as itself.
+    let loads = crate::report::db_subject::HitLoads::default();
     let subjects = match &run.database {
         None => TabularSubjects::Records {
             ids: tab.subject_ids,
             length: &record_length,
             parsed: &records_parsed,
             records: run.subjects,
-            seen: run.seen,
+            seen: Default::default(),
         },
         Some(database) => TabularSubjects::Database {
             ids: tab.subject_ids,
@@ -177,8 +178,8 @@ pub(super) fn write_tblastx_tabular(
             sources: &database.reported.sources,
             lengths: &lengths,
             taxonomy: run.tabular_taxonomy,
-            loads: &database.reported.loads,
-            seen: run.seen,
+            loads: &loads,
+            seen: Default::default(),
         },
     };
     let names = run.tabular_names;
@@ -462,30 +463,16 @@ pub(super) fn write_tblastx_tabular(
                         warnings.sink.flush()?;
                     }
                 }
-                // The rows of a sequence whose Bioseq the scope finds as a query read that query's
-                // letters (line RG item X7-2b, `TabularSubjects::seen_at`).
-                let found = subjects.seen_at(q_idx, hit.s_idx as usize);
                 if rows_read {
-                    match found {
-                        Some(found) => super::report::found_rows_into(
-                            hsp,
-                            query_letters,
-                            found.letters(),
-                            &query_code,
-                            &db_code,
-                            &mut qrow,
-                            &mut srow,
-                        ),
-                        None => run.subject_letters.rows_into(
-                            hsp,
-                            query_letters,
-                            &query_code,
-                            &db_code,
-                            &mut window,
-                            &mut qrow,
-                            &mut srow,
-                        ),
-                    }
+                    run.subject_letters.rows_into(
+                        hsp,
+                        query_letters,
+                        &query_code,
+                        &db_code,
+                        &mut window,
+                        &mut qrow,
+                        &mut srow,
+                    );
                 }
                 let (q_low, q_high) = (hit.q_start.min(hit.q_end), hit.q_start.max(hit.q_end));
                 let (s_low, s_high) = (hit.s_start.min(hit.s_end), hit.s_start.max(hit.s_end));
@@ -500,19 +487,12 @@ pub(super) fn write_tblastx_tabular(
                     q_high as SubjectPos,
                     query_record_length as SubjectPos,
                 );
-                let s_frame = match found {
-                    Some(bioseq) => crate::report::query_bioseq::ncbi_frame(
-                        hsp.subject_frame > 0,
-                        hit.s_start as SubjectPos,
-                        bioseq.length(),
-                    ),
-                    None => translation_frame(
-                        hsp.subject_frame > 0,
-                        s_low as SubjectPos,
-                        s_high as SubjectPos,
-                        subject_record_length as SubjectPos,
-                    ),
-                };
+                let s_frame = translation_frame(
+                    hsp.subject_frame > 0,
+                    s_low as SubjectPos,
+                    s_high as SubjectPos,
+                    subject_record_length as SubjectPos,
+                );
                 let row = TabularHsp {
                     // The record coordinates of the default row (`shift_to_records`).
                     q_start: i64::try_from(hit.q_start)?,

@@ -48,17 +48,13 @@ pub(crate) struct AnchoredSequences<'a> {
     pub(crate) query_masks: Vec<Vec<Mask>>,
     pub(crate) query_code: DisplayCode,
     pub(crate) db_code: DisplayCode,
-    /// The reported sequences whose Bioseq NCBI's scope finds as a query (line RG item X7-3,
-    /// `report::pairwise::AnchoredFinds`): their records, found Bioseqs and molecules.
-    pub(crate) found: crate::report::pairwise::AnchoredFinds<'a>,
 }
 
 impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record
     /// (`subject_is_query_record`, as BLASTN's): its HSPs with the query are one `CAlnMixSeq` of
-    /// both rows (`query_anchored::aln_mix`, `fForceTranslation`); a database sequence for which
-    /// the scope of the query finds the query's own Bioseq (`AnchoredFinds::is_query`, line RG
-    /// item X7-3).
+    /// both rows (`query_anchored::aln_mix`, `fForceTranslation`). A database sequence is its own
+    /// record alone (`ParsedSubject::as_own`).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         match self.names {
             SeqalignSubjects::Records { .. } => {
@@ -67,7 +63,7 @@ impl ReportSequences for AnchoredSequences<'_> {
                     _ => false,
                 }
             }
-            SeqalignSubjects::Database { .. } => self.found.is_query(q_idx, s_idx),
+            SeqalignSubjects::Database { .. } => false,
         }
     }
 
@@ -81,12 +77,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    /// The subject's letters, or those of the query Bioseq that the scope of the query finds for
-    /// it (`AnchoredFinds::letters`, line RG item X7-3).
     fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
-        if self.found.letters(q_idx, s_idx, from, to, out) {
-            return;
-        }
         let s_idx = s_idx as usize;
         let shift = self.names.record_offset(q_idx, s_idx);
         let length = self.subject_letters.length(s_idx);
@@ -99,20 +90,9 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    /// The length of the query Bioseq that the scope of the query finds for the subject
-    /// (`AnchoredFinds::size`), whose rows can read past its end.
-    fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
-        self.found.size(q_idx, s_idx)
-    }
-
-    fn subject_proteins(&self, q_idx: usize) -> Option<&[bool]> {
-        self.found.proteins(q_idx)
-    }
-
-    /// The found query's record where the scope of the query finds one (`FoundRecords`, line RG
-    /// item X7-3), else the sequence's parsed Seq-ids, else its OID (`database_label`); a
-    /// `-subject` record's own Seq-ids.
-    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+    /// The sequence's parsed Seq-ids, else its OID (`database_label`); a `-subject` record's own
+    /// Seq-ids.
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.names {
             SeqalignSubjects::Database {
@@ -121,10 +101,7 @@ impl ReportSequences for AnchoredSequences<'_> {
                 parsed,
                 ..
             } => database_label(
-                self.found
-                    .record(q_idx, s_idx)
-                    .map(std::sync::Arc::as_ref)
-                    .or_else(|| parsed.get(rank).and_then(Option::as_deref)),
+                parsed.get(rank).and_then(Option::as_deref),
                 oids.oid(ordinals[rank]),
                 out,
             ),
@@ -197,7 +174,6 @@ pub(crate) fn refuse_pairwise_reports(
     sort: crate::report::hit_sort::ReportSort,
     num_descriptions: usize,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    found: crate::report::pairwise::FoundRecords<'_>,
 ) -> anyhow::Result<()> {
     if run.database.is_none() && records.is_empty() {
         return Ok(());
@@ -260,14 +236,14 @@ pub(crate) fn refuse_pairwise_reports(
             program,
         );
     };
-    let (reported, finds) = (database.reported, database.reported_finds(run.seen));
+    let reported = database.reported;
     let oid_of = |rank: u32| database.oids.oid(reported.ordinals[rank as usize]);
     crate::algorithm::common::database::refuse_described_lines(
         run.queries.len(),
         reported_ranks,
         described,
         &reported.parsed,
-        |rank| reported.loads.load(rank as usize),
+        |_| crate::report::db_subject::HitLoads::default().load(0),
         oid_of,
         false,
         program,
@@ -280,14 +256,10 @@ pub(crate) fn refuse_pairwise_reports(
         0..run.queries.len(),
         reported_ranks,
         |q_idx| {
-            // The reports write the found query's record or title in the sequence's place
-            // (`found`), checked here as a shown title (`check_shown_parsed_subject`, as BLASTX's):
-            // no taxid of its own is fetched (a query's record, or the sequence's, whose heading
-            // `check_pairwise_parsed` checked with the database's taxonomy).
             crate::algorithm::common::database::pairwise_unshown_ranks(
                 described(q_idx)?,
-                |rank| finds.holds_other(rank as usize),
-                |rank| found.record(q_idx, rank).map(|record| &**record),
+                |_| false,
+                |_| None,
                 (false, false),
                 oid_of,
                 program,

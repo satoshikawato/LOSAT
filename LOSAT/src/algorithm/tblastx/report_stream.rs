@@ -71,9 +71,7 @@
 //!   cache, the reports' loads one by one). None is looked for before the search (before
 //!   D-SO-5, the stream was off where one could come after the first batch: `Off::Window`,
 //!   `SubjectIds`, `Unreadable`, `LargeParsed`, `TaxonomyCache`, `Database`, `QueryIds`, and a
-//!   `-db`'s headers were all read before the search). The reports of a batch walk the loads of
-//!   NCBI's data loader from those of the batches before (`database::batch_loads_before`: the
-//!   run's record, which each call adds its batch to), as the one call's walk holds them. The
+//!   `-db`'s headers were all read before the search). The
 //!   refusals that depend on the arguments only (the matrix, the `-seg` value) come in the first
 //!   batch, where nothing of the stream is written yet. Formats 1 to 4 (line RG T3c fix 1,
 //!   `check`): the exception of NCBI's merge in a query's section (a query record that is also a

@@ -6175,6 +6175,8 @@ impl ParsedSubject {
     /// (`common::database::note_copies`).
     pub fn as_own(mut self, record: u32) -> Self {
         self.own = Some(record);
+        // Its own record is read, whatever NCBI's formatters find by the Seq-align id.
+        self.unfetchable = false;
         self
     }
 

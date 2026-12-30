@@ -907,3 +907,32 @@ fn a_hit_whose_own_load_throws_has_the_length_that_the_domain_database_gives() {
         );
     }
 }
+
+/// Two `-subject` records whose ids match are one `Hit` where the program joins them as NCBI BLAST+
+/// 2.17.0 does (`joins_ids`), and two where it shows every hit as its own sequence.
+#[test]
+fn matching_subject_ids_join_only_where_the_program_joins_them() {
+    use crate::blastinput::fasta_reader::{self, ReaderConfig};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("subject.fna");
+    std::fs::write(
+        &path,
+        b">pdb|1ABC|A one\nACGTACGT\n>pdb|1ABC| two\nACGTACGA\n",
+    )
+    .unwrap();
+    let mut input = crate::api::input::FastaInputSource::from_file(
+        std::fs::File::open(&path).unwrap(),
+        ReaderConfig::subject("TBLASTX", false, false).with_parse_deflines(true),
+    );
+    let records = fasta_reader::read_subjects(&mut input, None, &mut |_| Ok(())).unwrap();
+    for joins_ids in [true, false] {
+        let set = XmlSubjects::Records {
+            joins_ids,
+            records: &records,
+            length: &|_| 8,
+            protein: false,
+            found: Default::default(),
+        };
+        assert_eq!(set.joins(0, 1), joins_ids);
+    }
+}

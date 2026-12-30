@@ -1,0 +1,1 @@
+Error: the archive holds the hits of queries with like Seq-ids (such as gb|X| and gb|X.1|) in another order than the queries; run the search again with the wanted -outfmt

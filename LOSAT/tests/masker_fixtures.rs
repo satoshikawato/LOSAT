@@ -1784,14 +1784,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
     },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "nb_aba_x4_1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
-    },
     // A `-subject` Bioseq (gb||LOCUSZ one) shown in the hit of another whose ids match (emb||LOCUSZ
     // two) and the first of a later hit, at -outfmt 1: NCBI's `CAlnMix` makes one sequence of it
     // whichever hit shows it, whose first row is its longer segment (the later hit's), where
@@ -2459,26 +2451,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "",
         losat_err: "a mask of a query after the last query",
     },
-    // A TBLASTN archive whose second Seq-align's query row names another sequence than its
-    // block's query (AB000011.2 in the block of AB000011.1, joined by an id without version; an
-    // edited archive): NCBI's alignment merge throws after the query's preamble (exit status 255),
-    // LOSAT refuses the query-anchored formats.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "kbd4c_tn_mix_1",
-        kind: "NotCovered",
-        ncbi_status: 255,
-        ncbi_err: "Proper row not found for the match",
-        losat_err: "whose query Seq-id names another sequence than its block's query",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "kbd4c_tn_mix_3",
-        kind: "NotCovered",
-        ncbi_status: 255,
-        ncbi_err: "Proper row not found for the match",
-        losat_err: "whose query Seq-id names another sequence than its block's query",
-    },
     // A `-sorthits` row from `seq_` scores whose cover or identity is wider than its column
     // (line WQA D43, review r6a M1): NCBI writes spaces without end, so no record of its run.
     RefusedRow {
@@ -2978,15 +2950,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
-    },
-    // Line RG-F3, part of #2021: object 2, whose -subject Bioseqs hold one Seq-id twice.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "scope_later_tie_6",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
     },
     // Line RG-F3, part of #2021: gb|AB000001.1| and emb|AB000001.1| in one -subject Bioseq.
     RefusedRow {
@@ -4339,7 +4302,8 @@ fn blast_formatter_posts_where_ncbi_does_in_one_file() {
         example_binary("library_command_line"),
     ] {
         let (ran, differ) = merged_rows_that_differ(&binary, "blast_formatter");
-        assert!(ran >= 98, "{ran} rows with a merged stream");
+        // 98 rows before #2577 took 51 of them out (own bytes or a refusal).
+        assert!(ran >= 47, "{ran} rows with a merged stream");
         assert!(
             differ.is_empty(),
             "{}: rows whose merged stream differs from NCBI's: {differ:?}",

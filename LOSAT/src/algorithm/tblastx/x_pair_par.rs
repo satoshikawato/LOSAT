@@ -369,7 +369,7 @@ fn x_groups_wanted(
 /// groups forced on queries of 28-130 kb (45 rows of three genome pairs, one and eight threads,
 /// workstation, 2026-12-30) no row takes over x1.003 of its cycles. They are not the fastest
 /// number of every row: that differs by genome pair (at 80-120 kb three groups for MelaMJNV x
-/// PemoMJNVA, up to 3 % under this formula, and four to six for MG1655 x EDL933).
+/// PemoMJNVA, up to 3 % under this formula, and three to six for MG1655 x EDL933).
 const X_ONE_GROUP_LETTERS: usize = 75_000;
 const X_NEXT_GROUP_LETTERS: usize = 26_000;
 

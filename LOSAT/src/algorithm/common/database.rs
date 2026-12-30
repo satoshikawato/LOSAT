@@ -6379,8 +6379,9 @@ pub(crate) fn pruned_kept<T, E>(
 /// The number of the HSP lists of a hit list (`subjects`: each list's subject, `None` for a
 /// sequence without parsed Seq-ids) that the formatter's cut to `max_target_seqs` subjects keeps
 /// (`pruned_kept`): a list whose subject the reports show in the hit of the one before it
-/// (`report::db_subject::joins_in_hit`: a copy of one database record) counts with it. psiblast cuts its traceback hit lists so, which are longer
-/// than `-max_target_seqs`, and rpsblast and rpstblastn their merged volumes'.
+/// (`report::db_subject::joins_in_hit`: a copy of one database record) counts with it. psiblast cuts
+/// its traceback hit lists so, which are longer than `-max_target_seqs`, and rpsblast and
+/// rpstblastn their merged volumes'.
 pub(crate) fn joined_cut<'a>(
     max_target_seqs: usize,
     subjects: impl IntoIterator<Item = Option<&'a crate::report::db_subject::ParsedSubject>>,

@@ -450,47 +450,44 @@ fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_k3
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// K3 of one or two throw answers where one format refuses alone the joined hits of two database
-// sequences whose Seq-align ids it counts as one sequence (`common::database::refuse_joined_hits`): database
-// sequences 1 and 0 of `tests/db_search/ids/njoined` (BLASTN, TBLASTN) and gb|DDD00004| beside
-// gb|DDD00004.1| of `pfound_v5` (BLASTX); outfmt 5 beside outfmt 6 (two answers, both
-// prefetching) and the same columns with and without qcovs (one answer). Each format writes or
-// refuses as its command line alone (the kept tests of a32fa1743a, c8e1c6b55d and 54191c190a,
-// branches -2lk, -2lktn and -2lkbx: a refusal of one format failed the whole call).
+// K3 of one or two throw answers where one format refuses alone a database sequence that NCBI's
+// formatters do not find by its Seq-align id (rows db.id.tblastn.ord.first.6.reject and
+// db.id.blastx.ord.none.6.reject): outfmt 5 beside a table that does not read the id (two answers,
+// both prefetching) and the same columns with and without the id (one answer). Each format writes
+// or refuses as its command line alone (the kept tests of c8e1c6b55d and 54191c190a, branches
+// -2lktn and -2lkbx: a refusal of one format failed the whole call; BLASTN's is
+// `a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3`).
 #[test]
-fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
-    let columns = ["6 qseqid evalue", "6 qseqid evalue qcovs"];
-    let blastn = [
-        "losat",
-        "blastn",
-        "-db",
-        "tests/db_search/ids/njoined",
-        "-query",
-        "tests/seqid/fasta/qnucl.fa",
-    ];
-    let mut unlike = owned_unlike_alone(&blastn, &columns, &[true, false]);
+fn formats_of_one_or_two_answers_write_or_refuse_an_unfound_subject_as_alone_k3() {
+    let (plain, reads) = ("6 qseqid evalue", "6 qseqid sseqid evalue");
     let tblastn = [
         "losat",
         "tblastn",
         "-db",
-        "tests/db_search/ids/njoined",
+        "tests/db_search/ids/nord_v5",
         "-query",
-        "tests/seqid/fasta/qprot.fa",
+        "tests/db_search/ids/nord_q0.faa",
         "-max_hsps",
         "1",
+        "-evalue",
+        "1e-20",
     ];
     let blastx = [
         "losat",
         "blastx",
         "-db",
-        "tests/db_search/ids/pfound_v5",
+        "tests/db_search/ids/pord_v5",
         "-query",
-        "tests/db_search/ids/pfound_q4.fna",
+        "tests/db_search/ids/pord_q3.fna",
         "-evalue",
         "1e-20",
     ];
-    for argv in [&tblastn, &blastx] {
-        for outfmts in [["6", "5"], ["5", "6"], columns] {
+    let mut unlike = Vec::new();
+    for argv in [&tblastn[..], &blastx] {
+        let each = alone(argv, &[plain, reads, "5"]);
+        let refuses: Vec<bool> = each.iter().map(|(result, _)| result.is_err()).collect();
+        assert_eq!(refuses, [false, true, true], "{argv:?}");
+        for outfmts in [[plain, "5"], ["5", plain], [plain, reads], [reads, plain]] {
             unlike.extend(owned_unlike_alone(argv, &outfmts, &[true, false]));
         }
     }
@@ -498,22 +495,24 @@ fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// K3 where every format of the call fails alone in the checks of its answer (database sequences 1
-// and 0 of `tests/db_search/ids/njoined`, whose Seq-align ids TBLASTX's outfmt 5 and outfmt 0 show
-// as one hit): each format holds its alone error and the bytes that its run alone writes before
-// it, and the call, whose formats all fail alone, succeeds (the kept test of 18f106620a, branch
-// -2lktx).
+// K3 where every format of the call fails alone in the checks of its answer (a sequence of
+// `tests/db_search/ids/nord_v5` that NCBI's formatters do not find by its Seq-align id, row
+// db.id.tblastx.ord.first.6.reject): each format holds its alone error and the bytes that its run
+// alone writes before it, and the call, whose formats all fail alone, succeeds (the kept test of
+// 18f106620a, branch -2lktx).
 #[test]
 fn formats_that_all_fail_alone_write_their_alone_bytes_k3() {
     let argv = [
         "losat",
         "tblastx",
         "-db",
-        "tests/db_search/ids/njoined",
+        "tests/db_search/ids/nord_v5",
         "-query",
-        "tests/seqid/fasta/qnucl.fa",
+        "tests/db_search/ids/nord_q0.fna",
         "-max_hsps",
         "1",
+        "-evalue",
+        "1e-20",
     ];
     for outfmts in [["5", "0"], ["0", "5"]] {
         let alone: Vec<(Option<String>, Vec<u8>)> = outfmts

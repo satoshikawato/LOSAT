@@ -3778,6 +3778,21 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
     assert!(!rank_joins_as_copy(&parsed, 8, 0));
 }
 
+// Two different sequences whose ids match (`gb|JHT00001|`, `gb|JHT00001.1|`) are two hits, where
+// NCBI shows them as one (PD-LOSAT-NCBI-DEFECTS); copies of one record are one, as in NCBI.
+#[test]
+fn copies_are_one_hit_and_two_sequences_whose_ids_match_are_two() {
+    let copies = subjects_of_test_db("psort_ab");
+    let matching = subjects_of_test_db("psort_m2");
+    let id = |at: usize| matching[at].as_deref().unwrap().alignment_id();
+    assert!(joined_in_reports(id(0), id(2)));
+    for (earlier, later) in [(0, 1), (1, 0)] {
+        assert!(rank_joins_in_hit(&copies, 3 * earlier, 3 * later));
+        assert!(!rank_joins_in_hit(&matching, 2 * earlier, 2 * later));
+    }
+    assert!(!rank_joins_in_hit(&copies, 0, 1));
+}
+
 #[test]
 fn refseq_accessions_whose_empty_titles_come_from_the_source() {
     use crate::seqid::model::{PdbSeqId, TextseqId};
@@ -9609,8 +9624,7 @@ fn the_display_lookup_of_an_empty_handles_own_record_names_no_other_sequence() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
 // Review 2 of line DBID item pdbblank, S2: the empty handle of another sequence is no refusal of
 // the reports that read the Bioseq, whatever they write and however a pairwise report sorts the
-// hits (the check of the query's hits refuses the join, `common::database::check_joined_hits`);
-// another sequence whose Bioseq the scope gets (`Unread`) keeps the lookup's refusal.
+// hits; another sequence whose Bioseq the scope gets (`Unread`) keeps the lookup's refusal.
 #[test]
 fn an_empty_handle_of_another_sequence_is_no_refusal_of_the_reports_that_read_it() {
     let other = DbSequence::of_unrestricted(0);
@@ -11910,7 +11924,7 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
     let refused = off(&[Some(&emb_y), Some(&gb_y)], &[0, 1]).unwrap_err();
-    // LOSAT's refusal of the refuse_joined_hits family, which BLASTX's reports pass on as such, not
+    // LOSAT's refusal of the subject checks (`refuse_weak_records`), which BLASTX's reports pass on as such, not
     // as NCBI's engine error (`blastx::native::report_error`; probe p2 bx6pf).
     assert!(refused.is::<crate::algorithm::common::database::ParsedRefusal>());
     let error = refused.to_string();

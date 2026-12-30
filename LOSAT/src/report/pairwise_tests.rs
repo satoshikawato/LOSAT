@@ -3818,7 +3818,7 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
             0,
             (&rows, given, SortReread::BY_SUBJECTS),
             &titles,
-            (none, none),
+            none,
         )
         .expect("hits")
         .aligned(3)
@@ -3875,7 +3875,7 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
             SortReread::Read(&ids),
         ),
         &titles,
-        (none, none),
+        none,
     )
     .expect("hits");
     assert_eq!(joined.aligned(3), [0, 1]);
@@ -3889,7 +3889,7 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
             SortReread::BY_SUBJECTS,
         ),
         &titles,
-        (none, none),
+        none,
     )
     .expect("hits");
     assert_eq!(apart.aligned(3), [0, 2, 1]);
@@ -3934,7 +3934,7 @@ fn the_modelled_section_group_sorts_by_the_row_ranges_an_archive_stores() {
             0,
             (&rows, given, SortReread::BY_SUBJECTS),
             &titles,
-            (none, none),
+            none,
         )
         .expect("hits")
         .aligned(3)

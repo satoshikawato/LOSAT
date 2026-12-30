@@ -456,6 +456,30 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
+/// The skip of an HSP of the subject before: a search's copies of one record are one subject and
+/// two sequences whose ids match are two (NCBI: one, PD-LOSAT-NCBI-DEFECTS); blast_formatter's
+/// subjects (`with_sources`) are one by their ids alone.
+#[test]
+fn a_search_s_copies_are_one_subject_and_sequences_whose_ids_match_are_two() {
+    let source = crate::report::defline::SourceTaxname::Unnamed;
+    let plain = |subject: usize| TaxPlain::Stored {
+        oid: crate::seqdb::Oid::of_unrestricted(subject as u32),
+        title: b"",
+        source: &source,
+        taxid: 9606,
+    };
+    for (db, second, one) in [("psort_ab", 3, true), ("psort_m2", 2, false)] {
+        let parsed = crate::report::db_subject::subjects_of_test_db(db);
+        let table = || SubjectTable::new(&[], &parsed, plain, true, None, "BLASTP");
+        assert_eq!(table().same(0, second), one, "{db}");
+        assert_eq!(table().same(second, 0), one, "{db}");
+        let own = |subject: usize| subject;
+        assert!(table().with_sources(Some(&own)).same(0, second), "{db}");
+        assert!(!table().same(0, 1), "{db}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
 /// Two Bioseqs of a request that carry the same definition lines are two subjects: the skip of
 /// an HSP compares the Seq-align ids, which name each Bioseq whatever ids its lines hold, so the
 /// report lists the lines once for each (NCBI BLAST+ 2.17.0, row `d74_plpl_tax_f18` of

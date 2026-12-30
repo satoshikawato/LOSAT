@@ -502,16 +502,14 @@ fn a_subject_whose_row_is_refused_has_nulls() {
     );
 }
 
-/// Database sequences whose Seq-align ids NCBI BLAST+ takes for one sequence but that are not
-/// copies of one record (gb|AF000040.1| and gb|AF000040| of njoined) are one row of NCBI's table:
-/// each has that row's values, those of NCBI BLAST+ 2.17.0 (`joined.blastn` of
-/// LOSAT/tests/fixtures/db_search/joined_rows.ncbi.txt), also where format 0 has a search of its
-/// own: `-num_descriptions` and `-num_alignments` give it a hit list size other than the tabular
-/// formats' (`search_groups`). The run writes its tabular streams. A run whose own format is 0
-/// writes the names and the letters of the two and is refused, as outfmt 5 is (manifest row
-/// db.id.blastn.joined.5.reject's `expect:`).
+/// Two database sequences whose Seq-align ids match (gb|AF000040.1| and gb|AF000040| of njoined)
+/// have a row each, with the values that NCBI BLAST+ 2.17.0 gives it where the ids do not match
+/// (`joined.blastn` of LOSAT/tests/fixtures/db_search/joined_rows.ncbi.txt), also where format 0
+/// has a search of its own: `-num_descriptions` and `-num_alignments` give it a hit list size other
+/// than the tabular formats' (`search_groups`). The run writes its tabular streams, and a run whose
+/// own format is 0 writes the two rows.
 #[test]
-fn database_sequences_joined_but_not_copies_have_the_values_of_their_row() {
+fn database_sequences_whose_ids_match_have_a_row_each() {
     let query = "tests/seqid/fasta/qnucl.fa";
     let words = |outfmt| {
         let db = "tests/db_search/ids/njoined";
@@ -522,7 +520,7 @@ fn database_sequences_joined_but_not_copies_have_the_values_of_their_row() {
     let (_, section) = frozen.split_once("[joined.blastn]\n").unwrap();
     let (section, _) = section.split_once("\n[").unwrap();
     let ncbi = table_rows(section).concat();
-    let [[_, cells @ ..]] = &ncbi[..] else {
+    let [[_, first @ ..], [_, second @ ..]] = &ncbi[..] else {
         panic!("{ncbi:?}");
     };
     let sizes = ["-num_descriptions", "10", "-num_alignments", "10"];
@@ -531,7 +529,7 @@ fn database_sequences_joined_but_not_copies_have_the_values_of_their_row() {
         result.unwrap();
         assert_eq!(
             value_rows(&streams),
-            [(0, 1, cells.clone()), (0, 0, cells.clone())],
+            [(0, 1, first.clone()), (0, 0, second.clone())],
             "{sizes:?}"
         );
         let records = lines(&streams, STREAM_HITS).len();
@@ -544,13 +542,13 @@ fn database_sequences_joined_but_not_copies_have_the_values_of_their_row() {
             assert_eq!(hits, records, "{sizes:?}: stream {tabular}");
         }
         assert!(!streams[&STREAM_ARCHIVE].is_empty(), "{sizes:?}");
-        let error = database_run(&[&words("0")[..], sizes].concat(), query)
-            .0
-            .unwrap_err();
-        assert!(
-            error.contains("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
-            "{error}"
+        let (result, streams) = database_run(
+            &[&words("0")[..], &["-sorthits", "0"], sizes].concat(),
+            query,
         );
+        result.unwrap();
+        let report = std::str::from_utf8(&streams[&0]).unwrap();
+        assert_eq!(table_rows(report).concat(), ncbi, "{sizes:?}");
     }
 }
 

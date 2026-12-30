@@ -174,6 +174,48 @@ fn a_subject_sets_names_go_to_the_cache_of_the_next_call_and_are_not_made_again(
     );
 }
 
+// Copies of one database record are one `Hit`; two sequences whose ids match are two, of a database
+// and of `-subject` with `-parse_deflines` (NCBI: one, PD-LOSAT-NCBI-DEFECTS).
+#[test]
+fn copies_share_a_hit_and_two_sequences_whose_ids_match_do_not() {
+    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
+    use crate::report::db_subject::{joined_in_reports, subjects_of_test_db, HitLoads};
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 4];
+    let loads = HitLoads::default();
+    for (db, second, one) in [("psort_ab", 3, true), ("psort_m2", 2, false)] {
+        let parsed = subjects_of_test_db(db);
+        let subjects = XmlSubjects::Database {
+            ordinals: &[0, 1, 2, 3],
+            oids: crate::seqdb::OidMap::unrestricted(),
+            titles: XmlTitles::Shared(&titles),
+            taxids: &[],
+            taxonomy: &[],
+            length: &|_| 10,
+            parsed: &parsed,
+            parsed_taxonomy: &[],
+            loads: &loads,
+            found: Default::default(),
+        };
+        assert_eq!(subjects.joins(0, second), one, "{db}");
+        assert_eq!(subjects.joins(second, 0), one, "{db}");
+    }
+    let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+    let fasta = b">gb|JHT00001| a\nKLMNPQ\n>gb|JHT00001.1| b\nKLMNPQ\n";
+    let mut source = FastaInputSource::from_bytes(fasta, config);
+    let records: Vec<FastaRecord> = (0..2)
+        .map(|_| source.next_sequence(&mut |_| Ok(())).expect("a record"))
+        .collect();
+    let id = |at: usize| &records[at].believed().unwrap().best;
+    assert!(joined_in_reports(id(0), id(1)));
+    let subjects = XmlSubjects::Records {
+        records: &records,
+        length: &|_| 6,
+        protein: true,
+        found: Default::default(),
+    };
+    assert!(!subjects.joins(0, 1) && !subjects.joins(1, 0));
+}
+
 // Line DBID N3: following lists of joined subjects, or of one subject, make one `Hit`; a list
 // without HSPs shows nothing and does not part them.
 #[test]

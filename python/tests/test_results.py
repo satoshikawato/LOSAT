@@ -463,12 +463,11 @@ def test_a_subject_without_a_row_in_the_table_has_none():
     assert subject.row is None
 
 
-def test_database_sequences_joined_but_not_copies_have_the_values_of_their_row():
+def test_database_sequences_whose_ids_match_have_a_row_each():
     # gb|AF000040.1| and gb|AF000040| of njoined follow each other in the query's hits and have
-    # Seq-align ids that NCBI BLAST+ takes for one sequence, which its table shows in one row: both
-    # have that row's values, those of NCBI BLAST+ 2.17.0 (joined.blastn of
-    # tests/fixtures/db_search/joined_rows.ncbi.txt). Outfmt 0 itself, which writes the names and
-    # the letters of the two, is refused (tests/db_search_manifest: db.id.blastn.joined.*).
+    # Seq-align ids that NCBI BLAST+ takes for one sequence. LOSAT shows two hits, each with the
+    # values that NCBI BLAST+ 2.17.0 gives it where the ids do not match (joined.blastn of
+    # tests/fixtures/db_search/joined_rows.ncbi.txt).
     search = Search("blastn")
     records = (
         Sequences.from_fasta(engine_file("seqid/fasta/qnucl.fa")),
@@ -479,7 +478,7 @@ def test_database_sequences_joined_but_not_copies_have_the_values_of_their_row()
     assert [(q_idx, s_idx) for q_idx, s_idx, *_ in rows] == [(0, 1), (0, 0)]
     for *_, row in rows:
         text = row.text()
-        assert (text.max_score, text.total_score) == ("608", "1217")
+        assert (text.max_score, text.total_score) == ("608", "608")
         assert (text.query_cover, text.e_value) == ("88%", "3e-178")
         assert round(row.percent_identity) == 93
     assert reported.reports[0].bytes == search.run(*records, outfmt="6").reports[0].bytes
@@ -487,9 +486,8 @@ def test_database_sequences_joined_but_not_copies_have_the_values_of_their_row()
     batches = search.batches(*records, subject_rows=True)
     assert [row for batch in batches for row in subject_rows(batch.queries())] == rows
     for asked in (False, True):
-        with pytest.raises(SearchError) as refusal:
-            search.run(*records, outfmt="0", subject_rows=asked)
-        assert "have Seq-align ids that NCBI BLAST+ takes for one sequence" in str(refusal.value)
+        report = search.run(*records, outfmt="0", subject_rows=asked).reports[0].bytes
+        assert report.count(b"\n>") == 2
 
 
 def test_each_round_of_psiblast_has_the_rows_of_its_hit_list():

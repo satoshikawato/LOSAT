@@ -542,7 +542,7 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:310-320 (cited at
 // `pssm::input_msa`): a `-subject` record's key is the id of its Seq-loc, which `-parse_deflines`
-// read, so records of one accession with and without its version share a PSSM row.
+// read; records of one accession with and without its version have two keys, a PSSM row each.
 #[test]
 fn a_subject_records_key_is_its_seq_align_id() {
     use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
@@ -563,11 +563,11 @@ fn a_subject_records_key_is_its_seq_align_id() {
     };
     let by_id = keys(&records);
     assert_ne!(by_id.key(0), by_id.key(1));
-    assert!(by_id.key(0).shares_row(&by_id.key(1)));
-    assert!(!by_id.key(1).shares_row(&by_id.key(2)));
+    assert_ne!(by_id.key(1), by_id.key(2));
+    assert_eq!(by_id.key(1), by_id.key(1));
     let by_index = keys(&[]);
     assert_eq!(by_index.key(1), SetKey::Index(1));
-    assert!(!by_index.key(0).shares_row(&by_index.key(1)));
+    assert_ne!(by_index.key(0), by_index.key(1));
 }
 
 // Line RG-XT item X7-2d (sweep cells `ps.msb.qs1.*`, `de.sb.two_b.sv.*`; rows `db.x7d.ps.sb.short.*`,

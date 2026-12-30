@@ -3427,35 +3427,29 @@ fn a_later_record_sets_tables_refuse_that_sets_holders_of_some_batches() {
 }
 
 // Two tabular formats that one answer writes (one throw and both prefetching: the same columns
-// with and without qcovs) where one of them refuses alone: database sequences 6 and 7 of
-// pfound_v5 (gb|DDD00004| and gb|DDD00004.1|) follow each other in query 1's hits with Seq-align
-// ids that the columns with qcovs count as one sequence (`refuse_joined_hits`; manifest row
-// db.id.blastp.joined.qcovs.6.reject), and the columns without it write them. Each format writes
+// with and without the subject's id) where one of them refuses alone: NCBI's formatters do not find
+// sequence 3 of pord_v5 by its Seq-align id gnl|BL_ORD_ID|6 (manifest row
+// db.id.blastp.ord.none.6.reject), and the columns without it write. Each format writes
 // or refuses as alone, in both orders, as the pair of two answers (outfmt 6 and 0) does (line RG
 // item X7-2h, L2-ONEANSWER; until then the one-answer path of `check_call_reports` failed the
 // whole call).
 #[test]
 fn formats_of_one_answer_write_or_refuse_as_alone() {
+    let (writes, refuses) = (("6 qseqid evalue", false), ("6 qseqid sseqid evalue", true));
     for program in ["blastp", "psiblast"] {
         let argv = [
             "losat",
             program,
             "-db",
-            "tests/db_search/ids/pfound_v5",
+            "tests/db_search/ids/pord_v5",
             "-query",
-            "tests/db_search/ids/pfound_q4.faa",
+            "tests/db_search/ids/pord_q3.faa",
             "-evalue",
             "1e-20",
         ];
-        assert_formats_as_alone(
-            &argv,
-            &[("6 qseqid evalue", false), ("6 qseqid evalue qcovs", true)],
-        );
-        assert_formats_as_alone(
-            &argv,
-            &[("6 qseqid evalue qcovs", true), ("6 qseqid evalue", false)],
-        );
-        assert_formats_as_alone(&argv, &[("6", false), ("0", true)]);
+        assert_formats_as_alone(&argv, &[writes, refuses]);
+        assert_formats_as_alone(&argv, &[refuses, writes]);
+        assert_formats_as_alone(&argv, &[writes, ("0", true)]);
     }
 }
 

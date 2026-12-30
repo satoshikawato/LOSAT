@@ -1,26 +1,32 @@
-# The description tables of NCBI BLAST+ 2.17.0 for hits that it shows in one row because their Seq-align ids match
-# (`CSeq_id::Match`), whether or not they are copies of one record. Read by tests/library_api.rs
-# (`the_rows_of_hits_joined_by_id_are_those_of_ncbis_table`), which runs the command of each section.
-# Each section: its name, `$` and the command, run in LOSAT/ with `-outfmt 0 -num_threads 1` added (2026-12-28), then the
-# `Query=` lines and the tables of the report as written; the rest of the report is left out. In `hs3-3` and `hs3-4`
-# `-sorthsps` puts HSPs of two ids that do not match next to each other, where the table starts a new row (not in
-# `hs3-3.blastn`, which stays one row).
+# The description tables of NCBI BLAST+ 2.17.0 for database sequences whose Seq-align ids match (`CSeq_id::Match`), each
+# sequence with its own row, as LOSAT shows them. Read by tests/library_api.rs
+# (`sequences_whose_ids_match_have_the_rows_of_ncbis_table_for_other_ids`), which runs the command of each section.
+# NCBI shows such sequences in one row (PD-LOSAT-NCBI-DEFECTS), so each section but `so` is its run on a copy of the
+# database (makeblastdb -parse_seqids -blastdb_version 5) in which one id is another of the same length that matches none,
+# with the id's name put back in the table: `joined` gb|AF000040| as gb|AF000050|, gb|DDD00004.1| as gb|DDD00005.1|; `m2`
+# gb|JHT00001| as gb|JHT00003|; `hs`, `hs3`, `hs3-3`, `hs3-4` gb|JHT00001.2| as gb|JHT00003.2|; `kb12i` pdb|1ABC| as
+# pdb|2XBC| (its titles are the copy's: with the database's own id NCBI's title is `Unknown`). In `so` and in the first two
+# records of `hs` the lookup of the second record's id finds the first record, and the two are one row.
+# Each section: its name, `$` and the command, run in LOSAT/ with `-outfmt 0 -num_threads 1` added (2026-12-30), then the
+# `Query=` lines and the tables of the report as written; the rest of the report is left out.
 
 [joined.blastn]
 $ blastn -db tests/db_search/ids/njoined -query tests/seqid/fasta/qnucl.fa -sorthits 0
 Query= qn1 query nucleotide one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
-AF000040.1 joined accession with a version                            608      1217   88%    3e-178  93%       
+AF000040.1 joined accession with a version                            608      608    88%    3e-178  93%       
+AF000040 joined accession without a version                           608      608    88%    3e-178  93%       
+
 
 Query= qn2 unrelated nucleotide (no hits expected)
-
 [joined.blastp]
 $ blastp -db tests/db_search/ids/pfound_v5 -query tests/db_search/ids/pfound_q4.faa -evalue 1e-20 -sorthits 0
 Query= pq4 query of pair 4
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
-DDD00004 pair four, unversioned first                                 462      918    100%   4e-172  100%      
+DDD00004 pair four, unversioned first                                 462      462    100%   4e-172  100%      
+DDD00004.1 pair four, versioned second                                456      456    100%   9e-170  99%       
 
 
 [joined.blastx]
@@ -28,7 +34,8 @@ $ blastx -db tests/db_search/ids/pfound_v5 -query tests/db_search/ids/pfound_q4.
 Query= pq4n back-translation of the query of pair 4
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
-DDD00004 pair four, unversioned first                                 462      918    100%   4e-172  100%      
+DDD00004 pair four, unversioned first                                 462      462    100%   4e-172  100%      
+DDD00004.1 pair four, versioned second                                456      456    100%   1e-169  99%       
 
 
 [joined.tblastn]
@@ -36,12 +43,15 @@ $ tblastn -db tests/db_search/ids/njoined -query tests/seqid/fasta/qprot.fa -sor
 Query= qp1 query protein one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-AF000040.1 joined accession with a version                            128      492    100%   6e-49  91%       
+AF000040.1 joined accession with a version                            128      246    100%   6e-49  91%       
+AF000040 joined accession without a version                           128      246    100%   6e-49  91%       
+
 
 Query= qp2 unrelated protein (no hits expected)
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-AF000040.1 joined accession with a version                            12.3     70.8   87%    2.2    33%       
+AF000040.1 joined accession with a version                            12.3     35.4   87%    2.2    33%       
+AF000040 joined accession without a version                           12.3     35.4   87%    2.2    33%       
 
 
 [joined.tblastx]
@@ -49,16 +59,18 @@ $ tblastx -db tests/db_search/ids/njoined -query tests/seqid/fasta/qnucl.fa -max
 Query= qn1 query nucleotide one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
-AF000040.1 joined accession with a version                            160      321    41%    4e-75  3  30%       
+AF000040.1 joined accession with a version                            160      160    41%    4e-75  3  30%       
+AF000040 joined accession without a version                           160      160    41%    4e-75  3  30%       
+
 
 Query= qn2 unrelated nucleotide (no hits expected)
-
 [joined.psiblast]
 $ psiblast -db tests/db_search/ids/pfound_v5 -query tests/db_search/ids/pfound_q4.faa -evalue 1e-20
 Query= pq4 query of pair 4
 Sequences producing significant alignments:                          (Bits)  Value
 
 DDD00004 pair four, unversioned first                                 462     4e-172
+DDD00004.1 pair four, versioned second                                456     9e-170
 
 
 [m2.blastn]
@@ -67,7 +79,8 @@ Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
 JHT00002.1 record two                                                 483      727    53%    1e-139  93%       
-JHT00001 record one                                                   483      966    34%    1e-139  93%       
+JHT00001 record one                                                   483      483    34%    1e-139  93%       
+JHT00001.1 record one again                                           483      483    34%    1e-139  93%       
 
 
 [m2.blastp]
@@ -76,7 +89,8 @@ Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      372    61%    2e-72  82%       
-JHT00001 record one                                                   216      534    47%    2e-72  82%       
+JHT00001 record one                                                   216      267    47%    2e-72  82%       
+JHT00001.1 record one again                                           216      267    47%    2e-72  82%       
 
 
 [m2.blastx]
@@ -85,7 +99,8 @@ Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      423    62%    2e-72  82%       
-JHT00001 record one                                                   216      667    57%    2e-72  82%       
+JHT00001 record one                                                   216      333    57%    2e-72  82%       
+JHT00001.1 record one again                                           216      333    57%    2e-72  82%       
 
 
 [m2.tblastn]
@@ -94,7 +109,8 @@ Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      353    61%    2e-72  82%       
-JHT00001 record one                                                   216      465    40%    2e-72  82%       
+JHT00001 record one                                                   216      232    40%    2e-72  82%       
+JHT00001.1 record one again                                           216      232    40%    2e-72  82%       
 
 
 [m2.tblastx]
@@ -103,7 +119,8 @@ Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
 JHT00002.1 record two                                                 268      2196   65%    7e-76  1  30%       
-JHT00001 record one                                                   268      3082   58%    7e-76  1  30%       
+JHT00001 record one                                                   268      1541   58%    7e-76  1  30%       
+JHT00001.1 record one again                                           268      1541   58%    7e-76  1  30%       
 
 
 [so.blastn]
@@ -151,7 +168,8 @@ $ blastn -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/nsort_q.fna
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 333      723    33%    2e-95  100%      
+JHT00001.1 record one                                                 333      583    33%    2e-95  100%      
+JHT00001.2 record one, new                                            139      139    8%     4e-37  100%      
 
 
 [hs3.blastp]
@@ -159,7 +177,8 @@ $ blastp -db tests/db_search/ids/psort_hs -query tests/db_search/ids/psort_qs.fa
 Query= psq1s query one, start
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 130      289    100%   9e-45  97%       
+JHT00001.1 record one                                                 130      231    100%   9e-45  97%       
+JHT00001.2 record one, new                                            58.2     58.2   24%    2e-16  100%      
 
 
 [hs3.blastx]
@@ -167,7 +186,8 @@ $ blastx -db tests/db_search/ids/psort_hs -query tests/db_search/ids/nsort_q.fna
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 130      289    33%    1e-44  97%       
+JHT00001.1 record one                                                 130      231    33%    1e-44  97%       
+JHT00001.2 record one, new                                            58.2     58.2   8%     2e-16  100%      
 
 
 [hs3.tblastn]
@@ -175,7 +195,8 @@ $ tblastn -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/psort_qs.f
 Query= psq1s query one, start
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 130      289    100%   1e-44  97%       
+JHT00001.1 record one                                                 130      231    100%   1e-44  97%       
+JHT00001.2 record one, new                                            58.2     58.2   24%    2e-16  100%      
 
 
 [hs3.tblastx]
@@ -183,7 +204,8 @@ $ tblastx -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/nsort_q.fn
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
-JHT00001.1 record one                                                 165      1858   33%    1e-45  1  32%       
+JHT00001.1 record one                                                 165      1491   33%    1e-45  1  32%       
+JHT00001.2 record one, new                                            69.8     366    8%     7e-17  1  33%       
 
 
 [hs3-3.blastn]
@@ -191,7 +213,8 @@ $ blastn -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/nsort_q.fna
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 333      723    33%    2e-95  100%      
+JHT00001.1 record one                                                 333      583    33%    2e-95  100%      
+JHT00001.2 record one, new                                            139      139    8%     4e-37  100%      
 
 
 [hs3-3.blastp]
@@ -199,8 +222,8 @@ $ blastp -db tests/db_search/ids/psort_hs -query tests/db_search/ids/psort_qs.fa
 Query= psq1s query one, start
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.2 record one, new                                            58.2     58.2   24%    2e-16  100%      
 JHT00001.1 record one                                                 130      231    100%   9e-45  97%       
+JHT00001.2 record one, new                                            58.2     58.2   24%    2e-16  100%      
 
 
 [hs3-3.blastx]
@@ -208,8 +231,8 @@ $ blastx -db tests/db_search/ids/psort_hs -query tests/db_search/ids/nsort_q.fna
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.2 record one, new                                            58.2     58.2   8%     2e-16  100%      
 JHT00001.1 record one                                                 130      231    33%    1e-44  97%       
+JHT00001.2 record one, new                                            58.2     58.2   8%     2e-16  100%      
 
 
 [hs3-3.tblastn]
@@ -217,8 +240,8 @@ $ tblastn -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/psort_qs.f
 Query= psq1s query one, start
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.2 record one, new                                            58.2     58.2   24%    2e-16  100%      
 JHT00001.1 record one                                                 130      231    100%   1e-44  97%       
+JHT00001.2 record one, new                                            58.2     58.2   24%    2e-16  100%      
 
 
 [hs3-3.tblastx]
@@ -226,8 +249,8 @@ $ tblastx -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/nsort_q.fn
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
-JHT00001.1 record one                                                 155      1313   33%    2e-42  1  33%       
-JHT00001.1 record one                                                 165      544    33%    1e-45  1  32%       
+JHT00001.1 record one                                                 165      1491   33%    1e-45  1  32%       
+JHT00001.2 record one, new                                            69.8     366    8%     7e-17  1  33%       
 
 
 [hs3-4.blastn]
@@ -235,8 +258,8 @@ $ blastn -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/nsort_q.fna
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 333      333    19%    2e-95  100%      
-JHT00001.2 record one, new                                            250      390    14%    2e-70  100%      
+JHT00001.1 record one                                                 333      583    33%    2e-95  100%      
+JHT00001.2 record one, new                                            139      139    8%     4e-37  100%      
 
 
 [hs3-4.blastp]
@@ -244,8 +267,8 @@ $ blastp -db tests/db_search/ids/psort_hs -query tests/db_search/ids/psort_qs.fa
 Query= psq1s query one, start
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 130      130    60%    9e-45  97%       
-JHT00001.2 record one, new                                            100      158    48%    1e-32  92%       
+JHT00001.1 record one                                                 130      231    100%   9e-45  97%       
+JHT00001.2 record one, new                                            58.2     58.2   24%    2e-16  100%      
 
 
 [hs3-4.blastx]
@@ -253,8 +276,8 @@ $ blastx -db tests/db_search/ids/psort_hs -query tests/db_search/ids/nsort_q.fna
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 130      130    20%    1e-44  97%       
-JHT00001.2 record one, new                                            100      158    16%    1e-32  92%       
+JHT00001.1 record one                                                 130      231    33%    1e-44  97%       
+JHT00001.2 record one, new                                            58.2     58.2   8%     2e-16  100%      
 
 
 [hs3-4.tblastn]
@@ -262,8 +285,8 @@ $ tblastn -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/psort_qs.f
 Query= psq1s query one, start
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 130      130    60%    1e-44  97%       
-JHT00001.2 record one, new                                            100      158    48%    1e-32  92%       
+JHT00001.1 record one                                                 130      231    100%   1e-44  97%       
+JHT00001.2 record one, new                                            58.2     58.2   24%    2e-16  100%      
 
 
 [hs3-4.tblastx]
@@ -271,8 +294,8 @@ $ tblastx -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/nsort_q.fn
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
-JHT00001.1 record one                                                 165      879    20%    1e-45  1  32%       
-JHT00001.2 record one, new                                            121      978    16%    3e-32  1  31%       
+JHT00001.1 record one                                                 165      1491   33%    1e-45  1  32%       
+JHT00001.2 record one, new                                            69.8     366    8%     7e-17  1  33%       
 
 
 [hs.blastn]
@@ -280,7 +303,8 @@ $ blastn -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/nsort_q.fna
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
-JHT00001.1 record one                                                 501      1059   47%    1e-145  100%      
+JHT00001.1 record one                                                 501      835    47%    1e-145  100%      
+JHT00001.2 record one, new                                            224      224    13%    3e-62   100%      
 
 
 [hs.blastp]
@@ -288,7 +312,8 @@ $ blastp -db tests/db_search/ids/psort_hs -query tests/db_search/ids/psort_q.faa
 Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 194      413    47%    1e-66  96%       
+JHT00001.1 record one                                                 194      326    47%    1e-66  96%       
+JHT00001.2 record one, new                                            87.4     87.4   13%    3e-25  100%      
 
 
 [hs.blastx]
@@ -296,7 +321,8 @@ $ blastx -db tests/db_search/ids/psort_hs -query tests/db_search/ids/nsort_q.fna
 Query= nsq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 194      413    47%    1e-66  96%       
+JHT00001.1 record one                                                 194      326    47%    1e-66  96%       
+JHT00001.2 record one, new                                            87.4     87.4   13%    3e-25  100%      
 
 
 [hs.tblastn]
@@ -304,7 +330,8 @@ $ tblastn -db tests/db_search/ids/nsort_hs -query tests/db_search/ids/psort_q.fa
 Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
-JHT00001.1 record one                                                 194      413    47%    1e-66  96%       
+JHT00001.1 record one                                                 194      326    47%    1e-66  96%       
+JHT00001.2 record one, new                                            87.4     87.4   13%    3e-25  100%      
 
 
 [hs.tblastx]
@@ -322,7 +349,8 @@ Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
 JHT00002.1 record two                                                 494      722    53%    5e-143  94%       
-1ABC_A record one                                                     494      988    34%    5e-143  94%       
+1ABC_A record one                                                     494      494    34%    5e-143  94%       
+1ABC record one short                                                 494      494    34%    5e-143  94%       
 
 
 [kb12i.blastp]
@@ -331,7 +359,8 @@ Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      372    61%    2e-72  82%       
-1ABC Unknown                                                          216      534    47%    1e-72  82%       
+1ABC record one short                                                 216      267    47%    1e-72  82%       
+1ABC_A record one                                                     216      267    47%    2e-72  82%       
 
 
 [kb12i.blastx]
@@ -340,7 +369,8 @@ Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      356    61%    2e-72  82%       
-1ABC Unknown                                                          216      503    47%    1e-72  82%       
+1ABC record one short                                                 216      251    47%    1e-72  82%       
+1ABC_A record one                                                     216      251    47%    2e-72  82%       
 
 
 [kb12i.tblastn]
@@ -349,7 +379,8 @@ Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      355    61%    2e-72  82%       
-1ABC_A record one                                                     216      500    40%    2e-72  82%       
+1ABC_A record one                                                     216      250    40%    2e-72  82%       
+1ABC record one short                                                 216      250    40%    1e-72  82%       
 
 
 [kb12i.tblastx]
@@ -358,5 +389,6 @@ Query= psq1 query one
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
 JHT00002.1 record two                                                 268      2025   73%    7e-76  1  30%       
-1ABC_A record one                                                     268      3022   60%    7e-76  1  30%       
+1ABC_A record one                                                     268      1511   60%    7e-76  1  30%       
+1ABC record one short                                                 268      1511   60%    7e-76  1  30%       
 

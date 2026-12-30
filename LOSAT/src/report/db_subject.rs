@@ -8987,6 +8987,22 @@ pub fn rank_own_bioseq_in_hit(
     }
 }
 
+/// The subjects of the protein database `name` of `tests/db_search/ids`, by ordinal id. In
+/// `psort_ab`, 0 and 3 are copies of one record; in `psort_m2`, 0 (`gb|JHT00001|`) and 2
+/// (`gb|JHT00001.1|`) are two sequences whose ids match. Others stand between them.
+#[cfg(test)]
+pub fn subjects_of_test_db(name: &str) -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/db_search/ids")
+        .join(name);
+    let db =
+        crate::seqdb::SeqDb::open(base.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap();
+    (0..db.num_seqs())
+        .map(|ordinal| ParsedSubject::new(db.defline_set(ordinal).unwrap()).unwrap())
+        .map(|subject| Some(std::sync::Arc::new(subject)))
+        .collect()
+}
+
 /// Subjects 0 and 1 for the tests of each program's `pairwise_read_order`: the `-subject`
 /// records `emb||LOCUSY x` and `gb||LOCUSY y` read with `-parse_deflines` (one name under two
 /// types), whose Seq-align ids match and which the writer shows as two hits (`joins_in_hit`).

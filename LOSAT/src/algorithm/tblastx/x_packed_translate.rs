@@ -9,8 +9,8 @@
 //! `x_phase_residues` writes the codons of one phase on both strands, `x_phase_one` those of one
 //! strand: 32 codons at a time with AVX2 (`LOSAT_X_TBNXLATESIMD`), 16 at a time with 128 bits where
 //! AVX2 does not run (`LOSAT_X_TBNXLATE128`: wasm32 simd128, and x86-64 with SSSE3 and SSE4.1; on
-//! aarch64 64 at a time, `x_packed_translate_neon.rs`), elsewhere eight at a time from one word. The bytes may start at any byte of a sequence and go on
-//! past the codons asked for.
+//! aarch64 64 at a time, `x_packed_translate_neon.rs`), elsewhere eight at a time from one word. The
+//! bytes may start at any byte of a sequence and go on past the codons asked for.
 
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
@@ -234,8 +234,8 @@ fn x_avx2_available() -> bool {
 // No NCBI counterpart: reads LOSAT_X_TBNXLATE128 once; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNXLATE128): 0 = off, 1 = the 128-bit loop where the AVX2 loop does not
 /// run (wasm32 simd128; aarch64; x86-64 with SSSE3 and SSE4.1 but without AVX2), 2 = the 128-bit
-/// loop on any x86-64 CPU with SSSE3 and SSE4.1, AVX2 or not (diagnostic: the tests run it end to end). A
-/// switch of the strict set, on unless it is `0`.
+/// loop on any x86-64 CPU with SSSE3 and SSE4.1, AVX2 or not (diagnostic: the tests run it end to
+/// end). A switch of the strict set, on unless it is `0`.
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128"),

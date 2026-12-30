@@ -333,7 +333,7 @@ their variables mean
   e-value mode); `REDOCONTAINIDX` only where
   one query's list of kept alignments in a composition-based redo reaches 32; `TBNXLATESIMD` only
   on a packed subject (tblastn `TBNSTORE`: `-subject`, the plans of `run_local`'s letters; `-db`; tblastx `TBXPACKXLATE`)
-  and with AVX2; `TBXPACKXLATE` only on a tblastx subject of 2-bit bases (`-subject`, `-db`) and with `TBXFRAMEPAR`; `TBNXLATE128`
+  and with AVX2 (aarch64: with `TBNXLATE128`'s loop); `TBXPACKXLATE` only on a tblastx subject of 2-bit bases (`-subject`, `-db`) and with `TBXFRAMEPAR`; `TBNXLATE128`
   only where `TBNXLATESIMD`'s AVX2 loop does not run (`=2`: in its place); `BPSUBJRUN` acts only in the parallel `-subject` loop of blastp (2 or
   more threads, several subjects); `BPDIAG` batches only with AVX2 and POPCNT, or with `BPCELL128` on wasm32 simd128 and with SSSE3, SSE4.1 and
   POPCNT (else the per-hit loop); `BPDEFER` acts only
@@ -806,6 +806,7 @@ What runs per target:
   without AVX2.
 - aarch64: the NEON X-drop DP (the two-register `DPNEON2` kernels, the `DPW128` kernels where
   they decline; no 256-bit AVX2 kernel), the lookup fill in batches (`LOSAT_X_MBFILL`) as on wasm32;
+  the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
@@ -7773,6 +7774,14 @@ Scheduling (each value computed by one thread with the original function; order 
   command, dev against the switch in rotating rounds, the same output): a 411-residue human protein
   x the human genome `-db` at one thread 25.05 -> 21.98 s (0.88, 5 of 5 rounds faster); a bacterial
   proteome x its genome with `-subject` (no packed store, so no change) 7.65 -> 7.69 s (1.00).
+  aarch64 (since perf/spd-arm-xlate, 2026-12-30) has its own form of the two loops, 64 codons a step
+  (`tblastx/x_packed_translate_neon.rs`): `ld3` puts the first, second and third bytes of 16 groups of four
+  codons in three registers, shifts make the four codon indexes, `tbl` over four registers reads the table of
+  64 residues with one instruction, and `st4` writes the four codons of each group side by side. Before, the word
+  loop ran there. Linux arm64 runners, one core, against dev, reports equal, `=0` x0.99-1.01 (Neoverse-N2; V3
+  in brackets): one protein x the fly genome x0.83 (x0.85), 4 proteins x0.94 (x0.96), 16 proteins x0.97 (x0.98), one
+  E. coli protein x EDL933 x0.93 (x0.93), the same with Sakai as `-subject` x0.94 (x0.94); tblastx of 1.5 kb x the fly
+  genome x0.97-0.98, x EDL933 x0.98-0.99.
   Native x86-64 with AVX2: instructions x1.00000, cycles 1.01 [0.99-1.01] (noise).
 - `LOSAT_X_TBXSCANBF=1` TBLASTX (speed; in the strict set since 2026-10-17, on by default; `=0` turns
   it off; `tblastx/x_scan_bf.rs`): the lookup scans of the unit path

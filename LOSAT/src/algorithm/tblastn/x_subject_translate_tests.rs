@@ -519,8 +519,8 @@ fn x_packed_frames_read_from_the_bytes_are_the_frames_of_the_codes() {
 }
 
 // No NCBI counterpart: test of LOSAT_X_TBNXLATE128's loops (wasm32 simd128, the x86-64
-// SSSE3 / SSE4.1 build of the same code, and aarch64's loops): for every phase of every length from 0 to 400 bases
-// and five long ones, and three genetic codes, the residues the 128-bit loops write are those
+// SSSE3 / SSE4.1 build of the same code, and aarch64's loops): for every phase of every length
+// from 0 to 400 bases and five long ones, and three genetic codes, the residues the 128-bit loops write are those
 // of the word loop (`simd` false): every codon below the count they return, and the `phase`
 // codons after it when the count is not 0 (their groups start at codon `phase`), and no
 // other byte.
@@ -615,8 +615,8 @@ fn x_w128_loops_write_the_residues_of_the_word_loop() {
 }
 
 // No NCBI counterpart: test of LOSAT_X_TBNXLATE128's loops with hand-made codons: 4,096
-// codons in which every codon index (0..64) stands at every one of the 16 (aarch64: 64) places of a step,
-// rotated by 0 to 40 codons and followed by 40 to 80 more (the end of the groups), after 0,
+// codons in which every codon index (0..64) stands at every one of the 16 (aarch64: 64) places
+// of a step, rotated by 0 to 40 codons and followed by 40 to 80 more (the end of the groups), after 0,
 // 1 or 2 other bases (each phase within a byte), for every genetic code: codon `j` of the
 // plus strand is `forward[index]` at `1 + j`, of the minus strand `reverse[index]` at
 // `codons - j`, for every codon the loops count, and they count the 4,096.

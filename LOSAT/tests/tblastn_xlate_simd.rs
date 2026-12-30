@@ -9,8 +9,8 @@
 //! it acts on packed subjects (`LOSAT_X_TBNSTORE`, here `-subject`) and only where the CPU has
 //! AVX2. Where the AVX2 loop does not run, `LOSAT_X_TBNXLATE128` reads 16 codons at a time with
 //! a 128-bit loop (wasm32 simd128, x86-64 SSSE3 and SSE4.1; on aarch64 64 at a time; `=2` takes it
-//! in place of AVX2, as the last test does). These tests compare the reports and read the `[X_STATS] TBNXLATESIMD
-//! codons_vector= codons_scalar=` line (`LOSAT_X_STATS=1`), which counts the codons of either
+//! in place of AVX2, as the last test does). These tests compare the reports and read the
+//! `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=` line (`LOSAT_X_STATS=1`), which counts the codons of either
 //! vector loop.
 //!
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` and all 115 of them; the
@@ -145,7 +145,8 @@ fn the_switch_acts_on_packed_subjects_only() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596 (above). `LOSAT_X_TBNXLATE128`'s
 // 128-bit loop (the loop of the wasm32 build, here its x86-64 SSSE3 / SSE4.1 build, taken with `=2`
 // in place of AVX2) gives the report of the word loop (`LOSAT_X_TBNXLATESIMD=0`) at one and four
-// threads, and reads codons where the CPU has SSSE3 and SSE4.1; on aarch64 `=2` is the default loop.
+// threads, and reads codons where the CPU has SSSE3 and SSE4.1; on aarch64 `=2` is the
+// default loop.
 #[test]
 fn the_128_bit_loop_gives_the_same_report() {
     for query in queries() {

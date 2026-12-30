@@ -1,4 +1,5 @@
-//! The 128-bit loops of `x_packed_translate.rs` (`LOSAT_X_TBNXLATE128`) on aarch64, 64 codons a step.
+//! The 128-bit loops of `x_packed_translate.rs` (`LOSAT_X_TBNXLATE128`) on aarch64: 64
+//! codons a step.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:584-596
 //! NCBI's fast loop reads three bytes for four codons, and so does each lane here: `ld3` puts the

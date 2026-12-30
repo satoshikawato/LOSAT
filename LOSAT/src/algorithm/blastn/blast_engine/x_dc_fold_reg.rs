@@ -46,8 +46,8 @@ use std::sync::atomic::Ordering;
 /// same seeds rejected (`counts.skipped`), the same hits pushed to `ungapped_hits` (and with `PT`
 /// their keys to `out`), the same inserts into the map in the same order. `TOW`: `type_of_word`
 /// returns at once (LOSAT_X_FOLDLEAN with equal word lengths), else it is called for every seed.
-/// Not inlined: one call per strip or piece (on one thread one per 4,096 seeds and one at a strip's
-/// end, `FoldedList`), and its own frame keeps the map's fields in registers.
+/// Not inlined: one call per strip or piece (on one thread one per 4,096 seeds and one at the
+/// chunk's end, `FoldedList`), and its own frame keeps the map's fields in registers.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(super) fn fold_two_hit_reg<const PT: bool, const TOW: bool>(

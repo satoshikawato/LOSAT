@@ -1784,8 +1784,8 @@ Rebuilding less:
   subject searched as a task of the pool; nothing while
   `LOSAT_X_PAIRPARDISC` / `LOSAT_X_PAIRPARDISCARR` is `0`) the seed stages of `LOSAT_X_PAIRPARDISC` (diagonal hash) and
   `LOSAT_X_PAIRPARDISCARR` (diagonal array) also run on one thread: a chunk in their scope (masked or not, `scan_range` 0, no
-  debug or trace) is scanned in their strips on this thread and folded in strip order, as the runs of their shadows
-  without a pool already were (`blastn/blast_engine/x_pair_seed_disc.rs`); megablast given `-template_type` (a
+  debug or trace) is scanned and folded on this thread, since #2552 each scan range as one strip with one fold per 4,096
+  seeds and one at the end (`run_ranges_alone`; before, in the strips of two or more threads) (`blastn/blast_engine/x_pair_seed_disc.rs`); megablast given `-template_type` (a
   discontiguous table) takes them too. Before, such a chunk took the reference fold (`extend_offset_pairs`), which
   keeps neither the memo of `LOSAT_X_DIAGLV2` nor the lean folds of `LOSAT_X_FOLDLEAN` (it reads the CSR table of
   `LOSAT_X_DCCSR` as the stage does). Exact for the stages' reason: the owner folds every
@@ -5310,7 +5310,9 @@ Scheduling (each value computed by one thread with the original function; order 
   and `LOSAT_X_SEEDPIECE`'s pieces; in the strict set from the pull request that added it, 2026-11-26, for the CSR
   alone, and since #2552 for every form: `LOSAT_X_DCEMITHOIST=0` turns it off) scans a strip in blocks of
   64 words (`blast_engine/x_dc_emit.rs`). The words come in groups, the four (eight with both templates) that end in
-  one byte of the subject, their cells computed for 16 bytes at a time (`disc_lookup::disc_scan_groups`). One test per
+  one byte of the subject, their cells computed for four bytes at a time (`disc_lookup::disc_scan_groups`, one instance
+  per template or pair, chosen once per strip), so a subject of 24 letters makes one step. The buffers are made where a
+  strip first has a word with its presence bit, so most strips of a few letters fill none. One test per
   group asks whether any of its words has its presence bit; if so, all of them are written to a buffer, each with its
   place and cell, and their bits move the buffer's end without a further branch. So a group without a hit costs one
   branch that is predicted (a few short queries, where nearly every group is one), and a group with hits none per
@@ -5330,9 +5332,9 @@ Scheduling (each value computed by one thread with the original function; order 
   Tests: `x_dc_emit_tests.rs` compares the block scan's seeds, in order, and a piece's stops with those of `=0`'s scan
   on chains and on CSR tables, for every template, one and both, words of 11 and 12 letters, masked queries and
   subjects, a query exactly as long as the template, strips of 0 to 200 words around one and two blocks, pieces of 1 to
-  1,000 seeds, strips that start and end at each place of a byte (inside one group too), a group's only word at each
-  place, and scan ranges that end past the subject's letters; `disc_lookup_tests.rs` compares the groups with the
-  scan's words for every template; `LOSAT/tests/blastn_dc_emit_hoist.rs` compares
+  1,000 seeds, strips of up to 20 groups, strips that start and end at each place of a byte (inside one group too), a
+  group's only word at each place, and scan ranges that end past the subject's letters; `disc_lookup_tests.rs` compares the groups with the
+  scan's words for every template, on ranges of 0 to 21 groups; `LOSAT/tests/blastn_dc_emit_hoist.rs` compares
   whole reports and `strips=` with `=0`'s on a CSR table and on chains of one and two templates at 1 and 4 threads.
   Evidence (2026-12-28 and 2026-12-29, workstation; every output equal between the arms, and NCBI's in the first two
   sets). 16 threads, node 1, medians of 5 rounds, the seed stage with the word-by-word scan against the blocks (NCBI

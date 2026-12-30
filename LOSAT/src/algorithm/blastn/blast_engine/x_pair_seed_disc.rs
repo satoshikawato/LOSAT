@@ -33,7 +33,7 @@
 //! trace or window diagnostics. The threads of the stage: those of the pool when the subject's
 //! owner searches it by itself on a pool of two threads or more (one subject, or several one at a
 //! time under LOSAT_X_BNFEWSUBJ); otherwise, with LOSAT_X_BNDCONE, the thread the chunk is on
-//! alone, which scans and folds the strips in order: a search on one thread, or a subject or
+//! alone, which scans each range as one strip and folds as it goes (`run_ranges_alone`): a search on one thread, or a subject or
 //! chunk that is itself a task of the pool, one of many (`Inputs::one_subject_owner` false; its
 //! stage starts no task and waits for none). A masked subject is scanned in its `seq_ranges` as the reference
 //! scans it, the words of each range with that range's `s_range`. A contiguous table in
@@ -123,8 +123,8 @@ fn seed_lean_on() -> bool {
 /// No NCBI counterpart: reads LOSAT_X_BNDCONE once (a strict-set switch since 2026-10-24: on unless
 /// it is `0`). With it a chunk in the scope of either stage (`in_scope`, `in_scope_array`) that
 /// has no pool of its own (a search on one thread, or a subject or chunk that is a task of the
-/// pool) runs the stage on this thread: its strips are scanned and
-/// folded in order. The owner folds the pairs in
+/// pool) runs the stage on this thread: its scan ranges are scanned and
+/// folded in order (`run_ranges_alone`). The owner folds the pairs in
 /// the reference order with the reference statements whatever the number of threads (module
 /// comment), so it does not change any value NCBI computes.
 fn one_thread_on() -> bool {

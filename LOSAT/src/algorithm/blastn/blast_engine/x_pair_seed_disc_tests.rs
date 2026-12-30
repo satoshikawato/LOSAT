@@ -43,6 +43,10 @@ type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
 
 /// The strips of a stage: each scan range is one on one thread (`run_ranges_alone`), and is cut
 /// into more on two threads or more.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 fn assert_strips(x: &Inputs<'_>, disc: &DiscTemplates, threads: usize, strips: usize, at: &str) {
     let t = disc.template_length;
     let (ranges, masked) = (x.subject_seq_ranges, x.subject_masked);

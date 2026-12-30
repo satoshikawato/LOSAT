@@ -4288,6 +4288,7 @@ fn epilog_held_loads(
         (held.run, &call),
     );
     let others_made = held.made_first.then_some(program);
+    database.refuse_other_query(&loads)?;
     let records = database.check_held_in(&call.held_in, &loads, others_made, making)?;
     let failure = loads.held_failure().cloned();
     Ok((call, loads, failure, records))

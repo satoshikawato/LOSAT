@@ -7709,16 +7709,20 @@ fn held_report_maker(
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-368
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-264
 /// LOSAT's refusals of the call's XML2 and JSON reports, which NCBI makes after it dropped the
-/// call's queries: `refuse_dropped_loads` of the call's loads (`loads`), then, where such a query
-/// is dropped (`dropped`), `refuse_dropped_hits`.
+/// call's queries: `refuse_dropped_loads` of the call's loads and `refuse_other_query` of its
+/// walks (`prefetched`), then, where such a query is dropped (`dropped`), `refuse_dropped_hits`.
 fn refuse_dropped(
     prep: &report_prep::ReportPrep<'_, '_>,
-    loads: &[(std::ops::Range<usize>, Vec<usize>)],
+    prefetched: &report_prep::ReportedPrefetch,
     dropped: bool,
 ) -> Result<()> {
     let titles = prep.listed_titles.as_ref();
+    let loads = &prefetched.dropped_loads;
     let ends_batch = prep.reports.scope_records.is_none();
     refuse_dropped_loads(prep.args, prep.database, titles, loads, ends_batch)?;
+    if let Some(database) = prep.database {
+        (prefetched.walks.iter()).try_for_each(|walk| database.refuse_other_query(walk))?;
+    }
     match titles {
         Some(titles) if dropped => refuse_dropped_hits(
             titles,
@@ -15873,7 +15877,7 @@ fn prefetch_call<'a>(
     // line alone does (line RG item X7-2h, review RV2H-1 A3).
     let (xml2_live, _) = live_reports(&requested_formats, &outputs.formats);
     let dropped_refusal = match xml2_live {
-        true => refuse_dropped(&prep, &prefetched.dropped_loads, dropped).err(),
+        true => refuse_dropped(&prep, &prefetched, dropped).err(),
         false => None,
     };
     report_prep::refuse_unreportable(

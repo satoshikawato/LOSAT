@@ -592,6 +592,24 @@ impl BlastpDatabase {
         self.taxdb.take_walk(record, walk);
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+    /// LOSAT's refusal of a held report that the walk `loads` makes after NCBI dropped its query,
+    /// where NCBI's places give another sequence for the query's Seq-id than the lookup
+    /// (`MadeLoads::query_other`): one that a load of the batch holds by that id's handle, which
+    /// `refuse_dropped_loads` refuses first by its OID, or by an id that matches it weakly.
+    pub(super) fn refuse_other_query(&self, loads: &HitLoads) -> Result<()> {
+        let other = |made| loads.made_loads(made).is_some_and(|made| made.query_other);
+        anyhow::ensure!(
+            !loads.made().iter().any(other),
+            "-outfmt 13 to 16: NCBI BLAST+ makes the report after it dropped the report's query \
+             from its scope, which then holds, for the query's Seq-id, another database sequence \
+             than the database's lookup gives, and shows that sequence for the query; this is not \
+             supported by LOSAT's {}",
+            self.program
+        );
+        Ok(())
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410 (cited at
     // `report::db_subject::HitLoads::make_held`: the `Hit`s load in order until a throw fails
     // the report)
@@ -633,18 +651,6 @@ impl BlastpDatabase {
         use crate::report::db_subject::HeldHitCheck;
         let mut records = Vec::new();
         for made in loads.made() {
-            if loads
-                .made_loads(made)
-                .is_some_and(|loads| loads.query_other)
-            {
-                anyhow::bail!(
-                    "-outfmt 13 to 16: NCBI BLAST+ makes the report after it dropped the report's \
-                     query from its scope, which then holds, for the query's Seq-id, another \
-                     database sequence than the database's lookup gives, and shows that sequence \
-                     for the query; this is not supported by LOSAT's {}",
-                    self.program
-                );
-            }
             if let Some(program) = others_made.filter(|_| made.failure().is_some()) {
                 anyhow::bail!(
                     "-outfmt 13 to 16 with -show_domain_hits where a domain database sequence's \

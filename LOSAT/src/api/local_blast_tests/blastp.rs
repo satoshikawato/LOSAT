@@ -3708,7 +3708,10 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
 // one call each format writes or refuses as its command line alone, in any order: the call where
 // the refused formats fail alone writes outfmt 5, that of a query after the refused one too, and
 // the call where every format fails the call fails with the first refused format's alone error
-// (line RG item X7-2h, review RV2H-1 A3; until then that refusal failed the whole call).
+// (line RG item X7-2h, review RV2H-1 A3; until then that refusal failed the whole call). So too
+// where the call itself walks the held report's loads (row `db.x72c.ps.f1c_m1a.f15`), and where a
+// loaded sequence's id matches the query's weakly (`refuse_other_query`: the query `gb|ZZZ00001|`
+// and `gb|ZZZ00001.1|` in the second line of `kk`'s second sequence).
 #[test]
 fn psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alone() {
     let one = "tests/db_search/x72c/ab_lcl_q.faa";
@@ -3717,13 +3720,33 @@ fn psiblasts_refusal_of_a_dropped_querys_loads_is_its_xml2_and_json_formats_alon
     records.extend_from_slice(b"\n>lcl|zz next q\nKTPAIRLLDKAKIPYELH\n");
     let two = TempFasta(temp_path("dropped_query_then_another.fa"));
     std::fs::write(&two.0, records).expect("write the two queries");
-    for query in [one, two.0.to_str().expect("a UTF-8 path")] {
+    let two = two.0.to_str().expect("a UTF-8 path");
+    let weak = TempFasta(temp_path("dropped_query_weakly_held.fa"));
+    let letters = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/d63pj/q.faa"),
+    )
+    .expect("the letters");
+    let lines: Vec<&str> = letters.lines().skip(1).collect();
+    let records = format!(
+        ">gb|ZZZ00001| q\n{}\n>later\n{}\n",
+        lines[..2].concat(),
+        lines[2..4].concat()
+    );
+    std::fs::write(&weak.0, records).expect("write the weakly held query");
+    let weak = weak.0.to_str().expect("a UTF-8 path");
+    let held = "tests/db_search/d63pj/held/k1 tests/db_search/d63pj/held/kk";
+    for (db, query) in [
+        ("tests/db_search/x72c/m1b", one),
+        ("tests/db_search/x72c/m1b", two),
+        ("tests/db_search/x72c/m1a", one),
+        (held, weak),
+    ] {
         for rounds in ["1", "2"] {
             let argv = [
                 "losat",
                 "psiblast",
                 "-db",
-                "tests/db_search/x72c/m1b",
+                db,
                 "-query",
                 query,
                 "-parse_deflines",

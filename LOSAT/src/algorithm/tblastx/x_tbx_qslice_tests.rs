@@ -496,8 +496,8 @@ fn scan_by(
 }
 
 // No NCBI counterpart: the claim of `XScratch::table`. One scratch kept over a run of random units
-// (frame, group, chunk start and length down to less than a word, masked and unmasked tables, every
-// hit loop) gives each unit the init HSPs, in their order, and the cells of a fresh scratch; every
+// (frame, group, chunk start and length down to less than a word, window, masked and unmasked tables,
+// every hit loop) gives each unit the init HSPs, in their order, and the cells of a fresh scratch; every
 // other case starts near the limit of the offset, so that `table` clears the cells on the way.
 // Control: a kept table whose offset does not grow gives other lists, so the units do meet the
 // cells that others left.
@@ -554,7 +554,8 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             extents: x_group_extents(&contexts, X_MAX_GROUPS),
             ctx_of: x_ctx_table(&lookup, true),
         };
-        let window = [40, 3 + BATCH as i32, 64][case / 2];
+        let windows = [40, 3 + BATCH as i32, 64];
+        let window = windows[case / 2];
         let inp = XSubject {
             s_frames_preliminary: &s_frames,
             s_frames: &s_frames,
@@ -576,6 +577,9 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
         let mut not_grown = XScratch::new(false);
         let mut resets = 0usize;
         for step in 0..120 {
+            // A thread's next search may have another window.
+            let window = windows[(case / 2 + step) % 3];
+            let inp = XSubject { window, ..inp };
             let g = rng.below(pp.groups.len() as u64) as usize;
             if pp.groups[g].lookup.longest_chain <= 0 {
                 continue;
@@ -607,9 +611,9 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             let form = rng.below(LOOPS as u64) as usize;
             let mut fresh = XScratch::new(false);
             let want = scan_by(&pp, form, &unit, &inp, &mut fresh);
-            let before = kept.next_offset;
+            let before = kept.table_end;
             let got = scan_by(&pp, form, &unit, &inp, &mut kept);
-            resets += usize::from(kept.next_offset < before);
+            resets += usize::from(kept.table_end < before);
             assert_eq!(got, want, "case {case} step {step} form {form}: records");
             if length >= 3 {
                 assert_eq!(
@@ -618,18 +622,18 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
                     "case {case} step {step} form {form}: table"
                 );
             } else {
-                assert_eq!(kept.next_offset, before, "a chunk without a word");
+                assert_eq!(kept.table_end, before, "a chunk without a word");
             }
             saved += want.len();
             by_form[form] += want.len();
-            not_grown.next_offset = window;
+            not_grown.table_end = 0;
             let stale = scan_by(&pp, 0, &unit, &inp, &mut not_grown);
             let plain = scan_by(&pp, 0, &unit, &inp, &mut XScratch::new(false));
             control_differs += usize::from(stale != plain);
         }
         // Cleared on the way in the cases near the limit only.
         assert_eq!(resets > 0, near_limit, "case {case}: {resets} resets");
-        assert!(resets <= 1 && kept.next_offset < i32::MAX / 8);
+        assert!(resets <= 1 && kept.table_end < i32::MAX / 8);
     }
     assert!(saved > 1_000, "saved {saved}");
     assert!(by_form.iter().all(|&n| n > 0), "saved by loop {by_form:?}");

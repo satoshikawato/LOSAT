@@ -282,7 +282,7 @@ fn masked_reference<M: TbxScore>(
 impl XScratch {
     /// A scratch as units before leave it, for units of `groups` on chunks of up to `longest`
     /// letters: a table wide enough for each, whose cells hold any value that `table` allows them
-    /// (many the highest one, the next `diag_offset` minus the window). With `near_limit` one to
+    /// (many the highest one, `table_end`). With `near_limit` one to
     /// eight of the longest chunks fit before `table` clears the cells.
     pub(super) fn x_used(
         groups: &[XGroup],
@@ -300,7 +300,7 @@ impl XScratch {
         };
         let most = (offset - window) as u32;
         let mut scratch = Self::new(false);
-        scratch.next_offset = offset;
+        scratch.table_end = offset - window;
         scratch.diag = vec![DiagStruct::default(); cells];
         for cell in &mut scratch.diag {
             let last_hit = match random() % 3 {
@@ -320,7 +320,7 @@ impl XScratch {
     /// `last_hit` less the unit's `diag_offset`, None where a cell only holds what the units
     /// before it left, up to the last cell the unit wrote. Equal for a fresh and a used table.
     pub(super) fn x_left(&self, chunk_len: usize, window: i32) -> Vec<Option<(bool, i32)>> {
-        let offset = self.next_offset - chunk_len as i32 - window;
+        let offset = self.table_end - chunk_len as i32;
         let mut left: Vec<Option<(bool, i32)>> = self
             .diag
             .iter()

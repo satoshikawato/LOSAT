@@ -52,6 +52,7 @@ import ParameterField from './ParameterField.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
 import RegionPicker from './RegionPicker.vue';
 import SourceCard from './SourceCard.vue';
+import { strategyInputText } from './strategy-input';
 import { holdFocus, rowControl, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ draft: SearchDraft; state: DraftState; role: InputRole; subjectDatabase: SubjectDatabase }>();
@@ -219,6 +220,8 @@ const region = computed(() => {
 });
 
 /** Whether this panel is showing the local BLAST database picker (`-db`) instead of FASTA inputs. */
+/** What the search takes from its search strategy file for the role, or searches in its place (`state` for its changes). */
+const strategyInput = computed(() => (props.state.supply === undefined ? undefined : strategyInputText(props.draft, props.role)));
 const isDatabase = computed(() => props.role === 'subject' && props.state.subjectSource === 'database');
 /** Query input sources supported by the current program (`fasta`, plus `msa`/`pssm` for psiblast, `pssm` for tblastn). */
 const querySources = computed(() => (props.role === 'query' ? querySourcesOf(props.state.program) : []));
@@ -501,6 +504,8 @@ function onDrop(event: DragEvent): void {
         Database <span class="flag">-db</span>
       </label>
     </div>
+
+    <p v-if="strategyInput !== undefined" class="note" role="status" :data-testid="`${role}-strategy`">{{ strategyInput }}</p>
 
     <template v-if="isQueryFile">
       <div class="subject-db-block" data-testid="query-file-block">

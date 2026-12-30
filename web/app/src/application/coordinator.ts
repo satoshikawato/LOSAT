@@ -21,6 +21,7 @@ import {
   type DirectoryFile,
   type FastaReader,
   type PrintedKind,
+  type InputRole,
   type ProgramId,
   runFileOption,
   type RunFile,
@@ -187,6 +188,11 @@ export interface SearchRequest {
   readonly conffile?: File;
   /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
   readonly strategy?: File;
+  /**
+   * The inputs of `query`, `subject` or `database` that `strategy` supplies (`EngineGateway.strategyInputs`): the argv does not
+   * name them, and the engine reads them from the file.
+   */
+  readonly supplied?: readonly InputRole[];
 }
 
 export interface ToolDirectoryFile {
@@ -761,6 +767,7 @@ export class Coordinator {
             ? { queryFile: { flag: request.queryFile.flag, name: request.queryFile.name } }
             : { queryName: 'query.fa' }),
           ...(request.database !== undefined ? { databaseName: request.database.name } : { subjectName: 'subject.fa' }),
+          ...(request.supplied === undefined ? {} : { supplied: request.supplied }),
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
@@ -786,6 +793,7 @@ export class Coordinator {
             ? { queryFile: { flag: request.queryFile.flag, name: request.queryFile.name } }
             : { queryName }),
           ...(request.database !== undefined ? { databaseName: request.database.name } : { subjectName }),
+          ...(request.supplied === undefined ? {} : { supplied: request.supplied }),
           parameters: request.parameters,
           extra: request.extra ?? [],
         });

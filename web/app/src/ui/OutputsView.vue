@@ -14,6 +14,7 @@
 // version in place of a search has that text as its one output, "Help" or "Version" (PrintedText; line WQA's D14, 2026-11-20).
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { runFileOption, type ToolDescription } from 'losat/domain';
+import { argvParts } from '../domain/argv';
 import { searchedProgram } from '../domain/run';
 import { formatCommand, madeFormat, outfmtsOfRun, runCommandInputs, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
 import { formatChoices } from '../application/format-choices';
@@ -215,7 +216,8 @@ const reader = new OutputReader(props.coordinator);
 const madeInputs = computed(() =>
   (['query', 'subject'] as const).flatMap((role) => {
     const input = props.run.snapshot[role];
-    return input.from !== undefined ? [{ role, name: input.name, from: fromText(input.from) }] : [];
+    // The command does not name an input that the search strategy file supplies.
+    return input.from !== undefined && argvParts(props.run.snapshot.argv)[role] !== undefined ? [{ role, name: input.name, from: fromText(input.from) }] : [];
   }),
 );
 const inputSaver = new OutputSaver(props.coordinator);

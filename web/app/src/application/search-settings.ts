@@ -3,6 +3,8 @@
 // search; what the form could not take is said with the reason.
 import { failureText, type InputRole } from 'losat/domain';
 import { isUnavailable } from 'losat/ports';
+import { argvParts } from '../domain/argv';
+import { DB_FLAG } from '../domain/blast-db';
 import { leftOutIds } from '../domain/input-parts';
 import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
 import {
@@ -13,8 +15,10 @@ import {
   settingsOfArgv,
   tooLarge,
   writeSettings,
+  type SearchSettings,
   type SettingsRead,
 } from '../domain/settings-file';
+import { seqdbNameList } from '../domain/list-flags';
 import type { Downloader } from '../ports/download';
 import type { RunView } from './coordinator';
 import type { CountsLoader } from './counts';
@@ -67,6 +71,13 @@ export interface SearchSettingsDeps {
   readonly maxThreads: () => number;
   /** The downloads of WindowMasker counts: the settings leave one that runs alone, or the message says that they stopped it. */
   readonly counts: Pick<CountsLoader, 'downloading' | 'savedPart'>;
+}
+
+/** The settings of a run; a database that its search strategy file named, which the argv does not name, is the form's as one of `-db` is. */
+function settingsOfRun({ program, argv, database, requestedThreads }: RunSnapshot): SearchSettings {
+  const settings = settingsOfArgv(program, argv, requestedThreads);
+  if (database === undefined || argvParts(argv).subject !== undefined) return settings;
+  return { ...settings, options: [DB_FLAG, seqdbNameList(DB_FLAG, [database.name]), ...settings.options] };
 }
 
 export class SearchSettingsFiles {
@@ -140,7 +151,7 @@ export class SearchSettingsFiles {
     }
     let stopped: number | undefined;
     const work = this.work('run', failed, async () => {
-      const applied = await this.deps.draft.applySettings(settingsOfArgv(run.program, run.argv, run.requestedThreads), {
+      const applied = await this.deps.draft.applySettings(settingsOfRun(run), {
         ...this.applyOptions(),
         run,
         inputs,

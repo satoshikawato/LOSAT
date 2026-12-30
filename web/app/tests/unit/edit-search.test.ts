@@ -465,7 +465,7 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(form.remembered.subject).toBeUndefined();
   });
 
-  it('keeps the search strategy file of the run, and asks for it where the form has another', async () => {
+  it('keeps the search strategy file of the run, and puts it back where the form has another', async () => {
     // The engine's words of a file that it is not given (run-start.spec.ts).
     const missing = 'Argument "import_search_strategy". File is not accessible:  `s.asn\'';
     const { form } = await searched({
@@ -486,11 +486,8 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     form.draft.setStrategy(new File(['another strategy'], 'chosen.asn'));
     await form.draft.idle();
     await form.files.edit(run!);
-    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-import_search_strategy s.asn (choose the file)'] });
-    expect(form.draft.state.get().extra.blastn).toBe('-import_search_strategy s.asn');
-    expect(form.draft.state.get().strategies.blastn).toBeUndefined();
-    expect(await refused(form)).toBe(missing);
-    form.draft.setStrategy(new File(['Blast4-request'], 'chosen.asn'));
+    expect(message(form)).toBeUndefined();
+    expect(form.draft.state.get().strategies.blastn?.name).toBe('chosen.asn');
     await searchesAs(form, run!);
   });
 

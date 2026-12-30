@@ -41,7 +41,7 @@ use crate::seqid::mask_handle::{
     handle_tree, mask_handle_key, pdb_stored, pdb_str_key, textseq_pack_prefix, unpacked_accession,
     GiimTree, TreeHandle, UnpackedAccessions,
 };
-use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
+use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, TextseqId};
 use crate::seqid::relation::weak_match_ends;
 
 pub(super) fn as_choice(val: &Value) -> Option<(usize, &Value)> {

@@ -3,6 +3,7 @@
 //! feature lookups walk sequence maps.
 
 use super::*;
+use crate::seqid::model::PdbSeqId;
 
 /// Two Local Seq-ids whose FxHashes are equal (rustc-hash 2.1.3): the interner keeps each once and
 /// finds both again through the chain of entries with that hash.

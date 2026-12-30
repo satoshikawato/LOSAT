@@ -424,8 +424,9 @@ export class NetworkLog {
 
   private event(request: Request): void {
     const url = request.url();
-    // Read from the browser's own memory: nothing is sent.
-    if (/^(?:blob|data|about):/.test(url)) return;
+    // Read from the browser's own memory: nothing is sent. `edge:` are the parts of Edge's own pages (its list of downloads,
+    // shown after a download); a site's page cannot load them.
+    if (/^(?:blob|data|about|edge):/.test(url)) return;
     // The browser's report of what the site's policy stopped: the proxy reads it (`stopped`).
     if (url === `${E2E_ORIGIN}${REPORTS}`) return;
     if (!isSite(url)) this.away.push(url);

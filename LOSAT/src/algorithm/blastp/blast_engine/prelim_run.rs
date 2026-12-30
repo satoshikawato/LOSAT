@@ -204,7 +204,7 @@ where
                 ),
                 Err(error) => {
                     subject_result.reset(s_idx);
-                    overflow.note(error);
+                    overflow.note(s_idx, error);
                 }
             }
         };
@@ -641,15 +641,17 @@ where
         } else {
             search_database_blocks!(process_subject)
         };
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         // `-db_soft_mask` and `-db_hard_mask`: the first read error of the masks by ordinal id
-        // (`db_masked.rs`), a read error of the preliminary stage as the sequences' are.
-        searched
-            .and_then(
-                |()| match db_masking.and_then(|masking| masking.take_error()) {
+        // (`db_masked.rs`), a read error of the preliminary stage as the sequences' are. An error or
+        // an overflow of a sequence that NCBI's scan never read does not count (`ScanEnd`).
+        let end = searched
+            .and_then(|end| {
+                match db_masking.and_then(|masking| masking.take_error(end.stopped_at)) {
                     Some(error) => Err(error),
-                    None => Ok(()),
-                },
-            )
+                    None => Ok(end),
+                }
+            })
             .map_err(|error| {
                 // A sequence file that cannot be read: NCBI's error of the batch's
                 // preliminary search (`database::PreliminaryReadError`). EXPERIMENT
@@ -675,6 +677,9 @@ where
                     Err(other) => other,
                 }
             })?;
+        if let Some(stopped_at) = end.stopped_at {
+            subject_space_overflow.drop_from(stopped_at);
+        }
         subject_space_overflow.check()?;
         if let Some(timing) = timing.as_ref() {
             BlastpTiming::record_call(

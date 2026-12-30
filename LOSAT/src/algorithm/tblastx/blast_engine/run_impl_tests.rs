@@ -127,7 +127,7 @@ fn subject_split_state_keeps_short_subjects_as_single_chunk() {
 #[test]
 fn a_hard_masked_frame_lists_its_chunks_cut_at_the_frame() {
     let ranges = [(0, 300), (390, 1200)];
-    let frame = |frame: i8, aa_len: usize| QueryFrame {
+    let frame = |frame: i8, aa_len: usize| OwnedFrame {
         frame,
         aa_seq: Vec::new(),
         aa_seq_nomask: None,

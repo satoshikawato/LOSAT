@@ -1,0 +1,87 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: psort_c0; psort_c1
+           2 sequences; 226 total letters
+
+
+
+Query= psq4 q
+
+Length=130
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+JHU00005.1 title 2 line 0                                             125     8e-44
+
+
+
+Query_1     11  YVPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVPVMLHEGEVW  70
+JHU00005.1  8   ...........................................................L  67
+
+Query_1     71  CASW  74
+JHU00005.1  68  DSY.  71
+
+
+Lambda      K        H        a         alpha
+   0.322    0.136    0.512    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 21280
+
+
+Query= gb|JHT00001.9| query 3
+
+Length=187
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC Unknown                                                          209     9e-75
+
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.136    0.499    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 31062
+
+
+  Database: psort_c0
+    Posted date:  Dec 29, 2026  7:19 PM
+  Number of letters in database: 155
+  Number of sequences in database:  1
+
+  Database: psort_c1
+    Posted date:  Dec 29, 2026  7:19 PM
+  Number of letters in database: 71
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -66,7 +66,7 @@ pub(crate) fn query_endpoints(length: usize, frame: i8, start: i32, end: i32) ->
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
 // This is Seq-align construction, after runtime search/pruning and e-value
 pub(super) fn has_seqalign(hsp: &Hsp, gapped: bool) -> bool {
-    !gapped || hsp.hsp.score != 0
+    !gapped || crate::core::blast_hits::has_seqalign(hsp.hsp.score)
 }
 
 /// Whether the hit list `list` has an HSP that the reports show (`has_seqalign`), so that
@@ -1250,7 +1250,7 @@ fn write_pairwise(
     }
     let config = PairwiseConfig {
         program: "blastx".into(),
-        protein_matrix: options.scoring,
+        protein_matrix: options.shown_scoring,
         line_length: options.formatting.line_length(),
         // `-sorthits` for every view, `-sorthsps` for outfmt 0 only (NCBI's warning for the others,
         // `PairwiseView::report_sort`).
@@ -1469,7 +1469,7 @@ pub(super) fn pairwise_hits(
                         query,
                         query_place,
                         &code,
-                        options.scoring,
+                        options.shown_scoring,
                     )?;
                     let raw = &hsp.hsp;
                     // The report's hit is the HSP's Seq-align, so its offsets end where the
@@ -1982,7 +1982,7 @@ pub(super) fn query_warning_cold(
     bytes.extend_from_slice(b": ");
     // Each message in LOSAT's words (`crate::wording::internal_names_bytes`: a read past an
     // earlier record's end; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12), in this order.
-    for message in &messages {
+    for message in crate::report::query_warnings::sorted_query_messages(&messages) {
         bytes.extend_from_slice(&crate::wording::internal_names_bytes(message.as_bytes()));
         bytes.push(b' ');
     }

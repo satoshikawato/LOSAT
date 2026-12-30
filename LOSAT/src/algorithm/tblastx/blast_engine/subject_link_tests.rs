@@ -4,7 +4,7 @@ fn context(lambda: f64, k: f64) -> QueryContext {
     QueryContext {
         q_idx: 0,
         frame: 1,
-        aa_seq: Vec::new(),
+        aa_seq: Vec::new().into(),
         aa_seq_nomask: None,
         aa_len: 100,
         orig_len: 300,

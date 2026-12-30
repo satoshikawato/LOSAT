@@ -222,6 +222,27 @@ pub(crate) fn row_scores(align: &ReadAlign<'_>, spec: &TabularSpec) -> Result<Ro
     Ok(out)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:782-799
+/// Whether the query block's `catch` takes `stop`, an exception of the read of a Std-seg's or
+/// discontinuous segments' own query range (`ReadAlign::row_range`) by the block's coverage
+/// (`x_SetQueryCovSeqalign`, inside the block's `try`).
+fn coverage_caught(stop: &ReadStop) -> bool {
+    matches!(
+        stop,
+        ReadStop::Stop(
+            Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. }
+        )
+    )
+}
+
+/// Whether a row of `align` whose query the scope gives ends at the query block's `catch`
+/// (`RowPlan::leaves`), its coverage throwing ([`row_plan`]).
+pub(crate) fn query_coverage_catches(align: &ReadAlign<'_>) -> bool {
+    matches!(align.variant(), "std" | "disc")
+        && align.named_real("hsp_percent_coverage").is_none()
+        && align.row_range(0).is_err_and(|stop| coverage_caught(&stop))
+}
+
 /// What a row reads of its Seq-align after its scores and ids and before its letters
 /// (`row_plan`): the query's coverage and, where the counts' block opens, the Dense-seg.
 #[derive(Debug)]
@@ -287,9 +308,7 @@ pub(crate) fn row_plan(
         if query_block {
             match query_coverage_per_hsp(align, None, ctx.query_length) {
                 Ok(qcovhsp) => qcovhsp,
-                Err(ReadStop::Stop(
-                    Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. },
-                )) => return Ok(plan(-1, None, true)),
+                Err(stop) if coverage_caught(&stop) => return Ok(plan(-1, None, true)),
                 Err(other) => return Err(other),
             }
         } else {
@@ -1007,14 +1026,17 @@ pub(crate) fn subject_scores(
         .filter(|&length| length > 0);
     let mut inserted: Vec<[Option<i32>; 2]> = vec![[None, None]; aligns.len()];
     if let (true, Some(query_length)) = (compute.iter().any(|&kind| kind), query_length) {
-        let mut left = 0;
-        while left < aligns.len() {
-            let id = aligns[left].seq_id(1)?;
-            let mut right = left + 1;
-            while right < aligns.len() && compare(aligns[right].seq_id(1)?, id) == Sic::Yes {
-                right += 1;
-            }
-            let group = &aligns[left..right];
+        // The groups of the XML hits (`try_hit_ranges`: each Seq-align whose subject id matches
+        // the group's first id).
+        let groups = crate::report::blast_xml::try_hit_ranges(
+            aligns,
+            |align| align.seq_id(1).map(Some),
+            |&first, &id| Ok(compare(id, first) == Sic::Yes),
+        );
+        for group in groups {
+            let group = group?;
+            let left = group.start;
+            let group = &aligns[group];
             for kind in 0..2 {
                 if !compute[kind] {
                     continue;
@@ -1033,7 +1055,6 @@ pub(crate) fn subject_scores(
                     ));
                 }
             }
-            left = right;
         }
     }
     // The rows' state (`m_QueryCovSubject`, `m_QueryCovUniqSubject`): `N/A` and -1 at first.

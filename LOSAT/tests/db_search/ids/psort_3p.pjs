@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "psort_3p",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "psort_3p",
+  "number-of-letters": 562,
+  "number-of-sequences": 4,
+  "last-updated": "2026-12-29T00:16:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50326,
+  "bytes-to-cache": 695,
+  "files": [
+    "psort_3p.pdb",
+    "psort_3p.phr",
+    "psort_3p.pin",
+    "psort_3p.pog",
+    "psort_3p.pos",
+    "psort_3p.pot",
+    "psort_3p.psq",
+    "psort_3p.ptf",
+    "psort_3p.pto"
+  ]
+}

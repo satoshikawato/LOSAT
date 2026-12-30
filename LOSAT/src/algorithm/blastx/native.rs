@@ -379,10 +379,8 @@ fn run_inner(
         options.num_threads,
         &outfmt_bytes,
     )?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
-    options.filtered_empty = database
-        .as_ref()
-        .is_some_and(|database| database.filtered_empty());
+    let runs = app::xinclude_check_for(&choice, args.out.as_deref()).is_ok();
+    options.take_database(database.as_ref(), runs, &settings.matrix_search);
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
     // names' formatters warn without it. A `-db` search asks its database; a `-subject` search
@@ -969,7 +967,7 @@ fn run_inner(
                 search_subjects,
                 results,
                 options.gapped,
-                asks,
+                batch_scopes.at_loads(asks, queries, &query_scopes.borrow(), queries_before),
                 (&mut posts, None, &mut |read, posts| read.write(posts, None)),
             )
             .inspect_err(drop_held)?,
@@ -1336,7 +1334,7 @@ impl ReportedAsks {
             }),
             titles: crate::algorithm::common::database::TitleReads::of_outfmts(
                 options.request_kind(),
-                [i32::from(options.outfmt)],
+                [options.title_format()],
                 limit,
             ),
         }
@@ -1351,7 +1349,7 @@ impl ReportedAsks {
             // limit (`PrefetchFormat::reads_at`): no read of `PRE_FETCH_SEQS_LIMIT` here.
             titles: crate::algorithm::common::database::TitleReads::of_outfmts(
                 options.request_kind(),
-                [11],
+                [(11, false)],
                 None,
             ),
             ..Self::default()
@@ -1407,7 +1405,9 @@ impl ReportedAsks {
         }
         asks.titles = crate::algorithm::common::database::TitleReads::of_outfmts(
             app,
-            options.iter().map(|options| i32::from(options.outfmt)),
+            options
+                .iter()
+                .map(super::args::ResolvedOptions::title_format),
             limit,
         );
         asks
@@ -1486,7 +1486,7 @@ pub(super) fn batch_titles(
     search_subjects: Subjects<'_>,
     results: &mut [BatchResults],
     gapped: bool,
-    asks: ReportedAsks,
+    (asks, scope): (ReportedAsks, Option<BatchScope<'_>>),
     (diagnostics, archive, write_read): (
         &mut dyn Write,
         Option<&crate::report::archive::ArchiveHandle>,
@@ -1553,12 +1553,15 @@ pub(super) fn batch_titles(
             return Err(reported_error(error));
         }
     };
+    let queries_of = || {
+        scope.map_or_else(Default::default, |(scopes, queries, finds)| {
+            scopes.queries_of(queries, finds)
+        })
+    };
+    let named = scope.is_some_and(|(_, queries, _)| BatchScopes::named(queries));
+    let scope = crate::algorithm::common::database::LoadScope::new(named, &queries_of);
     database
-        .batch_title_posts(
-            aligned,
-            utf8_posted,
-            asks.titles == crate::algorithm::common::database::TitleReads::Prefetched,
-        )?
+        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles), &scope)?
         .write(diagnostics, archive)?;
     Ok(Some(titles))
 }
@@ -1913,7 +1916,8 @@ impl BatchPrefetch {
 /// `input::shown_ids`; `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter
 /// keeps, those of the batches before, which the run keeps as they are reported (`reported`)
 /// against a database whose prefetch can stop (`BlastxDatabase::prefetch_can_stop`, asked at the
-/// first batch reported; review 3 of line DBID loadord, M1). Under `-parse_deflines` nothing is
+/// first batch reported; review 3 of line DBID loadord, M1) or where a lookup gave another
+/// sequence. Under `-parse_deflines` nothing is
 /// kept here: the run's scopes answer (`query_batch::QueryScopes::at_prefetch`). `of_batch`, the
 /// records of one batch, would answer there only for a library call of one batch whose scopes hold
 /// no ids (`QueryScopes::with_batch_scope`), which no run reaches: such a call has no database
@@ -1925,6 +1929,14 @@ pub(super) struct BatchScopes<'a> {
     /// Whether the run keeps the records of the batches before (`reported`), asked once.
     keeps: std::cell::OnceCell<bool>,
 }
+
+/// The scope of a batch as the loads of its titles ask it (`BatchScopes::queries_of`): the run's
+/// scopes, the batch's records, and under `-parse_deflines` its queries in the run's scopes.
+pub(super) type BatchScope<'s> = (
+    &'s BatchScopes<'s>,
+    &'s [FastaRecord],
+    Option<crate::seqid::relation::FindsAtPrefetch<'s>>,
+);
 
 impl<'a> BatchScopes<'a> {
     /// The scopes of a run whose reports include outfmt 5 (`xml`) against `database` (none with
@@ -1939,35 +1951,71 @@ impl<'a> BatchScopes<'a> {
 
     /// The scope at the prefetch of the batch of the records `queries`.
     pub(super) fn of_batch(&self, queries: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
-        let mut scope =
-            crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
+        let mut scope = Self::batch_alone(queries);
         if let Some(before) = self.before.borrow().as_ref() {
             scope.extend(before);
         }
         scope
     }
 
+    /// The records `queries` alone.
+    fn batch_alone(queries: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
+        crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries))
+    }
+
+    /// The scope of the batch of the records `queries`, the run's queries from `first` on, for the
+    /// loads of its titles (`batch_titles`, beside `asks`); `run`: the run's scopes, the batch
+    /// among them.
+    pub(super) fn at_loads<'s>(
+        &'s self,
+        asks: ReportedAsks,
+        queries: &'s [FastaRecord],
+        run: &'s Option<crate::blastinput::query_batch::QueryScopes>,
+        first: usize,
+    ) -> (ReportedAsks, Option<BatchScope<'s>>) {
+        let finds = run.as_ref().and_then(|scopes| scopes.at_prefetch(first));
+        (asks, Some((self, queries, finds)))
+    }
+
+    /// The scope of the batch of the records `queries` as its loads ask it: under
+    /// `-parse_deflines` what the run's scopes hold (`finds`, `QueryScopes::at_prefetch`), else
+    /// [`BatchScopes::of_batch`], whose batches before are not copied.
+    fn queries_of<'q>(
+        &'q self,
+        queries: &[FastaRecord],
+        finds: Option<crate::seqid::relation::FindsAtPrefetch<'q>>,
+    ) -> crate::blastinput::query_batch::ScopeQueries<'q> {
+        use crate::blastinput::query_batch::ScopeQueries;
+        if let Some(finds) = finds {
+            return ScopeQueries::of_finds(finds);
+        }
+        let before = std::cell::Ref::filter_map(self.before.borrow(), Option::as_ref).ok();
+        ScopeQueries::of_batch(Self::batch_alone(queries)).and(before)
+    }
+
+    /// Whether NCBI's scope holds the records `queries` by their own ids (`-parse_deflines`;
+    /// `query_batch::index_of_shown`'s test, of the first record).
+    fn named(queries: &[FastaRecord]) -> bool {
+        queries
+            .first()
+            .is_some_and(|record| record.believed().is_some())
+    }
+
     /// The batch of the records `queries` was reported: in outfmt 5 its generated ids stay in the
-    /// scope of the batches after it, where a prefetch of the run can stop.
+    /// scope of the batches after it, where a prefetch of the run can stop or the loads of its
+    /// batches ask the scope (`common::database::LoadScope`). The run's scopes keep the ids of
+    /// `-parse_deflines`.
     pub(super) fn reported(&self, queries: &[FastaRecord]) {
         let Some(database) = self.database else {
             return;
         };
-        // Whether the ids are those of `-parse_deflines` (the first record's tell, as
-        // `index_of_shown` takes them), which the run's scopes keep.
-        let believed = || {
-            super::input::shown_ids(queries)
-                .next()
-                .is_some_and(|(_, believed)| believed.is_some())
-        };
-        if !*self
-            .keeps
-            .get_or_init(|| !believed() && database.prefetch_can_stop())
+        if Self::named(queries)
+            || !database.db.other_given()
+                && !*self.keeps.get_or_init(|| database.prefetch_can_stop())
         {
             return;
         }
-        let batch =
-            crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries));
+        let batch = Self::batch_alone(queries);
         let mut before = self.before.borrow_mut();
         let before = before.get_or_insert_with(Default::default);
         before.extend(&batch);
@@ -2678,7 +2726,7 @@ impl<'a> SubjectRecords<'a> {
         refusals: &mut R,
         earlier: Option<&EarlierRecords<'_, super::held_record::HeldRecord>>,
     ) -> Result<crate::blastinput::query_batch::SubjectFinds> {
-        if !ids.differs() {
+        if !ids.resolves() {
             return Ok(Default::default());
         }
         let parsed = self.parsed.get_or_init(|| {
@@ -2709,7 +2757,7 @@ impl<'a> SubjectRecords<'a> {
                     crate::report::query_bioseq::QueryRecordRef {
                         believed: Some(believed?),
                         local_id: &skipped.internal_id,
-                        title: &[],
+                        title: skipped.title(),
                         length,
                         letters: &[],
                         source: None,
@@ -3980,7 +4028,7 @@ impl ReaderBatchResults {
             // The report reads the contexts of the prepared queries and nothing of their
             // residues, which are not needed once the unit is searched; the results of a unit
             // wait here for the last unit of the batch.
-            results.prepared.sequence_start = Vec::new();
+            results.prepared.sequence_start = Default::default();
             results.prepared.sequence_start_nomask = Vec::new();
             results.prepared.lookup_segments = Vec::new();
         }

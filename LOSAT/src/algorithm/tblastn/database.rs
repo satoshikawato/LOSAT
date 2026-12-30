@@ -735,22 +735,31 @@ pub(super) struct CallReads<'a> {
     /// their posts (`titles`, `fail_titles`), held as `titled` holds a batch's: raised where the
     /// run reaches the batch (`take_title_posts`).
     failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
-    /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
-    /// their titles (`shared::TitleReads::Prefetched`; `titles`).
-    title_prefetch: bool,
+    /// The run's prefetch, with what the call's reports read of the subjects (`titles`).
+    prefetch: RunPrefetch,
+    /// Whether the search is gapped, for a batch's Seq-aligns ([`seq_aligns_of`], `titles`).
+    gapped: bool,
     /// The check of each batch's prefetch loads among the posts of its titles, by the batch's
     /// first query (`shared::TitleLoads`, `titles`), asked as the batch's prefetch begins
     /// (`ask_title_loads`).
     title_loads: std::sync::Mutex<Vec<(usize, shared::TitleLoads)>>,
 }
 
+/// How the loads of a batch's titles ask its scope (`shared::LoadScope`): whether the scope holds
+/// its queries by their own ids, and the scope of the batch of the given searched queries.
+pub(super) type TitleScope<'g> = (
+    bool,
+    &'g dyn Fn(&std::ops::Range<usize>) -> crate::blastinput::query_batch::ScopeQueries<'g>,
+);
+
 impl<'a> CallReads<'a> {
     /// The reads of a call of `database` (`None`: the subjects are records) whose batches
     /// `batches` makes (each with its searched queries), whose reports read the subjects'
-    /// titles as the run's prefetch `prefetch` shows them (`ParsedShown::titles`).
+    /// titles as the run's prefetch `prefetch` shows them (`ParsedShown::titles`), of a `gapped`
+    /// search or an ungapped one.
     pub(super) fn of(
         database: Option<&'a TblastnDatabase>,
-        prefetch: RunPrefetch,
+        (prefetch, gapped): (RunPrefetch, bool),
         batches: impl FnOnce() -> Vec<crate::blastinput::seq_range::RangedBatch>,
     ) -> Self {
         let excluded = database.and_then(fetch_excluded);
@@ -768,7 +777,8 @@ impl<'a> CallReads<'a> {
             utf8: shared::CallUtf8::default(),
             titled: Default::default(),
             failed_titled: Default::default(),
-            title_prefetch: prefetch.shown.titles == shared::TitleReads::Prefetched,
+            prefetch,
+            gapped,
             title_loads: Default::default(),
         }
     }
@@ -908,12 +918,14 @@ impl<'a> CallReads<'a> {
     /// after a report whose load ends the run, so LOSAT's refusals of the batch's reads, or of the
     /// posts before NCBI's error, are held (`failed_titled`) and raised where the run reaches the
     /// batch (`take_title_posts`; line RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a
-    /// database.
-    pub(super) fn titles(
+    /// database. `batch_scope`: the queries of a batch (`range`), which NCBI's scope finds before it
+    /// loads a subject with their id (`named`: `shared::ParsedOf::named`).
+    pub(super) fn titles<'g>(
         &self,
         hitlists: &mut [KappaResultHitList],
         range: &std::ops::Range<usize>,
         titles: &mut DatabaseTitles,
+        (named, batch_scope): TitleScope<'g>,
     ) -> Option<anyhow::Error> {
         let database = self.database?;
         let fetched = self
@@ -923,7 +935,14 @@ impl<'a> CallReads<'a> {
             .map(|note| note.at);
         let aligned = drop_unaligned(database, hitlists);
         let earlier = shared::EarlierUtf8::of_batch(range.start, fetched, aligned);
-        let read = read_titles(database, hitlists, range.start, earlier, titles);
+        let mut subjects = shared::BatchSubjects::default();
+        let read = read_titles(
+            database,
+            hitlists,
+            range.start,
+            earlier,
+            (titles, &mut subjects),
+        );
         self.utf8.note(
             range.start,
             shared::Utf8Read::of_read(&read, Option::as_ref),
@@ -931,6 +950,7 @@ impl<'a> CallReads<'a> {
         // Whether this batch posts the call's warning of a UTF8String header (a batch before may
         // have read it).
         let utf8 = self.utf8.of_batch(range.start);
+        let hitlists = &*hitlists;
         // NCBI's posts of the titles that the batch's Seq-aligns read, in `read_titles`' order.
         let aligned = hitlists
             .iter()
@@ -943,11 +963,33 @@ impl<'a> CallReads<'a> {
                 // waits for the batch's prefetch (`ask_title_loads`), and LOSAT's refusals of the
                 // batch's posts wait for the run to reach the batch (`take_title_posts`,
                 // `stop_titles`).
+                // No load of the batch takes another sequence where its prefetch is off and no
+                // report reads a Bioseq (`shared::LoadedRecords`; the walk of the reports, which
+                // leaves such loads out in the other programs, comes after every batch's titles).
+                let reads_other = std::cell::OnceCell::new();
+                let scope = || batch_scope(range);
+                let scope = shared::LoadScope::new(named, &scope);
+                let reads_other = || {
+                    *reads_other.get_or_init(|| {
+                        self.prefetch.shown.reads_bioseq()
+                            || self
+                                .prefetch
+                                .loads_run(seq_aligns_of(hitlists, self.gapped))
+                    })
+                };
+                let loaded = |ordinal: u32| {
+                    let subject = shared::titled_parsed(titles, ordinal as usize);
+                    scope.load_of(subject.filter(|_| reads_other()))
+                };
                 let (posts, loads) = match shared::batch_title_posts_before_loads(
                     &database.db,
                     aligned,
                     utf8,
-                    self.title_prefetch,
+                    (
+                        self.prefetch.shown.titles,
+                        subjects.listed(),
+                        shared::ParsedOf { named, of: &loaded },
+                    ),
                     PROGRAM,
                 ) {
                     Ok((posts, loads)) => (Ok(posts), loads),
@@ -1125,21 +1167,24 @@ pub(super) fn drop_unaligned(
 /// index of the batch's first query. A reader error of NCBI's own is an `ErrorAfterBatchReports` (it
 /// fails the batch); LOSAT's refusals are errors of their own. The first read of a record with a
 /// UTF8String where a VisibleString is expected (`shared::HeaderReader::first_utf8`) is returned:
-/// NCBI posts its warning there. `one_by_one`: the reports may read the reported sequences one by
-/// one (`shared::HeaderReader::new`).
+/// NCBI posts its warning there. The batch's `subjects` with a Seq-align are listed, each once
+/// (`shared::BatchSubjects`, for its prefetch; a subject whose HSPs all have score 0 is read here
+/// and has none).
 pub(super) fn read_titles(
     database: &TblastnDatabase,
     hitlists: &[KappaResultHitList],
     first_query: usize,
     earlier: shared::EarlierUtf8,
-    titles: &mut DatabaseTitles,
+    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
     for (index, hitlist) in hitlists.iter().enumerate() {
         for list in hitlist.lists() {
             let ordinal = u32::try_from(list.oid).context("negative TBLASTN subject OID")?;
-            if titles.contains_key(&ordinal) {
+            if !subjects.unlisted_read(ordinal, || list.has_seqalign())
+                || titles.contains_key(&ordinal)
+            {
                 continue;
             }
             let title = shared::read_header(&headers, ordinal, first_query + index, PROGRAM)?;
@@ -1435,14 +1480,6 @@ pub(super) fn prefetch_stop(
     (prefetch, gapped, has_pssm): (RunPrefetch, bool, bool),
     batch_scope: &dyn Fn(&std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
 ) -> Option<PrefetchStop> {
-    // The report drops the HSPs of score 0 first (`reported_subjects`).
-    let scored = |list: &KappaResultList| {
-        list.hsps
-            .hsps
-            .iter()
-            .filter(|linked| linked.hsp.score != 0)
-            .count()
-    };
     let prefetch = shared::BatchPrefetch::at(
         prefetch.limit,
         prefetch.format,
@@ -1450,15 +1487,7 @@ pub(super) fn prefetch_stop(
         0,
         batches,
         (
-            |span| {
-                hitlists
-                    .get(span)
-                    .into_iter()
-                    .flatten()
-                    .flat_map(KappaResultHitList::lists)
-                    .map(|list| shared::subject_seq_aligns(scored(list), gapped))
-                    .sum()
-            },
+            |span| seq_aligns_of(hitlists.get(span).unwrap_or_default(), gapped),
             |_| false,
         ),
     );
@@ -1481,7 +1510,7 @@ pub(super) fn prefetch_stop(
                 .flat_map(KappaResultHitList::lists)
         };
         let subjects: Vec<(u32, Option<Arc<ParsedSubject>>)> = lists()
-            .filter(|list| scored(list) > 0)
+            .filter(|list| list.has_seqalign())
             .filter_map(|list| u32::try_from(list.oid).ok())
             .map(|ordinal| {
                 let parsed = match titles.get(&ordinal) {
@@ -1716,12 +1745,13 @@ pub(super) fn loads_failure(
 
 /// The Seq-aligns of the results `hitlists` that NCBI's prefetch counts against
 /// `PRE_FETCH_SEQS_LIMIT` (`RunPrefetch::off`): one for each HSP of a `gapped` search, one
-/// for each subject of an ungapped one (`-ungapped`, `shared::subject_seq_aligns`).
+/// for each subject of an ungapped one (`-ungapped`, `shared::subject_seq_aligns`), of the HSPs
+/// that have one (not those of score 0, which `reported_subjects` drops).
 pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> usize {
     hitlists
         .iter()
         .flat_map(KappaResultHitList::lists)
-        .map(|list| shared::subject_seq_aligns(list.hsps.hsps.len(), gapped))
+        .map(|list| shared::subject_seq_aligns(list.seqalign_hsps(), gapped))
         .sum()
 }
 
@@ -1809,9 +1839,16 @@ fn parsed_shown(
             && !shared::prefetch_always_off_at(format, limit),
         titles: shared::TitleReads::of_outfmts(
             crate::report::archive::options::RequestKind::Tblastn,
-            formats
-                .iter()
-                .map(|format| super::stage_e_report::format_number(format.outfmt)),
+            formats.iter().map(|format| {
+                let spec = super::tabular::tabular_spec(format.outfmt);
+                (
+                    super::stage_e_report::format_number(format.outfmt),
+                    shared::rows_load_subject(
+                        spec.as_ref(),
+                        crate::blastinput::app::Program::Tblastn,
+                    ),
+                )
+            }),
             limit,
         ),
         scopes_apart: shared::FormatBatches::scopes_apart(
@@ -1940,6 +1977,12 @@ impl RunPrefetch {
     /// (`shared::prefetch_off`; `shared::PrefetchFormat::runs_at`, the one rule).
     pub(super) fn off(self, seq_aligns: usize) -> bool {
         !self.format.runs_at(self.limit, seq_aligns)
+    }
+
+    /// Whether the prefetch of a batch of `seq_aligns` Seq-aligns runs for the format whose
+    /// prefetch the walk of the reports' loads takes (`loads_format`).
+    fn loads_run(self, seq_aligns: usize) -> bool {
+        self.loads.runs_at(self.limit, seq_aligns)
     }
 
     /// The record of the query batches before a batch's prefetch (`LoadedBefore`) at the run's

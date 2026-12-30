@@ -1,0 +1,63 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x7s7/ns_eu.fa).
+           3 sequences; 690 total letters
+
+
+
+Query= qry
+
+Length=290
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+rnd m                                                                 62.0     62.0   10%    9e-18  97%       
+LOCUSY Unknown                                                        274      383    69%    1e-98  92%       
+
+
+
+qry     1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  60
+LOCUSY  1    .....W...........A...........A...........A...........W......  180
+
+qry     61   AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  120
+LOCUSY  181  .....W...........W...........W...........W...........W......  360
+
+qry     121  SYMQYAMDFLIGRATHSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDL  180
+rnd     1                                  ..........W...................  90
+LOCUSY  361  .....W...........W...........                                 447
+
+qry     181  HIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVM  240
+
+qry     241  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  290
+LOCUSY  1    ..................................................  150
+
+
+Lambda      K        H        a         alpha
+   0.325    0.138    0.516    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 42987
+
+
+  Database: User specified sequence set (Input: tests/db_search/x7s7/ns_eu.fa).
+    Posted date:  Unknown
+  Number of letters in database: 690
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

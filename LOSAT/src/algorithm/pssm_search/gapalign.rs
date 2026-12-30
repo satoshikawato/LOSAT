@@ -207,15 +207,19 @@ impl FirstWindowPast {
         }
     }
 
-    /// The refusal of the first start noted (`WindowPastPssm::refusal` of `program`), if any.
-    pub(crate) fn check(&self, program: &str) -> anyhow::Result<()> {
+    /// The refusal of the first start noted (`WindowPastPssm::refusal` of `program`), if any: with
+    /// `end`, only of a subject before that ordinal id (`ScanEnd::stopped_at` of the database's
+    /// scan).
+    pub(crate) fn check(&self, end: Option<u32>, program: &str) -> anyhow::Result<()> {
         match *self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
-            Some((_, past)) => Err(past.refusal(program)),
-            None => Ok(()),
+            Some((s_idx, past)) if end.is_none_or(|end| s_idx < end as usize) => {
+                Err(past.refusal(program))
+            }
+            _ => Ok(()),
         }
     }
 }

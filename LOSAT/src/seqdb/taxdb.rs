@@ -817,6 +817,14 @@ impl LazyTaxDb {
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Back to a handle whose lookups have taken the texts of opening where `handed` (the mark of
+    /// [`LazyTaxDb::handed`] at a query block's start, `algorithm::common::database::
+    /// TaxdbRun::mark`), else to one that owes them, as [`LazyTaxDb::restart`].
+    pub fn restore_handed(&self, handed: bool) {
+        self.handed
+            .store(handed, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Whether a lookup has taken the texts of opening, so that no later one does until
     /// [`LazyTaxDb::restart`].
     pub fn handed(&self) -> bool {

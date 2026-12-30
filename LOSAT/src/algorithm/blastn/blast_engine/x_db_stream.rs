@@ -42,16 +42,22 @@
 //! - the owner hands the blocks' results over in ordinal order, and a block's results in the
 //!   order of its sequences (blast_engine.c:1553-1554), so the hit lists receive the one-thread
 //!   order's updates. No floating-point operation changes order;
-//! - the result of a sequence does not depend on what the thread's scratch searched before it
-//!   (the rounds' `map_init` already hands a scratch runs of blocks that change from one execution
-//!   to the next); here a thread makes one scratch (`new_scratch`) when it claims its first block
-//!   and keeps it for the blocks it claims after, in increasing order;
+//! - a thread makes one scratch (`new_scratch`, `ScratchUse::Worker`) when it claims its first
+//!   block and keeps it for the blocks it claims after, in increasing order, so what its scratch
+//!   searched before a sequence changes from one execution to the next (as with the rounds'
+//!   `map_init`). The one-hit diagonal hash carries the chains of earlier sequences into a
+//!   sequence's decisions: a worker searches without them, and the merge checks each sequence
+//!   against NCBI's one-thread table in ordinal order and searches it again on that table when
+//!   its decisions differ (`diag_spec.rs`; `OrdinalOwner::hand_over` in `subject_passes.rs`);
 //! - a block that fails stops the hand-over: the first error in ordinal order is returned after
 //!   the results of every block before it are merged (as a round returns the first error of the
 //!   round after merging the blocks before it), and blocks that are not claimed yet are not
 //!   searched. The caller maps the error as before (`x_one_thread_error` when the blocks are cut);
-//! - the count of good initial extensions (the next query batch's size) adds up over every block
-//!   searched once, as in the rounds; a failed search ends the run.
+//! - the count of good initial extensions (the next query batch's size) adds up over the blocks
+//!   handed over, each once, as in the rounds: the owner adds none of a block after a sequence of
+//!   negative length, at which NCBI's scan ends (`ScanEnd`); what a sequence searched again at the
+//!   hand-over saved is taken back and counted again (`diag_spec::take_back`); a failed search ends
+//!   the run.
 //!
 //! The window's width and the bytes decide only when a block is claimed, so they change none of
 //! the above.
@@ -81,7 +87,10 @@ use crate::seqdb::{BlockRange, SeqDb};
 use crate::utils::threading::SearchPool;
 
 use super::super::x_bnstream::{search_in_order_bounded, WaitingBound};
-use super::{search_block, BlastnDatabase, BlastnSubjectRef, XWaitingBytes, XWorker, BLOCK_BYTES};
+use super::{
+    keep_end_of_block, search_block, BlastnDatabase, BlastnSubjectRef, BlockCut, KeptResult,
+    ScanEnd, ScratchUse, XWaitingBytes, XWorker, BLOCK_BYTES,
+};
 
 /// No NCBI counterpart (scheduling only): whether LOSAT_X_BNDBSTREAM is on (a strict-set switch:
 /// on unless it is `0`).
@@ -137,18 +146,18 @@ const X_SEGMENT_BLOCKS: usize = 1 << 16;
 
 // No NCBI counterpart (scheduling only): `SeqDb::next_block`'s blocks, which follow each other in
 // ordinal order (the rounds list them alike).
-/// Up to `max` blocks of at most `block_bytes` of `db` from ordinal id `first_ordinal` on, in
+/// Up to `max` blocks of `cut` of `db` from ordinal id `first_ordinal` on, in
 /// ordinal order. With LOSAT_X_BNDBSMALL they are listed by `SeqDb::x_next_blocks` (the same
 /// blocks), which reads the index in runs: the list is made on one thread while the others wait,
 /// and smaller blocks make it longer.
-fn blocks_of(db: &SeqDb, first_ordinal: u32, block_bytes: u64, max: usize) -> Vec<BlockRange> {
+fn blocks_of(db: &SeqDb, first_ordinal: u32, cut: BlockCut, max: usize) -> Vec<BlockRange> {
     if super::x_db_cut::x_bn_db_small() {
-        return db.x_next_blocks(first_ordinal, block_bytes, max);
+        return cut.cut_list(db.x_next_blocks(first_ordinal, cut.bytes, max));
     }
     let mut blocks = Vec::new();
     let mut next_ordinal = first_ordinal;
     while blocks.len() < max {
-        let Some(range) = db.next_block(next_ordinal, block_bytes) else {
+        let Some(range) = cut.next_block(db, next_ordinal) else {
             break;
         };
         blocks.push(range);
@@ -158,67 +167,69 @@ fn blocks_of(db: &SeqDb, first_ordinal: u32, block_bytes: u64, max: usize) -> Ve
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1413,1553-1554
-/// The window over the whole database: its blocks of at most `block_bytes`, `segment` blocks
+/// The window over the whole database: its blocks of `cut`, `segment` blocks
 /// after `segment` blocks (`X_SEGMENT_BLOCKS`), through `search_window`; the first error in
 /// ordinal order is returned after the blocks before it are merged.
 fn stream_blocks<T, R, I, K, M>(
     database: &BlastnDatabase,
     pool: &SearchPool<'_>,
-    block_bytes: u64,
+    cut: BlockCut,
     segment: usize,
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
-    R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    R: Send + KeptResult<T>,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
+    let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     loop {
-        let blocks = blocks_of(&database.db, next_ordinal, block_bytes, segment.max(1));
+        let blocks = blocks_of(&database.db, next_ordinal, cut, segment.max(1));
         let Some(last) = blocks.last() else {
-            return Ok(());
+            return Ok(end);
         };
         next_ordinal = last.end_ordinal();
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-        if search_window(
+        let segment_end = search_window(
             database,
             pool,
             &blocks,
-            block_bytes,
+            cut.bytes,
             new_scratch,
             search,
             merge,
-        )? {
-            return Ok(());
+        )?;
+        if end.extend(segment_end) {
+            return Ok(end);
         }
     }
 }
 
 /// The preliminary stage of `search_blocks_of` at more than one thread with LOSAT_X_BNDBSTREAM:
-/// the blocks of at most `block_bytes` searched by the threads of `pool` and their results passed
+/// the blocks of `cut` searched by the threads of `pool` and their results passed
 /// to `merge` in ordinal order (module documentation).
 pub(super) fn x_search_blocks_stream<T, R, I, K, M>(
     database: &BlastnDatabase,
     pool: &SearchPool<'_>,
-    block_bytes: u64,
+    cut: BlockCut,
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<()>
+) -> Result<ScanEnd>
 where
-    R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    R: Send + KeptResult<T>,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
     stream_blocks(
         database,
         pool,
-        block_bytes,
+        cut,
         X_SEGMENT_BLOCKS,
         new_scratch,
         search,
@@ -229,7 +240,7 @@ where
 // No NCBI counterpart (scheduling only): the window (module documentation).
 /// The window over `blocks` of `database`: claimed by the threads of `pool` in order, and each
 /// block's results handed to `merge` in ordinal order by the owner; the first error in ordinal
-/// order is returned after the blocks before it are merged.
+/// order is returned after the blocks before it are merged. Returns what `search_blocks` returns.
 fn search_window<T, R, I, K, M>(
     database: &BlastnDatabase,
     pool: &SearchPool<'_>,
@@ -238,34 +249,35 @@ fn search_window<T, R, I, K, M>(
     new_scratch: &I,
     search: &K,
     merge: &mut M,
-) -> Result<bool>
+) -> Result<ScanEnd>
 where
-    R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    R: Send + KeptResult<T>,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
     let stop = AtomicBool::new(false);
     let waiting_bytes = AtomicUsize::new(0);
-    let search_claimed = |worker: &mut XWorker<T>, i: usize| -> Result<(Vec<(u32, R)>, bool)> {
+    let search_claimed = |worker: &mut XWorker<T>, i: usize| -> Result<(Vec<(u32, R)>, ScanEnd)> {
         if stop.load(Ordering::Relaxed) {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), ScanEnd::default()));
         }
         let range = blocks[i];
         let XWorker { scratch, bytes } = worker;
         let mut kept = Vec::new();
-        let stopped = search_block(
+        let block_end = search_block(
             database,
             range,
             bytes,
             scratch,
             search,
-            |ordinal, result| {
+            &mut |ordinal, result| {
                 kept.push((ordinal, result));
             },
         )?;
+        keep_end_of_block(&mut kept, scratch, &range);
         waiting_bytes.fetch_add(kept_bytes(&kept), Ordering::Relaxed);
-        Ok((kept, stopped))
+        Ok((kept, block_end))
     };
     let threads = pool.threads().max(1);
     let floor = threads.saturating_mul(X_BNDBSTREAM_BLOCKS_PER_THREAD);
@@ -285,25 +297,24 @@ where
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBWIDE", blocks.len() > floor);
     }
     let mut first_error: Option<anyhow::Error> = None;
-    let mut stopped_early = false;
-    let mut hand_over = |_: usize, found: Result<(Vec<(u32, R)>, bool)>| {
-        if first_error.is_some() || stopped_early {
+    let mut end = ScanEnd::default();
+    let mut hand_over = |_: usize, found: Result<(Vec<(u32, R)>, ScanEnd)>| {
+        if first_error.is_some() || end.stopped_at.is_some() {
             if let Ok((kept, _)) = found {
                 waiting_bytes.fetch_sub(kept_bytes(&kept), Ordering::Relaxed);
             }
             return;
         }
         match found {
-            Ok((kept, stopped)) => {
+            Ok((kept, block_end)) => {
                 let bytes = kept_bytes(&kept);
                 for (ordinal, result) in kept {
                     merge(ordinal, result);
                 }
                 waiting_bytes.fetch_sub(bytes, Ordering::Relaxed);
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                if stopped {
+                if end.extend(block_end) {
                     stop.store(true, Ordering::Relaxed);
-                    stopped_early = true;
                 }
             }
             Err(error) => {
@@ -319,7 +330,7 @@ where
             window,
             true,
             bound,
-            &|| XWorker::new(new_scratch()),
+            &|| XWorker::new(new_scratch(ScratchUse::Worker)),
             &search_claimed,
             &mut hand_over,
         )
@@ -330,7 +341,7 @@ where
             // Every block was handed over: a count that does not return to 0 would pin the window
             // at its floor, or lift the bound, without changing a report.
             debug_assert_eq!(waiting_bytes.load(Ordering::Relaxed), 0);
-            Ok(stopped_early)
+            Ok(end)
         }
     }
 }

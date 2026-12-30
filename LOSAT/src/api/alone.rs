@@ -464,10 +464,10 @@ struct SharedPosts {
 /// The call's observer in its shared search (`ReportOutputs::search_formats_alone`): every event
 /// passed on, the events of each format's rows and headings counted by its place (`counts`), which
 /// a diverged format's run alone skips (`AloneObserver`), and the search's own events (its
-/// queries' statistics, subjects, rounds: no format's) counted (`shared`), which the runs alone
-/// give the observer after those (`Given`). A count, not the bytes written: a held run (BLASTX's
-/// `blast_xml::HeldFormats`) gives its events before its bytes reach their sinks, and drops a
-/// diverged format's bytes with the hold.
+/// queries' statistics and messages, subjects, rounds: no format's) counted (`shared`), which the
+/// runs alone give the observer after those (`Given`). A count, not the bytes written: a held run
+/// (BLASTX's `blast_xml::HeldFormats`) gives its events before its bytes reach their sinks, and
+/// drops a diverged format's bytes with the hold.
 struct CountedObserver<'o> {
     observer: &'o mut (dyn FormatObserver + Send),
     counts: Vec<usize>,
@@ -506,6 +506,15 @@ impl FormatObserver for CountedObserver<'_> {
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
         self.shared += 1;
         self.observer.query_stats(q_idx, stats);
+    }
+
+    fn search_messages(
+        &mut self,
+        q_idx: usize,
+        messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+        self.shared += 1;
+        self.observer.search_messages(q_idx, messages);
     }
 
     fn queries_begin(&mut self) {
@@ -638,6 +647,16 @@ impl FormatObserver for AloneObserver<'_> {
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
         if self.after_given() {
             self.observer.query_stats(q_idx, stats);
+        }
+    }
+
+    fn search_messages(
+        &mut self,
+        q_idx: usize,
+        messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+        if self.after_given() {
+            self.observer.search_messages(q_idx, messages);
         }
     }
 
@@ -1081,7 +1100,7 @@ impl<'a> ReportOutputs<'a> {
                             inner: &mut **writer,
                             mark,
                         }),
-                        Some((side.counting(given.clone()), given)),
+                        Some((side.counting(given.clone(), Default::default()), given)),
                     )
                 }
                 OutputSink::File(path) => SharedSink::File(path),
@@ -1958,6 +1977,14 @@ impl FormatObserver for PlacedObserver<'_> {
 
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
         self.observer.query_stats(q_idx, stats);
+    }
+
+    fn search_messages(
+        &mut self,
+        q_idx: usize,
+        messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+        self.observer.search_messages(q_idx, messages);
     }
 
     fn queries_begin(&mut self) {

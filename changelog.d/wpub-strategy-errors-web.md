@@ -16,8 +16,3 @@
   a file of `-export_search_strategy` that cannot be made, and, in the npm package, an imported
   strategy's wrong `-query_loc` where `-outfmt` is wrong too. Before, the error was missing from
   the file.
-- The Rust library: when the subjects and a query that `run`, `run_to_file`, `run_collect` or
-  `run_batches` are given as records are both refused, the error is the subjects' refusal, as on
-  the command line, which reads the subjects first (for example, with `-parse_deflines`, two
-  subject records of one accession, with and without its version, and a query whose id a subject
-  has with other letters).

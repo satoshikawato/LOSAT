@@ -57,6 +57,40 @@ Queries of the line WPUB S49, for these databases:
   psort_qf.faa                Q1 as `psq1`, then its residues 1-159 as gb|JHT00001.3|: NCBI finds the second record's id
                               as this query with -parse_deflines
   nsort_qf.fna                N1 as gb|JHT00001.3|
+  psort_ql.faa, psort_qo.faa  the records of psort_qf.faa in the other order, and its second alone (line RG-X, #2201)
+  psort_qn.faa                gb|JHT00001.3| as in psort_qf.faa, then psort_qs.faa's residues 1-105 of Q1 (line RG-X, #2201)
+Line RG-X, #2201 (queries whose id finds gb|JHT00001| with -parse_deflines):
+  psort_3p.faa  gb|JHT00003.1| (residues 56-155 of Q1, a fifth of them replaced, most of 86-115), gb|JHT00001| (1-55),
+                gb|JHT00002.1| (34 residues of the first, which Q1 finds only by the first's model), gb|JHT00001.1|
+                (6-18): in psiblast's second round the third stands between the two of matching ids, which follow
+                each other in the part of the sequences found again
+  psort_fl.faa  gb|JHT00001.1| (no piece of Q1; make_ids.py puts a byte 0xE9 for the `#` of its title), gb|JHT00001.2|
+                (residues 61-155 of Q1), gb|JHT00001| (1-58), gb|JHT00001.3| (101-125): the first two hits have
+                matching ids, and the lookup of gb|JHT00001| gives the first record, which is no hit
+  psort_q1.faa  Q1 as gb|JHT00001.1|
+  psort_qh.faa  gb|JHT00001.3| as in psort_qf.faa, then residues 1-58 of Q1, which find gb|JHT00001.1| alone
+  psort_w0.faa  one record of two definition lines, gb|JHT00001.3| and gb|JHT00001| (review 14b of #2201)
+  psort_w1.faa  one record of two definition lines, gb|JHU00006.1| and gb|JHT00001|
+  psort_w2.faa  gb|JHT00001|; the three share 62 residues and more, and a load of each gives gb|JHT00001| to itself
+  psort_qw.faa  one query four times, which finds the three
+  psort_qx.faa  the same query, one that finds nothing, and the first twice more
+  psort_v0.faa  gb|JHT00001|
+  psort_v1.faa  one record of two definition lines, gb|JHT00001.1| and gb|JHT00001|: NCBI shows it, asked for
+                gb|JHT00001|, by its first line
+  psort_qv2.faa two queries: the first finds psort_v1's record, the second psort_v0's
+  psort_y0.faa  gb|JHT00001.3|, and a record of the definition lines gb|JHT00001.1| and gb|JHT00001|
+  psort_y1.faa  gb|JHT00001|
+  psort_qy.faa  one query twice, the second as gb|JHV00001.1|
+  psort_z0.faa  one record of three definition lines, sp|P12345.1|, sp|P12345| and sp|P12345.3|
+  psort_z1.faa  sp|P12345.3|
+  psort_z2.faa  sp|P12345.1|
+  psort_qz.faa  the query of psort_qy.faa as sp|P12345.8|, which finds the second and the third
+  psort_e0.faa  psort_v0's letters as gb|JHT00001.2|
+  psort_e1.faa  psort_v1's letters with three definition lines, gb|JHU00005.1|, gb|JHT00001| and gb|JHT00001.2|:
+                asked for gb|JHT00001.2|, NCBI's scope takes the second line, which is another id, and gets no Bioseq
+  psort_qk.faa  the second query of psort_qv2.faa as k0, then the two of psort_qv2.faa
+  psort_c0.faa  psort_v0's letters as pdb|1ABC|
+  psort_c1.faa  psort_v1's letters as gb|JHU00005.1|, pdb|1ABC|AA and pdb|1ABC|: the same with ids of PDB
 Line WPUB S50:
   psort_qe.faa                residues 101-145 of Q1, then 1-60: the second's alignment comes first in the query
   psort_qm.faa                residues 35-90 of Q1, the end of the first's piece and the start of the second's
@@ -97,6 +131,89 @@ MATCHING = {
     "m2": [("gb|JHT00001| record one", "s1"), ("gb|JHT00002.1| record two", "s2"),
            ("gb|JHT00001.1| record one again", "s1")],
     "so": [("gb|JHT00001.1| record one", "s1"), ("gb|JHT00001| record one again", "s1")],
+}
+
+# The records of `psort_w0.faa`, `psort_w1.faa` and `psort_w2.faa`, a query without hits, and the query of `psort_qw.faa`.
+W0 = ("RNNYKSAWCANKRLWYMGNGIWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSD"
+      "NDQFALQQECMNYKLPEAWFLTIKIMGQEE")
+W1 = ("YMMIRGDMHWRKIECTHMWGIWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWKMDYNWFQLTKRNQLQWQCQ")
+W2 = ("FHASYTQVICRTLVMIDWLEIWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSD"
+      "NDQFALQQECYYCPWMVKTICLADEYVCHQLYKFCMMNFPICCTHQWCASEGTLIATVQC")
+W_NONE = ("HQNCWAVCAKNADRSEMILGKQVHGEIWVFDFEDVVKYDCRDIGAWFTHNDWIAFAFSAWTSACVRQECTACVYVVWIVQQNGREYNYLMCHIGMLDTVT"
+      "WEWHSDAVRARLTCGVLTCEVKPHNDTYGP")
+WQ = ("IWVFNYSWDYASKVIHSVVSPFIFTPADGWCLAKSYPQPWRFNECFSHKQLQTPWNVWQWIMAKYGMVWWEHWKLEDSSDNDQFALQQECYYCPWMVKTI"
+      "CLADEYVCHQLYKFCMMNFPPRTPYVEYTKQILQKTLVMAQWMAPYWFCM")
+
+# The query of `psort_qy.faa` and `psort_qz.faa`, and the files of `psort_v*`, `psort_y*` and `psort_z*` with their records,
+# reduced from random inputs.
+XQ = ("MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIH"
+      "PMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFT"
+      "SPRSMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHHIVVNWLTISDLIDYMWGVMQYEVNIWWVMDKSVGKYRCES"
+      "GEMNDNFKITCEPKAKDGVH")
+ID_LINES = {
+    "v0": [
+        ("gb|JHT00001| title 0 line 0",
+         ("GCWQASYRVWMIYCGDKLCMHWIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIH"
+          "PMDIMKSRNIKTYKDQRMQIGCVWFYPTIDWCLKVGFCNVYQIQATIIYWNCFTQ")),
+    ],
+    "v1": [
+        ("gb|JHT00001.1| t 1\x01gb|JHT00001| t 2",
+         "IAWPCNLYVPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVPVMLHEGEVLDSYW"),
+    ],
+    "qv2": [
+        ("psq4 q\x01other line 1",
+         ("IRRNWKMVCRYVPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVPVMLHEGEVWCASWKKAGESPESPQPRMWVNVYTCYCNLW"
+          "TQFLSPAKSNTSGFMDLKLQGVWRWGDRDM")),
+        ("gb|JHT00001.9| query 3",
+         ("GMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKT"
+          "YKDQRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSF")),
+    ],
+    "y0": [
+        ("gb|JHT00001.3| title 0 line 0",
+         ("YNRYDMCSENNPREDMWKYELKCLGCPWSGPWGGVKVDGEAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAM"
+          "FKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRICEQFIIMMGICDAYWSEHINFNMVDCFWA")),
+        ("gb|JHT00001.1| title 1 line 0\x01gb|JHT00001| title 1 line 1",
+         ("IYVPRAIRDCEFRTVPTQPFLKKEINSRFIPHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQR"
+          "MQP")),
+    ],
+    "y1": [
+        ("gb|JHT00001| title 0 line 0",
+         ("SYPLPSHANTGAEVYFGNMEIHDHQWVCDCGACTTLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDD"
+          "MDQCDWFHVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSQDWNACKQRNPL")),
+    ],
+    "qy": [
+        ("psq4  0",
+         XQ),
+        ("gb|JHV00001.1| query 2",
+         XQ),
+    ],
+    "z0": [
+        ("sp|P12345.1| title 0 line 0\x01sp|P12345| title 0 line 1\x01sp|P12345.3| title 0 line 2",
+         ("PQHCYYLFDKIMLAGMKVERQLDGKMQVIDCRYVPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVPVMLHEGEVWCASWKKAG"
+          "ESPESPQPRMWVNVYTCYCNLWTQFLSPAKSNTSGFMDLKLQGVWRWGDRDMDIRTLSN")),
+    ],
+    "z1": [
+        ("sp|P12345.3| title 0 line 0",
+         "GQWAKVEGDNKNETEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTASARHWLHTKERHEDIMTVPRP"),
+    ],
+    "z2": [
+        ("sp|P12345.1| title 0 line 0",
+         ("KWSHEKDMRMVFFMEFHHACEGTNKHSQQQWWNSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYRED"
+          "CTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMQCSWKGFNFCRNFTDMVMCWQSPKKITVYPIFEDTITPT")),
+    ],
+    "qz": [
+        ("sp|P12345.8| query 0",
+         XQ),
+    ],
+}
+# The records of `psort_e*` and `psort_c*`: the letters of `psort_v0` and `psort_v1`.
+V0, V1 = (ID_LINES[name][0][1] for name in ("v0", "v1"))
+ID_LINES |= {
+    "e0": [("gb|JHT00001.2| title 0 line 0", V0)],
+    "e1": [("gb|JHU00005.1| title 2 line 0\x01gb|JHT00001| title 2 line 1\x01gb|JHT00001.2| title 2 line 2", V1)],
+    "qk": [("k0 query", ID_LINES["qv2"][1][1]), *ID_LINES["qv2"]],
+    "c0": [("pdb|1ABC| title 0 line 0", V0)],
+    "c1": [("gb|JHU00005.1| title 2 line 0\x01pdb|1ABC|AA t 1\x01pdb|1ABC| t 2", V1)],
 }
 
 
@@ -181,6 +298,11 @@ def main() -> int:
         f">{ends[2][0]}\n{wrap(''.join(pair[0] for pair in ends[2][1]))}>psq1b query one, start\n{wrap(q1[:95])}")
     (out / "psort_qf.faa").write_text(
         f">psq1 plain query\n{wrap(q1)}>gb|JHT00001.3| another query\n{wrap(q1[:159])}")
+    found = f">gb|JHT00001.3| another query\n{wrap(q1[:159])}"
+    (out / "psort_ql.faa").write_text(f"{found}>psq1 plain query\n{wrap(q1)}")
+    (out / "psort_qo.faa").write_text(found)
+    (out / "psort_qh.faa").write_text(f"{found}>psq1h query one, start\n{wrap(q1[:58])}")
+    (out / "psort_qn.faa").write_text(f"{found}>psq1s query one, start\n{wrap(q1[:105])}")
     (out / "psort_qe.faa").write_text(f">psq1e query one, end and start\n{wrap(q1[100:145] + q1[:60])}")
     (out / "psort_qm.faa").write_text(f">psq1m query one, middle\n{wrap(q1[34:90])}")
     (out / "nsort_qf.fna").write_text(f">gb|JHT00001.3| query one\n{wrap(''.join(n1))}")
@@ -192,6 +314,35 @@ def main() -> int:
         (out / f"{kind}_pdb3.{extension}").write_text("".join(
             f">{title} subject\n{wrap(''.join(pair[column] for pair in records[name]))}"
             for title, (_, name) in zip(("pdb|1ABC|A", "gb|JHT00002.1|", "pdb|1ABC|"), MATCHING["m1"])))
+    model = random.Random(93)
+
+    def letters(count: int) -> str:
+        return "".join(model.choice(AA) for _ in range(count))
+
+    far = "".join(model.choice(AA) if model.random() < (.8 if 30 <= at < 60 else .2) else residue
+                  for at, residue in enumerate(q1[55:155]))
+    (out / "psort_3p.faa").write_text("".join(f">{title}\n{wrap(record)}" for title, record in (
+        ("gb|JHT00003.1| record three", letters(20) + far + letters(30)),
+        ("gb|JHT00001| record one again", letters(40) + q1[:55] + letters(50)),
+        ("gb|JHT00002.1| record two", letters(40) + far[28:62] + letters(60)),
+        ("gb|JHT00001.1| record one", letters(50) + q1[5:18] + letters(70)))))
+    model = random.Random(96)
+    (out / "psort_fl.faa").write_text("".join(f">{title}\n{wrap(record)}" for title, record in (
+        ("gb|JHT00001.1| record # one", letters(120)),
+        ("gb|JHT00001.2| record one, new", letters(20) + q1[60:155] + letters(20)),
+        ("gb|JHT00001| record one again", letters(20) + q1[:58] + letters(20)),
+        ("gb|JHT00001.3| record one, newer", letters(20) + q1[100:125] + letters(20)))))
+    for name, title, record in (
+            ("w0", "gb|JHT00001.3| record a\x01gb|JHT00001| record a", W0),
+            ("w1", "gb|JHU00006.1| record b\x01gb|JHT00001| record b", W1),
+            ("w2", "gb|JHT00001| record c", W2)):
+        (out / f"psort_{name}.faa").write_text(f">{title}\n{wrap(record)}")
+    for name, records_of in (("qw", (WQ, WQ, WQ, WQ)), ("qx", (WQ, W_NONE, WQ, WQ))):
+        (out / f"psort_{name}.faa").write_text("".join(
+            f">k{number} query\n{wrap(record)}" for number, record in enumerate(records_of)))
+    for name, named in ID_LINES.items():
+        (out / f"psort_{name}.faa").write_text("".join(f">{title}\n{wrap(record)}" for title, record in named))
+    (out / "psort_q1.faa").write_text(f">gb|JHT00001.1| whole query\n{wrap(q1)}")
     return 0
 
 

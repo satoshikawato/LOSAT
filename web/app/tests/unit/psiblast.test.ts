@@ -9,6 +9,7 @@ import { holdsInputs, SearchDraft } from '../../src/application/draft';
 import type { EngineDownloads } from '../../src/application/engine-downloads';
 import type { ExampleLoader, ExamplesState } from '../../src/application/examples';
 import { ResultsBrowser } from '../../src/application/results';
+import type { SearchSettingsFiles, SearchSettingsState } from '../../src/application/search-settings';
 import { Store } from '../../src/application/store';
 import type { SubjectDatabase } from '../../src/application/subject-database';
 import { buildArgv } from '../../src/domain/argv';
@@ -57,6 +58,8 @@ function makeHarness() {
     engine: wrappedEngine,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
     now: () => 1_764_100_000_000,
     debounceMs: 0,
@@ -86,6 +89,7 @@ function searchPanelProps(draft: SearchDraft): Record<string, unknown> {
   const attentionState: AttentionState = { keepAwake: false, wakeLock: 'unsupported', handheld: false, active: false, busy: false, resultsHeld: false, candidatesHeld: false, selfTest: false, workOpen: false };
   return {
     draft,
+    settings: { state: new Store<SearchSettingsState>({ busy: false }) } as unknown as SearchSettingsFiles,
     examples: { state: new Store<ExamplesState>({ saved: {}, deleting: {} }), refresh: () => undefined } as unknown as ExampleLoader,
     counts: { state: new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [], listRead: { state: 'ready' } }) } as unknown as CountsLoader,
     subjectDatabase: { state: new Store({ phase: 'idle' }) } as unknown as SubjectDatabase,
@@ -205,7 +209,7 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(seenRequests).toHaveLength(1);
     expect(seenRequests[0]!.files?.map((f) => f.name)).toEqual(['align.aln']);
     if (run && !isToolRun(run)) {
-      expect(run.snapshot.queryFile).toEqual({ flag: '-in_msa', name: 'align.aln', size: msa.size });
+      expect(run.snapshot.queryFile).toEqual({ flag: '-in_msa', name: 'align.aln', size: msa.size, sha256: await sha256Hex(new Uint8Array(await msa.arrayBuffer())) });
       expect(run.record.runFiles?.map((f) => [f.name, f.option])).toEqual([
         ['out.asn', 'out_pssm'],
         ['out.ascii', 'out_ascii_pssm'],

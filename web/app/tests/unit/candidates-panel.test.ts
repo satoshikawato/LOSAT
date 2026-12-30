@@ -39,10 +39,12 @@ interface RunSpec {
   readonly database?: string;
   readonly queryFile?: '-in_pssm' | '-in_msa';
   readonly options?: readonly string[];
+  /** The program that searched, of the search strategy file `strategy.asn` (`-import_search_strategy`). */
+  readonly strategyOf?: ProgramId;
 }
 const RUN: RunSpec = { runId: 'r1', number: 1 };
 
-const runView = ({ runId, number, program = 'blastn', title, database, queryFile, options = [] }: RunSpec): RunView =>
+const runView = ({ runId, number, program = 'blastn', title, database, queryFile, options = [], strategyOf }: RunSpec): RunView =>
   ({
     snapshot: {
       runId,
@@ -54,11 +56,12 @@ const runView = ({ runId, number, program = 'blastn', title, database, queryFile
       ...(queryFile === undefined ? {} : { queryFile: { flag: queryFile, name: 'family.asn', size: 1 } }),
       subject: { name: 's.fa', records: [], bytes: new Uint8Array(), revisionIds: [], sha256: '' },
       ...(database === undefined ? {} : { database: { name: database, kind: 'nucleotide', fileCount: 3, totalBytes: 9, taxdb: false, sqlite: false } }),
+      ...(strategyOf === undefined ? {} : { strategy: { name: 'strategy.asn', fileName: 'strategy.asn', size: 1, sha256: '0' } }),
       requestedThreads: 1,
       queuedAt: 0,
     },
     status: 'completed',
-    record: { messages: '', engineBuild: 'losat-web 0.2.0' },
+    record: { messages: '', engineBuild: 'losat-web 0.2.0', ...(strategyOf === undefined ? {} : { program: strategyOf }) },
   }) as unknown as RunView;
 
 interface HspSpec {
@@ -219,7 +222,9 @@ describe('what the Candidates tab shows', () => {
 
   it('names the runs of the candidates once each: mode, options as given, inputs or database, and build', async () => {
     const db: RunSpec = { runId: 'd', number: 3, program: 'tblastn', title: 'plastid', database: 'nt', queryFile: '-in_pssm', options: ['-evalue', '1e-5'] };
-    const html = await tab([db, RUN], hsp(db, { rank: 0 }), hsp(RUN, { rank: 0 }), hsp(db, { rank: 1 })).html();
+    // Its search strategy file names another program than the command: the one that searched is the mode.
+    const other: RunSpec = { runId: 's', number: 4, program: 'blastx', strategyOf: 'tblastx' };
+    const html = await tab([db, RUN, other], hsp(db, { rank: 0 }), hsp(RUN, { rank: 0 }), hsp(db, { rank: 1 }), hsp(other, { rank: 0 })).html();
     // Each name and its value apart; the parts of a value as they stand.
     const text = (number: number) => {
       const from = html.indexOf(`data-testid="candidate-origin-${number}"`);
@@ -229,6 +234,7 @@ describe('what the Candidates tab shows', () => {
     expect(html.indexOf('candidate-origin-1')).toBeLessThan(html.indexOf('candidate-origin-3'));
     expect(text(1)).toMatch(/^Mode BLASTN Options defaults Query q\.fa Subject s\.fa Build losat-web 0\.2\.0 Submitted /);
     expect(text(3)).toMatch(/^Mode TBLASTN Options -evalue 1e-5 Query family\.asn Database nt Build /);
+    expect(text(4)).toMatch(/^Mode TBLASTX \(search strategy strategy\.asn\) Options /);
     expect(html).toContain('Run 3<!--[-->: plastid<!--]-->');
     expect(html).toContain('2 candidates');
   });

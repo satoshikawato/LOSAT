@@ -22,6 +22,7 @@ import FastaFileStatus from './FastaFileStatus.vue';
 import { breakParts, formatCount, formatCounted, formatDateTime } from './format';
 import { refusedMark } from './refusal';
 import ReplaceDialog from './ReplaceDialog.vue';
+import { runProgramText } from './run-phase';
 import { useNarrow } from './useNarrow';
 import VirtualRows from './VirtualRows.vue';
 
@@ -422,7 +423,7 @@ const origins = computed(() => {
           </h4>
           <dl class="details-list" :data-testid="`candidate-origin-${run.snapshot.number}`">
             <dt>Mode</dt>
-            <dd>{{ programById(run.snapshot.program).label }}</dd>
+            <dd>{{ runProgramText(run) }}</dd>
             <dt>Options</dt>
             <dd><CommandText v-if="run.snapshot.argv.length > 5" :words="run.snapshot.argv.slice(5)" /><template v-else>defaults</template></dd>
             <dt>Query</dt>

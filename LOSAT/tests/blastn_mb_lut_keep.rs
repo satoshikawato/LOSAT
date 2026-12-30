@@ -344,8 +344,8 @@ fn a_longer_table_frees_the_kept_one_for_a_fresh_one() {
 
 // With LOSAT_X_BNCSRPACK on (the helper turns it off) the pieces' tables of 4^11 cells above are
 // packed CSR (no size rule): after the genome's chains their `offsets` take the kept table of 4^12
-// cells (`csr=`); pieces first, the first one takes the zeroed table that a fresh packed build
-// hands the keep (`lookup.rs`), the others take it from the keep, and the genome's chains find it
+// cells (`csr=`); pieces first, the first one takes a fresh buffer with room for a whole table
+// (`Keep::take_buffer`), the others take it from the keep, and the genome's chains find it
 // too small. The report equals the one with the keep off.
 #[test]
 fn packed_tables_share_the_kept_table_with_chains() {

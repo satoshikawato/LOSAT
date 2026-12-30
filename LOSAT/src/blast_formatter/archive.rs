@@ -25,6 +25,7 @@ use std::path::Path;
 use rustc_hash::FxHasher;
 
 use super::archive_out;
+use super::archive_places::SharedIds;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, formats_of, FormatsName, Refusal};
@@ -1204,6 +1205,13 @@ impl<'r, 'o> Run<'r, 'o> {
                 None
             }
         };
+        // The format 11 asks the scope for each Bioseq of the request, its queries too.
+        let archive_format = formatting.choice.number == output_format::ARCHIVE_FORMAT;
+        let shared = if archive_format && database.is_none() {
+            SharedIds::of(&request.queries.bioseqs(), &request.subject.bioseqs())
+        } else {
+            None
+        };
         let database = match database {
             Some((outcome, warnings)) => {
                 warnings.write(&mut self.output, diag);
@@ -1215,7 +1223,9 @@ impl<'r, 'o> Run<'r, 'o> {
         self.output
             .begin_object(Site::of_format(formatting.choice.number), diag)?;
         if database.is_none() {
-            let (warnings, end) = setup_subjects(&request.subject, search_options.program)?;
+            let ids_shared = !archive_format || shared.is_some();
+            let (warnings, end) =
+                setup_subjects(&request.subject, search_options.program, ids_shared)?;
             post_line(&mut self.output, diag, &warnings);
             if let Some(end) = end {
                 return Err(end);
@@ -1249,7 +1259,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 .expect("the options of the first search object")
                 .matrix_name = Some(matrix);
         }
-        if formatting.choice.number == output_format::ARCHIVE_FORMAT {
+        if archive_format {
             let name = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
                 &search,
@@ -1261,6 +1271,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 &self.loaders,
                 self.options.parse_deflines,
                 self.psi_step,
+                shared.as_ref(),
                 &mut self.output,
                 &mut self.buf,
                 diag,
@@ -1919,11 +1930,13 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// before the object's first byte (probes `of6_slen_huge`, `of6_slen_short`, `of8_slen_big`,
 /// `of6_s_*`, `of6_c_*`, `of6_e_nodata`); a read that LOSAT does not reproduce is refused (`Err`,
 /// before any warning). A Bioseq that declares 4294967295 letters and reads (a delta whose segments
-/// resolve) ends there at its length (`query_length`), the same way. The warnings of the Bioseqs
-/// before NCBI's end, and that end.
+/// resolve) ends there at its length (`query_length`), the same way. `ids_shared` is `false` where
+/// the caller knows that no two Bioseqs share an id. The warnings of the Bioseqs before NCBI's end,
+/// and that end.
 fn setup_subjects(
     subject: &Subject,
     program: EProgram,
+    ids_shared: bool,
 ) -> anyhow::Result<(Vec<u8>, Option<anyhow::Error>)> {
     let mut warnings = Vec::new();
     if std::env::var_os("BL2SEQ_LEGACY").is_some() {
@@ -1949,8 +1962,9 @@ fn setup_subjects(
     };
     let bioseqs = subject.bioseqs();
     let ids_of = |at: usize| bioseqs[at].ids();
-    let repeat =
-        bioseqs.len() > 1 && handles_repeat(bioseqs.iter().flat_map(|bioseq| bioseq.ids()));
+    let repeat = ids_shared
+        && bioseqs.len() > 1
+        && handles_repeat(bioseqs.iter().flat_map(|bioseq| bioseq.ids()));
     let added = repeat.then(|| {
         let ids = (0..bioseqs.len()).flat_map(|at| ids_of(at).map(move |id| (at, id)));
         AddedHandles::new(ids, ids_of)
@@ -2004,24 +2018,31 @@ fn setup_subjects(
     Ok((warnings, None))
 }
 
+/// The hashed keys of `CSeq_id::Match` of `id`, which two ids of one handle, and two that match,
+/// share. A PDB id's is the molecule without case and the chain, as its match key keeps the letter
+/// case of the molecule that its handle leaves out.
+#[inline]
+pub(super) fn alike_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    if let ParsedSeqId::Pdb(pdb) = id {
+        let mut key = FxHasher::default();
+        pdb.mol
+            .iter()
+            .for_each(|letter| key.write_u8(letter.to_ascii_uppercase()));
+        let chain = [pdb.chain.unwrap_or_default() as u8];
+        key.write(pdb.chain_id.as_deref().unwrap_or(&chain));
+        emit(key.finish());
+    } else {
+        match_keys_hashed::<FxHasher>(id, emit);
+    }
+}
+
 /// Whether two of the Seq-ids `ids` have one handle (or two of one hash): elsewhere each id has one
-/// holder. The handles are made only of ids that share a cheaper key, as two ids of one handle do:
-/// one of `CSeq_id::Match`, but for a PDB id, whose match key keeps the letter case of the molecule
-/// that its handle leaves out, the molecule without case and the chain.
+/// holder. The handles are made only of ids that share a cheaper key, as two ids of one handle do
+/// ([`alike_key`]).
 fn handles_repeat<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> bool {
     let mut keys = Vec::with_capacity(ids.size_hint().0);
     for id in ids {
-        if let ParsedSeqId::Pdb(pdb) = id {
-            let mut key = FxHasher::default();
-            pdb.mol
-                .iter()
-                .for_each(|letter| key.write_u8(letter.to_ascii_uppercase()));
-            let chain = [pdb.chain.unwrap_or_default() as u8];
-            key.write(pdb.chain_id.as_deref().unwrap_or(&chain));
-            keys.push((key.finish(), id));
-        } else {
-            match_keys_hashed::<FxHasher>(id, |key| keys.push((key, id)));
-        }
+        alike_key(id, |key| keys.push((key, id)));
     }
     keys.sort_unstable_by_key(|&(key, _)| key);
     let alike = keys.chunk_by(|a, b| a.0 == b.0).filter(|ids| ids.len() > 1);

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 314" width="760" height="314" role="img">
-<title>One source of LOSAT's search code is compiled twice, to the losat command and to the engine of LOSAT Web in a browser tab; the same arguments give the same output bytes</title>
+<title>LOSAT's search code is one source, built both as the losat command and for LOSAT Web in a browser tab; the same inputs give the same report</title>
 <style>
 text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
 .h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}
@@ -24,7 +24,7 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <rect class="p" x="20" y="92" width="348" height="158" rx="6"/>
 <text class="h nt" x="34" y="122">The losat command</text>
 <rect class="box" x="34" y="138" width="82" height="58" rx="4"/>
-<text x="75" y="171" text-anchor="middle">arguments</text>
+<text x="75" y="171" text-anchor="middle">options</text>
 <rect class="l1" x="144" y="138" width="104" height="58" rx="4"/>
 <text class="b" x="196" y="172" text-anchor="middle">search code</text>
 <rect class="box" x="276" y="138" width="78" height="58" rx="4"/>
@@ -32,12 +32,12 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <path class="n2" d="M286 166h58v4h-58zM286 175h46v4h-46zM286 184h52v4h-52z"/>
 <path class="ns" d="M118 167H141" marker-end="url(#an)"/>
 <path class="ns" d="M250 167H273" marker-end="url(#an)"/>
-<text class="m" x="34" y="219">compiled to a native program</text>
+<text class="m" x="34" y="219">built as a command-line program</text>
 
 <rect class="p" x="392" y="92" width="348" height="158" rx="6"/>
 <text class="h lt" x="406" y="122">LOSAT Web in a browser tab</text>
 <rect class="box" x="406" y="138" width="82" height="58" rx="4"/>
-<text x="447" y="171" text-anchor="middle">arguments</text>
+<text x="447" y="171" text-anchor="middle">options</text>
 <rect class="l1" x="516" y="138" width="104" height="58" rx="4"/>
 <text class="b" x="568" y="172" text-anchor="middle">search code</text>
 <rect class="box" x="648" y="138" width="78" height="58" rx="4"/>
@@ -45,11 +45,11 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <path class="n2" d="M658 166h58v4h-58zM658 175h46v4h-46zM658 184h52v4h-52z"/>
 <path class="ns" d="M490 167H513" marker-end="url(#an)"/>
 <path class="ns" d="M622 167H645" marker-end="url(#an)"/>
-<text class="m" x="406" y="219">compiled to WebAssembly,</text>
+<text class="m" x="406" y="219">built for WebAssembly,</text>
 <text class="m" x="406" y="237">a format that browsers can run</text>
 <path class="ls" d="M290 68V89" marker-end="url(#al)"/>
 <path class="ls" d="M470 68V89" marker-end="url(#al)"/>
 
-<text class="b lt" x="380" y="277" text-anchor="middle">the same arguments in, the same bytes out</text>
+<text class="b lt" x="380" y="277" text-anchor="middle">the same inputs in, the same report out</text>
 <text x="380" y="297" text-anchor="middle">tests compare 22 searches at 1 to 32 threads in Chromium, Firefox and WebKit</text>
 </svg>

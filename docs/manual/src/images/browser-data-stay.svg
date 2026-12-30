@@ -52,7 +52,7 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <text class="b nt" x="512" y="239">Google Analytics</text>
 <text class="m" x="512" y="259">visit count, on losat.app</text>
 
-<text x="428" y="80" text-anchor="middle">page and engine</text>
+<text x="428" y="80" text-anchor="middle">page and program</text>
 <path class="ns" d="M498 88H334" marker-end="url(#an)"/>
 <text x="428" y="146" text-anchor="middle">accession</text>
 <path class="ls" d="M334 154H496" marker-end="url(#al)"/>

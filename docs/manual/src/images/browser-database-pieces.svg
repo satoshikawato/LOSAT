@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" width="760" height="312" role="img">
-<title>On the command line BLAST+ maps a 27-GB database into memory; LOSAT's WebAssembly build, run in Node.js, reads the same database piece by piece and peaks at 568 MiB, below the 4 GiB that a browser tab allows</title>
+<title>BLAST+ on the command line keeps the files of a 27-GB database in memory as they are read; LOSAT, measured outside a browser in Node.js, reads the same database piece by piece and peaks at 568 MiB, below the 4 GiB that a browser tab allows</title>
 <style>
 text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
 .h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}
@@ -23,19 +23,19 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <text class="m" x="34" y="64">database files on disk, 27 GB</text>
 <rect class="e" x="34" y="72" width="320" height="18"/>
 <rect class="n1" x="35" y="73.5" width="318" height="15"/>
-<text class="m" x="204" y="113">mapped while it is read</text>
+<text class="m" x="204" y="113">kept in memory as read</text>
 <rect class="box" x="34" y="128" width="320" height="86" rx="4"/>
 <text class="m" x="44" y="146">memory of the program</text>
 <rect class="n2" x="35" y="152" width="316" height="18"/>
 <path class="ns thin" d="M35.5 178v7h51v-7"/>
 <text x="94" y="191">4 GiB, the most a tab can hold</text>
 <path class="ns" d="M194 93V148" marker-end="url(#an)"/>
-<text class="b nt" x="34" y="240">peak 25 GiB, mostly mapped database</text>
+<text class="b nt" x="34" y="240">peak 25 GiB, mostly database files</text>
 <text x="34" y="259">megablast, ref_prok_rep_genomes, 16 threads</text>
-<text class="m" x="34" y="278">a tab cannot map files into its memory</text>
+<text class="m" x="34" y="278">a tab cannot open files this way</text>
 
 <rect class="p" x="392" y="16" width="348" height="280" rx="6"/>
-<text class="h lt" x="406" y="41">LOSAT in WebAssembly</text>
+<text class="h lt" x="406" y="41">LOSAT, piece by piece</text>
 <text class="m" x="406" y="64">database folder on disk, 27 GB, left in place</text>
 <rect class="e" x="406" y="72" width="320" height="18"/>
 <rect class="l1" x="407" y="73.5" width="318" height="15"/>
@@ -47,9 +47,9 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <rect class="ld" x="417" y="160" width="51" height="18"/>
 <text x="478" y="167">dashed: 4 GiB, all that a tab allows</text>
 <text x="478" y="184">filled: 568 MiB at the peak</text>
-<text class="m" x="417" y="205">blocks of up to 1 MiB, or one longer sequence</text>
+<text class="m" x="417" y="205">pieces of up to 1 MiB, or one longer sequence</text>
 <path class="ls" d="M592 93C588 136 450 116 422 155" marker-end="url(#al)"/>
 <text class="b lt" x="406" y="240">peak 568 MiB</text>
 <text x="406" y="259">megablast, ref_prok_rep_genomes, 16 threads</text>
-<text class="m" x="406" y="278">WebAssembly build, run in Node.js</text>
+<text class="m" x="406" y="278">measured outside a browser (Node.js)</text>
 </svg>

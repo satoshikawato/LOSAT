@@ -27,7 +27,7 @@ thread_local! {
     static X_FENCE_HITS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// An alignment of this thread, or the extension of its HSP, stopped at a fence.
+/// This thread's alignment, or its HSP's extension, met a fence or letters that no piece holds.
 #[cold]
 #[inline(never)]
 pub(crate) fn x_fence_met() {

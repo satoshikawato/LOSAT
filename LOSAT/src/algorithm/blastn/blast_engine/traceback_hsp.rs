@@ -370,9 +370,9 @@ pub(super) fn dp_trace_call(
 
 /// The traceback of `prelim_hits[x_index]`: where it starts and the value of its traceback call on
 /// the scratch `x_scratch` (`XSpecTraceback::Fenced` for a call that met a fence,
-/// LOSAT_X_BNTBRANGE), or `None` when it has no start or the sequence is marked already. The
-/// speculative batch and the look-ahead helpers call it on the other threads of the pool, the
-/// ordered loop for an HSP no helper has taken.
+/// LOSAT_X_BNTBRANGE), or `None` when it has no start, no piece holds its letters or the sequence
+/// is marked already. The speculative batch and the look-ahead helpers call it on the other threads
+/// of the pool, the ordered loop for an HSP no helper has taken.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-440,457,466-469,503-509
 /// This function is the part of the loop body that depends on the HSP alone: the start offsets and

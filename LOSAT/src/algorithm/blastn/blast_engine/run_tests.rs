@@ -3447,3 +3447,134 @@ fn letters_that_no_piece_holds_count_as_a_fence() {
         assert_eq!(fenced.load(Ordering::Relaxed), !held, "{from}..{to}");
     }
 }
+
+/// Each step of a subject's traceback that needs letters which no piece holds marks the sequence
+/// and keeps no hit of them: the traceback loop, the re-evaluation and the hits of an `-ungapped`
+/// search. With the whole sequence held each gives the hit and marks nothing.
+#[test]
+fn each_traceback_step_marks_a_sequence_whose_pieces_miss_its_letters() {
+    use super::traceback_subject::{ungapped_traceback_hits, TracedLetters};
+    use crate::seqdb::BasePieces;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // A subject of 3,000 random letters; the query is its letters 1,000 to 1,100.
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let subject: Vec<u8> = (0..3_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as u8 & 3
+        })
+        .collect();
+    let query = &subject[1_000..1_100];
+    let concat = [query, &[NUCL_SENTINEL]].concat();
+    let contexts = [QueryContext {
+        query_idx: 0,
+        frame: 1,
+        query_offset: 0,
+        len: query.len(),
+        masks: Vec::new(),
+    }];
+    let kept = [PrelimHit {
+        context_idx: 0,
+        query_idx: 0,
+        query_frame: 1,
+        query_context_offset: 0,
+        prelim_qs: 0,
+        prelim_qe: 100,
+        prelim_ss: 1_000,
+        prelim_se: 1_100,
+        prelim_score: 100,
+        seed_qs: 50,
+        seed_ss: 1_050,
+        prelim_evalue: 0.0,
+    }];
+    let block = crate::stats::KarlinParams::default();
+    let karlin = vec![ContextKarlin {
+        ungapped: block,
+        gapped: block,
+    }];
+    let (queries, cutoffs, searchsp) = (vec![query], vec![20], vec![1_000_000]);
+    let matrix = build_blastna_matrix(1, -2);
+    let pool = crate::utils::threading::SearchPool::x_serial();
+    let schedule = traceback_list::TraceSchedule {
+        speculative_traceback: false,
+        x_greedy_spec: false,
+        x_ahead_window: None,
+        num_threads: 1,
+        parallel_pool: &pool,
+    };
+    // The hit that the loop makes on the whole sequence, for the re-evaluation in both rounds.
+    let mut traced: Vec<BlastnHsp> = Vec::new();
+    // The second buffer ends inside the HSP.
+    for held in [subject.len(), 1_050] {
+        let pieces = BasePieces::new(vec![(0, held)], subject.len());
+        let fenced = AtomicBool::new(false);
+        let ctx = traceback_finish::TracebackCtx {
+            timing_ref: None,
+            timing_enabled: false,
+            blastn_trace_enabled: false,
+            s_idx: 0,
+            s_id: "s",
+            s_seq_blastna: TracedLetters::in_pieces(subject.len(), &subject[..held], &pieces),
+            x_fenced: Some(&fenced),
+            x_walk_fenced: None,
+            x_walk_ends: &[],
+            encoded_queries_blastna: &queries,
+            encoded_queries_nomask: &queries,
+            encoded_query_concat_blastna: &concat,
+            encoded_query_concat_nomask: &concat,
+            query_contexts: &contexts,
+            query_lengths: &[100],
+            cutoff_scores: &cutoffs,
+            hit_saving_cutoff_scores: &cutoffs,
+            query_eff_searchsp: &searchsp,
+            search_karlin_ref: &karlin,
+            round_down_evalue_score: false,
+            reward: 1,
+            penalty: -2,
+            gap_open: 0,
+            gap_extend: 0,
+            x_drop_final: 54,
+            score_matrix: &matrix,
+            use_dp: false,
+            percent_identity: 0.0,
+            min_diag_separation: 6,
+            evalue_threshold: 10.0,
+        };
+        let whole = held == subject.len();
+        // One step's hits and its mark, which is taken back for the next step.
+        let check = |step: &str, hits: &[BlastnHsp]| {
+            let spans: Vec<(usize, usize)> = hits
+                .iter()
+                .map(|hit| (hit.internal_s_offset_0, hit.internal_s_end_0))
+                .collect();
+            let want: &[(usize, usize)] = if whole { &[(1_000, 1_100)] } else { &[] };
+            assert_eq!(spans, want, "{step}, {held} letters held");
+            let marked = fenced.swap(false, Ordering::Relaxed);
+            assert_eq!(marked, !whole, "{step}, {held} letters held");
+        };
+        let mut hits = Vec::new();
+        traceback_list::trace_hsp_list(
+            &ctx,
+            &schedule,
+            &kept,
+            traceback_list::TraceListState {
+                interval_tree: &mut BlastIntervalTree::new(0, 101, 0, 3_001),
+                gap_scratch: &mut GapAlignScratch::new(),
+                greedy_align_scratch: &mut GreedyAlignScratch::new(),
+                x_spec_scratch: None,
+                hits: &mut hits,
+                traceback_edit_script_lengths: &mut Vec::new(),
+                traceback_alignment_lengths: &mut Vec::new(),
+            },
+        );
+        check("the traceback loop", &hits);
+        if whole {
+            traced = hits;
+        }
+        let purged = traceback_finish::traceback_post_purge(&ctx, traced.clone());
+        check("the re-evaluation", &purged.0);
+        check("-ungapped", &ungapped_traceback_hits(&ctx, &kept));
+    }
+}

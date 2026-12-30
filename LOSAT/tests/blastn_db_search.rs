@@ -726,11 +726,11 @@ fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
-/// As above at the end of an HSP, whose extension past the subject range (`AdjustSubjectRange`)
-/// goes on for more letters than the preliminary HSP is long: a megablast alignment with 3,300
-/// letters of gaps, from the 60 letters that seed it to the end of the query.
+/// As above at the end of an HSP: a megablast alignment with 3,300 letters of gaps, from the 60
+/// letters that seed it to the end of the query. The subject range (`AdjustSubjectRange`) allows
+/// 3,000 letters of gaps, so the extension over identical letters makes the last 300 of the HSP.
 #[test]
-fn an_extension_past_the_windows_is_made_on_the_whole_sequence() {
+fn an_extension_past_the_end_of_the_ranges_gives_the_row_of_the_whole_decode() {
     let dir = temp_dir("past");
     let state = &mut 0x2545_F491_4F6C_DD1Du64;
     let head = random_letters(60, state);

@@ -59,12 +59,18 @@ impl SmallSearch {
         }
     }
 
-    /// Runs the search as the program does. A report counts as an opened reader.
+    /// Runs the search as the program does: its report, or its error.
+    pub(super) fn report(&self) -> anyhow::Result<Vec<u8>> {
+        super::run(self.args.clone(), Default::default())?;
+        Ok(std::fs::read(&self.out)?)
+    }
+
+    /// Reads the report. One counts as an opened reader.
     pub(crate) fn run(&self, trace: &mut Trace) {
-        match super::run(self.args.clone(), Default::default()) {
-            Ok(()) => {
+        match self.report() {
+            Ok(report) => {
                 trace.opened += 1;
-                trace.note_bytes(&std::fs::read(&self.out).unwrap());
+                trace.note_bytes(&report);
             }
             Err(error) => trace.note(&error.to_string()),
         }

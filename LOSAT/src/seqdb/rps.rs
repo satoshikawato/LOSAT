@@ -1110,15 +1110,16 @@ impl RpsVolumeFiles {
         Ok(())
     }
 
-    /// The sum of the positive maxima of the rows of each profile, read from the `.rps` file
-    /// through a small buffer (the mapping would bring the whole file into the resident set).
-    /// An alignment uses each row of its profile at most once, so no alignment of the profile
-    /// scores more than this; `None` where the file cannot be read.
+    /// The sum of the positive maxima of the rows of each profile, and the lowest score of all
+    /// (0 without one below), read from the `.rps` file through a small buffer (the mapping would
+    /// bring the whole file into the resident set). An alignment uses each row of its profile at
+    /// most once, so no alignment of the profile scores more than the sum; `None` where the file
+    /// cannot be read.
     ///
     /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h
     /// (`BlastGapAlignStruct::score` is an `Int4`, as the extensions' scores are: a sum above
     /// `INT4_MAX` overflows in C, which is undefined behavior).
-    pub(crate) fn profile_score_bounds(&self, base: &Path) -> Option<Vec<i64>> {
+    pub(crate) fn profile_score_bounds(&self, base: &Path) -> Option<(Vec<i64>, i32)> {
         use std::io::{Read, Seek, SeekFrom};
         let mut path = base.as_os_str().to_os_string();
         path.push(".rps");
@@ -1130,6 +1131,7 @@ impl RpsVolumeFiles {
         let mut buffer = vec![0u8; row_bytes * ROWS_PER_READ];
         let num_rows = offsets[self.num_profiles] as usize;
         let mut bounds = vec![0i64; self.num_profiles];
+        let mut lowest = 0i32;
         let (mut profile, mut row) = (0usize, 0usize);
         while row < num_rows {
             let rows = ROWS_PER_READ.min(num_rows - row);
@@ -1138,16 +1140,17 @@ impl RpsVolumeFiles {
                 while row >= offsets[profile + 1] as usize {
                     profile += 1;
                 }
-                let best = chunk
-                    .chunks_exact(4)
-                    .map(|cell| i32::from_le_bytes([cell[0], cell[1], cell[2], cell[3]]))
-                    .max()
-                    .unwrap_or(0);
-                bounds[profile] += i64::from(best.max(0));
+                let mut best = 0i32;
+                for cell in chunk.chunks_exact(4) {
+                    let score = i32::from_le_bytes([cell[0], cell[1], cell[2], cell[3]]);
+                    best = best.max(score);
+                    lowest = lowest.min(score);
+                }
+                bounds[profile] += i64::from(best);
                 row += 1;
             }
         }
-        Some(bounds)
+        Some((bounds, lowest))
     }
 
     /// The frequency ratios of the rows `start..start + count` (28 per row), read from the bytes

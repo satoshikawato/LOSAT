@@ -556,8 +556,9 @@ fn the_score_bound_of_a_profile_sums_its_rows_positive_maxima() {
     let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
     // Row r holds r * 100 + c: the maximum of a row is r * 100 + 27. Profile 0 has rows
     // 0..=3 (the last is its sentinel row), profile 1 rows 4..=6.
-    let bounds = files.profile_score_bounds(&base).unwrap();
+    let (bounds, lowest) = files.profile_score_bounds(&base).unwrap();
     assert_eq!(bounds, vec![27 + 127 + 227 + 327, 427 + 527 + 627]);
+    assert_eq!(lowest, 0);
 }
 
 #[test]

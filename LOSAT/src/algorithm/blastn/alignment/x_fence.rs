@@ -42,10 +42,20 @@ pub(crate) fn x_fence_mark(fenced: Option<&AtomicBool>) -> Option<u64> {
 /// them read a fence of the sequence, and the sequence must be traced again on more of its
 /// letters.
 pub(crate) fn x_fence_note(fenced: Option<&AtomicBool>, mark: Option<u64>) {
-    if let (Some(fenced), Some(mark)) = (fenced, mark) {
-        if X_FENCE_HITS.with(Cell::get) != mark {
-            fenced.store(true, Ordering::Relaxed);
-        }
+    if x_fence_since(mark) {
+        x_fence_set(fenced);
+    }
+}
+
+/// Whether this thread met a fence since `mark` (`x_fence_mark`).
+pub(crate) fn x_fence_since(mark: Option<u64>) -> bool {
+    mark.is_some_and(|mark| X_FENCE_HITS.with(Cell::get) != mark)
+}
+
+/// Marks the sequence of `fenced`: an alignment that its traceback needs met a fence.
+pub(crate) fn x_fence_set(fenced: Option<&AtomicBool>) {
+    if let Some(fenced) = fenced {
+        fenced.store(true, Ordering::Relaxed);
     }
 }
 

@@ -1827,8 +1827,8 @@ const HARD_MASK_BLASTNA: u8 = 10;
 /// re-evaluation's) writes the mask letter NCBI4na 14 over every masked position after the
 /// ambiguities, before the BLASTNA mapping: the letters are 'B' (BLASTNA 10) there (series NP,
 /// M4a-2b decision H2). `blastna` has a sentinel byte before the first letter; `masks` are the
-/// sequence's stored masks (`[start, end)`, sorted and disjoint: `SeqDb::check_hard_masks`
-/// refuses the others, whose result NCBI's scan of sorted masks decides); `ranges` are the decoded
+/// sequence's stored masks (`[start, end)`, sorted and disjoint: `HardMaskShape::of_scan`
+/// (`blastinput::db_mask`) refuses the others, whose result NCBI's scan of sorted masks decides); `ranges` are the decoded
 /// parts (`[from, to)`: the whole sequence, or the slices of the partial decode), and only their
 /// letters are masked, as NCBI masks each slice.
 fn mask_hard_letters(blastna: &mut [u8], masks: &[(u32, u32)], ranges: &[(usize, usize)]) {
@@ -2217,10 +2217,9 @@ where
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:819-828
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1567-1573
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
-// The sequence comes in BLASTNA with its ambiguity codes, as the whole sequence (NCBI's
-// partial fetch of the HSP ranges with fences gives the same alignments; decision 87 of
-// the campaign: the whole sequence first), except where the slices of that fetch have other
-// letters than the whole sequence (runs whose offsets decrease, `seqdb::na8_runs_descend`).
+// The sequence comes in BLASTNA with its ambiguity codes, in ranges around its HSPs as NCBI's
+// partial fetch or whole; which, and where NCBI's fetch gives other rows than the whole
+// sequence, is in the documentation below.
 // The traceback is outside the handler of the reader's errors of the preliminary search
 // (local_blast.cpp:240-251), so a sequence that cannot be read there is the application's
 // `BLAST Database error` (`database_error`).

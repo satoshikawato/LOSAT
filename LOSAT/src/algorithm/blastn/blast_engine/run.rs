@@ -4414,6 +4414,10 @@ fn context_query<'a>(concat: &'a [u8], ctx: &QueryContext) -> ContextQuery<'a> {
 enum XSpecTraceback<D, G> {
     Dp(D),
     Greedy(G),
+    /// The call met a fence (`x_fence`), so it has no value. The ordered loop marks the sequence
+    /// when it takes this one; for an HSP that it finds contained it does not, as NCBI makes no
+    /// call then and meets no fence.
+    Fenced,
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357

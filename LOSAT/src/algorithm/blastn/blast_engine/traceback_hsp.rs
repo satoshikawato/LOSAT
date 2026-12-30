@@ -19,9 +19,9 @@
 //! is `traceback_list::trace_hsp_list`. What the first three compute depends on the HSP alone, so
 //! a value computed ahead on any thread is the one the ordered loop would compute.
 //! `x_trace_compute` and the batch's jobs run on other threads of the pool, so what they read
-//! (`TracebackCtx`) is `Sync`, and each pairs its fence mark and note (`x_fence`, counted per
-//! thread) on the thread that computes, as `trace_align_one` does on the thread of the ordered
-//! loop.
+//! (`TracebackCtx`) is `Sync`, and each compares the count of fences (`x_fence`, per thread) on the
+//! thread that computes, as `trace_align_one` does on the thread of the ordered loop. A call made
+//! ahead does not mark the sequence: the loop does when it takes the value (`XSpecTraceback::Fenced`).
 
 use super::traceback_finish::TracebackCtx;
 use super::{
@@ -329,8 +329,9 @@ pub(super) fn dp_trace_call(
 }
 
 /// The traceback of `prelim_hits[x_index]`: where it starts and the value of its traceback call on
-/// the scratch `x_scratch`, or `None` when it has no start or the subject met a fence
-/// (LOSAT_X_BNTBRANGE). The look-ahead helpers call it on the other threads of the pool, the
+/// the scratch `x_scratch` (`XSpecTraceback::Fenced` for a call that met a fence,
+/// LOSAT_X_BNTBRANGE), or `None` when it has no start or the sequence is marked already. The
+/// speculative batch and the look-ahead helpers call it on the other threads of the pool, the
 /// ordered loop for an HSP no helper has taken.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-440,457,466-469,503-509
@@ -356,14 +357,25 @@ pub(super) fn x_trace_compute(
         return None;
     }
     let x_mark = x_fence::x_fence_mark(x_fenced);
-    if !use_dp {
-        let result = greedy_trace_call(traceback_ctx, p, &prepared, &mut *x_scratch.greedy);
-        x_fence::x_fence_note(x_fenced, x_mark);
-        return Some((prepared, XSpecTraceback::Greedy(result)));
+    let result = if use_dp {
+        XSpecTraceback::Dp(dp_trace_call(
+            traceback_ctx,
+            p,
+            &prepared,
+            &mut *x_scratch.gap,
+        ))
+    } else {
+        XSpecTraceback::Greedy(greedy_trace_call(
+            traceback_ctx,
+            p,
+            &prepared,
+            &mut *x_scratch.greedy,
+        ))
+    };
+    if x_fence::x_fence_since(x_mark) {
+        return Some((prepared, XSpecTraceback::Fenced));
     }
-    let result = dp_trace_call(traceback_ctx, p, &prepared, &mut *x_scratch.gap);
-    x_fence::x_fence_note(x_fenced, x_mark);
-    Some((prepared, XSpecTraceback::Dp(result)))
+    Some((prepared, result))
 }
 
 /// One speculative batch of the traceback loop: the loop's place, what the batch reads, and the
@@ -412,9 +424,7 @@ pub(super) struct SpeculativeBatch<'b, 's> {
 ))]
 pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: SpeculativeBatch<'_, '_>) {
     let &TracebackCtx {
-        use_dp,
         min_diag_separation,
-        x_fenced,
         query_contexts,
         ..
     } = traceback_ctx;
@@ -470,34 +480,16 @@ pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: Specula
                         .skip(slot)
                         .step_by(num_threads)
                         .filter_map(|&index| {
-                            let p = &prelim_hits[index];
-                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-472,509-513
-                            // Keep the exact preparation with its speculative DP.
-                            let prepared = prepare_traceback(traceback_ctx, p)?;
-                            if x_fence::x_fenced(x_fenced) {
-                                return None;
-                            }
-                            let x_mark = x_fence::x_fence_mark(x_fenced);
-                            if !use_dp {
-                                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:503-507
-                                // The greedy traceback call of the ordered loop, made ahead on this slot's
-                                // scratch. The call depends on its arguments only, so the value is the one the ordered loop would
-                                // compute.
-                                // No NCBI counterpart: the call of the ordered loop
-                                // (`trace_align_one`, called by `traceback_list::trace_hsp_list`), on this
-                                // slot's scratch.
-                                let result = greedy_trace_call(
-                                    traceback_ctx,
-                                    p,
-                                    &prepared,
-                                    x_greedy_scratch,
-                                );
-                                x_fence::x_fence_note(x_fenced, x_mark);
-                                return Some((index, (prepared, XSpecTraceback::Greedy(result))));
-                            }
-                            let result = dp_trace_call(traceback_ctx, p, &prepared, scratch);
-                            x_fence::x_fence_note(x_fenced, x_mark);
-                            Some((index, (prepared, XSpecTraceback::Dp(result))))
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-472,503-513
+                            // The preparation and the traceback call of the ordered loop, made ahead on this
+                            // slot's scratch. They depend on their arguments only, so the value is the one
+                            // the ordered loop would compute.
+                            let mut x_scratch = XAheadScratch {
+                                gap: &mut **scratch,
+                                greedy: &mut **x_greedy_scratch,
+                            };
+                            x_trace_compute(traceback_ctx, prelim_hits, index, &mut x_scratch)
+                                .map(|x_traced| (index, x_traced))
                         }),
                 );
             });
@@ -595,6 +587,10 @@ pub(super) fn trace_align_one(
     );
     if let Some(timing) = timing_ref {
         BlastnTiming::record_count(&timing.traceback_full_traceback_hsps, 1);
+    }
+    if let Some((_, XSpecTraceback::Fenced)) = precomputed {
+        x_fence::x_fence_set(x_fenced);
+        return None;
     }
     let alignment_start = if timing_enabled {
         Some(std::time::Instant::now())

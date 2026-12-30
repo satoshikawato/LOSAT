@@ -727,6 +727,87 @@ fn a_query_before_the_first_fenced_one_keeps_the_row_of_ncbis_partial_fetch() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:404-405,503-520
+// LOSAT_X_BNTBRANGE with 2 or more threads: the traceback of an HSP is made ahead of the ordered
+// loop, also of one that the loop then finds contained in an HSP before it. NCBI makes no
+// traceback of a contained HSP, so a fence that such a call meets must not count. Two parts of the
+// query are not in lower case and seed the HSPs: its last 3,000 letters the first one, whose
+// alignment holds the second one, from the 300 letters `inner`. The alignment of the second meets
+// the fence before the range (its X-drop carries it over the 15 mismatches to the 2,000 equal
+// letters). The first one meets none, and NCBI's fence stops its extension over identical letters.
+// The row is NCBI BLAST+ 2.17.0's at 1 and 4 threads.
+#[test]
+fn a_fence_met_ahead_by_a_contained_hsp_does_not_count() {
+    let dir = temp_dir("ahead");
+    let mut state = 0x5EED_0F2A_1230_0002u64;
+    let head = random_letters(2_000, &mut state);
+    let wall = random_letters(15, &mut state);
+    let inner = random_letters(300, &mut state);
+    let mismatches: String = wall
+        .chars()
+        .map(|letter| match letter {
+            'A' => 'c',
+            'C' => 'g',
+            'G' => 't',
+            _ => 'a',
+        })
+        .collect();
+    let mut query = format!("{}{mismatches}{inner}", head.to_ascii_lowercase());
+    let mut near = format!("{head}{wall}{inner}{}", random_letters(15, &mut state));
+    for _ in 0..1_495 {
+        let block = random_letters(24, &mut state);
+        query.push_str(&block.to_ascii_lowercase());
+        near.push_str(&block);
+        near.push_str(&random_letters(3, &mut state));
+    }
+    let tail = random_letters(3_000, &mut state);
+    query.push_str(&tail);
+    near.push_str(&tail);
+    let left = random_letters(400_000, &mut state);
+    let right = random_letters(700_000, &mut state);
+    let query_path = dir.join("q.fna");
+    std::fs::write(&query_path, format!(">q\n{query}\n")).unwrap();
+    let set = dir.join("s.fna");
+    std::fs::write(&set, format!(">s\n{left}{near}{right}\n")).unwrap();
+    let db = dir.join("s").to_str().unwrap().to_string();
+    let output = losat()
+        .arg("makeblastdb")
+        .arg("-in")
+        .arg(&set)
+        .args(["-dbtype", "nucl", "-out", &db])
+        .output()
+        .expect("run losat makeblastdb");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for threads in ["1", "2", "4"] {
+        let output = losat()
+            .arg("blastn")
+            .arg("-query")
+            .arg(&query_path)
+            .args(["-db", &db, "-task", "megablast", "-lcase_masking"])
+            .args(["-outfmt", "6 qseqid qstart qend sstart send score"])
+            .args(["-num_threads", threads])
+            .env("LOSAT_X_BNTBRANGELOG", "1")
+            .output()
+            .expect("run LOSAT");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{threads} threads: {stderr}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "q\t992\t41195\t400992\t445695\t28924\n",
+            "{threads} threads: {stderr}"
+        );
+        assert!(
+            stderr.contains(" sequences in ranges 1, traced again 0, "),
+            "{threads} threads: {stderr}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // blast_args.cpp:2364-2381: `-db` excludes `-subject` and `-subject_loc` (NCBI's argument
 // reader reports it, exit status 1); blast_app_util.hpp:185-203: a database that is not found is NCBI's
 // `LOSAT database error` (NCBI's `BLAST Database error`), exit status 2.

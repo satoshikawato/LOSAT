@@ -6,4 +6,4 @@
   script need not read the text of `diagnostics`, which stays as it was. The exceptions carry
   `query_messages` too: those that `Search.run`, or the failing step of `Search.batches`, had given
   before the failure, and an empty list for every other call. `Search.run_to_file` gives no
-  messages as values; they are in its diagnostics.
+  messages as values.

@@ -122,12 +122,12 @@ def test_the_messages_of_a_later_batch_count_the_queries_of_the_inputs(files, co
     assert search.run(*inputs, outfmt="6").query_messages == messages
 
 
-def rounds_queries() -> str:
-    """Two queries of psiblast with two rounds against `ROUNDS_SUBJECT`: the first with an `O` for
-    its first letter."""
+def rounds_queries(with_o: int = 0) -> str:
+    """Two queries of psiblast with two rounds against `ROUNDS_SUBJECT`: `with_o` with an `O` for its
+    first letter."""
     text = (FASTA / "outfmt0" / "e2e_many_query.faa").read_text()
     letters = "".join(text.split(">")[1].splitlines()[1:])
-    return fasta_of(f"O{letters[1:]}", letters)
+    return fasta_of(*(f"O{letters[1:]}" if query == with_o else letters for query in range(2)))
 
 
 ROUNDS_SUBJECT = "outfmt0/e2e_many_subject.faa"
@@ -177,15 +177,16 @@ def test_an_error_of_a_later_batch_carries_the_messages_before_it(files, losat_e
 
 
 def test_an_error_after_a_batchs_own_messages_carries_them(files, losat_exit, tmp_path):
-    # Each query saves one PSSM. The second one's cannot be written, as a directory has its name:
-    # its batch fails after its query's messages, and the first query's batch has ended.
-    names, inputs = files(rounds_queries(), (FASTA / ROUNDS_SUBJECT).read_text())
+    # Each query saves its PSSM before its second round. The second one's cannot be written, as a
+    # directory has its name: that ends the run, after the message of the query's first round (its
+    # `O`), and the first query's batch has ended.
+    names, inputs = files(rounds_queries(with_o=1), (FASTA / ROUNDS_SUBJECT).read_text())
 
     def pssms(name: str) -> str:
         (tmp_path / f"{name}.2").mkdir()
         return str(tmp_path / name)
 
-    options = ("-num_iterations", "3", "-save_each_pssm", "-out_ascii_pssm")
+    options = ("-num_iterations", "3", "-save_each_pssm", "-out_pssm")
     words = ("-query", names[0], "-subject", names[1], "-outfmt", "6", *options)
     status, _, stderr = losat_exit("psiblast", *words, pssms("command_line"))
     assert status != 0

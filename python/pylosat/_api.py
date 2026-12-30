@@ -448,6 +448,8 @@ class Outcome:
     whichever formats were asked for (a call of outfmt 5 alone can have others with a database and
     `parse_deflines`, where a query repeats the id of one in an earlier query batch). A warning
     that belongs to no query (of the reader, an option or the database) is in `diagnostics` only.
+    The pattern round of a `phi_pattern` search writes its queries' messages in the report (outfmt 0
+    to 4, 6, 7 and 10), not in `diagnostics`; they are here all the same.
 
     With `query_stats` they tell a query that was not searched from one searched without a hit: the
     first has no statistics (`None`), and its message, where NCBI has one, says why; the second has
@@ -712,9 +714,9 @@ class Search:
         Outfmt 13 and 14 come through here: their side files lie next to `path`. Returns what the
         command line writes to its standard error (`FileOutcome`). `phi_pattern` as `run`'s. The
         GIL is released. A failure raises `LosatError` with the diagnostics written before it in
-        `diagnostics_bytes`; the report written before it is in the file, as `-out` leaves it. The
-        queries' messages are in the diagnostics only: neither the result nor the exception has them
-        as values (`error.query_messages` is `[]`).
+        `diagnostics_bytes`; the report written before it is in the file, as `-out` leaves it.
+        Neither the result nor the exception has the queries' messages as values
+        (`error.query_messages` is `[]`).
         """
         return FileOutcome(
             _pylosat.run_to_file(

@@ -227,23 +227,30 @@ fn ungapped_hsps_of_a_database_are_reevaluated_on_their_own_sequence_as_ncbi() {
 }
 
 /// A search of `an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi`: the query, the subject,
-/// `-window_size`, `-off_diagonal_range`, and NCBI's rows (`OUTFMT`).
+/// its options, and NCBI's rows (`OUTFMT`).
 type ReapCase = (
     &'static str,
     &'static str,
-    &'static str,
-    &'static str,
+    &'static [&'static str],
     &'static str,
 );
 
-const REAP_CASES: [ReapCase; 2] = [
+const REAP_CASES: [ReapCase; 3] = [
     (
         "TGTGACTCTGGTAAGGGGGGTCCCCATGGGTCCGCCGAGACGTGGCCGTGGCGGTGGCGCTGCGGATTAGGGTAACTTTG\
          TCGCGCTCCGCTGAATTAAAAGTGGGAATGAAGAATTGGGCGGCAACGCATAGCCGGCGGGGT",
         "TCAAGAGGTCGTATAGGAAAAGACGTTGGATGAGAGTGCAAGAGCGGACTGGGTGGGCGAGTGGAAGTGCGCATTTACGA\
          GGTGGGGGGGCACTTCATAAGAGTAGGGA",
-        "14",
-        "7",
+        &[
+            "-word_size",
+            "4",
+            "-window_size",
+            "14",
+            "-off_diagonal_range",
+            "7",
+            "-evalue",
+            "10",
+        ],
         "q1\ts1\t6\t6\t0\t38\t43\t21\t26\t2.8\t12\n\
          q1\ts1\t8\t7\t1\t61\t68\t68\t75\t5.3\t11\n\
          q1\ts1\t8\t7\t1\t118\t125\t85\t92\t5.3\t11\n",
@@ -253,8 +260,16 @@ const REAP_CASES: [ReapCase; 2] = [
         "TCCAGGGCGCATACGGAGGCGCAGATTGTCCACGGAACCCTACGCCAGAGGTCCACCTGGATCCCCGCCAGTGTTCGAGT\
          GCGTCACACCTCCCCCCCACCAGGGTCCCAGCGAGCACCGTTCGGAGGACTCCAGCTCCACGCCTTGCGGCACCCTCTGG\
          AGGCCCGTCCCCCCAGCTCCTCTCTGCGGTCCCGTTAATC",
-        "16",
-        "9",
+        &[
+            "-word_size",
+            "4",
+            "-window_size",
+            "16",
+            "-off_diagonal_range",
+            "9",
+            "-evalue",
+            "10",
+        ],
         "q1\ts1\t8\t8\t0\t15\t22\t136\t143\t0.12\t16\n\
          q1\ts1\t9\t8\t1\t23\t31\t125\t133\t0.80\t13\n\
          q1\ts1\t9\t8\t1\t11\t19\t167\t175\t0.80\t13\n\
@@ -267,12 +282,25 @@ const REAP_CASES: [ReapCase; 2] = [
          q1\ts1\t5\t5\t0\t21\t25\t111\t115\t5.3\t10\n\
          q1\ts1\t5\t5\t0\t15\t19\t130\t134\t5.3\t10\n",
     ),
+    (
+        "GGTTGTACTGTACAGGAACTTATAGAATAATTCTGGATGTTCCAAACGAGCCTCCCGATA",
+        "TCCGCTCCGTGTAGAATRATTCTGGATGTYCCAAACGAATTGGGAAAGGTTGTACTGTACAGGAACTTATAGAATTCGCC\
+         GAG",
+        &["-word_size", "11", "-evalue", "1.2e-10"],
+        "q1\ts1\t28\t28\t0\t1\t28\t48\t75\t6.56e-13\t56\n",
+    ),
 ];
 
 /// NCBI drops the HSPs over the e-value with the score of their ungapped extension before the
-/// re-evaluation (`s_BlastSearchEngineCore`), and again after it. With `-off_diagonal_range` an
-/// extension below the word cutoff is saved too: here one runs past an HSP already found and scores
-/// less than it, and its best stretch is that HSP, which LOSAT wrote twice without the first reap.
+/// re-evaluation (`s_BlastSearchEngineCore`), and again after it. An HSP whose score the
+/// re-evaluation raises can pass the second reap only:
+/// - With `-off_diagonal_range` an extension below the word cutoff is saved too: in the first two
+///   cases one runs past an HSP already found and scores less than it, and its best stretch is that
+///   HSP, which LOSAT wrote twice without the first reap.
+/// - The extension reads an ambiguity letter of the subject as one of its bases, the re-evaluation
+///   as itself: in the third case an alignment of the letters R and Y has the e-value 1.04e-10
+///   after it, under the threshold, and NCBI does not write it.
+///
 /// Expected: NCBI BLAST+ 2.17.0's blastn, the same rows with `-subject` and, at 1 and 4 threads,
 /// with `-db`.
 ///
@@ -286,7 +314,7 @@ fn an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi() {
     };
     let dir = run_dir.path.as_path();
     std::fs::create_dir_all(dir).unwrap();
-    for (n, (query, subject, window, range, expected)) in REAP_CASES.into_iter().enumerate() {
+    for (n, (query, subject, options, expected)) in REAP_CASES.into_iter().enumerate() {
         let path = |name: &str| dir.join(format!("{name}{n}")).to_str().unwrap().to_string();
         let (query_file, subject_file, db) = (path("q"), path("s"), path("db"));
         std::fs::write(&query_file, format!(">q1\n{query}\n")).unwrap();
@@ -317,23 +345,8 @@ fn an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi() {
             let output = losat()
                 .args(["blastn", "-task", "blastn", "-query", &query_file])
                 .args(target)
-                .args([
-                    "-word_size",
-                    "4",
-                    "-window_size",
-                    window,
-                    "-off_diagonal_range",
-                    range,
-                ])
-                .args([
-                    "-ungapped",
-                    "-strand",
-                    "plus",
-                    "-dust",
-                    "no",
-                    "-evalue",
-                    "10",
-                ])
+                .args(options)
+                .args(["-ungapped", "-strand", "plus", "-dust", "no"])
                 .args(["-outfmt", OUTFMT])
                 .output()
                 .expect("run losat blastn");

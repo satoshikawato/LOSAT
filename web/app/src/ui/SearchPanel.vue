@@ -10,10 +10,11 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
 import type { Attention, AttentionState } from '../application/attention';
-import type { SearchDraft } from '../application/draft';
+import { givenOptions, hasInput, type SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
 import type { EngineDownloads } from '../application/engine-downloads';
 import type { ExampleLoader } from '../application/examples';
+import { leftOutWords, type SearchSettingsFiles, type SettingsMessage as SettingsMessageText } from '../application/search-settings';
 import type { Store } from '../application/store';
 import type { SubjectDatabase } from '../application/subject-database';
 import { changedFields, effectiveValue, placementFlags, sectionsAt } from '../domain/parameters';
@@ -26,6 +27,7 @@ import {
   PSIBLAST_ALGORITHM_LABEL,
   searchSummaryParts,
 } from '../domain/programs';
+import { threadLimit } from '../domain/settings-file';
 import { announceMessages } from './announcer';
 import { searchFormModel } from './form-model';
 import { REFUSAL_ID } from './refusal';
@@ -40,9 +42,11 @@ import InputPanel from './InputPanel.vue';
 import LosatLoader from './LosatLoader.vue';
 import ParameterField from './ParameterField.vue';
 import ParameterForm from './ParameterForm.vue';
+import SettingsMessage from './SettingsMessage.vue';
 
 const props = defineProps<{
   draft: SearchDraft;
+  settings: SearchSettingsFiles;
   examples: ExampleLoader;
   /** Whether runs hold results, which a reload loses. */
   resultsHeld: boolean;
@@ -57,6 +61,7 @@ const props = defineProps<{
 /** A search was started, or the user clicked "Make counts…" in BLASTN's repeats row. */
 const emit = defineEmits<{ submitted: [runId: string]; 'make-counts': [] }>();
 const state = useStore(props.draft.state);
+const settingsState = useStore(props.settings.state);
 const formModel = computed(() =>
   searchFormModel(props.draft, state.value, {
     counts: props.counts,
@@ -68,11 +73,8 @@ const options = computed(() => state.value.description?.parameters);
 const values = computed(() => state.value.values[state.value.program]);
 const roles: readonly InputRole[] = ['query', 'subject'];
 
-/** Threads offered besides Auto: up to the logical processors (at most 32, Auto's maximum). */
-const threadChoices = computed(() => {
-  const hardware = Number.isInteger(navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 4;
-  return Array.from({ length: Math.max(1, Math.min(32, hardware)) }, (_, i) => i + 1);
-});
+/** Threads offered besides Auto. */
+const threadChoices = Array.from({ length: threadLimit(navigator.hardwareConcurrency) }, (_, i) => i + 1);
 
 const runCount = computed(() => {
   void state.value; // recompute with the draft
@@ -166,16 +168,62 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   submittedFrom.value = from;
   const result = await props.draft.submit();
   const first = result.ok ? result.runIds?.[0] : undefined;
-  if (first !== undefined) emit('submitted', first);
+  if (first === undefined) return;
+  props.settings.dismiss();
+  emit('submitted', first);
 }
 
 announceMessages(() => state.value.message);
 
+// --- "Save settings", "Load settings…" and "Edit Search" ----------------------------------
+
+const settingsInput = ref<HTMLInputElement>();
+/** Settings are on their way into the form, or its search is starting: neither may change under the other. */
+const settingsBusy = computed(() => settingsState.value.busy || state.value.submitting);
+const settingsMessage = (from: SettingsMessageText['from']): SettingsMessageText | undefined => {
+  const message = settingsState.value.message;
+  return message?.from === from ? message : undefined;
+};
+announceMessages(() => {
+  const message = settingsState.value.message;
+  if (message === undefined) return undefined;
+  const { kind, text, notApplied } = message;
+  return { kind: kind === 'error' ? 'error' : 'info', text: notApplied.length === 0 ? text : `${text} ${leftOutWords(message)} ${notApplied.join('; ')}` };
+});
+
+function onSettingsFile(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // The same file can be chosen again.
+  input.value = '';
+  if (file !== undefined && !settingsBusy.value) void props.settings.load(file);
+}
+
+// The values of a file or a run are in view, as those of a program that is chosen (`open`).
+watch(
+  () => settingsState.value.busy,
+  (busy) => {
+    if (!busy && settingsState.value.message?.kind !== 'error' && changed.value > 0) open.value = true;
+  },
+);
+// What "Edit Search" asked for is not asked for once it is chosen.
+watch(state, (now, before) => props.settings.given(roles.filter((role) => hasInput(now, role)), givenOptions(before, now)));
+// Another program's form: what was said of the last one is over.
+watch(
+  () => state.value.program,
+  () => {
+    if (!settingsState.value.busy) props.settings.dismiss();
+  },
+);
+
 function restoreDefaults(): void {
   props.draft.resetFields(placementFlags(program.value, 'algorithm'));
   props.draft.setExtra('');
-  // The file of a -conffile that Additional options gave goes with them (line RG E1w-3b).
+  // The files that Additional options named go with them (line RG E1w-3b).
   props.draft.setConffile(undefined);
+  props.draft.setStrategy(undefined);
+  // What was said of a settings file was about the values that go.
+  if (settingsMessage('file') !== undefined) props.settings.dismiss();
 }
 
 function onThreads(event: Event): void {
@@ -210,6 +258,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
 <template>
   <div class="search-panel" data-testid="search-panel" :data-describe="describeState">
     <h2 class="visually-hidden">Search</h2>
+    <SettingsMessage v-if="settingsMessage('run')" :message="settingsMessage('run')!" />
     <fieldset class="program-tabs" data-testid="program-tabs">
       <legend class="visually-hidden">Mode</legend>
       <label
@@ -360,8 +409,27 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
             Parameter values that differ from the default are highlighted in yellow and marked with
             <span aria-hidden="true">♦</span><span class="visually-hidden">a diamond</span> sign
           </p>
-          <button type="button" data-testid="restore-defaults" @click="restoreDefaults">Restore default search parameters</button>
+          <div class="parameters-actions">
+            <button type="button" data-testid="restore-defaults" @click="restoreDefaults">Restore default search parameters</button>
+            <button type="button" data-testid="settings-save" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settings.save()">Save settings</button>
+            <button type="button" data-testid="settings-load" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settingsInput?.click()">
+              Load settings…
+            </button>
+            <!-- Opened by the button: out of the accessibility tree, as the inputs' file field (WA2-AX-13). -->
+            <input
+              ref="settingsInput"
+              class="visually-hidden"
+              type="file"
+              accept=".json,application/json"
+              tabindex="-1"
+              aria-hidden="true"
+              aria-label="A settings file"
+              data-testid="settings-file"
+              @change="onSettingsFile"
+            />
+          </div>
         </div>
+        <SettingsMessage v-if="settingsMessage('file')" :message="settingsMessage('file')!" />
         <ParameterForm :model="formModel" />
         <div class="blast-row">
           <button

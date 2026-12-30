@@ -30,9 +30,11 @@ import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
 import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
+import type { SearchSettingsFiles } from '../application/search-settings';
 import type { SelfTest } from '../application/self-test';
 import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
+import type { RunSnapshot } from '../domain/run';
 import { announce } from './announcer';
 import { fastaFiles } from './fasta-files';
 import { NO_MARKS, type SubjectMarks } from './subject-marks';
@@ -45,6 +47,7 @@ import type MakeblastdbPanelComponent from './MakeblastdbPanel.vue';
 import { holdWhilePressed } from './press-hold';
 import type ResultsPanelComponent from './ResultsPanel.vue';
 import type { ResultsView } from './ResultsPanel.vue';
+import ReplaceDialog from './ReplaceDialog.vue';
 import ResumeNotice from './ResumeNotice.vue';
 import SearchPanel from './SearchPanel.vue';
 import PageFooter from './PageFooter.vue';
@@ -57,6 +60,7 @@ import UpdateNotice from './UpdateNotice.vue';
 const props = defineProps<{
   coordinator: Coordinator;
   draft: SearchDraft;
+  searchSettings: SearchSettingsFiles;
   toolDraft: ToolDraft;
   maskingDraft: MaskingDraft;
   blastFormatterDraft: BlastFormatterDraft;
@@ -136,6 +140,10 @@ const FormatArchivePanel = lazyPanel(tabName('blast_formatter'), () => import('.
 const state = useStore(props.coordinator.state);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
+const draftState = useStore(props.draft.state);
+const settingsState = useStore(props.searchSettings.state);
+/** The form is being filled or read, or its search is starting: "Edit Search" waits, so that it changes neither. */
+const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy || settingsState.value.asking === true);
 const releaseState = useStore(props.releases.state);
 /** Whether runs hold results, which a reload loses. */
 const resultsHeld = computed(() => state.value.runs.some(holdsResults));
@@ -323,6 +331,28 @@ async function showSearch(): Promise<void> {
   tab.value = 'search';
   await nextTick();
   mainTabs.value?.focus();
+}
+
+/** "Edit Search" on a run: the form with the run's search in it, once the user has answered what it asks (`ReplaceDialog`). */
+function editSearch(run: RunSnapshot): void {
+  if (!editBusy.value) void props.searchSettings.edit(run, showFormFromTop);
+}
+
+/**
+ * The form is shown at once, and not once the run's inputs are read; the focus goes to the Search tab, as the button that was
+ * pressed is hidden now.
+ */
+async function showFormFromTop(): Promise<void> {
+  tab.value = 'search';
+  await nextTick();
+  window.scrollTo(0, 0);
+  mainTabs.value?.focus({ preventScroll: true });
+}
+
+async function cancelEdit(): Promise<void> {
+  props.searchSettings.answer(false);
+  await nextTick();
+  resultsPanel.value?.focusEditSearch();
 }
 
 /**
@@ -553,6 +583,7 @@ onUnmounted(() => {
         role="tabpanel"
         :aria-labelledby="MAIN_TABS[0].id"
         :draft="draft"
+        :settings="searchSettings"
         :examples="examples"
         :results-held="resultsHeld"
         :counts="counts"
@@ -577,7 +608,9 @@ onUnmounted(() => {
         :files="files"
         :runs="state.runs"
         :counts="counts"
+        :edit-busy="editBusy"
         @search="showSearch"
+        @edit-search="editSearch"
         @use-in-blastn="useCountsInBlastn"
         @use-taxid-in-blastn="useTaxidInBlastn"
         @mask-with-counts="maskWithCounts"
@@ -670,5 +703,13 @@ onUnmounted(() => {
       Test this browser
     </button>
   </PageFooter>
+  <ReplaceDialog
+    name="replace-input"
+    :open="settingsState.question !== undefined"
+    :title="settingsState.question?.title ?? ''"
+    :question="settingsState.question?.text ?? ''"
+    @confirm="searchSettings.answer(true)"
+    @cancel="cancelEdit"
+  />
   <LiveAnnouncer />
 </template>

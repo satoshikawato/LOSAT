@@ -10,6 +10,7 @@
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { runFileOption } from 'losat/domain';
 import type { AnyRunView, Coordinator, MadeDatabase, MaskDataHandover, RunView, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
+import { outfmtsOfRun } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
 import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
@@ -19,7 +20,7 @@ import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
-import { isTerminal, runInputRecord, runInputRecords } from '../domain/run';
+import { isTerminal, runInputRecord, runInputRecords, searchedProgram, type RunSnapshot } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
 import type { FastaFiles } from './fasta-files';
@@ -31,6 +32,7 @@ import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
+import { runProgramText } from './run-phase';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
 import { jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
@@ -59,13 +61,16 @@ const props = defineProps<{
   files: FastaFiles;
   runs: readonly AnyRunView[];
   counts?: CountsLoader | undefined;
+  /** The search form cannot take a run now (AppView). */
+  editBusy: boolean;
 }>();
 /**
- * "Run a search" of the empty results page, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
+ * "Run a search" of the empty results page, "Edit Search" of a search run, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
  * Database (-db)", "Use as Repeats database (-filtering_db)", "Use as -mask_data in makeblastdb").
  */
 const emit = defineEmits<{
   search: [];
+  'edit-search': [run: RunSnapshot];
   'use-in-blastn': [file: File];
   'use-taxid-in-blastn': [taxid: number];
   'mask-with-counts': [entry: SessionCountsEntry];
@@ -186,12 +191,12 @@ const downloads = computed(() => {
       ? [{ key: 'printed', printed: true, label: prints === 'help' ? 'Help' : 'Version', testid: 'results-download-printed' }]
       : run === undefined
         ? []
-        : downloadFormats(run, app.value.outfmts?.[run.snapshot.program]).map((choice): DownloadItem => ({
+        : downloadFormats(run, outfmtsOfRun(app.value.outfmts, run)).map((choice): DownloadItem => ({
             key: `format-${choice.key}`,
             value: choice.value,
             label: choice.label,
             testid: `results-download-${choice.key === 'own' ? 'custom' : choice.key}`,
-            ...(formatProblem(run, choice.value, app.value.outfmts?.[run.snapshot.program]?.fields) !== undefined ? { disabled: true as const } : {}),
+            ...(formatProblem(run, choice.value, outfmtsOfRun(app.value.outfmts, run)?.fields) !== undefined ? { disabled: true as const } : {}),
           }));
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
@@ -265,7 +270,12 @@ function showHeading(): void {
 function holdHeading(): void {
   if (heading.value !== undefined) holdFocus(heading.value);
 }
-defineExpose({ showHeading });
+const editButton = ref<HTMLButtonElement>();
+/** The focus back on "Edit Search", which the user took back (`ReplaceDialog`). */
+function focusEditSearch(): void {
+  editButton.value?.focus();
+}
+defineExpose({ showHeading, focusEditSearch });
 
 /** Every run of the working session, newest first: a run without results says why. */
 const choices = computed(() => [...props.runs].reverse());
@@ -326,14 +336,14 @@ function runLabel(run: AnyRunView): string {
     const suffix = tool === 'windowmasker' ? ` · ${toolStageLabel(tool, stage)}` : '';
     return `Run ${number} · ${toolLabel(tool)}${suffix}${status}`;
   }
-  const { number, program, query, subject, database, prints, title } = run.snapshot;
+  const { number, query, subject, database, prints, title } = run.snapshot;
   const status = run.status === 'completed' ? '' : ` (${run.status === 'queued' ? 'waiting' : run.status})`;
   // The inputs are named as the user gave them (a compressed file by its own name), a file that LOSAT made by what it is made of. A run that prints the command line's help
   // or version reads none, so it names none (line WQA's D21, the review of D20's F2, 2026-11-23).
   const target = database !== undefined ? `${database.name} (database)` : inputLabel(subject);
   const files = prints === undefined ? ` · ${inputLabel(query)} vs ${target}` : '';
   const jobTitle = title !== undefined && title.trim() !== '' ? ` · ${title.trim()}` : '';
-  return `Run ${number}${jobTitle} · ${programById(program).label}${files}${status}`;
+  return `Run ${number}${jobTitle} · ${runProgramText(run)}${files}${status}`;
 }
 
 /**
@@ -349,12 +359,13 @@ const programText = computed(() => {
   const run = selectedSearch.value;
   if (run === undefined) return '';
   const task = loaded.value?.run.snapshot.runId === run.snapshot.runId ? loaded.value.task : undefined;
-  const label = programById(run.snapshot.program).label;
+  const label = runProgramText(run);
   // A run that printed the command line's help or version used no task (line WQA's D20 round 3, 2026-11-23).
   return task === undefined || run.snapshot.prints !== undefined ? label : `${label} (task ${task})`;
 });
 const units = computed(() => {
-  const program = selectedSearch.value === undefined ? undefined : programById(selectedSearch.value.snapshot.program);
+  const run = selectedSearch.value;
+  const program = run === undefined ? undefined : programById(searchedProgram(run) ?? run.snapshot.program);
   return program === undefined ? { query: '', subject: '' } : { query: residueUnit(program.query), subject: residueUnit(program.subject) };
 });
 const plural = (count: number, one: string) => `${formatCount(count)} ${count === 1 ? one : `${one}s`}`;
@@ -366,11 +377,13 @@ const onlyRecord = (role: 'query' | 'subject') => {
 const onlyQuery = computed(() => onlyRecord('query'));
 const onlySubject = computed(() => onlyRecord('subject'));
 const subjectCount = computed(() => (selectedSearch.value === undefined ? 0 : runInputRecords(selectedSearch.value, 'subject').count));
+/** What the read difference says read the inputs: the program of the run's search strategy file, if it has one. */
+const strategyReader = (run: RunView) => (run.snapshot.strategy === undefined ? undefined : runProgramText(run));
 /** Where the engine read the inputs of the selected run otherwise than their record tables, for each role: a pass over all their records, made once for a run. */
 const readDiffs = computed(() => {
   const run = selectedSearch.value;
   const of = (role: 'query' | 'subject') =>
-    run === undefined ? undefined : readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1);
+    run === undefined ? undefined : readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1, strategyReader(run));
   return { query: of('query'), subject: of('subject') };
 });
 /** "Results for" (the query list) is for runs of more than one query, as NCBI's. */
@@ -427,6 +440,18 @@ function clearFilters(): void {
                 </option>
               </select>
             </label>
+            <!-- NCBI's words; its page has them at the top left, over the Job Title. -->
+            <button
+              v-if="selectedSearch"
+              ref="editButton"
+              type="button"
+              class="link"
+              data-testid="results-edit-search"
+              :aria-disabled="editBusy || undefined"
+              @click="emit('edit-search', selectedSearch.snapshot)"
+            >
+              Edit Search
+            </button>
             <button
               v-if="state.phase === 'ready' && loaded"
               ref="downloadsButton"

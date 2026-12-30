@@ -97,6 +97,8 @@ function setup(
       onQueued();
       return { ok: true, runIds: batch.map((_, i) => `r${i}`) };
     },
+    runInput: (revisionIds) => data.buildRunInput(revisionIds),
+    digest: sha256Hex,
     fetcher: new FakeAccessionFetcher(),
     now: () => 0,
     debounceMs: 0,

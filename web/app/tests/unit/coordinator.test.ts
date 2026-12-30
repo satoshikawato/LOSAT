@@ -14,6 +14,7 @@ import {
   type OutputFormat,
   type OutputPlace,
   type RegistryFile,
+  type StrategyFile,
   type RunFile,
   type ShownIds,
 } from 'losat/domain';
@@ -46,6 +47,7 @@ import {
   madeAlignments,
   madeFormat,
   NotMadeError,
+  outfmtsOfRun,
   sessionArchiveOf,
   type MadeOutput,
   type RunView,
@@ -58,7 +60,7 @@ import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/c
 import { archiveFileName, archiveMediaType, archiveOutput, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
-import type { RunStatus, ToolRunSnapshot } from '../../src/domain/run';
+import { searchedProgram, type RunStatus, type ToolRunSnapshot } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, FAKE_MARKER, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
@@ -66,6 +68,7 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
+import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 import { renderHtml } from './support/ssr';
@@ -151,6 +154,9 @@ class ManualEngine implements EngineGateway {
   readonly requests: EngineRunRequest[] = [];
   /** The registry files that `validate` was given, in order. */
   readonly registries: Array<RegistryFile | undefined> = [];
+  readonly strategies: Array<StrategyFile | undefined> = [];
+  /** The reports (outfmt 0 and 7) that the runs write. */
+  readonly reports: { 0?: string; 7?: string } = {};
   /** What the engine's start reads of every argv, or its message. */
   startResult: StartResult = { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
   private readonly pending = new Map<
@@ -183,8 +189,9 @@ class ManualEngine implements EngineGateway {
   async start(): Promise<StartResult> {
     return this.startResult;
   }
-  async validate(_argv?: readonly string[], registry?: RegistryFile): Promise<ValidationResult> {
+  async validate(_argv?: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> {
     this.registries.push(registry);
+    this.strategies.push(strategy);
     return { ok: true, dataLoaders: true, parseDeflines: false };
   }
   run(req: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
@@ -196,6 +203,7 @@ class ManualEngine implements EngineGateway {
         resolve: (runFiles) => {
           const writer = new RunOutputWriter(output);
           writer.write(6, new TextEncoder().encode(`${req.runId}\n`));
+          for (const format of [0, 7] as const) if (this.reports[format] !== undefined) writer.write(format, new TextEncoder().encode(this.reports[format]));
           writer.write(DIAGNOSTICS_STREAM, new TextEncoder().encode(`Warning: ${req.runId}\n`));
           if (this.archiveDiscard !== undefined) writer.discard(ARCHIVE_STREAM, this.archiveDiscard);
           else if (this.archive !== '' && archiveOutput(req.argv) === ARCHIVE_STREAM) writer.write(ARCHIVE_STREAM, new TextEncoder().encode(this.archive));
@@ -738,6 +746,96 @@ describe('Coordinator', () => {
     const { coordinator } = setup(engine);
     expect(await coordinator.enqueue(request)).toEqual({ ok: false, reason: 'argv', message: 'bad option' });
     expect(coordinator.state.get().runs).toHaveLength(0);
+  });
+
+  // The search strategy file of -import_search_strategy is read once at enqueue and given to the validation and the run
+  // under the argv's name, as the registry file of -conffile is; the run has no task to say, because the file gives it.
+  it('gives the search strategy file of -import_search_strategy to the validation and the run', async () => {
+    const engine = new ManualEngine();
+    const { coordinator } = setup(engine);
+    const text = 'Blast4-request ::= {}\n';
+    const sha256 = createHash('sha256').update(text).digest('hex');
+    const chosen = new File([text], 'saved search.asn');
+    const held = (coordinator as unknown as { strategies: Map<string, Blob> }).strategies;
+    const extra = ['-import_search_strategy', 's.asn'];
+    const runId = (await coordinator.enqueue({ ...request, extra, strategy: chosen })).runId!;
+    expect(engine.registries).toEqual([undefined]);
+    expect(engine.strategies.map((strategy) => strategy?.name)).toEqual(['s.asn']);
+    expect(await engine.strategies[0]!.file.text()).toBe(text);
+    const { snapshot } = viewOf(coordinator, runId)!;
+    expect(snapshot.strategy).toEqual({ name: 's.asn', fileName: 'saved search.asn', size: text.length, sha256 });
+    expect('conffile' in snapshot).toBe(false);
+    expect('task' in snapshot).toBe(false);
+    await waitFor(coordinator, runId, 'running');
+    expect(engine.requests[0]!.strategy).toEqual({ name: 's.asn', file: engine.strategies[0]!.file });
+    expect(held.size).toBe(1);
+    // A run that waits lets its file go when it is cancelled, and any run when it ends.
+    const waiting = (await coordinator.enqueue({ ...request, extra, strategy: chosen })).runId!;
+    expect(held.size).toBe(2);
+    coordinator.cancel(waiting);
+    expect(held.size).toBe(1);
+    engine.finish(runId);
+    await waitFor(coordinator, runId, 'completed');
+    expect(held.size).toBe(0);
+
+    // Without the option a chosen file is not read; one that the browser no longer reads is named with its option.
+    const plain = (await coordinator.enqueue({ ...request, strategy: chosen })).runId!;
+    expect(engine.strategies.at(-1)).toBeUndefined();
+    expect('strategy' in viewOf(coordinator, plain)!.snapshot).toBe(false);
+    const gone = new File([text], 'gone.asn');
+    gone.arrayBuffer = () => Promise.reject(new DOMException('The file could not be read.', 'NotReadableError'));
+    expect(await coordinator.enqueue({ ...request, extra, strategy: gone })).toEqual({
+      ok: false,
+      reason: 'argv',
+      message: 'The file chosen for -import_search_strategy s.asn (gone.asn) could not be read: The file could not be read. Choose it again.',
+    });
+  });
+
+  // The strategy's program searches: the run's own report names it (outfmt 7's first line, else outfmt 0's), and the results,
+  // the formats and Format Archive are that program's. Where no report tells it the run completes and names none.
+  it('reads the program of a run with a search strategy file from its report', async () => {
+    const engine = new ManualEngine();
+    let unreadable = false;
+    const { coordinator } = setup(engine, (data) => {
+      const read = data.readOutputRange.bind(data);
+      data.readOutputRange = (...args) => (unreadable ? Promise.reject(new Error('the stored output is gone')) : read(...args));
+      return data;
+    });
+    const strategy = new File(['Blast4-request ::= {}\n'], 'my.ss');
+    const extra = ['-import_search_strategy', 's.asn'];
+    const run = async (reports: ManualEngine['reports'], more: Partial<SearchRequest> = { extra, strategy }) => {
+      delete engine.reports[0];
+      delete engine.reports[7];
+      Object.assign(engine.reports, reports);
+      const id = (await coordinator.enqueue({ ...request, program: 'blastx', ...more })).runId!;
+      await waitFor(coordinator, id, 'running');
+      expect(searchedProgram(viewOf(coordinator, id)!)).toBe(more.strategy === undefined ? 'blastx' : undefined);
+      engine.finish(id);
+      await waitFor(coordinator, id, 'completed');
+      return viewOf(coordinator, id)!;
+    };
+    const outfmts = { blastx: { fields: [['x', 'x']] }, tblastx: { fields: [['t', 't']] } } as unknown as NonNullable<Parameters<typeof outfmtsOfRun>[0]>;
+    const seven = await run({ 0: 'BLASTN (LOSAT 0.2.0)\n', 7: '# TBLASTX (LOSAT 0.2.0)\n# Query: q\n' });
+    expect(seven.record.program).toBe('tblastx');
+    expect(seven.snapshot.program).toBe('blastx');
+    expect(outfmtsOfRun(outfmts, seven)).toBe(outfmts.tblastx);
+    expect(sessionArchiveOf(seven)).toMatchObject({ program: 'tblastx', name: expect.stringMatching(/^losat-run1-search-strategy-\d+T\d+Z\.outfmt11\.asn$/) });
+    expect((await run({ 0: '\n<b>TBLASTX (LOSAT 0.2.0)</b>\n' })).record.program).toBe('tblastx');
+
+    // A report that names no program, and one that cannot be read.
+    const none = await run({ 7: '# Query: q\n' });
+    expect('program' in none.record).toBe(false);
+    expect(searchedProgram(none)).toBeUndefined();
+    expect(outfmtsOfRun(outfmts, none)).toBe(outfmts.blastx);
+    expect(sessionArchiveOf(none)!.program).toBeUndefined();
+    unreadable = true;
+    expect('program' in (await run({ 7: '# TBLASTX (LOSAT 0.2.0)\n' })).record).toBe(false);
+    unreadable = false;
+
+    // A run without a strategy file is the command's program's, and its report is not read for it.
+    const plain = await run({ 7: '# TBLASTX (LOSAT 0.2.0)\n' }, {});
+    expect('program' in plain.record).toBe(false);
+    expect(searchedProgram(plain)).toBe('blastx');
   });
 
   // NCBI's application start (line RG E1w-3b): the engine's start of the argv names the registry
@@ -1645,7 +1743,7 @@ describe('the saved counts of a taxonomy ID, held by the runs that read them', (
     const opfs = new MemoryOpfs();
     const s = setup(engine, undefined, undefined, webCountsLocks(opfs));
     // The counts store of the Data worker, on the same origin's locks.
-    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs);
+    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, servedHashing);
     const held = async () => {
       await settle();
       return (await opfs.query()).held.filter((entry) => entry.name === countsLockName(TAXID) && entry.mode === 'shared').length;
@@ -1711,6 +1809,16 @@ describe('the saved counts of a taxonomy ID, held by the runs that read them', (
     const stale = countsFile();
     Object.defineProperty(stale, 'slice', { value: () => new Blob([]) });
     expect(await coordinator.enqueue(counted(stale))).toEqual({
+      ok: false,
+      reason: 'counts',
+      message: 'The saved counts for 562 were replaced or removed after they were chosen. Run again.',
+    });
+    // Or refuses with an error of the browser.
+    const gone = countsFile();
+    const refused = new Blob([]);
+    refused.arrayBuffer = () => Promise.reject(new Error('The requested file could not be read'));
+    Object.defineProperty(gone, 'slice', { value: () => refused });
+    expect(await coordinator.enqueue(counted(gone))).toEqual({
       ok: false,
       reason: 'counts',
       message: 'The saved counts for 562 were replaced or removed after they were chosen. Run again.',
@@ -1936,7 +2044,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
   it("gives a made format's blast_formatter the BLASTDB of the run's database", async () => {
     const engine = new ToolEngine();
     const { coordinator } = setup(engine);
-    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 3, totalBytes: 3, taxdb: true, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 3, totalBytes: 3, files: [], taxdb: true, sqlite: false, blastdbEnv: 'mydb' } as const;
     const withDb = await completedSearch(engine, coordinator, { program: 'blastp', query: { text: '>q\nMKV\n' }, database, parameters: [], requestedThreads: 'auto' });
     const made = (await coordinator.format(withDb, '1')) as MadeOutput;
     expect(engine.toolRuns).toHaveLength(1);
@@ -2098,7 +2206,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
   // -conffile name and its BLASTDB; a file of the run's own of one of those names is the one that it reads. Review F1 round 1,
   // F-1/F-4: the form's check, the check at the press and the run see one directory, built by the form (`archiveInputs`).
   describe("Format Archive's archive of a search of this session", () => {
-    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 2, totalBytes: 6, taxdb: false, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 2, totalBytes: 6, files: [], taxdb: false, sqlite: false, blastdbEnv: 'mydb' } as const;
     const dbFiles = () => [
       { name: 'mydb/db.pin', file: new Blob(['pin']) },
       { name: 'mydb/db.psq', file: new Blob(['psq']) },
@@ -2277,7 +2385,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     const engine = new FormatArchiveEngine();
     engine.startResult = startOf({ conffile: 'settings.ini' });
     const { coordinator } = setup(engine);
-    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 2, totalBytes: 6, taxdb: false, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 2, totalBytes: 6, files: [], taxdb: false, sqlite: false, blastdbEnv: 'mydb' } as const;
     const files = [
       { name: 'mydb/db.pin', file: new Blob(['pin']) },
       { name: 'mydb/db.psq', file: new Blob(['psq']) },

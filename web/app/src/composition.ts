@@ -16,6 +16,7 @@ import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ReleaseUpdates } from './application/release';
 import { ResultsBrowser } from './application/results';
+import { SearchSettingsFiles } from './application/search-settings';
 import { SelfTest } from './application/self-test';
 import { isToolRun } from './application/run-kept';
 import { SequenceFiles } from './application/sequence-files';
@@ -23,6 +24,7 @@ import { SessionFiles } from './application/session-files';
 import { Store } from './application/store';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
+import { threadLimit } from './domain/settings-file';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
 import { browserCountsChanges } from './infra/browser/counts-changes';
@@ -40,6 +42,8 @@ export interface App {
   readonly coordinator: Coordinator;
   /** The job being edited on the search screen. */
   readonly draft: SearchDraft;
+  /** "Save settings", "Load settings…" and "Edit Search": the draft's search conditions as a file, and those of a file or a run (S15B). */
+  readonly searchSettings: SearchSettingsFiles;
   /** The WindowMasker job being edited on the WindowMasker tab. */
   readonly toolDraft: ToolDraft;
   /** The dustmasker, segmasker or convert2blastmask job being edited on the Masking tab (WW4c). */
@@ -137,6 +141,8 @@ export function createApp(options: AppOptions = {}): App {
     answers,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
+    digest: sha256Hex,
     fetcher: new BrowserAccessionFetcher(),
     databaseMemory: browserDatabaseMemory(),
     now: () => performance.now(),
@@ -146,6 +152,13 @@ export function createApp(options: AppOptions = {}): App {
     store: data,
     draft,
     changes: browserCountsChanges(),
+  });
+  const searchSettings = new SearchSettingsFiles({
+    draft,
+    runs: () => coordinator.state.get().runs.flatMap((run) => (isToolRun(run) ? [] : [run])),
+    downloader,
+    maxThreads: () => threadLimit(navigator.hardwareConcurrency),
+    counts,
   });
   const subjectDatabase = new SubjectDatabase({
     draft,
@@ -261,6 +274,7 @@ export function createApp(options: AppOptions = {}): App {
   return {
     coordinator,
     draft,
+    searchSettings,
     toolDraft,
     maskingDraft,
     blastFormatterDraft,

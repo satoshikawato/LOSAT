@@ -38,7 +38,8 @@
 // - opening the page, its tabs, and a reload of the empty page, which the site's service worker answers; "Getting started"
 //   and a whole self-test: this file.
 // - a search completed, cancelled, failed; files and options that are refused, `-remote` among them; the regions; a database
-//   made from the subject; the results' filters and every download; a reload after a run; the
+//   made from the subject; the results' filters and every download; "Save settings", "Load settings" and "Edit Search"; the
+//   file of -export_search_strategy and of -import_search_strategy; a reload after a run; the
 //   sequences of a database's subjects: privacy-search.spec.ts.
 // - the tools, their downloads, a tool run that fails, `-rid` refused, and PSI-BLAST's PSSM files: privacy-tools.spec.ts.
 // - every text box and file picker of each tab and mode, and a file dropped on it; a database's files, a list of its filters,

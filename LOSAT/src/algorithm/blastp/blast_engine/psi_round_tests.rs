@@ -1148,29 +1148,55 @@ fn an_archive_stops_where_its_own_run_makes_another_pssm() {
     assert_eq!(archives_stopped(&mut reads, &own, &[], true), [1, 2, 3]);
 }
 
-// Deltablast's round 1 of a `-subject` set holds one result for each query and subject until its
-// batch's reports (`search_delta_batch`: `held`, then `prefetched`), so the size of a result is
-// the run's memory by pairs (7.4 GB of 20 queries x 23,879 records at 4.4 KB + 6.1 KB a pair
-// before the query's state was shared): what is the query's is held once (`CallShared`,
-// `PsiRoundIo`'s request, letters, `DeltaCall::query_input`), and the parts that only a database's
-// or a PHI-BLAST call has are boxed.
+// Deltablast's round 1 of a `-subject` set holds one result for each query and subject from its
+// prefetch to its report (`search_delta_batch`: `prefetched`; the search's one `held` entry is
+// one for each query), so the size of a result is the run's memory by pairs (20 queries x 23,879
+// records = 477,580 pairs; NCBI's whole run takes 412 MiB, under 900 bytes a pair): what is the
+// query's is held once (`CallShared`, `DeltaQuery`, `PsiRoundShared`, `ReportLabels`), and what
+// only a database's or a PHI-BLAST call has, or most results have none of, is boxed or held
+// only where it is not empty (`Sparse`, `HitLists`). The three parts of a result together stay
+// under 700 bytes.
 #[test]
 fn a_subject_result_holds_no_more_than_what_is_its_own() {
-    use super::super::SearchedCall;
+    use super::super::{CallPrefetch, SearchedCall};
     use std::mem::size_of;
-    assert!(
-        size_of::<SearchedCall<'_>>() <= 160,
-        "{}",
-        size_of::<SearchedCall<'_>>()
+    let (searched, io, call, done) = (
+        size_of::<SearchedCall<'_>>(),
+        size_of::<PsiRoundIo>(),
+        size_of::<DeltaCall<'_>>(),
+        size_of::<CallPrefetch<'_>>(),
     );
-    assert!(
-        size_of::<PsiRoundIo>() <= 448,
-        "{}",
-        size_of::<PsiRoundIo>()
-    );
-    assert!(
-        size_of::<DeltaCall<'_>>() <= 512,
-        "{}",
-        size_of::<DeltaCall<'_>>()
-    );
+    assert!(searched <= 144, "SearchedCall {searched}");
+    assert!(io <= 96, "PsiRoundIo {io}");
+    assert!(call <= 120, "DeltaCall {call}");
+    assert!(done <= 456, "CallPrefetch {done}");
+    assert!(searched + call + done <= 700, "{}", searched + call + done);
+}
+
+// A result of a split `-subject` set with no HSP list holds the search's empty hit lists, not
+// its own (`HitLists`); one with a list, or whose list is not `BlastpHitList::new`'s, holds its own.
+#[test]
+fn a_result_without_hits_shares_the_searchs_empty_lists() {
+    use super::super::HitLists;
+    let empty: Arc<[Option<BlastpHitList>]> =
+        Arc::from(vec![Some(BlastpHitList::new(500)), None]);
+    let same = || vec![Some(BlastpHitList::new(500)), None];
+    let shared = HitLists::of(same(), Some(&empty));
+    assert!(matches!(&shared, HitLists::Empty(lists) if Arc::ptr_eq(lists, &empty)));
+    assert_eq!(shared.len(), 2);
+    let mut other = same();
+    other[0].as_mut().expect("a list").num_hits = 1;
+    assert!(matches!(HitLists::of(other, Some(&empty)), HitLists::Own(_)));
+    let mut sized = same();
+    sized[0] = Some(BlastpHitList::new(250));
+    assert!(matches!(HitLists::of(sized, Some(&empty)), HitLists::Own(_)));
+    assert!(matches!(HitLists::of(same(), None), HitLists::Own(_)));
+    assert!(matches!(
+        HitLists::of(vec![Some(BlastpHitList::new(500))], Some(&empty)),
+        HitLists::Own(_)
+    ));
+    let mut edited = HitLists::of(same(), Some(&empty));
+    edited.make_mut()[1] = Some(BlastpHitList::new(1));
+    assert!(matches!(edited, HitLists::Own(_)));
+    assert!(empty[1].is_none(), "the shared set is not edited");
 }

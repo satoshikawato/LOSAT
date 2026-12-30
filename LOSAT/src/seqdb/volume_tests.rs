@@ -238,9 +238,25 @@ fn runs_over_ranges_equal_the_whole_decode_inside_them() {
         let mut whole = vec![1u8; length];
         whole_runs(&runs, &mut whole);
         let mut ranged = vec![1u8; length];
-        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut ranged, 0, &super::X_NCBI4NA, true);
+        super::x_overlay_runs_in_ranges(
+            &runs,
+            &ranges,
+            &mut ranged,
+            |at| at,
+            length,
+            &super::X_NCBI4NA,
+            true,
+        );
         let mut kept = vec![1u8; length];
-        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut kept, 0, &super::X_NCBI4NA, false);
+        super::x_overlay_runs_in_ranges(
+            &runs,
+            &ranges,
+            &mut kept,
+            |at| at,
+            length,
+            &super::X_NCBI4NA,
+            false,
+        );
         // Every stored base A (code 0, NCBI4na 1), as the decodes above start.
         let packed = vec![0u8; length / 4 + 1];
         for &(from, to) in &ranges {
@@ -369,7 +385,15 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         let mut by_base = vec![0u8; length];
         super::x_blastna_by_base(&packed, &runs, &mut by_base);
         let mut by_byte = vec![0u8; length];
-        super::x_blastna_by_byte(&packed, &runs, &[(0, length)], &mut by_byte, false);
+        super::x_blastna_by_byte(
+            &packed,
+            length,
+            &runs,
+            &[(0, length)],
+            &mut by_byte,
+            |at| at,
+            false,
+        );
         assert_eq!(by_byte, by_base, "case {case}, whole");
         let mut ranges = Vec::new();
         let mut at = rng.next(7) as usize;
@@ -379,9 +403,17 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
             at = to + rng.next(12) as usize;
         }
         let mut by_base = vec![201u8; length];
-        super::x_blastna_by_base_ranges(&packed, &runs, &ranges, &mut by_base, true);
+        super::x_blastna_by_base_ranges(
+            &packed,
+            length,
+            &runs,
+            &ranges,
+            &mut by_base,
+            |at| at,
+            true,
+        );
         let mut by_byte = vec![201u8; length];
-        super::x_blastna_by_byte(&packed, &runs, &ranges, &mut by_byte, true);
+        super::x_blastna_by_byte(&packed, length, &runs, &ranges, &mut by_byte, |at| at, true);
         assert_eq!(by_byte, by_base, "case {case}, ranges {ranges:?}");
     }
 }
@@ -2203,16 +2235,33 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
                     at = to + rng.next(length as u64) as usize / 4;
                 }
             }
+            // The whole length held, and pieces of the ranges with their fences and some more bases.
+            let more = rng.next(20_000) as usize;
+            let parts = ranges
+                .iter()
+                .map(|&(from, to)| (from.saturating_sub(1 + more), to + 1 + more));
+            let pieces = super::BasePieces::new(parts.collect(), length);
+            let all = super::BasePieces::whole(length);
             for slices in [true, false] {
                 for runs in [None, Some(&runs[..])] {
-                    let letters = listed.x_blastna_ranges(&ranges, slices, runs).unwrap();
-                    assert!(
-                        letters == whole.x_blastna_ranges(&ranges, slices, runs).unwrap(),
-                        "{length}: {ranges:?}"
-                    );
+                    let read = |stored: &super::XListedLetters<'_>, pieces: &super::BasePieces| {
+                        stored
+                            .x_blastna_ranges(&ranges, pieces, slices, runs)
+                            .unwrap()
+                    };
+                    let letters = read(&listed, &all);
+                    assert!(letters == read(&whole, &all), "{length}: {ranges:?}");
                     for (from, to) in ranges.iter().map(|r| (r.0.min(length), r.1.min(length))) {
-                        assert!(letters[from + 1..=to] == by_base[from..to], "{length}");
+                        assert!(letters[from..to] == by_base[from..to], "{length}");
                     }
+                    // The pieces hold the same bytes, one piece after another.
+                    let in_pieces = read(&listed, &pieces);
+                    assert!(in_pieces == read(&whole, &pieces), "{length}: {ranges:?}");
+                    let held: Vec<u8> = (0..length)
+                        .filter(|&at| pieces.around(&in_pieces, at, at + 1).is_some())
+                        .map(|at| letters[at])
+                        .collect();
+                    assert!(in_pieces == held, "{length}: {ranges:?}, {more}");
                 }
             }
         }
@@ -2282,8 +2331,12 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
                     .map_err(text)?;
                 let read = stored.block().nucleotide_stored_reach(0).map_err(text)?;
                 let (length, runs, _) = &read;
-                let slices = [(1, 6), (7, *length)]
-                    .map(|range| stored.x_blastna_ranges(&[range], true, None).map_err(text));
+                let pieces = super::BasePieces::whole(*length);
+                let slices = [(1, 6), (7, *length)].map(|range| {
+                    stored
+                        .x_blastna_ranges(&[range], &pieces, true, None)
+                        .map_err(text)
+                });
                 let whole = stored.x_blastna_whole(false, *length, runs).map_err(text)?;
                 Ok((slices, whole, read))
             };
@@ -2295,6 +2348,57 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
             if *name == "short" {
                 let (slices, _, (_, _, reach)) = listed.unwrap();
                 assert!(reach.is_some() && slices[0].is_ok() && slices[1].is_err());
+            }
+        }
+    }
+}
+
+/// `BasePieces` against a map of the bases its parts hold: random parts in any order, some empty,
+/// touching, inside another or past the end. The pieces are the runs of held bases, in order; a
+/// base's place is the number of held bases before it; `around` gives the whole piece that holds
+/// `[from, to)` and its first base, and nothing where a base between them is not held.
+#[test]
+fn pieces_hold_the_bases_of_their_parts() {
+    let mut rng = Rng(0x0BA5_E91E_CE50_0001);
+    for case in 0..400 {
+        let length = 1 + rng.next(120) as usize;
+        let parts: Vec<(usize, usize)> = (0..rng.next(7))
+            .map(|_| {
+                let from = rng.next(length as u64 + 10) as usize;
+                (from, from + rng.next(30) as usize)
+            })
+            .collect();
+        let mut held = vec![false; length];
+        for &(from, to) in &parts {
+            held[from.min(length)..to.min(length)].fill(true);
+        }
+        let pieces = super::BasePieces::new(parts.clone(), length);
+        let bases: Vec<usize> = (0..length).filter(|&at| held[at]).collect();
+        assert_eq!(pieces.bases(), bases.len(), "case {case}: {parts:?}");
+        for (place, &at) in bases.iter().enumerate() {
+            assert_eq!(
+                pieces.place(at),
+                place,
+                "case {case}: base {at} of {parts:?}"
+            );
+        }
+        // Each base's own number as its letter (`length` is below 256).
+        let buffer: Vec<u8> = bases.iter().map(|&at| at as u8).collect();
+        for from in 0..length {
+            for to in from + 1..=length {
+                let got = pieces.around(&buffer, from, to);
+                if held[from..to].contains(&false) {
+                    assert_eq!(got, None, "case {case}: {from}..{to} of {parts:?}");
+                    continue;
+                }
+                let first = held[..from]
+                    .iter()
+                    .rposition(|&base| !base)
+                    .map_or(0, |at| at + 1);
+                let after = held[to..].iter().position(|&base| !base);
+                let end = after.map_or(length, |at| to + at);
+                let want: Vec<u8> = (first..end).map(|at| at as u8).collect();
+                assert_eq!(got, Some((&want[..], first)), "case {case}: {from}..{to}");
             }
         }
     }

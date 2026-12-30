@@ -220,8 +220,11 @@ fn listed_as_whole(db: &SeqDb, ordinal: u32) {
         let length = stored.block().nucleotide_len(0).map_err(text)?;
         let (_, runs, reach) = stored.block().nucleotide_stored_reach(0).map_err(text)?;
         let ranges = [(0, length / 3), (length / 2, length - length / 8)];
-        let slices = [true, false]
-            .map(|slices| stored.x_blastna_ranges(&ranges, slices, None).map_err(text));
+        let pieces = crate::seqdb::BasePieces::whole(length);
+        let slices = [true, false].map(|slices| {
+            let letters = stored.x_blastna_ranges(&ranges, &pieces, slices, None);
+            letters.map_err(text)
+        });
         let whole = stored.x_blastna_whole(false, length, &runs).map_err(text)?;
         let overrun = stored.block().overrun_error(0).to_string();
         Ok((length, runs, reach, slices, whole, overrun))

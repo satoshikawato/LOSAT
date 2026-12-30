@@ -21,9 +21,10 @@ use super::{
     adjust_blastn_offsets, calculate_blastn_context_statistics, encode_iupac_to_blastna,
     traceback_list, ungapped, x_blastna_into_pool, BlastnHsp, BlastnSubjectRef, BlastnTiming,
     ContextKarlin, GapAlignScratch, PrelimHit, QueryContext, SubjectCtx, SubjectHits,
-    SubjectScratch,
+    SubjectScratch, MAX_SUBJECT_OFFSET, MAX_TOTAL_GAPS,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
+use crate::seqdb::BasePieces;
 use crate::utils::threading::SearchPool;
 use indicatif::ProgressBar;
 
@@ -199,8 +200,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     // subject of the traceback, `traceback_subject_blastna`). The letters made for it are this
     // buffer's, which lives as long as `s_seq_blastna` is read.
     let mut s_seq_blastna_vec: Vec<u8> = Vec::new();
-    let s_seq_blastna: &[u8] =
-        traceback_subject_blastna(subject, parallel_pool, &mut s_seq_blastna_vec);
+    let s_seq_blastna = traceback_subject_blastna(subject, parallel_pool, &mut s_seq_blastna_vec);
 
     // The values the traceback reads (`traceback_subject.rs`, `traceback_hsp.rs` and
     // `traceback_finish.rs`), for the query group tasks, the look-ahead helpers and the
@@ -351,6 +351,94 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     }
 }
 
+/// The subject's BLASTNA letters as its traceback reads them: all of them, or, of a long database
+/// sequence decoded in the ranges of its kept HSPs (`database::traceback_listed`), the pieces of the
+/// sequence that hold the ranges and every letter that the traceback of a kept HSP can be given
+/// (`traceback_windows`). The offsets of the traceback are the whole subject's; each call on the
+/// letters takes the piece it reads and that piece's first offset (`around`).
+///
+/// No NCBI counterpart: NCBI's partial fetch allocates the whole length and writes the slices
+/// (seqdbvol.cpp:1541-1600), so its pages outside them are never touched; in WebAssembly the
+/// allocator writes every byte it gives.
+#[derive(Clone, Copy)]
+pub(super) struct SubjectLetters<'a> {
+    length: usize,
+    letters: &'a [u8],
+    pieces: Option<&'a BasePieces>,
+}
+
+impl<'a> SubjectLetters<'a> {
+    pub(super) fn whole(letters: &'a [u8]) -> Self {
+        SubjectLetters {
+            length: letters.len(),
+            letters,
+            pieces: None,
+        }
+    }
+
+    /// The `pieces` of a subject of `length` letters, one after another in `letters`.
+    pub(super) fn in_pieces(length: usize, letters: &'a [u8], pieces: &'a BasePieces) -> Self {
+        SubjectLetters {
+            length,
+            letters,
+            pieces: Some(pieces),
+        }
+    }
+
+    /// The length of the whole subject.
+    pub(super) fn len(&self) -> usize {
+        self.length
+    }
+
+    /// The letters held in one piece with `[from, to)` and the subject offset of the first of them;
+    /// `None` where no piece holds `[from, to)`. The whole subject is one piece.
+    pub(super) fn around(&self, from: usize, to: usize) -> Option<(&'a [u8], usize)> {
+        match self.pieces {
+            None => Some((self.letters, 0)),
+            Some(pieces) => pieces.around(self.letters, from, to),
+        }
+    }
+}
+
+/// The letters of a subject of `length` letters that the traceback of each HSP of `kept` can be
+/// given: the subject range of `AdjustSubjectRange` (`adjust_subject_range`) for a start anywhere in
+/// the HSP or at its gapped start, with the few letters around the start that
+/// `blast_get_start_for_gapped_alignment_nucl` reads. (An alignment that needs more, which this
+/// leaves no room for, would find no piece and trace the subject whole: `subject_around`.)
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4163-4191
+pub(super) fn traceback_windows(
+    kept: &[PrelimHit],
+    query_contexts: &[QueryContext],
+    length: usize,
+) -> Vec<(usize, usize)> {
+    if length < MAX_SUBJECT_OFFSET as usize {
+        return vec![(0, length)];
+    }
+    // The letters that the search of a start reads on either side of it, and more.
+    const AROUND: i64 = 64;
+    let gaps = i64::from(MAX_TOTAL_GAPS);
+    kept.iter()
+        .map(|hit| {
+            let mut query = (i64::from(hit.prelim_qs), i64::from(hit.prelim_qe));
+            let mut subject = (hit.prelim_ss as i64, hit.prelim_se as i64);
+            // Without a gapped start the traceback finds one in the HSP (`prepare_traceback`).
+            if hit.seed_qs != 0 || hit.seed_ss != 0 {
+                let (q_start, s_start) = (i64::from(hit.seed_qs), hit.seed_ss as i64);
+                query = (query.0.min(q_start), query.1.max(q_start));
+                subject = (subject.0.min(s_start), subject.1.max(s_start));
+            }
+            let query_length = query_contexts[hit.context_idx as usize].len as i64;
+            let left = (query.1 + gaps).max(AROUND);
+            let right = (query_length - query.0 + gaps).max(AROUND);
+            (
+                (subject.0 - left).max(0) as usize,
+                (subject.1 + right).min(length as i64) as usize,
+            )
+        })
+        .collect()
+}
+
 /// The subject's letters in blastna for its traceback: a database sequence's own, or the letters
 /// made into `s_seq_blastna_vec`, which the caller keeps while it reads them.
 ///
@@ -364,7 +452,7 @@ pub(super) fn traceback_subject_blastna<'v>(
     subject: BlastnSubjectRef<'v>,
     parallel_pool: &SearchPool<'_>,
     s_seq_blastna_vec: &'v mut Vec<u8>,
-) -> &'v [u8] {
+) -> SubjectLetters<'v> {
     match (subject.blastna, subject.store) {
         (Some(blastna), _) => blastna,
         // EXPERIMENT (LOSAT_X_BNSTORE): made from the packed subject, on the threads of the
@@ -372,7 +460,7 @@ pub(super) fn traceback_subject_blastna<'v>(
         (None, Some(store)) => {
             *s_seq_blastna_vec = Vec::new();
             x_blastna_into_pool(store, s_seq_blastna_vec, parallel_pool);
-            s_seq_blastna_vec.as_slice()
+            SubjectLetters::whole(s_seq_blastna_vec)
         }
         (None, None) => {
             *s_seq_blastna_vec = encode_iupac_to_blastna(
@@ -380,7 +468,7 @@ pub(super) fn traceback_subject_blastna<'v>(
                     .letters
                     .expect("a subject reaches the traceback with its letters"),
             );
-            s_seq_blastna_vec.as_slice()
+            SubjectLetters::whole(s_seq_blastna_vec)
         }
     }
 }
@@ -397,7 +485,6 @@ pub(super) fn ungapped_traceback_hits(
 ) -> Vec<BlastnHsp> {
     let &TracebackCtx {
         s_idx,
-        s_seq_blastna,
         encoded_query_concat_nomask,
         query_eff_searchsp,
         search_karlin_ref,
@@ -412,11 +499,16 @@ pub(super) fn ungapped_traceback_hits(
         let length = (prelim.prelim_qe - prelim.prelim_qs) as usize;
         // In the concatenated letters from NCBI's start, which an HSP that NCBI keeps outside its
         // context has outside it (`ungapped_subject_stage`).
+        let Some((s_seq, s_first)) =
+            traceback_ctx.subject_around(prelim.prelim_ss, prelim.prelim_ss + length)
+        else {
+            continue;
+        };
         let matches = ungapped::count_identities_ungapped(
             encoded_query_concat_nomask,
-            s_seq_blastna,
+            s_seq,
             (prelim.query_context_offset as isize + prelim.prelim_qs as isize) as usize,
-            prelim.prelim_ss,
+            prelim.prelim_ss - s_first,
             length,
         );
         let eff_searchsp = query_eff_searchsp[context_idx];

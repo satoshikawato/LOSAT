@@ -2321,7 +2321,8 @@ fn a_traceback_start_far_outside_its_context_aligns_on_a_long_subject() {
         let start: traceback_hsp::TraceStart = (q_start, s_start, shift, s_len, s_adj);
         let (qs, qe, ss, se, score, _, ops) = greedy_gapped_alignment_with_traceback(
             query,
-            traceback_hsp::adjusted_subject(&subject, &start),
+            traceback_hsp::adjusted_subject((&subject, 0), &start),
+            subject.len(),
             q_start,
             s_adj,
             1,
@@ -3390,6 +3391,83 @@ fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
             );
             assert_eq!(starts.len(), words, "{range:?} {lut_word_length}");
             assert!(starts.iter().all(|&(_, end)| end == 28));
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4163-4191
+/// The windows of the kept HSPs (`traceback_subject::traceback_windows`) hold the subject range of
+/// `adjust_subject_range` for a traceback that starts at any place of the HSP or at its gapped
+/// start, with the letters between the range and the start, for HSPs in and outside their context
+/// and at the subject's ends; a subject below `MAX_SUBJECT_OFFSET` is one window.
+#[test]
+fn the_windows_of_the_kept_hsps_hold_every_range_of_their_traceback() {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = |bound: i64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as i64
+    };
+    let context = |len: usize| QueryContext {
+        query_idx: 0,
+        frame: 1,
+        query_offset: 0,
+        len,
+        masks: Vec::new(),
+    };
+    for case in 0..20_000 {
+        let query_length = [24, 700, 9_000, 200_000][case % 4];
+        let length = [89_999i64, 90_000, 150_000, 3_000_000][next(4) as usize];
+        let span = 1 + next(query_length.min(5_000));
+        // One case in eight has its HSP up to 5,000 letters outside the context.
+        let outside = if case % 8 < 4 { 0 } else { 5_000 };
+        let query_from = next(query_length - span + 1 + 2 * outside) - outside;
+        let subject_from = match next(4) {
+            0 => next(20),
+            1 => length - span - next(20),
+            _ => next(length - span),
+        };
+        // Up to 50 letters more on the subject (gaps), within it.
+        let subject_to = (subject_from + span + next(50)).min(length);
+        let gapped_start = next(3) > 0;
+        let (seed_q, seed_s) = match gapped_start {
+            true => (query_from + next(span), subject_from + next(span)),
+            false => (0, 0),
+        };
+        let hit = PrelimHit {
+            context_idx: 0,
+            query_idx: 0,
+            query_frame: 1,
+            query_context_offset: 0,
+            prelim_qs: query_from as i32,
+            prelim_qe: (query_from + span) as i32,
+            prelim_ss: subject_from as usize,
+            prelim_se: subject_to as usize,
+            prelim_score: 100,
+            seed_qs: seed_q as i32,
+            seed_ss: seed_s as usize,
+            prelim_evalue: 0.0,
+        };
+        let contexts = [context(query_length as usize)];
+        let windows = traceback_subject::traceback_windows(&[hit], &contexts, length as usize);
+        assert_eq!(windows.len(), 1);
+        let (from, to) = windows[0];
+        assert!(to as i64 <= length);
+        if length < i64::from(MAX_SUBJECT_OFFSET) {
+            assert_eq!((from as i64, to as i64), (0, length));
+        }
+        for _ in 0..4 {
+            let q_start = query_from + next(span);
+            let s_start = subject_from + next(subject_to - subject_from);
+            let (mut s_adj, mut s_len) = (s_start as i32, length as i32);
+            let shift =
+                adjust_subject_range(&mut s_adj, &mut s_len, q_start as i32, query_length as i32);
+            let (first, end) = (i64::from(shift), i64::from(shift) + i64::from(s_len));
+            assert!(
+                from as i64 <= first.min(s_start) && end.max(s_start) <= to as i64,
+                "case {case}: {first}..{end} from {s_start} in {from}..{to}"
+            );
         }
     }
 }

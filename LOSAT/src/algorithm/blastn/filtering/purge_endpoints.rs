@@ -835,14 +835,15 @@ fn stats_from_edit_ops(
     (matches, mismatches, gap_opens, gap_letters, align_length)
 }
 
-/// Update identity/length stats and apply Blast_HSPTestIdentityAndLength filtering.
+/// Update identity/length stats and apply Blast_HSPTestIdentityAndLength filtering. The subject's
+/// letters are given with the offset of the first of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:656-663
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836,1003-1025
 pub fn blast_hsp_test_identity_and_length(
     hit: &mut BlastnHsp,
     query_nomask: ContextQuery<'_>,
-    s_seq: &[u8],
+    (s_seq, s_first): (&[u8], usize),
     percent_identity: f64,
 ) -> bool {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:758-765
@@ -853,7 +854,7 @@ pub fn blast_hsp_test_identity_and_length(
     // offset, outside the context for an HSP outside it (`ContextQuery`).
     let q_seq = query_nomask.buf;
     let q_offset = query_nomask.at(hit.internal_q_offset_0);
-    let s_offset = hit.internal_s_offset_0;
+    let s_offset = hit.internal_s_offset_0 - s_first;
 
     let (matches, mismatches, gap_opens, _gap_letters, align_length) =
         if let Some(ref ops) = hit.gap_info {
@@ -899,11 +900,12 @@ pub fn blast_hsp_test_identity_and_length(
 /// HSP, scored again with the ambiguities (`s_UpdateReevaluatedHSP`); `true` deletes it. NCBI
 /// computes no e-value or bit score here: both come after the final purge, in
 /// `s_HSPListPostTracebackUpdate` (blast_traceback.c:199-253; LOSAT's
-/// `traceback_finish::traceback_final_list`).
+/// `traceback_finish::traceback_final_list`). The subject's letters are given with the offset of the
+/// first of them; they hold the HSP and end where the subject does or at a letter that is no base.
 pub fn reevaluate_hsp_with_ambiguities_gapped(
     hit: &mut BlastnHsp,
     query: ContextQuery<'_>,
-    s_seq: &[u8],
+    (s_seq, s_first): (&[u8], usize),
     reward: i32,
     penalty: i32,
     gap_open: i32,
@@ -923,7 +925,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
     // offset, which lies outside the context for an HSP outside it.
     let q_seq = query.buf;
     let q_offset = query.at(hit.internal_q_offset_0);
-    let s_offset = hit.internal_s_offset_0;
+    let s_offset = hit.internal_s_offset_0 - s_first;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:508-526 (factor and gap penalties)
     let mut factor = 1;
@@ -1182,6 +1184,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
     // Back to NCBI's `Int4` offsets in the context.
     let best_q_start = (best_q_start as isize - query.start as isize) as i32;
     let best_q_end = (best_q_end as isize - query.start as isize) as i32;
+    let (best_s_start, best_s_end) = (best_s_start + s_first, best_s_end + s_first);
     hit.internal_q_offset_0 = best_q_start;
     hit.internal_q_end_0 = best_q_end;
     hit.internal_s_offset_0 = best_s_start;

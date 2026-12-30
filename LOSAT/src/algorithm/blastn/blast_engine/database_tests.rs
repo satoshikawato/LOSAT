@@ -131,7 +131,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
         }
         for parts in [&[(0, length)][..], &slices] {
             let mut found = letters.clone();
-            mask_hard_letters(&mut found, &masks, parts);
+            mask_hard_letters(&mut found, &masks, parts, |at| 1 + at);
             assert_eq!(found, model(&letters, &masks, parts), "{masks:?} {parts:?}");
         }
     }
@@ -165,9 +165,13 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                         fenced.store(true, std::sync::atomic::Ordering::Relaxed);
                         return None;
                     }
-                    Some(subject.blastna.expect("the traceback's letters").to_vec())
+                    let blastna = subject.blastna.expect("the traceback's letters");
+                    let (letters, first) = blastna.around(0, length).expect("held");
+                    assert_eq!(first, 0);
+                    Some(letters.to_vec())
                 },
                 &|_: &()| if fence { Vec::new() } else { vec![(0, length)] },
+                &|_: &(), length: usize| vec![(0, length)],
                 &|kept: &()| vec![*kept],
             )
         })
@@ -198,11 +202,12 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
+    let pieces = crate::seqdb::BasePieces::whole(length);
     let mut ranged = stored
-        .x_nucleotide_blastna_ranges(0, &ranges, true)
+        .x_nucleotide_blastna_ranges(0, &ranges, &pieces, true)
         .unwrap();
     let before = ranged.clone();
-    mask_hard_letters(&mut ranged, &[(1000, 1100), (2000, 2024)], &ranges);
+    mask_hard_letters(&mut ranged, &[(1000, 1100), (2000, 2024)], &ranges, |at| at);
     for position in 0..length {
         let decoded = ranges
             .iter()
@@ -210,9 +215,9 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
         let want = if decoded && masked(position) {
             10
         } else {
-            before[1 + position]
+            before[position]
         };
-        assert_eq!(ranged[1 + position], want, "position {position}");
+        assert_eq!(ranged[position], want, "position {position}");
     }
 }
 
@@ -888,6 +893,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     assert_eq!(blastna.len(), subject.length);
                     // The traceback is given no packed bytes (`x_listed_subject`).
                     assert_eq!(subject.packed.stored_len(), 0);
+                    let (blastna, _) = blastna.around(0, subject.length).expect("held");
                     let letters: String = blastna
                         .iter()
                         .map(|&code| BLASTNA_TO_IUPACNA[usize::from(code)] as char)
@@ -895,6 +901,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     (ordinal != 7).then_some((ordinal, letters))
                 },
                 &|kept: &u32| if fence { Vec::new() } else { span(kept) },
+                &|_: &u32, length: usize| vec![(0, length)],
                 &|kept: &u32| vec![*kept],
             )
         })
@@ -972,6 +979,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                     (ordinal % 3 != 2).then(|| (*kept, work(*kept)))
                 },
                 &|_: &u32| Vec::new(),
+                &|_: &u32, length: usize| vec![(0, length)],
                 &|kept: &u32| vec![*kept],
             )
         })
@@ -1042,6 +1050,7 @@ fn per_query_jobs_inside_the_parallel_traceback_give_the_listed_order() {
                     (ordinal % 5 != 3).then_some((*kept, parts))
                 },
                 &|_: &u32| Vec::new(),
+                &|_: &u32, length: usize| vec![(0, length)],
                 &|kept: &u32| vec![*kept],
             )
         })
@@ -1107,8 +1116,8 @@ fn put_in_order_gives_the_first_error_in_listed_order() {
 }
 
 // seqdbvol.cpp:1565-1595 (`GetAmbigPartialSeq`): the bases of the ranges as the whole
-// decode gives them, a fence before and after each range inside the sequence, the two
-// sentinels, and nothing written elsewhere.
+// decode gives them, a fence before and after each range inside the sequence, and nothing
+// written elsewhere.
 #[test]
 fn blastna_in_ranges_is_the_whole_decode_inside_them() {
     let database = open("nucl_mv");
@@ -1130,22 +1139,22 @@ fn blastna_in_ranges_is_the_whole_decode_inside_them() {
         }
         for ranges in lists {
             let ranges: Vec<(usize, usize)> = ranges.into_iter().filter(|r| r.0 < r.1).collect();
-            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges, true).unwrap();
-            assert_eq!(ranged.len(), length + 2);
-            let mut expected = vec![0u8; length + 2];
+            let pieces = crate::seqdb::BasePieces::whole(length);
+            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges, &pieces, true);
+            let ranged = ranged.unwrap();
+            assert_eq!(ranged.len(), length);
+            let mut expected = vec![0u8; length];
             for &(from, to) in &ranges {
                 if from > 0 {
-                    expected[from] = crate::seqdb::FENCE_SENTRY;
+                    expected[from - 1] = crate::seqdb::FENCE_SENTRY;
                 }
                 if to < length {
-                    expected[to + 1] = crate::seqdb::FENCE_SENTRY;
+                    expected[to] = crate::seqdb::FENCE_SENTRY;
                 }
             }
             for &(from, to) in &ranges {
-                expected[from + 1..=to].copy_from_slice(&whole[from + 1..=to]);
+                expected[from..to].copy_from_slice(&whole[from + 1..=to]);
             }
-            expected[0] = whole[0];
-            expected[length + 1] = whole[length + 1];
             assert_eq!(ranged, expected, "sequence {ordinal}, ranges {ranges:?}");
             checked += 1;
         }

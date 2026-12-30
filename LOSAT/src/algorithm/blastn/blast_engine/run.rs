@@ -278,6 +278,7 @@ mod traceback_finish;
 // ungapped search (a child module, so that it uses the private types of this file).
 #[path = "traceback_subject.rs"]
 mod traceback_subject;
+use traceback_subject::SubjectLetters;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427 (the loop of
 // `BLAST_PreliminarySearchEngine` on the subjects) and c++/src/algo/blast/core/blast_traceback.c:1521
@@ -9593,7 +9594,7 @@ struct BlastnSubjectRef<'a> {
     letters: Option<&'a [u8]>,
     /// The BLASTNA letters of a database sequence in the traceback
     /// (`database::traceback_listed`), without sentinel bytes; `None` otherwise.
-    blastna: Option<&'a [u8]>,
+    blastna: Option<SubjectLetters<'a>>,
     /// EXPERIMENT (LOSAT_X_BNSTORE): the packed subject of a subject set's record that keeps
     /// no letters: its lowercase masks and the traceback's BLASTNA letters come from it.
     store: Option<&'a PackedNucleotide>,

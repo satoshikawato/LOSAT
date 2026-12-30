@@ -1160,6 +1160,10 @@ impl SubjectPasses<'_> {
                             .map(|hit| (hit.prelim_ss, hit.prelim_se))
                             .collect()
                     },
+                    &|kept: &Vec<PrelimHit>, length: usize| {
+                        let query_contexts = self.trace_batch.query_contexts;
+                        traceback_subject::traceback_windows(kept, query_contexts, length)
+                    },
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
                     // NCBI's batch of a sequence: one list per query, traced from the last
                     // query to the first, each in the order kept.

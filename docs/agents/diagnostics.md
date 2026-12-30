@@ -2082,10 +2082,14 @@ Rebuilding less:
   does: each HSP widened by 1024 bases on both sides within the sequence, sorted by start, and merged into the range
   before unless it starts more than 1024 bases after its end (`x_partial_ranges`; `BLAST_SetupPartialFetching`,
   blast_traceback.c:1320-1370, blast_seqsrc.c:467-519), with `FENCE_SENTRY` (201) before and after each range inside
-  the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer has
-  the whole length and is zeroed by the allocator; with 64-bit glibc its capacity is above the mmap ceiling, so it is
-  mapped and its pages outside the ranges are never written or resident (other allocators may zero it whole; Wasm's
-  dlmalloc does, so there the switch saves the decoding only). The traceback kernels stop at a fence as NCBI's do; their
+  the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer holds
+  pieces of the sequence, one after another (`seqdb::BasePieces`): the ranges and every letter that the traceback of a
+  kept HSP can be given (`traceback_subject::traceback_windows`: the subject range of `AdjustSubjectRange` for any start
+  in the HSP, about 3,000 letters and the rest of the query on each side). The offsets stay the whole sequence's; each
+  call takes the piece it reads and that piece's first offset (`SubjectLetters::around`), and one that no piece holds
+  marks the sequence as a fence does. The buffer is zeroed by the allocator (from 1 MiB on it is mapped with 64-bit
+  glibc, and its pages outside the ranges are never written). Before, it had the whole length: Wasm's dlmalloc writes
+  every byte it gives, so there each thread of the traceback held a chromosome at one byte per base. The traceback kernels stop at a fence as NCBI's do; their
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also from the look-ahead helpers and the `LOSAT_X_QGROUPPAR`
   tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` decodes the whole sequence and traces

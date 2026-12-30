@@ -62,9 +62,29 @@ reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of
 `artifacts/` and `target/` are not committed.
 
 With `LOSAT_FUZZ_COUNT=<file>` in the environment `seqdb_rps` adds a line to the file for each input, and
-one for each intact fixture when a process starts: the fixture, then `not-opened`, `intact` (read as the intact files, no search), `high-scores` (no search),
-`refused` (the search ended with an error) or `reported`. `sort <file> | uniq -c` tells how many inputs
+one for each intact fixture when a process starts: the fixture, then `not-opened`, `intact` (read as the
+intact files, no search), `high-scores` (no search), `refused` (the search ended with an error) or `reported`. `sort <file> | uniq -c` tells how many inputs
 reached the search in each.
+
+## The weekly run
+
+`.github/workflows/fuzz.yml` builds the program and searches each target for 6 minutes on every CPU of a
+runner, every week on `dev` (due on Saturdays at 17:37 UTC; GitHub starts it up to half a day late), or on a
+branch when it is started there by hand (`gh workflow run fuzz.yml --ref <branch> -f seconds=<n>`; on `dev`
+it goes on from the weekly run's corpus). The job of a target with a finding is red. Its input is kept 30 days:
+
+```sh
+gh run list --workflow fuzz.yml
+gh run download <run> -p 'findings-*' -D findings    # findings/findings-<target>-<attempt>/crash-...
+```
+
+`oom-...` is an oversized allocation, `timeout-...` a hang; `slow-unit-...` is no finding. The job's log has
+the panic or the sanitizer's report, and names the commit. The run keeps the inputs that add coverage, at
+most 256 MiB for a target, and the findings for the next one (artifact `corpus-<target>`, 30 days): a target
+with a kept finding stays red, and its search does not go on, until that is fixed. A job that was cancelled,
+ran out of time or could not read the old corpus keeps nothing: its finding is only in `findings-...`.
+An artifact, not the Actions cache:
+the workflow says why. To go on from that corpus here, unpack `corpus.tar.gz` into `corpus/<target>`.
 
 ## A finding
 

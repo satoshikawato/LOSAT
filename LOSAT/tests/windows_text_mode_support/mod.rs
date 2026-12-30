@@ -1,6 +1,8 @@
 //! What NCBI BLAST+ 2.17.0's blast_formatter reads of its BLAST archive (`-archive`, a file or
-//! `-`) on Windows, for the tests that compare LOSAT with NCBI's bytes frozen on Linux: the unit
-//! test `blast_formatter::archive::archive_tests` (through `#[path]`).
+//! `-`) on Windows, for the tests that compare LOSAT with NCBI's bytes frozen on Linux or that need
+//! an archive the platform reads: the fixture suites that declare this module, and (through
+//! `#[path]`) the unit tests `blast_formatter::archive::archive_tests` and
+//! `report::serial::asn_types::damaged_asn_tests`.
 //!
 //! `-archive` is an input file argument without `fBinary`, so NCBI opens it in text mode, and on
 //! Windows `-` is `cin` set to `O_TEXT`. The C runtime's text mode on Windows reads the bytes

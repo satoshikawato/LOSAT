@@ -168,11 +168,19 @@ export function dbMaskMissingMessage(mode: 'soft' | 'hard'): string {
 export interface DatabaseFilterValues {
   readonly filterValues: Readonly<Record<string, string | boolean>>;
   readonly filterFiles: Readonly<Record<string, unknown>>;
+  /** The list files that "Edit Search" asks to be chosen again, by option (SubjectDatabaseDraft.filterFilesAsked). */
+  readonly filterFilesAsked?: Readonly<Record<string, string>>;
 }
 
-/** Whether a database filter is set, so that the command line has its option: a chosen file, a checked box, or text. */
-export function isDatabaseFilterSet({ flag, kind }: DatabaseFilterField, { filterValues, filterFiles }: DatabaseFilterValues): boolean {
-  if (kind === 'file') return filterFiles[flag] !== undefined;
+/**
+ * Whether a database filter is set, so that the command line has its option: a chosen file, a checked box, or text. A list
+ * file that "Edit Search" asks for is set too: no search starts without it.
+ */
+export function isDatabaseFilterSet(
+  { flag, kind }: DatabaseFilterField,
+  { filterValues, filterFiles, filterFilesAsked }: DatabaseFilterValues,
+): boolean {
+  if (kind === 'file') return filterFiles[flag] !== undefined || filterFilesAsked?.[flag] !== undefined;
   const value = filterValues[flag];
   return kind === 'flag' ? value === true : typeof value === 'string' && value.trim() !== '';
 }

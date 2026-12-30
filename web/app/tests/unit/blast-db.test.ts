@@ -13,6 +13,8 @@ import {
   databasePickKind,
   databaseTaxonomy,
   DB_HARD_MASK_FLAG,
+  DB_ID_LIST_FILE_FIELDS,
+  DB_TAXONOMY_FILE_FIELDS,
   defaultDatabase,
   DB_SOFT_MASK_FLAG,
   dbMaskMissingMessage,
@@ -22,6 +24,7 @@ import {
   discoverBlastDatabases,
   duplicateRunFileMessage,
   FILTERING_DB_FLAG,
+  isDatabaseFilterSet,
   isWindowMaskerTaxidActive,
   matchingDatabases,
   NO_TAXID_EXPANSION_FLAG,
@@ -741,6 +744,17 @@ describe('blast-db domain discovery & directory assembly', () => {
       '-window_masker_taxid is incompatible with -taxids, -no_taxid_expansion. Switch WindowMasker to Counts file (-window_masker_db).',
     );
   });
+
+  it('takes a list file that "Edit Search" asks to be chosen again as set: no search starts without it', () => {
+    const taxidlist = DB_TAXONOMY_FILE_FIELDS.find((field) => field.flag === '-taxidlist')!;
+    const seqidlist = DB_ID_LIST_FILE_FIELDS.find((field) => field.flag === '-seqidlist')!;
+    const asked = { filterValues: {}, filterFiles: {}, filterFilesAsked: { '-taxidlist': 't.txt' } };
+    expect(isDatabaseFilterSet(taxidlist, asked)).toBe(true);
+    expect(isDatabaseFilterSet(seqidlist, asked)).toBe(false);
+    expect(isDatabaseFilterSet(taxidlist, { filterValues: {}, filterFiles: {} })).toBe(false);
+    // The run read the list, so -window_masker_taxid cannot stand beside it while the form waits for the file.
+    expect(windowMaskerTaxidBlockers({ program: 'blastn', subjectSource: 'database', database: asked })).toEqual(['-taxidlist']);
+  });
 });
 
 describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db', () => {
@@ -777,6 +791,8 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       engine,
       data,
       enqueueAll: (requests) => coordinator.enqueueAll(requests),
+      runInput: (revisionIds) => coordinator.runInput(revisionIds),
+      digest: sha256Hex,
       fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
       ...(memory === undefined ? {} : { databaseMemory: memory }),
       now: () => 0,

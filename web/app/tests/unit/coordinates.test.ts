@@ -1,69 +1,43 @@
 // The one coordinate module (domain/coordinates.ts, instruction item 1, design §11.3): HSP record
 // coordinates (outfmt 6's: 1-based, both ends included, start > end on the minus strand, in the
-// record's own letters) to record intervals, strands and units; flanks, ends and spanning. The
-// strand and the frames of a record are read where the results' views also read them (hsp-table.ts).
+// record's own letters) to record intervals; flanks and the ends of a record. The strand that the
+// coordinates and frames give is read in one place too (hsp-table.ts), which the results' views use.
 import { describe, expect, it } from 'vitest';
 import {
   clipToRecord,
-  commonStrand,
   covered,
   flanked,
-  hspSpan,
   interval,
   intervalLength,
   intervalText,
   isClipped,
   NO_FLANKS,
-  spanning,
-  spanOn,
   withinRecord,
-  type HspCoordinates,
 } from '../../src/domain/coordinates';
 import { strandOf, translates } from '../../src/domain/hsp-table';
 
-const hsp = (q: [number, number], s: [number, number], frames: [number | null, number | null] = [null, null]): HspCoordinates => ({
-  q_start: q[0],
-  q_end: q[1],
-  s_start: s[0],
-  s_end: s[1],
-  query_frame: frames[0],
-  subject_frame: frames[1],
-});
-
 describe('record intervals and strands of HSP coordinates', () => {
-  it('orders the two coordinates and keeps the strand they give', () => {
+  it('orders the two coordinates, which give the strand', () => {
     expect(interval(10, 50)).toEqual({ from: 10, to: 50 });
     expect(interval(50, 10)).toEqual({ from: 10, to: 50 });
-    expect(hspSpan(10, 50, null, 'nucleotide')).toEqual({ from: 10, to: 50, strand: 'plus' });
-    expect(hspSpan(50, 10, null, 'nucleotide')).toEqual({ from: 10, to: 50, strand: 'minus' });
+    expect(interval(30, 30)).toEqual({ from: 30, to: 30 });
+    expect(strandOf(10, 50, null, 'nucleotide')).toBe('plus');
+    expect(strandOf(50, 10, null, 'nucleotide')).toBe('minus');
+    // A one-letter BLASTN HSP: the record does not give its strand.
+    expect(strandOf(30, 30, null, 'nucleotide')).toBe('unknown');
     expect(intervalLength({ from: 10, to: 50 })).toBe(41);
     expect(intervalText({ from: 10, to: 50 })).toBe('10-50');
   });
 
-  it('BLASTN: the query on its plus strand, a minus-strand subject, and a one-letter HSP whose strand the record does not give', () => {
-    const minus = hsp([1, 100], [500, 401]);
-    expect(spanOn(minus, 'query', 'nucleotide')).toEqual({ from: 1, to: 100, strand: 'plus' });
-    expect(spanOn(minus, 'subject', 'nucleotide')).toEqual({ from: 401, to: 500, strand: 'minus' });
-    const one = hsp([7, 7], [30, 30]);
-    expect(spanOn(one, 'query', 'nucleotide')).toEqual({ from: 7, to: 7, strand: 'unknown' });
-    expect(spanOn(one, 'subject', 'nucleotide')).toEqual({ from: 30, to: 30, strand: 'unknown' });
-  });
-
-  it('frames change no coordinate: TBLASTN, TBLASTX and BLASTX positions are the nucleotides of the record', () => {
-    // TBLASTN: protein query 5-40, subject frame -2 on nucleotides 908 down to 801 (36 codons).
-    const tblastn = hsp([5, 40], [908, 801], [null, -2]);
-    expect(spanOn(tblastn, 'query', 'protein')).toEqual({ from: 5, to: 40, strand: 'plus' });
-    expect(spanOn(tblastn, 'subject', 'nucleotide')).toEqual({ from: 801, to: 908, strand: 'minus' });
-    // BLASTX: the query is translated, frame -3.
-    const blastx = hsp([300, 181], [11, 50], [-3, null]);
-    expect(spanOn(blastx, 'query', 'nucleotide')).toEqual({ from: 181, to: 300, strand: 'minus' });
-    expect(spanOn(blastx, 'subject', 'protein')).toEqual({ from: 11, to: 50, strand: 'plus' });
-    const blastxPlus = hsp([4, 63], [1, 20], [1, null]);
-    expect(spanOn(blastxPlus, 'query', 'nucleotide')).toEqual({ from: 4, to: 63, strand: 'plus' });
-    // TBLASTX: both translated; the coordinates say the strand, the frame only where start = end.
-    const tblastx = hsp([12, 101], [400, 311], [3, -1]);
-    expect(spanOn(tblastx, 'query', 'nucleotide').strand).toBe('plus');
-    expect(spanOn(tblastx, 'subject', 'nucleotide').strand).toBe('minus');
+  it('the coordinates say the strand of a translated sequence too, and its frame only where start = end; a protein has the one', () => {
+    // TBLASTN: subject frame -2 on nucleotides 908 down to 801 (36 codons). BLASTX: query frames -3 and 1. TBLASTX: 3 and -1.
+    expect(interval(908, 801)).toEqual({ from: 801, to: 908 });
+    expect(strandOf(908, 801, -2, 'nucleotide')).toBe('minus');
+    expect(strandOf(300, 181, -3, 'nucleotide')).toBe('minus');
+    expect(strandOf(4, 63, 1, 'nucleotide')).toBe('plus');
+    expect(strandOf(12, 101, 3, 'nucleotide')).toBe('plus');
+    expect(strandOf(400, 311, -1, 'nucleotide')).toBe('minus');
+    expect(strandOf(5, 40, null, 'protein')).toBe('plus');
     expect(strandOf(9, 9, -1, 'nucleotide')).toBe('minus');
     expect(strandOf(9, 9, 2, 'nucleotide')).toBe('plus');
     expect(strandOf(9, 9, 0, 'nucleotide')).toBe('unknown');
@@ -81,9 +55,9 @@ describe('record intervals and strands of HSP coordinates', () => {
   });
 });
 
-describe('flanks, the ends of a record and spanning', () => {
+describe('flanks and the ends of a record', () => {
   it('adds left and right flanks on the record axis whatever the strand', () => {
-    const minus = hspSpan(500, 401, null, 'nucleotide');
+    const minus = interval(500, 401);
     expect(flanked(minus, { left: 10, right: 30 }, 1000)).toEqual({
       requested: { from: 391, to: 530 },
       actual: { from: 391, to: 530 },
@@ -111,28 +85,12 @@ describe('flanks, the ends of a record and spanning', () => {
     expect(() => flanked({ from: 5, to: 9 }, { left: 0, right: 1.5 }, 100)).toThrow(/right flank/);
   });
 
-  it('spans several intervals without joining them otherwise', () => {
-    expect(spanning([{ from: 40, to: 60 }, { from: 10, to: 20 }, { from: 50, to: 55 }])).toEqual({ from: 10, to: 60 });
-    expect(() => spanning([])).toThrow(RangeError);
-  });
-
   it('gives the positions that intervals cover once, in ascending order', () => {
     expect(covered([{ from: 40, to: 60 }, { from: 10, to: 20 }, { from: 50, to: 55 }, { from: 21, to: 25 }])).toEqual([
       { from: 10, to: 25 },
       { from: 40, to: 60 },
     ]);
     expect(covered([])).toEqual([]);
-  });
-
-  it('gives the strand that spans share, or mixed', () => {
-    const plus = hspSpan(1, 5, null, 'nucleotide');
-    const minus = hspSpan(9, 6, null, 'nucleotide');
-    const one = hspSpan(3, 3, null, 'nucleotide');
-    expect(commonStrand([plus, plus])).toBe('plus');
-    expect(commonStrand([minus])).toBe('minus');
-    expect(commonStrand([one])).toBe('unknown');
-    expect(commonStrand([plus, minus])).toBe('mixed');
-    expect(commonStrand([plus, one])).toBe('mixed');
   });
 
   it('checks that an interval lies in its record', () => {

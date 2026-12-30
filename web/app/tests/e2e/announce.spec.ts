@@ -12,7 +12,7 @@ import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { fakeEngineOnly } from './support/fake-engine';
-import { focused, forget, listen, told } from './support/live';
+import { focused, forget, listen, madeTextTold, told } from './support/live';
 import { chooseRun, fasta, openFiles, openParameters, openSearch, paste, pickRun, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
@@ -72,20 +72,8 @@ test('a run is told as it goes and when it completes, without the elapsed time; 
   expect(texts).toContainEqual(expect.stringMatching(/^Status: (Preparing|Searching|Organizing results)$/));
   expect(texts.filter((text) => /\d:\d\d/.test(text))).toEqual([]);
   expect(await focused(page)).toBe('results-heading');
-  // The FakeEngine's outfmt 0 holds the alignments of 2 of the 3 subjects: the third's are made from the run's archive
-  // (blast_formatter) when its row comes into view, after the run is told completed, and the notice tells that job as it
-  // goes and how it ends (data-made: none, making, then ready or failed). Those tellings belong to this first showing,
-  // so they end before it is left; a forget before then would count them as told on the showing again. The job is a run
-  // in the queue of the runs: it is given the time of a run (waitStatus).
-  await expect
-    .poll(
-      () =>
-        page
-          .getByTestId('results-notice')
-          .evaluateAll((notices) => notices.map((notice) => notice.getAttribute('data-made')).filter((made) => made === 'none' || made === 'making')),
-      { timeout: 120_000 },
-    )
-    .toEqual([]);
+  // The tellings of the third subject's made text belong to this first showing, so they end before it is left.
+  await madeTextTold(page);
   // A run that the page only shows again (another tab, then back) is not told again.
   await forget(page);
   await page.getByTestId('tab-search').click();
@@ -298,7 +286,7 @@ test('a click on the made text, in the notice or in the Alignments, focuses noth
   await expect(page.getByTestId('alignments-making')).toBeVisible();
   const notice = madeNotice(page);
   const inNotice = { name: 'notice', holder: notice, holderId: 'results-notice', before: 'filter-clear' };
-  const inAlignments = { name: 'Alignments', holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-add-subject' };
+  const inAlignments = { name: 'Alignments', holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-download' };
   const clickText = async (text: Locator) => {
     await text.scrollIntoViewIfNeeded();
     const box = (await text.boundingBox())!;
@@ -452,7 +440,7 @@ for (const place of ['Descriptions', 'Alignments'] as const) {
     const section = page.getByTestId(ids.section);
     const progress = section.getByTestId('fasta-progress');
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
-    /** The Download reached with the keyboard, its first item (after the button of the candidates) pressed, and Tab to the Cancel of the file's line there. */
+    /** The Download reached with the keyboard, its first item pressed, and Tab to the Cancel of the file's line there. */
     const ask = async () => {
       await download.focus();
       await page.keyboard.press('Shift+Tab');
@@ -461,12 +449,9 @@ for (const place of ['Descriptions', 'Alignments'] as const) {
       await page.keyboard.press('Enter');
       await expect(page.getByTestId(`${ids.download}-menu`)).toBeVisible();
       await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
       await expect(page.getByTestId(`${ids.download}-complete`)).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(progress).toBeVisible();
-      // The focus is on Download again; the button of the candidates is between it and the Cancel.
-      await page.keyboard.press('Tab');
       await page.keyboard.press('Tab');
       await expect(progress.getByTestId('fasta-progress-cancel')).toBeFocused();
     };

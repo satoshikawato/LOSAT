@@ -193,8 +193,10 @@ SPLIT_DATABASES = {"blastn": ("xnN", "vnN"), "tblastx": ("xnN", "vnN"), "blastx"
 # Lines of warnings that a program posts, each whole.
 OWN_WARNINGS = re.compile(rb"(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\] [^\n]*\n)+")
 # Lines of warnings and of numbered error posts (`Error: (803.7) ...`) before a run's own error, which follows them.
+# Each line matches in one way only (a numbered warning by its number, with or without `[program]` after it), so that a
+# match cannot try two ways for every line (CodeQL py/redos).
 POSTS_BEFORE_ERROR = re.compile(
-    rb"(?:(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\]|(?:Warning|Error): \(\d+\.\d+\)) [^\n]*\n)+(?=[^\n])")
+    rb"(?:(?:Warning: \[[a-z]+\]|(?:Warning|Error): \(\d+\.\d+\)) [^\n]*\n)+(?=[^\n])")
 TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
 STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")

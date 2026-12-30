@@ -7,16 +7,14 @@
 // without letters has Query Cover N/A, as NCBI's tabular qcovs without -query_loc, and no number
 // to sort by), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
-// engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the subjects' sequences as FASTA)
-// and "Add to candidates"; both take every HSP of a marked subject that the table lists, also those that a view filter
-// hides, of a search of FASTA subjects and of a database (-db) alike. In a PHI-BLAST round each pattern occurrence's table
-// has marks and buttons of its own, and its HSPs are the occurrence's.
+// engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the subjects' sequences as FASTA),
+// which takes every HSP of a marked subject that the table lists, also those that a view filter hides, of a search of
+// FASTA subjects and of a database (-db) alike. In a PHI-BLAST round each pattern occurrence's table has marks and a
+// Download of its own, and its HSPs are the occurrence's.
 import { computed, nextTick, ref, watch } from 'vue';
-import type { Candidates } from '../application/candidates';
 import type { OccurrenceEntry, ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
-import { allInCandidates, useAddToCandidates } from './add-to-candidates';
 import { announce } from './announcer';
 import type { FastaFiles } from './fasta-files';
 import FastaDownload from './FastaDownload.vue';
@@ -32,9 +30,6 @@ import VirtualRows from './VirtualRows.vue';
 const props = defineProps<{
   results: ResultsBrowser;
   state: ResultsState;
-  candidates: Candidates;
-  /** The keys of the HSPs that the candidates have. */
-  inCandidates: ReadonlySet<string>;
   files: FastaFiles;
   /** psiblast's PHI-BLAST round: the pattern occurrence whose description table this is (NCBI's outfmt 0 has one each). */
   occurrence?: OccurrenceEntry;
@@ -88,14 +83,6 @@ async function markAll(on: boolean): Promise<void> {
 }
 
 const markedSIdxs = computed(() => marked.value.map((subject) => subject.sIdx));
-/** Every HSP of the marked subjects; in a PHI-BLAST round those of this table's pattern occurrence. */
-const markedHsps = computed(() => props.results.hspIdsOfSubjects(markedSIdxs.value, props.occurrence?.occurrence));
-const allAdded = computed(() => allInCandidates(props.inCandidates, markedHsps.value));
-const { add, refusedAt } = useAddToCandidates(props, marked);
-function addMarked(): void {
-  if (marked.value.length > 0 && !allAdded.value) add(markedHsps.value);
-}
-
 /** NCBI's "Download" of the marked subjects' sequences: its button gets the focus back from the file's Cancel. */
 const download = ref<{ focus(): void }>();
 
@@ -193,13 +180,8 @@ function description(subject: SubjectEntry): string {
           :s-idxs="markedSIdxs"
           :occurrence="occurrence?.occurrence"
           testid="subject-download"
-        >
-          <button type="button" :aria-disabled="marked.length === 0 || allAdded || undefined" data-testid="subject-add" @click="addMarked">
-            {{ allAdded ? 'In candidates' : 'Add to candidates' }}
-          </button>
-        </FastaDownload>
+        />
       </div>
-      <p v-if="refusedAt()" class="error" data-testid="subject-add-problem">{{ refusedAt() }}</p>
       <FastaFileStatus :files="files" :place="place" @focus-lost="download?.focus()" />
     </div>
     <p v-if="occurrence !== undefined && occurrence.total === 0" class="muted small" data-testid="subject-none">

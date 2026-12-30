@@ -272,7 +272,7 @@ fn the_catch_names_a_repeats_view_by_its_own_seq_loc_id() {
         first_length: 6,
     }
     .set_up_view(&mut view, &first, false);
-    let dropped = |record| dropped_query_text(record, &[], true).id.unwrap();
+    let dropped = |record| dropped_query_text(record, &[], &[], true).id.unwrap();
     assert_eq!(dropped(&view), b"ref|NP_1.1|");
     assert_eq!(dropped(&first), b"gb|A1.1|");
     let thrown = |record: &crate::blastinput::fasta_reader::FastaRecord| {

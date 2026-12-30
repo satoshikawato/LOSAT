@@ -1217,14 +1217,16 @@ pub(super) fn blastp_xml2_run(
             )
         },
         gapped: !args.ungapped,
-        cbs: match args.comp_based_stats.mode {
+        cbs: match (args.domain_formatter.as_deref(), args.comp_based_stats.mode) {
+            // A domain section of `-show_domain_hits` is written by deltablast's formatter.
+            (Some(formatter), _) => formatter.cbs,
             // NCBI's formatter has the first options handle's mode: PHI-BLAST's round 1, without
             // composition-based statistics, also in the rounds after it (`phi_report`).
             _ if args.phi_report.is_some() => 0,
-            BlastpCompositionMode::NoCompositionBasedStats => 0,
-            BlastpCompositionMode::CompositionBasedStats => 1,
-            BlastpCompositionMode::CompositionMatrixAdjust => 2,
-            BlastpCompositionMode::ForceFullMatrixAdjust => 3,
+            (None, BlastpCompositionMode::NoCompositionBasedStats) => 0,
+            (None, BlastpCompositionMode::CompositionBasedStats) => 1,
+            (None, BlastpCompositionMode::CompositionMatrixAdjust) => 2,
+            (None, BlastpCompositionMode::ForceFullMatrixAdjust) => 3,
         },
         query_gencode: None,
         db_gencode: None,

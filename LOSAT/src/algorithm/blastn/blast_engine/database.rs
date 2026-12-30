@@ -151,6 +151,36 @@ pub(super) trait XWaitingBytes {
     fn x_waiting_bytes(&self) -> usize;
 }
 
+/// No NCBI counterpart (where LOSAT keeps a result until the hand-over): what the preliminary
+/// stage of a database search keeps of a sequence searched on a scratch `T`.
+pub(super) trait KeptResult<T>: XWaitingBytes + Sized {
+    /// What a worker's scratch still holds for the hand-over in ordinal order after the last
+    /// sequence of a block, if anything: it is handed over after that sequence's result, under the
+    /// block's last ordinal id.
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
+    fn end_of_block(scratch: &mut T) -> Option<Self>;
+}
+
+#[cfg(test)]
+impl<T> KeptResult<T> for u32 {
+    fn end_of_block(_: &mut T) -> Option<Self> {
+        None
+    }
+}
+
+#[cfg(test)]
+impl<T> KeptResult<T> for u64 {
+    fn end_of_block(_: &mut T) -> Option<Self> {
+        None
+    }
+}
+
 impl<T> XWaitingBytes for Vec<T> {
     fn x_waiting_bytes(&self) -> usize {
         self.capacity().saturating_mul(std::mem::size_of::<T>())
@@ -219,8 +249,9 @@ fn x_read_block<'db>(
 /// block of `x_read_block` back for the worker's next block (`SequenceBlock::x_into_kept`: into
 /// `kept` below 1 MiB, else to `utils::x_mapped::X_BYTES`), and returns the block's error: the
 /// first read of its deferred sequence's bytes that failed (`StageBlock::record`), which the
-/// loop that searched the block returns right after its sequences (`search_read_error`), where
-/// the whole read of the block returns its error, so that it keeps its place in ordinal order.
+/// loop that searched the block (or `search_again`) returns right after its sequences
+/// (`search_read_error`), where the whole read of the block returns its error, so that it keeps its
+/// place in ordinal order.
 fn x_done_kept_block(block: StageBlock<'_>, kept: &mut Vec<u8>) -> Result<(), SeqDbError> {
     let error = block.error.into_inner().unwrap_or_else(|e| e.into_inner());
     if super::x_bn_mapped() {
@@ -257,7 +288,8 @@ pub(super) struct StageBlock<'db> {
     read: crate::seqdb::XStageBlock,
     /// The initial hits that the word finder saved in the chunks of those sequences
     /// (`prelim_subject::chunk_hsp_list`), which the block's scan hands over with its results
-    /// (`ScanEnd::counted`): NCBI's count holds none of a block that its scan never read.
+    /// (`ScanEnd::counted`): NCBI's count holds none of a block that its scan never read. The block
+    /// of a sequence searched again (`search_again`) counts into the batch's own.
     /// A reference: a counter inside the block costs an ungapped search 2 to 4 instructions per
     /// sequence.
     pub(super) extensions: &'db std::sync::atomic::AtomicU64,
@@ -500,6 +532,53 @@ impl<T> XWorker<T> {
             bytes: Vec::new(),
         }
     }
+}
+
+/// No NCBI counterpart (who searches with a scratch): the scratches of the preliminary stage of a
+/// database search (`search_blocks`'s `new_scratch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScratchUse {
+    /// The one-thread loop: every sequence in the order of its ordinal id, on one scratch.
+    Ordinal,
+    /// A worker of the parallel stage: runs of sequences in ordinal order, from first sequences
+    /// that change from one execution to the next; its results are handed over in ordinal order.
+    Worker,
+}
+
+/// No NCBI counterpart: `search`, the kernel of `search_blocks`, as it is. A closure takes an
+/// attribute (`#[inline(always)]`) only as an argument of a call.
+#[inline(always)]
+pub(super) fn block_kernel<T, R, K>(search: K) -> K
+where
+    K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
+{
+    search
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
+/// Sequence `ordinal` read again, as a block of its own, and given to `search` as the preliminary
+/// stage gave it (`block_subject`): the hand-over in ordinal order searches a sequence again on
+/// the one-thread diagonal table when a worker's search of it made other decisions
+/// (`diag_spec.rs`). `bytes` is the block buffer of the one who searches again, and `extensions`
+/// counts the initial hits that this search saves (`StageBlock::extensions`).
+pub(super) fn search_again<T>(
+    database: &BlastnDatabase,
+    ordinal: u32,
+    bytes: &mut Vec<u8>,
+    extensions: &std::sync::atomic::AtomicU64,
+    search: impl FnOnce(BlastnSubjectRef<'_>) -> T,
+) -> Result<T> {
+    let read_error = |error| search_read_error(error, database.program);
+    let range = (database.db)
+        .x_block_range(ordinal, ordinal.saturating_add(1))
+        .ok_or_else(|| {
+            anyhow::anyhow!("LOSAT internal error: sequence {ordinal} is not in the database")
+        })?;
+    let block = x_read_block(&database.db, range, bytes, extensions).map_err(read_error)?;
+    let found = search(block_subject(&block, 0).map_err(read_error)?);
+    // A failed read of a long sequence's bytes by `search` is the block's error.
+    x_done_kept_block(block, bytes).map_err(read_error)?;
+    Ok(found)
 }
 
 /// `SeqDb::read_nucleotide_search_sequence`, mapped with LOSAT_X_BNMAPPED.
@@ -1848,13 +1927,15 @@ fn search_block<T, R>(
 /// (`Some`) through `merge` in that order (NCBI's loop with one thread; `merge` puts the
 /// sequence's preliminary HSPs into the preliminary hit lists).
 ///
-/// Without `parallel`: the blocks in order, one scratch (`new_scratch`) for the whole
-/// database, as the one-thread loop of the `-subject` path.
+/// Without `parallel`: the blocks in order, one scratch (`new_scratch` with
+/// `ScratchUse::Ordinal`) for the whole database, as the one-thread loop of the `-subject` path.
 ///
 /// With `parallel`: rounds of blocks. The blocks of a round are read and searched in
-/// parallel with a scratch per worker (`map_init`), as the parallel `-subject` path
-/// searches its subjects (the result of a subject does not depend on what the worker's
-/// scratch searched before it, which that path relies on). The round's results are merged
+/// parallel with a scratch per worker (`map_init`, `new_scratch` with `ScratchUse::Worker`:
+/// what it searched before a sequence changes from one execution to the next, so the merge
+/// makes each sequence's decisions those of the one-thread loop, `diag_spec.rs`; not with two
+/// hits where stored soft masks are out of order), as the
+/// parallel `-subject` path searches its subjects. The round's results are merged
 /// in ordinal order and its blocks dropped before the next round is read: a worker holds
 /// one block at a time, so the sequence memory is bounded by the threads and the block
 /// size, not by the database. A block that cannot be read does not stop the other blocks
@@ -1887,8 +1968,8 @@ pub(super) fn search_blocks<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<ScanEnd>
 where
-    R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    R: Send + KeptResult<T>,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
@@ -1941,6 +2022,24 @@ where
     )
 }
 
+/// No NCBI counterpart (where LOSAT keeps a result until the hand-over): `KeptResult::end_of_block`
+/// after the sequences of the block `range`, at the end of what the block keeps, with the block's
+/// last ordinal id (a block that stopped at a negative length is the last one handed over).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[inline]
+fn keep_end_of_block<T, R: KeptResult<T>>(
+    kept: &mut Vec<(u32, R)>,
+    scratch: &mut T,
+    range: &BlockRange,
+) {
+    if let Some(result) = R::end_of_block(scratch) {
+        kept.push((range.end_ordinal().saturating_sub(1), result));
+    }
+}
+
 // No NCBI counterpart (scheduling only): the rounds of LOSAT's parallel stage; the merges in
 // ordinal order are NCBI's one-thread order (blast_engine.c:1553-1554, cited above
 // `search_blocks`).
@@ -1963,8 +2062,8 @@ fn search_rounds<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<ScanEnd>
 where
-    R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    R: Send + KeptResult<T>,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R),
 {
@@ -1988,7 +2087,7 @@ where
             round
                 .par_iter()
                 .map_init(
-                    || XWorker::new(new_scratch()),
+                    || XWorker::new(new_scratch(ScratchUse::Worker)),
                     |worker, &range| -> Result<(Vec<(u32, R)>, ScanEnd)> {
                         let XWorker { scratch, bytes } = worker;
                         let mut kept = Vec::new();
@@ -2002,6 +2101,7 @@ where
                                 kept.push((ordinal, result));
                             },
                         )?;
+                        keep_end_of_block(&mut kept, scratch, &range);
                         Ok((kept, block_end))
                     },
                 )
@@ -2038,8 +2138,8 @@ fn search_blocks_of<T, R, I, K, M>(
     merge: &mut M,
 ) -> Result<ScanEnd>
 where
-    R: Send + XWaitingBytes,
-    I: Fn() -> T + Sync + Send,
+    R: Send + KeptResult<T>,
+    I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
@@ -2085,7 +2185,7 @@ where
     ))]
     let _ = (pool, parallel, blocks_per_thread);
 
-    let mut scratch = new_scratch();
+    let mut scratch = new_scratch(ScratchUse::Ordinal);
     // The block buffer, kept from one block to the next (`x_read_block`).
     let mut bytes = Vec::new();
     let mut end = ScanEnd::default();

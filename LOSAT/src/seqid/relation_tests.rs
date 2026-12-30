@@ -1020,7 +1020,11 @@ fn kept_handles_read_on_as_new_ones() {
 fn an_index_tells_the_later_holders_of_a_key() {
     let key = |text: &str| OwnKeys::of(&id(text)).keys()[0];
     let later = |index: &ScopeIndex, text: &str| -> Vec<usize> {
-        let of_key = index.later.iter().filter(|&&(of, _)| of == key(text));
+        let of_key = index
+            .later
+            .iter()
+            .flatten()
+            .filter(|&&(of, _)| of == key(text));
         of_key.map(|&(_, item)| item).collect()
     };
     let mut index = ScopeIndex::keeping_later();
@@ -1045,22 +1049,30 @@ fn an_index_tells_the_later_holders_of_a_key() {
     (0..40).for_each(|item| other.add(item, &id(&format!("lcl|q{item}"))));
     let mut both = other.clone();
     both.extend(&other, 40);
-    let items: Vec<usize> = both.later.iter().map(|&(_, item)| item).collect();
+    let items: Vec<usize> = both.later.iter().flatten().map(|&(_, item)| item).collect();
     assert_eq!(items, (40..80).collect::<Vec<_>>());
-    // An index that no reader asks for them keeps none; a query index those of the keys asked.
+    // An index that no reader asks for them keeps none and does not say that there are none, nor does
+    // one that takes the Bioseqs of such an index; a query index keeps those of the keys asked.
     let mut none = ScopeIndex::default();
     none.extend(&both, 0);
     none.add(80, &id("lcl|q0"));
-    assert!(none.later.is_empty());
+    assert_eq!(none.later, None);
+    both.extend(&none, 80);
+    assert_eq!(both.later, None);
     let mut queries = QueryIndex::default();
+    queries.add(0, &id("lcl|a"));
+    queries.add(1, &id("lcl|a"));
+    assert_eq!(QueryFinds::Index(&queries).later_holders(), None);
+    assert_eq!(QueryFinds::Keys(&queries.finish()).later_holders(), None);
+    let mut queries = QueryIndex::default();
+    queries.keep_later_holders();
     let texts = ["lcl|a", "lcl|b", "lcl|a", "lcl|b", "lcl|b"];
     for (item, text) in texts.into_iter().enumerate() {
-        let kept = queries.keep_later_holders();
         queries.add(item, &id(text));
-        queries.retain_later_holders(kept, |of| of == key("lcl|b"));
+        queries.retain_later_holders(item, |of| of == key("lcl|b"));
     }
-    let kept = QueryFinds::Index(&queries).later_holders().to_vec();
-    assert_eq!(kept, [3, 4].map(|item| (key("lcl|b"), item)));
+    let kept = [3, 4].map(|item| (key("lcl|b"), item));
+    assert_eq!(QueryFinds::Index(&queries).later_holders(), Some(&kept[..]));
 }
 
 // Line RG-XT item qloc-ownid, P4: a scope that reads on adds the handles of the Bioseqs read since

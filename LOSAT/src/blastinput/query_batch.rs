@@ -1770,6 +1770,11 @@ impl SubjectFinds {
                 shown.note_record(subject.bioseq_ids());
             }
             let keys = subject.reported_keys();
+            // The scope keeps the later holders of these alone (`QueryHolders`).
+            debug_assert!([&keys.own, &keys.weak, &keys.display, &keys.display_weak]
+                .into_iter()
+                .flatten()
+                .all(|&key| scope.subjects_ask(key)));
             // `None`: no query of the call finds the record (`unseen`).
             let mut found = queries.record_found(keys);
             let first_found = found;
@@ -2611,6 +2616,8 @@ impl QueryHolders {
     /// read yet.
     fn read_to(&mut self, end: usize, queries: crate::seqid::relation::QueryFinds<'_>) {
         let later = queries.later_holders();
+        let later =
+            later.expect("the scope of a `-subject` search (`QueryScopes::with_subject_ids`)");
         while let Some(&(key, item)) = later.get(self.read).filter(|&&(_, item)| item < end) {
             self.read += 1;
             let holders = self.by_key.entry(key).or_default();
@@ -3953,6 +3960,7 @@ impl QueryScopes {
             return self;
         };
         self.subject_ids = Some(scope.clone());
+        self.adding.index.keep_later_holders();
         if scope.differs() || self.program == "BLASTX" {
             self.shown.get_or_insert_default();
         } else {
@@ -4373,8 +4381,6 @@ impl QueryScopes {
             // Whether an earlier id of the scope may be one of the record's in another form.
             let mut other_form = false;
             if let Some(believed) = believed {
-                let asks = self.subject_ids.as_deref();
-                let asks = asks.map(|ids| (ids, scope.index.keep_later_holders()));
                 // No key to take back in a run whose range has skipped no record so far.
                 let notes = !(is_searched && self.only_skipped.is_empty())
                     && self.reading.query_range.is_some();
@@ -4413,8 +4419,8 @@ impl QueryScopes {
                         }
                     }
                 };
-                if let Some((ids, kept)) = asks {
-                    (scope.index).retain_later_holders(kept, |key| ids.subjects_ask(key));
+                if let Some(ids) = &self.subject_ids {
+                    (scope.index).retain_later_holders(before + place, |key| ids.subjects_ask(key));
                 }
             }
             if is_searched {

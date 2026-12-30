@@ -1021,12 +1021,10 @@ pub(crate) struct ScopeIndex {
     /// 0 none, bit 1 none on a Swiss-Prot id, bits 2 and 3 the two of `SWISSPROT_RELEASES`, bit 4
     /// another.
     name_releases: u8,
-    /// With `keeps_later`, each key that a Bioseq has after another, with that Bioseq, in the order
-    /// added (`held` keeps the first alone).
-    later: Vec<(u64, usize)>,
-    /// Whether `later` is kept: for the readers that ask the holders of a key one by one
-    /// ([`Self::key_sharers`], [`QueryFinds::later_holders`]).
-    keeps_later: bool,
+    /// Each key that a Bioseq has after another, with that Bioseq, in the order added (`held` keeps
+    /// the first alone); `None` in an index whose readers do not ask the holders of a key one by one
+    /// ([`Self::key_sharers`], [`QueryFinds::later_holders`]), which tells nobody that there are none.
+    later: Option<Vec<(u64, usize)>>,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -1120,7 +1118,7 @@ impl ScopeIndex {
     /// An index that keeps the Bioseqs that have a key after another ([`Self::key_sharers`]).
     pub(crate) fn keeping_later() -> Self {
         Self {
-            keeps_later: true,
+            later: Some(Vec::new()),
             ..Self::default()
         }
     }
@@ -1157,16 +1155,16 @@ impl ScopeIndex {
             let before = self.held_at(at);
             self.held[at * width..][..width]
                 .copy_from_slice(&joined(before).to_le_bytes()[..width]);
-            if self.keeps_later && before >> 1 != item {
-                self.later.push((key, item as usize));
+            if let Some(later) = self.later.as_mut().filter(|_| before >> 1 != item) {
+                later.push((key, item as usize));
             }
             return;
         }
-        let (later, keeps_later) = (&mut self.later, self.keeps_later);
+        let later = &mut self.later;
         self.open
             .entry(key)
             .and_modify(|before| {
-                if keeps_later && *before >> 1 != item {
+                if let Some(later) = later.as_mut().filter(|_| *before >> 1 != item) {
                     later.push((key, item as usize));
                 }
                 *before = joined(*before);
@@ -1331,9 +1329,9 @@ impl ScopeIndex {
         &self,
         ids: impl IntoIterator<Item = (usize, &'i ParsedSeqId)>,
     ) -> Vec<(usize, usize)> {
-        let later = self.later.iter();
+        let later = (self.later.as_ref()).expect("an index made by `keeping_later`");
         let first = |&(key, item): &(u64, usize)| Some(((self.get(key)? >> 1) as usize, item));
-        let mut pairs: Vec<_> = later.filter_map(first).collect();
+        let mut pairs: Vec<_> = later.iter().filter_map(first).collect();
         if self.version_kinds == 0b11 {
             let unversioned = (ids.into_iter()).filter(|(_, id)| {
                 (id.textseq())
@@ -1558,15 +1556,21 @@ impl ScopeIndex {
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
         self.name_kinds |= other.name_kinds;
         self.only_name_trees |= other.only_name_trees;
-        let before = self.later.len();
+        let before = self.later.as_ref().map_or(0, Vec::len);
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
-        let later = other.later.iter().filter(|_| self.keeps_later);
-        self.later
-            .extend(later.map(|&(key, item)| (key, item + offset)));
-        // `entries` has no order.
-        self.later[before..].sort_by_key(|&(_, item)| item);
+        // Those of an index that keeps none are not known.
+        self.later = self
+            .later
+            .take()
+            .zip(other.later.as_ref())
+            .map(|(mut later, others)| {
+                later.extend(others.iter().map(|&(key, item)| (key, item + offset)));
+                // `entries` has no order.
+                later[before..].sort_by_key(|&(_, item)| item);
+                later
+            });
     }
 }
 
@@ -2753,12 +2757,12 @@ impl QueryFinds<'_> {
     }
 
     /// Each key that a query has after another one, with that query, in the order added: the holders
-    /// of a key besides [`Self::first_holder`]'s, where the index keeps them
-    /// ([`QueryIndex::keep_later_holders`]).
-    pub(crate) fn later_holders(&self) -> &[(u64, usize)] {
+    /// of a key besides [`Self::first_holder`]'s. `None` where they are not known: of the keys alone,
+    /// and of an index that does not keep them ([`QueryIndex::keep_later_holders`]).
+    pub(crate) fn later_holders(&self) -> Option<&[(u64, usize)]> {
         match self {
-            QueryFinds::Keys(_) => &[],
-            QueryFinds::Index(index) => &index.shown.later,
+            QueryFinds::Keys(_) => None,
+            QueryFinds::Index(index) => index.shown.later.as_deref(),
         }
     }
 
@@ -2926,18 +2930,22 @@ impl QueryIndex {
         self.len = self.len.max(item + 1);
     }
 
-    /// Keeps, of the queries added from now on, those that have a key after another one
-    /// ([`QueryFinds::later_holders`]); how many are kept so far.
-    pub(crate) fn keep_later_holders(&mut self) -> usize {
-        self.shown.keeps_later = true;
-        self.shown.later.len()
+    /// Keeps the queries that have a key after another one ([`QueryFinds::later_holders`]), in an
+    /// index without a query yet.
+    pub(crate) fn keep_later_holders(&mut self) {
+        debug_assert_eq!(self.len, 0);
+        self.shown.later = Some(Vec::new());
     }
 
-    /// Drops of the later holders kept after the first `kept` those of a key that `asked` does not ask.
-    pub(crate) fn retain_later_holders(&mut self, kept: usize, asked: impl Fn(u64) -> bool) {
-        let later = &mut self.shown.later;
-        let mut end = kept;
-        for at in kept..later.len() {
+    /// Drops the keys that the query `item`, added last, has after another one and `asked` does not
+    /// ask. The readers of [`QueryFinds::later_holders`] ask no other.
+    pub(crate) fn retain_later_holders(&mut self, item: usize, asked: impl Fn(u64) -> bool) {
+        let Some(later) = &mut self.shown.later else {
+            return;
+        };
+        let before = later.iter().rposition(|&(_, other)| other != item);
+        let mut end = before.map_or(0, |before| before + 1);
+        for at in end..later.len() {
             if asked(later[at].0) {
                 later.swap(end, at);
                 end += 1;

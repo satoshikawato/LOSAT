@@ -5393,6 +5393,12 @@ Scheduling (each value computed by one thread with the original function; order 
   and x0.71 (x0.78, x1.04), 1 with both templates x0.55 and x0.50 (x1.10, x1.10). At 16 threads, cycles against that
   form, medians of 3 rounds: the 100 cDNAs x0.95, with both templates x0.84, the 2,000 mouse cDNAs x0.98, the 4,000
   zebrafish cDNAs x0.99, the zebrafish cDNAs x1.00.
+  Those groups were worked out 16 at a time in buffers zeroed for every strip, which cost x1.05 to x1.36 of dev's cycles
+  where the subjects have 24 to 150 letters. With four groups a step, and the buffers made at a strip's first word with a
+  presence bit, instructions against dev (2026-12-31, 1 thread, outputs equal; the 16-group form's in brackets), one cDNA
+  against 200,000 subjects of 24 letters x0.82 (x1.38), 36 x0.86 (x1.21), 60 x0.77 (x1.00), 100 x0.82 (x0.98), 150 x0.79
+  (x0.94), 100,000 of 300 letters x0.78 (x0.84); against the zebrafish genome 1 and 3 cDNAs x0.76 (x0.75), 1 with both
+  templates x0.53 (x0.50); `-window_size 0`, which does not use the scan, x1.00.
   The form before both, for the CSR alone (one loop per run of a word and per form of the context index):
   Evidence (2026-11-26, workstation node 1, 16 cores, memory bound to the node; dev `f4a7370af` including
   `LOSAT_X_DCFOLDREG`, its merge default ON, and `=0` in one lease, rotated, matched binary/output path lengths,

@@ -5,9 +5,9 @@
 //! An HSP's score is NCBI's `Int4`, and NCBI adds the scores of an alignment's two halves in it: a
 //! sum past 2^31 - 1 wraps, so that NCBI loses the alignment (a score below 0) or, past 2^32,
 //! writes another score. LOSAT forms these sums in 64 bits and holds a score that `Int4` cannot
-//! hold as `Int4`'s largest value ([`alignment_score`]), which every comparison of two scores then
-//! treats as the best. The search ends with [`score_limit_error`] where a list of HSPs keeps one
-//! ([`past_limit`]); so it does for the score 2^31 - 1 itself, which the mark takes.
+//! hold as `Int4`'s largest value (`alignment_score`), which every comparison of two scores then
+//! treats as the best. The search ends with `score_limit_error` where a list of HSPs keeps one
+//! (`past_limit`); so it does for the score 2^31 - 1 itself, which the mark takes.
 
 /// The mark of a score past the limit.
 const LIMIT: i32 = i32::MAX;

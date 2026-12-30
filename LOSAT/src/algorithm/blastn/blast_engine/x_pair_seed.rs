@@ -456,7 +456,7 @@ fn owner_chunk(
 /// threads or more), so a chunk that `run` would send back at once (every chunk of a database
 /// search: one thread has no pool, and a pool searches the subjects in parallel) costs neither
 /// the inputs nor the call. Such a chunk records the reference side of LOSAT_X_PAIRPAR here, as
-/// `run` recorded it.
+/// `run` recorded it, when the run records (`ScanBatch::x_reach_recording`: a test, no call).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn wants(
@@ -467,6 +467,7 @@ pub(super) fn wants(
     small_na_word: bool,
     diagnostics: bool,
     one_subject_owner: bool,
+    x_reach_recording: bool,
 ) -> bool {
     if disc {
         return true;
@@ -479,7 +480,7 @@ pub(super) fn wants(
         diagnostics,
         one_subject_owner,
     ) && pool_threads().is_some();
-    if !wanted && crate::utils::xreach::recording() {
+    if !wanted && x_reach_recording {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
     }
     wanted
@@ -1717,6 +1718,8 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         x_memo_left: h.x_memo_left,
         #[cfg(debug_assertions)]
         x_last_fresh: h.x_last_fresh,
+        spec: None,
+        handed_over: None,
     }
 }
 
@@ -1755,6 +1758,8 @@ pub(super) fn run(
         return false;
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", true);
+    // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
+    debug_assert!(!diag_hash.is_spec());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);

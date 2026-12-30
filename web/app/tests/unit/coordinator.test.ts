@@ -2879,7 +2879,7 @@ describe('Coordinator.enqueueTool: onQueued', () => {
 describe('a search of a file whose run input the page holds', () => {
   const TEXT = '>s\nACGT\n';
   const CHANGED = `Subject FASTA: ${changedFileMessage('s.fa', 'card')}`;
-  const CHECKING = 'Checking that the input files have not changed';
+  const CHECKING = 'Checking the files for changes';
 
   /** A subject file that a run has searched, and `press`: "Run LOSAT" with it again, whose reading of the file waits for `read`. */
   async function searched() {

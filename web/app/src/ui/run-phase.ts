@@ -39,7 +39,7 @@ export function runProgramText(run: Pick<RunView, 'snapshot' | 'record'>): strin
 
 /** What a search waits for whose engine has ended before its files were read again (`SearchRunView.checksFiles`), else undefined. */
 export function filesWaiting(run: AnyRunView): string | undefined {
-  return 'checksFiles' in run && run.checksFiles === true && !isTerminal(run.status) ? 'Checking that the input files have not changed' : undefined;
+  return 'checksFiles' in run && run.checksFiles === true && !isTerminal(run.status) ? 'Checking the files for changes' : undefined;
 }
 
 /**

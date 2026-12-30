@@ -368,17 +368,17 @@ fn x_groups_wanted(
 /// loses against the rule before (the pool's groups up to 2^17 letters, six above): with 1 to 6
 /// groups forced on queries of 28-130 kb (45 rows of three genome pairs, one and eight threads,
 /// workstation, 2026-12-30) no row takes over x1.003 of its cycles. They are not the fastest
-/// number of every row: that differs by genome pair (at 80-120 kb three groups for MelaMJNV, up to
-/// 3 % under this formula, and three to six for MG1655).
+/// number of every row: that differs by genome pair (at 80-120 kb three groups for MelaMJNV x
+/// PemoMJNVA, up to 3 % under this formula, and four to six for MG1655 x EDL933).
 const X_ONE_GROUP_LETTERS: usize = 75_000;
-const X_NEXT_GROUP_LETTERS: usize = 28_000;
+const X_NEXT_GROUP_LETTERS: usize = 26_000;
 
 // No NCBI counterpart: the limit on the two constants. From `X_UNITMASK_MANY_THREADS` threads a
-// unit takes a masked table only up to `X_UNITMASK_KIB`; a wider group scans on an unmasked one
-// (one group of 66,668 letters among five, MG1655 100 kb at eight threads: x1.034 of the cycles,
-// x1.095 of the instructions). The widest group of a query's six contexts in two to five groups
-// holds two contexts of the longest batch that takes five; 64 letters cover the window (40) and
-// the sentinels.
+// unit takes a masked table for its size only up to `X_UNITMASK_KIB`; a wider group scans on an
+// unmasked one (one group of 66,668 letters among five, MG1655 100 kb at eight threads: x1.034 of
+// the cycles, x1.095 of the instructions). The widest group of one query's six contexts in two to
+// five groups holds two contexts of the longest batch that takes five; 64 letters cover the window
+// (40) and the sentinels.
 const _: () = assert!(
     (X_ONE_GROUP_LETTERS + (X_MAX_GROUPS - 2) * X_NEXT_GROUP_LETTERS) / 3 + 64
         <= X_UNITMASK_KIB * 1024 / std::mem::size_of::<DiagStruct>()

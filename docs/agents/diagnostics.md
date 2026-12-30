@@ -2086,7 +2086,7 @@ Rebuilding less:
   pieces of the sequence, one after another (`seqdb::BasePieces`): the ranges and every letter that the traceback of a
   kept HSP can be given (`traceback_subject::traceback_windows`: the subject range of `AdjustSubjectRange` for any start
   in the HSP, about 3,000 letters and the rest of the query on each side). The offsets stay the whole sequence's; each
-  call takes the piece it reads and that piece's first offset (`SubjectLetters::around`), and one that no piece holds
+  call takes the piece it reads and that piece's first offset (`TracedLetters::around`), and one that no piece holds
   marks the sequence as a fence does. The buffer is zeroed by the allocator (from 1 MiB on it is mapped with 64-bit
   glibc, and its pages outside the ranges are never written). Before, it had the whole length: Wasm's dlmalloc writes
   every byte it gives, so there each thread of the traceback held a chromosome at one byte per base. The traceback kernels stop at a fence as NCBI's do; their

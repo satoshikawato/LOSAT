@@ -361,15 +361,15 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
 /// (seqdbvol.cpp:1541-1600), so its pages outside them are never touched; in WebAssembly the
 /// allocator writes every byte it gives.
 #[derive(Clone, Copy)]
-pub(super) struct SubjectLetters<'a> {
+pub(super) struct TracedLetters<'a> {
     length: usize,
     letters: &'a [u8],
     pieces: Option<&'a BasePieces>,
 }
 
-impl<'a> SubjectLetters<'a> {
+impl<'a> TracedLetters<'a> {
     pub(super) fn whole(letters: &'a [u8]) -> Self {
-        SubjectLetters {
+        TracedLetters {
             length: letters.len(),
             letters,
             pieces: None,
@@ -378,7 +378,7 @@ impl<'a> SubjectLetters<'a> {
 
     /// The `pieces` of a subject of `length` letters, one after another in `letters`.
     pub(super) fn in_pieces(length: usize, letters: &'a [u8], pieces: &'a BasePieces) -> Self {
-        SubjectLetters {
+        TracedLetters {
             length,
             letters,
             pieces: Some(pieces),
@@ -452,7 +452,7 @@ pub(super) fn traceback_subject_blastna<'v>(
     subject: BlastnSubjectRef<'v>,
     parallel_pool: &SearchPool<'_>,
     s_seq_blastna_vec: &'v mut Vec<u8>,
-) -> SubjectLetters<'v> {
+) -> TracedLetters<'v> {
     match (subject.blastna, subject.store) {
         (Some(blastna), _) => blastna,
         // EXPERIMENT (LOSAT_X_BNSTORE): made from the packed subject, on the threads of the
@@ -460,7 +460,7 @@ pub(super) fn traceback_subject_blastna<'v>(
         (None, Some(store)) => {
             *s_seq_blastna_vec = Vec::new();
             x_blastna_into_pool(store, s_seq_blastna_vec, parallel_pool);
-            SubjectLetters::whole(s_seq_blastna_vec)
+            TracedLetters::whole(s_seq_blastna_vec)
         }
         (None, None) => {
             *s_seq_blastna_vec = encode_iupac_to_blastna(
@@ -468,7 +468,7 @@ pub(super) fn traceback_subject_blastna<'v>(
                     .letters
                     .expect("a subject reaches the traceback with its letters"),
             );
-            SubjectLetters::whole(s_seq_blastna_vec)
+            TracedLetters::whole(s_seq_blastna_vec)
         }
     }
 }

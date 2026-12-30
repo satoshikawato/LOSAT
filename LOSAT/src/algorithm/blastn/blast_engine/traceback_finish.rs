@@ -14,7 +14,7 @@
 //! and which pool threads read (the query group tasks of `x_qgroup_par`, the look-ahead helpers,
 //! and the speculative batch's jobs).
 
-use super::traceback_subject::SubjectLetters;
+use super::traceback_subject::TracedLetters;
 use super::{
     blast_hsp_test_identity_and_length, blastn_trace, calculate_blastn_context_statistics,
     context_query, format_gap_edit_ops_for_trace, hsp_survives_evalue_reap,
@@ -39,7 +39,7 @@ pub(super) struct TracebackCtx<'a> {
     pub(super) s_idx: usize,
     pub(super) s_id: &'a str,
     /// The subject's letters in blastna: all of them, or with `x_fenced` the pieces decoded.
-    pub(super) s_seq_blastna: SubjectLetters<'a>,
+    pub(super) s_seq_blastna: TracedLetters<'a>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): the subject's fence flag (`alignment::x_fence`), `None`
     /// unless its letters are decoded in ranges.
     pub(super) x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
@@ -77,7 +77,7 @@ pub(super) struct TracebackCtx<'a> {
 
 impl<'a> TracebackCtx<'a> {
     /// The subject's letters `[from, to)` with the letters around them that are held, and the offset
-    /// of the first (`SubjectLetters::around`). `None` where the pieces decoded do not hold them
+    /// of the first (`TracedLetters::around`). `None` where the pieces decoded do not hold them
     /// all: the subject is then marked as at a fence (`x_fenced`), and traced again whole.
     pub(super) fn subject_around(&self, from: usize, to: usize) -> Option<(&'a [u8], usize)> {
         let held = self.s_seq_blastna.around(from, to);

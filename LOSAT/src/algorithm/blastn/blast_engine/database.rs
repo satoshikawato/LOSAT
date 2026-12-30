@@ -57,7 +57,7 @@ use crate::seqdb::{
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
 
-use super::traceback_subject::SubjectLetters;
+use super::traceback_subject::TracedLetters;
 use super::{BlastnSubjectRef, SubjectPacked};
 
 /// Bytes of the sequence file that one block of the preliminary stage holds at most
@@ -823,7 +823,7 @@ impl BlastnDatabase {
                 masks,
                 shared::search_read_error_of,
             )?;
-            mask_hard_letters(&mut blastna, stored, &[(0, length)]);
+            mask_hard_letters(&mut blastna, stored, &[(0, length)], |at| 1 + at);
         }
         let result = use_letters(&blastna[1..=length]);
         x_done_bytes(blastna);
@@ -2370,7 +2370,7 @@ where
                          list: &P|
          -> Option<Option<R>> {
             let fenced = std::sync::atomic::AtomicBool::new(false);
-            let letters = SubjectLetters::in_pieces(length, blastna, pieces);
+            let letters = TracedLetters::in_pieces(length, blastna, pieces);
             let subject = x_listed_subject(letters, Some(&fenced));
             let result = traceback(scratch, ordinal, subject, list);
             (!fenced.into_inner()).then_some(result)
@@ -2539,14 +2539,14 @@ fn put_in_order<R>(found: impl IntoIterator<Item = Result<Option<Traced<R>>>>) -
 
 /// The letters of a listed sequence of `length` bases decoded whole: `blastna` without its sentinel
 /// bytes, which the kernels do not take.
-fn x_whole_letters(length: usize, blastna: &[u8]) -> SubjectLetters<'_> {
-    SubjectLetters::whole(&blastna[1..=length])
+fn x_whole_letters(length: usize, blastna: &[u8]) -> TracedLetters<'_> {
+    TracedLetters::whole(&blastna[1..=length])
 }
 
 /// The traceback's subject of a listed sequence, its BLASTNA `letters` decoded whole or in slices
 /// (`fenced`: the flag that an alignment on slices sets when it meets a fence).
 fn x_listed_subject<'a>(
-    letters: SubjectLetters<'a>,
+    letters: TracedLetters<'a>,
     fenced: Option<&'a std::sync::atomic::AtomicBool>,
 ) -> BlastnSubjectRef<'a> {
     BlastnSubjectRef {
@@ -3006,7 +3006,7 @@ pub(super) struct ReportedSubjects {
     pub(super) records: Vec<FastaRecord>,
     /// When the reports show letters, the stored data of each rank (`reported_store`): its
     /// 2-bit data and ambiguity runs, from which a report makes the letters of the ranges it
-    /// shows (`SubjectLetters`), not the letters of the whole sequence.
+    /// shows (`TracedLetters`), not the letters of the whole sequence.
     pub(super) stores: Option<Vec<PackedNucleotide>>,
     /// The ranks, ascending, whose record and letters are those of another sequence that the
     /// writers write for them (`shared::ShownHolders`, line DBID hr-2): `stores` holds that

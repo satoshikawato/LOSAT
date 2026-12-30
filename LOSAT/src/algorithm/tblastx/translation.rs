@@ -606,15 +606,15 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
         let aa_len = (len - i) / 3;
         let mut aa_seq = std::mem::take(&mut frame.aa_seq);
         if aa_seq.capacity() < aa_len + 2 {
-            // Sentinels are zeros. A frame of 1 MiB or more is mapped: the subjects of a genome differ
-            // in length, so the room that the frames of one left in glibc's heap was too short for
-            // the next one's and stayed resident beside them.
-            const { assert!(SENTINEL_BYTE == 0) };
-            aa_seq = crate::utils::x_mapped::x_mapped_zeros(aa_len + 2);
-        } else {
-            aa_seq.clear();
-            aa_seq.resize(aa_len + 2, SENTINEL_BYTE);
+            // A frame of 1 MiB or more is mapped, and lent by the pool of mapped buffers: the
+            // subjects of a genome differ in length, so the room that the frames of one left in
+            // glibc's heap was too short for the next one's and stayed resident beside them.
+            aa_seq = crate::utils::x_mapped::X_BYTES.x_zeros_or_lent(aa_len + 2);
         }
+        // What an earlier subject left in the memory stays: the windows write every residue.
+        aa_seq.resize(aa_len + 2, SENTINEL_BYTE);
+        aa_seq[0] = SENTINEL_BYTE;
+        aa_seq[aa_len + 1] = SENTINEL_BYTE;
         *frame = OwnedFrame {
             frame: if at < strand { number } else { -number },
             aa_seq,
@@ -708,11 +708,25 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
 }
 
 /// Leaves the memory of `frames`, which nothing reads any more, in `kept` for the thread's next
-/// subject (`x_frames_on_pool`); frames that together have 1 MiB or more are freed.
-pub(crate) fn x_keep_frames(kept: &mut Vec<OwnedFrame>, frames: Vec<OwnedFrame>) {
+/// subject (`x_frames_on_pool`). Of frames that together have 1 MiB or more, each one of that size
+/// goes to the pool of mapped buffers (64-bit glibc), and the others are freed.
+pub(crate) fn x_keep_frames(kept: &mut Vec<OwnedFrame>, mut frames: Vec<OwnedFrame>) {
     let bytes: usize = frames.iter().map(|frame| frame.aa_seq.capacity()).sum();
     if bytes > 0 && bytes < crate::utils::x_mapped::X_MAPPED_FROM {
         *kept = frames;
+        return;
+    }
+    for frame in &mut frames {
+        crate::utils::x_mapped::X_BYTES.give(&mut frame.aa_seq);
+    }
+}
+
+/// Frees `frames`, of which the pool of mapped buffers may have lent some.
+pub(crate) fn x_free_frames(frames: Vec<OwnedFrame>) {
+    for frame in &frames {
+        if crate::utils::x_mapped::x_is_mapped(frame.aa_seq.capacity()) {
+            crate::utils::x_mapped::X_BYTES.x_disown(&frame.aa_seq);
+        }
     }
 }
 

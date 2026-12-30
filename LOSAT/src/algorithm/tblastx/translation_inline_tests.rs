@@ -653,3 +653,33 @@ fn frames_in_the_memory_of_an_earlier_subject_are_the_same() {
         assert_eq!(kept.is_empty(), !several || len == 700_000, "len {len}");
     }
 }
+
+/// Frames of 1 MiB or more, made in the mapped buffers that longer and shorter subjects gave to the
+/// pool (`x_keep_frames`; other tests may take some first), are those made new; a thread keeps none.
+#[test]
+fn long_frames_in_lent_buffers_are_the_same() {
+    let code = GeneticCode::from_id(1);
+    let pool = SearchPool::x_serial();
+    let mut kept = Vec::new();
+    for (n, len) in [3_300_000, 3_200_001, 3_400_002].into_iter().enumerate() {
+        let seq: Vec<u8> = (0..len)
+            .map(|i| b"ACGTTGCAAN"[(i * (n + 3) + i / 7) % 10])
+            .collect();
+        let fill = |from: usize, out: &mut [u8]| {
+            out.copy_from_slice(&seq[from..from + out.len()]);
+        };
+        let frames = x_frames_on_pool(len, X_FRAME_WINDOW, &fill, &code, &pool, &mut kept);
+        let expected = generate_frames(&seq, &code);
+        assert_eq!(frames.len(), expected.len());
+        for (got, want) in frames.iter().zip(&expected) {
+            assert_eq!((got.frame, got.aa_len), (want.frame, want.aa_len));
+            assert!(got.aa_seq == want.aa_seq, "len {len} frame {}", got.frame);
+        }
+        if n == 1 {
+            x_free_frames(frames);
+        } else {
+            x_keep_frames(&mut kept, frames);
+        }
+        assert!(kept.is_empty(), "len {len}");
+    }
+}

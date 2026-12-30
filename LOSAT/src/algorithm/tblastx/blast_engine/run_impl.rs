@@ -7657,6 +7657,8 @@ fn search_query_batch<S: TbxScore>(
         if let Some(frames) = s_frames_preliminary_owned {
             if combined_ungapped_hits.is_empty() {
                 x_keep_frames(&mut st.x_frames, frames);
+            } else {
+                x_free_frames(frames);
             }
         }
 
@@ -7842,6 +7844,9 @@ fn search_query_batch<S: TbxScore>(
         },
         process_subject,
     );
+    // The frames of the batch's long subjects do not stay for the reports and the next lookup
+    // tables (`x_keep_frames`).
+    crate::utils::x_mapped::X_BYTES.x_clear_idle();
 
     // EXPERIMENT (LOSAT_X_TBXBOARD): the batch leaves the board once its subject loop has ended
     // (`XEndBatch` removes it again when the search returns, which then finds nothing).

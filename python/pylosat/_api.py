@@ -12,6 +12,7 @@ import functools
 import numbers
 import operator
 import os
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, overload
@@ -269,6 +270,42 @@ def _rounds(rows: Iterable[_RoundsRow]) -> list[QueryRounds]:
 
 
 @dataclass(frozen=True)
+class QueryMessage:
+    """A message that the search keeps with one query's result (NCBI's `TQueryMessages`): why the
+    query was not searched, or what the search changed for it.
+
+    The command line writes the messages of a query as one warning, `Warning: [PROGRAM] ID TITLE: `
+    and each text with a space after it, and outfmt 5 and 13 to 16 show the same texts for the
+    query. A structured report writes no such warning; the messages are here all the same.
+    """
+
+    q_idx: int
+    """0-based index of the query record in the inputs, as `Hsp.q_idx`."""
+    round: int
+    """psiblast's round whose result has the message, as `Hsp.round`: a query has its messages again
+    in each round. 1 in a search without rounds."""
+    severity: Literal["Warning", "Error"]
+    """`"Warning"` in every result of LOSAT, as NCBI ends the search at an error, or LOSAT refuses
+    it."""
+    text: str
+    """The text, in the words of LOSAT's warning, without the query's id."""
+
+
+def _messages_of(messages: list[QueryMessage], query: QueryHits) -> list[QueryMessage]:
+    """Those of `query` in `messages`, which are by query and round: of its round, or of all."""
+    if query.round is None:
+        start = bisect_left(messages, query.q_idx, key=lambda message: message.q_idx)
+        end = bisect_right(messages, query.q_idx, start, key=lambda message: message.q_idx)
+    else:
+        place = (query.q_idx, query.round)
+        start = bisect_left(messages, place, key=lambda message: (message.q_idx, message.round))
+        end = bisect_right(
+            messages, place, start, key=lambda message: (message.q_idx, message.round)
+        )
+    return messages[start:end]
+
+
+@dataclass(frozen=True)
 class SubjectHits:
     """The consecutive HSPs of one query against one subject in one round (`QueryHits.subjects`):
     with `phi_pattern`, round 1 gives a subject one entry for each pattern occurrence that found
@@ -405,6 +442,20 @@ class Outcome:
     1's (`rounds`)."""
     rounds: list[QueryRounds] = field(repr=False)
     """By query record: the statistics of each of its rounds and whether they converged."""
+    query_messages: list[QueryMessage] = field(repr=False)
+    """The search messages of the queries, by query and round, those of one query and round in the
+    order of its warning (`messages_of` gives them); from the search that `hsps` come from,
+    whichever formats were asked for (a call of outfmt 5 alone can have others with a database and
+    `parse_deflines`, where a query repeats the id of one in an earlier query batch). A warning
+    that belongs to no query (of the reader, an option or the database) is in `diagnostics` only.
+
+    With `query_stats` they tell a query that was not searched from one searched without a hit: the
+    first has no statistics (`None`), and its message, where NCBI has one, says why; the second has
+    statistics. A message alone does not tell it: a query that was searched can have one too (an `O`
+    that the search replaced by `X`). Two cases of a completed search have neither statistics nor a
+    message: a translated query without a valid frame (all `N`, shorter than 3 letters, or masked
+    whole) in a query batch that has a query to search, and a query that ends two letters or more
+    before its `query_loc` interval starts."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
 
@@ -424,6 +475,13 @@ class Outcome:
     def query(self, q_idx: int) -> QueryHits:
         """The results of query record `q_idx`."""
         return _query_hits(self.hsps, q_idx, self.query_stats[q_idx], self.rounds[q_idx])
+
+    def messages_of(self, query: QueryHits) -> list[QueryMessage]:
+        """The search messages of a query of this outcome (`query_messages`): of all its rounds, or
+        of the round that `query` shows (`QueryHits.rounds`). Empty for a query without messages. The
+        query is found by `q_idx` and `round`, so the view of another search gives the messages that
+        this one has at that place."""
+        return _messages_of(self.query_messages, query)
 
 
 @dataclass(frozen=True)
@@ -452,6 +510,9 @@ class Batch:
     """One entry per query of `query_indices`."""
     rounds: list[QueryRounds] = field(repr=False)
     """One entry per query of `query_indices`, as in `Outcome.rounds`."""
+    query_messages: list[QueryMessage] = field(repr=False)
+    """The search messages of the batch's queries, as in `Outcome.query_messages`; `q_idx` counts in
+    the inputs."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this batch: its bytes."""
 
@@ -467,6 +528,10 @@ class Batch:
             for q_idx, stats, rounds in zip(self.query_indices, self.query_stats, self.rounds)
         ]
 
+    def messages_of(self, query: QueryHits) -> list[QueryMessage]:
+        """The search messages of a query of this batch, as `Outcome.messages_of`."""
+        return _messages_of(self.query_messages, query)
+
 
 class Batches(Iterator[Batch]):
     """A search of one query batch at a time; each step searches one batch.
@@ -474,7 +539,8 @@ class Batches(Iterator[Batch]):
     Leaving the loop stops the search, and Ctrl-C does so between two batches: its
     `KeyboardInterrupt` carries nothing, and the batches before keep their diagnostics. A step that
     fails raises `LosatError` with what the failing batch wrote before the failure in
-    `diagnostics_bytes`; the batches before hold theirs in `Batch.diagnostics_bytes`, so that the
+    `diagnostics_bytes`, and its queries' messages given before it in `query_messages`; the batches
+    before hold theirs in `Batch.diagnostics_bytes` and `Batch.query_messages`, so that the
     call's diagnostics up to the failure are `b"".join(b.diagnostics_bytes for b in seen) +
     error.diagnostics_bytes`. The GIL is released while a batch runs.
 
@@ -494,8 +560,10 @@ class Batches(Iterator[Batch]):
         return self
 
     def __next__(self) -> Batch:
-        start, end, hsps, stats, rounds, diagnostics = next(self._running)
-        return Batch(range(start, end), hsps, _stats(stats), _rounds(rounds), diagnostics)
+        start, end, hsps, stats, rounds, messages, diagnostics = next(self._running)
+        return Batch(
+            range(start, end), hsps, _stats(stats), _rounds(rounds), messages, diagnostics
+        )
 
 
 class Search:
@@ -606,12 +674,13 @@ class Search:
         released. Without reports, Ctrl-C stops the search between two query batches; its
         `KeyboardInterrupt` carries nothing. With reports the engine runs in one call, and Ctrl-C
         takes effect when it returns. A failure raises `LosatError` with what the call wrote before
-        it: `diagnostics_bytes`, and with reports `reports`, the bytes of each requested report up to
+        it: `diagnostics_bytes`, the queries' messages given before it (`query_messages`), and with
+        reports `reports`, the bytes of each requested report up to
         the failure (a search that fails in a later query batch has written the reports of the
         batches before, as the command line has; a format whose search did not start has `b""`).
         """
         formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
-        reports, hsps, stats, rounds, diagnostics = _pylosat.run(
+        reports, hsps, stats, rounds, messages, diagnostics = _pylosat.run(
             self._program,
             list(self._argv),
             _query(query),
@@ -621,7 +690,12 @@ class Search:
             subject_rows,
         )
         return Outcome(
-            [Report(*report) for report in reports], hsps, _stats(stats), _rounds(rounds), diagnostics
+            [Report(*report) for report in reports],
+            hsps,
+            _stats(stats),
+            _rounds(rounds),
+            messages,
+            diagnostics,
         )
 
     def run_to_file(
@@ -638,7 +712,9 @@ class Search:
         Outfmt 13 and 14 come through here: their side files lie next to `path`. Returns what the
         command line writes to its standard error (`FileOutcome`). `phi_pattern` as `run`'s. The
         GIL is released. A failure raises `LosatError` with the diagnostics written before it in
-        `diagnostics_bytes`; the report written before it is in the file, as `-out` leaves it.
+        `diagnostics_bytes`; the report written before it is in the file, as `-out` leaves it. The
+        queries' messages are in the diagnostics only: neither the result nor the exception has them
+        as values (`error.query_messages` is `[]`).
         """
         return FileOutcome(
             _pylosat.run_to_file(

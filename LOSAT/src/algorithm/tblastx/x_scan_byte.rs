@@ -69,26 +69,27 @@
 //! for, a chain of one add per word through the whole block. `list_mask` reads the eight presence
 //! bytes of a step and sums them into the step's mask (bit `j` = word `j`), reads the positions of
 //! the mask's set bits from a table of 256 rows (`X_MASK_POS`, 2 KiB), writes the step's eight
-//! entries (the step's first position plus those positions) in one 16-byte store at the entry
-//! pointer, and moves the pointer on by the count of the mask's set bits: per step the eight
-//! presence loads stay (summed into the mask by adds off the pointer's chain), and one table load,
-//! one store, one count and one pointer add replace eight stores and eight dependent pointer adds,
-//! at any density of candidates. The entries past a step's set bits are written too; they lie
-//! inside `cand` (a step's entries end at most at its last word) and are overwritten by the next
-//! steps' entries or lie past the block's count, which bounds every read of the list (`n`: the copy
-//! stage reads `cand[..n]`). Empty `asm!`s (no instruction; `opaque_entry`, `opaque_bits`) keep
-//! every store's address the pointer alone (unrolled, LLVM folds the adds into the next stores'
-//! addresses, which the workstation's Ice Lake cores issue as two µops instead of one) and the mask
-//! two sums of four bytes. The count takes POPCNT on x86-64, which every CPU with AVX2 has (the
-//! vector forms run where the CPU has both, `vector_detected`), and a table of the 256 masks'
-//! counts on aarch64 (Neoverse-N2 and V3: less time than NEON's `cnt`, which takes the mask to a
-//! vector register and back). The candidates and their order are those of `list` (unit tests
-//! `list_forms_equal_the_presence_bytes_at_every_density`,
+//! entries (the step's first position plus those positions) at once at the entry pointer (as
+//! subject offsets, LOSAT_X_COPYHOLD, one 32-byte store with AVX2 and two of 16 bytes with NEON;
+//! as positions one 16-byte store), and moves the pointer on by the count of the mask's set bits:
+//! per step the eight presence loads stay (summed into the mask by adds off the pointer's chain),
+//! and one table load, that store, one count and one pointer add replace eight stores and eight
+//! dependent pointer adds, at any density of candidates. The entries past a step's set bits are
+//! written too; they lie inside `cand` (a step's entries end at most at its last word) and are
+//! overwritten by the next steps' entries or lie past the block's count, which bounds every read
+//! of the list (`n`: the copy stage reads `cand[..n]`). Empty `asm!`s (no instruction;
+//! `opaque_entry`, `opaque_bits`) keep every store's address the pointer alone (unrolled, LLVM
+//! folds the adds into the next stores' addresses, which the workstation's Ice Lake cores issue as
+//! two µops instead of one) and the mask two sums of four bytes. The count takes POPCNT on x86-64,
+//! which every CPU with AVX2 has (the vector forms run where the CPU has both, `vector_detected`),
+//! and a table of the 256 masks' counts on aarch64 (Neoverse-N2 and V3: less time than NEON's
+//! `cnt`, which takes the mask to a vector register and back). The candidates and their order are
+//! those of `list` (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
 //! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops keep `list`.
-//! `LOSAT_X_LISTSTEP=0` takes `list` with the vector forms too. Before the mask form (2026-11-23 to
-//! 2026-12) the switch wrote a step's words one store and one pointer add each (`list_steps`); one
-//! protein x the human genome (`-db`, one core, ws A/B against dev a46dc6c07b) takes cycles x0.979
-//! (instructions x0.951) of that form by masks.
+//! `LOSAT_X_LISTSTEP=0` takes `list` with the vector forms too. Before the mask form (2026-11-23
+//! to 2026-12) the switch wrote a step's words one store and one pointer add each (`list_steps`);
+//! one protein x the human genome (`-db`, one core, ws A/B against dev a46dc6c07b) takes cycles
+//! x0.979 (instructions x0.951) of that form by masks.
 //!
 //! EXPERIMENT (LOSAT_X_COPYHOLD): with the vector forms, a block's candidate list holds the words'
 //! subject offsets (`XOff`, a `u32`) instead of their positions in the block (`u16`), in both list

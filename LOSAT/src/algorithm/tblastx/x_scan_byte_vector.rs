@@ -377,8 +377,7 @@ unsafe fn copy_vector(
     )
 }
 
-/// The vector copy stage with the chain runs (`copy_block` with the runs of
-/// `write_chain_vector`,
+/// The vector copy stage with the chain runs (`copy_block` with the runs of `write_chain_vector`,
 /// LOSAT_X_CHAINRUN).
 ///
 /// # Safety

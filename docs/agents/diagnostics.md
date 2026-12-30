@@ -807,14 +807,16 @@ What runs per target:
 - aarch64: the NEON X-drop DP (blastn's score-only kernel `DPNTSO`, the two-register `DPNEON2` kernels, the
   `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the lookup fill in batches (`LOSAT_X_MBFILL`) as on wasm32;
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
-  the vector forms of the scan on presence bytes, for every table, as with AVX2 (`LOSAT_X_TBNSCANBYTE`,
-  `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE` with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and
-  `LOSAT_X_COPYHOLD`; little-endian only; wasm32: plain loops, for sparse tables);
+  the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units and of
+  blastx's direct loop and for tblastx's tables of the full backbone (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`,
+  `LOSAT_X_TBXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and `LOSAT_X_COPYHOLD`; little-endian only;
+  wasm32: the plain loops, for sparse tables);
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
 - Any other target: no vector X-drop DP is compiled (the scalar port runs), the codons of packed subjects come eight at a
-  time from one word, and the Newton lanes stay four wide; otherwise as on aarch64.
+  time from one word, the Newton lanes stay four wide, and the scan on presence bytes runs its plain loops, for sparse
+  tables only (big-endian aarch64 too); otherwise as on aarch64.
 - One thread (`-num_threads 1`, a build without the `parallel` feature, wasm32 without
   `wasm-threads`): the scheduling switches (`AHEAD`, `GREEDYSPEC`, `PAIRPAR` for
   blastn/megablast, `BXPAR`,
@@ -6872,11 +6874,10 @@ Scheduling (each value computed by one thread with the original function; order 
   takes each candidate once: while three hits for every candidate left fit in the offset array (one
   test, made again only after a cell of more hits), a cell of up to three hits is written without a
   test (one 32-byte store with AVX2, two of 16 bytes with NEON); a cell of more hits takes NCBI's test and is copied
-  from the
-  overflow array four pairs at a time; a candidate met while the block could fill the array takes
+  from the overflow array four pairs at a time; a candidate met while the block could fill the array takes
   NCBI's test, so the scan stops at the same word and every call returns NCBI's pairs and scan range
   (test `x_scan_byte_equals_ncbi_scan_on_random_subjects` against
-  `s_blast_aa_scan_subject_one_range`, both forms). The offset array has four entries more.
+  `s_blast_aa_scan_subject_one_range`, both forms). The offset array has `X_SCAN_BYTE_SLACK` (20) entries more.
   `LOSAT_X_TBNSCANBYTE=2` takes plain loops of the same form on any CPU for every table (one core on
   the workstation: one protein x the human genome x0.79, the LOSAT Web serial reactor one protein x
   E. coli x0.83, but x1.01-1.06 where most words are candidates); `=3` takes them on any CPU for
@@ -6892,14 +6893,17 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_TBNSCANBYTE=0` keep the scan before (`TBNSCANBF`).
   With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBYTE units= calls= vector= runs= steps= holds=` gives
   the units and scan calls taken this way, whether the vector forms ran (`vector=`, until 2026-12-31 `avx2=`), and the
-  calls that wrote chains
-  as runs (`LOSAT_X_CHAINRUN`), listed by masks (`LOSAT_X_LISTSTEP`) and listed subject offsets and
+  calls that wrote chains as runs (`LOSAT_X_CHAINRUN`), listed by masks (`LOSAT_X_LISTSTEP`) and listed subject offsets and
   copied on held pointers (`LOSAT_X_COPYHOLD`) (`tests/tblastn_scan_byte.rs` reads it). Timed on the workstation (one booked
   core, against `TBNSCANBF`, same output): one protein x the human genome `-db` x0.754 (20.75 ->
   15.65 s; cycles x0.720), fly proteins x the fly genome `-db` x0.988-0.990, 16 batches x E. coli
   `-db` x0.993-0.995, AP027131 x MG1655 x0.978-0.980, 55 proteins x 16S x0.984. At 8 threads (8 booked cores, warmed 3 s,
   4 rounds, medians of the per-round ratios): x0.828 (3.43 -> 2.84 s), x0.981, x0.997 (x0.977-1.021),
   x0.985, x0.982 in the same order.
+  The vector forms on aarch64 (2026-12-31): Linux arm64 runners, one core, wall against the tree before them (c025eab275:
+  the plain loops for sparse tables), reports equal (Neoverse-N2; V3 in brackets where it ran): one yeast protein x the fly
+  genome `-db` x0.81-0.82, 4 proteins x0.85 (max RSS x0.91), 16 proteins x0.86-0.87 (x0.82), one E. coli protein x EDL933
+  x0.91-0.94. With `LOSAT_X_COPYHOLD=0` x0.82-0.83, x0.86, x0.87 (x0.83) and x0.93-0.94 in the same order.
   Probe: line F P3 (V2) and P3b (arm 7, `exp/f2-tbn-scan`).
 - TBNHITBF (graduated 2026-10-26, in the set since the pull request that added it, 2026-10-19; no
   variable; always on) tblastn (speed) the two-hit loop of the unit path (`XTwoHit::pairs`, every offset array
@@ -7367,13 +7371,12 @@ Scheduling (each value computed by one thread with the original function; order 
   genomic query x dmel proteins x0.9985, x0.999 and x0.996 with the instructions of dev (they do not take this loop).
   Wasm (the serial WASI command, one Node process, `=1` / `=0` / `=1` as an A/A arm, a warm-up and 6 rounds): the BUSCO
   case x0.980 (the A/A arm x0.981).
-- `LOSAT_X_CHAINRUN=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-11-16;
+- `LOSAT_X_CHAINRUN=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-11-16;
   `=0` turns it off; `tblastx/x_scan_byte_vector.rs` `write_chain_vector`, `copy_vector_run`, `copy_hold_run`;
   `X_CHAIN_RUN`): the vector copy (AVX2, or NEON on aarch64) of the scan on
-  presence bytes (`LOSAT_X_TBNSCANBYTE`'s units, BLASTX's direct loop under `LOSAT_X_BXSCANBYTE`) writes the first 24
-  pairs of a cell of more than 3 hits (an overflow chain) as one run (six 32-byte stores with AVX2), without reading
-  the cell's
-  hit count, when the overflow array holds 24 query offsets from the chain's start, and loops four pairs at a time only
+  presence bytes (`LOSAT_X_TBNSCANBYTE`'s units, `LOSAT_X_TBXSCANBYTE`'s tables, BLASTX's direct loop under
+  `LOSAT_X_BXSCANBYTE`) writes the first 24 pairs of a cell of more than 3 hits (an overflow chain) as one run (six
+  32-byte stores with AVX2), without reading the cell's hit count, when the overflow array holds 24 query offsets from the chain's start, and loops four pairs at a time only
   past them; a chain nearer the array's end, a cell of up to 3 hits (one store) and the plain loops
   copy as before. Cause removed: the copy's loop over a chain ended at the cell's hit count, which changes
   from candidate to candidate, so its last test was a mispredicted branch for most chains. BUSCO's eukaryota ancestral
@@ -7432,18 +7435,15 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_TBXSCANBYTE`'s tables, BLASTX's direct loop under `LOSAT_X_BXSCANBYTE`) lists a block's candidate words eight
   at a time by masks: the eight presence bytes of a step are read and summed into the step's mask (bit `j` = word `j`),
   the positions of the mask's set bits are read from a table of 256 rows (2 KiB), the step's eight entries are written
-  in one 16-byte store at the entry pointer, and the pointer moves on by the mask's population count (POPCNT; on
-  aarch64 a table of 256 bytes); the words
-  after the last whole step one by one. The entries past a step's set bits are written too, inside the block's list, and
+  at once at the entry pointer (subject offsets, the default: one 32-byte store with AVX2, two of 16 bytes with NEON;
+  positions, with `LOSAT_X_COPYHOLD=0`: one 16-byte store), and the pointer moves on by the mask's population count
+  (POPCNT; on aarch64 a load from a table of 256 bytes); the words after the last whole step one by one. The entries past a step's set bits are written too, inside the block's list, and
   are overwritten by the next steps or lie past the block's count, which bounds every read. On x86-64 the vector forms
-  ask for
-  AVX2 and POPCNT (every CPU with AVX2 has POPCNT; one without it takes the forms of a CPU without AVX2); the plain
-  loops list as before (`list`), and `=0` takes `list` with
-  the vector forms too. Cause removed: `list` writes each word's position at the entry pointer and moves the pointer
-  on by
-  the word's presence byte, so every word costs a presence load, a store and a pointer add that the next store's address
+  ask for AVX2 and POPCNT (every CPU with AVX2 has POPCNT; one without it takes the forms of a CPU without AVX2); the plain
+  loops list as before (`list`), and `=0` takes `list` with the vector forms too. Cause removed: `list` writes each
+  word's position at the entry pointer and moves the pointer on by the word's presence byte, so every word costs a presence load, a store and a pointer add that the next store's address
   waits for. In the mask form, per eight words the eight presence loads stay (summed into the mask by adds off the
-  pointer's chain), and one table load, one store, one count and one pointer add replace eight stores and eight
+  pointer's chain), and one table load, that store, one count and one pointer add replace eight stores and eight
   dependent pointer adds, at any density of candidates. The candidates and their order are those of `list` (unit tests
   `list_forms_equal_the_presence_bytes_at_every_density`: every density from none to every word, blocks of 1-7 words,
   tails of 1-7 words, every mask; `mask_positions_are_the_set_bits_of_every_mask`;
@@ -9665,11 +9665,10 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_TBNSCANBYTE`, `tblastx/x_scan_byte.rs`, exactness argument in its header) the direct seed loop scans the
   standard lookup table on presence bytes: the table indexes of a block of 256 words made from the letters at once
   (16 at a time in the vector forms), the candidates listed from one byte per index (32 KB, built the first time the
-  direct
-  loop scans with the table and kept with it, in `Lookup::Standard`), the hits of a block copied with one capacity
+  direct loop scans with the table and kept with it, in `Lookup::Standard`), the hits of a block copied with one capacity
   test, NCBI's test where the block could fill the offset array; every call returns NCBI's pairs and scan range
   (unit test `x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables` against `s_blast_aa_scan_subject_one_range` on
-  `Lookup::new` tables, both forms; the direct-loop test with its arms). The offset array has four entries more. CPU
+  `Lookup::new` tables, both forms; the direct-loop test with its arms). The offset array has `X_SCAN_BYTE_SLACK` (20) entries more. CPU
   policy of `LOSAT_X_TBNSCANBYTE`: the vector forms where the CPU has them (AVX2 and POPCNT; little-endian aarch64
   since perf/spd-arm-scanbyte, 2026-12-31), the plain loops for sparse
   tables (at most three tenths of the backbone cells with hits) on every other CPU; `=2` the plain loops for every
@@ -9678,8 +9677,7 @@ Scheduling (each value computed by one thread with the original function; order 
   loop, so on x86-64 with AVX2 the switch acts on batches with few hits per used cell (`LOSAT_X_BXDIAGMIN`: short
   queries, one to a few; with `LOSAT_X_BXCROSS=0` on every batch); without AVX2 the direct loop scans every batch,
   and the switch acts on all its tables with the vector forms (aarch64), on its sparse ones without them.
-  `LOSAT_X_REACH`
-  records per subject of the direct loop whether the scan on presence bytes ran (`tests/blastx_scan_byte.rs`: reports
+  `LOSAT_X_REACH` records per subject of the direct loop whether the scan on presence bytes ran (`tests/blastx_scan_byte.rs`: reports
   equal `=0`'s for a 300-nt query (sparse table) and six pieces of 1.5-3.9 kb (not sparse), `-subject` and `-db`, 1
   and 3 threads). Timed on the workstation (node 1, one booked core with its HT sibling idle (8 for 8 threads),
   warmed 3 s, perf stat; dev 4c9ba700 against this change, the same output in every arm; medians of the per-round
@@ -9698,7 +9696,9 @@ Scheduling (each value computed by one thread with the original function; order 
   x1.026 on the 2.1-kb one there, so blastx keeps tblastn's boundary of three tenths (a boundary of its own is not
   measured yet). On Linux arm64 (Neoverse-N2, one core, 9 rounds, `=3` against the scan before, same
   output) a 300-nt query x four proteomes `-db` took x0.965 of the cycles, and queries of 1.5 to 50 kb, whose tables are
-  not sparse, x0.998-1.001.
+  not sparse, x0.998-1.001. The vector forms on aarch64 (2026-12-31): Linux arm64 runners, one core, wall against the tree
+  before them (c025eab275), reports equal (Neoverse-N2; V3 in brackets where it ran): a 300-nt query x the four proteomes
+  x0.94, 1.5 kb x0.93 (x0.89), 10 kb x0.95-0.96 (max RSS x1.02, with `=0` too).
   Probe: `exp/a7-probe` bf65e9ba (v4-A s7, `DESIGN_A7.md`).
 - `LOSAT_X_BXHITBF=1` (BLASTX, speed; in the strict set from the pull request that added it, 2026-10-20; `=0`
   turns it off) the direct seed loop (`blastx/x_seed_scan.rs`, exactness argument in its

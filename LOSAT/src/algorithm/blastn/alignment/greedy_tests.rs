@@ -1466,7 +1466,7 @@ fn greedy_gapped_alignment_handover_from_doubling_loop_persists_max_dist() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2808-2857
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2808-2874
 // The greedy alignment's score up to 2^31 - 2 and past it, with and without gap costs. An odd reward
 // doubles the halves' scores, and gap costs of 0 the sum of the extents, so NCBI's `Int4` wraps from
 // a score of 2^30 on; the alignment is that of the same scoring divided by the reward.

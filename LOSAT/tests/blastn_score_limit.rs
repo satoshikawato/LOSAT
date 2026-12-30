@@ -1,6 +1,6 @@
 //! An alignment whose score passes 2^31 - 2 ends the search with an error, in every task, with
 //! `-db` and `-subject` and with one thread and more; NCBI BLAST+ 2.17.0 writes no hit, since its
-//! `Int4` sum wraps (NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2857,3020).
+//! `Int4` sum wraps (NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2868-2874,3014).
 //! One letter less, or a smaller reward, gives the hit.
 
 use std::fmt::Write as _;

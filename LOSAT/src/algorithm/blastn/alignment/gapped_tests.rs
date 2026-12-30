@@ -2829,7 +2829,7 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
     }
 }
 
-// The two halves' sum (NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3020,4680)
+// The two halves' sum (NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3014,4715)
 // up to 2^31 - 2 and past it, for a reward of the scalar port (32766) and one of the vector kernels
 // (2000, whose sum passes `Int4` inside one half too).
 #[test]

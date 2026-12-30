@@ -42,6 +42,11 @@ export interface RunInput {
    * left out; line WQA's D17). Absent for a single unmodified source.
    */
   readonly assembled?: boolean;
+  /**
+   * Set where the user's files were not each read whole for `bytes` (a compressed one, several, or records left out):
+   * `DataGateway.unchanged` is still to tell whether they are what was read of them before.
+   */
+  readonly filesUnread?: true;
 }
 
 const INPUT_TOO_LARGE = 'InputTooLargeError';
@@ -164,10 +169,11 @@ export interface DatasetStore {
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
    * Reads the user's files of the revisions once more, each whole (a compressed one itself), and rejects with a ChangedFileError
-   * (domain/chosen-file.ts) unless they are what was read of them: for a run that takes a run input built before.
-   * `buildRunInput` does the same for the files that it does not read whole for the input.
+   * (domain/chosen-file.ts) unless they are what was read of them: for a run that takes a run input built before,
+   * and for one that `buildRunInput` did not read them whole for (`RunInput.filesUnread`). One such reading at a time; `signal`
+   * ends it.
    */
-  unchanged(revisionIds: readonly string[]): Promise<void>;
+  unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<void>;
   /**
    * What a run that reads `file` itself is to find in it (`DirectoryFile.blocks`): the marks of its blocks, after a reading of
    * the whole file that rejects as `unchanged` does for the file of the source `sourceId`; without one the page read none of

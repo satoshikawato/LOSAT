@@ -68,10 +68,12 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
+import { DiskFile } from './support/disk-file';
 import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 import { renderHtml } from './support/ssr';
+import { changedFileMessage } from '../../src/domain/chosen-file';
 import RunStatusBlock from '../../src/ui/RunStatus.vue';
 
 const request: SearchRequest = {
@@ -2871,5 +2873,196 @@ describe('Coordinator.enqueueTool: onQueued', () => {
     expect(coordinator.isBusy()).toBe(true);
     await waitFor(coordinator, runId!, 'completed');
     expect(coordinator.isBusy()).toBe(false);
+  });
+});
+
+describe('a search of a file whose run input the page holds', () => {
+  const TEXT = '>s\nACGT\n';
+  const CHANGED = `Subject FASTA: ${changedFileMessage('s.fa', 'card')}`;
+  const CHECKING = 'Checking that the input files have not changed';
+
+  /** A subject file that a run has searched, and `press`: "Run LOSAT" with it again, whose reading of the file waits for `read`. */
+  async function searched() {
+    const engine = new ManualEngine();
+    const deleted: string[] = [];
+    const { coordinator, data } = setup(engine, (inner) =>
+      Object.assign(Object.create(inner) as DataService, {
+        discardRun: (runId: string) => (deleted.push(runId), inner.discardRun(runId)),
+      }),
+    );
+    const file = new DiskFile(TEXT, 's.fa');
+    const { sourceId } = await data.addSource(file);
+    const { revisionId } = await data.indexSource(sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false });
+    const of = (text: string): SearchRequest => ({ ...request, query: { text }, subject: { dataset: { revisionIds: [revisionId], plainName: 's.fa', from: [] } } });
+    const first = (await coordinator.enqueue(of('>q\nACGT\n'))).runId!;
+    await waitFor(coordinator, first, 'running');
+    engine.finish(first);
+    await waitFor(coordinator, first, 'completed');
+    // The first search read the file whole for its input.
+    expect(file.streams).toBe(0);
+    let read = () => {};
+    const hold = () => (file.hold = new Promise((resolve) => (read = resolve)));
+    hold();
+    const press = async (...queries: string[]) => {
+      const { ok, runIds } = await coordinator.enqueueAll((queries.length === 0 ? ['>q\nACGT\n'] : queries).map(of));
+      expect(ok).toBe(true);
+      return runIds!;
+    };
+    const view = (runId: string) => viewOf(coordinator, runId)!;
+    const words = async (runId: string) => renderHtml(RunStatusBlock, { coordinator, run: view(runId), runs: coordinator.state.get().runs });
+    /** A press with the file as the query and a subject that is not there. */
+    const refused = () => coordinator.enqueue({ ...request, query: of('').subject!, subject: { dataset: { revisionIds: ['none'], from: [] } } });
+    return { engine, coordinator, file, deleted, press, refused, view, words, hold, read: () => read() };
+  }
+
+  it('starts at once, and has its results only when the file was read and is the same', async () => {
+    const { engine, coordinator, file, press, view, words, read } = await searched();
+    const [runId] = await press();
+    await waitFor(coordinator, runId!, 'running');
+    expect(await words(runId!)).not.toContain(CHECKING);
+    engine.finish(runId!);
+    await tick();
+    expect(view(runId!).status).toBe('running');
+    expect(view(runId!).result).toBeUndefined();
+    expect(await words(runId!)).toContain(CHECKING);
+    read();
+    await waitFor(coordinator, runId!, 'completed');
+    expect(view(runId!).result).toBeDefined();
+    expect(file.streams).toBe(1);
+  });
+
+  it('says nothing of the reading where that ends first', async () => {
+    const { engine, coordinator, file, press, view, read } = await searched();
+    const said: unknown[] = [];
+    coordinator.state.subscribe(() => said.push(...coordinator.state.get().runs.map((run) => 'checksFiles' in run && run.checksFiles)));
+    const [runId] = await press();
+    await waitFor(coordinator, runId!, 'running');
+    read();
+    await vi.waitFor(() => expect(file.streams).toBe(1));
+    await tick();
+    engine.finish(runId!);
+    await waitFor(coordinator, runId!, 'completed');
+    expect(said).not.toContain(true);
+    expect(view(runId!).result).toBeDefined();
+  });
+
+  it('ends at once, with its engine, when the file is found changed', async () => {
+    const { engine, coordinator, file, deleted, press, view, read } = await searched();
+    file.now = '>s\nTTTT\n';
+    const [runId] = await press();
+    await waitFor(coordinator, runId!, 'running');
+    read();
+    await waitFor(coordinator, runId!, 'failed');
+    expect(view(runId!).record.error).toBe(CHANGED);
+    expect(engine.cancelled).toEqual([runId]);
+    expect(deleted).toEqual([runId]);
+    expect(view(runId!).result).toBeUndefined();
+  });
+
+  it.each(['finish', 'fail'] as const)('keeps nothing when the file is found changed after the engine has ended (%s)', async (end) => {
+    const { engine, coordinator, file, deleted, press, view, read } = await searched();
+    file.now = `${TEXT}>t\nACGT\n`;
+    const [runId] = await press();
+    await waitFor(coordinator, runId!, 'running');
+    const files: RunFile[] = [{ name: 'log.txt', bytes: new Uint8Array([1]) } as unknown as RunFile];
+    if (end === 'finish') engine.finish(runId!, files);
+    else engine.fail(runId!, 'the search failed', files, 'Warning: w\n', false, { output: 6, text: 'partial\n' });
+    await tick();
+    expect(view(runId!).status).toBe('running');
+    read();
+    await waitFor(coordinator, runId!, 'failed');
+    expect(view(runId!).record).toMatchObject({ error: CHANGED });
+    expect(view(runId!).record.runFiles).toBeUndefined();
+    expect(view(runId!).record.diagnostics).toBeUndefined();
+    expect(view(runId!).result).toBeUndefined();
+    expect(deleted).toEqual([runId]);
+  });
+
+  it("gives the engine's error, and what it left, where the file is the same", async () => {
+    const { engine, coordinator, press, view, read } = await searched();
+    const [runId] = await press();
+    await waitFor(coordinator, runId!, 'running');
+    engine.fail(runId!, 'the search failed', undefined, 'Warning: w\n', false, { output: 6, text: 'partial\n' });
+    read();
+    await waitFor(coordinator, runId!, 'failed');
+    expect(view(runId!).record).toMatchObject({ error: 'the search failed', diagnostics: 'Warning: w\n' });
+    expect(view(runId!).result).toBeDefined();
+  });
+
+  it('ends at once by Cancel while it waits for the reading, which stops, and the next run starts', async () => {
+    const { engine, coordinator, file, press, view, hold, read } = await searched();
+    const [runId] = await press();
+    await waitFor(coordinator, runId!, 'running');
+    engine.finish(runId!);
+    await tick();
+    const reads = read;
+    coordinator.cancel(runId!);
+    await waitFor(coordinator, runId!, 'cancelled');
+    expect(view(runId!).result).toBeUndefined();
+    reads();
+    await vi.waitFor(() => expect(file.stopped).toBe(1));
+    hold();
+    const [next] = await press();
+    await waitFor(coordinator, next!, 'running');
+    engine.finish(next!);
+    read();
+    await waitFor(coordinator, next!, 'completed');
+    expect(statusOf(coordinator, runId!)).toBe('cancelled');
+  });
+
+  it('ends each of two runs in the queue that its own reading finds changed, also the one that waits', async () => {
+    const { engine, coordinator, file, press, view, read } = await searched();
+    const [one] = await press();
+    const [two] = await press();
+    await waitFor(coordinator, one!, 'running');
+    expect(view(two!).status).toBe('queued');
+    file.now = '>s\nTTTT\n';
+    read();
+    await waitFor(coordinator, one!, 'failed');
+    await waitFor(coordinator, two!, 'failed');
+    expect([view(one!), view(two!)].map(({ record }) => record.error)).toEqual([CHANGED, CHANGED]);
+    expect(file.streams).toBe(2);
+    // The engine is free for the next search.
+    file.now = TEXT;
+    const [three] = await press();
+    await waitFor(coordinator, three!, 'running');
+    engine.finish(three!);
+    await waitFor(coordinator, three!, 'completed');
+  });
+
+  it('keeps the results of a run whose reading ended before the edit, and not those of the run pressed after it', async () => {
+    const { engine, coordinator, file, press, read } = await searched();
+    const [one] = await press();
+    await waitFor(coordinator, one!, 'running');
+    read();
+    await vi.waitFor(() => expect(file.streams).toBe(1));
+    await tick();
+    file.now = '>s\nTTTT\n';
+    const [two] = await press();
+    await waitFor(coordinator, two!, 'failed');
+    // It never had the engine.
+    expect(engine.started).not.toContain(two);
+    engine.finish(one!);
+    await waitFor(coordinator, one!, 'completed');
+  });
+
+  it('does not read on for a press that is refused', async () => {
+    const { coordinator, file, refused, read } = await searched();
+    expect(await refused()).toMatchObject({ ok: false, message: 'Subject FASTA: unknown dataset revision none' });
+    read();
+    await vi.waitFor(() => expect([file.streams, file.stopped]).toEqual([1, 1]));
+    expect(coordinator.state.get().runs).toHaveLength(1);
+  });
+
+  it('reads the file once for the searches of a press, until the last of them is cancelled', async () => {
+    const { engine, coordinator, file, press, read } = await searched();
+    const [one, two] = await press('>a\nACGT\n', '>b\nACGT\n');
+    await waitFor(coordinator, one!, 'running');
+    coordinator.cancel(one!);
+    await waitFor(coordinator, two!, 'running');
+    engine.finish(two!);
+    read();
+    await waitFor(coordinator, two!, 'completed');
+    expect([file.streams, file.stopped]).toEqual([1, 0]);
   });
 });

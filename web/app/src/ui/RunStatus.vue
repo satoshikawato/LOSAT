@@ -15,7 +15,7 @@ import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatDuration } from './format';
 import LosatLoader from './LosatLoader.vue';
-import { DOWNLOADING_ENGINE, engineDownloadWords, inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
+import { DOWNLOADING_ENGINE, engineDownloadWords, filesWaiting, inputReadWords, phaseLabel, tabWarning, waitingFor } from './run-phase';
 import { useKeepFocus } from './useKeepFocus';
 import { useStore } from './useStore';
 
@@ -84,7 +84,7 @@ const groupCancellable = computed(() => {
   return props.runs.some((other) => other.snapshot.group?.groupId === group.groupId && other !== props.run && cancellable(other));
 });
 
-const phase = computed(() => waiting.value ?? label(props.run.status));
+const phase = computed(() => waiting.value ?? filesWaiting(props.run) ?? label(props.run.status));
 watch(
   [() => props.run.snapshot.runId, phase],
   ([runId, text], [before]) => {

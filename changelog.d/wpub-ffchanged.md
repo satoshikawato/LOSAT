@@ -3,7 +3,8 @@
   kept the names and lengths of the records was searched without a word, and other edits ended the run with a
   message about the record table. A second "Run LOSAT" after an edit searched the old text in each browser.
   Each "Run LOSAT" now reads its files again, and stops with one sentence: "The file q.fa was changed, moved
-  or deleted after it was chosen. Remove it and choose it again."
+  or deleted after it was chosen. Remove it and choose it again." Where the page has the text of the files
+  already, the search runs beside that reading, and gives no results if a file has changed.
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it
   was chosen, also while its run waits or reads the file, and says the same sentence. In Firefox the
   database was made without the sequences appended since, or of the edited text, without a word.

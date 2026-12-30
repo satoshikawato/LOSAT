@@ -78,9 +78,11 @@ export class SourceFile {
   /**
    * Reads the whole file once more, one block in memory at a time, and rejects with a ChangedFileError unless each block is the
    * one that was read first, and the file ends at its size: a stream of the file, as a read of the whole of it, gives the bytes
-   * after the size that the file had too (`read`). Gives the marks of the blocks, for a run that reads the file itself.
+   * after the size that the file had too (`read`). Gives the marks of the blocks, for a run that reads the file itself. Ends
+   * with the reason of `signal` at the part of the stream after it was given.
    */
-  async unchanged(): Promise<FileBlocks> {
+  async unchanged(signal?: AbortSignal): Promise<FileBlocks> {
+    signal?.throwIfAborted();
     const { blockBytes, size } = this;
     const block = await pageMemory(async () => new Uint8Array(Math.min(blockBytes, size)));
     const parts = this.file.stream().getReader();
@@ -91,6 +93,7 @@ export class SourceFile {
         const { done, value } = await parts.read().catch(async (error: unknown) => {
           throw (await this.stillReads(Math.ceil(size / blockBytes))) ? error : this.changed(error);
         });
+        signal?.throwIfAborted();
         if (done) break;
         for (let from = 0; from < value.length; ) {
           const length = Math.min(blockBytes, size - index * blockBytes);

@@ -9,6 +9,7 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { DiskFile } from './support/disk-file';
 import { NodeInflater } from './support/node-inflater';
+import { settle } from './support/wait';
 
 const decoder = new TextDecoder();
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
@@ -235,9 +236,11 @@ describe.each([
     const other = await chosen(data, new DiskFile(OLD, 'other.fa'));
     const { revisionId } = await chosen(data, file, [1]);
     const inputs = [[revisionId], [other.revisionId, revisionId], [revisionId, other.revisionId]];
-    for (const input of inputs) await data.buildRunInput(input);
+    // What the building of the input leaves to a reading of its own.
+    for (const input of inputs) expect(await data.buildRunInput(input)).toMatchObject({ filesUnread: true });
+    expect('filesUnread' in (await data.buildRunInput([other.revisionId]))).toBe(false);
     file.now = text;
-    for (const input of inputs) await expect(data.buildRunInput(input)).rejects.toMatchObject(refused);
+    for (const input of inputs) await expect(data.unchanged(input)).rejects.toMatchObject(refused);
   });
 
   it('is a .gz itself, not the text that it was unpacked to', async () => {
@@ -245,14 +248,32 @@ describe.each([
     const packed = gzipSync(OLD);
     const file = new DiskFile(packed, 'q.fa.gz');
     const { sourceId, revisionId } = await chosen(data, file);
-    expect(decoder.decode((await data.buildRunInput([revisionId])).bytes)).toBe(OLD);
+    const { bytes, filesUnread } = await data.buildRunInput([revisionId]);
+    expect([decoder.decode(bytes), filesUnread]).toEqual([OLD, true]);
     const said = { name: 'ChangedFileError', message: changedFileMessage('q.fa.gz', 'card') };
     for (const now of [gzipSync(CHANGES.longer), new Uint8Array([...packed, 0])]) {
       file.now = now;
-      await expect(data.buildRunInput([revisionId])).rejects.toMatchObject(said);
       await expect(data.unchanged([revisionId])).rejects.toMatchObject(said);
       await expect(data.fileAsRead(file, sourceId)).rejects.toMatchObject(said);
     }
+  });
+
+  it('is read after the one before, and no further than to where it is stopped', async () => {
+    const data = service(blockBytes);
+    const files = ['a.fa', 'b.fa'].map((name) => new DiskFile(OLD, name));
+    const [first, second] = await Promise.all(files.map((file) => chosen(data, file)));
+    let go = () => {};
+    files[0]!.hold = new Promise((resolve) => (go = resolve));
+    const stop = new AbortController();
+    const stopped = data.unchanged([first!.revisionId], stop.signal);
+    const next = data.unchanged([second!.revisionId]);
+    await settle();
+    expect(files.map(({ streams }) => streams)).toEqual([1, 0]);
+    stop.abort(new Error('nobody waits for it'));
+    go();
+    await expect(stopped).rejects.toThrow('nobody waits for it');
+    await next;
+    expect(files.map(({ streams, stopped: ended }) => [streams, ended])).toEqual([[1, 1], [1, 0]]);
   });
 
   it('is given to makeblastdb with the marks of its blocks, or not at all', async () => {

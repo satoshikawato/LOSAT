@@ -1,11 +1,15 @@
 /**
  * A chosen file as Firefox gives it: `size` stays that of the choice, the whole file (`arrayBuffer`, `stream`) is read as it is
  * on the disk now, and a part is cut at the size of the choice. `refuse` makes its reads fail, as Chromium and WebKit do for a
- * changed file.
+ * changed file. `hold` keeps the reading of the whole file (`stream`) waiting; `streams` counts those readings, and `stopped`
+ * those that were ended before the end of the file.
  */
 export class DiskFile extends File {
   now: string | Uint8Array;
   refuse = false;
+  hold: Promise<void> | undefined;
+  streams = 0;
+  stopped = 0;
   constructor(content: string | Uint8Array, name: string) {
     super([content as BlobPart], name, { lastModified: 1 });
     this.now = content;
@@ -20,8 +24,11 @@ export class DiskFile extends File {
   /** Gives 7 bytes each time it is asked for more: few blocks end where one of its parts does. */
   override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
     let at = 0;
+    this.streams += 1;
     return new ReadableStream({
+      cancel: () => void (this.stopped += 1),
       pull: async (controller) => {
+        await this.hold;
         const bytes = new Uint8Array(await this.read(0, undefined));
         if (at < bytes.length) controller.enqueue(bytes.slice(at, (at += 7)));
         else controller.close();

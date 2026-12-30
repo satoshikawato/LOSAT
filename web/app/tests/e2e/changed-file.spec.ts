@@ -56,21 +56,25 @@ for (const role of ['query', 'subject'] as const satisfies readonly Role[]) {
 }
 
 for (const name of ['s.fa', 's.fa.gz']) {
-  test(`${name}: a subject file that changed on the disk after a search is not searched again, nor made a database of`, async ({ page }, info) => {
+  test(`${name}: a subject file that changed on the disk after a search gives no results of a second one, nor a database`, async ({ page }, info) => {
     test.skip(name.endsWith('.gz') && !BUILD_HAS_ENGINE, 'the FakeEngine inflates no file');
     const bytes = (text: string) => (name.endsWith('.gz') ? gzipSync(text) : text);
     await openSearch(page);
     await paste(page, 'query', QUERY);
     let seconds = 0;
-    for (const [run, [edit, text]] of Object.entries(EDITS).entries()) {
+    let run = 0;
+    for (const [edit, text] of Object.entries(EDITS)) {
       await page.getByTestId('subject-files').setInputFiles(write(info, name, bytes(QUERY), (seconds += 10)));
       await settled(page, 'subject');
       await submit(page);
-      await waitStatus(page, run + 1, 'completed');
+      await waitStatus(page, (run += 1), 'completed');
       await page.getByTestId('tab-search').click();
       write(info, name, bytes(text), (seconds += 10));
+      // The search starts, and ends when its file was read.
       await submit(page);
-      await expect(message(page), edit).toHaveText(`Subject FASTA: ${CHANGED(name)}`);
+      await waitStatus(page, (run += 1), 'failed');
+      expect(await runMessage(page, run), edit).toContain(`Subject FASTA: ${CHANGED(name)}`);
+      await page.getByTestId('tab-search').click();
       await page.getByTestId('subject-source-0-make-db-button').click();
       await expect(page.getByTestId('subject-source-0-make-db-error'), edit).toHaveText(`Database not made: ${CHANGED(name)}`);
       await page.getByTestId('subject-source-0-remove').click();

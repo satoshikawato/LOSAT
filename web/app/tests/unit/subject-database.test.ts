@@ -698,7 +698,7 @@ describe('SearchDraft.subjectDatabaseInput', () => {
 describe('a FASTA file that changes on the disk after it was chosen', () => {
   const EDITS = { edited: PROTEIN.replace('MKVLAAG', 'GGGLAAG'), longer: `${PROTEIN}>p4\nMKV\n`, shorter: '>p1 first\nMKV\n' };
 
-  it.each(Object.entries(EDITS))('is not searched by a second "Run LOSAT" either (%s), and is again once it is as it was', async (_, text) => {
+  it.each(Object.entries(EDITS))('gives no results of a second "Run LOSAT" either (%s), and does again once it is as it was', async (_, text) => {
     const ctx = setup();
     const file = new DiskFile(PROTEIN, 's.fa');
     ctx.draft.setPaste('query', PROTEIN);
@@ -706,11 +706,31 @@ describe('a FASTA file that changes on the disk after it was chosen', () => {
     const built = vi.spyOn(ctx.data, 'buildRunInput');
     expect(await ctx.draft.submit()).toMatchObject({ ok: true });
     file.now = text;
-    expect(await ctx.draft.submit()).toMatchObject({ ok: false, message: `Subject FASTA: ${changedFileMessage('s.fa', 'card')}` });
+    expect(await ctx.draft.submit()).toMatchObject({ ok: true });
+    const refused = await runEnd(ctx.coordinator, lastRunId(ctx));
+    expect(refused).toMatchObject({ status: 'failed', record: { error: `Subject FASTA: ${changedFileMessage('s.fa', 'card')}` } });
+    expect('result' in refused).toBe(false);
     file.now = PROTEIN;
     expect(await ctx.draft.submit()).toMatchObject({ ok: true });
+    expect(await runEnd(ctx.coordinator, lastRunId(ctx))).toMatchObject({ status: 'completed' });
     // Its bytes are built once for the session: the later presses read the file to compare it.
     expect(built).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['with a record left out', false],
+    ['beside another file', true],
+  ])('gives no results of its first "Run LOSAT" either where records were added at its end: %s', async (_, beside) => {
+    const ctx = setup();
+    const file = new DiskFile(PROTEIN, 's.fa');
+    ctx.draft.setPaste('query', PROTEIN);
+    await subjectOf(ctx, 'blastp', beside ? [file, new File([PROTEIN], 't.fa')] : [file]);
+    if (!beside) ctx.draft.setIncluded('subject', ctx.draft.state.get().subject.sources[0]!.key, [1], false);
+    // Read in parts, which a browser cuts at the size of the choice (DiskFile).
+    vi.spyOn(file, 'arrayBuffer').mockImplementation(() => file.slice(0, file.size).arrayBuffer());
+    file.now = EDITS.longer;
+    expect(await ctx.draft.submit()).toMatchObject({ ok: true });
+    expect(await runEnd(ctx.coordinator, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: `Subject FASTA: ${changedFileMessage('s.fa', 'card')}` } });
   });
 
   it('is read again once for all the searches of a press', async () => {

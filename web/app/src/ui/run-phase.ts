@@ -37,6 +37,11 @@ export function runProgramText(run: Pick<RunView, 'snapshot' | 'record'>): strin
   return label === undefined ? `The program of the ${file}` : `${label} (${file})`;
 }
 
+/** What a search waits for whose engine has ended before its files were read again (`SearchRunView.checksFiles`), else undefined. */
+export function filesWaiting(run: AnyRunView): string | undefined {
+  return 'checksFiles' in run && run.checksFiles === true && !isTerminal(run.status) ? 'Checking that the input files have not changed' : undefined;
+}
+
 /**
  * How much of its input a tool run has read (`ToolRunView.inputRead`), beside its time. Once it has read every byte it still
  * works (makeblastdb ends its last volume and its files are kept), so the whole input is said to be read, not the run to be at 100%.

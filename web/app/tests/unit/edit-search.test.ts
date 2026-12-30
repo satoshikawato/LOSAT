@@ -3,10 +3,11 @@
 // where the form has it, and is asked for where it does not.
 import { gzipSync } from 'node:zlib';
 import { UnavailableError } from 'losat/ports';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { shellWords } from '../../src/domain/argv';
 import type { ReplaceQuestion } from '../../src/application/search-settings';
 import type { RunSnapshot } from '../../src/domain/run';
+import { DiskFile } from './support/disk-file';
 import { fasta, folderFile, settingsForm, type SettingsForm } from './support/settings-form';
 
 const Q = '>q1\nACGTACGTACGTACGTACGTACGTACGT\n';
@@ -943,6 +944,24 @@ describe('the question of Edit Search', () => {
       expect(text(again!.query.bytes)).toBe(text(of.query.bytes));
       expect(kept).toEqual([false]);
     }
+  });
+
+  it('gives the run its own query back where records were added at the end of a file with a record left out', async () => {
+    const { form } = await searched();
+    const file = new DiskFile('>q1\nACGTACGTACGTACGTACGTACGTAAAA\n>q2\nACGT\n', 'q.fasta');
+    replace(form, 'query', file);
+    await form.draft.idle();
+    const { key } = form.sources('query')[0]!;
+    form.draft.setIncluded('query', key, [1], false);
+    await form.draft.idle();
+    const [second] = await form.search();
+    // The records that the run searched are read as they were, in parts that a browser cuts at the size of the choice (DiskFile).
+    vi.spyOn(file, 'arrayBuffer').mockImplementation(() => file.slice(0, file.size).arrayBuffer());
+    file.now = `${file.now as string}>q3\nACGT\n`;
+    expect(await form.files.edit(second!)).toBe(true);
+    expect(form.sources('query').map((source) => source.key === key)).toEqual([false]);
+    const [again] = await form.search();
+    expect(again!.query.sha256).toBe(second!.query.sha256);
   });
 
   it('gives a file that the run read and that cannot be read any more back from the run', async () => {

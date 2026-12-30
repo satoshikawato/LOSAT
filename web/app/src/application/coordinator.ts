@@ -24,6 +24,7 @@ import {
   type PrintedKind,
   type ProgramId,
   runFileOption,
+  toError,
   type RunFile,
   type RunOutput,
   type SequenceKind,
@@ -222,6 +223,8 @@ export interface SearchRunView {
   readonly record: RunRecord;
   /** How much came of the engine's files that the run waits for; none once it has them. */
   readonly engineDownload?: EngineDownloadProgress | undefined;
+  /** The engine has ended, and the run waits for the reading that tells whether its files changed (`FileCheck`). */
+  readonly checksFiles?: true | undefined;
   readonly result?: ResultSetRef;
 }
 
@@ -574,6 +577,8 @@ export class Coordinator {
   private readonly madeDatabases = new Map<string, Promise<MadeDatabase>>();
   /** The releases of the saved-counts locks that each queued or running run holds (holdCounts), by run. */
   private readonly countsHolds = new Map<string, () => void>();
+  /** The readings of the files of each run that has not ended (`checkFiles`). */
+  private readonly fileChecks = new Map<string, RunFileChecks>();
   private active: string | undefined;
   /** The job that the engine started last: the active one, once the engine is loaded for it. */
   private started: string | undefined;
@@ -853,7 +858,7 @@ export class Coordinator {
 
     // The snapshots hold what the runs need: the sources made here from text and files are
     // dropped once they are read (SURVEY #15), and a request that fails caches nothing.
-    const made: Made = { sources: [], runInputs: [], taken: new Map() };
+    const made: Made = { sources: [], runInputs: [], taken: new Map(), checks: [] };
     let result: EnqueueAllResult | undefined;
     try {
       result = await this.freeze(prepared, made);
@@ -861,15 +866,19 @@ export class Coordinator {
     } finally {
       for (const sourceId of made.sources) void this.deps.data.dropSource(sourceId).catch(() => undefined);
       if (result?.ok !== true) for (const key of made.runInputs) this.runInputs.delete(key);
+      for (const check of made.checks) if (check.runs.size === 0) check.stop.abort();
     }
   }
 
   private async freeze(prepared: readonly Prepared[], made: Made): Promise<EnqueueAllResult> {
     const snapshots: RunSnapshot[] = [];
+    const checks: InputCheck[][] = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
     for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, strategy, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
       let query: InputSnapshot;
       let subject: InputSnapshot;
+      const ofRun: InputCheck[] = [];
+      checks.push(ofRun);
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
       const reader = (role: 'query' | 'subject'): FastaReader => ({ program: request.program, role, dataLoaders, parseDeflines });
       try {
@@ -879,11 +888,11 @@ export class Coordinator {
         query =
           prints !== null || request.queryFile !== undefined
             ? await this.noInput(queryName)
-            : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made);
+            : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made, ofRun);
         subject =
           prints !== null || request.database !== undefined
             ? await this.noInput(subjectName)
-            : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
+            : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made, ofRun);
       } catch (error) {
         return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: failureText(error).message };
       }
@@ -936,6 +945,7 @@ export class Coordinator {
       if (strategy !== undefined) this.strategies.set(snapshot.runId, strategy.file);
       const directory = prepared[index]!.request.files;
       if (directory !== undefined && directory.length > 0) this.runDirectories.set(snapshot.runId, directory);
+      this.checkFiles(snapshot.runId, checks[index]!);
       this.queue.push(snapshot.runId);
     }
     this.pump();
@@ -988,26 +998,28 @@ export class Coordinator {
   cancel(runId: string): void {
     const view = this.find(runId);
     if (view === undefined || isTerminal(view.status)) return;
-    const queuedIndex = this.queue.indexOf(runId);
-    if (queuedIndex >= 0) {
-      this.queue.splice(queuedIndex, 1);
-      this.conffiles.delete(runId);
-      this.strategies.delete(runId);
-      this.runDirectories.delete(runId);
-      this.toolDirectories.delete(runId);
-      this.deps.sessionFiles?.release(`run:${runId}`);
-      this.releaseCounts(runId);
-      if (isToolRun(view)) {
-        this.updateTool(runId, { status: 'cancelled', record: { ...view.record, endedAt: this.deps.now() } });
-      } else {
-        this.update(runId, { status: 'cancelled', record: { ...view.record, endedAt: this.deps.now() } });
-      }
-      return;
-    }
+    if (this.endQueued(runId, view, { status: 'cancelled' })) return;
     this.cancelRequested.add(runId);
     if (this.active === runId) this.toolAbort?.abort();
     this.deps.engine.cancel(runId);
     if (this.active === runId) this.stopActive?.(new RunCancelledError(runId));
+  }
+
+  /** Ends a run that waits for the engine; false for one that does not wait. */
+  private endQueued(runId: string, view: AnyRunView, { status, error }: { readonly status: 'cancelled' | 'failed'; readonly error?: string }): boolean {
+    const queuedIndex = this.queue.indexOf(runId);
+    if (queuedIndex < 0) return false;
+    this.queue.splice(queuedIndex, 1);
+    this.conffiles.delete(runId);
+    this.strategies.delete(runId);
+    this.runDirectories.delete(runId);
+    this.toolDirectories.delete(runId);
+    this.deps.sessionFiles?.release(`run:${runId}`);
+    this.releaseCounts(runId);
+    const ended = { endedAt: this.deps.now(), ...(error === undefined ? {} : { error }) };
+    if (isToolRun(view)) this.updateTool(runId, { status, record: { ...view.record, ...ended } });
+    else this.update(runId, { status, record: { ...view.record, ...ended } });
+    return true;
   }
 
   /**
@@ -1017,8 +1029,11 @@ export class Coordinator {
    * The runs queued behind it fail when they start, as each call of the Data worker fails at once.
    */
   private dataWorkerEnded(error: Error): void {
-    const runId = this.active;
-    if (runId === undefined) return;
+    if (this.active !== undefined) this.failActive(this.active, error);
+  }
+
+  /** Ends the active run with `error` now, and its search; it keeps no outputs. */
+  private failActive(runId: string, error: Error): void {
     // First the run's wait, so that it ends with this error rather than with the cancel of its search.
     this.stopActive?.(error);
     this.toolAbort?.abort();
@@ -1532,15 +1547,60 @@ export class Coordinator {
   }
 
   /**
-   * The run input that a search of these dataset revisions takes: the one that a run of the session took already, once their
-   * files were read again, else one built from them. Rejects with a ChangedFileError where a file is no longer the one that
-   * was read, whichever of the two it is.
+   * The run input that a search of these dataset revisions takes (`takeInput`), once their files were read. Rejects with a
+   * ChangedFileError where one is no longer the file that was read.
    */
   async runInput(revisionIds: readonly string[]): Promise<RunInput> {
+    const { input, check } = this.takeInput(revisionIds);
+    const [taken] = await Promise.all([input, check.ended]);
+    return taken;
+  }
+
+  /**
+   * The run input of these dataset revisions, the one that a run of the session took already, else one built from them; and the
+   * reading of their files that tells whether each is still the one that was read (`DataGateway.unchanged`), but for those that
+   * the building read whole. The input is a copy that no edit reaches, so a run can start before that reading ends.
+   */
+  private takeInput(revisionIds: readonly string[]): TakenInput {
+    const stop = new AbortController();
+    const read = () => this.deps.data.unchanged(revisionIds, stop.signal);
     const kept = this.runInputs.get(runInputKey(revisionIds));
-    if (kept === undefined) return this.deps.data.buildRunInput(revisionIds);
-    await this.deps.data.unchanged(revisionIds);
-    return kept;
+    const input = kept ?? this.deps.data.buildRunInput(revisionIds);
+    const ended = kept === undefined ? input.then(({ filesUnread }) => (filesUnread === true ? read() : undefined)) : read();
+    ended.catch(() => undefined);
+    return { input, check: { ended, stop, runs: new Set() } };
+  }
+
+  /**
+   * Has a run about to be queued wait for the readings of its files (`FileCheck`): `execute` keeps its results only once they
+   * have ended well, and one that finds a changed file ends the run then, whether it waits for the engine or has it.
+   */
+  private checkFiles(runId: string, uses: readonly InputCheck[]): void {
+    for (const { check } of uses) check.runs.add(runId);
+    const each = uses.map(({ role, check }) => check.ended.catch((error: unknown) => Promise.reject(inputFailure(role, error))));
+    const checks: RunFileChecks = { of: uses.map(({ check }) => check), ended: Promise.all(each).then(() => void (checks.done = true)), done: false };
+    this.fileChecks.set(runId, checks);
+    checks.ended.catch((error: Error) => {
+      const view = this.find(runId);
+      // Not a run that ended meanwhile, which let the reading go (`releaseFiles`).
+      if (view === undefined || this.fileChecks.get(runId) !== checks) return;
+      if (!this.endQueued(runId, view, { status: 'failed', error: failureSentence(error) })) this.failActive(runId, error);
+    });
+  }
+
+  /** Resolves once the files of a run whose engine has ended were read (`checkFiles`), and rejects where one has changed. */
+  private async filesChecked(runId: string): Promise<void> {
+    const checks = this.fileChecks.get(runId);
+    if (checks === undefined || checks.done) return;
+    this.update(runId, { checksFiles: true });
+    await checks.ended;
+  }
+
+  /** Lets go of the readings of a run's files as it ends; one that no other run waits for stops. */
+  private releaseFiles(runId: string): void {
+    const checks = this.fileChecks.get(runId);
+    this.fileChecks.delete(runId);
+    for (const { runs, stop } of checks?.of ?? []) if (runs.delete(runId) && runs.size === 0) stop.abort();
   }
 
   /**
@@ -1548,7 +1608,7 @@ export class Coordinator {
    * and files first become a source with a record table, which `made` lists to be dropped. The
    * run input of the same dataset revisions is built once and shared by the snapshots that
    * use it (a subject kept for many searches is held once); the revisions of text and files
-   * are never used again.
+   * are never used again. `checks` gets the reading of its files that the run waits for before it keeps its results.
    */
   private async snapshotInput(
     role: string,
@@ -1556,9 +1616,10 @@ export class Coordinator {
     name: string,
     reader: FastaReader,
     made: Made,
+    checks: InputCheck[],
   ): Promise<InputSnapshot> {
     try {
-      let runInput: Promise<RunInput>;
+      let taken: TakenInput;
       let revisionIds: readonly string[];
       let plainName: string | undefined;
       if ('dataset' in input) {
@@ -1566,12 +1627,12 @@ export class Coordinator {
         revisionIds = Object.freeze([...input.dataset.revisionIds]);
         const key = runInputKey(revisionIds);
         // One reading of the files for all requests of a press.
-        runInput = made.taken.get(key) ?? this.runInput(revisionIds);
-        made.taken.set(key, runInput);
+        taken = made.taken.get(key) ?? this.takeInput(revisionIds);
+        made.taken.set(key, taken);
         if (!this.runInputs.has(key)) {
-          this.runInputs.set(key, runInput);
+          this.runInputs.set(key, taken.input);
           made.runInputs.push(key);
-          runInput.catch(() => this.runInputs.delete(key));
+          taken.input.catch(() => this.runInputs.delete(key));
         }
       } else {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });
@@ -1581,9 +1642,11 @@ export class Coordinator {
         if (source.inflatedFrom !== undefined) plainName = source.name;
         const revision = await this.deps.data.indexSource(source.sourceId, reader);
         revisionIds = Object.freeze([revision.revisionId]);
-        runInput = this.deps.data.buildRunInput(revisionIds);
+        taken = this.takeInput(revisionIds);
       }
-      const { bytes, sha256, records, recordStarts, recordEnds, assembled } = await runInput;
+      made.checks.push(taken.check);
+      checks.push({ role, check: taken.check });
+      const { bytes, sha256, records, recordStarts, recordEnds, assembled } = await taken.input;
       // Pasted text is a file that LOSAT made, named by the run (`inputName`): the page offers it with the run (line WQA's D22, DECISIONS 44).
       const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.count, leftOut: [], leftOutCount: 0 }] : undefined;
       return Object.freeze({
@@ -1600,9 +1663,7 @@ export class Coordinator {
         ...(from === undefined ? {} : { from: Object.freeze(from) }),
       });
     } catch (error) {
-      // A part of LOSAT that could not be loaded or stopped is no fault of the input (line WQA's sweep, D1).
-      if (isUnavailable(error)) throw error;
-      throw new Error(`${role} FASTA: ${failureText(error).message}`, { cause: error });
+      throw inputFailure(role, error);
     }
   }
 
@@ -1718,15 +1779,23 @@ export class Coordinator {
         output,
         (phase) => this.onPhase(runId, phase),
         (progress) => this.update(runId, { engineDownload: progress }),
-      ).catch((error: unknown) => {
-        runFiles = runFilesOf(error);
-        outputFailed = runOutputFailedOf(error);
-        throw error;
-      });
+      ).then(
+        async (ended) => {
+          await this.filesChecked(runId);
+          return ended;
+        },
+        async (error: unknown) => {
+          // Nor does a failed run keep anything that was made of a file that changed.
+          await this.filesChecked(runId);
+          runFiles = runFilesOf(error);
+          outputFailed = runOutputFailedOf(error);
+          throw error;
+        },
+      );
       const runtime = await Promise.race([search, stopped]);
       runFiles = runtime.runFiles;
       if (stop !== undefined) throw stop;
-      this.update(runId, { status: 'finalizing' });
+      this.update(runId, { status: 'finalizing', checksFiles: undefined });
       const commit = this.deps.data.commitRun(runId).then(async (result) => ({ result, program: await this.programOfRun(snapshot, result) }));
       const { result, program } = await Promise.race([commit, stopped]).catch((error: unknown) => {
         // Results that the commit makes after the run ended are deleted, also where its answer was lost on the way.
@@ -2251,7 +2320,10 @@ export class Coordinator {
 
   private update(runId: string, change: Partial<Omit<SearchRunView, 'snapshot'>>): void {
     // A run that ends lets go of the saved counts before it is shown as ended, so that a Replace pressed then is not refused.
-    if (change.status !== undefined && isTerminal(change.status)) this.releaseCounts(runId);
+    if (change.status !== undefined && isTerminal(change.status)) {
+      this.releaseCounts(runId);
+      this.releaseFiles(runId);
+    }
     this.setRuns(
       this.state.get().runs.map((run) =>
         run.snapshot.runId === runId && !isToolRun(run)
@@ -2403,7 +2475,37 @@ interface Made {
   readonly sources: string[];
   readonly runInputs: string[];
   /** The run inputs of dataset revisions that its requests took, by their key. */
-  readonly taken: Map<string, Promise<RunInput>>;
+  readonly taken: Map<string, TakenInput>;
+  /** The readings that its requests began: one that no run came to wait for is stopped. */
+  readonly checks: FileCheck[];
+}
+
+/** The reading that tells whether the user's files of a run input are still the ones that were read, beside the runs that take it. */
+interface FileCheck {
+  /** Rejects with a ChangedFileError where one is not. */
+  readonly ended: Promise<void>;
+  readonly stop: AbortController;
+  /** The runs that wait for it and have not ended. */
+  readonly runs: Set<string>;
+}
+
+/** The reading of the files of one input of a run, whose role its error names. */
+interface InputCheck {
+  readonly role: string;
+  readonly check: FileCheck;
+}
+
+/** The readings of the files of a run (`Coordinator.checkFiles`). */
+interface RunFileChecks {
+  readonly of: readonly FileCheck[];
+  /** Resolves once all have ended well; rejects with the first that did not, as the run says it. */
+  readonly ended: Promise<void>;
+  done: boolean;
+}
+
+interface TakenInput {
+  readonly input: Promise<RunInput>;
+  readonly check: FileCheck;
 }
 
 /**
@@ -2449,6 +2551,12 @@ type Refusal = Extract<Queued, { readonly ok: false }>;
 /** Why the engine could not check the options of a request. */
 function uncheckedOptions(error: unknown): Refusal {
   return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: `The options could not be checked: ${failureText(error).message}` };
+}
+
+/** Why the input of a role cannot be searched. */
+function inputFailure(role: string, error: unknown): Error {
+  // A part of LOSAT that could not be loaded or stopped is no fault of the input (line WQA's sweep, D1).
+  return isUnavailable(error) ? toError(error) : new Error(`${role} FASTA: ${failureText(error).message}`, { cause: error });
 }
 
 /** The engine's refusal of a file that is no longer what the page read (`DirectoryFile.blocks`), said as the page says it. */

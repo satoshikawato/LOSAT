@@ -237,6 +237,8 @@ interface Source {
 
 export class DataService implements DataGateway {
   private readonly sources = new Map<string, Source>();
+  /** The last of the readings of `unchanged`, which go one after another: one block in memory, and one place of the disk. */
+  private comparing: Promise<void> = Promise.resolve();
   private readonly firstScans = new Map<string, FirstScan>();
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
@@ -388,20 +390,24 @@ export class DataService implements DataGateway {
       // A source that is the whole input was read whole for it.
       const { text, given } = this.sourceOf(parts[0]!.revision.sourceId);
       const readWholly = ranges.columns.starts.length === 1 && ranges.size === given.size && text === given;
-      const [sha256] = await Promise.all([this.deps.digest(bytes), readWholly ? undefined : this.unchanged(revisionIds)]);
       return {
         bytes,
-        sha256,
+        sha256: await this.deps.digest(bytes),
         records: includedKeys(parts.map(({ revision }) => revision)),
         ...includedPlaces(parts),
         ...(assembled ? { assembled: true } : {}),
+        ...(readWholly ? {} : { filesUnread: true }),
       };
     });
   }
 
-  async unchanged(revisionIds: readonly string[]): Promise<void> {
+  async unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<void> {
     const files = new Set(revisionIds.map((revisionId) => this.sourceOf(this.revision(revisionId).sourceId).given));
-    for (const file of files) await file.unchanged();
+    const turn = this.comparing.then(async () => {
+      for (const file of files) await file.unchanged(signal);
+    });
+    this.comparing = turn.catch(() => undefined);
+    return turn;
   }
 
   async fileAsRead(file: File, sourceId?: string): Promise<FileBlocks> {

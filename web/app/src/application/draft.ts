@@ -465,7 +465,7 @@ export interface DraftDeps {
   readonly engine: Pick<EngineGateway, 'describe' | 'start' | 'validate' | 'prepare'>;
   readonly data: Pick<
     DataGateway,
-    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'previewFile' | 'dropSource' | 'buildRunInput' | 'fileAsRead'
+    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'previewFile' | 'dropSource' | 'buildRunInput' | 'unchanged' | 'fileAsRead'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
   /** The run input that a search of these dataset revisions takes (`Coordinator.runInput`). */
@@ -2008,7 +2008,10 @@ export class SearchDraft {
     if (input.bytes.length < size || input.bytes.length >= size + searched.length) return false;
     const held = await ifReadable(async () => {
       const revisionIds = await Promise.all(searched.map((source) => this.revisionFor(source)));
-      return (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256;
+      const { sha256, filesUnread } = await this.deps.data.buildRunInput(revisionIds);
+      if (sha256 !== input.sha256) return false;
+      if (filesUnread === true) await this.deps.data.unchanged(revisionIds);
+      return true;
     });
     return held === true;
   }

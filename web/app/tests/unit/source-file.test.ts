@@ -78,22 +78,48 @@ describe('the pieces that a check reads of a chosen file', () => {
     return texts;
   };
 
-  it('are as many whole blocks as a piece holds, each read once, and no more than the ranges need', async () => {
+  it('are as many whole blocks as half of what may be held, each read once, and no more than the ranges need', async () => {
     const { reads, source } = reading(TEN);
-    expect(await taken(source.pieces([[0, 10]], 5))).toEqual(['ACGT', 'ACGT', 'AC']);
+    expect(await taken(source.pieces([[0, 10]], 10))).toEqual(['ACGT', 'ACGT', 'AC']);
     expect(reads.splice(0)).toEqual([[0, 4], [4, 8], [8, 10]]);
     // Ranges in the block read last are given from it, and a range ends the reading at its last block.
-    expect(await taken(source.pieces([[1, 2], [2, 3], [3, 4], [7, 9]], 5))).toEqual(['C', 'G', 'T', 'TA']);
+    expect(await taken(source.pieces([[1, 2], [2, 3], [3, 4], [7, 9]], 10))).toEqual(['C', 'G', 'T', 'TA']);
     expect(reads.splice(0)).toEqual([[0, 2], [2, 4], [6, 10]]);
     // A piece smaller than a block is a block.
     expect(await taken(source.pieces([[0, 3]], 1))).toEqual(['AC', 'G']);
+  });
+
+  it('are read one ahead of the one given, and no further', async () => {
+    const { reads, source } = reading(TEN);
+    const pieces = source.pieces([[0, 10]], 4);
+    expect(reads).toEqual([]);
+    for (const read of [2, 3, 4, 5, 5]) {
+      expect((await pieces.next()).done).toBe(false);
+      expect(reads).toHaveLength(read);
+    }
+    expect((await pieces.next()).done).toBe(true);
+  });
+
+  it('give the error of the piece read ahead in its turn, and to nobody where the reader ends before it', async () => {
+    const { file, source } = reading(TEN);
+    await taken(source.blocks());
+    file.now = 'ACGTACGAAC';
+    const pieces = source.pieces([[4, 10]], 4);
+    expect(decoder.decode((await pieces.next()).value as Uint8Array)).toBe('AC');
+    // The error is there before it is asked for: no rejection is left unhandled (Vitest would end with it).
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await expect(pieces.next()).rejects.toBeInstanceOf(ChangedFileError);
+    const left = source.pieces([[4, 10]], 4);
+    await left.next();
+    await left.return(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 5));
   });
 
   it('end with the changed file where any block of a piece is not the one that was read first', async () => {
     const { file, source } = reading(TEN);
     expect(await taken(source.blocks())).toHaveLength(5);
     file.now = 'ACGTACGAAC';
-    const pieces = source.pieces([[0, 10]], 4);
+    const pieces = source.pieces([[0, 10]], 8);
     expect(decoder.decode((await pieces.next()).value as Uint8Array)).toBe('ACGT');
     // The changed block is of the second piece, which is not given.
     await expect(pieces.next()).rejects.toBeInstanceOf(ChangedFileError);

@@ -243,9 +243,10 @@ interface CommittedToolRun {
 const TOOL_FILE_KEY = /^file:(\d+)$/;
 
 /**
- * The most bytes of an input that its check reads at once: 64 MiB. Each read of a Blob has a cost of its own, whatever its
- * length: in Chromium, an input of 320 MB read one piece after another took about 1.4 times as long as one read of it in
- * pieces of 8 MiB, and no longer in pieces of 64 MiB (line WPUB-BIGFA, 2026-12-26).
+ * The most bytes of an input that its check holds at once: 64 MiB, half of them being checked and half being read. Each read
+ * of a Blob has a cost of its own, whatever its length: in Chromium, an input of 320 MB read one piece after another took
+ * about 1.4 times as long as one read of it in pieces of 8 MiB, and no longer in pieces of 64 MiB (line WPUB-BIGFA,
+ * 2026-12-26).
  */
 const CHECK_PIECE_BYTES = 64 * 1024 * 1024;
 

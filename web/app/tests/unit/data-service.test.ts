@@ -1583,8 +1583,8 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     };
     const add = (parts: BlobPart[], name = 'x.fa', excluded: readonly number[] = []) => addFile(new File(parts, name), excluded);
     /**
-     * Checks the revisions, and tells that the pieces held exactly the bytes of their run input, none longer than PIECE, each
-     * from a block read when it was taken or just before, or the line end put between two inputs.
+     * Checks the revisions, and tells that the pieces held exactly the bytes of their run input, none longer than PIECE, and that
+     * when one was given at most one block after it was read.
      */
     const check = async (ids: readonly string[], reader = NUCLEOTIDE) => {
       const { bytes } = await data.buildRunInput(ids);
@@ -1594,17 +1594,11 @@ describe('DataService checkInput: the run input in pieces read from its sources'
       expect(new Uint8Array(Buffer.concat(pieces))).toEqual(bytes);
       expect(pieces.every((piece) => piece.length > 0 && piece.length <= PIECE)).toBe(true);
       expect(size).toBeGreaterThanOrEqual(bytes.length);
-      for (const [i, piece] of pieces.entries()) {
-        const made = readsAt[i]! - (i === 0 ? 0 : readsAt[i - 1]!);
-        const [, start, end] = reads[readsAt[i]! - 1] ?? [undefined, 0, 0];
-        if (made === 0) {
-          // A line end between two inputs, or the next range in the block that was read last.
-          if (!['\n', '\r'].includes(decoder.decode(piece))) expect(piece.length + pieces[i - 1]!.length).toBeLessThanOrEqual(end - start);
-        } else {
-          expect(made).toBe(1);
-          expect(start % PIECE).toBe(0);
-          expect(end - start).toBeGreaterThanOrEqual(piece.length);
-        }
+      // A piece is of one block at most: that one, those before it and the one after it.
+      for (const [i, made] of readsAt.entries()) expect(made).toBeLessThanOrEqual(i + 2);
+      for (const [, start, end] of reads) {
+        expect(start % PIECE).toBe(0);
+        expect(end - start).toBeLessThanOrEqual(PIECE);
       }
       expect(reads).toHaveLength(readsAt.at(-1)!);
       return { bytes, pieces, size, readsAt };
@@ -1635,14 +1629,14 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     };
   }
 
-  it('gives the check, for either role, pieces read from the source one at a time, as it takes them', async () => {
+  it('gives the check, for either role, pieces read from the source as it takes them, one ahead of it', async () => {
     const { add, check, given, reads, data } = checking();
     const { revisionId } = await add([THREE]);
     for (const reader of [NUCLEOTIDE, SUBJECT]) {
       const { pieces, size, readsAt } = await check([revisionId], reader);
       expect(size).toBe(THREE.length);
       expect(pieces).toHaveLength(Math.ceil(THREE.length / PIECE));
-      expect(readsAt).toEqual(pieces.map((_, i) => i + 1));
+      expect(readsAt).toEqual(pieces.map((_, i) => Math.min(i + 2, pieces.length)));
       expect(reads.map(([, start, end]) => [start, end])).toEqual(pieces.map((_, i) => [i * PIECE, Math.min(THREE.length, (i + 1) * PIECE)]));
     }
     // The check is given the reader that it was asked for.
@@ -1651,7 +1645,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
     expect(given.pop()!.reader).toBe(SUBJECT);
   });
 
-  it('reads an input of up to 64 MiB with one read: each read of a Blob has a cost of its own', async () => {
+  it('reads an input of up to 32 MiB with one read: each read of a Blob has a cost of its own', async () => {
     const { add, data, given, reads } = checking({}, {});
     const MIB = 1024 * 1024;
     const { revisionId } = await add(['>a\n', new Uint8Array(9 * MIB).fill(65)]);

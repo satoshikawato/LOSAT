@@ -40,6 +40,7 @@ use crate::blastinput::seq_range::{
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
 use crate::report::pairwise::SumN;
+use crate::report::query_warnings::{MessageSeverity, SearchMessage};
 use crate::report::subject_scores::SubjectScores;
 use crate::report::PairwiseHit;
 use crate::utils::stop::{self, Stop};
@@ -104,12 +105,12 @@ pub struct HspRecord {
     /// rounds of each query follow one another, as the reports write them.
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
-    /// `-query_loc`, a query record that NCBI skips because its interval starts past its end
-    /// keeps its place). In psiblast's PHI-BLAST round (`occurrence`), the query whose result
-    /// holds the HSP, as NCBI's reports name it: the first record of the query's batch, where
-    /// records without residues before the query join its batch (NCBI's `Query=` of a record
-    /// without residues, `Length=0`, heads the results of the next query's search); `query_id`
-    /// and `query_length` are that record's, and `rank` counts its HSPs.
+    /// `-query_loc`, a query record that NCBI skips because it ends two letters or more before the
+    /// interval starts keeps its place). In psiblast's PHI-BLAST round (`occurrence`), the query
+    /// whose result holds the HSP, as NCBI's reports name it: the first record of the query's
+    /// batch, where records without residues before the query join its batch (NCBI's `Query=` of a
+    /// record without residues, `Length=0`, heads the results of the next query's search);
+    /// `query_id` and `query_length` are that record's, and `rank` counts its HSPs.
     pub q_idx: usize,
     /// 0-based index of the subject record in the inputs; for a database
     /// (`Inputs::database`), the sequence's OID (the `n` of `gnl|BL_ORD_ID|n`).
@@ -284,6 +285,29 @@ pub struct QueryRounds {
     pub converged: bool,
 }
 
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:212-249
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+/// A message that the search keeps with one query's result (NCBI's `TQueryMessages`): why the
+/// query was not searched, or what the search changed for it.
+///
+/// The command line writes the messages of a query as one warning, `Warning: [PROGRAM] ID TITLE: `
+/// and each text with a space after it, and outfmt 5 and 13 to 16 show the same texts for the
+/// query. A structured report writes no such warning; the messages are here all the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct QueryMessage {
+    /// 0-based index of the query record in the inputs, as `HspRecord::q_idx`.
+    pub q_idx: usize,
+    /// psiblast's round whose result has the message, as `HspRecord::round`: a query has its
+    /// messages again in each round. 1 in a search without rounds.
+    pub round: u32,
+    /// The severity of the message: `MessageSeverity::Warning` in every result of LOSAT, as NCBI
+    /// ends the search at an error, or LOSAT refuses it.
+    pub severity: MessageSeverity,
+    /// The text of the message, in the words of LOSAT's warning, without the query's id.
+    pub text: String,
+}
+
 /// What `run_collect` gathers from a search.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -293,14 +317,38 @@ pub struct Outcome {
     /// The HSPs of the final hit list. Their places in the reports are in `Report::spans`.
     pub hsps: Vec<HspRecord>,
     /// One entry per query record of the inputs, in their order (`HspRecord::q_idx`). `None` for
-    /// a query that has no statistics: no valid context (no residues, all `N` or all `X`), or
-    /// not searched (its `-query_loc` interval starts past its end, or NCBI searches no query of
-    /// its batch). With psiblast's rounds, round 1's (`rounds`). The statistics are those of the
-    /// search that `hsps` come from (`QueryStats`).
+    /// a query that has no statistics: no valid context (no residues, all `N` or all `X`, masked
+    /// whole with `-soft_masking false`, or a translated query shorter than 3 letters), or not
+    /// searched (it ends two letters or more before its `-query_loc` interval starts, or NCBI
+    /// searches no query of its batch). With psiblast's rounds, round 1's (`rounds`). The
+    /// statistics are those of the search that `hsps` come from (`QueryStats`).
     pub query_stats: Vec<Option<QueryStats>>,
     /// One entry per query record of the inputs, in their order: the statistics of each of its
     /// rounds and whether they converged.
     pub rounds: Vec<QueryRounds>,
+    /// The search messages of the queries, by `QueryMessage::q_idx` and `QueryMessage::round`,
+    /// those of one query and round in the order of its warning (`Outcome::messages_of` gives
+    /// them); from the search that `hsps` come from, whichever formats were asked for. A call of
+    /// outfmt 5 alone can have others: with a database and `-parse_deflines`, its search reads a
+    /// query of an earlier query batch's id by that earlier record ([`run_collect`]). One text can
+    /// stand twice in a query's list, as in its warning: that of a query read past the end of an
+    /// earlier query of the same id, before and after the message of `-matrix IDENTITY`. A warning
+    /// that belongs to no query (of the reader, an option or the database) is in `diagnostics`
+    /// only.
+    ///
+    /// With `query_stats` they tell a query that was not searched from one searched without a hit:
+    /// the first has no statistics, and its message, where NCBI has one, says why; the second has
+    /// statistics. A message alone does not tell it, as a query that was searched can have one too
+    /// (an `O` that the search replaced by `X`). Two cases of a completed search have neither
+    /// statistics nor a message, as NCBI has no message for them: a translated query without a
+    /// valid frame (all `N`, shorter than 3 letters, or masked whole) in a query batch that has a
+    /// query to search, and a query that ends two letters or more before its `-query_loc` interval
+    /// starts.
+    ///
+    /// The pattern round of a `-phi_pattern` search writes its queries' messages in the report
+    /// (outfmt 0 to 4, 6, 7, 10), not in `diagnostics`; its later rounds (`-num_iterations`) write
+    /// them there, as any search. They are here in each round.
+    pub query_messages: Vec<QueryMessage>,
     /// What the command line writes to its standard error for the search: the warnings of the
     /// reader and of the search, each once. Empty for a search without warnings.
     pub diagnostics: Vec<u8>,
@@ -488,6 +536,10 @@ impl FormatObserver for RangeRecorder {
 
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
         self.parts.query_stats(q_idx, stats);
+    }
+
+    fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
+        self.parts.search_messages(q_idx, messages);
     }
 
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, _listed: bool) {
@@ -2101,24 +2153,24 @@ pub(super) fn records(
 }
 
 /// Runs the search and gathers the report of each requested `-outfmt` value, the HSP records,
-/// the statistics of each query and the diagnostics.
+/// the statistics and the search messages of each query and the diagnostics.
 ///
 /// Each report is what the command line writes to `-out` for that `-outfmt` alone: the formats
 /// are grouped by hit list size and by the cut of the hit lists (`search_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
-/// (rpsblast's 11) with other formats, may search twice. The HSP records and the statistics
-/// are those of the first search (that of the first format above 4 where `-num_descriptions` or
-/// `-num_alignments` is given and the call has one, else the first requested format's), with their
-/// rows and sections in the reports of that search; the reports of another search give them no
-/// span. A search whose outfmt 5 and formats of one query batch's scope read a later batch's
-/// repeat of an earlier query apart (`ReportOutputs::search_spans_apart`) gives the records of the
-/// latter formats, whose rows they mark, with the statistics of that search. The diagnostics are
-/// the first search's: the command line's standard error for its first format (the first format
-/// above 4 where `-num_descriptions` or `-num_alignments` is given and the call has one, the first
-/// requested format otherwise), which holds the warnings the command line writes once for the
-/// run; then the posts of the `-html` reports of the later searches (their reads of NCBI's
-/// formatter registries), which only their search writes. Each `-html` report posts what the
-/// command line's run of its format alone posts.
+/// (rpsblast's 11) with other formats, may search twice. The HSP records, the statistics and the
+/// search messages are those of the first search (that of the first format above 4 where
+/// `-num_descriptions` or `-num_alignments` is given and the call has one, else the first requested
+/// format's), with their rows and sections in the reports of that search; the reports of another
+/// search give them no span. A search whose outfmt 5 and formats of one query batch's scope read a
+/// later batch's repeat of an earlier query apart (`ReportOutputs::search_spans_apart`) gives the
+/// records of the latter formats, whose rows they mark, with the statistics and the messages of
+/// that search. The diagnostics are the first search's: the command line's standard error for its
+/// first format (the first format above 4 where `-num_descriptions` or `-num_alignments` is given
+/// and the call has one, the first requested format otherwise), which holds the warnings the
+/// command line writes once for the run; then the posts of the `-html` reports of the later
+/// searches (their reads of NCBI's formatter registries), which only their search writes. Each
+/// `-html` report posts what the command line's run of its format alone posts.
 ///
 /// Any failure fails the call with the command line's message of one format alone: that of the
 /// first format, in the call's order, that fails alone (`call_steps`). One limit: some errors of
@@ -2164,6 +2216,11 @@ pub struct Failed {
     /// What the call wrote to its standard error before the error, as `Outcome::diagnostics`;
     /// the error's own text is not in it.
     pub diagnostics: Vec<u8>,
+    /// The search messages of the queries that the call's first search had given before the error,
+    /// as `Outcome::query_messages`: none where that search did not come to its queries' results,
+    /// and none of [`run_batches_written`](super::run_batches_written), which fails before a
+    /// search.
+    pub query_messages: Vec<QueryMessage>,
 }
 
 impl From<Failed> for Error {
@@ -2213,6 +2270,10 @@ pub fn run_collect_written(
                 subject_headings: Vec::new(),
             })
             .collect();
+        let query_messages = searched.first_mut().map_or_else(Vec::new, |first| {
+            let ordinals = first.ordinals.as_deref();
+            first.recorder.parts.take_messages(ordinals)
+        });
         for (group, done) in groups.iter().zip(searched) {
             for (&position, writer) in group.iter().zip(done.writers) {
                 reports[position].bytes = writer.bytes;
@@ -2222,6 +2283,7 @@ pub fn run_collect_written(
             error,
             reports,
             diagnostics,
+            query_messages,
         }
     })
 }
@@ -2258,6 +2320,7 @@ fn collect(
                 };
                 inputs.query_count()
             ],
+            query_messages: Vec::new(),
             diagnostics: std::mem::take(diagnostics),
             subject_rows: Vec::new(),
         });
@@ -2409,7 +2472,10 @@ fn collect(
         }
         held.map_or(Ok(()), |(_, error)| Err(log.failed(&error)))
     })?;
-    // The records, statistics and rounds of the first search.
+    // The end of the run's posts to the file of `-logfile` before the records take the search's
+    // parts and the reports the writers' bytes, which its error keeps (`run_collect_written`).
+    log.end()?;
+    // The records, statistics, rounds and messages of the first search.
     let (finished, subject_rows) = match searched.first_mut() {
         Some(first) => std::mem::replace(&mut first.recorder.parts, Parts::new(false))
             .finish_with_rows(
@@ -2427,9 +2493,6 @@ fn collect(
             .finish_with_rows(search.program(), inputs, Vec::new(), None, None, 0)
             .expect("no hit list"),
     };
-    // The end of the run's posts to the file of `-logfile` before the reports take the writers'
-    // bytes, which its error keeps (`run_collect_written`).
-    log.end()?;
     let hsps = finished.hsps;
     let mut reports: Vec<Option<Report>> = (0..formats.len()).map(|_| None).collect();
     for (ordinal, (group, done)) in groups.iter().zip(searched.iter_mut()).enumerate() {
@@ -2461,6 +2524,7 @@ fn collect(
         hsps,
         query_stats: finished.query_stats,
         rounds: finished.rounds,
+        query_messages: finished.query_messages,
         diagnostics: std::mem::take(diagnostics),
         subject_rows,
     })

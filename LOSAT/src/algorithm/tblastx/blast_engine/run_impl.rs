@@ -6079,39 +6079,12 @@ fn run_batch_loop(
             }
             return Err(crate::report::blast_xml::matrix::unsupported_score_matrix());
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2815-2821
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:197-201,221
-        // The warnings of a query come with its report (`PrintOneResultSet`), before its
-        // preamble (`QueryWarnings`), the messages of its result (`blast_xml::query_messages`):
-        // those of its set-up, and the message of a batch that is not searched.
-        if result_warnings || keeps_later {
-            let scopes = query_scopes.borrow();
-            for (offset, query) in batch_queries.iter().enumerate() {
-                let index = start + offset;
-                let repeat = QueryScopes::repeat(scopes.as_ref(), index);
-                if batch.searched
-                    && !reports.filtered_empty
-                    && !query.seq().is_empty()
-                    && repeat.is_none()
-                {
-                    continue;
-                }
-                let messages = super::super::blast_xml::query_messages(
-                    query,
-                    repeat,
-                    batch.searched,
-                    reports.filtered_empty,
-                );
-                let text = crate::report::query_warnings::query_warning(
-                    reports.args.app().ncbi_name(),
-                    reports.args.first_query_ordinal + input.ordinal(index),
-                    query,
-                    &messages,
-                );
-                warnings[index].query_result_lines(&text, result_warnings, keeps_later);
-            }
-        }
+        reports.warn_batch_queries(
+            (batch_queries, start, batch.searched),
+            (result_warnings, keeps_later),
+            outputs,
+            &mut warnings,
+        );
         // The texts of the first format's fetches one by one are its own, as its result
         // warnings (`Posts::first_format`).
         for (offset, messages) in query_fetches.into_iter().enumerate() {
@@ -6302,6 +6275,62 @@ struct BatchReports<'a> {
 }
 
 impl BatchReports<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2815-2821
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:197-201,221
+    /// Adds the warnings of each query of the batch `queries`, whose first is the run's searched
+    /// query `start`, to the query's posts (`warnings`, the run's), and hands its messages to the
+    /// caller's observer (`FormatObserver::search_messages`), whichever formats the call writes.
+    /// The warnings of a query come with its report (`PrintOneResultSet`), before its preamble
+    /// (`QueryWarnings`), the messages of its result (`blast_xml::query_messages`): those of its
+    /// set-up, and the message of a batch that is not searched (`searched`).
+    fn warn_batch_queries(
+        &self,
+        (queries, start, searched): (&[FastaRecord], usize, bool),
+        (result_warnings, keeps_later): (bool, bool),
+        outputs: &mut ReportOutputs<'_>,
+        warnings: &mut [Posts],
+    ) {
+        if !result_warnings && !keeps_later && outputs.observer.is_none() {
+            return;
+        }
+        let scopes = self.query_scopes.borrow();
+        for (offset, query) in queries.iter().enumerate() {
+            let index = start + offset;
+            let repeat = QueryScopes::repeat(scopes.as_ref(), index);
+            let messages = match searched
+                && !self.filtered_empty
+                && !query.seq().is_empty()
+                && repeat.is_none()
+            {
+                true => Vec::new(),
+                false => super::super::blast_xml::query_messages(
+                    query,
+                    repeat,
+                    searched,
+                    self.filtered_empty,
+                ),
+            };
+            // The query's index among the searched queries of the run, as `query_stats`'.
+            if let Some(observer) = outputs.observer.as_deref_mut() {
+                observer.search_messages(
+                    index,
+                    crate::report::query_warnings::search_messages(&messages),
+                );
+            }
+            if messages.is_empty() || !(result_warnings || keeps_later) {
+                continue;
+            }
+            let text = crate::report::query_warnings::query_warning(
+                self.args.app().ncbi_name(),
+                self.args.first_query_ordinal + self.query_runs.input.ordinal(index),
+                query,
+                &messages,
+            );
+            warnings[index].query_result_lines(&text, result_warnings, keeps_later);
+        }
+    }
+
     /// LOSAT's refusal of the batch of the searched queries `span`, whose reported hits are
     /// `ordered`, where a later format of `formats` stops at its prefetch and the first goes on
     /// (`database::refuse_later_stop`); `scope` makes the batch's query records.

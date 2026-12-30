@@ -1574,6 +1574,23 @@ pub trait FormatObserver {
     /// outfmt 5 may show others.
     fn query_stats(&mut self, _q_idx: usize, _stats: XmlStats) {}
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+    // NCBI keeps the search messages of each query with its result (`CSearchResults::m_Errors`).
+    /// The search messages of query `q_idx` (counted as `query_stats`'), in the order and the
+    /// words of the query's warning, whichever formats were asked for and whether or not one
+    /// writes that warning; an empty list for a query without messages. The call comes once per
+    /// query of a call, as `query_stats`', so that the events of two searches of a call count alike
+    /// (`api::alone`), but for a search that throws before its queries' results, which gives none.
+    /// It comes before the query's reports are written, and only with an observer. Where a call
+    /// searches the formats of outfmt 5's scope apart (`ReportOutputs::search_spans_apart`), they
+    /// are those of the search whose events the observer gets, as `query_stats`.
+    fn search_messages(
+        &mut self,
+        _q_idx: usize,
+        _messages: Vec<crate::report::query_warnings::SearchMessage>,
+    ) {
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
     // What NCBI writes before this loop is written once for the run; a call of `run_local`
     // per query batch writes it again, and this event tells where it ends.
@@ -1641,9 +1658,10 @@ pub trait FormatObserver {
     // round driver makes one search call per round of a query (`blastp::blast_engine::psi_round`).
     /// psiblast's round driver starts round `round` (1-based, NCBI's `GetIterationNumber`) of the
     /// searched query `query` (the index that `Hit::q_idx` counts in a search without rounds):
-    /// the next hit list (`ReportOutputs::hits`), its HSP events, `query_stats` (whose `q_idx` is
-    /// 0, the round's only query) and `database_subjects` belong to that round, and its HSP
-    /// numbers start again at 0. A search without rounds never calls it.
+    /// the next hit list (`ReportOutputs::hits`), its HSP events, `query_stats` and
+    /// `search_messages` (whose `q_idx` is 0, the round's only query) and `database_subjects`
+    /// belong to that round, and its HSP numbers start again at 0. A search without rounds never
+    /// calls it.
     fn round_begin(&mut self, _query: usize, _round: u32) {}
 
     /// The search's `nth` round (from 0: the `nth` call of `round_begin`) begins again: the run

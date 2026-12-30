@@ -949,10 +949,8 @@ fn pssm_redo_sw(
 /// local id, DECISIONS 12 of line PS; a FASTA query's later rounds keep its query factory, whose
 /// Seq-loc id is the record's Seq-align id: the `warning_id` that `-parse_deflines` read, `P69905`
 /// of `sp|P69905.2|`) and the title of `CBlastQuerySourceBioseqSet`
-/// (`PsiSearch::warning_title`; a FASTA query's later rounds keep the record's title), and its
-/// messages add those of
-/// `PsiBlastSetupScoreBlock` (`PsiSearch::setup_messages`), which NCBI keeps with the query's
-/// others (sorted, `report::query_warnings::sorted_query_messages`).
+/// (`PsiSearch::warning_title`; a FASTA query's later rounds keep the record's title). Its
+/// `messages` hold those of `PsiBlastSetupScoreBlock` (`report_prep::result_messages`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:188-193
 #[cold]
@@ -963,8 +961,6 @@ pub(super) fn pssm_query_warning(
     record: &FastaRecord,
     messages: &[String],
 ) -> Vec<u8> {
-    let mut all = messages.to_vec();
-    all.extend(psi.setup_messages.iter().cloned());
     let title = match psi.warning_title.as_deref() {
         Some(title) => std::borrow::Cow::Borrowed(title),
         None => crate::blastinput::fasta_reader::InputRecord::title_bytes(record),
@@ -973,6 +969,6 @@ pub(super) fn pssm_query_warning(
         program,
         record.warning_id(),
         &title,
-        &all,
+        messages,
     )
 }

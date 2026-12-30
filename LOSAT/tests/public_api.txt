@@ -28,6 +28,25 @@ impl core::marker::Unpin for losat::api::Error
 impl core::marker::UnsafeUnpin for losat::api::Error
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Error
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Error
+#[non_exhaustive] pub enum losat::api::MessageSeverity
+pub losat::api::MessageSeverity::Error
+pub losat::api::MessageSeverity::Warning
+impl core::clone::Clone for losat::api::MessageSeverity
+pub fn losat::api::MessageSeverity::clone(&self) -> losat::api::MessageSeverity
+impl core::cmp::Eq for losat::api::MessageSeverity
+impl core::cmp::PartialEq for losat::api::MessageSeverity
+pub fn losat::api::MessageSeverity::eq(&self, &losat::api::MessageSeverity) -> bool
+impl core::fmt::Debug for losat::api::MessageSeverity
+pub fn losat::api::MessageSeverity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for losat::api::MessageSeverity
+impl core::marker::StructuralPartialEq for losat::api::MessageSeverity
+impl core::marker::Freeze for losat::api::MessageSeverity
+impl core::marker::Send for losat::api::MessageSeverity
+impl core::marker::Sync for losat::api::MessageSeverity
+impl core::marker::Unpin for losat::api::MessageSeverity
+impl core::marker::UnsafeUnpin for losat::api::MessageSeverity
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::MessageSeverity
+impl core::panic::unwind_safe::UnwindSafe for losat::api::MessageSeverity
 #[non_exhaustive] pub enum losat::api::Program
 pub losat::api::Program::Blastn
 pub losat::api::Program::Blastp
@@ -154,9 +173,11 @@ impl core::panic::unwind_safe::UnwindSafe for losat::api::ValueKind
 pub losat::api::Batch::diagnostics: alloc::vec::Vec<u8>
 pub losat::api::Batch::hsps: alloc::vec::Vec<losat::api::HspRecord>
 pub losat::api::Batch::query_indices: core::ops::range::Range<usize>
+pub losat::api::Batch::query_messages: alloc::vec::Vec<losat::api::QueryMessage>
 pub losat::api::Batch::query_stats: alloc::vec::Vec<core::option::Option<losat::api::QueryStats>>
 pub losat::api::Batch::rounds: alloc::vec::Vec<losat::api::QueryRounds>
 impl losat::api::Batch
+pub fn losat::api::Batch::messages_of(&self, &losat::api::QueryHits<'_>) -> &[losat::api::QueryMessage]
 pub fn losat::api::Batch::queries(&self) -> impl core::iter::traits::iterator::Iterator<Item = losat::api::QueryHits<'_>> + '_
 pub fn losat::api::Batch::subject_row(&self, &losat::api::SubjectHits<'_>) -> core::option::Option<&losat::api::TableRow>
 impl core::clone::Clone for losat::api::Batch
@@ -176,6 +197,7 @@ impl core::panic::unwind_safe::UnwindSafe for losat::api::Batch
 pub struct losat::api::Batches<'a>
 impl losat::api::Batches<'_>
 pub fn losat::api::Batches<'_>::failed_diagnostics(&self) -> &[u8]
+pub fn losat::api::Batches<'_>::failed_query_messages(&self) -> &[losat::api::QueryMessage]
 pub fn losat::api::Batches<'_>::query_count(&self) -> usize
 impl core::iter::traits::iterator::Iterator for losat::api::Batches<'_>
 pub type losat::api::Batches<'_>::Item = core::result::Result<losat::api::Batch, losat::api::Error>
@@ -210,6 +232,7 @@ impl core::panic::unwind_safe::UnwindSafe for losat::api::Description
 #[non_exhaustive] pub struct losat::api::Failed
 pub losat::api::Failed::diagnostics: alloc::vec::Vec<u8>
 pub losat::api::Failed::error: losat::api::Error
+pub losat::api::Failed::query_messages: alloc::vec::Vec<losat::api::QueryMessage>
 pub losat::api::Failed::reports: alloc::vec::Vec<losat::api::Report>
 impl core::clone::Clone for losat::api::Failed
 pub fn losat::api::Failed::clone(&self) -> losat::api::Failed
@@ -413,10 +436,12 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for losat::api::Inputs<'a>
 #[non_exhaustive] pub struct losat::api::Outcome
 pub losat::api::Outcome::diagnostics: alloc::vec::Vec<u8>
 pub losat::api::Outcome::hsps: alloc::vec::Vec<losat::api::HspRecord>
+pub losat::api::Outcome::query_messages: alloc::vec::Vec<losat::api::QueryMessage>
 pub losat::api::Outcome::query_stats: alloc::vec::Vec<core::option::Option<losat::api::QueryStats>>
 pub losat::api::Outcome::reports: alloc::vec::Vec<losat::api::Report>
 pub losat::api::Outcome::rounds: alloc::vec::Vec<losat::api::QueryRounds>
 impl losat::api::Outcome
+pub fn losat::api::Outcome::messages_of(&self, &losat::api::QueryHits<'_>) -> &[losat::api::QueryMessage]
 pub fn losat::api::Outcome::queries(&self) -> impl core::iter::traits::iterator::Iterator<Item = losat::api::QueryHits<'_>> + '_
 pub fn losat::api::Outcome::query(&self, usize) -> core::option::Option<losat::api::QueryHits<'_>>
 pub fn losat::api::Outcome::subject_row(&self, &losat::api::SubjectHits<'_>) -> core::option::Option<&losat::api::TableRow>
@@ -522,6 +547,26 @@ impl<'a> core::marker::Unpin for losat::api::QueryHits<'a>
 impl<'a> core::marker::UnsafeUnpin for losat::api::QueryHits<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for losat::api::QueryHits<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for losat::api::QueryHits<'a>
+#[non_exhaustive] pub struct losat::api::QueryMessage
+pub losat::api::QueryMessage::q_idx: usize
+pub losat::api::QueryMessage::round: u32
+pub losat::api::QueryMessage::severity: losat::api::MessageSeverity
+pub losat::api::QueryMessage::text: alloc::string::String
+impl core::clone::Clone for losat::api::QueryMessage
+pub fn losat::api::QueryMessage::clone(&self) -> losat::api::QueryMessage
+impl core::cmp::Eq for losat::api::QueryMessage
+impl core::cmp::PartialEq for losat::api::QueryMessage
+pub fn losat::api::QueryMessage::eq(&self, &losat::api::QueryMessage) -> bool
+impl core::fmt::Debug for losat::api::QueryMessage
+pub fn losat::api::QueryMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for losat::api::QueryMessage
+impl core::marker::Freeze for losat::api::QueryMessage
+impl core::marker::Send for losat::api::QueryMessage
+impl core::marker::Sync for losat::api::QueryMessage
+impl core::marker::Unpin for losat::api::QueryMessage
+impl core::marker::UnsafeUnpin for losat::api::QueryMessage
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::QueryMessage
+impl core::panic::unwind_safe::UnwindSafe for losat::api::QueryMessage
 #[non_exhaustive] pub struct losat::api::QueryRounds
 pub losat::api::QueryRounds::converged: bool
 pub losat::api::QueryRounds::stats: alloc::vec::Vec<core::option::Option<losat::api::QueryStats>>

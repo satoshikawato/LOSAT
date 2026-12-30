@@ -1796,7 +1796,7 @@ describe('DataService checkInput: the run input in pieces read from its sources'
   }
 
   // Each check holds about twice its input in an engine of its own: two inputs of 1.2 GB given together filled 4.8 GB.
-  it('checks the inputs larger than one piece one after another, in the order asked, also after one that failed; a smaller input waits for none', async () => {
+  it('checks the inputs larger than what a check holds at once one after another, in the order asked, also after one that failed; a smaller input waits for none', async () => {
     const { log, ask, end, until } = await queued(['>a\nACGT\n', '>b\nACGT\n', '>c\nACGT\n', '>d\n']);
     const failed = new Error('the check of a failed');
     const [a, b, c] = [ask('a'), ask('b'), ask('c')];

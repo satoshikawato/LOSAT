@@ -77,11 +77,10 @@ export class SourceFile {
     };
     for (let next = begin(); next !== undefined; ) {
       const { reading } = next;
-      let held: Uint8Array | undefined = await next.bytes;
+      const held = await next.bytes;
       next = begin();
       const heldFrom = reading.first * this.blockBytes;
       for (const [from, to] of reading.parts) yield held.subarray(from - heldFrom, to - heldFrom);
-      held = undefined;
     }
   }
 

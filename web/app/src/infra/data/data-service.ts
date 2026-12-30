@@ -116,7 +116,7 @@ export interface DataServiceDeps {
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range of a source that a scan reads at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
-  /** Largest range of a source that a check reads at once; CHECK_PIECE_BYTES by default. */
+  /** The most bytes of a source that a check holds at once, half of them read ahead (SourceFile.pieces); CHECK_PIECE_BYTES by default. */
   readonly checkPieceBytes?: number;
   /** The most bytes of text of one input; MAX_FASTA_BYTES by default. */
   readonly maxInputBytes?: number;
@@ -466,7 +466,7 @@ export class DataService implements DataGateway {
    * time, and ends with the first error of those reads (a read's, or the line ends that take the input over the limit),
    * else with its own: as when the input was read whole before the engine started.
    *
-   * Inputs larger than one piece (`checkPieceBytes`) are checked one after another. The engine's memory of a check is about
+   * Inputs larger than `checkPieceBytes` are checked one after another. The engine's memory of a check is about
    * twice its input, and the reads of two large inputs given together would fill both at the same time (two of 1.2 GB: 4.8 GB;
    * line WPUB-BIGFA, 2026-12-26). A smaller input, such as a query typed meanwhile, waits for none. What the sizes refuse is
    * refused at once; a source dropped while its check waits is let go, and never read.
@@ -576,8 +576,8 @@ export class DataService implements DataGateway {
   }
 
   /**
-   * The bytes of the run input of the revisions, exactly those of assembleRunInput, as pieces of at most
-   * `checkPieceBytes`, each read when it is asked for (SourceFile.pieces): the ranges of each part,
+   * The bytes of the run input of the revisions, exactly those of assembleRunInput, in pieces read one
+   * ahead of the one given, the two at most `checkPieceBytes` together (SourceFile.pieces): the ranges of each part,
    * and between two parts the line end that assembleRunInput puts there, decided from the bytes given before it, so that
    * nothing is read twice. Refuses by their sizes what checkRunInputBytes refuses; the pieces end with
    * InputTooLargeError(true) where the line ends added between the parts take the input over the limit, and with

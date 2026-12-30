@@ -3944,7 +3944,7 @@ fn combine_prelim_hits_by_score(
 
 /// NCBI's `Blast_HSPListAppend`: an empty second list changes nothing.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2805-2852
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2809-2855
 fn append_prelim_hit_list(
     combined: &mut Vec<PrelimHit>,
     mut incoming: Vec<PrelimHit>,

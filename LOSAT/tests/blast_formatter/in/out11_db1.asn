@@ -4,8 +4,41 @@ Blast4-archive ::= {
     body queue-search {
       program "blastn",
       service "megablast",
-queries bioseq-set { seq-set { seq { id { local str "q1" }, descr { title "q0" }, inst { repr raw, mol na, length 120, seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE5243BC26594FDC88'H } }, seq { id { local str "q1" }, descr { title "q1" }, inst { repr raw, mol na, length 120, seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE5243BC26594FDC88'H } } } },
-subject database "in/db/6h_n",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "q1"
+            },
+            descr {
+              title "q0"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 120,
+              seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE52
+43BC26594FDC88'H
+            }
+          },
+          seq {
+            id {
+              local str "q1"
+            },
+            descr {
+              title "q1"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 120,
+              seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE52
+43BC26594FDC88'H
+            }
+          }
+        }
+      },
+      subject database "in/db/6h_n",
       algorithm-options {
         {
           name "EvalueThreshold",

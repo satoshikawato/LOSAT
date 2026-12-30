@@ -4,10 +4,92 @@ Blast4-archive ::= {
     body queue-search {
       program "blastn",
       service "megablast",
-queries bioseq-set { seq-set { seq { id { local str "q1" }, descr { title "q0" }, inst { repr virtual, mol na, length 120 } }, seq { id { local str "q2" }, descr { title "q1" }, inst { repr raw, mol na, length 120, seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE5243BC26594FDC88'H } } } },
-subject sequences { { id { genbank { name "OTHER" } }, descr { title "s0" }, inst { repr raw, mol na, length 400, seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBAC02F64BEACFB5890D6735F0B2111ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187BAF2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H } },
- { id { genbank { name "LOCUSY" } }, descr { title "s1" }, inst { repr raw, mol na, length 400, seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBAC02F64BEACFB5890D6735F0B3111ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187BAF2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H } },
- { id { local str "q1" }, descr { title "s2" }, inst { repr raw, mol na, length 400, seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBAC02F64BEACFB5890D6735F0B4111ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187BAF2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H } } },
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "q1"
+            },
+            descr {
+              title "q0"
+            },
+            inst {
+              repr virtual,
+              mol na,
+              length 120
+            }
+          },
+          seq {
+            id {
+              local str "q2"
+            },
+            descr {
+              title "q1"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 120,
+              seq-data ncbi2na '64BEACFB5890D6735F0B211ADDB9510CC7BCE213E8FE52
+43BC26594FDC88'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            genbank {
+              name "OTHER"
+            }
+          },
+          descr {
+            title "s0"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBAC0
+2F64BEACFB5890D6735F0B2111ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187B
+AF2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
+          }
+        },
+        {
+          id {
+            genbank {
+              name "LOCUSY"
+            }
+          },
+          descr {
+            title "s1"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBAC0
+2F64BEACFB5890D6735F0B3111ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187B
+AF2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
+          }
+        },
+        {
+          id {
+            local str "q1"
+          },
+          descr {
+            title "s2"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 400,
+            seq-data ncbi2na 'F97359E9882EBA19F38BFEE32146AD0E2102D884214FBAC0
+2F64BEACFB5890D6735F0B4111ADDB9514CC7BCE213E8FE5243BC26594FDC88FCAFA2BAEB6187B
+AF2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
+          }
+        }
+      },
       algorithm-options {
         {
           name "EvalueThreshold",

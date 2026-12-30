@@ -18,11 +18,10 @@
 //! with LOSAT's refusal (`refusals::Refusal`) at the point where NCBI meets it.
 
 use std::ffi::OsStr;
-use std::hash::Hasher;
 use std::io::{Read, Write};
 use std::path::Path;
 
-use rustc_hash::FxHasher;
+use rustc_hash::FxHashSet;
 
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
@@ -80,9 +79,6 @@ use crate::report::serial::seqalign::{
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
 use crate::seqdb::{DbList, DbUse, SeqDb, SeqDbError, SeqType, TaxidList};
-use crate::seqid::defline_set::match_keys_hashed;
-use crate::seqid::mask_handle::with_handle_key;
-use crate::seqid::relation::{hash_handle_bytes, AddedHandles};
 use crate::seqid::ParsedSeqId;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
@@ -1229,7 +1225,8 @@ impl<'r, 'o> Run<'r, 'o> {
         self.output
             .begin_object(Site::of_format(formatting.choice.number), diag)?;
         if database.is_none() {
-            let (warnings, end) = setup_subjects(&request.subject, search_options.program)?;
+            let (warnings, end) =
+                setup_subjects(&request.subject, &request.queries, search_options.program)?;
             post_line(&mut self.output, diag, &warnings);
             if let Some(end) = end {
                 return Err(end);
@@ -1960,13 +1957,13 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// (`BL2SEQ_LEGACY` unset, `s_InitializeSubject`): `MakeSeqSrc` sets up the subjects
 /// (`SetupSubjects_OMF`), which reads each subject Bioseq whole, in order
 /// (`queries::check_setup_letters`, by the program's subject molecule, `GetSubjectEncoding`;
-/// the programs for which that function aborts set up nothing here), by its Seq-id: the letters
-/// and the title are those of the first added Bioseq that holds it (`AddedHandles::first_holder`;
-/// itself where no two share an id, [`handles_repeat`], and for a best id without a handle
-/// here, a `giim` id, where NCBI's scope finds none and ends the run: `Cannot resolve gim|5:
-/// unknown`). A Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence
-/// contains no data` (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, the
-/// found one's first title; probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or
+/// the programs for which that function aborts set up nothing here), each from itself (NCBI reads
+/// the first Bioseq that shares its Seq-id). The list of an archive can hold a query's record in the
+/// place of a subject with the query's Seq-id: one of the other molecule is no subject of the
+/// search and is not read; `own_record::prove` tells the hits that lost their sequence by it. A
+/// Bioseq of 0 letters is skipped with the warning `<id> <title>: Subject sequence contains no
+/// data` (`GetSeqIdString` of the id that `FindBestChoice` with `BestRank` picks, its first title;
+/// probes `of6_s_empty`, `of6_e_*` of agent E3, 2026-11-27). An XML or
 /// JSON document has the one formatter of its first object, and sets up no subject of the objects
 /// after it.
 /// The first exception (rethrown at the setup with its message, `NCBI_RETHROW_SAME`: at line 793 a
@@ -1979,6 +1976,7 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
 /// before NCBI's end, and that end.
 fn setup_subjects(
     subject: &Subject,
+    queries: &Queries,
     program: EProgram,
 ) -> anyhow::Result<(Vec<u8>, Option<anyhow::Error>)> {
     let mut warnings = Vec::new();
@@ -2004,18 +2002,19 @@ fn setup_subjects(
         }
     };
     let bioseqs = subject.bioseqs();
-    let ids_of = |at: usize| bioseqs[at].ids();
-    let repeat =
-        bioseqs.len() > 1 && handles_repeat(bioseqs.iter().flat_map(|bioseq| bioseq.ids()));
-    let added = repeat.then(|| {
-        let ids = (0..bioseqs.len()).flat_map(|at| ids_of(at).map(move |id| (at, id)));
-        AddedHandles::new(ids, ids_of)
-    });
+    let mut query_ids: Option<FxHashSet<&ParsedSeqId>> = None;
     for (index, &bioseq) in bioseqs.iter().enumerate() {
-        let first =
-            (added.as_ref()).and_then(|added| added.first_holder(bioseq.best_id()?, ids_of));
-        let found = bioseqs[first.unwrap_or(index)];
-        let end: anyhow::Error = match check_setup_letters(bioseq, found, protein) {
+        // 1 dna, 2 rna, 3 aa, 4 na.
+        if matches!((bioseq.molecule(), protein), (1 | 2 | 4, true) | (3, false)) {
+            let ids = query_ids.get_or_insert_with(|| {
+                let ids = queries.query_ids().unwrap_or_default();
+                ids.into_iter().flatten().collect()
+            });
+            if bioseq.ids().any(|id| ids.contains(id)) {
+                continue;
+            }
+        }
+        let end: anyhow::Error = match check_setup_letters(bioseq, protein) {
             // The location of the subject is `0` to `length - 1` of its declared length
             // (`s_ConvertSubjects2TSeqLocVector`): after a read, `GetLength` of one that declares
             // 4294967295 letters (`kInvalidSeqPos`) throws (`query_length`).
@@ -2031,7 +2030,7 @@ fn setup_subjects(
                     crate::seqid::label::content(id, false, &mut warnings);
                     warnings.push(b' ');
                 }
-                warnings.extend_from_slice(found.title().unwrap_or_default());
+                warnings.extend_from_slice(bioseq.title().unwrap_or_default());
                 warnings.extend_from_slice(b": Subject sequence contains no data\n");
                 continue;
             }
@@ -2058,39 +2057,6 @@ fn setup_subjects(
         return Ok((warnings, Some(end)));
     }
     Ok((warnings, None))
-}
-
-/// Whether two of the Seq-ids `ids` have one handle (or two of one hash): elsewhere each id has one
-/// holder. The handles are made only of ids that share a cheaper key, as two ids of one handle do:
-/// one of `CSeq_id::Match`, but for a PDB id, whose match key keeps the letter case of the molecule
-/// that its handle leaves out, the molecule without case and the chain.
-fn handles_repeat<'a>(ids: impl Iterator<Item = &'a ParsedSeqId>) -> bool {
-    let mut keys = Vec::with_capacity(ids.size_hint().0);
-    for id in ids {
-        if let ParsedSeqId::Pdb(pdb) = id {
-            let mut key = FxHasher::default();
-            pdb.mol
-                .iter()
-                .for_each(|letter| key.write_u8(letter.to_ascii_uppercase()));
-            let chain = [pdb.chain.unwrap_or_default() as u8];
-            key.write(pdb.chain_id.as_deref().unwrap_or(&chain));
-            keys.push((key.finish(), id));
-        } else {
-            match_keys_hashed::<FxHasher>(id, |key| keys.push((key, id)));
-        }
-    }
-    keys.sort_unstable_by_key(|&(key, _)| key);
-    let alike = keys.chunk_by(|a, b| a.0 == b.0).filter(|ids| ids.len() > 1);
-    let mut handles = Vec::new();
-    for ids in alike {
-        handles.clear();
-        handles.extend((ids.iter()).filter_map(|(_, id)| with_handle_key(id, hash_handle_bytes)));
-        handles.sort_unstable();
-        if handles.windows(2).any(|two| two[0] == two[1]) {
-            return true;
-        }
-    }
-    false
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-255

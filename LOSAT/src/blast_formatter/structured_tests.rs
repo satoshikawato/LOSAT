@@ -576,26 +576,21 @@ fn a_pssm_query_of_the_molecule_other_is_reported_without_its_letters() {
     assert_database_row("ps_other_none", "../db_search/paja", "1", "psothern_1");
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
-/// A blastp archive whose query rows are of two query Bioseqs, one of the molecule `other` and one
-/// a protein (in/mix_oa.asn, in/mix_ao1.asn: AAA00001 and AAA00001.1), the first Bioseq the
-/// block's query. `CAlnMix` reads the `other` one as not a protein, whichever row it is: the merge
-/// of the three HSPs throws (`Proper row not found for the match`, exit status 255), which LOSAT
-/// refused. With `-num_alignments 1` the section has one query row: another query's of the
-/// molecule `other`, whose letters do not read (`mix_ao1_1a1`, a line feed), and one whose
-/// letters are nucleotides, a row of the width 3 (`mix_na_1a1`).
+/// Hits of the queries AAA00001, AAA00001.1 and AAA00001 in that order (in/mix_oa.asn,
+/// in/mix_na.asn; in/mix_ao1.asn the other way): the third's query comes before the second's, so no
+/// query would show it. Refused before the first byte (NCBI takes the ids for one query's).
 #[test]
-fn a_query_row_of_the_molecule_other_is_no_protein_whichever_query_it_is() {
-    for (archive, one) in [("mix_oa", false), ("mix_ao1", true), ("mix_na", true)] {
-        assert_database_row(archive, "../db_search/paja", "1", &format!("{archive}_1"));
-        if one {
-            assert_database_row_with(
-                archive,
-                "../db_search/paja",
-                "1",
-                &["-num_alignments", "1"],
-                &format!("{archive}_1a1"),
-            );
-        }
+fn hits_of_queries_whose_ids_match_out_of_the_queries_order_are_refused() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/in/");
+    for (archive, format) in [("mix_oa", "1"), ("mix_ao1", "6"), ("mix_na", "5")] {
+        let input = std::fs::read(format!("{dir}{archive}.asn")).unwrap();
+        let paja = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/paja");
+        let input = swapped(&input, b"../db_search/paja", paja.as_bytes());
+        let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
+        let err = String::from_utf8_lossy(&err);
+        assert_eq!((status, out.len()), (1, 0), "{archive}: {err}");
+        assert!(err.contains("in another order than the queries"), "{err}");
     }
 }

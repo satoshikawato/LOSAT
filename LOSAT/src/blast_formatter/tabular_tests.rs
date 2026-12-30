@@ -1370,10 +1370,8 @@ fn a_pdb_blank_chain_s_empty_handle_is_refused_as_ncbi_s_server_ask() {
 // NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid
 // that `x_SetTaxInfo` reads (`sequence::GetTaxId`) of a subject that the scope finds as a query
 // is the query Bioseq's own: a BioSource on the queries' Bioseq-set, or on a set around one
-// query, is not read, and the reports are those of the archive without it. One on the query
-// Bioseq itself is refused where the rows show its taxid (`staxids`); the organism report reads
-// a taxid only from a Blast-def-line (taxFormat.cpp:959-964) and shows the archive's bytes
-// without it (the generated title of this titled query is its title).
+// query, is not read, and the reports are those of the archive without it. Nor is one on the query
+// Bioseq itself: a hit of a subject of the same id shows the subject's own record.
 #[test]
 fn a_biosource_on_a_set_of_the_queries_is_not_read() {
     const SOURCE: &str =
@@ -1432,18 +1430,8 @@ fn a_biosource_on_a_set_of_the_queries_is_not_read() {
             expected,
             "{words:?}: on a set around a query"
         );
-        if words == ["-outfmt", "18"] {
-            assert_eq!(run(&on_query, words), expected, "{words:?}: on the query");
-            continue;
-        }
-        let (status, out, err) = run(&on_query, words);
-        assert_ne!(status, 0, "{words:?}: {}", String::from_utf8_lossy(&out));
-        assert!(
-            err.contains(
-                "a subject Bioseq with a BioSource or an Org-ref, whose taxid NCBI BLAST+ shows"
-            ),
-            "{words:?}: {err}"
-        );
+        // The hit's record is the subject's own, not the query's of the same id.
+        assert_eq!(run(&on_query, words), expected, "{words:?}: on the query");
     }
 }
 

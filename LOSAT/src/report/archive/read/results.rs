@@ -120,6 +120,13 @@ impl Results {
                 None => sets.push(alignments.len()..alignments.len()),
             }
         }
+        // Runs left are no query's, as in NCBI: but not where they come from telling apart ids that
+        // NCBI takes for one.
+        if runs.get(next).is_some_and(|(_, id)| query_ids.has_like(id)) {
+            return Err(Stop::Undefined(
+                "alignments of queries whose Seq-ids match, in another order than the queries",
+            ));
+        }
         Ok(sets)
     }
 
@@ -300,6 +307,12 @@ impl<'a> QueryIds<'a> {
     /// exactly `id`.
     fn same(&self, id: &ParsedSeqId, other: &ParsedSeqId) -> bool {
         id == other || (!self.first.contains_key(id) && compare(id, other) == Sic::Yes)
+    }
+
+    /// Whether a query has exactly `id` and another an id that is not equal but matches it.
+    fn has_like(&self, id: &ParsedSeqId) -> bool {
+        let mut others = self.first.keys().filter(|other| **other != id);
+        self.first.contains_key(id) && others.any(|other| compare(other, id) == Sic::Yes)
     }
 
     /// The query of exactly `id`: the first from `from` on, else the first.

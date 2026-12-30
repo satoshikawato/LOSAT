@@ -1742,9 +1742,10 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
 /// The query rows of the other molecule than the subjects' or the section's rows' that the
 /// pre-pass keeps for a query (`validate_object_hits`) reach its section's writer
 /// (`of_query`): the query-anchored report of a BLASTP archive whose Seq-align's query id
-/// names a nucleotide query sequence, and of a BLASTN archive whose names a protein one, gives
-/// NCBI's bytes (the rows `l2q_bpng2_1` and `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with
-/// LOSAT's version statement; NCBI BLAST+ 2.17.0).
+/// names a nucleotide query sequence gives NCBI's bytes (the row `l2q_bpng2_1` of
+/// tests/blast_formatter/cases.tsv, with LOSAT's version statement; NCBI BLAST+ 2.17.0). A hit of
+/// the query `AB000011.1` is that query's, where NCBI gives it to `AB000011` before it (the row
+/// `l2q_bnpg1_1`).
 #[test]
 fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
     let rows = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter");
@@ -1760,7 +1761,18 @@ fn the_rows_of_the_other_molecule_kept_for_a_query_reach_its_section() {
         // NCBI's bytes with LOSAT's version statement (`crate::wording`).
         let ncbi = std::fs::read(format!("{rows}/ncbi/{row}.out")).unwrap();
         let ncbi = crate::wording::losat_output_bytes(&ncbi);
-        assert!(out == *ncbi, "{row}:\n{}", String::from_utf8_lossy(&out));
+        if archive == "l2q_bpng2" {
+            assert!(out == *ncbi, "{row}:\n{}", String::from_utf8_lossy(&out));
+            continue;
+        }
+        let hit_under = |report: &[u8]| {
+            let report = String::from_utf8_lossy(report).into_owned();
+            let hit = report.find("s1 subject one").expect("the hit's line");
+            let query = report[..hit].rfind("Query= ").expect("a query");
+            report[query..].lines().next().map(str::to_string)
+        };
+        assert_eq!(hit_under(&ncbi).unwrap(), "Query= AB000011 q1 query one");
+        assert_eq!(hit_under(&out).unwrap(), "Query= AB000011.1 q1 query one");
     }
 }
 

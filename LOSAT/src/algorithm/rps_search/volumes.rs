@@ -1290,10 +1290,10 @@ impl RpsVolumeSetup {
         }
         // The scores of an alignment of a profile add up to at most the sum of its rows' best
         // scores. The gapped extension subtracts from an alignment's score that of a cell which
-        // the X-drop test left (`INT4_MIN / 2`) and adds a row's score to such a cell, and the
-        // starts of the extensions add the scores of 11 letters before they compare them: past
-        // these limits, which only a damaged file passes, NCBI's 32-bit scores overflow (undefined
-        // behavior). The file is read through a small buffer, not the mapping.
+        // the X-drop test left (half of the least 32-bit integer) and adds a row's score to such
+        // a cell, and the starts of the extensions add the scores of 11 letters before they
+        // compare them: past these limits, which only a damaged file passes, NCBI's 32-bit scores
+        // overflow (undefined behavior). The file is read through a small buffer, not the mapping.
         const HIGHEST_SUM: i64 = (i32::MAX / 2) as i64;
         const LOWEST_SCORE: i32 = i32::MIN / 16;
         let (bounds, lowest) = files.profile_score_bounds(volume.base()).ok_or_else(|| {

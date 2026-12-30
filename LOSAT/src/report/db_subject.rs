@@ -11934,6 +11934,36 @@ struct CallScopes {
 }
 
 impl CallScopes {
+    /// Whether this is `CallScopes::default()`'s state (see [`HitLoads::is_resting`]).
+    fn is_resting(&self) -> bool {
+        let CallScopes {
+            current,
+            by_making,
+            unmade,
+            split,
+            entries,
+            scopes,
+            start,
+            own,
+            watched,
+            unsure,
+            keyed,
+            end,
+        } = self;
+        *current == 0
+            && !by_making
+            && *unmade == 0
+            && !split
+            && entries.is_empty()
+            && scopes.is_empty()
+            && *start == 0
+            && own.is_empty()
+            && watched.is_empty()
+            && unsure.is_empty()
+            && keyed.is_empty()
+            && *end == 0
+    }
+
     /// The scope of the report `report`.
     fn scope_of(&self, report: usize) -> u32 {
         let at = self
@@ -12264,6 +12294,11 @@ struct ReadRun {
 }
 
 impl ReportReads {
+    /// Whether no run is noted (`ReportReads::default()`).
+    fn is_resting(&self) -> bool {
+        self.first.is_none() && self.more.is_empty()
+    }
+
     /// The reads of the walk's `reports`. A report that reads as the one before it costs one
     /// comparison: a call has a report for each of its queries.
     fn of(reports: &[(ReportRead, ReportKeys)]) -> Self {
@@ -12738,6 +12773,81 @@ fn held_hits<'p>(
 }
 
 impl HitLoads {
+    /// Whether the walk is `HitLoads::default()`'s: it noted nothing (a call whose reports read no
+    /// subject's record, a `-subject` set's). The destructuring has no `..`: a new field must be
+    /// told here, or the walk of a call that has it would be taken for the default one.
+    pub fn is_resting(&self) -> bool {
+        let HitLoads {
+            throws,
+            stops_report,
+            shown,
+            placed,
+            unread,
+            made_found,
+            prefetched_only,
+            refused,
+            mixed,
+            reached,
+            ended_lines,
+            ended_at_arrival,
+            made,
+            carried,
+            held_out,
+            prefetched,
+            read_alone,
+            loader_holds,
+            after_shown,
+            held,
+            batch_pass,
+            written,
+            described,
+            rows,
+            reads,
+            writes_shown,
+            keeps_scope,
+            found,
+            found_only,
+            made_reads,
+            domain,
+            section_throws,
+            scoped,
+        } = self;
+        throws.is_empty()
+            && stops_report.is_empty()
+            && shown.is_empty()
+            && placed.is_empty()
+            && unread.is_empty()
+            && made_found.is_empty()
+            && prefetched_only.is_empty()
+            && refused.is_none()
+            && mixed.is_empty()
+            && reached.is_none()
+            && ended_lines.is_none()
+            && !ended_at_arrival
+            && made.is_empty()
+            && carried.is_empty()
+            && held_out.is_empty()
+            && prefetched.one.is_empty()
+            && prefetched.several.is_empty()
+            && read_alone.is_empty()
+            && loader_holds.is_empty()
+            && after_shown.is_empty()
+            && held.is_empty()
+            && batch_pass.is_empty()
+            && written.is_empty()
+            && described.is_empty()
+            && rows.is_empty()
+            && reads.is_resting()
+            && !writes_shown
+            && !keeps_scope
+            && found.is_empty()
+            && found_only.is_empty()
+            && made_reads.is_empty()
+            && domain.is_empty()
+            && section_throws.is_empty()
+            && scoped.is_resting()
+    }
+
     /// The loads of a report whose subjects `thrown` (by key, with the exception) throw where the
     /// report loads them, every other subject loaded: blast_formatter's subjects whose lookup in
     /// the database throws on the id (`blast_formatter::tabular::SubjectSource::load_throws`),

@@ -316,7 +316,7 @@ pub(crate) struct PsiRoundIo {
     pub(crate) request: std::sync::Arc<PssmRequest>,
     /// The Seq-id of the next PSSM's query: the PSSM query's of `-in_pssm`, `None` for a FASTA
     /// query (`Query_<n>`).
-    pub(crate) query_id: Option<crate::seqid::ParsedSeqId>,
+    pub(crate) query_id: Option<Box<crate::seqid::ParsedSeqId>>,
     /// Whether the query is a FASTA query (`-query`), not the PSSM's of `-in_pssm` or `-in_msa`:
     /// NCBI's loop drops it from the scope after its rounds, before its XML2 and JSON report is
     /// made (`blast_xml2::queries_dropped`).
@@ -347,7 +347,7 @@ pub(crate) struct PsiRoundIo {
     /// deltablast from round 2 on: round 1's ancillary data (of the first query of the batch),
     /// with which NCBI makes the last PSSM of `-save_pssm_after_last_round`
     /// (deltablast_app.cpp:569-577 reads the function's round-1 result, `results_1st_query`).
-    pub(crate) first_round_ancillary: Option<super::pssm::PssmAncillary>,
+    pub(crate) first_round_ancillary: Option<Box<super::pssm::PssmAncillary>>,
     /// Boxed, and made by no later subject's result of deltablast's round 1 of a subject set
     /// (`later_subject`): only a query's first result's outcome is its round's.
     pub(crate) outcome: std::sync::Mutex<Option<Box<RoundOutcome>>>,

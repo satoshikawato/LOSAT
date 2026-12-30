@@ -13982,6 +13982,9 @@ struct CallShared<'a> {
     t_total: Option<Instant>,
     t_search: Option<Instant>,
     final_traceback_start: Option<Instant>,
+    /// The contexts that the reports read (`psi_round::report_contexts`): made by the first of
+    /// the search's results that asks, owned only where they differ from `contexts`.
+    report_contexts: std::sync::OnceLock<Option<Vec<QueryContext>>>,
 }
 
 impl<'a> std::ops::Deref for SearchedCall<'a> {
@@ -13993,6 +13996,20 @@ impl<'a> std::ops::Deref for SearchedCall<'a> {
 }
 
 impl CallShared<'_> {
+    /// The contexts that the reports of the search's results read (`psi_round::report_contexts`),
+    /// of the search's query records: one copy for all its results.
+    fn report_contexts(&self, query_records: &[FastaRecord]) -> &[QueryContext] {
+        self.report_contexts
+            .get_or_init(|| {
+                match psi_round::report_contexts(&self.args, &self.contexts, query_records) {
+                    std::borrow::Cow::Owned(contexts) => Some(contexts),
+                    std::borrow::Cow::Borrowed(_) => None,
+                }
+            })
+            .as_deref()
+            .unwrap_or(&self.contexts)
+    }
+
     /// The subjects of a call of this search: the set, or the result's one (`subject`).
     fn subjects_of(&self, subject: Option<usize>) -> &[EncodedProtein] {
         match subject {
@@ -14009,15 +14026,6 @@ impl CallShared<'_> {
             Some(at) => titles.get(at..at + 1).unwrap_or(&[]),
             None => titles,
         }
-    }
-}
-
-impl SearchedCall<'_> {
-    /// The `-subject` finds of the call (`ResolvedBlastpArgs::subject_finds`, or its result's own).
-    fn subject_finds(&self) -> Option<&crate::blastinput::query_batch::SubjectFinds> {
-        self.own_finds
-            .as_deref()
-            .or(self.shared.args.subject_finds.as_deref())
     }
 }
 
@@ -14179,7 +14187,7 @@ impl<'a> SetView<'a> {
 /// set (`report_call`).
 struct FormatReads<'a> {
     answers: &'a crate::report::db_subject::FormatAnswers,
-    walks: &'a [crate::report::db_subject::HitLoads],
+    walks: &'a report_prep::Walks,
     answer_records: &'a report_prep::AnswerRecords,
     call_records: report_prep::RecordsOf<'a>,
     /// The record sets, the call's own first, and each format's.
@@ -14320,36 +14328,30 @@ where
 /// before the formatters' cut that the archive reads beside formats that cut them
 /// (`report_prep::UncutLists`, LOSAT_X_PSIARCH).
 struct CallPrefetch<'a> {
-    record_titles: Option<Vec<Arc<[u8]>>>,
-    report_contexts: Option<Vec<QueryContext>>,
     engine_counts: super::seqalign::EngineCounts,
-    uncut: Option<report_prep::UncutLists>,
+    // Boxed (here to `subject_seen`): a result of a `-subject` set holds none of them, and holds
+    // 480,000 of this record at 20 queries and 24,000 records.
+    uncut: Option<Box<report_prep::UncutLists>>,
     held: report_prep::HeldLetters,
-    psi_found_before: Option<psi_round::FoundBefore>,
-    psiblast_hits_found: Option<Vec<usize>>,
-    psiblast_pssms: Option<crate::algorithm::psiblast::pssm::PssmFiles>,
+    psi_found_before: Option<Box<psi_round::FoundBefore>>,
+    psiblast_pssms: Option<Box<crate::algorithm::psiblast::pssm::PssmFiles>>,
     subject_input_label: Vec<u8>,
     shown_num_sequences: i64,
     shown_total_letters: i64,
-    shown_database: Option<crate::report::pairwise::PairwiseDatabase>,
+    shown_database: Option<Box<crate::report::pairwise::PairwiseDatabase>>,
     context: ReportContext,
     pairwise_hits: Option<Arc<Vec<PairwiseHit>>>,
     output_format_start: Option<Instant>,
     query_warning_lines: Vec<Vec<u8>>,
-    kept: Option<Vec<Vec<u8>>>,
     /// The queries' messages for the caller's observer (`report_prep::query_warning_lines`).
     observed_messages: crate::report::query_warnings::KeptMessages,
     results_written: bool,
-    phi_messages: Option<Vec<Vec<String>>>,
-    phi_result_warnings: Option<Vec<Vec<u8>>>,
     prefetched: report_prep::ReportedPrefetch,
-    subject_start_exception: Option<empty_alignments::SubjectStartException>,
-    subject_accessions: Vec<Option<[Arc<[u8]>; 2]>>,
-    records_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
+    subject_start_exception: Option<Box<empty_alignments::SubjectStartException>>,
     /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, with the run's
     /// searched query of the call's first (`check_subject_finds`, line RG-XT item X7-6); `None`
     /// in an ordinary run.
-    subject_seen: Option<(crate::report::query_bioseq::FoundShown, usize)>,
+    subject_seen: Option<Box<(crate::report::query_bioseq::FoundShown, usize)>>,
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
     /// The call's pairs that `-subject_loc`'s remap keeps at the searched coordinates
     /// (`BlastpRanges::subject_kept`).
@@ -14359,7 +14361,51 @@ struct CallPrefetch<'a> {
     /// `report_prep::format_record_sets`), and the writes of the sets after the first
     /// (`SetWrites`; none with one set).
     set_of_format: Vec<usize>,
+    /// What is empty for most calls (`CallExtras`).
+    extras: report_prep::Sparse<CallExtras>,
+}
+
+/// The lists of a call's prefetch that are empty or absent for most calls (a `-subject` set's
+/// among them), held only where one is not (`report_prep::Sparse`): fields of `CallPrefetch`.
+#[derive(Default)]
+struct CallExtras {
+    record_titles: Option<Vec<Arc<[u8]>>>,
+    psiblast_hits_found: Option<Vec<usize>>,
+    kept: Option<Vec<Vec<u8>>>,
+    phi_messages: Option<Vec<Vec<String>>>,
+    phi_result_warnings: Option<Vec<Vec<u8>>>,
+    subject_accessions: Vec<Option<[Arc<[u8]>; 2]>>,
+    records_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
     set_writes: Vec<SetWrites>,
+}
+
+impl report_prep::Resting for CallExtras {
+    fn is_resting(&self) -> bool {
+        let CallExtras {
+            record_titles,
+            psiblast_hits_found,
+            kept,
+            phi_messages,
+            phi_result_warnings,
+            subject_accessions,
+            records_parsed,
+            set_writes,
+        } = self;
+        record_titles.is_none()
+            && psiblast_hits_found.is_none()
+            && kept.is_none()
+            && phi_messages.is_none()
+            && phi_result_warnings.is_none()
+            && subject_accessions.is_empty()
+            && records_parsed.is_empty()
+            && set_writes.is_empty()
+    }
+
+    fn resting() -> &'static Self {
+        static RESTING: std::sync::LazyLock<CallExtras> =
+            std::sync::LazyLock::new(Default::default);
+        &RESTING
+    }
 }
 
 /// The search of a call (`run_call`) through its preliminary stage and its redo, with what its final
@@ -15168,6 +15214,7 @@ fn search_head<'a>(
                 t_total,
                 t_search,
                 final_traceback_start: None,
+                report_contexts: std::sync::OnceLock::new(),
             }),
             subject: None,
             x_meta,
@@ -15789,7 +15836,7 @@ fn prefetch_call<'a>(
     let x_rows_pool = crate::report::x_pairwise_par::pool(blastp_parallel_pool);
     // psiblast's later rounds: the reports read the record's letters
     // (`psi_round::report_contexts`).
-    let report_contexts = psi_round::report_contexts(&args, &contexts, query_records);
+    let report_contexts = shared.report_contexts(query_records);
     let no_holders = report_prep::HeldLetters::default();
     let row_inputs = RowBuildInputs::of(
         &no_holders,
@@ -16419,11 +16466,6 @@ fn prefetch_call<'a>(
     }
     let titles = listed_titles.map(database::ListedTitles::held);
     let utf8 = reads.into_held();
-    // Owned contexts only: borrowed ones are the call's own (`contexts`), held below.
-    let report_contexts = match report_contexts {
-        std::borrow::Cow::Owned(contexts) => Some(contexts),
-        std::borrow::Cow::Borrowed(_) => None,
-    };
     let searched = SearchedCall {
         shared,
         subject,
@@ -16436,36 +16478,37 @@ fn prefetch_call<'a>(
         own_finds,
     };
     let prefetched = CallPrefetch {
-        record_titles,
-        report_contexts,
         engine_counts,
-        uncut,
+        uncut: uncut.map(Box::new),
         held,
-        psi_found_before,
-        psiblast_hits_found,
-        psiblast_pssms,
+        psi_found_before: psi_found_before.map(Box::new),
+        psiblast_pssms: psiblast_pssms.map(Box::new),
         subject_input_label,
         shown_num_sequences,
         shown_total_letters,
-        shown_database,
+        shown_database: shown_database.map(Box::new),
         context,
         pairwise_hits,
         output_format_start,
         query_warning_lines,
-        kept,
         observed_messages,
         results_written,
-        phi_messages,
-        phi_result_warnings,
         prefetched,
-        subject_start_exception,
-        subject_accessions,
-        records_parsed,
-        subject_seen,
+        subject_start_exception: subject_start_exception.map(Box::new),
+        subject_seen: subject_seen.map(Box::new),
         subject_ids,
         subject_kept,
         set_of_format,
-        set_writes,
+        extras: report_prep::Sparse::of(CallExtras {
+            record_titles,
+            psiblast_hits_found,
+            kept,
+            phi_messages,
+            phi_result_warnings,
+            subject_accessions,
+            records_parsed,
+            set_writes,
+        }),
     };
     Ok(Some((searched, prefetched)))
 }
@@ -16612,14 +16655,11 @@ fn report_call(
     let (rps_multi_volume, kappa_range_counters_enabled, t_total) =
         (*rps_multi_volume, *kappa_range_counters_enabled, *t_total);
     let CallPrefetch {
-        record_titles,
-        report_contexts,
         engine_counts,
         uncut,
         held,
         psi_found_before,
-        psiblast_hits_found,
-        mut psiblast_pssms,
+        psiblast_pssms,
         subject_input_label,
         shown_num_sequences,
         shown_total_letters,
@@ -16628,21 +16668,36 @@ fn report_call(
         pairwise_hits,
         output_format_start,
         mut query_warning_lines,
-        kept,
         observed_messages,
         results_written,
-        phi_messages,
-        phi_result_warnings,
         mut prefetched,
         subject_start_exception,
-        subject_accessions,
-        records_parsed,
         subject_seen,
         subject_ids,
         subject_kept,
         set_of_format,
-        mut set_writes,
+        extras,
     } = prefetched;
+    let CallExtras {
+        record_titles,
+        psiblast_hits_found,
+        kept,
+        phi_messages,
+        phi_result_warnings,
+        subject_accessions,
+        records_parsed,
+        mut set_writes,
+    } = extras.into_value();
+    let (uncut, psi_found_before, mut psiblast_pssms, shown_database) = (
+        uncut.map(|boxed| *boxed),
+        psi_found_before.map(|boxed| *boxed),
+        psiblast_pssms.map(|boxed| *boxed),
+        shown_database.map(|boxed| *boxed),
+    );
+    let (subject_start_exception, subject_seen) = (
+        subject_start_exception.map(|boxed| *boxed),
+        subject_seen.map(|boxed| *boxed),
+    );
     let ranges = &BlastpRanges {
         subject_kept: &subject_kept,
         ..*ranges
@@ -16678,7 +16733,7 @@ fn report_call(
         &subject_titles,
         record_titles.as_deref(),
     );
-    let report_contexts: &[QueryContext] = report_contexts.as_deref().unwrap_or(&contexts);
+    let report_contexts: &[QueryContext] = shared.report_contexts(query_records);
     let x_rows_pool = crate::report::x_pairwise_par::pool(blastp_parallel_pool);
     let filtered_empty = database.is_some_and(|database| database.filtered_empty());
     let no_alignment_set = no_alignment_sets(&query_batch_skipped, rps_multi_volume);
@@ -16882,6 +16937,17 @@ fn report_call(
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
     let xml_only_xml2 = !format_plans.contains(&BlastpReport::Xml);
     // What the reports of the loop over the formats read of the call (`report_write`).
+    // The lists that this call writes out (`ReportedLists`), taken before the formats' reads
+    // borrow the rest of the prefetch.
+    let (mut title_posts, other_posts, search_posts, call_posts) = {
+        let lists: &mut report_prep::ReportedLists = &mut prefetched.lists;
+        (
+            std::mem::take(&mut lists.title_posts),
+            std::mem::take(&mut lists.other_posts),
+            std::mem::take(&mut lists.search_posts),
+            std::mem::take(&mut lists.posts),
+        )
+    };
     let mut report_view = report_write::ReportView {
         args: &args,
         reports,
@@ -17045,8 +17111,8 @@ fn report_call(
     // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
     // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`), after the
     // title posts.
-    let mut title_posts = std::mem::take(&mut prefetched.title_posts);
-    for (answer, batches) in std::mem::take(&mut prefetched.other_posts) {
+    let archive_prefetches = prefetched.archive_prefetches;
+    for (answer, batches) in other_posts {
         title_posts.extend(batches.iter().map(|(first, own)| {
             let mut posts = crate::report::diag_log::Posts::new();
             posts.other_answer(answer, own);
@@ -17055,13 +17121,11 @@ fn report_call(
     }
     let mut query_posts = crate::report::query_warnings::query_posts(
         query_warning_lines,
-        (request_posts.into_iter())
-            .chain(std::mem::take(&mut prefetched.search_posts))
-            .collect(),
+        (request_posts.into_iter()).chain(search_posts).collect(),
         // NCBI's posts of the titles that the batches' Seq-aligns read: the archive's too.
         title_posts,
-        std::mem::take(&mut prefetched.posts),
-        prefetched.archive_prefetches,
+        call_posts,
+        archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         // The query's result warnings where its lines hold them: the kept text
         // (`report_prep::query_warning_lines`).

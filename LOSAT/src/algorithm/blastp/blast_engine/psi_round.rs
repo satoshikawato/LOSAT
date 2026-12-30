@@ -812,14 +812,15 @@ fn round_io(
         query_id: args
             .psi_search
             .as_deref()
-            .and_then(|psi| psi.query_seq_loc_id().cloned()),
+            .and_then(|psi| psi.query_seq_loc_id().cloned())
+            .map(Box::new),
         fasta_query: args.psi_search.is_none(),
         silent: args.delta.is_some() && plan.num_iterations == 1,
         extra_result,
         later_subject: false,
         pssm_letters,
         scope_letters: None,
-        first_round_ancillary,
+        first_round_ancillary: first_round_ancillary.map(Box::new),
         phi_handle,
         outcome: std::sync::Mutex::new(None),
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
@@ -4617,11 +4618,15 @@ pub(super) fn round_outcome(
             hsps.iter().map(|hsp| PssmAlignment::of_hsp(hsp, q_shift)),
             args.inclusion_ethresh,
         ),
-        ancillary: match io.first_round_ancillary {
+        ancillary: match io.first_round_ancillary.as_deref().copied() {
             Some(first) if !goes_on => first,
             _ => ancillary.expect("ancillary computed when makes_next is true"),
         },
-        last: io.first_round_ancillary.filter(|_| goes_on && io.save_last),
+        last: io
+            .first_round_ancillary
+            .as_deref()
+            .copied()
+            .filter(|_| goes_on && io.save_last),
     });
     // The blocks of a PSSM round's search, which NCBI writes back into the PSSM it searched
     // (`in_pssm_files::InPssmRounds::written_back`).
@@ -4971,7 +4976,7 @@ fn next_pssm(
     // title is the input PSSM's, `""` without one), and its letters the round-1 query's, O as X
     // (`encode_protein_sequence` in `query_pssm`).
     let id = match &io.query_id {
-        Some(id) => id.clone(),
+        Some(id) => (**id).clone(),
         None => crate::algorithm::psiblast::pssm::fasta_query_id(
             record,
             args.first_query_ordinal + ranges.x_ordinal_base + ordinal + 1,

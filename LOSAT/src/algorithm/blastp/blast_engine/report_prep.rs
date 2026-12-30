@@ -1077,11 +1077,136 @@ fn pairwise_reading(
     }
 }
 
+/// A value held only where it is not its resting state (its `Default`): the lists that are empty
+/// for most results of a deltablast `-subject` set, which holds one result for each query and
+/// record (480,000 at 20 queries and 24,000 records) from its prefetch to its report. Reads see
+/// the resting value where none is held; a write holds one.
+pub(super) trait Resting: Default + Sync + Send + 'static {
+    fn is_resting(&self) -> bool;
+    fn resting() -> &'static Self;
+}
+
+pub(super) struct Sparse<T: Resting>(Option<Box<T>>);
+
+impl<T: Resting> Sparse<T> {
+    pub(super) fn of(value: T) -> Self {
+        Self((!value.is_resting()).then(|| Box::new(value)))
+    }
+
+    pub(super) fn into_value(self) -> T {
+        self.0.map_or_else(T::default, |value| *value)
+    }
+}
+
+impl<T: Resting> std::ops::Deref for Sparse<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        match &self.0 {
+            Some(value) => value,
+            None => T::resting(),
+        }
+    }
+}
+
+impl<T: Resting> std::ops::DerefMut for Sparse<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.0.get_or_insert_with(Default::default)
+    }
+}
+
+/// The walks of a call's throw answers (`ReportedPrefetch::walks`), each held only where it noted
+/// something: the walk of a call whose reports read no subject's record (a `-subject` set's) is
+/// `HitLoads::default()`, 1.3 KB of empty tables, which a deltablast batch of 20 queries and
+/// 24,000 records would hold 480,000 times between its prefetch and its reports.
+pub(super) struct Walks(Vec<Option<Box<crate::report::db_subject::HitLoads>>>);
+
+impl Walks {
+    pub(super) fn of(walks: Vec<crate::report::db_subject::HitLoads>) -> Self {
+        Self(
+            walks
+                .into_iter()
+                .map(|walk| (!walk.is_resting()).then(|| Box::new(walk)))
+                .collect(),
+        )
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &crate::report::db_subject::HitLoads> {
+        self.0.iter().map(|walk| Self::walk_of(walk))
+    }
+
+    fn walk_of(
+        walk: &Option<Box<crate::report::db_subject::HitLoads>>,
+    ) -> &crate::report::db_subject::HitLoads {
+        static RESTING: std::sync::LazyLock<crate::report::db_subject::HitLoads> =
+            std::sync::LazyLock::new(Default::default);
+        match walk {
+            Some(walk) => walk,
+            None => &RESTING,
+        }
+    }
+}
+
+impl std::ops::Index<usize> for Walks {
+    type Output = crate::report::db_subject::HitLoads;
+
+    fn index(&self, answer: usize) -> &Self::Output {
+        Self::walk_of(&self.0[answer])
+    }
+}
+
 /// What the prefetch of the reported subjects gives the reports (`prefetch_reported_subjects`).
 pub(super) struct ReportedPrefetch {
     /// The texts of the subjects that a query's report reads one by one where its batch's
     /// prefetch is off, where the first format places them (`ReportFormat::places_subject_reads`).
     pub(super) subject_reads: SubjectReads,
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+    /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
+    /// of `posts` (`query_warnings::query_posts`): psiblast calls the prefetch before it writes
+    /// the archive, and at `PRE_FETCH_SEQS_LIMIT` `INT_MAX` it runs for the archive as for any
+    /// format (`PrefetchFormat::reads_at` of the archive at the call's limit, read once for the
+    /// run, `BatchPrefetch::limit`); deltablast's are written as made (`posts_as_made`).
+    pub(super) archive_prefetches: bool,
+    /// What the reports do at each subject's `Hit` and row (`ListedTitles::hit_loads`), one walk
+    /// per throw answer of the call (`answers`, by answer), for the writers: each format reads
+    /// its answer's (`answers.answer_of`), the run-wide reads the first format's
+    /// ([`ReportedPrefetch::hit_loads`]).
+    pub(super) walks: Walks,
+    /// NCBI's posts of each read of a reported subject's definition line by the formatter of a
+    /// run whose reads LOSAT writes (`shared::TitleReads::Prefetched`; `ListedTitles::title_decodes`).
+    pub(super) title_decodes: crate::report::query_warnings::TitleDecodes,
+    /// Whether the call's walk of `-db` makes the report that a domain section's arrival made
+    /// before the call's prefetch (`CallReads::held_made_first`, `made_first_walk`).
+    makes_first: bool,
+    /// Whether the first format's held database reports make their lookups at their arrival
+    /// (`read_taxids`' `opens` off).
+    pub(super) held_reads: bool,
+    /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
+    /// whose records are its sequences' (`DomainRecords`); `None` where none is.
+    pub(super) domain: Option<DomainRecords>,
+    /// The call's throw answers (`call_answers`), whose checks of each answer's formats
+    /// `refuse_unreportable` makes apart (`query_bioseq::per_answer`).
+    pub(super) answers: crate::report::db_subject::FormatAnswers,
+    /// With more than one throw answer, each answer's records (`shown_records` and
+    /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
+    /// answer none of whose formats stays; with one answer the records are the call's
+    /// (`shown_records`). And what NCBI's run reads of each reported subject, by rank, for the
+    /// formats of each answer whose check made them (`check_answer_reports`' `RunReads`;
+    /// `AnswerRecords::reads_of`), which the pairwise reports' checks of their shown titles take
+    /// (line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTP and psiblast). Empty where the call has
+    /// one answer whose check made no reads (the default path).
+    pub(super) answer_records: AnswerRecords,
+    /// What is empty for most calls (`ReportedLists`).
+    pub(super) lists: Sparse<ReportedLists>,
+}
+
+/// The lists of a call's prefetch that its reports read and that are empty for most calls (a
+/// `-subject` set's among them): posts, texts of loads, holders' records (`ReportedPrefetch`'s
+/// fields of the same names, read through its `Deref`). Held only where one is not empty
+/// (`Sparse`).
+#[derive(Default)]
+pub(super) struct ReportedLists {
     /// NCBI's posts of the titles that each batch's Seq-aligns read (with those of its prefetch's
     /// loads where LOSAT writes the run's reads, `ListedTitles::title_posts`, a call of one format
     /// only), by the batch's first query, which go before the batch's prefetch posts (`posts`):
@@ -1104,25 +1229,9 @@ pub(super) struct ReportedPrefetch {
     /// answer's (`add_pssm_messages`). Those of a round's next PSSM come from the round's outcome
     /// (`RoundOutcome::read_messages`).
     pub(super) pssm_messages: Vec<(usize, FileReadMessages)>,
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
-    /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
-    /// of `posts` (`query_warnings::query_posts`): psiblast calls the prefetch before it writes
-    /// the archive, and at `PRE_FETCH_SEQS_LIMIT` `INT_MAX` it runs for the archive as for any
-    /// format (`PrefetchFormat::reads_at` of the archive at the call's limit, read once for the
-    /// run, `BatchPrefetch::limit`); deltablast's are written as made (`posts_as_made`).
-    pub(super) archive_prefetches: bool,
     /// rpsblast: the posts of each batch's search start, by the batch's first query, which go
     /// after the batch's request (`common::database::rps_batch_posts`); empty for the others.
     pub(super) search_posts: Vec<(usize, crate::report::diag_log::Posts)>,
-    /// What the reports do at each subject's `Hit` and row (`ListedTitles::hit_loads`), one walk
-    /// per throw answer of the call (`answers`, by answer), for the writers: each format reads
-    /// its answer's (`answers.answer_of`), the run-wide reads the first format's
-    /// ([`ReportedPrefetch::hit_loads`]).
-    pub(super) walks: Vec<crate::report::db_subject::HitLoads>,
-    /// NCBI's posts of each read of a reported subject's definition line by the formatter of a
-    /// run whose reads LOSAT writes (`shared::TitleReads::Prefetched`; `ListedTitles::title_decodes`).
-    pub(super) title_decodes: crate::report::query_warnings::TitleDecodes,
     /// The records of the holders that the reports write for subjects, by rank
     /// (`ListedTitles::check_parsed_reports`), which `run_call` puts in the subjects' places
     /// (`ListedTitles::show_holders`) before the writers read them.
@@ -1139,15 +1248,6 @@ pub(super) struct ReportedPrefetch {
     /// makes their report, other than those that the calls of their reports wrote
     /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
     pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
-    /// Whether the call's walk of `-db` makes the report that a domain section's arrival made
-    /// before the call's prefetch (`CallReads::held_made_first`, `made_first_walk`).
-    makes_first: bool,
-    /// Whether the first format's held database reports make their lookups at their arrival
-    /// (`read_taxids`' `opens` off).
-    pub(super) held_reads: bool,
-    /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
-    /// whose records are its sequences' (`DomainRecords`); `None` where none is.
-    pub(super) domain: Option<DomainRecords>,
     /// The subjects, by rank, that `-db`'s data loader loads in this call for each of its batches
     /// that holds a query whose XML2 and JSON report NCBI makes after it dropped the query from
     /// its scope, by the run's searched queries of that batch (`BlastpReports::run_batch`), for
@@ -1158,18 +1258,53 @@ pub(super) struct ReportedPrefetch {
     /// (`DomainRecords`). Only the batches with a query whose record holds `-db`'s answer, of the
     /// calls of `-db` (not a domain section's).
     pub(super) dropped_loads: Vec<(Range<usize>, Vec<usize>)>,
-    /// The call's throw answers (`call_answers`), whose checks of each answer's formats
-    /// `refuse_unreportable` makes apart (`query_bioseq::per_answer`).
-    pub(super) answers: crate::report::db_subject::FormatAnswers,
-    /// With more than one throw answer, each answer's records (`shown_records` and
-    /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
-    /// answer none of whose formats stays; with one answer the records are the call's
-    /// (`shown_records`). And what NCBI's run reads of each reported subject, by rank, for the
-    /// formats of each answer whose check made them (`check_answer_reports`' `RunReads`;
-    /// `AnswerRecords::reads_of`), which the pairwise reports' checks of their shown titles take
-    /// (line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTP and psiblast). Empty where the call has
-    /// one answer whose check made no reads (the default path).
-    pub(super) answer_records: AnswerRecords,
+}
+
+impl Resting for ReportedLists {
+    fn is_resting(&self) -> bool {
+        let ReportedLists {
+            title_posts,
+            posts,
+            other_posts,
+            pssm_messages,
+            search_posts,
+            shown_records,
+            scoped_records,
+            held_arrivals,
+            made_records,
+            dropped_loads,
+        } = self;
+        title_posts.is_empty()
+            && posts.is_empty()
+            && other_posts.is_empty()
+            && pssm_messages.is_empty()
+            && search_posts.is_empty()
+            && shown_records.is_empty()
+            && scoped_records.is_empty()
+            && held_arrivals.is_empty()
+            && made_records.is_empty()
+            && dropped_loads.is_empty()
+    }
+
+    fn resting() -> &'static Self {
+        static RESTING: std::sync::LazyLock<ReportedLists> =
+            std::sync::LazyLock::new(Default::default);
+        &RESTING
+    }
+}
+
+impl std::ops::Deref for ReportedPrefetch {
+    type Target = ReportedLists;
+
+    fn deref(&self) -> &ReportedLists {
+        &self.lists
+    }
+}
+
+impl std::ops::DerefMut for ReportedPrefetch {
+    fn deref_mut(&mut self) -> &mut ReportedLists {
+        &mut self.lists
+    }
 }
 
 /// The taxonomy texts of the loads of PSSMs (`ListedTitles::pssm_load_texts`), by query in the
@@ -2486,27 +2621,29 @@ pub(super) fn prefetch_reported_subjects(
     std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
         subject_reads,
-        title_posts,
-        posts: prefetch_posts,
-        other_posts,
-        pssm_messages,
         archive_prefetches: args.archive_prefetches(batch_prefetch.limit()),
-        search_posts: search_posts
-            .into_iter()
-            .filter(|(_, posts)| !posts.is_empty())
-            .collect(),
-        walks,
+        walks: Walks::of(walks),
         title_decodes,
-        shown_records: shown_records.call,
-        scoped_records: shown_records.scoped,
         answer_records,
-        held_arrivals,
-        made_records,
         makes_first,
         held_reads,
         domain,
-        dropped_loads,
         answers,
+        lists: Sparse::of(ReportedLists {
+            title_posts,
+            posts: prefetch_posts,
+            other_posts,
+            pssm_messages,
+            search_posts: search_posts
+                .into_iter()
+                .filter(|(_, posts)| !posts.is_empty())
+                .collect(),
+            shown_records: shown_records.call,
+            scoped_records: shown_records.scoped,
+            held_arrivals,
+            made_records,
+            dropped_loads,
+        }),
     })
 }
 

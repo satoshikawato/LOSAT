@@ -351,6 +351,14 @@ describe('loading the runs of a session file', () => {
     expect([open, most]).toEqual([0, 1]);
   });
 
+  it('stores the bytes in the order of the calls, also of a caller that does not wait', async () => {
+    const data = service();
+    await data.openSavedRuns([{ runId: 'r', blocks: { ...hitsOnly(''), out0: 4, diagnostics: 1 } }]);
+    await Promise.all([data.appendSavedRun('r', 'out0', bytesOf('ab')), data.appendSavedRun('r', 'out0', bytesOf('cd')), data.appendSavedRun('r', 'diagnostics', bytesOf('e'))]);
+    await data.takeSavedRuns(['r']);
+    expect([textOf(await data.readOutput('r', 0)), await data.readDiagnostics('r')]).toEqual(['abcd', 'e']);
+  });
+
   it('leaves nothing behind when the load is given up while a block is being made', async () => {
     const inner = new MemoryBlockStore();
     let release = () => {};

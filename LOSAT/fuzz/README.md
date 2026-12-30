@@ -12,7 +12,7 @@ dependency that LOSAT gets or changes is changed here too, and in the lock file.
 | `seqdb_lookup` | string, GI and PIG ISAM files, LMDB, taxid and OID files (version 5) |
 | `seqdb_tax` | `taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3` |
 | `seqdb_lists` | GI, TI, IPG, taxid and Seq-id lists, text and binary |
-| `seqdb_rps` | profile databases: `.aux`, `.loo`, `.rps`, `.freq`, `.wcounts`, `.obsr` with the volume's index, then a small rpsblast search |
+| `seqdb_rps` | profile databases: `.aux`, `.loo`, `.rps`, `.freq`, `.wcounts`, `.obsr` with the volume's index, then a small rpsblast search where they read otherwise than intact |
 | `seqdb_gi_mask` | GI masks: `.gni`, `.gno`, `.gnd`, the GI index `.nog` or `.pog` of a volume, and the alias file that names the masks |
 | `dbindex` | MegaBLAST indexes: `.NN.idx` and `.shd`, their loading by blastn and the search of a small query |
 | `asn_document` | ASN.1 text, ASN.1 binary and NCBI XML, as values: the types of the files that the next five targets read, but for search strategies and BLAST XML, and two types that such files hold (`Seq-annot`, `Bioseq`) |

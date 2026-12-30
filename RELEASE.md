@@ -56,7 +56,18 @@ these are the steps around them.
 
    The tag is annotated. Check it before the push: nobody can move or delete a pushed tag `v*` (the
    repository's ruleset "release tags"). `v0.2.0` is the one lightweight tag, and it stays as it is.
-5. The maintainer opens the draft release and publishes it.
+5. The maintainer opens the draft release and publishes it. That starts the workflow `Published
+   binaries` (`.github/workflows/published-binaries.yml`), which compares the release's five native
+   archives with the frozen outputs of the tag. The release session reads its tables (on the run's
+   page, and at the end of the step `Fetch and check` in each job's log): each of the five rows
+   `github:` says `passed` (the macOS job takes about 100 minutes, the others 10 to 30). If one does
+   not, the session tells the maintainer before the next upload of step 6, with the outputs that the
+   job's log names. Otherwise step 6 does not wait for this run. The rows `bioconda:` and `crates:`
+   still show the version before this one, with a warning; the first weekly run after those channels
+   have this version checks their new files. Until then the macOS job fails for v0.2.1, in its rows
+   `bioconda:osx-arm64` and `bioconda:osx-64` alone, with `2 failures` each (the output
+   `score.blastp.mat.chain.BLOSUM62.6` at 1 and 4 threads): v0.2.0 has frozen files whose names
+   differ only in the case of letters, which macOS cannot keep apart.
 6. PyPI, then crates.io ("Publish" below).
 7. The same day, after both uploads of step 6 have passed (a fix that the PyPI upload needs goes
    into `main` before this step: its tag may differ from `vX.Y.Z` in `.github/` only), one pull

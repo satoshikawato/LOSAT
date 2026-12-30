@@ -2842,8 +2842,8 @@ fn ntso_kernel_gives_the_scalar_ports_results() {
 }
 
 // The two halves' sum (NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3014,4715)
-// up to 2^31 - 2 and past it, for the largest reward (32766, on the 32-bit lanes) and one of the
-// other lanes' (2000); both sums pass `Int4` inside one half too.
+// up to 2^31 - 2 and past it, for the largest reward (32766) and the largest of the 16-bit
+// lanes (2000), both on the 32-bit lanes at these X-drops; both sums pass `Int4` inside one half too.
 #[test]
 fn a_dp_score_past_int4_is_the_mark() {
     use super::*;

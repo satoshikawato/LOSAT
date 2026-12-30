@@ -1281,7 +1281,7 @@ fn strategy_batches(
             seq_loc: None,
             defline: std::borrow::Cow::Owned([&b">"[..], title].concat()),
             title,
-            letters: b"MWCHWCMWCHWC",
+            letters: crate::report::archive::bioseq::BioseqLetters::Ascii(b"MWCHWCMWCHWC"),
             protein: true,
             hist: false,
         }];

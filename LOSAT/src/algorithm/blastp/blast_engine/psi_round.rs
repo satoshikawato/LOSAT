@@ -90,10 +90,7 @@ pub(super) fn search_rounds(
     // (`write_request_posts`).
     let requests = args.strategy.as_ref().map(|_| {
         crate::algorithm::blastp::archive::requests(
-            subject_source
-                .database()
-                .is_none()
-                .then(|| subject_source.fasta_records()),
+            subject_source.fasta(),
             args.lcase_masking,
             args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
         )
@@ -959,7 +956,6 @@ fn round_reports<'r>(
         batch_pass: &[],
         pass_made: false,
         batch_others: super::BatchOthers::default(),
-        subject_encoding: None,
         x_staged: false,
     }
 }
@@ -1186,7 +1182,8 @@ impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
                         .as_deref()
                         .map_or(&[][..], super::database::HeldTitles::parsed),
                 },
-                _ => SubjectNames::Records(call.call_source().fasta_records()),
+                _ => (call.call_source().fasta())
+                    .map_or(SubjectNames::Records(&[]), SubjectNames::Coded),
             };
             let query_slice = std::slice::from_ref(&self.searched_queries[call.query]);
             let queries = QueryNames {
@@ -1301,7 +1298,7 @@ fn write_delta_batch_archive(
     let pairwise_database =
         database.map(|db| db.pairwise_database_masked(args.db_mask_resolved.as_ref()));
     let db_title = pairwise_database.as_ref().map(|p| p.definition.as_slice());
-    let request_subjects = database.is_none().then(|| subject_source.fasta_records());
+    let request_subjects = subject_source.fasta();
     let found = super::super::archive::FoundQueries {
         archived: args
             .subject_finds
@@ -1440,9 +1437,10 @@ impl<'s> DeltaCall<'s> {
     fn call_source(&self) -> BlastpSubjectSource<'s> {
         match self.result {
             0 => self.shared.source,
-            subject => BlastpSubjectSource::Fasta(
-                &self.shared.source.fasta_records()[subject..subject + 1],
-            ),
+            subject => match self.shared.source.fasta() {
+                Some(set) => BlastpSubjectSource::Fasta(set.one(subject)),
+                None => self.shared.source,
+            },
         }
     }
 
@@ -2065,7 +2063,6 @@ impl DomainCall<'_> {
             batch_pass: &[],
             pass_made: false,
             batch_others: self.batch_others,
-            subject_encoding: None,
             x_staged: false,
         }
     }
@@ -2229,8 +2226,6 @@ fn search_delta_batch(
             }
     };
     let state = IterationState::new(plan.num_iterations);
-    // The batch's searches encode its `-subject` set once between them.
-    let subject_encoding = super::SubjectEncoding::default();
     // Each record's own placements, for the calls of a set of several records after the first.
     let record_placements: Arc<[seq_range::Placements]> = (0..results)
         .map(|subject| match subject {
@@ -2396,7 +2391,7 @@ fn search_delta_batch(
                 args,
                 (query_records, searched_queries),
                 batches,
-                (subject_source.database(), &subjects.records),
+                (subject_source.database(), subjects.subjects()),
                 pssm_scope,
             )?;
         }
@@ -2409,20 +2404,17 @@ fn search_delta_batch(
             pool,
             None,
             &call.ranges(query_records),
-            &BlastpReports {
-                subject_encoding: Some(&subject_encoding),
-                ..round_reports(
-                    &[],
-                    (call.formatted, apart),
-                    &call.io,
-                    batches,
-                    query,
-                    searched_queries,
-                    scope_records,
-                    Some(xml2_carries),
-                    record_hits,
-                )
-            },
+            &round_reports(
+                &[],
+                (call.formatted, apart),
+                &call.io,
+                batches,
+                query,
+                searched_queries,
+                scope_records,
+                Some(xml2_carries),
+                record_hits,
+            ),
             super::x_lookup_ahead::XAheadBlock::none(),
         );
         // The first query's search makes the first request of OIDs (`write_delta_start`).
@@ -4854,7 +4846,8 @@ pub(super) fn id_records<'a>(
     shown: ShownSubjects<'a>,
 ) -> &'a [FastaRecord] {
     match shown {
-        ShownSubjects::Records(records) if args.parse_deflines => records,
+        ShownSubjects::Listed { .. } => &[],
+        _ if args.parse_deflines => shown.records(),
         _ => &[],
     }
 }
@@ -4922,6 +4915,7 @@ impl<'a> SubjectKeys<'a> {
                     Cow::Owned(ncbistdaa_letters(letters))
                 }
                 Some(ShownLetters::Stored(residues)) => Cow::Borrowed(residues),
+                Some(ShownLetters::Coded(letters)) => letters.to_ncbistdaa(),
                 None => Cow::Borrowed(&[][..]),
             };
             if letters.is_empty() {
@@ -4995,8 +4989,8 @@ impl<'a> SubjectKeys<'a> {
                         format!("gnl|BL_ORD_ID|{}", oids.oid(ordinals[s_idx as usize]).get())
                             .into_bytes()
                     }
-                    (None, ShownSubjects::Records(records)) => {
-                        let Some(record) = records.get(s_idx as usize) else {
+                    (None, ShownSubjects::Set(_) | ShownSubjects::Records(_)) => {
+                        let Some(record) = shown_subjects.records().get(s_idx as usize) else {
                             continue;
                         };
                         let mut id = Vec::new();

@@ -46,6 +46,7 @@ use crate::blastinput::query_batch::QueryScopeSpan;
 use crate::blastinput::seq_range::RangedBatch;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::SubjectReads;
+use crate::report::subject_titles::SubjectTitles;
 
 /// What the three functions of this module that run after the rows of the reports read of
 /// `run_call`: each field is `run_call`'s value of the same name, by reference where it is not `Copy` (`outputs` for its formats only;
@@ -80,7 +81,7 @@ pub(super) struct ReportPrep<'a, 'o> {
     /// The `-subject` records whose ids `-parse_deflines` read, by subject index
     /// (`db_subject::parsed_records`; empty for a database search and without them).
     pub(super) records_parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    pub(super) subject_titles: &'a [Arc<[u8]>],
+    pub(super) subject_titles: SubjectTitles<'a>,
     pub(super) format_plans: &'a [BlastpReport],
     pub(super) hit_lists: &'a [Option<BlastpHitList>],
     pub(super) pairwise_hits: &'a Option<Arc<Vec<PairwiseHit>>>,
@@ -7010,52 +7011,41 @@ pub(super) fn refuse_prefetch_environment(
     Err(error)
 }
 
-/// The titles of a database's listed subjects read as records (`ListedShown::Records`), by rank,
-/// which `shown_of` gives the reports: made once for a call by its prefetch (`prefetch_call`,
-/// `CallPrefetch::record_titles`), `None` for the other subjects.
-pub(super) fn shown_record_titles(
-    listed_titles: &Option<database::ListedTitles<'_>>,
-) -> Option<Vec<Arc<[u8]>>> {
-    match listed_titles.as_ref().map(|titles| &titles.shown) {
-        Some(database::ListedShown::Records(records)) => Some(
-            records
-                .iter()
-                .map(|record| Arc::from(record.title()))
-                .collect(),
-        ),
-        _ => None,
-    }
-}
-
 /// The records, the titles and the letters of the subjects that the reports show
-/// (`ShownSubjects`): a database's listed subjects' (`listed_shown`, the listed titles' `shown`,
-/// and the titles of its records `record_titles`, from `shown_record_titles`; with
-/// LOSAT_X_BPLISTEDLEAN their titles by rank and their stored residues, `subjects`), or else the
-/// subject set's (`set_records`, `set_titles`: the call's `subject_records` and `subject_titles`
-/// before the returned ones shadow them).
+/// (`ShownSubjects`): a database's listed subjects' (`listed_shown`, the listed titles' `shown`;
+/// with LOSAT_X_BPLISTEDLEAN their titles by rank and their stored residues, `subjects`), or else
+/// the subject set's (`subject_source`). The titles are borrowed from the records.
 ///
 /// No NCBI counterpart: how LOSAT's reports reach the subjects' letters and titles; NCBI's
 /// formatter reads them from its scope.
-#[allow(clippy::type_complexity)]
 pub(super) fn shown_of<'a>(
     listed_shown: Option<&'a database::ListedShown>,
     subjects: &'a [EncodedProtein],
-    set_records: &'a [FastaRecord],
-    set_titles: &'a [Arc<[u8]>],
-    record_titles: Option<&'a [Arc<[u8]>]>,
-) -> (&'a [FastaRecord], &'a [Arc<[u8]>], ShownSubjects<'a>) {
+    subject_source: BlastpSubjectSource<'a>,
+) -> (&'a [FastaRecord], SubjectTitles<'a>, ShownSubjects<'a>) {
     match listed_shown {
         // A database's subjects have no records with the switch: every reader of a listed
         // subject takes `shown_subjects`, the titles by rank or the stored residues.
-        Some(database::ListedShown::Lean(titles)) => {
-            (&[], &titles[..], ShownSubjects::Listed { subjects, titles })
-        }
+        Some(database::ListedShown::Lean(titles)) => (
+            &[],
+            SubjectTitles::Shared(titles),
+            ShownSubjects::Listed { subjects, titles },
+        ),
         Some(database::ListedShown::Records(records)) => (
             records,
-            record_titles.unwrap_or_default(),
+            SubjectTitles::Records(records),
             ShownSubjects::Records(records),
         ),
-        None => (set_records, set_titles, ShownSubjects::Records(set_records)),
+        None => match subject_source {
+            BlastpSubjectSource::Fasta(set) => (
+                set.records(),
+                SubjectTitles::Records(set.records()),
+                ShownSubjects::Set(set),
+            ),
+            BlastpSubjectSource::Database(_) => {
+                (&[], SubjectTitles::NONE, ShownSubjects::Records(&[]))
+            }
+        },
     }
 }
 

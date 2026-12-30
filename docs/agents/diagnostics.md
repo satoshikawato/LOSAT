@@ -5352,7 +5352,8 @@ Scheduling (each value computed by one thread with the original function; order 
   64 words (`blast_engine/x_dc_emit.rs`). The words come in groups, the four (eight with both templates) that end in
   one byte of the subject, their cells computed for four bytes at a time (`disc_lookup::disc_scan_groups`, one instance
   per template or pair, chosen once per strip), so a subject of 24 letters makes one step. The buffers are made where a
-  strip first has a word with its presence bit, so most strips of a few letters fill none. One test per
+  strip first has a word with its presence bit, so with a few short queries most strips
+  of a few letters fill none. One test per
   group asks whether any of its words has its presence bit; if so, all of them are written to a buffer, each with its
   place and cell, and their bits move the buffer's end without a further branch. So a group without a hit costs one
   branch that is predicted (a few short queries, where nearly every group is one), and a group with hits none per

@@ -76,9 +76,10 @@
 //!   dc-megablast with w < wl extends no seed in NCBI, in the chains or in the map; only the count
 //!   of rejected seeds (`[TIMING] x_pairpardisc_seed: skipped=`) can differ there.
 //! - (vi) The order. Within a stage the seeds reach each map with S never decreasing: the strips
-//!   in order (the owner's `run_strips`; each partition its strips, or its pieces of a strip, in
+//!   in order (the owner's `run_strips`, or `run_ranges_alone` on one thread; each partition its
+//!   strips, or its pieces of a strip, in
 //!   order with one folder at a time), a strip's words in subject order, a word's two templates
-//!   at the same S, a masked subject's ranges in the order they are scanned (`plan_strips`), and
+//!   at the same S, a masked subject's ranges in the order they are scanned (`scan_ranges`), and
 //!   a partition gets a subsequence of the stage's seeds. The ranges' order is the one input
 //!   where this fails: a subject of `-db` with `-db_soft_mask` keeps its stored masks' order
 //!   (`subject_split.rs`), so its ranges can step back (S goes back to a range's start after a

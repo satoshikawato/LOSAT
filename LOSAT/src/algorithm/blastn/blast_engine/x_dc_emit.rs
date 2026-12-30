@@ -342,7 +342,7 @@ fn scan<C: Cells, O: SeedOut, const PIECE: bool>(
     let end = job.end as i32;
     debug_assert!(job.start > job.end || job.end + word <= job.s_range);
     // (made at the first block, as `words_in_blocks`' buffer is at the first word: a strip without a
-    // presence bit, as most subjects of a few letters are, fills none)
+    // presence bit, as most subjects of a few letters are for a few short queries, fills none)
     let mut heads = None;
     let mut on_block = |words: &[(u32, u32)]| {
         let heads = heads.get_or_insert_with(buffer);

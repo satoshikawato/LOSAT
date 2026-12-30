@@ -143,8 +143,8 @@ pub(super) struct DiagArray<'a> {
 
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:135-149
 /// A pair after the word extension of `s_BlastNaExtend` (`q_offset` and `s_offset` each moved left
-/// by `ext_left`), with its context (0 from `x_pair_seed_na.rs`, whose fold looks it up) and the
-/// `s_range` of its scan range.
+/// by `ext_left`), with its context (0 from `x_pair_seed_na.rs` and from the block scan of a
+/// discontiguous table, `x_dc_emit.rs`, whose folds look it up) and the `s_range` of its scan range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Seed {
     context: u32,
@@ -589,7 +589,7 @@ pub(super) fn takes_owner_chunks(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// Hands `f` the start and the end of each scan range `scan_subject_kmers_with_ranges` visits, in
 /// order (from `first_scan_range`: the whole subject when it is unmasked, else its `seq_ranges` one
-/// by one). A range without a word has its start past its end.
+/// by one). A range without a word is passed over.
 #[inline(always)]
 fn scan_ranges(
     seq_ranges: &[(i32, i32)],
@@ -1286,7 +1286,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
 /// claims a strip only while fewer than `ahead` strips past `taken` are claimed (a bound on
 /// the results waiting for the owner, up to one strip per helper over it), and the buffers
 /// the owner has consumed go back to `spare` for the next strips. Only a pool's stage has
-/// them: a stage on one thread has one bounded list (`run_strips_alone`).
+/// them: a stage on one thread has one bounded list (`run_ranges_alone`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1501,7 +1501,7 @@ impl<T> Strips<T> {
 /// `0, 1, ..., n - 1` in that order, each as soon as its result is there. `ahead` (0: no
 /// bound) bounds how far the helpers scan past the strip being consumed. Without helpers (or
 /// outside a pool), which only the unit tests ask for (a stage on one thread runs
-/// `run_strips_alone`), this thread scans and consumes the strips in turn through one buffer.
+/// `run_ranges_alone`), this thread scans and consumes the strips in turn through one buffer.
 #[allow(clippy::too_many_arguments)]
 fn run_strips<T: Send>(
     n: usize,

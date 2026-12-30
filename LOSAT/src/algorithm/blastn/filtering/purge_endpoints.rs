@@ -906,6 +906,9 @@ pub fn blast_hsp_test_identity_and_length(
 /// identical letters at an end of the HSP, the fence is counted (`x_fence::x_fence_met`), also when
 /// the HSP is then deleted: the letters behind it could have extended the HSP. The HSP is NCBI's on
 /// the same letters; the caller decides whether the fence counts (`TracebackCtx::x_walk_fenced`).
+// Not inlined: in the list's loop (`traceback_finish::traceback_post_purge`) the loop over the
+// letters keeps its state on the stack, and grows with what that function holds.
+#[inline(never)]
 pub fn reevaluate_hsp_with_ambiguities_gapped(
     hit: &mut BlastnHsp,
     query: ContextQuery<'_>,

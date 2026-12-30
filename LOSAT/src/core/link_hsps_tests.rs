@@ -139,7 +139,20 @@ fn linked(
     params: &EvenGapLinkParams,
 ) -> Vec<LinkedHsp> {
     let mut out = Vec::new();
-    even_gap_link_hsps(hsps, &|_| ctx, subject_length, params, &mut |l| out.push(l));
+    // The lists that another subject left change nothing.
+    let mut buffers = LinkBuffers::default();
+    let other: Vec<LinkHsp> = (0..40)
+        .map(|i| hsp((i * 7, i * 7 + 30), (i * 9, i * 9 + 30), 60 + i))
+        .collect();
+    even_gap_link_hsps(&other, &|_| ctx, 900, params, &mut buffers, &mut |_| {});
+    for buffers in [&mut LinkBuffers::default(), &mut buffers] {
+        let mut list = Vec::new();
+        even_gap_link_hsps(hsps, &|_| ctx, subject_length, params, buffers, &mut |l| {
+            list.push(l)
+        });
+        assert!(out.is_empty() || out == list);
+        out = list;
+    }
     out
 }
 

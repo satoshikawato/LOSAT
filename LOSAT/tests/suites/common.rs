@@ -219,6 +219,8 @@ mod redo_contain_idx;
 mod redo_sw_inc;
 #[path = "../report_counts_cli.rs"]
 mod report_counts_cli;
+#[path = "../rps_cell_check.rs"]
+mod rps_cell_check;
 #[path = "../rps_pair.rs"]
 mod rps_pair;
 #[path = "../rps_pipeline.rs"]

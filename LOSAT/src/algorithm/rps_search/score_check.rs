@@ -21,40 +21,37 @@ use crate::core::blast_util::BLASTAA_SIZE;
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
 const LOWEST_SCORE: i32 = i32::MIN / 11;
 
-/// The profiles of a volume whose scores a search of the run has checked, a bit each: the
-/// volume's set-up keeps them from query batch to query batch (`RpsVolumeSetup`), so a run reads a
-/// profile's rows for the check once.
+/// What the searches of a run have checked of a volume, a bit each: its profiles' scores
+/// (`ScoreCheck`) or its lookup table's cells (`CellCheck`). The volume's set-up keeps them from
+/// query batch to query batch (`RpsVolumeSetup`), so a run reads each for the check once.
 #[derive(Debug)]
-pub(crate) struct CheckedProfiles(Box<[AtomicU64]>);
+pub(crate) struct CheckedMarks(Box<[AtomicU64]>);
 
 /// Two set-ups are the same whatever their searches have checked since.
-impl PartialEq for CheckedProfiles {
+impl PartialEq for CheckedMarks {
     fn eq(&self, other: &Self) -> bool {
         self.0.len() == other.0.len()
     }
 }
 
-impl CheckedProfiles {
-    /// No profile of `num_profiles` checked.
-    pub(crate) fn new(num_profiles: usize) -> Self {
-        Self(
-            (0..num_profiles.div_ceil(64))
-                .map(|_| AtomicU64::new(0))
-                .collect(),
-        )
+impl CheckedMarks {
+    /// None of `count` checked.
+    pub(crate) fn new(count: usize) -> Self {
+        Self((0..count.div_ceil(64)).map(|_| AtomicU64::new(0)).collect())
     }
 
     // (Relaxed: a bit stands for nothing but the check itself, which a thread that does not see it
     // yet makes again with the same result.)
-    fn contains(&self, profile: usize) -> bool {
+    #[inline]
+    pub(crate) fn contains(&self, index: usize) -> bool {
         self.0
-            .get(profile / 64)
-            .is_some_and(|bits| bits.load(Ordering::Relaxed) >> (profile % 64) & 1 != 0)
+            .get(index / 64)
+            .is_some_and(|bits| bits.load(Ordering::Relaxed) >> (index % 64) & 1 != 0)
     }
 
-    fn insert(&self, profile: usize) {
-        if let Some(bits) = self.0.get(profile / 64) {
-            bits.fetch_or(1 << (profile % 64), Ordering::Relaxed);
+    pub(crate) fn insert(&self, index: usize) {
+        if let Some(bits) = self.0.get(index / 64) {
+            bits.fetch_or(1 << (index % 64), Ordering::Relaxed);
         }
     }
 }
@@ -63,7 +60,7 @@ impl CheckedProfiles {
 #[derive(Clone, Copy)]
 pub(crate) struct ScoreCheck<'a> {
     /// `None` for a volume that the set-up has not checked: every question reads the rows.
-    pub(crate) checked: Option<&'a CheckedProfiles>,
+    pub(crate) checked: Option<&'a CheckedMarks>,
     /// The columns of the `.rps` file (the letters that a search reads).
     pub(crate) alphabet: usize,
     /// The program of LOSAT's refusals.

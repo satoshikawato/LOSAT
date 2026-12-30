@@ -711,13 +711,6 @@ impl RpsRun<'_> {
             return self.refused_volume(scale_overflow(scale, self.program));
         }
         let int_scale = scale as i32;
-        let table = RpsTable {
-            cells: files.cells().expect("checked when the volume was opened"),
-            overflow: files
-                .overflow()
-                .expect("checked when the volume was opened"),
-            pv: files.pv(),
-        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:558-563
         let (Some(gap_open), Some(gap_extend)) = (
             files.aux.gap_open.checked_mul(int_scale),
@@ -864,9 +857,10 @@ impl RpsRun<'_> {
                 .collect()
         });
         let scores = letters.score_check(files);
+        let cells = letters.cell_check(files);
         // The preliminary stage of one context of a query (NCBI's frame loop: each context
-        // scanned as a subject with its own cutoffs).
-        let prelim_of = |q_idx: usize, context: usize| -> RpsPrelim<'_> {
+        // scanned as a subject with its own cutoffs), which scans `table`.
+        let prelim_of = |q_idx: usize, context: usize, table| -> RpsPrelim<'_> {
             let frame = &self.queries[q_idx].frames[context];
             let cutoffs = &cutoffs[q_idx][context];
             RpsPrelim {
@@ -980,7 +974,11 @@ impl RpsRun<'_> {
                 None if self.options.sum_stats && !combined.is_empty() => {
                     Err(sum_stats_refusal(self.program))
                 }
-                None => Ok(prelim_of(q_idx, last).finish(&mut combined, query.stat_length())),
+                None => {
+                    // (It scans nothing.)
+                    let prelim = prelim_of(q_idx, last, RpsTable::EMPTY);
+                    Ok(prelim.finish(&mut combined, query.stat_length()))
+                }
             };
             combined.clear();
             scratch.prelim.combined = combined;
@@ -1041,13 +1039,17 @@ impl RpsRun<'_> {
                 .word
                 .prepare_for(rows.len(), concat_length, self.window, longest);
             let mut hsps = Vec::new();
-            let searched = prelim_of(q_idx, context)
-                .search_frame(
-                    &mut scratch.prelim,
-                    &frame.aa_seq[1..],
-                    frame.frame,
-                    &mut hsps,
-                )
+            let subject_seq = &frame.aa_seq[1..];
+            let searched = cells
+                .table_for(&subject_seq[..subject_seq.len() - 1])
+                .and_then(|table| {
+                    prelim_of(q_idx, context, table).search_frame(
+                        &mut scratch.prelim,
+                        subject_seq,
+                        frame.frame,
+                        &mut hsps,
+                    )
+                })
                 .map(|()| hsps);
             *searched_units[unit]
                 .lock()

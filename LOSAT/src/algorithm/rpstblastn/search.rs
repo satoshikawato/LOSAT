@@ -67,8 +67,8 @@ pub(crate) struct TranslatedRpsSearch {
     /// `EffectiveSearchSpace` option (`WindowBatch::request_space`); set by `for_database`.
     pub(crate) strategy: bool,
     /// The set-up that checked the volumes in `for_database` (series PR, item PS12m): the run
-    /// maps them again for each batch with it (`RpsVolumeSetup::reopen`), which knows the volumes
-    /// whose cells were regrouped; set by `for_database`.
+    /// maps them again for each batch with it (`RpsVolumeSetup::reopen`), which keeps what
+    /// the batches have checked of them; set by `for_database`.
     pub(crate) setup: Option<Arc<RpsVolumeSetup>>,
 }
 

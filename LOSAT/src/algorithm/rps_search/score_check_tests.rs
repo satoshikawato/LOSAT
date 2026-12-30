@@ -14,7 +14,7 @@ fn volume(cells: &[(usize, usize, i32)]) -> (Vec<[i32; BLASTAA_SIZE]>, [i32; 3])
     (rows, [0, 3, 5])
 }
 
-fn check(checked: Option<&CheckedProfiles>, alphabet: usize) -> ScoreCheck<'_> {
+fn check(checked: Option<&CheckedMarks>, alphabet: usize) -> ScoreCheck<'_> {
     ScoreCheck {
         checked,
         alphabet,
@@ -85,7 +85,7 @@ fn the_columns_past_a_26_column_file_are_not_read() {
 
 #[test]
 fn a_profile_that_passed_is_read_once_and_a_refused_one_each_time() {
-    let checked = CheckedProfiles::new(2);
+    let checked = CheckedMarks::new(2);
     let (good, offsets) = volume(&[]);
     let (bad, _) = volume(&[(0, 0, MAX), (1, 0, MAX), (3, 0, MAX), (4, 0, MAX)]);
     let asked = check(Some(&checked), 28);
@@ -99,7 +99,7 @@ fn a_profile_that_passed_is_read_once_and_a_refused_one_each_time() {
 #[test]
 fn each_profile_has_a_bit_of_its_own() {
     for profiles in [0usize, 1, 63, 64, 65, 129] {
-        let checked = CheckedProfiles::new(profiles);
+        let checked = CheckedMarks::new(profiles);
         for profile in (0..profiles).step_by(3) {
             checked.insert(profile);
         }

@@ -49,7 +49,7 @@ export const RUN_1: SessionRun = {
     memory: { linearBytesBefore: 1, linearBytesAfter: 2, instanceRuns: 1 }, subjectRetained: false,
     shownIds: { query: 3, subject: 4, found: { records: 6, count: 1 } },
     windowMasker: { name: 'w.obinary', size: 9, sha256: SHA, ends: SHA, retained: false, loadMs: 1.5 },
-    startedAt: 1100, phaseTimes: { preparing: 1100, running: 1200 }, endedAt: 1300,
+    startedAt: 1100, phaseTimes: { preparing: 1100, running: 1200 }, endedAt: 1300, fileWait: { from: 1250, to: 1300 }, uncheckedFiles: ['s.fa'],
     readRecords: { subject: 2 }, program: 'blastn', databaseListApplied: true,
   },
   result: { hitCount: 3, failed: [{ output: 4, error: 'diagnostics' }] },

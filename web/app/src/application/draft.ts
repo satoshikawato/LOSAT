@@ -82,7 +82,7 @@ import {
   type DatabasePickKind,
   type DbMaskMode,
 } from '../domain/blast-db';
-import type { DatabaseSnapshot, InputPart, InputSnapshot, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunSnapshot, ToolFileOrigin } from '../domain/run';
+import { inputSize, type DatabaseSnapshot, type InputPart, type InputSnapshot, type NamedFileSnapshot, type OptionFileSnapshot, type QueryFileSnapshot, type RunSnapshot, type ToolFileOrigin } from '../domain/run';
 import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
@@ -207,7 +207,7 @@ export interface SubjectDatabaseDraft extends DatabasePickDraft {
 /** What an applied settings file, or a run's settings, left to the user (`SearchDraft.applySettings`). */
 export interface AppliedSettings {
   readonly notApplied: readonly LeftOut[];
-  /** The roles whose PSSM, alignment or database the run read and the form does not hold ("Edit Search"). */
+  /** The roles whose PSSM, alignment or database (or FASTA, where a session file only names it) the run read and the form does not hold ("Edit Search"). */
   readonly missing: readonly InputRole[];
   /** The taxonomy ID whose counts were being downloaded, where the form names no counts, or others, now: that stops the download. */
   readonly stopped?: number;
@@ -1823,17 +1823,21 @@ export class SearchDraft {
     const downloading = options.downloading();
     const plan = planSettings(settings, description, { ...before, program }, options);
     const restored: Array<{ readonly role: InputRole; readonly file: File }> = [];
+    /** The roles whose FASTA the run only names (`InputSnapshot.notHeld`): the user is asked for it. */
+    const asked: InputRole[] = [];
     let kept: readonly InputRole[] = [];
     if (options.run !== undefined && options.run.prints === undefined) {
       const { run: from, inputs } = options;
       if (!isSame(inputs.of, inputsOf(before))) throw new Error('the query or the subject in the form changed meanwhile');
       for (const role of ROLES) {
         const fasta = (role === 'query' ? from.queryFile : from.database) === undefined;
-        if (fasta && !inputs.kept.includes(role)) restored.push({ role, file: inputFile(from[role]) });
+        if (!fasta || inputs.kept.includes(role)) continue;
+        if (from[role].notHeld === undefined) restored.push({ role, file: inputFile(from[role]) });
+        else asked.push(role);
       }
       kept = inputs.kept;
     }
-    for (const { role } of restored) this.emptyRole(role);
+    for (const role of [...restored.map((one) => one.role), ...asked]) this.emptyRole(role);
     this.setProgram(program);
     if (program === 'blastn' && plan.filteringDb === undefined && this.state.get().values.blastn[FILTERING_DB_FLAG] !== undefined) this.resetFilteringDbPick();
     if (plan.querySource !== undefined) this.setQuerySource(plan.querySource);
@@ -1899,7 +1903,7 @@ export class SearchDraft {
     const given = givenOptions(loaded, now);
     return {
       notApplied: notApplied.filter((item) => stillLeftOut(item, given, now.counts)),
-      missing: plan.missing.filter((role) => !hasInput(now, role)),
+      missing: [...plan.missing.filter((role) => !hasInput(now, role)), ...asked.filter((role) => now[role].sources.length === 0)],
       ...(stops ? { stopped: downloading } : {}),
     };
   }
@@ -1914,11 +1918,13 @@ export class SearchDraft {
     // A run that printed the help or the version read no input, so the form keeps its own.
     if (run.prints !== undefined) return { kept: ROLES, unsearched: [], ...(await this.filesOf(run, counts)), of: inputsOf(this.state.get()) };
     await this.databasesRead();
-    const inputs = [...new Map([run, ...runs].flatMap(({ query, subject }) => [query, subject]).map((input) => [input.sha256, input])).values()].sort(
+    const searched = [run, ...runs].flatMap(({ query, subject }) => [query, subject]);
+    // An input that a session file only names gives nothing back.
+    const inputs = [...new Map(searched.filter(({ notHeld }) => notHeld === undefined).map((input) => [input.sha256, input])).values()].sort(
       (a, b) => a.bytes.length - b.bytes.length,
     );
     // A file that is still being read is waited for only where a run read as much; a compressed one can be a little longer than its text.
-    const longest = (inputs.at(-1)?.bytes.length ?? 0) + COMPRESSED_MORE;
+    const longest = searched.reduce((most, input) => Math.max(most, inputSize(input)), 0) + COMPRESSED_MORE;
     const wanted = ({ status, origin, size }: DraftSource) => status === 'indexing' && (origin === 'paste' || size <= longest);
     if (ROLES.some((role) => this.role(role).sources.some(wanted))) await this.sourcesRead();
 
@@ -1975,7 +1981,7 @@ export class SearchDraft {
       return kept !== undefined && (kept.file === of.file || isRunOrigin(kept.origin, origin)) ? kept : undefined;
     }
     const isRead = async (file: File) => (await ifReadable(() => isRunCounts(file, of, read, this.deps.digest))) === true;
-    const own = of.file instanceof File ? of.file : new File([of.file], of.name, { lastModified: of.lastModified });
+    const own = of.file === undefined || of.file instanceof File ? of.file : new File([of.file], of.name, { lastModified: of.lastModified });
     for (const file of new Set([files[program][WINDOW_MASKER_FLAG], own])) {
       if (file !== undefined && isRunName(file.name, of.name) && (await isRead(file))) return { file };
     }
@@ -2012,7 +2018,7 @@ export class SearchDraft {
     if (searched.length < sources.length) return false;
     // Sources joined have a line end between them where one has none at its end.
     const size = searched.reduce((sum, source) => sum + sizeRead(source), 0);
-    if (input.bytes.length < size || input.bytes.length >= size + searched.length) return false;
+    if (inputSize(input) < size || inputSize(input) >= size + searched.length) return false;
     const held = await ifReadable(async () => {
       const revisionIds = await Promise.all(searched.map((source) => this.revisionFor(source)));
       const { sha256, filesUnread } = await this.deps.data.buildRunInput(revisionIds);

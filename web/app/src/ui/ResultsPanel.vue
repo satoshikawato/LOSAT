@@ -16,6 +16,7 @@ import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
 import type { HspId, ResultsBrowser } from '../application/results';
 import { archiveOf, archiveProblem, formatProblem, isToolRun, keptOutputsWritten } from '../application/run-kept';
+import type { SessionFile } from '../application/session-file';
 import { shellWords } from '../domain/argv';
 import { uncheckedFilesMessage } from '../domain/chosen-file';
 import { recordName, subjectLength } from '../domain/dataset';
@@ -46,6 +47,7 @@ import ResultNotices from './ResultNotices.vue';
 import RunDetails from './RunDetails.vue';
 import RunFiles from './RunFiles.vue';
 import RunStatus from './RunStatus.vue';
+import SessionFileActions from './SessionFileActions.vue';
 import { alignmentsWaiting } from './run-phase';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -59,6 +61,7 @@ export type ResultsView = 'hits' | 'outputs' | 'details';
 const props = defineProps<{
   coordinator: Coordinator;
   results: ResultsBrowser;
+  session: SessionFile;
   files: FastaFiles;
   runs: readonly AnyRunView[];
   counts?: CountsLoader | undefined;
@@ -424,7 +427,10 @@ function clearFilters(): void {
 
 <template>
   <section class="results" data-testid="results-panel">
-    <h2 ref="heading" data-testid="results-heading">Results</h2>
+    <div class="results-head">
+      <h2 ref="heading" data-testid="results-heading">Results</h2>
+      <SessionFileActions :session="session" :runs="runs" />
+    </div>
     <p v-if="runs.length === 0" data-testid="results-empty">
       <button type="button" class="primary-action" data-testid="results-run-a-search" @click="emit('search')">Run a search</button>
     </p>

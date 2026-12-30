@@ -1,6 +1,6 @@
 // Memory implementation of the BlockStore contract, used when OPFS is not available
 // (plan §5.6). It replaces the S01 MemoryDataGateway.
-import { checkRange, pathNames, STORAGE_FULL_MESSAGE, StorageFullError, type BlockStore, type BlockWriter } from './block-store';
+import { checkRange, pathNames, STORAGE_FULL_MESSAGE, StorageFullError, type BlockRange, type BlockStore, type BlockWriter } from './block-store';
 
 interface MemoryBlock {
   readonly chunks: Uint8Array[];
@@ -145,28 +145,17 @@ export class MemoryBlockStore implements BlockStore {
   }
 
   async read(path: string, offset: number, length: number): Promise<Uint8Array> {
-    const block = this.sealed(path);
-    checkRange(path, offset, length, block.length);
     const bytes = new Uint8Array(length);
-    let chunkStart = 0;
     let filled = 0;
-    for (const chunk of block.chunks) {
-      if (filled === length) break;
-      const chunkEnd = chunkStart + chunk.length;
-      const from = Math.max(offset, chunkStart);
-      const to = Math.min(offset + length, chunkEnd);
-      if (from < to) {
-        bytes.set(chunk.subarray(from - chunkStart, to - chunkStart), from - offset);
-        filled += to - from;
-      }
-      chunkStart = chunkEnd;
+    for (const piece of this.pieces(path, { offset, length })) {
+      bytes.set(piece, filled);
+      filled += piece.length;
     }
     return bytes;
   }
 
-  async readFile(path: string, name: string, type = 'application/octet-stream'): Promise<File> {
-    const block = this.sealed(path);
-    return new File(block.chunks as BlobPart[], name, { type });
+  async readFile(path: string, name: string, type = 'application/octet-stream', range?: BlockRange): Promise<File> {
+    return new File(this.pieces(path, range) as BlobPart[], name, { type });
   }
 
   async size(path: string): Promise<number> {
@@ -182,6 +171,23 @@ export class MemoryBlockStore implements BlockStore {
 
   usage(): number {
     return this.used;
+  }
+
+  /** The bytes of a sealed block, or of `range` of it, as they lie in its chunks: not copied. */
+  private pieces(path: string, range?: BlockRange): Uint8Array[] {
+    const block = this.sealed(path);
+    const { offset, length } = range ?? { offset: 0, length: block.length };
+    checkRange(path, offset, length, block.length);
+    const pieces: Uint8Array[] = [];
+    let start = 0;
+    for (const chunk of block.chunks) {
+      if (start >= offset + length) break;
+      const from = Math.max(offset, start);
+      const to = Math.min(offset + length, start + chunk.length);
+      if (from < to) pieces.push(chunk.subarray(from - start, to - start));
+      start += chunk.length;
+    }
+    return pieces;
   }
 
   private sealed(path: string): MemoryBlock {

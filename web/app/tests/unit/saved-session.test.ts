@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { browserCompression } from '../../src/infra/browser/compression';
 import { BlockChecks } from '../../src/domain/saved-session-blocks';
-import { checkManifest, SESSION_LIMITS, sessionFileName, writeSession, type PlacedBlock, type SessionLimits, type SessionRun, type SessionStream } from '../../src/domain/saved-session';
+import { checkManifest, MOST_TEXT, SESSION_LIMITS, sessionFileName, writeSession, type PlacedBlock, type SessionLimits, type SessionRun, type SessionStream } from '../../src/domain/saved-session';
 import { SessionFileReader, type SessionEvent } from '../../src/domain/saved-session-reader';
 import { BLOCKS, bytesOf, container, hsp, MANIFEST, readBlock, RUN_1, RUN_2, SHA } from './saved-session-cases';
 
@@ -252,6 +252,10 @@ describe('a manifest that is refused', () => {
     ['runs.0.record.shownIds.found', { records: 6, count: 2 }, 'is 2, but table 6 has 1 records'],
     ['runs.0.windowMasker.ends', '1-2', 'is not a SHA-256'],
     ['runs.0.record.threads', 0, 'is 0, not 1 or more'],
+    ['runs.0.record.fileWait', { from: 1250 }, 'runs[0].record.fileWait.to is missing'],
+    ['runs.0.record.fileWait.to', 'later', 'runs[0].record.fileWait.to'],
+    ['runs.0.record.uncheckedFiles', [], 'runs[0].record.uncheckedFiles names no file'],
+    ['runs.0.record.uncheckedFiles', [7], 'runs[0].record.uncheckedFiles[0]'],
     ['runs.0.result.hitCount', 4000, 'more HSP records than'],
     ['runs.0.result.failed.0.output', 6, 'has no empty block "out6"'],
     ['runs.0.result.archiveLost', { reason: 'storage-full' }, 'has a block "arch"'],
@@ -325,6 +329,9 @@ describe('the HSP records of a loaded run', () => {
     ['aligned rows that are no text', hsp({ subject_aligned: 4 }), 'has subject_aligned 4'],
     ['a heading past its output', hsp({ out0_subject: [0, 12] }), 'has out0_subject [0,12]'],
     ['a line that is not JSON', '{', 'HSP record 1 that is not JSON'],
+    ['a blank line', '', 'HSP record 1 that is not JSON'],
+    ['a byte order mark', `\uFEFF${JSON.stringify(hsp())}`, 'HSP record 1 that is not JSON'],
+    ['a coordinate that is not a whole number', hsp({ q_start: 1.5 }), 'has q_start 1.5'],
     ['a coordinate as text', hsp({ q_end: '100' }), 'has q_end "100"'],
     ['a score too large for a number', JSON.stringify(hsp()).replace('"raw_score":100', '"raw_score":1e999'), 'has raw_score Infinity'],
     ['a range past its output', hsp({ out6: [0, 7] }), "the run's 6 bytes of outfmt 6"],
@@ -348,6 +355,19 @@ describe('the HSP records of a loaded run', () => {
     expect(problem([hsp()], RUN_1, 3)).toContain('has 1 HSP records, but the manifest gives 3');
     expect(problem([hsp(), hsp({ index: 1, rank: 1 })], RUN_1, 1)).toContain('is more than the 1 of the manifest');
     expect(refused('hits', JSON.stringify(hsp()), RUN_1, 1)).toContain('ends inside a line');
+  });
+
+  it('are UTF-8 text, in lines that a browser can hold as one text', () => {
+    const block = (length: number): PlacedBlock => ({ name: 'run1.hits', block: { kind: 'stream', run: 1, stream: 'hits' }, length });
+    const checks = () => new BlockChecks(MANIFEST);
+    expect(() => checks().take(block(3), new Uint8Array([0x22, 0xff, 0x0a]))).toThrow('HSP record 1 that is not JSON');
+    // One line of more than 512 MB, from the same 8 MiB; what is kept of each piece is left out here.
+    const letters = Object.assign(new Uint8Array(8 << 20).fill(0x78), { slice: () => new Uint8Array() });
+    const line = checks();
+    const pieces = Math.ceil(MOST_TEXT / letters.length);
+    for (let k = 1; k < pieces; k++) line.take(block(2 ** 30), letters);
+    line.take(block(2 ** 30), letters.subarray(0, MOST_TEXT - (pieces - 1) * letters.length));
+    expect(() => line.take(block(2 ** 30), letters.subarray(0, 1))).toThrow(`has a HSP record 1 of more than ${MOST_TEXT} bytes`);
   });
 
   it('come with values of subjects that the run has', () => {

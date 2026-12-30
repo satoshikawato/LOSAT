@@ -67,6 +67,11 @@ fn text(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
+// The hooks that refuse a file are there on Linux alone.
+#[cfg(target_os = "linux")]
+#[path = "session_refused_tests.rs"]
+mod refused;
+
 /// A session with what its calls are compared with.
 struct Compared {
     search: Search,

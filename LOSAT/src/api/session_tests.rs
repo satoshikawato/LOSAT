@@ -818,9 +818,7 @@ fn a_damaged_taxonomy_database_is_reported_by_every_call() {
 /// gives for `-outfmt 0`: its error, its diagnostics and the file of `-logfile`.
 fn assert_opening_fails_as_alone(search: &Search, database: &str, ask: Ask<'_>) {
     let mut diagnostics = Vec::<u8>::new();
-    let error = open_session(search, database, &mut diagnostics)
-        .err()
-        .expect("the opening fails");
+    let error = open_session(search, database, &mut diagnostics).expect_err("the opening fails");
     let files = made_files();
     let alone = run_collect_written(search, ask.inputs(database), &["0"]).unwrap_err();
     assert_eq!(error, alone.error, "{search:?}");
@@ -982,9 +980,8 @@ fn an_opening_fails_as_run_and_only_where_every_format_does() {
     ] {
         let search = validate(Program::Blastp, argv).unwrap();
         let mut diagnostics = Vec::<u8>::new();
-        let error = open_session(&search, text(database), &mut diagnostics)
-            .err()
-            .expect("the opening fails");
+        let error =
+            open_session(&search, text(database), &mut diagnostics).expect_err("the opening fails");
         let inputs = Inputs::database(&query, text(database));
         let alone = run_collect_written(&search, inputs, &["0"]).unwrap_err();
         assert_eq!(error, alone.error, "{argv:?}");

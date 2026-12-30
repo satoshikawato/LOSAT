@@ -112,3 +112,39 @@ fn a_search_that_only_opens_leaves_its_database_to_the_next() {
     held.set_only_opens(false);
     assert_eq!(search(&mut held, RPT).0, Got::Held);
 }
+
+// No NCBI counterpart: NCBI's application ends with the error of its one opening.
+/// The error of an opening made for the mixer's size goes to the run's next search, and no total is
+/// kept with it; the next call of a session starts without the error
+/// (`HeldDatabase::drop_failed_opening`), and with an opening that did not fail.
+#[test]
+fn a_failed_opening_is_kept_for_its_run_alone() {
+    let settings = ApplicationSettings::default();
+    let dir = crate::utils::test_dir::TempDir::unique("held-failed");
+    let name = dir.join("db").to_str().unwrap().as_bytes().to_vec();
+    let total = |held: &mut HeldDatabase<TestDatabase>| held.total_length(&name, &settings, false);
+    let mut held = HeldDatabase::default();
+    assert_eq!(total(&mut held), 0);
+    for extension in ["nhr", "nin", "nsq"] {
+        let from = format!("tests/db_search/rpt_d4.{extension}");
+        std::fs::copy(from, dir.join("db").with_extension(extension)).unwrap();
+    }
+    // The same run: the opening that failed is the one its search takes, and the last.
+    assert_eq!(total(&mut held), 0);
+    let taken = held.open(&name, 0, &mut std::io::sink(), None, |_, handed| {
+        Err(handed
+            .expect("the mixer's opening")
+            .expect_err("it failed")
+            .into())
+    });
+    assert!(taken.is_err());
+    assert_eq!(total(&mut held), 2488);
+    held.drop_failed_opening();
+    assert_eq!(search(&mut held, &name), (Got::Handed, 2488));
+    // Another run, whose search never came.
+    let mut held = HeldDatabase::<TestDatabase>::default();
+    held.hand_opening(&name, opening(b"tests/db_search/no_such_database"));
+    assert_eq!(total(&mut held), 0);
+    held.drop_failed_opening();
+    assert_eq!(total(&mut held), 2488);
+}

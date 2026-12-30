@@ -22,6 +22,14 @@ pub(crate) fn fail(path: &Path, from: u64, to: u64) {
         .push((path.to_path_buf(), from, to));
 }
 
+/// Makes the reads of `path` give its bytes again (`fail`).
+pub(crate) fn clear(path: &Path) {
+    RANGES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|(listed, ..)| listed != path);
+}
+
 /// Counts the reads of `path` (a path of the test's own directory) from now on.
 pub(crate) fn watch(path: &Path) {
     ACTIVE.store(true, Ordering::SeqCst);

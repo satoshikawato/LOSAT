@@ -8593,6 +8593,14 @@ fn search_after_formatter(
         batch_size,
         record_hits.refusable,
     );
+    // Measuring arm of line RG-ID (P3d): dev without query blocks where the prototype has none.
+    let x_plan = x_plan.filter(|_| {
+        let [format] = &outputs.formats[..] else {
+            return true;
+        };
+        let number = format.outfmt.split(|byte| byte.is_ascii_whitespace()).next();
+        database.is_none() || args.app != BlastpApp::Blastp || number != Some(&b"5"[..])
+    });
     if x_plan.is_none() {
         super::x_query_blocks::x_reach_block_search(false);
     }

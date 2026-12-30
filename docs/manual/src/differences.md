@@ -143,6 +143,10 @@ In `-outfmt 18` (text and `-html`) across `blastp`, `blastn`, `blastx`, `tblastn
 
 On a damaged `taxdb.btd` whose record ends past NCBI's memory mapping, LOSAT writes NCBI's completed output when those out-of-map bytes are not written (NCBI may crash depending on memory layout). Outputs that would write those bytes are refused ([What LOSAT refuses](refusals.md)).
 
+### A taxonomy database whose `taxdb.btd` is too short
+
+When a taxonomy database (`taxdb.bti`, `taxdb.btd`) on the `BLASTDB` path has its last entry beginning past the end of `taxdb.btd` (a broken download, or two files of different releases), the names of that one tax ID are missing. In the searches, `blast_formatter`, `blastdbcmd`, `blastdbcheck` and the maskers, NCBI BLAST+ writes `Offset error at end of taxdb file.` once or up to hundreds of times depending on its internal cache, whereas LOSAT writes NCBI's report and exit status with one warning a run (for `-outfmt 11` in `psiblast` and `deltablast`, see [What LOSAT refuses](refusals.md#psiblast)). That warning says what to do: download `taxdb.tar.gz` again and put both files in place together. In some `deltablast -show_domain_hits` runs (seen with `-outfmt 0` and `15`), LOSAT writes no warning at all where NCBI writes its message; the report and the exit status are NCBI's.
+
 ### An index file whose header runs past NCBI's mapping
 
 On a damaged database index (`.pin`, `.nin`) whose header passes the file's last 4,096-byte page, LOSAT writes NCBI's completed output when only in-page fields are used (e.g. `blastdbcmd -list` with `%f %p %t` when the title has an in-page NUL; NCBI may complete, crash, or fail with `Could not construct all volumes.`). Outputs reading past-page fields are refused: non-`-list` programs when sequence/letter counts pass the page, `blastdbcmd -info`, `-list` formats reading past-page fields, and version 5 databases whose title passes the page before the LMDB filename.

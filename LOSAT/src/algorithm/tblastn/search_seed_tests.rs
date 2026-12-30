@@ -1456,8 +1456,10 @@ fn x_plans_the_side_does_not_keep_are_made_per_use_as_without_a_side() {
         .subject
     };
     let long = PackedNucleotide::from_subject_letters(&x_test_subject(3_200_000)).expect("letters");
+    let first = PackedNucleotide::from_subject_letters(&x_test_subject(786_429)).expect("letters");
     let short = PackedNucleotide::from_subject_letters(&x_test_subject(9_000)).expect("letters");
-    for (store, lean) in [(&long, x_units_translate(3_200_000)), (&short, false)] {
+    let lean = x_units_translate(786_429);
+    for (store, lean) in [(&long, lean), (&first, lean), (&short, false)] {
         let length = store.len();
         // A limit of no bytes refuses every plan: each use makes its own, the plan a use
         // makes without a side in every field.

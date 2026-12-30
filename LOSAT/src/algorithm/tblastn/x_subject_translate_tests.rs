@@ -1180,6 +1180,7 @@ fn x_units_of_a_frame_of_three_chunks_read_the_frames_residues() {
     }
     assert_eq!((margin, sentinel), (6, 12));
     assert_eq!(x_units_translate(length), x_units_on());
-    assert!(!x_units_translate(3 * (X_MAPPED_FRAME - 2) - 1));
-    assert_eq!(x_units_translate(3 * (X_MAPPED_FRAME - 2)), x_units_on());
+    // The longest subject whose residues fit the buffer a thread keeps, and the next one.
+    assert!(!x_units_translate(786_428) && !x_units_translate(0));
+    assert_eq!(x_units_translate(786_429), x_units_on());
 }

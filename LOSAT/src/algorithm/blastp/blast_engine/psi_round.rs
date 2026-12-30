@@ -722,18 +722,6 @@ fn subject_results(
     debug_assert!(searched.titles.is_none() && searched.rps_units.is_none());
     let mut first = searched;
     let subject_set = first.subject_set;
-    let mut subject_titles: Vec<std::borrow::Cow<'_, [Arc<[u8]>]>> = (0..results)
-        .map(|subject| {
-            std::borrow::Cow::Owned(
-                first
-                    .subject_titles
-                    .get(subject)
-                    .cloned()
-                    .into_iter()
-                    .collect(),
-            )
-        })
-        .collect();
     // Each query's hit list, by subject: the subject's HSP lists, renumbered as the subject's only
     // (`BlastpHspList::oid`, `BlastpHsp::s_idx`); a query's list of no subject stays absent.
     let queries = first.hit_lists.len();
@@ -782,7 +770,6 @@ fn subject_results(
             query_frames: first.query_frames.clone(),
             subject_set: &subject_set[subject..=subject],
             x_meta: None,
-            subject_titles: subject_titles.pop().expect("a subject's titles"),
             gapped_params: first.gapped_params,
             gapped_gumbel: first.gapped_gumbel,
             contexts: first.contexts.clone(),
@@ -812,7 +799,6 @@ fn subject_results(
     }
     first.args.subject_finds = finds_of(0);
     first.subject_set = &subject_set[..1];
-    first.subject_titles = subject_titles.pop().expect("the first subject's titles");
     first.hit_lists = hit_lists.pop().expect("the first subject's hit lists");
     calls.push(first);
     calls.reverse();

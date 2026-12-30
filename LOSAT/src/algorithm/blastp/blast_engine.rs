@@ -47,6 +47,7 @@ use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::row_letters::RowSide;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::{
     write_blastp_pairwise_report, BlastpPairwiseReport, OutputConfig, OutputFormat, PairwiseConfig,
     PairwiseHit, ReportContext,
@@ -108,8 +109,8 @@ mod x_hits_flat;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 mod x_subject_runs;
-// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects' tabular IDs and titles of the block search made
-// once for all blocks (held by `x_query_blocks::XBlockSubjects`).
+// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects' tabular IDs of the block search made once for all
+// blocks (held by `x_query_blocks::XBlockSubjects`).
 pub(super) mod x_subject_meta;
 // `-comp_based_stats 0`: NCBI's ordinary traceback in place of the composition-based redo; the
 // choice of the final hit lists where the redo does not make them (`NonRedoTraceback`); the steps
@@ -10760,7 +10761,7 @@ fn write_reports_without_queries(
                     &config,
                     &[],
                     &[],
-                    &[],
+                    SubjectTitles::NONE,
                     &[],
                     &[],
                     &report,
@@ -13853,7 +13854,6 @@ struct SearchedCall<'a> {
     query_frames: std::borrow::Cow<'a, [Vec<QueryFrame>]>,
     subject_set: &'a [EncodedProtein],
     x_meta: Option<&'a x_subject_meta::XSubjectMeta>,
-    subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
     gapped_params: KarlinParams,
     gapped_gumbel: Option<BlastGumbelBlk>,
     contexts: Vec<QueryContext>,
@@ -14146,15 +14146,13 @@ where
 }
 
 /// What a call's reports read of its prefetch (`prefetch_call`), owned as `SearchedCall` is: each
-/// field is `prefetch_call`'s value of the same name; `record_titles` is the titles of the
-/// database records that the reports show (`report_prep::shown_record_titles`),
-/// `report_contexts` the contexts of a psiblast later round's reports where they are not the
-/// search's (`psi_round::report_contexts`), and `held` the letters of the holders whose records the
-/// reports write for subjects (`report_prep::HeldLetters`, line DBID hr-2), and `uncut` the lists
-/// before the formatters' cut that the archive reads beside formats that cut them
-/// (`report_prep::UncutLists`, LOSAT_X_PSIARCH).
+/// field is `prefetch_call`'s value of the same name; `report_contexts` is the contexts of a psiblast
+/// later round's reports where they are not the search's (`psi_round::report_contexts`), and `held`
+/// the letters of the holders whose records the reports write for subjects
+/// (`report_prep::HeldLetters`, line DBID hr-2), and `uncut` the lists before the formatters' cut
+/// that the archive reads beside formats that cut them (`report_prep::UncutLists`,
+/// LOSAT_X_PSIARCH).
 struct CallPrefetch<'a> {
-    record_titles: Option<Vec<Arc<[u8]>>>,
     report_contexts: Option<Vec<QueryContext>>,
     engine_counts: super::seqalign::EngineCounts,
     uncut: Option<report_prep::UncutLists>,
@@ -14287,11 +14285,7 @@ fn search_head<'a>(
     }
 
     let subject_encoding_start = blastp_timing_start(timing_enabled);
-    let call_setup::BlastpCallSubjects {
-        subjects,
-        x_meta,
-        subject_titles,
-    } = call_setup::call_subjects(&call_in)?;
+    let call_setup::BlastpCallSubjects { subjects, x_meta } = call_setup::call_subjects(&call_in)?;
     if let Some(timing) = timing.as_ref() {
         BlastpTiming::record_duration(&timing.subject_encoding_ns, subject_encoding_start);
     }
@@ -14972,7 +14966,6 @@ fn search_head<'a>(
             query_frames: query_frames_held,
             subject_set,
             x_meta,
-            subject_titles,
             gapped_params,
             gapped_gumbel,
             contexts,
@@ -15356,7 +15349,6 @@ fn prefetch_call<'a>(
         query_frames,
         subject_set,
         x_meta,
-        subject_titles: call_titles,
         gapped_params,
         gapped_gumbel,
         contexts,
@@ -15475,7 +15467,6 @@ fn prefetch_call<'a>(
     // The reports are made from the Seq-aligns of the final hit lists, in the order and with
     // the HSPs that BlastHitList2SeqAlign_OMF gives them.
     database::ListedTitles::seqalign_order(listed_titles.as_mut(), &mut hit_lists);
-    let mut record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks
     // (`ListedTitles::show_holders`).
@@ -15484,13 +15475,8 @@ fn prefetch_call<'a>(
         None => None,
     };
     // A subject set's records, which `shown_of` gives where there are no listed titles.
-    let (subject_records, subject_titles, shown_subjects) = report_prep::shown_of(
-        listed_shown,
-        subjects,
-        subject_source,
-        &call_titles,
-        record_titles.as_deref(),
-    );
+    let (subject_records, subject_titles, shown_subjects) =
+        report_prep::shown_of(listed_shown, subjects, subject_source);
     // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
     // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too; the
     // formatter's cut of psiblast's lists counts them so (`report_prep::records_joined_cut`).
@@ -16176,7 +16162,6 @@ fn prefetch_call<'a>(
     if let (Some(titles), Some(domain)) = (listed_titles.as_mut(), prefetched.domain.as_ref()) {
         if !domain.ordinals().is_empty() {
             titles.show_ordinals(domain.ordinals());
-            record_titles = report_prep::shown_record_titles(&listed_titles);
         }
     }
     // The formats of each record set (all of them with one set).
@@ -16243,7 +16228,6 @@ fn prefetch_call<'a>(
         query_frames,
         subject_set,
         x_meta,
-        subject_titles: call_titles,
         gapped_params,
         gapped_gumbel,
         contexts,
@@ -16270,7 +16254,6 @@ fn prefetch_call<'a>(
         final_traceback_start,
     };
     let prefetched = CallPrefetch {
-        record_titles,
         report_contexts,
         engine_counts,
         uncut,
@@ -16411,7 +16394,6 @@ fn report_call(
         query_lengths,
         query_frames,
         subject_set,
-        subject_titles,
         gapped_params,
         gapped_gumbel,
         contexts,
@@ -16434,7 +16416,6 @@ fn report_call(
         ..
     } = searched;
     let CallPrefetch {
-        record_titles,
         report_contexts,
         engine_counts,
         uncut,
@@ -16497,8 +16478,6 @@ fn report_call(
         listed_titles.as_ref().map(|titles| &titles.shown),
         subjects,
         subject_source,
-        &subject_titles,
-        record_titles.as_deref(),
     );
     let report_contexts: &[QueryContext] = report_contexts.as_deref().unwrap_or(&contexts);
     let x_rows_pool = crate::report::x_pairwise_par::pool(blastp_parallel_pool);

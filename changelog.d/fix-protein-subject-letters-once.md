@@ -8,3 +8,6 @@
   records stay in memory as before, since the reports need them. The output does not change. In the
   library the caller's records stay as they are and are coded once a search.
 - TBLASTN no longer makes a copy of the text of each query batch for its search.
+- The reports of a `-subject` search read the subjects' titles where the records hold them. blastp,
+  psiblast and deltablast copied every title of the subject set for each search, and blastn,
+  tblastn and tblastx for the pairwise formats (outfmt 0 to 4); these copies are gone.

@@ -20,6 +20,7 @@ use crate::report::blast_xml::StructuredXml;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::record::{QueryNames, SubjectNames};
 use crate::report::sam::SamFinds;
+use crate::report::subject_titles::SubjectTitles;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -47,7 +48,7 @@ pub(super) fn refuse_pairwise_reports(
     report: &BlastnReportInputs<'_>,
     hit_lists: &[Option<BlastnHitList>],
     pairwise_hits: Option<&[PairwiseHit]>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     rows_of: &dyn Fn(std::ops::Range<usize>) -> Result<Vec<PairwiseHit>>,
     (rows, found): (
         Option<&crate::algorithm::blastn::pairwise::Rows<'_>>,
@@ -567,7 +568,7 @@ pub(super) fn write_structured_xml(
             crate::report::blast_xml::XmlSubjects::Database {
                 ordinals,
                 oids: reader.oid_map(),
-                titles: crate::report::blast_xml::XmlTitles::Records(subject_records),
+                titles: crate::report::subject_titles::SubjectTitles::Records(subject_records),
                 // Only XML2 shows the taxid.
                 taxids: &xml_taxids,
                 taxonomy: &xml_taxonomy,

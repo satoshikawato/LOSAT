@@ -21,6 +21,7 @@ use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
 use crate::report::query_anchored::{SeqKey, Sequences as _};
 use crate::report::query_warnings::ReportPlace;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -117,7 +118,7 @@ pub(crate) fn write_phi_round_report(
     config: &PairwiseConfig,
     queries: &[BlastpPairwiseQuery],
     query_titles: &[Arc<[u8]>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[crate::report::defline::SourceTaxname],
     loads: &crate::report::db_subject::HitLoads,

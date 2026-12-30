@@ -50,6 +50,7 @@ use crate::report::defline::SourceTaxname;
 use crate::report::pairwise::{PairwiseDatabase, PairwiseView};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::SerialFormat;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::tabular::TabularSpec;
 use crate::report::{
     write_blastp_pairwise_window, BlastpPairwiseQuery, BlastpPairwiseReport, OutputFormat,
@@ -107,7 +108,7 @@ pub(super) struct ReportView<'a> {
     pub(super) shown_total_letters: i64,
     pub(super) subjects: &'a [EncodedProtein],
     pub(super) subject_records: &'a [FastaRecord],
-    pub(super) subject_titles: &'a [Arc<[u8]>],
+    pub(super) subject_titles: SubjectTitles<'a>,
     pub(super) shown_subjects: ShownSubjects<'a>,
     pub(super) subject_ids: &'a [crate::algorithm::common::tabular::SubjectId],
     pub(super) subject_accessions: &'a [Option<[Arc<[u8]>; 2]>],
@@ -760,7 +761,7 @@ fn write_xml_of<const PHI: bool>(
             crate::report::blast_xml::XmlSubjects::Database {
                 ordinals: &listed.ordinals,
                 oids: database.oid_map(),
-                titles: crate::report::blast_xml::XmlTitles::Shared(subject_titles),
+                titles: subject_titles,
                 // Only XML2 shows the taxid.
                 taxids: &xml_taxids,
                 taxonomy: &xml_taxonomy,

@@ -249,27 +249,23 @@ pub(super) fn query_frames_of<'a>(
     }
 }
 
-/// The set's coded subjects by subject index (borrowed), the block search's subject IDs and titles
-/// (`x_meta`, LOSAT_X_BPQBLOCK) and the subjects' titles as the reports write them
-/// (`call_subjects`).
+/// The set's coded subjects by subject index (borrowed), and the block search's subject IDs
+/// (`x_meta`, LOSAT_X_BPQBLOCK): `call_subjects`.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/api/setup_factory.hpp:337-338
 pub(super) struct BlastpCallSubjects<'a> {
     pub(super) subjects: &'a [EncodedProtein],
     pub(super) x_meta: Option<&'a XSubjectMeta>,
-    pub(super) subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
 }
 
 /// The coded subjects of a FASTA subject set, which the set holds once for all calls (coded here
 /// where nothing has coded them yet: a library caller's records; none for a database, whose
-/// sequences are read in blocks), the block search's subject IDs and titles, and the subjects'
-/// titles (none for a call of the preliminary stage only).
+/// sequences are read in blocks), and the block search's subject IDs.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_query_factory.cpp:101-102
 pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallSubjects<'a>> {
     let CallSetup {
         subject_source,
-        prelim,
         blastp_parallel_pool,
         ..
     } = *setup;
@@ -281,26 +277,10 @@ pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallS
         }
         None => &[],
     };
-    // The subjects' titles by subject index, as the reports write them. EXPERIMENT
-    // (LOSAT_X_BPQBLOCK): the block search's titles and tabular IDs, made once for all blocks
-    // (`blast_engine/x_subject_meta.rs`); the same values, borrowed.
+    // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search's tabular IDs, made once for all blocks
+    // (`blast_engine/x_subject_meta.rs`).
     let x_meta = x_query_blocks::x_block_subject_meta(blastp_parallel_pool, subject_records);
-    let subject_titles: std::borrow::Cow<'_, [Arc<[u8]>]> = match x_meta {
-        // A call of the preliminary stage only (`PrelimOnly`) writes no report.
-        _ if prelim.is_some() => std::borrow::Cow::Owned(Vec::new()),
-        Some(meta) => std::borrow::Cow::Borrowed(meta.titles()),
-        None => std::borrow::Cow::Owned(
-            subject_records
-                .iter()
-                .map(|record| Arc::from(record.title()))
-                .collect(),
-        ),
-    };
-    Ok(BlastpCallSubjects {
-        subjects,
-        x_meta,
-        subject_titles,
-    })
+    Ok(BlastpCallSubjects { subjects, x_meta })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:766-769

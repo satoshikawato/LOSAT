@@ -25,6 +25,7 @@ use crate::report::pairwise::{
     PairwiseDatabase, PairwiseHit, SumN,
 };
 use crate::report::row_letters::QueryLetters;
+use crate::report::subject_titles::SubjectTitles;
 use crate::sequence::packed_subject::SubjectNt;
 use crate::stats::tables::lookup_protein_params;
 use crate::utils::genetic_code::GeneticCode;
@@ -1115,10 +1116,6 @@ pub(super) fn render(
             .filter(|sequences| !sequences.found.is_empty()),
         pairwise_hits.as_deref(),
     ) {
-        let titles: Vec<Arc<[u8]>> = subject_records
-            .iter()
-            .map(|record| Arc::from(record.title()))
-            .collect();
         for &view in &pairwise_views {
             if view == crate::report::pairwise::PairwiseView::Pairwise {
                 continue;
@@ -1130,7 +1127,7 @@ pub(super) fn render(
                 |_| crate::report::pairwise::SectionRows::Tblastn,
                 (
                     rows,
-                    &titles,
+                    SubjectTitles::Records(subject_records),
                     shown.parsed_subjects(),
                     match shown {
                         ShownSubjects::Fasta { .. } => None,
@@ -2555,10 +2552,6 @@ fn write_pairwise(
         .iter()
         .map(|record| Arc::from(record.query_line().as_ref()))
         .collect();
-    let subject_titles: Vec<Arc<[u8]>> = subject_records
-        .iter()
-        .map(|record| Arc::from(record.title()))
-        .collect();
     let subject_oids: Option<Arc<[u32]>> =
         matches!(shown, ShownSubjects::Database { .. }).then(|| {
             shown
@@ -2598,7 +2591,7 @@ fn write_pairwise(
         &query_titles,
         query_validity,
         query_batch_skipped,
-        &subject_titles,
+        SubjectTitles::Records(subject_records),
         shown.parsed_subjects(),
         found,
         shown.subject_sources(),

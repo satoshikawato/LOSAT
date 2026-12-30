@@ -1172,7 +1172,7 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
         text(None, Some(b"X"), Some(2)),
     );
     let (g5, g6) = (ParsedSeqId::Gi(5), ParsedSeqId::Gi(6));
-    let mut matching = MatchingRuns::default();
+    let mut matching = MatchingRuns::new(told());
     // Runs of distinct ids: nothing shared.
     for id in [&x1, &g5, &g6] {
         matching.note(id);
@@ -1215,10 +1215,15 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
     );
 }
 
+/// The ids tell the hits.
+fn told() -> &'static HitIds {
+    Box::leak(Box::default())
+}
+
 /// The runs of the Seq-align ids `ids` of one query as the plan forms them: each Seq-align's run
 /// and how the runs' ids `Match`.
-fn runs_of(ids: &[ParsedSeqId]) -> (Vec<u32>, IdMatches) {
-    let mut matching = MatchingRuns::default();
+fn runs_of(ids: &[ParsedSeqId]) -> (Vec<u32>, IdMatches<'static>) {
+    let mut matching = MatchingRuns::new(told());
     let mut s_idxs: Vec<u32> = Vec::new();
     for (at, id) in ids.iter().enumerate() {
         let s_idx = match at.checked_sub(1) {
@@ -1282,7 +1287,10 @@ fn a_sort_s_hits_stand_only_where_reading_them_again_changes_none() {
     // Whether some order of the ids is read again as other hits than the sort's.
     let regroups = |ids: &[ParsedSeqId]| {
         let (s_idxs, matches) = runs_of(ids);
-        let read_ids: Vec<(u32, ParsedSeqId)> = (0u32..).zip(ids.iter().cloned()).collect();
+        let read_ids: Vec<SeqAlignIds> = (0u32..)
+            .zip(ids.iter().cloned())
+            .map(SeqAlignIds::from)
+            .collect();
         let mut changed = false;
         for order in orders(ids.len()) {
             let scores: Vec<HspScores> = order
@@ -1350,7 +1358,9 @@ fn seq_align_ids_match_compares_each_hsp_s_own_id() {
         })
     };
     let config = crate::report::pairwise::PairwiseConfig {
-        seq_align_ids: vec![(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))],
+        seq_align_ids: [(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))]
+            .map(SeqAlignIds::from)
+            .to_vec(),
         ..Default::default()
     };
     let matching = |config: &crate::report::pairwise::PairwiseConfig, a, b| {
@@ -1575,8 +1585,8 @@ fn the_lookups_without_the_prefetch_follow_the_sorted_hits() {
         // The table of two hits, the alignments of one.
         let set = aligns.iter().copied();
         let order = match sort {
-            Some(sort) => sorted_read_hits(set, sort, false, (2, 1)),
-            None => LookupOrder::unsorted(set, (2, 1)),
+            Some(sort) => sorted_read_hits(set, sort, false, (2, 1), told()),
+            None => LookupOrder::unsorted(set, (2, 1), told()),
         };
         let expected = (!table.is_empty()).then(|| LookupOrder {
             table: table.iter().map(|&i| (i, id(i))).collect(),
@@ -2480,8 +2490,8 @@ fn a_hit_that_only_the_table_shows_is_read_at_its_first_seq_align() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false).into_iter();
         let order = match sort {
-            Some(sort) => sorted_read_hits(aligns, sort, false, counts),
-            None => LookupOrder::unsorted(aligns, counts),
+            Some(sort) => sorted_read_hits(aligns, sort, false, counts, told()),
+            None => LookupOrder::unsorted(aligns, counts, told()),
         };
         assert_eq!(
             order.map(|order| order.reads()),
@@ -2528,7 +2538,8 @@ fn sorted_read_hits_compare_the_seq_scores_that_the_sort_compares() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, (1, 1)).map(|order| order.reads()),
+            sorted_read_hits(aligns.into_iter(), sort, false, (1, 1), told())
+                .map(|order| order.reads()),
             Some(read),
             "seq_percent_identity {seq:?}"
         );
@@ -2572,7 +2583,7 @@ fn sorted_read_hits_reads_every_hit_where_no_more_than_shown_stand() {
             .collect();
         let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
         assert_eq!(
-            sorted_read_hits(aligns.into_iter(), sort, false, (shown, shown))
+            sorted_read_hits(aligns.into_iter(), sort, false, (shown, shown), told())
                 .map(|order| order.reads()),
             Some(vec![true; read]),
             "{ids:?} {shown}"
@@ -2616,7 +2627,7 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
         ),
     ] {
         assert_eq!(
-            sorted_read_hits(aligns.iter().copied(), sort, false, (1, 1))
+            sorted_read_hits(aligns.iter().copied(), sort, false, (1, 1), told())
                 .map(|order| order.reads()),
             read,
             "{sort:?}"

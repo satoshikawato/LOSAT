@@ -865,12 +865,11 @@ impl TaxSubjects for SubjectTable<'_> {
         {
             return true;
         }
-        match (self.parsed(previous), self.parsed(subject)) {
-            (Some(a), Some(b)) => {
-                crate::report::db_subject::joined_in_reports(a.alignment_id(), b.alignment_id())
-            }
-            _ => false,
-        }
+        use crate::report::db_subject::{in_one_hit, joined_in_reports};
+        (self.parsed(previous).zip(self.parsed(subject))).is_some_and(|(a, b)| {
+            in_one_hit(a, b)
+                .unwrap_or_else(|| joined_in_reports(a.alignment_id(), b.alignment_id()))
+        })
     }
 
     fn refused(&self, subject: usize, reason: &str) -> anyhow::Error {

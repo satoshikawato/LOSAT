@@ -28,7 +28,7 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::formatter_options::FormatterOptions;
-use super::own_record::{Own, OwnRecords};
+use super::own_record::{HitIds, Own, OwnRecords};
 use super::refusals::{FormatsName, Refusal};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -152,6 +152,8 @@ pub(super) struct ObjectInputs<'a> {
     /// queries are its query Bioseqs (`object_queries`), none of them a location, so that
     /// [`ScopeBioseqs::of_object`] walks no query's located ids for [`load_names`].
     pub(super) seq_loc_list: bool,
+    /// Which subject ids are of one hit.
+    pub(super) hit_ids: &'a HitIds,
 }
 
 impl ObjectInputs<'_> {
@@ -5366,11 +5368,16 @@ pub(super) fn print_object(
                 loads: Vec::new(),
                 found: vec![subjects.sources.len()],
             };
-            let read = super::archive::prune_seqalign(&all, inputs.hitlist)
+            let read = super::archive::prune_seqalign(&all, inputs.hitlist, inputs.hit_ids)
                 .map_err(ReadStop::Stop)
                 .and_then(|pruned| {
-                    let scores =
-                        subject_scores(&pruned, query_length, &spec, &inputs.choice.spec, blastn)?;
+                    let scores = subject_scores(
+                        &pruned,
+                        query_length,
+                        &spec,
+                        (&inputs.choice.spec, blastn),
+                        |a, b| inputs.hit_ids.same(a, b),
+                    )?;
                     Ok((pruned, scores))
                 });
             match read.map_err(end_of) {

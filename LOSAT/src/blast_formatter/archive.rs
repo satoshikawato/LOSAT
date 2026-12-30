@@ -27,6 +27,7 @@ use rustc_hash::FxHasher;
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
+use super::own_record::HitIds;
 use super::refusals::{self, formats_of, FormatsName, Refusal};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
@@ -79,7 +80,7 @@ use crate::report::serial::seqalign::{
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
 use crate::seqdb::{DbList, DbUse, SeqDb, SeqDbError, SeqType, TaxidList};
-use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
+use crate::seqid::defline_set::match_keys_hashed;
 use crate::seqid::mask_handle::with_handle_key;
 use crate::seqid::relation::{hash_handle_bytes, AddedHandles};
 use crate::seqid::ParsedSeqId;
@@ -1063,23 +1064,14 @@ impl<'r, 'o> Run<'r, 'o> {
             })
             .map_err(stop_error)?;
         let alignments = search.results.alignments();
-        if database.is_none() {
-            super::own_record::prove(
-                request,
-                &sets,
-                &search.results.alignments(),
-                (
-                    self.formatter_options
-                        .as_ref()
-                        .is_some_and(|options| !options.gapped),
-                    self.loaders.first_object(),
-                ),
-                &super::tabular::genetic_codes(search_options),
-            )?;
-        }
+        let hit_ids = match database {
+            Some(_) => HitIds::default(),
+            None => self.prove(request, &sets, &alignments, search_options)?,
+        };
         let iteration = Self::iteration(self.psi_step, search_options.program);
         let args = super::structured::ObjectArgs {
             queries: &request.queries,
+            subject: &request.subject,
             service: &request.service,
             results: &search.results,
             sets: &sets,
@@ -1093,6 +1085,7 @@ impl<'r, 'o> Run<'r, 'o> {
             iteration,
             subject_index: &self.subject_index,
             seq_ids: search.seq_ids,
+            hit_ids: &hit_ids,
         };
         document.object(&args, &mut self.output, diag)?;
         Ok(Formatted {
@@ -1131,6 +1124,24 @@ impl<'r, 'o> Run<'r, 'o> {
         } else {
             Ok(None)
         }
+    }
+
+    /// `own_record::prove` of an object without a database.
+    fn prove(
+        &self,
+        request: &Request,
+        sets: &[std::ops::Range<usize>],
+        alignments: &[V<'_>],
+        options: &BuiltOptions,
+    ) -> anyhow::Result<HitIds> {
+        let ungapped = (self.formatter_options.as_ref()).is_some_and(|options| !options.gapped);
+        super::own_record::prove(
+            request,
+            sets,
+            alignments,
+            (ungapped, self.loaders.first_object()),
+            &super::tabular::genetic_codes(options),
+        )
     }
 
     /// The stored messages as `LoadFromArchive` posts them at the diagnostic level `Warning`:
@@ -1315,31 +1326,23 @@ impl<'r, 'o> Run<'r, 'o> {
         if !structured && !reported && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch(formatting.choice.number).into());
         }
-        if (structured || reported) && database.is_none() {
-            super::own_record::prove(
-                request,
-                &sets,
-                &search.results.alignments(),
-                (
-                    self.formatter_options
-                        .as_ref()
-                        .is_some_and(|options| !options.gapped),
-                    self.loaders.first_object(),
-                ),
-                &super::tabular::genetic_codes(search_options),
-            )?;
-        }
+        let alignments = search.results.alignments();
+        let hit_ids = match database {
+            Some(_) => HitIds::default(),
+            None if structured || reported => {
+                self.prove(request, &sets, &alignments, search_options)?
+            }
+            None => super::own_record::hit_ids(request, &alignments, self.loaders.first_object()),
+        };
         let iteration = Self::iteration(self.psi_step, search_options.program);
         if structured {
-            // The document keeps the queries and the `-subject` Bioseqs of object 1 for the
-            // objects after it.
+            // The document keeps the queries of object 1 for the objects after it.
             let Request {
                 queries,
                 subject,
                 service,
                 ..
             } = search.request;
-            let subjects = database.is_none().then_some(subject);
             let out_path = Path::new(&self.options.out);
             let open_args = super::structured::OpenArgs {
                 options: search_options,
@@ -1353,13 +1356,13 @@ impl<'r, 'o> Run<'r, 'o> {
                 believe: self.options.parse_deflines,
                 out_path,
                 database: database.map(|d| (d.name.as_slice(), d.protein, &d.db)),
-                subjects,
+                subjects: database.is_none().then_some(&subject),
                 side_file_sink: self.output.files.side_file_sink(out_path),
             };
             let mut doc = super::structured::Document::open(open_args, &mut self.output, diag)?;
-            let alignments = search.results.alignments();
             let obj_args = super::structured::ObjectArgs {
                 queries: &queries,
+                subject: &subject,
                 service: &service,
                 results: &search.results,
                 sets: &sets,
@@ -1373,13 +1376,12 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
                 seq_ids: search.seq_ids,
+                hit_ids: &hit_ids,
             };
             let outcome = doc.object(&obj_args, &mut self.output, diag);
-            doc.remember_obj1_queries(queries);
             self.structured = Some(doc);
             return outcome;
         }
-        let alignments = search.results.alignments();
         if reported {
             let inputs = super::tabular::ObjectInputs {
                 settings: self.settings,
@@ -1399,6 +1401,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 subject_index: &self.subject_index,
                 seq_ids: search.seq_ids,
                 seq_loc_list: matches!(request.queries, Queries::SeqLocList(_)),
+                hit_ids: &hit_ids,
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
             // The `@PG` line's command line, the run's (`OpenFiles::cmdline_args`): the process's
@@ -1465,7 +1468,7 @@ impl<'r, 'o> Run<'r, 'o> {
             if set.is_empty() {
                 continue;
             }
-            let pruned = prune_seqalign(set, number).map_err(stop_error)?;
+            let pruned = prune_seqalign(set, number, &hit_ids).map_err(stop_error)?;
             let (task, program_number) = blast_type(search_options.program)?;
             let desc = AnnotDesc {
                 task,
@@ -1746,10 +1749,14 @@ fn unwritable(error: SerialError, format: SerialFormat) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-698
 /// `PruneSeqalign` of a Seq-align set to `number`, the hit list size (`m_HitlistSize`): the
 /// Seq-aligns of the first `number` subjects, a new subject where the subject's id (row 1) does
-/// not match the one before; a `disc` Seq-align counts as one more and is kept without the
+/// not match the one before or names another record (`HitIds`); a `disc` Seq-align counts as one more and is kept without the
 /// check. NCBI writes the Seq-annot of a query with alignments also when nothing is left.
-pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(set: &[A], number: u32) -> Result<Vec<A>, Stop> {
-    let kept = prune_seqalign_len(set, number, |_, _| {})?;
+pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(
+    set: &[A],
+    number: u32,
+    hit_ids: &HitIds,
+) -> Result<Vec<A>, Stop> {
+    let kept = prune_seqalign_len(set, number, hit_ids, |_, _| {})?;
     Ok(set[..kept].to_vec())
 }
 
@@ -1760,6 +1767,7 @@ pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(set: &[A], number: u32) -> Resul
 pub(super) fn prune_seqalign_len<'a, A: Pruned<'a>>(
     set: &[A],
     number: u32,
+    hit_ids: &HitIds,
     mut kept: impl FnMut(Option<&'a ParsedSeqId>, bool),
 ) -> Result<usize, Stop> {
     let mut previous: Option<&ParsedSeqId> = None;
@@ -1770,8 +1778,7 @@ pub(super) fn prune_seqalign_len<'a, A: Pruned<'a>>(
             kept(None, true);
         } else {
             let subject = align.subject_id()?;
-            let new_subject =
-                previous.is_none_or(|previous| compare(subject, previous) != Sic::Yes);
+            let new_subject = previous.is_none_or(|previous| !hit_ids.same(subject, previous));
             if new_subject {
                 count = count.wrapping_add(1);
             }

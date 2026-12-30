@@ -1320,16 +1320,17 @@ fn the_pruning_keeps_the_first_seq_aligns_and_hands_their_subject_ids() {
         vec![PrunedId(None), PrunedId(Some(&ids[5]))],
         Vec::new(),
     ];
+    let told = HitIds::default();
     for (n, set) in sets.iter().enumerate() {
         for number in [0, 1, 2, 3, 4, 100, u32::MAX] {
             let mut handed = Vec::new();
-            let kept = prune_seqalign_len(set, number, |id, new_subject| {
+            let kept = prune_seqalign_len(set, number, &told, |id, new_subject| {
                 handed.push((id, new_subject));
             })
             .unwrap();
             assert_eq!(kept, old(set, number), "set {n}, number {number}");
             assert_eq!(
-                prune_seqalign(set, number).unwrap().len(),
+                prune_seqalign(set, number, &told).unwrap().len(),
                 kept,
                 "set {n}, number {number}"
             );

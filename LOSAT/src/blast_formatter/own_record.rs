@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use anyhow::Result;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::refusals::Refusal;
 use super::tabular::map_sequence;
@@ -19,7 +19,7 @@ use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign_read::{iter_set, ReadAlign};
 use crate::report::tabular_seqalign::{pair_denseg, GeneticCodes, RowLetters};
-use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::relation::{weak_match_holds_with, NameBlockers};
 use crate::seqid::ParsedSeqId;
 
@@ -136,6 +136,16 @@ impl<'r> OwnRecords<'r> {
             .map(|at| query(Some(self.subjects[at])).map_or(Own::Subject(at), Own::Query)))
     }
 
+    /// The number of the record of the hit's subject `id` (from 1), 0 where none is known.
+    fn number(&self, id: &ParsedSeqId) -> u32 {
+        let at = match self.subject(id) {
+            Ok(Some(Own::Query(q))) => 1 + q,
+            Ok(Some(Own::Subject(at))) => 1 + self.queries.len() + at,
+            _ => 0,
+        };
+        u32::try_from(at).unwrap_or(u32::MAX)
+    }
+
     /// Whether a record is found for the hit's subject `id`.
     pub(super) fn holds(&self, id: &ParsedSeqId) -> Result<bool> {
         if self.by_query.first.contains_key(id) || self.by_subject.first.contains_key(id) {
@@ -175,6 +185,63 @@ impl<'r> OwnRecords<'r> {
     }
 }
 
+/// Which subject ids of an object's Seq-aligns are of one hit: those that match
+/// (`CSeq_id::Match`, NCBI's rule) and name one record. Two records whose ids only match are two
+/// hits.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct HitIds {
+    /// The number of each id's record (from 1) where ids that match can name several; else, and
+    /// with a database, empty: the ids tell.
+    records: FxHashMap<ParsedSeqId, u32>,
+}
+
+impl HitIds {
+    /// Of the subject ids of `alignments`, those of an object without a database whose records are
+    /// `records`; an id whose record is not known is told by its match alone.
+    pub(super) fn of(records: &OwnRecords<'_>, alignments: &[V<'_>]) -> Self {
+        let mut found: FxHashMap<&ParsedSeqId, u32> = FxHashMap::default();
+        let mut last = None;
+        for align in iter_set(alignments, true) {
+            let Ok(id) = align.seq_id(1) else { continue };
+            if last.replace(id) != Some(id) {
+                found.entry(id).or_insert_with(|| records.number(id));
+            }
+        }
+        // Ids that match share a key.
+        let mut holders: FxHashMap<u64, u32> = FxHashMap::default();
+        let mut apart = false;
+        for (&id, &record) in &found {
+            match_keys_hashed::<FxHasher>(id, |key| {
+                apart |= *holders.entry(key).or_insert(record) != record;
+            });
+        }
+        let records = match apart {
+            true => found.into_iter().map(|(id, at)| (id.clone(), at)).collect(),
+            false => FxHashMap::default(),
+        };
+        HitIds { records }
+    }
+
+    /// Whether the match of two ids tells whether they are of one hit.
+    pub(super) fn tell(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// The number of the record of `id`; 0 where the ids tell.
+    pub(super) fn record(&self, id: &ParsedSeqId) -> u32 {
+        if self.tell() {
+            return 0;
+        }
+        self.records.get(id).copied().unwrap_or(0)
+    }
+
+    /// Whether the subject ids `a` and `b` are of one hit.
+    #[inline]
+    pub(super) fn same(&self, a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+        compare(a, b) == Sic::Yes && (self.tell() || self.record(a) == self.record(b))
+    }
+}
+
 /// The refusal of a hit of `id` whose sequence the archive does not hold.
 fn lost(id: &ParsedSeqId) -> anyhow::Error {
     let mut text = Vec::new();
@@ -185,7 +252,7 @@ fn lost(id: &ParsedSeqId) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:405-468
 /// Refuses an object without a database, before its first byte, where a hit's record under a shared
 /// id is not the sequence aligned: the identical letters of the two records along the Seq-align are
-/// not the archive's count (`num_ident`). A letter that a search replaces, or an ambiguous one, may
+/// not the archive's count (`num_ident`); else which subject ids are of one hit. A letter that a search replaces, or an ambiguous one, may
 /// count or not. A row whose id is not shared reads no letter; a Seq-align without a count, or
 /// that the formats cannot read, is left to them.
 pub(super) fn prove(
@@ -194,7 +261,7 @@ pub(super) fn prove(
     alignments: &[V<'_>],
     (ungapped, first_object): (bool, bool),
     codes: &GeneticCodes,
-) -> Result<()> {
+) -> Result<HitIds> {
     let subjects = request.subject.bioseqs();
     let mut queries: Vec<Option<Bioseq<'_>>> =
         request.queries.bioseqs().into_iter().map(Some).collect();
@@ -239,7 +306,14 @@ pub(super) fn prove(
             }
         }
     }
-    Ok(())
+    Ok(HitIds::of(&records, alignments))
+}
+
+/// [`HitIds`] of an object without a database for the formats that show no sequence.
+pub(super) fn hit_ids(request: &Request, alignments: &[V<'_>], first_object: bool) -> HitIds {
+    let queries = request.queries.bioseqs().into_iter().map(Some).collect();
+    let records = OwnRecords::new(queries, request.subject.bioseqs(), first_object);
+    HitIds::of(&records, alignments)
 }
 
 /// The least and the most identical letters of the records `bioseqs` along `align`; `None` where

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
+use super::own_record::HitIds;
 use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
@@ -26,7 +27,7 @@ use crate::algorithm::common::database::{
 };
 use crate::report::archive::read::request::Request;
 use crate::report::archive::read::Stop;
-use crate::report::db_subject::{joined_in_reports, ParsedSubject};
+use crate::report::db_subject::{in_one_hit, joined_in_reports, ParsedSubject};
 use crate::report::defline::SourceTaxname;
 use crate::report::ostream::NcbiOstream;
 use crate::report::query_warnings::{QueryReads, QueryWarnings};
@@ -70,6 +71,7 @@ fn report_stop(stop: Stop) -> Result<Stop> {
 fn check_skips(
     pairs: &[(&ParsedSeqId, usize)],
     parsed: &[Option<Arc<ParsedSubject>>],
+    hit_ids: &HitIds,
 ) -> Result<()> {
     let mut by_subject: HashMap<usize, Vec<&ParsedSeqId>> = HashMap::new();
     for &(id, subject) in pairs {
@@ -108,10 +110,12 @@ fn check_skips(
                 if s_a == s_b {
                     continue;
                 }
-                let matched = compare(id_a, id_b) == Sic::Yes;
+                let matched = hit_ids.same(id_a, id_b);
                 let joined = matches!(
                     (parsed_of(s_a), parsed_of(s_b)),
-                    (Some(x), Some(y)) if joined_in_reports(x.alignment_id(), y.alignment_id())
+                    (Some(x), Some(y)) if in_one_hit(x, y).unwrap_or_else(|| {
+                        joined_in_reports(x.alignment_id(), y.alignment_id())
+                    })
                 );
                 if matched != joined {
                     return Err(refused(
@@ -318,7 +322,7 @@ pub(super) fn print_object(
                 Err(ReadStop::Stop(stop)) => {
                     let may_skip = distinct
                         .iter()
-                        .any(|&(before, at)| at == subject || compare(before, id) == Sic::Yes);
+                        .any(|&(before, at)| at == subject || inputs.hit_ids.same(before, id));
                     distinct.insert((id, subject));
                     query_stops.push(stop);
                     if may_skip {
@@ -445,12 +449,18 @@ pub(super) fn print_object(
                         return Err(refused(&format!("a subject Bioseq {what}")));
                     }
                 }
-                parsed.push(records.parsed[at].clone());
+                // Each record is a subject of its own, also one whose ids match another's.
+                parsed.push((records.parsed[at].as_deref()).map(|subject| {
+                    Arc::new(match db {
+                        Some(_) => subject.clone(),
+                        None => subject.in_hit(u32::try_from(at).unwrap_or(u32::MAX)),
+                    })
+                }));
             }
         }
     }
     for query in &pairs {
-        check_skips(query, &parsed)?;
+        check_skips(query, &parsed, inputs.hit_ids)?;
     }
     // The subjects of the HSPs with a list follow the sources' own (`listed_subject`): NCBI reads
     // the list of each Seq-align that starts a run, so one source may show other lines in

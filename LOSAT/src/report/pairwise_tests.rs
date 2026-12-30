@@ -3860,7 +3860,7 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
         hits: Some(1),
         hsps: None,
     };
-    let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
+    let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))].map(SeqAlignIds::from);
     let none = |_: u32, _: u32| false;
     let joined = blastp_report_group(
         (sort, false),

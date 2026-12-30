@@ -1081,6 +1081,7 @@ fn with_sh1_ids(volume: &str, read: impl for<'a> Fn(&ObjectInputs<'a>, &ScopeBio
         subject_index: &std::cell::Cell::new(0),
         seq_ids: SeqIdsRead::ANY,
         seq_loc_list: false,
+        hit_ids: &HitIds::default(),
     };
     read(&inputs, &ScopeBioseqs::new(&[], &[], &loaders, true, false));
 }

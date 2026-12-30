@@ -26,6 +26,7 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::own_record::HitIds;
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     bioseq_reads_whole, database_load, formatter_matrix, load_texts_of, prefetch_object,
@@ -67,7 +68,7 @@ use crate::report::pairwise::{
     write_tblastn_pairwise_report, write_tblastx_pairwise_prolog, write_tblastx_pairwise_report,
     Ancillary, BlastnIntro, BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery,
     BlastpPairwiseReport, BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge,
-    PairwiseHit, PairwiseView, ReportRows, SectionRows, SumN, TblastxPairwiseQuery,
+    PairwiseHit, PairwiseView, ReportRows, SectionRows, SeqAlignIds, SumN, TblastxPairwiseQuery,
     TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, AlnRows, MapBuffers};
@@ -370,7 +371,7 @@ struct PlannedQuery<'a> {
     /// where one differs in its run, NCBI's lines in place of the alignments name the Seq-aligns'
     /// own ids (`seq_align_ids`, `report::pairwise::AlignIds`), as where a run's first id is
     /// another text than its subject's parsed id (`runs_differ`).
-    id_matches: IdMatches,
+    id_matches: IdMatches<'a>,
     /// Whether `table_steps` held and `table_end` was deferred because the query had neither
     /// discontinuous segments nor an `end` (`validate_object_hits` reads every Seq-align's
     /// segments and scores, the first of each run that the table reads with its scores,
@@ -507,11 +508,7 @@ impl PlannedQuery<'_> {
     /// (`build_query_hits` makes one hit of each Seq-align, in order). (Most queries share no ids:
     /// their call leaves `out` empty, inlined.)
     #[inline(always)]
-    fn seq_align_ids(
-        &self,
-        parsed: &[Option<Arc<ParsedSubject>>],
-        out: &mut Vec<(u32, ParsedSeqId)>,
-    ) {
+    fn seq_align_ids(&self, parsed: &[Option<Arc<ParsedSubject>>], out: &mut Vec<SeqAlignIds>) {
         if !(self.id_matches.regroup() || self.runs_differ(parsed)) {
             if !out.is_empty() {
                 out.clear();
@@ -546,8 +543,8 @@ impl PlannedQuery<'_> {
         })
     }
 
-    fn shared_seq_align_ids(&self, out: &mut Vec<(u32, ParsedSeqId)>) {
-        seq_align_ids_of(&self.aligns, out);
+    fn shared_seq_align_ids(&self, out: &mut Vec<SeqAlignIds>) {
+        seq_align_ids_of(&self.aligns, self.id_matches.hit_ids, out);
     }
 
     /// The parsed Seq-ids of each subject of the query (`runs`, from `shown`, each run's as its
@@ -714,38 +711,42 @@ impl<'a> JoinedBioseqs<'a> {
 
 /// The Seq-align ids of one query's Seq-aligns `aligns` (in order) as the writer compares them
 /// (`PairwiseConfig::seq_align_ids`, `PlannedQuery::seq_align_ids`): each stretch of equal ids
-/// once (`push_seq_align_id`), by the index of its first Seq-align; none where an id does not
+/// once, by the index of its first Seq-align; none where an id does not
 /// read (read in the plan: a Seq-align whose ids do not read ends the query before it).
-fn seq_align_ids_of(aligns: &[ReadAlign<'_>], out: &mut Vec<(u32, ParsedSeqId)>) {
+fn seq_align_ids_of(
+    aligns: &[ReadAlign<'_>],
+    hit_ids: Option<&HitIds>,
+    out: &mut Vec<SeqAlignIds>,
+) {
     out.clear();
     for (at, align) in (0u32..).zip(aligns) {
         let Ok(id) = align.seq_id(1) else {
             out.clear();
             return;
         };
-        push_seq_align_id(out, at, id);
-    }
-}
-
-/// Notes the Seq-align id `id` of the Seq-align `at` in `out` (`seq_align_ids_of`) where it is not
-/// that of the Seq-align before.
-fn push_seq_align_id(out: &mut Vec<(u32, ParsedSeqId)>, at: u32, id: &ParsedSeqId) {
-    if out.last().is_none_or(|(_, last)| last != id) {
-        out.push((at, id.clone()));
+        if out.last().is_none_or(|last| last.id != *id) {
+            out.push(SeqAlignIds {
+                first: at,
+                id: id.clone(),
+                record: hit_ids.map_or(0, |hit_ids| hit_ids.record(id)),
+            });
+        }
     }
 }
 
 /// How the Seq-align ids of one query's runs `Match` (`MatchingRuns`), noted once by the plan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct IdMatches {
+struct IdMatches<'a> {
     /// Whether a run's subject id can `Match` one of an earlier run.
     shared: bool,
     /// Whether a Seq-align's subject id is another text than the Seq-align's before it in its run
     /// (`lcl|AB` after `lcl|ab`).
     differ: bool,
+    /// The records of ids that match and are of two hits.
+    hit_ids: Option<&'a HitIds>,
 }
 
-impl IdMatches {
+impl IdMatches<'_> {
     /// Whether reading the query's hits again after a sort can join two runs or part one
     /// (`x_pairwise_par::hit_continues`). Where it is false the sort's hits stand, in whatever
     /// order: every id of a run is equal to the one before it, and a run of two or more
@@ -758,17 +759,17 @@ impl IdMatches {
 
     /// The Seq-align ids of the query's Seq-aligns `aligns` that `reread` reads, for the models
     /// of the writer's sorted hits; none where the hits stand.
-    fn sorted_ids(self, aligns: &[ReadAlign<'_>]) -> Vec<(u32, ParsedSeqId)> {
+    fn sorted_ids(self, aligns: &[ReadAlign<'_>]) -> Vec<SeqAlignIds> {
         let mut ids = Vec::new();
         if self.regroup() {
-            seq_align_ids_of(aligns, &mut ids);
+            seq_align_ids_of(aligns, self.hit_ids, &mut ids);
         }
         ids
     }
 
     /// How the query's hits are read again after a sort, by `ids` (the writer's `seq_align_ids`,
     /// or `sorted_ids`) where they do not stand.
-    fn reread(self, ids: &[(u32, ParsedSeqId)]) -> SortReread<'_> {
+    fn reread(self, ids: &[SeqAlignIds]) -> SortReread<'_> {
         if self.regroup() {
             SortReread::Read(ids)
         } else {
@@ -797,15 +798,24 @@ impl IdMatches {
 /// ids that share a key give the writer ids it may not need (also an id noted twice in one run,
 /// `X`, `X.1`, `X`), never too few. A run of one id adds no work per Seq-align but the equality
 /// test against the one before it, and a query whose subjects never repeat gives its writer no
-/// ids.
-#[derive(Default)]
+/// ids. Where the ids alone do not tell the hits apart (`hit_ids`) two of them can be two runs.
 struct MatchingRuns<'a> {
     keys: FxHashSet<u64>,
     ids: Vec<&'a ParsedSeqId>,
     differ: bool,
+    hit_ids: &'a HitIds,
 }
 
 impl<'a> MatchingRuns<'a> {
+    fn new(hit_ids: &'a HitIds) -> Self {
+        MatchingRuns {
+            keys: FxHashSet::default(),
+            ids: Vec::new(),
+            differ: false,
+            hit_ids,
+        }
+    }
+
     /// Notes the subject id `id` of a Seq-align that starts a run. (Inlined: noted per run.)
     #[inline(always)]
     fn note(&mut self, id: &'a ParsedSeqId) {
@@ -826,12 +836,14 @@ impl<'a> MatchingRuns<'a> {
     /// whether one differs in its run; the next query starts without ids. (Inlined: most queries
     /// have one or two ids.)
     #[inline(always)]
-    fn take(&mut self) -> IdMatches {
-        let shared = self.ids.len() > 2 && self.keys_shared();
+    fn take(&mut self) -> IdMatches<'a> {
+        let apart = !self.hit_ids.tell();
+        let shared = (self.ids.len() > 2 || apart) && self.keys_shared();
         self.ids.clear();
         IdMatches {
             shared,
             differ: std::mem::take(&mut self.differ),
+            hit_ids: apart.then_some(self.hit_ids),
         }
     }
 
@@ -1685,7 +1697,7 @@ pub(super) fn print_object(
     }
     let scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     let mut subjects = Subjects::default();
-    let mut matching = MatchingRuns::default();
+    let mut matching = MatchingRuns::new(inputs.hit_ids);
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
@@ -1848,6 +1860,7 @@ pub(super) fn print_object(
             (sort, prefetched),
             tblastx,
             (table_hits, formatting.counts.num_alignments),
+            inputs.hit_ids,
         );
         if let Err(error) = read_hits.load_in_order(&mut subjects, (inputs, &scope)) {
             catch_up_tables!(0);
@@ -1909,7 +1922,7 @@ pub(super) fn print_object(
                 }
             };
             let same_hit =
-                matches!(previous, Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes);
+                matches!(previous, Some((previous_id, _)) if inputs.hit_ids.same(previous_id, id));
             // The table processes the run of `unconverted` now, in its own order of reads
             // (`table_end`): its error is the first of those, else only NCBI's alignment display
             // reads the run's segments (`display_end`).
@@ -2117,9 +2130,12 @@ pub(super) fn print_object(
         let described_hits = described_hits?;
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
         // A sort can put the Seq-aligns of two runs whose ids match in one hit: each Bioseq there
-        // keeps its own row, as its load made it (`db_subject::rank_own_bioseq_in_hit`).
-        let hits_by_runs =
-            held_in_hits || !joined_aligns.is_empty() || (sort.sorts() && id_matches.shared);
+        // keeps its own row, as its load made it (`db_subject::rank_own_bioseq_in_hit`). Two runs
+        // of records whose ids match are two hits (`HitIds`).
+        let hits_by_runs = held_in_hits
+            || !joined_aligns.is_empty()
+            || id_matches.hit_ids.is_some()
+            || (sort.sorts() && id_matches.shared);
         planned.push(PlannedQuery {
             aligns,
             align_s_idx,
@@ -3345,7 +3361,7 @@ enum HitOrder {
     /// hold the Seq-aligns of two runs, and a run's Seq-aligns can be two hits; with the Seq-align
     /// ids by which the sort's hits were read (`IdMatches::sorted_ids`), which the display
     /// compares.
-    Sorted(Vec<Vec<usize>>, Vec<(u32, ParsedSeqId)>),
+    Sorted(Vec<Vec<usize>>, Vec<SeqAlignIds>),
     /// Under a sort that does not reach its end here: every run, whatever the count, as `Runs`.
     Every,
 }
@@ -3399,7 +3415,7 @@ impl HitOrder {
 fn sorted_hits(
     pq: &PlannedQuery<'_>,
     (sort, tblastx): (ReportSort, bool),
-) -> Option<(Vec<Vec<usize>>, Vec<(u32, ParsedSeqId)>)> {
+) -> Option<(Vec<Vec<usize>>, Vec<SeqAlignIds>)> {
     let scores = sorted_table_scores(pq, (sort, tblastx)).ok()?;
     let ids = pq.id_matches.sorted_ids(&pq.aligns);
     match crate::report::x_pairwise_par::QueryGroup::sorted_reads(
@@ -6051,7 +6067,7 @@ impl SortFailures {
 struct SortInputs<'a, 'r> {
     aligns: &'a [ReadAlign<'r>],
     s_idxs: &'a [u32],
-    id_matches: IdMatches,
+    id_matches: IdMatches<'a>,
     failed: &'a SortFailures,
     sort: ReportSort,
     tblastx: bool,
@@ -8635,17 +8651,21 @@ impl<'a> LookupOrder<'a> {
     /// (`IdMatches::regroup`): the report's order is then that of the Seq-aligns, in which the plan
     /// looks them up; also where the plan ends in the query (a Seq-id that does not read, a
     /// Disc-seg).
-    fn unsorted(set: impl Iterator<Item = ReadAlign<'a>>, counts: (usize, usize)) -> Option<Self> {
+    fn unsorted(
+        set: impl Iterator<Item = ReadAlign<'a>>,
+        counts: (usize, usize),
+        hit_ids: &'a HitIds,
+    ) -> Option<Self> {
         let shown = counts.0.max(counts.1);
         let (mut aligns, mut groups) = (Vec::new(), Vec::<Vec<usize>>::new());
         let mut previous: Option<&ParsedSeqId> = None;
-        let mut matching = MatchingRuns::default();
+        let mut matching = MatchingRuns::new(hit_ids);
         for align in set {
             let id = align.seq_id(1).ok()?;
             if align.variant() == "disc" || align.seq_id(0).is_err() {
                 return None;
             }
-            if let Some(last) = previous.filter(|&last| compare(last, id) == Sic::Yes) {
+            if let Some(last) = previous.filter(|&last| hit_ids.same(last, id)) {
                 matching.note_in_run(last, id);
                 if let Some(group) = groups.last_mut() {
                     group.push(aligns.len());
@@ -8678,13 +8698,20 @@ impl<'a> ReadHits<'a> {
         (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
         tblastx: bool,
         (table, shown): (usize, usize),
+        hit_ids: &'a HitIds,
     ) -> Self {
         let order = if prefetched {
             None
         } else if sort.sorts() {
-            sorted_read_hits(iter_set(set, ungapped), sort, tblastx, (table, shown))
+            sorted_read_hits(
+                iter_set(set, ungapped),
+                sort,
+                tblastx,
+                (table, shown),
+                hit_ids,
+            )
         } else {
-            LookupOrder::unsorted(iter_set(set, ungapped), (table, shown))
+            LookupOrder::unsorted(iter_set(set, ungapped), (table, shown), hit_ids)
         };
         let first_global = || {
             let first = iter_set(set, ungapped).next();
@@ -8818,12 +8845,13 @@ fn sorted_read_hits<'a>(
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
     counts: (usize, usize),
+    hit_ids: &'a HitIds,
 ) -> Option<LookupOrder<'a>> {
     let mut aligns = Vec::new();
     let mut s_idxs: Vec<u32> = Vec::new();
     let mut failed = SortFailures::default();
     let mut previous: Option<&ParsedSeqId> = None;
-    let mut matching = MatchingRuns::default();
+    let mut matching = MatchingRuns::new(hit_ids);
     let mut hits = 0u32;
     for align in set {
         let id = align.seq_id(1).ok()?;
@@ -8831,7 +8859,7 @@ fn sorted_read_hits<'a>(
             return None;
         }
         match previous {
-            Some(last) if compare(last, id) == Sic::Yes => matching.note_in_run(last, id),
+            Some(last) if hit_ids.same(last, id) => matching.note_in_run(last, id),
             _ => {
                 matching.note(id);
                 hits += 1;

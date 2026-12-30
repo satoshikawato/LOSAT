@@ -1658,34 +1658,40 @@ fn unnamed_input(output: &[u8]) -> String {
         .join("\n")
 }
 
-/// The queries of FASTA `text` (`unwrapped`) under the ids that a strategy's queries have, NCBI's
+/// The queries of FASTA `text` (`raised`) under the ids that a strategy's queries have, NCBI's
 /// `lcl|Query_N`, which the reports show.
 fn queries_of(text: &[u8]) -> Vec<(String, String)> {
-    unwrapped(text)
+    raised(text)
         .into_iter()
         .enumerate()
         .map(|(at, (title, letters))| (format!("lcl|Query_{} {title}", at + 1), letters))
         .collect()
 }
 
-/// The definition lines and the letters of FASTA `text`, upper case, one line a record.
+/// The records of FASTA `text` (`unwrapped`) with their letters in upper case, as a strategy that
+/// LOSAT writes stores them: for the text of the saved run, never for the strategy's own.
+fn raised(text: &[u8]) -> Vec<(String, String)> {
+    unwrapped(text)
+        .into_iter()
+        .map(|(title, letters)| (title, letters.to_ascii_uppercase()))
+        .collect()
+}
+
+/// The definition lines and the letters of FASTA `text` as they are, one line a record.
 fn unwrapped(text: &[u8]) -> Vec<(String, String)> {
     let text = String::from_utf8(text.to_vec()).unwrap();
     text.split('>')
         .skip(1)
         .map(|record| {
             let (title, letters) = record.split_once('\n').unwrap();
-            (
-                title.to_string(),
-                letters.replace('\n', "").to_ascii_uppercase(),
-            )
+            (title.to_string(), letters.replace('\n', ""))
         })
         .collect()
 }
 
 /// A strategy that LOSAT writes gives back the whole records of its run, whatever part of them the
-/// run searched: ambiguity codes (`ncbi4na`), lower case, `-query_loc`, `-subject_loc` and the
-/// minus strand; a protein input with its rare letters.
+/// run searched, in upper case: ambiguity codes (`ncbi4na`), lower case, `-query_loc`,
+/// `-subject_loc` and the minus strand; a protein input with its rare letters.
 #[test]
 fn a_strategys_sequences_are_the_whole_records_of_its_run() {
     let bases = "ATGACCGCTGGTCGTGTTGAACTGGTTACCGGTCCGATGTTTGCTGGTAAATCTACCTACCTGAAAAACATCTACCAG";
@@ -1724,7 +1730,7 @@ fn a_strategys_sequences_are_the_whole_records_of_its_run() {
         let handle = register_strategy(&name, &bytes);
         let words = [program, "-import_search_strategy", &name];
         let (_, own_query, own_subject) = given_inputs(&words).unwrap();
-        let expected = (queries_of(query.as_bytes()), unwrapped(subject.as_bytes()));
+        let expected = (queries_of(query.as_bytes()), raised(subject.as_bytes()));
         assert_eq!(
             (unwrapped(&own_query), unwrapped(&own_subject)),
             expected,
@@ -1857,6 +1863,59 @@ fn a_strategy_file_that_is_refused_gives_the_imports_error() {
     let words = ["blastp", "-import_search_strategy", "refused/none"];
     let error = given_inputs(&words).unwrap_err();
     assert!(error.contains("File is not accessible"), "{error}");
+}
+
+/// An argv that reaches no import says so, in words that are not those of a file's error, whether the
+/// file is a strategy or not: one that prints its help or its version (which `validate` passes), and
+/// one that the reader or the rule of `-out` refuses, with that refusal (`validate`'s) after it.
+#[test]
+fn an_argv_that_reads_no_strategy_file_is_not_an_error_of_the_file() {
+    let whole = std::fs::read(format!("{}/ss/blastn.sub.ss", fixtures())).unwrap();
+    for (name, bytes) in [
+        ("unread/whole", &whole[..]),
+        ("unread/junk", b"not a strategy"),
+    ] {
+        let handle = register_strategy(name, bytes);
+        let given = |more: &[&str]| {
+            let words = [&["blastn", "-import_search_strategy", name][..], more].concat();
+            let error = given_inputs(&words).unwrap_err();
+            assert!(!crate::imported::holds(), "{words:?}");
+            (error, crate::run::validate(&words))
+        };
+        for (word, text) in [
+            ("-h", "help"),
+            ("-help", "help"),
+            ("-xmlhelp", "help"),
+            ("-version", "version"),
+            ("-version-full", "version"),
+        ] {
+            let (error, valid) = given(&[word]);
+            assert_eq!(
+                error,
+                format!(
+                    "the command line prints its {text} in place of a search: no search strategy file is read"
+                ),
+                "{word}"
+            );
+            assert!(valid.is_ok(), "{word}: {valid:?}");
+        }
+        for more in [
+            &["-no_such_option"][..],
+            &["-evalue", "low"],
+            &["-export_search_strategy", "other.asn"],
+            &["-out", "o.txt"],
+        ] {
+            let (error, valid) = given(more);
+            let refusal = valid.unwrap_err();
+            assert!(!refusal.is_empty(), "{more:?}");
+            assert_eq!(
+                error,
+                format!("the command line is refused before its search strategy file is read:\n{refusal}"),
+                "{more:?}"
+            );
+        }
+        files::release(handle).unwrap();
+    }
 }
 
 /// Texts longer than a frame come in frames of at most 1 MiB (`given_inputs` checks them), from one

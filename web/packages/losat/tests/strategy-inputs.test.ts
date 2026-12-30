@@ -4,11 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StrategyInputs } from '../src/ports/engine.ts';
-import { EngineAnswerError, FILE_SEARCH_STRATEGY, loadFile, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
+import { EngineAllocationError, EngineAnswerError, FILE_SEARCH_STRATEGY, isOutOfMemory, loadFile, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { reactorControl } from '../src/infra/reactor/control.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
+import { WasmEngine, type WasmEngineOptions } from '../src/infra/engine-worker/gateway.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
 
 const STRATEGIES = fileURLToPath(new URL('../../../../LOSAT/tests/fixtures/strategy/import/ss', import.meta.url));
@@ -52,6 +53,8 @@ const textsOf = async ({ query, subject, ...rest }: StrategyInputs) => ({
 });
 
 describe('the answer of losat_web2_strategy', () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
   it('joins the frames of each input, and names what the file supplies', async () => {
     const both = fakeStrategy('{"program":"tblastx","query":true,"query_range":null,"subject":"sequences","database":null}', [[0, '>q'], [0, '1\nAC\n'], [1, '>s1\nGG\n']]);
     const given = both.strategyInputs(['blastn']);
@@ -75,6 +78,52 @@ describe('the answer of losat_web2_strategy', () => {
     expect(() => fakeStrategy(said, []).strategyInputs(['blastn'])).toThrow(EngineAnswerError);
     expect(() => fakeStrategy(said, [[0, '>q\nA\n'], [1, '>s\nA\n']]).strategyInputs(['blastn'])).toThrow(EngineAnswerError);
   });
+
+  it('is never given without a frame that the browser could not hold, and the next call is whole', () => {
+    const abi = fakeStrategy('{"program":"blastn","query":true,"query_range":null,"subject":"sequences","database":null}', [[0, '>q\nAC'], [0, 'GT\n'], [1, '>s\nGG\n']]);
+    const Held = Blob;
+    let made = 0;
+    vi.stubGlobal(
+      'Blob',
+      class extends Held {
+        constructor(parts?: BlobPart[]) {
+          if (++made === 2) throw new RangeError('Array buffer allocation failed');
+          super(parts);
+        }
+      },
+    );
+    let error: unknown;
+    try {
+      abi.strategyInputs(['blastn']);
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(EngineAllocationError);
+    expect(isOutOfMemory(error)).toBe(true);
+    const again = abi.strategyInputs(['blastn']);
+    if (!again.ok) throw new Error(again.message);
+    expect([again.inputs.query?.size, again.inputs.subject?.size]).toEqual([8, 6]);
+  });
+});
+
+it('WasmEngine asks its control with the argv and the file, on no worker of its own', async () => {
+  const answer = { ok: true, inputs: { program: 'blastn' } } as const;
+  const strategyInputs = vi.fn(() => Promise.resolve(answer));
+  const createWorker = vi.fn();
+  const unused = () => Promise.reject(new Error('unused'));
+  const file = (url: string) => ({ url, sha256: 'a'.repeat(64), size: 1, artifactSha256: 'a'.repeat(64) });
+  const engine = new WasmEngine({
+    assets: { serial: file('/serial.wasm'), threads: { ...file('/threads.wasm'), transform: 'shared-memory guard' } },
+    control: { describe: unused, start: unused, validate: unused, strategyInputs },
+    hardwareConcurrency: 1,
+    createWorker,
+    loadModule: unused,
+  } satisfies WasmEngineOptions);
+  const argv = ['blastn', '-import_search_strategy', 's.asn'];
+  const strategy = { name: 's.asn', file: new Blob(['strategy']) };
+  expect(await engine.strategyInputs(argv, strategy)).toBe(answer);
+  expect(strategyInputs).toHaveBeenCalledExactlyOnceWith(argv, strategy);
+  expect(createWorker).not.toHaveBeenCalled();
 });
 
 describe.skipIf(REACTORS === undefined)('the sequences of a search strategy', () => {

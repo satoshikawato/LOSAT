@@ -86,7 +86,7 @@ export type EngineModule = 'serial' | 'threads';
 
 export interface WasmEngineOptions {
   readonly assets: EngineAssets;
-  /** describe/start/validate (and optional describeTool): the Data worker's serial reactor (`reactorControl`). `validateTool` is not here: it runs on the Engine worker. */
+  /** describe/start/validate/strategyInputs (and optional describeTool): the Data worker's serial reactor (`reactorControl`). `validateTool` is not here: it runs on the Engine worker. */
   readonly control: EngineControl & Partial<ToolControl>;
   readonly hardwareConcurrency?: number;
   readonly renewal?: Partial<RenewalLimits>;

@@ -1126,7 +1126,8 @@ pub fn described_parameters(program: crate::api::Program) -> Vec<crate::api::Par
 // the command line's error archive of the argv's `-outfmt` and NCBI's message of the error
 // (`ImportFailed`). `import_before_inputs` and `import_after_database` give what that run writes
 // before it searches, for an error that the adapter meets outside it, and `after_lines` puts them
-// in front of that error.
+// in front of that error. `import_query_range` gives the range of the strategy's queries that the
+// run searches, which the host shows before it.
 pub use crate::api::error::after_lines;
 pub use crate::api::strategy::{
     after_database as import_after_database, apply as import_strategy,

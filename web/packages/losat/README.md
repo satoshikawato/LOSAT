@@ -155,8 +155,11 @@ name `StartInfo.logFileName`), the search strategy file that
 `-export_search_strategy` names (`StartInfo.strategyFile`), and whether the argv has `-dryrun`. Give the
 file of `-conffile` under that name to `engine.validate(argv, registry)` and as
 `EngineRunRequest.conffile`. The file of `-import_search_strategy` goes the same way: under the name that the argv
-gives, to `engine.validate(argv, registry, strategy)` and as `EngineRunRequest.strategy`. `reactorControl` validates them on an instance of its own, opened with its
-second argument. A run returns the `-logfile` file and the search strategy file in
+gives, to `engine.validate(argv, registry, strategy)` and as `EngineRunRequest.strategy`. `engine.strategyInputs(argv, strategy)` tells before
+the run what that file supplies to it: the program that searches, and, where the argv does not give them itself, the query and the subject
+as FASTA, the range of the query that is searched (`queryRange`, to be shown: the run takes it from the file) or the name of the
+database. Where it gives nothing (`ok` false), `message` is the command line's error for the file, or says why the argv reads no
+such file. `reactorControl` opens an instance of its own, with its second argument, for each call that gets one of these files. A run returns the `-logfile` file and the search strategy file in
 `RuntimeInfo.runFiles`, each `RunFile` with the option that names it (`runFileOption(file)`:
 `'logfile'` or `'export_search_strategy'`). When a run fails, `runFilesOf(error)` returns them. A run that the engine failed after it began to write ends
 its output with `fail` in place of `end` (`runOutputFailedOf(error)` is then true): the stream 3 that

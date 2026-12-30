@@ -36,7 +36,7 @@ export interface DataWorkerParts {
   readonly counts: Promise<CountsStore>;
   /** The inflation of a downloaded Example set. */
   readonly whole: WholeFileInflater;
-  /** The engine's describe, start and validate (the worker's serial reactor). */
+  /** The engine's describe, start, validate and strategyInputs (the worker's serial reactor). */
   readonly control: EngineControl & ToolControl;
 }
 

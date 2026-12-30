@@ -22,7 +22,7 @@ import { PieceSource } from './input-source.js';
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
 export const ABI_VERSION = 25;
 /**
- * Stream 2: the JSON response of describe, validate, register, register_inputs, scan_end, inflate_begin, start and file_end; the
+ * Stream 2: the JSON response of describe, validate, strategy, register, register_inputs, scan_end, inflate_begin, start and file_end; the
  * records of register, register_inputs and scan_end go on stream 16.
  */
 export const RESPONSE_STREAM = 2;
@@ -727,8 +727,8 @@ export class ReactorAbi {
   }
 
   /**
-   * What the search strategy file of an argv supplies to its run (ABI v2 §4 `losat_web2_strategy`), or the CLI's error of its
-   * import. Each frame of the sequences becomes a Blob as it comes, so that they are never whole in the memory of the worker.
+   * What the search strategy file of an argv supplies to its run (ABI v2 §4 `losat_web2_strategy`), or why it supplies nothing
+   * (`StrategyInputsResult`). Each frame of the sequences becomes a Blob as it comes, so that they are never whole in the memory of the worker.
    */
   strategyInputs(argv: readonly string[]): StrategyInputsResult {
     const parts: [Blob[], Blob[]] = [[], []];

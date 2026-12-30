@@ -1542,8 +1542,8 @@ pub trait FormatObserver {
     /// The outfmt 0 formatter for `ReportOutputs::formats[format]` starts the heading of
     /// a subject (its defline and length line), which precedes the HSP `first_hsp` of that
     /// subject and stands above the HSPs after it whose Seq-ids match that of the HSP shown before
-    /// them, those of another subject too (the copies of one database record,
-    /// `report::db_subject::joins_as_copy`): so a hit can have no heading of its own, or a second
+    /// them, those of another subject too (copies of one database record or not,
+    /// `report::db_subject::joins_in_hit`): so a hit can have no heading of its own, or a second
     /// one at an HSP inside it. The heading of an HSP that cannot be shown is empty, and stands
     /// above the HSPs after it that cannot be shown either: before an HSP that stands under an
     /// earlier heading, this and `subject_end` come again with an HSP `first_hsp` that is written

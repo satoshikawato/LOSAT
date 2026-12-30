@@ -10,7 +10,7 @@ from concurrent.futures import ProcessPoolExecutor
 import pylosat
 import pytest
 from conftest import CASES, FASTA, fasta
-from pylosat import Database, Hsp, HspTable, Outcome, Search, SearchError, Sequences, TableRow
+from pylosat import Database, Hsp, HspTable, Outcome, Search, Sequences, TableRow
 
 DEFAULT_REPORT = (
     "qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore"
@@ -467,8 +467,7 @@ def test_database_sequences_joined_but_not_copies_have_the_values_of_their_row()
     # gb|AF000040.1| and gb|AF000040| of njoined follow each other in the query's hits and have
     # Seq-align ids that NCBI BLAST+ takes for one sequence, which its table shows in one row: both
     # have that row's values, those of NCBI BLAST+ 2.17.0 (joined.blastn of
-    # tests/fixtures/db_search/joined_rows.ncbi.txt). Outfmt 0 itself, which writes the names and
-    # the letters of the two, is refused (tests/db_search_manifest: db.id.blastn.joined.*).
+    # tests/fixtures/db_search/joined_rows.ncbi.txt, whose outfmt 0 has one line for the two).
     search = Search("blastn")
     records = (
         Sequences.from_fasta(engine_file("seqid/fasta/qnucl.fa")),
@@ -486,10 +485,13 @@ def test_database_sequences_joined_but_not_copies_have_the_values_of_their_row()
     assert subject_rows(search.run(*records, subject_rows=True).queries()) == rows
     batches = search.batches(*records, subject_rows=True)
     assert [row for batch in batches for row in subject_rows(batch.queries())] == rows
+    # Outfmt 0 shows the two in one description line with the values of that row, as NCBI's does.
     for asked in (False, True):
-        with pytest.raises(SearchError) as refusal:
-            search.run(*records, outfmt="0", subject_rows=asked)
-        assert "have Seq-align ids that NCBI BLAST+ takes for one sequence" in str(refusal.value)
+        report = search.run(*records, outfmt="0", subject_rows=asked).reports[0].bytes
+        table = report.split(b"Sequences producing significant alignments:")[1].split(b"\n\n")[1]
+        [line] = table.splitlines()
+        assert line.startswith(b"AF000040.1 ")
+        assert line.split()[-5:] == [b"608", b"1217", b"88%", b"3e-178", b"93%"]
 
 
 def test_each_round_of_psiblast_has_the_rows_of_its_hit_list():

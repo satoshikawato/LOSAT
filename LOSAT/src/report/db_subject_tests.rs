@@ -2595,7 +2595,7 @@ fn held_call_loads(
     )
 }
 
-// Line WQA, D63-presort-join (NCBI's rows `db.d63pj.psiblast2.*.msa.*`): a `Hit` of a held report
+// Line WQA, D63-presort-join (as NCBI's rows `db.d63pj.psiblast.dual.*`): a `Hit` of a held report
 // that a call hands on keeps its joined subjects that are Bioseqs of their own (not a copy of the
 // joined one's record, 3), and the call that makes the report loads each after the `Hit`'s first,
 // by its own Seq-align id: a lookup that throws there is its own answer, which leaves the `Hit`'s

@@ -936,8 +936,7 @@ fn a_header_file_missing_in_a_later_batch_gives_the_off_bytes() {
 /// records of `nucl.fna` (variants of one sequence: every query hits every sequence) as queries
 /// in batches of four (`BATCH_SIZE=1500`): the off bytes, written batch by batch, also with two
 /// sequences that outfmt 0 joins into one hit as NCBI does (`njoined`, line WQA D63-presort-join;
-/// the row db.d63pj.blastn.njoined.q25.f0 holds NCBI's bytes; the tabular formats do not join
-/// them), and where LOSAT refuses a report of the first batch (the refusal before every report in
+/// the tabular formats do not join them), and where LOSAT refuses a report of the first batch (the refusal before every report in
 /// both): a sequence that NCBI's formatters do not find (`nrefuse_v5`). Two that the check before the search (until
 /// 2026-11-03) took for refusals stream with the off bytes: with `taxdb.bti` found, outfmt 0's
 /// titles (a taxonomy database with a wrong magic number, which writes its messages with each

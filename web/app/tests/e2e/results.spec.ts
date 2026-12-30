@@ -1916,8 +1916,6 @@ const focusedInRange = (page: Page) =>
     const focus = document.activeElement as HTMLElement | null;
     return `${focus?.dataset['testid'] ?? focus?.tagName}@${focus?.closest('section.range-block')?.getAttribute('data-n') ?? ''}`;
   });
-/** `focusedInRange` of Range `n`'s first button, that of the candidates (`range-add-` and the HSP's label). */
-const addOfRange = (n: number) => new RegExp(`^range-add-[\\w-]+@${n}$`);
 
 // A Range's Try again leaves as it is pressed: the section is read again, and "Reading the alignment…" comes in its
 // place. The focus stays with the Range, on its label, and not on the page's body (WA2-AX-04); Tab goes on to its
@@ -1962,8 +1960,8 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   const ring = (held: HTMLElement) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`;
   expect.soft(await label.evaluate(ring), 'the ring of the label that holds the focus').toBe('auto 2px');
   await page.keyboard.press('Tab');
-  // The Range's first button is that of the candidates.
-  expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toMatch(addOfRange(2));
+  // The second Range is the last: its Next Match is disabled.
+  expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toBe('range-previous@2');
   await expect.soft(label, 'the label once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await label.boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + box.height / 2);
@@ -2291,7 +2289,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(later).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show later pressed, the last Range brought').toBe(`range-label@${shown + 1}`);
   await page.keyboard.press('Tab');
-  expect.soft(await focusedInRange(page), 'Tab after Show later left').toMatch(addOfRange(shown + 1));
+  expect.soft(await focusedInRange(page), 'Tab after Show later left').toBe(`range-next@${shown + 1}`);
 
   // The second subject, and its last Range chosen in the HSP table: the window moves to it. Show earlier, with Space, until
   // the first comes.
@@ -2316,7 +2314,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(earlier).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
   await page.keyboard.press('Tab');
-  expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toMatch(addOfRange(1));
+  expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
 });
 
 // A press of "Show later matches" or "Show earlier matches" from the keyboard keeps the focused button where it was
@@ -2429,7 +2427,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
       if (press === 1) {
         const scroll = await scrollOf(page);
         await page.keyboard.press('Tab');
-        expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toMatch(addOfRange(start + 1));
+        expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toBe(`range-next@${start + 1}`);
         samePlace(await scrollOf(page), scroll, 'Tab after Show earlier pressed: the page');
         await page.keyboard.press('Shift+Tab');
         expect(await focusedInRange(page)).toBe('alignments-show-earlier@');
@@ -2442,7 +2440,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     expect.soft(Math.abs(label - top), `the first Range's label (${label}) where the button was (${top})`).toBeLessThanOrEqual(tall);
     const scroll = await scrollOf(page);
     await page.keyboard.press('Tab');
-    expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toMatch(addOfRange(1));
+    expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
     samePlace(await scrollOf(page), scroll, 'Tab after Show earlier left: the page');
   });
 

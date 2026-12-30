@@ -208,10 +208,13 @@ pub(crate) fn pssm_score_probs<C: RedoInstance>(
     let (obs_min, obs_max) = score_range::<C>(matrix);
     let mut probs = vec![0.0; (obs_max - obs_min + 1) as usize];
     let one_pos_frac = 1.0 / (matrix.len() as f64);
+    // NCBI's product, the same at every row.
+    let weights = TRUE_CHAR_POSITIONS.map(|jcol| one_pos_frac * subject_prob[jcol]);
     for row in matrix {
-        for &jcol in &TRUE_CHAR_POSITIONS {
-            if row[jcol] >= obs_min {
-                probs[(row[jcol] - obs_min) as usize] += one_pos_frac * subject_prob[jcol];
+        for (&jcol, &weight) in TRUE_CHAR_POSITIONS.iter().zip(&weights) {
+            let score = row[jcol];
+            if score >= obs_min {
+                probs[(score - obs_min) as usize] += weight;
             }
         }
     }

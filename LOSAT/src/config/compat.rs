@@ -19,7 +19,7 @@ impl Default for NuclScoringSpec {
 }
 
 /// Scoring specification for protein alignments
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProteinScoringSpec {
     pub matrix: ScoringMatrix,
     pub gap_open: i32,

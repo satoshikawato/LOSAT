@@ -47,7 +47,7 @@ const AUX: &str =
 #[test]
 fn the_aux_text_is_read_as_the_streams_do() {
     let aux = parse_aux(AUX.as_bytes()).unwrap();
-    assert_eq!(aux.matrix, "BLOSUM62");
+    assert_eq!(aux.matrix, b"BLOSUM62");
     assert_eq!((aux.gap_open, aux.gap_extend, aux.scale), (11, 1, 100.0));
     assert_eq!(aux.karlin_k, vec![0.041, 0.039]);
     // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.
@@ -274,7 +274,7 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
         |line_ends: LineEnds| parse_aux(&line_ends.text_mode_read(cut.clone().into_bytes()));
     assert_eq!(read_as(LineEnds::Windows), Err(AuxFault::NotText));
     let named = RpsAux {
-        matrix: "BLOSUM62\x1a".to_string(),
+        matrix: b"BLOSUM62\x1a".to_vec(),
         ..linux.clone()
     };
     assert_eq!(read_as(LineEnds::Unix), Ok(named.clone()));

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Attention, type AttentionDeps } from '../../src/application/attention';
-import type { CandidatesState } from '../../src/application/candidates';
 import type { AppState, RunView } from '../../src/application/coordinator';
 import type { DraftSource, DraftState, RoleDraft } from '../../src/application/draft';
 import { Store } from '../../src/application/store';
@@ -93,7 +92,6 @@ function setup(
     minHiddenMs?: number;
     draft?: Store<DraftState>;
     tools?: readonly ToolForm[];
-    candidates?: Store<CandidatesState>;
   } = {},
 ) {
   const page = new FakePage(options.supported ?? true);
@@ -105,7 +103,6 @@ function setup(
     runs,
     ...(options.draft === undefined ? {} : { draft: options.draft }),
     ...(options.tools === undefined ? {} : { tools: options.tools }),
-    ...(options.candidates === undefined ? {} : { candidates: options.candidates }),
     keepAwake: options.keepAwake,
     probe: options.probe ?? (() => Promise.resolve()),
     checkStored: options.checkStored ?? (() => Promise.resolve(KEPT)),
@@ -143,6 +140,7 @@ describe('a form with options and no input', () => {
     ['a master sequence of the alignment', ({ queryFile }) => ({ queryFile: { ...queryFile, msaMasterIdx: '2' } })],
     ['an ignored master sequence', ({ queryFile }) => ({ queryFile: { ...queryFile, ignoreMsaMaster: true } })],
     ['a filter of the database', ({ database }) => ({ database: { ...database, filterValues: { '-taxids': '9606' } } })],
+    ['a list file to choose again', ({ database }) => ({ database: { ...database, filterFilesAsked: { '-taxidlist': 'taxa.txt' } } })],
   ])('has work open for a new version, and no leave guard: %s', (_, change) => {
     const draft = new Store<DraftState>(newForm());
     const { page, state } = setup({ draft });
@@ -252,29 +250,6 @@ describe('leave guard', () => {
     const calls = page.leaveGuards.length;
     draft.set(form(role({ paste: 'NC_045512.3' }), role()));
     expect(page.leaveGuards).toHaveLength(calls);
-  });
-
-  // The candidates' notes are the user's own words. They come only from completed runs, which no action removes today; the
-  // guard asks the candidates themselves, so that it does not depend on that.
-  it('is on while the Candidates have entries, also without a run that has results, and a new version then asks', () => {
-    const list = (...notes: string[]) =>
-      ({ candidates: notes.map((note, i) => ({ key: `r/0/0/${i}`, note })), selected: new Set(), lost: new Map() }) as unknown as CandidatesState;
-    const candidates = new Store<CandidatesState>(list());
-    const { page, state, setRuns } = setup({ candidates });
-    expect(page.guard).toBe(false);
-    expect(state()).toMatchObject({ workOpen: false, resultsHeld: false, candidatesHeld: false });
-    candidates.set(list('the second exon'));
-    expect(page.guard).toBe(true);
-    expect(state()).toMatchObject({ workOpen: true, resultsHeld: false, candidatesHeld: true });
-    candidates.set(list());
-    expect(page.guard).toBe(false);
-    expect(state()).toMatchObject({ workOpen: false, candidatesHeld: false });
-    // Beside results: what is held changes though the guard stays on.
-    setRuns([run('a', 1, 'completed')]);
-    expect(state()).toMatchObject({ workOpen: true, resultsHeld: true, candidatesHeld: false });
-    candidates.set(list(''));
-    expect(state()).toMatchObject({ workOpen: true, resultsHeld: true, candidatesHeld: true });
-    expect(page.guard).toBe(true);
   });
 
   it('is off for a reload that the user agreed to, whatever happens until the page is gone', () => {

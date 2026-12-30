@@ -26,6 +26,8 @@ function makeDraft() {
     engine,
     data,
     enqueueAll: async () => ({ ok: true, runIds: [] }),
+    runInput: (revisionIds) => data.buildRunInput(revisionIds),
+    digest: async () => '0'.repeat(64),
     fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
     now: () => 0,
     debounceMs: 0,

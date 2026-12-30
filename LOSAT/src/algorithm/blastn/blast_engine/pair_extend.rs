@@ -47,11 +47,11 @@ use crate::algorithm::blastn::lookup::TwoStageLookup;
 /// to `extend_offset_pairs` as a parameter of its own: the word and lookup word lengths, the query
 /// with and without its sentinels, the context of a pair's query offset, the contexts and their
 /// cutoffs, X-dropoffs and reduced cutoffs, the scoring, the diagonal table's form, sizes and hash
-/// window, the window and the off-diagonal range, the level bound's constants, the diagnostics):
+/// window, the window and the off-diagonal range, the level bound's constants, the prefetch of the
+/// query letters of a later pair (LOSAT_X_MBHITPF), the diagnostics):
 /// the two-stage table and the chunk's own values: the small-query table's word (`small_na_word`,
 /// `None` for the other tables), whether the chunk is masked, the packed subject from the chunk's
-/// start, the prefetch of the query letters of a later pair (LOSAT_X_MBHITPF), the chunk's length
-/// and the chunk (its offset in the subject), the diagonal table's offset for this chunk, whether
+/// start, the chunk's length and the chunk (its offset in the subject), the diagonal table's offset for this chunk, whether
 /// the hash's retrieve takes the level bound of LOSAT_X_DIAGLV, and the subject's index and trace
 /// id. Built once per chunk by `two_stage_scan::scan_two_stage_lookup` before the scan, with the
 /// names there; every field is a shared reference or a `Copy` value.
@@ -65,7 +65,6 @@ pub(super) struct PairExtendInputs<'a> {
     pub(super) small_na_word: &'a Option<SmallNaWord<'a>>,
     pub(super) subject_masked: bool,
     pub(super) search_seq_packed: &'a [u8],
-    pub(super) x_hit_prefetch: bool,
     pub(super) s_len: usize,
     pub(super) chunk: &'a SubjectChunk,
     pub(super) diag_offset: isize,
@@ -174,35 +173,32 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         }
         form
     };
-    if ext_first {
-        extend_pairs_in::<true, N>(
-            scan,
-            x,
-            state,
-            offset_pairs,
-            offset_pairs_len,
-            scan_pause_ns,
-            track_scan_pause,
-        );
-    } else {
-        extend_pairs_in::<false, N>(
-            scan,
-            x,
-            state,
-            offset_pairs,
-            offset_pairs_len,
-            scan_pause_ns,
-            track_scan_pause,
-        );
-    }
+    // No NCBI counterpart: whether the table has the one-thread history (`diag_spec.rs`), asked once
+    // per batch: with it no hit asks.
+    let extend = match (ext_first, !state.diag_hash.is_spec()) {
+        (true, true) => extend_pairs_in::<true, true, N>,
+        (true, false) => extend_pairs_in::<true, false, N>,
+        (false, true) => extend_pairs_in::<false, true, N>,
+        (false, false) => extend_pairs_in::<false, false, N>,
+    };
+    extend(
+        scan,
+        x,
+        state,
+        offset_pairs,
+        offset_pairs_len,
+        scan_pause_ns,
+        track_scan_pause,
+    );
 }
 
 /// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
 /// `#[inline(never)]`: in one function the two forms shared one register allocation, and a change
 /// of one form's loop put values of the other's on the stack (callgrind, `-task blastn`: +1.1 %
 /// of the loop from a change of the trace's block alone); the call is one per batch.
+/// `HISTORY`: the table has the one-thread history, as every table at one thread (`diag_spec.rs`).
 #[inline(never)]
-fn extend_pairs_in<const EXT_FIRST: bool, N>(
+fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     state: &mut PairExtendState<'_, N>,
@@ -216,7 +212,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         small_na_word,
         subject_masked,
         search_seq_packed,
-        x_hit_prefetch,
         s_len,
         chunk,
         diag_offset,
@@ -289,13 +284,25 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
     let dbg_ungapped_ext_calls = &mut *state.dbg_ungapped_ext_calls;
     let dbg_ungapped_low = &mut *state.dbg_ungapped_low;
     let dbg_gapped_attempted = &mut *state.dbg_gapped_attempted;
-    let hitsfound = *offset_pairs_len;
+    // No NCBI counterpart: the second scan of a sequence looks at the pairs of some buckets only
+    // (`diag_spec.rs`; at most one test per batch of pairs on every other table).
+    let in_question = if HISTORY {
+        None
+    } else {
+        diag_hash.pairs_in_question(&offset_pairs[..*offset_pairs_len])
+    };
+    let verify = in_question.is_some();
+    let (offset_pairs, hitsfound) = in_question
+        .as_ref()
+        .map_or((offset_pairs, *offset_pairs_len), |(pairs, n)| {
+            (pairs.as_slice(), *n)
+        });
     // The batch's pairs (NCBI's `num_hits` first entries of `offset_pairs`), read in place, with no
     // bound check per pair; the buffer's length is not a value of the loop.
     let offset_pairs = &offset_pairs[..hitsfound];
     // EXPERIMENT (LOSAT_X_MBHITPF): the pairs from the one `X_HIT_AHEAD` places on, none without
     // the prefetch: one test per pair, whether its later pair is there.
-    let later_pairs = if x_hit_prefetch {
+    let later_pairs = if scan.x_hit_prefetch {
         offset_pairs.get(X_HIT_AHEAD..).unwrap_or(&[])
     } else {
         &[]
@@ -487,6 +494,14 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 diag_hash.retrieve(diag as i32)
             }
             .unwrap_or((0, 0, false));
+            // No NCBI counterpart: on a table searched without the one-thread history the hit is
+            // noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
+            let level = diag_hash.decided::<HISTORY>(
+                verify,
+                diag as i32,
+                (s_ext_start + diag_offset as usize) as i32,
+                level,
+            );
             (level, hit_saved)
         } else {
             (0, false)
@@ -717,7 +732,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 // `diag_hash_window` would take over cells that still reject words after a scan
                 // range that steps back (`-db_soft_mask`). Read here, not with the batch's other
                 // values: the loop of one-hit megablast never comes here.
-                diag_hash.insert_plain(
+                diag_hash.insert_of::<HISTORY>(
                     diag as i32,
                     s_end_pos as i32,
                     (s_end_pos - s_off_pos) as i32,
@@ -776,6 +791,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 timing
                     .ungapped_calls
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // No NCBI counterpart: a search of the chunk again takes the count back
+                // (`diag_spec.rs`).
+                diag_hash.note_extended();
             }
             if track_scan_pause {
                 *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
@@ -864,7 +882,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     };
                 }
             } else if !use_array_indexing {
-                diag_hash.insert_plain(
+                diag_hash.insert_of::<HISTORY>(
                     diag as i32,
                     s_end_pos as i32,
                     if hit_ready {
@@ -915,7 +933,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 hit_len_array[diag_idx] = 0;
             }
         } else if !use_array_indexing {
-            diag_hash.insert_plain(
+            diag_hash.insert_of::<HISTORY>(
                 diag as i32,
                 ungapped_s_end_pos as i32,
                 0,
@@ -925,6 +943,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             );
         }
         // Gapped extension deferred to batch processing phase
+    }
+    if let Some((buffer, _)) = in_question {
+        diag_hash.keep_buffer(buffer);
     }
     *offset_pairs_len = 0;
 }

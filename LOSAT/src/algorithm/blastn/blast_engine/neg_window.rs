@@ -34,7 +34,7 @@
 
 use super::pair_extend::{word_extend_pair, LutHit, PairExtendInputs, WordExtend};
 use super::prelim_subject::{chunk_hsp_list, scans_past, PrelimSubject, ScanBatch};
-use super::query_batches::{BatchQuery, PairTables};
+use super::query_batches::{BatchQuery, BatchSet, PairTables};
 use super::two_stage_scan::{scan_two_stage_lookup, TwoStageScanInputs, TwoStageScanState};
 use super::{
     mask_lookup_index, packed_kmer_at_seed_mask, scan_subject_kmers_with_ranges,
@@ -343,6 +343,7 @@ pub(super) fn extend_offset_pairs(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     tables: &mut [NegTable],
+    searched: BatchSet,
     ungapped_hits: &mut Vec<UngappedHit>,
     offset_pairs: &[OffsetPair],
     offset_pairs_len: &mut usize,
@@ -356,6 +357,7 @@ pub(super) fn extend_offset_pairs(
         scan,
         x,
         tables,
+        searched,
         ungapped_hits,
         offset_pairs,
         offset_pairs_len,
@@ -367,11 +369,12 @@ fn extend_offset_pairs_in<const SEVERAL: bool>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     tables: &mut [NegTable],
+    searched: BatchSet,
     ungapped_hits: &mut Vec<UngappedHit>,
     offset_pairs: &[OffsetPair],
     offset_pairs_len: &mut usize,
 ) {
-    let mut tables = PairTables::<_, SEVERAL>::of(tables, scan.query_batches);
+    let mut tables = PairTables::<_, SEVERAL>::of(tables, scan.query_batches, searched);
     let &PairExtendInputs {
         two_stage,
         small_na_word,
@@ -430,7 +433,9 @@ fn extend_offset_pairs_in<const SEVERAL: bool>(
             scan.encoded_query_concat_blastna,
             context_idx,
         );
-        let table = tables.table(context_idx);
+        let Some(table) = tables.table(context_idx) else {
+            continue;
+        };
         let Some(s_off_pos) = table.seed_pos(s_ext_start, diag) else {
             continue;
         };
@@ -490,14 +495,13 @@ fn extend_offset_pairs_in<const SEVERAL: bool>(
 /// (`s_BlastNaExtendDirect`), :631-775 and :799-944
 fn scan_na_lookup<const SEVERAL: bool>(
     scan: &ScanBatch<'_>,
-    tables: &mut [NegTable],
+    mut tables: PairTables<'_, NegTable, SEVERAL>,
     ungapped_hits: &mut Vec<UngappedHit>,
     search_seq_packed: &[u8],
     s_len: usize,
     subject_seq_ranges: &[(i32, i32)],
     subject_masked: bool,
 ) {
-    let mut tables = PairTables::<_, SEVERAL>::of(tables, scan.query_batches);
     let safe_k = scan.safe_k;
     let mb_scan_kind = select_mb_scan_kind(safe_k, scan.scan_step, subject_masked);
     scan_subject_kmers_with_ranges(
@@ -533,7 +537,9 @@ fn scan_na_lookup<const SEVERAL: bool>(
                     scan.encoded_query_concat_blastna,
                     context_idx,
                 );
-                let table = tables.table(context_idx);
+                let Some(table) = tables.table(context_idx) else {
+                    continue;
+                };
                 let Some(s_off_pos) = table.seed_pos(kmer_start, diag) else {
                     continue;
                 };
@@ -643,6 +649,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
                 hit_len_array: &mut subject_scratch.hit_len_array,
                 diag_hash: &mut subject_scratch.diag_hashes.first,
                 more_hashes: &mut subject_scratch.diag_hashes.rest,
+                searched: subject_scratch.diag_hashes.searched,
                 offset_pairs: &mut subject_scratch.offset_pairs,
                 dbg_total_s_positions: &mut positions,
                 dbg_seeds_found: &mut seeds,
@@ -653,20 +660,33 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
             &mut *tables,
         );
     } else {
-        let scan_na = if scan.query_batches.len() > 1 {
-            scan_na_lookup::<true>
+        let batches = scan.query_batches;
+        let searched = subject_scratch.diag_hashes.searched;
+        let hits = &mut subject_scratch.ungapped_hits;
+        let ranges = subject_seq_ranges;
+        if batches.len() > 1 {
+            let tables = PairTables::<_, true>::of(tables, batches, searched);
+            scan_na_lookup(
+                scan,
+                tables,
+                hits,
+                s_seq_packed,
+                s_len,
+                ranges,
+                chunk.masked,
+            );
         } else {
-            scan_na_lookup::<false>
-        };
-        scan_na(
-            scan,
-            tables,
-            &mut subject_scratch.ungapped_hits,
-            s_seq_packed,
-            s_len,
-            subject_seq_ranges,
-            chunk.masked,
-        );
+            let tables = PairTables::<_, false>::of(tables, batches, searched);
+            scan_na_lookup(
+                scan,
+                tables,
+                hits,
+                s_seq_packed,
+                s_len,
+                ranges,
+                chunk.masked,
+            );
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:493-500,560-563

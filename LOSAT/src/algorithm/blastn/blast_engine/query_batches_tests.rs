@@ -2,11 +2,15 @@ use super::super::super::super::alignment::build_blastna_matrix;
 use super::super::super::super::extension::build_nucl_score_table;
 use super::super::diag_spec::{take_back, HandOver};
 use super::*;
+use crate::api::held::HeldDatabases;
 use crate::api::local_blast::{
     run_local_blastn, FormatObserver, FormatOutput, FormatRefusal, HspIndex, OutputSink,
     ReportOutputs,
 };
 use crate::api::{read_fasta, Program, QueryEnd, Role};
+use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
+use std::sync::Mutex;
 
 fn blastna(text: &str) -> Vec<u8> {
     text.bytes()
@@ -146,71 +150,241 @@ impl FormatObserver for Counts {
     }
 }
 
-/// The rows and each NCBI batch's saved initial hits of a one-thread search of `queries` in one
-/// lookup table, each query a batch of its own when `each_a_batch`, else all of them one. `window`:
-/// `-window_size`, also below 0, which only an imported search strategy gives.
-fn search(
-    queries: &[(&str, &[u8])],
-    subjects: &[Vec<u8>],
-    (options, window): (&[&str], Option<i32>),
-    each_a_batch: bool,
-) -> (String, Vec<i32>) {
-    let fasta = |records: &mut dyn Iterator<Item = (String, &[u8])>| -> Vec<u8> {
-        records
-            .flat_map(|(id, letters)| [b">", id.as_bytes(), b"\n", letters, b"\n"].concat())
-            .collect()
-    };
-    let query = fasta(&mut queries.iter().map(|&(id, l)| (id.to_string(), l)));
-    let subject = fasta(
-        &mut subjects
+/// What the hand-overs of a search did with the batches whose checks did not pass, in their order
+/// (`TableBatches::noted`).
+#[derive(Default)]
+pub(super) struct Noted(Mutex<Vec<(usize, Settled)>>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Settled {
+    /// The second scan found the one-thread decisions.
+    Stands,
+    /// Searched again, with the same HSPs.
+    Same,
+    /// Searched again, with other HSPs.
+    Changed,
+}
+
+impl Noted {
+    /// `alone` was searched again: `again` are its HSPs now, `hits` all batches' before; `None` when
+    /// its second scan passed.
+    pub(super) fn settled(
+        &self,
+        batches: &TableBatches,
+        alone: usize,
+        hits: &[PrelimHit],
+        again: Option<&[PrelimHit]>,
+    ) {
+        let settled = match again {
+            None => Settled::Stands,
+            Some(again) => {
+                let own = hits
+                    .iter()
+                    .map(place)
+                    .filter(|hit| batches.of(hit.0) == alone);
+                if own.eq(again.iter().map(place)) {
+                    Settled::Same
+                } else {
+                    Settled::Changed
+                }
+            }
+        };
+        self.0.lock().unwrap().push((alone, settled));
+    }
+}
+
+/// An HSP's context, segment, score and gapped start.
+fn place(hit: &PrelimHit) -> (usize, [i32; 2], [usize; 2], i32, (i32, usize)) {
+    (
+        hit.context_idx as usize,
+        [hit.prelim_qs, hit.prelim_qe],
+        [hit.prelim_ss, hit.prelim_se],
+        hit.prelim_score,
+        (hit.seed_qs, hit.seed_ss),
+    )
+}
+
+fn fasta(records: &[(String, &[u8])]) -> Vec<u8> {
+    records
+        .iter()
+        .flat_map(|(id, letters)| [b">", id.as_bytes(), b"\n", letters, b"\n"].concat())
+        .collect()
+}
+
+/// Subjects `s0`, `s1`, ..., as FASTA and as a database.
+struct Subjects {
+    fasta: Vec<u8>,
+    dir: std::path::PathBuf,
+}
+
+impl Subjects {
+    fn new(name: &str, subjects: &[Vec<u8>]) -> Self {
+        let records: Vec<(String, &[u8])> = subjects
             .iter()
             .enumerate()
-            .map(|(i, l)| (format!("s{i}"), &l[..])),
-    );
-    let queries = read_fasta(Program::Blastn, Role::Query, &query).unwrap();
-    let subjects = read_fasta(Program::Blastn, Role::Subject, &subject).unwrap();
+            .map(|(i, letters)| (format!("s{i}"), &letters[..]))
+            .collect();
+        let fasta = fasta(&records);
+        let process = crate::utils::test_dir::process_id();
+        let dir = crate::utils::test_dir::temp_dir().join(format!("losat_{name}_{process}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (records, db) = (dir.join("s.fa"), dir.join("db"));
+        std::fs::write(&records, &fasta).unwrap();
+        crate::api::run_makeblastdb(
+            &[
+                "-in",
+                records.to_str().unwrap(),
+                "-dbtype",
+                "nucl",
+                "-out",
+                db.to_str().unwrap(),
+            ],
+            &mut std::io::empty(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+        Self { fasta, dir }
+    }
+}
+
+impl Drop for Subjects {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Whether searches have a pool: without one nothing is handed over.
+const POOL: bool = cfg!(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+));
+
+/// How a test searches.
+#[derive(Clone, Copy, Debug)]
+struct Way<'a> {
+    /// The task and its options.
+    options: &'a [&'a str],
+    /// `-window_size`, also below 0, which only an imported search strategy gives.
+    window: Option<i32>,
+    threads: usize,
+    /// `-db`, else `-subject`.
+    db: bool,
+}
+
+struct Found {
+    rows: String,
+    /// Each NCBI batch's saved initial hits.
+    counts: Vec<i32>,
+    settled: Vec<(usize, Settled)>,
+}
+
+/// A search of `queries` in one lookup table, each query a batch of its own when `each_a_batch`,
+/// else all of them one.
+fn search(
+    queries: &[(&str, &[u8])],
+    subjects: &Subjects,
+    way: Way<'_>,
+    each_a_batch: bool,
+) -> Found {
+    let queries: Vec<_> = queries.iter().map(|&(id, l)| (id.to_string(), l)).collect();
+    let queries = read_fasta(Program::Blastn, Role::Query, &fasta(&queries)).unwrap();
+    let threads = way.threads.to_string();
+    let db = subjects.dir.join("db");
+    let (side, name) = if way.db {
+        ("-db", db.to_str().unwrap())
+    } else {
+        ("-subject", "s")
+    };
     let command = [
         "losat",
         "blastn",
         "-query",
         "q",
-        "-subject",
-        "s",
+        side,
+        name,
         "-num_threads",
-        "1",
+        &threads,
         "-task",
     ];
-    let cli = crate::cli::try_parse_from(command.iter().chain(options)).unwrap();
+    let cli = crate::cli::try_parse_from(command.iter().chain(way.options)).unwrap();
     let crate::cli::Commands::Blastn(mut args) = cli.command else {
         panic!("a BLASTN command")
     };
     args.one_query_batch = true;
-    args.window_size = window;
+    args.window_size = way.window;
     let (mut counts, mut report, mut diagnostics) = (Counts::default(), Vec::new(), Vec::new());
-    EACH_QUERY_A_BATCH.with(|split| split.set(each_a_batch));
-    let result = run_local_blastn(
-        args,
-        &queries,
-        &QueryEnd::Input,
-        &subjects,
-        &mut ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![FormatOutput {
-                outfmt: b"6",
-                refusal: FormatRefusal::FailsCall,
-                sink: OutputSink::Writer(&mut report),
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: Some(&mut counts),
-        },
-    );
-    EACH_QUERY_A_BATCH.with(|split| split.set(false));
+    let mut outputs = ReportOutputs {
+        other_outfmts: &[],
+        html_posts: None,
+        formats: vec![FormatOutput {
+            outfmt: b"6",
+            refusal: FormatRefusal::FailsCall,
+            sink: OutputSink::Writer(&mut report),
+        }],
+        diagnostics: &mut diagnostics,
+        later_warnings: None,
+        hits: None,
+        observer: Some(&mut counts),
+    };
+    let noted = Arc::new(Noted::default());
+    EACH_QUERY_A_BATCH.set(each_a_batch.then(|| Arc::clone(&noted)));
+    let result = if way.db {
+        crate::api::search_database(
+            crate::cli::Commands::Blastn(args),
+            &queries,
+            None,
+            &QueryEnd::Input,
+            ApplicationSettings::default(),
+            &mut HeldDatabases::default(),
+            &mut outputs,
+        )
+    } else {
+        let subjects = read_fasta(Program::Blastn, Role::Subject, &subjects.fasta).unwrap();
+        run_local_blastn(args, &queries, &QueryEnd::Input, &subjects, &mut outputs)
+    };
+    EACH_QUERY_A_BATCH.set(None);
+    drop(outputs);
     result.unwrap();
-    assert_eq!(counts.tables, 1, "one lookup table: {options:?}");
-    (String::from_utf8(report).unwrap(), counts.batches)
+    assert_eq!(counts.tables, 1, "one lookup table: {way:?}");
+    let settled = noted.0.lock().unwrap().clone();
+    Found {
+        rows: String::from_utf8(report).unwrap(),
+        counts: counts.batches,
+        settled,
+    }
+}
+
+/// Searches `a` and `b` as two batches in one table at each of `threads`, with `-subject` and with
+/// `-db`; the rows and counts must be those of one-thread searches of each alone. Gives for each
+/// search its way, the counts, and what its hand-overs settled.
+fn as_each_alone<'w>(
+    [a, b]: [&[u8]; 2],
+    subjects: &Subjects,
+    (options, window): (&'w [&'w str], Option<i32>),
+    threads: &[usize],
+) -> Vec<(Way<'w>, Vec<i32>, Vec<(usize, Settled)>)> {
+    let mut searches = Vec::new();
+    for db in [false, true] {
+        let one = Way {
+            options,
+            window,
+            threads: 1,
+            db,
+        };
+        let alone_a = search(&[("a", a)], subjects, one, false);
+        let alone_b = search(&[("b", b)], subjects, one, false);
+        for &threads in threads {
+            let way = Way { threads, ..one };
+            let both = search(&[("a", a), ("b", b)], subjects, way, true);
+            let alone = [alone_a.counts[0], alone_b.counts[0]];
+            assert_eq!(both.counts, alone, "{way:?} {:?}", both.settled);
+            let rows = [&alone_a.rows[..], &alone_b.rows].concat();
+            assert_eq!(both.rows, rows, "{way:?} {:?}", both.settled);
+            searches.push((way, both.counts, both.settled));
+        }
+    }
+    searches
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941
@@ -255,31 +429,329 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
     ends.extend(letters.take(40));
     subjects.push(ends);
 
+    let subjects = Subjects::new("batches_of_one_bucket", &subjects);
     let one_hit: (&[&str], _) = (&["megablast"], None);
     for options in [
         one_hit,
+        (&["megablast", "-ungapped"], None),
         (&["megablast"], Some(40)),
         (&["megablast"], Some(-40)),
         (&["blastn"], None),
         (&["blastn", "-word_size", "10"], None),
         (&["dc-megablast"], None),
     ] {
-        let (rows_a, count_a) = search(&[("a", &a)], &subjects, options, false);
-        let (rows_b, count_b) = search(&[("b", &b)], &subjects, options, false);
-        assert!(count_a[0] >= 10 && count_b[0] >= 10, "{options:?}");
-        let both: &[(&str, &[u8])] = &[("a", &a), ("b", &b)];
-        let (rows, counts) = search(both, &subjects, options, true);
-        assert_eq!(counts, [count_a[0], count_b[0]], "{options:?}");
-        assert_eq!(rows, rows_a + &rows_b, "{options:?}");
-        if options == one_hit {
-            // One batch of both queries, NCBI's search of the two: more saved hits.
-            let (_, one_hash) = search(both, &subjects, options, false);
+        for (way, counts, _) in as_each_alone([&a, &b], &subjects, options, &[1, 2, 4]) {
+            assert!(counts[0] >= 10 && counts[1] >= 10, "{way:?}");
+            if options == one_hit && way.threads == 1 {
+                // One batch of both queries, NCBI's search of the two: more saved hits.
+                let both: &[(&str, &[u8])] = &[("a", &a), ("b", &b)];
+                let one_hash = search(both, &subjects, way, false).counts;
+                assert!(
+                    one_hash[0] > counts[0] + counts[1],
+                    "{one_hash:?} {counts:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Three matches of a query with a piece of a subject whose diagonals share a bucket: the letters
+/// of the piece that each matches. The insert of the third finds the cells of both others stale,
+/// so it writes another one of them when the bucket had no two cells before.
+type Three = [(usize, usize); 3];
+
+/// The second match goes on where the third starts: whether its next seed is rejected depends on
+/// the cell that the third took.
+const DIFFERS: Three = [(10, 110), (50, 140), (114, 164)];
+
+/// The first two end before a seed of theirs could follow the third's.
+const ALIKE: Three = [(10, 100), (40, 120), (115, 160)];
+
+/// What a planted subject has of a query.
+#[derive(Clone, Copy)]
+enum Part {
+    /// One match, the same in every subject.
+    Plain,
+    /// The three matches of a slot.
+    Whole(usize),
+    /// The first two of them: two cells in the bucket, no question.
+    FirstTwo(usize),
+}
+
+/// The letters of a planted piece.
+const PIECE: usize = 200;
+
+/// A query with `Three` matches planted in slots of its first 6,200 letters.
+struct Planted {
+    letters: Vec<u8>,
+    pieces: Vec<Vec<u8>>,
+}
+
+impl Planted {
+    fn new(random: &mut Letters, slots: &[Three]) -> Self {
+        let mut letters = random.take(7_000);
+        let mut pieces = Vec::new();
+        for (slot, three) in slots.iter().enumerate() {
+            let piece = random.take(PIECE);
+            for (row, &(from, to)) in three.iter().enumerate() {
+                let at = Self::base(slot) + 512 * row;
+                letters[at + from..at + to].copy_from_slice(&piece[from..to]);
+                for beside in (from - 8..from).chain(to..to + 8) {
+                    letters[at + beside] = if piece[beside] == b'A' { b'C' } else { b'A' };
+                }
+            }
+            pieces.push(piece);
+        }
+        Self { letters, pieces }
+    }
+
+    /// Where a slot's piece would start in the query on the diagonal of its first match.
+    fn base(slot: usize) -> usize {
+        assert!(slot < 12);
+        slot / 3 * 1_536 + slot % 3 * 170
+    }
+
+    fn part(&self, part: Part, random: &mut Letters) -> Vec<u8> {
+        match part {
+            Part::Plain => {
+                let mut piece = random.take(PIECE);
+                piece[20..100].copy_from_slice(&self.letters[6_300..6_380]);
+                piece
+            }
+            Part::Whole(slot) => self.pieces[slot].clone(),
+            Part::FirstTwo(slot) => {
+                let mut piece = self.pieces[slot].clone();
+                piece.truncate(130);
+                piece.extend(random.take(PIECE - 130));
+                piece
+            }
+        }
+    }
+}
+
+/// `before` letters, `a`'s part, then `b`'s.
+fn planted_subject(
+    [a, b]: [&Planted; 2],
+    random: &mut Letters,
+    (before, part_a, part_b): (usize, Part, Part),
+) -> Vec<u8> {
+    let mut subject = random.take(before);
+    subject.extend(a.part(part_a, random));
+    subject.extend(random.take(60));
+    subject.extend(b.part(part_b, random));
+    subject.extend(random.take(50));
+    subject
+}
+
+/// Numbers of letters before the parts, each above the last, that put no two slots of a query into
+/// one bucket and let a scan of 17 or 18 letters a step look a word up in the first letters of the
+/// third match of `a`'s and of `b`'s piece.
+fn befores() -> impl Iterator<Item = usize> {
+    let soon = |third: usize| {
+        [17, 18]
+            .iter()
+            .all(|&step| third.next_multiple_of(step) - third < 11)
+    };
+    (40..).filter(move |before| soon(before + 114) && soon(before + PIECE + 60 + 114))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941
+// The hand-over in ordinal order of two batches in one table: subjects where one batch's check
+// passes and the other's does not, either way round, and where both do not; whose second scan
+// passes or finds a difference; and where a passing batch's lengths decide a later subject while the
+// other batch is searched again.
+#[test]
+fn each_batch_in_one_table_is_handed_over_as_alone() {
+    let mut random = Letters(11);
+    let a = Planted::new(
+        &mut random,
+        &[DIFFERS, DIFFERS, DIFFERS, DIFFERS, ALIKE, ALIKE],
+    );
+    let b = Planted::new(
+        &mut random,
+        &[DIFFERS, DIFFERS, DIFFERS, DIFFERS, ALIKE, ALIKE],
+    );
+    use Part::{FirstTwo, Plain, Whole};
+    let at: Vec<usize> = befores().take(10).collect();
+    let mut subjects = Vec::new();
+    for planted in [
+        // Searched on the one-thread table: the first of the pass.
+        (at[0], Plain, Plain),
+        (at[1], Whole(0), Plain),
+        (at[2], Plain, Whole(0)),
+        (at[3], Whole(1), Whole(1)),
+        (at[4], Whole(4), Plain),
+        (at[5], Plain, Whole(4)),
+        (at[6], Whole(5), Whole(2)),
+        // Their buckets have two cells now.
+        (at[1], Whole(0), Plain),
+        (at[3], Whole(1), Whole(1)),
+        // One batch makes two cells while the other is searched again; then both buckets pass.
+        (at[7], Whole(2), FirstTwo(3)),
+        (at[7], Plain, Whole(3)),
+        (at[8], FirstTwo(3), Whole(5)),
+        (at[8], Whole(3), Plain),
+    ] {
+        subjects.push(planted_subject([&a, &b], &mut random, planted));
+        // Letters for the blocks of a database, which have 4 KiB or more.
+        subjects.extend((0..6).map(|_| random.take(3_000)));
+    }
+    let subjects = Subjects::new("batches_handed_over", &subjects);
+    use Settled::{Changed, Same, Stands};
+    for (options, differs) in [
+        (&["megablast"][..], Same),
+        (&["megablast", "-ungapped"], Changed),
+    ] {
+        let queries = [&a.letters[..], &b.letters];
+        for (way, _, settled) in as_each_alone(queries, &subjects, (options, None), &[1, 2, 4]) {
+            let expected = [
+                (0, differs),
+                (1, differs),
+                (0, differs),
+                (1, differs),
+                (0, Stands),
+                (1, Stands),
+                (0, Stands),
+                (1, differs),
+                (0, differs),
+                (1, Stands),
+            ];
+            let expected = if POOL && way.threads > 1 {
+                &expected[..]
+            } else {
+                &[]
+            };
+            assert_eq!(settled, expected, "{way:?}");
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500,991-1041
+// The same for the chunks of a long subject: as the only subject, whose chunks its owner checks,
+// and after others, where the subject's search or its hand-over does.
+#[test]
+fn each_batch_in_one_table_takes_a_long_subjects_chunks_as_alone() {
+    use Part::{Plain, Whole};
+    let mut random = Letters(13);
+    let a = Planted::new(&mut random, &[DIFFERS, DIFFERS]);
+    let b = Planted::new(&mut random, &[DIFFERS]);
+    let at: Vec<usize> = befores().take(3).collect();
+    let filler = random.take(1_000_000);
+    let mut long = Vec::new();
+    for (chunk, planted) in [
+        (at[0], Plain, Plain),
+        (at[1], Whole(0), Plain),
+        (at[2], Whole(1), Whole(0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let start = chunk * (MAX_DBSEQ_LEN - DBSEQ_CHUNK_OVERLAP);
+        while long.len() < start {
+            let more = filler.len().min(start - long.len());
+            long.extend_from_slice(&filler[..more]);
+        }
+        long.extend(planted_subject([&a, &b], &mut random, planted));
+    }
+    long.extend_from_slice(&filler[..200_000]);
+    let queries = [&a.letters[..], &b.letters];
+    use Settled::{Changed, Same};
+    let mut others: Vec<Vec<u8>> = (0..12).map(|_| random.take(3_000)).collect();
+    others.push(long.clone());
+    let alone = Subjects::new("batches_long_alone", &[long]);
+    let after_others = Subjects::new("batches_long_after", &others);
+    for (options, differs) in [
+        (&["megablast"][..], Same),
+        (&["megablast", "-ungapped"], Changed),
+    ] {
+        // The search of a batch again from the subject's start takes the chunks by itself too.
+        let whole = [
+            (0, differs),
+            (0, differs),
+            (0, differs),
+            (1, differs),
+            (1, differs),
+        ];
+        let by_chunk = [(0, differs), (0, differs), (1, differs)];
+        let (whole, by_chunk) = if POOL {
+            (&whole[..], &by_chunk[..])
+        } else {
+            (&[][..], &[][..])
+        };
+        for (way, _, settled) in as_each_alone(queries, &alone, (options, None), &[2, 4]) {
+            assert_eq!(settled, by_chunk, "{way:?}");
+        }
+        for (way, _, settled) in as_each_alone(queries, &after_others, (options, None), &[2, 4]) {
             assert!(
-                one_hash[0] > counts[0] + counts[1],
-                "{one_hash:?} {counts:?}"
+                settled == by_chunk || settled == whole,
+                "{way:?} {settled:?}"
             );
         }
     }
+}
+
+/// An HSP of `context` at `place`, its subject start, with `score`.
+fn hsp(context: u32, place: usize, score: i32) -> PrelimHit {
+    PrelimHit {
+        context_idx: context,
+        query_idx: context,
+        query_frame: 1,
+        query_context_offset: 0,
+        prelim_qs: 0,
+        prelim_qe: 30,
+        prelim_ss: place,
+        prelim_se: place + 30,
+        prelim_score: score,
+        seed_qs: 0,
+        seed_ss: place,
+        prelim_evalue: 0.0,
+    }
+}
+
+// No NCBI counterpart: a batch's HSPs from its search again go where the one-thread list has them,
+// ties of two batches in the order of the batches, and each batch's own order stays, sorted or not.
+#[test]
+fn a_batchs_new_hsps_take_the_place_of_its_old_ones() {
+    let contexts = [context(0, 50), context(51, 50), context(102, 50)];
+    let batches = TableBatches::new(&contexts, &[1, 2, 3], 152);
+    let of = |hits: &[PrelimHit]| -> Vec<(u32, usize, i32)> {
+        hits.iter()
+            .map(|hit| (hit.context_idx, hit.prelim_ss, hit.prelim_score))
+            .collect()
+    };
+    let mut hits = vec![
+        hsp(0, 5, 40),
+        hsp(1, 5, 40),
+        hsp(2, 5, 40),
+        hsp(0, 9, 30),
+        hsp(2, 1, 35),
+    ];
+    let again = vec![hsp(1, 1, 50), hsp(1, 5, 40), hsp(1, 7, 20)];
+    batches.replace(&mut hits, 1, again);
+    let expected = [
+        (1, 1, 50),
+        (0, 5, 40),
+        (1, 5, 40),
+        (2, 5, 40),
+        (0, 9, 30),
+        (2, 1, 35),
+        (1, 7, 20),
+    ];
+    assert_eq!(of(&hits), expected);
+    batches.replace(&mut hits, 1, Vec::new());
+    assert_eq!(of(&hits), [(0, 5, 40), (2, 5, 40), (0, 9, 30), (2, 1, 35)]);
+
+    // One batch: the list is its own.
+    let one = TableBatches::new(&contexts, &[3], 152);
+    one.replace(&mut hits, 0, vec![hsp(2, 3, 28)]);
+    assert_eq!(of(&hits), [(2, 3, 28)]);
+}
+
+// No NCBI counterpart: a sequence's record of a table of one batch takes no more bytes than
+// without batches.
+#[test]
+fn a_record_of_one_batch_is_as_small_as_before() {
+    assert_eq!(size_of::<BatchHandOver>(), size_of::<HandOver>());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1686-1689

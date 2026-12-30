@@ -29,7 +29,7 @@
 
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
-use super::query_batches::{BatchQuery, PairTables};
+use super::query_batches::{BatchHashes, BatchQuery, BatchSet, PairTables};
 use super::{
     blastn_trace, diag_hash_insert_window, scan_subject_kmers_with_ranges, select_mb_scan_kind,
     x_push_ungapped, DiagHashTable, DiagStruct, SubjectChunk, UngappedHit,
@@ -83,6 +83,7 @@ pub(super) struct NaScanState<'s> {
     pub(super) diag_hash: &'s mut DiagHashTable,
     /// The hashes of the NCBI batches after the first one (`query_batches.rs`).
     pub(super) more_hashes: &'s mut [DiagHashTable],
+    pub(super) searched: BatchSet,
     /// The debug counters (written only when `debug_enabled`).
     pub(super) dbg_total_s_positions: &'s mut usize,
     pub(super) dbg_seeds_found: &'s mut usize,
@@ -252,8 +253,6 @@ fn scan_na_lookup_of<const HISTORY: bool, const DIAGNOSTICS: bool, const SEVERAL
         x_lv_seeds,
         ..
     } = scan;
-    // No NCBI counterpart: whether the table is in the second scan of a sequence (`diag_spec.rs`).
-    let verify = !HISTORY && state.diag_hash.is_verify();
     let ungapped_hits = &mut *state.ungapped_hits;
     let hit_level_array = &mut *state.hit_level_array;
     let hit_len_array = &mut *state.hit_len_array;
@@ -262,7 +261,10 @@ fn scan_na_lookup_of<const HISTORY: bool, const DIAGNOSTICS: bool, const SEVERAL
         &mut *state.diag_hash,
         &mut *state.more_hashes,
         query_batches,
+        state.searched,
     );
+    // No NCBI counterpart: whether the table is in the second scan of a sequence (`diag_spec.rs`).
+    let verify = !HISTORY && tables.lead().is_verify();
     let dbg_total_s_positions = &mut *state.dbg_total_s_positions;
     let dbg_seeds_found = &mut *state.dbg_seeds_found;
     let dbg_window_seeds = &mut *state.dbg_window_seeds;
@@ -325,6 +327,9 @@ fn scan_na_lookup_of<const HISTORY: bool, const DIAGNOSTICS: bool, const SEVERAL
                 let q_off0 = q_off_1 as usize - 1;
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:900-903
                 let context_idx = query_context_index.context_for_offset(q_off0);
+                let Some(diag_hash) = tables.table(context_idx) else {
+                    continue;
+                };
                 let ctx = &query_contexts[context_idx];
                 let q_idx = context_idx as u32;
 
@@ -409,8 +414,6 @@ fn scan_na_lookup_of<const HISTORY: bool, const DIAGNOSTICS: bool, const SEVERAL
                 } else {
                     0 // Not used for hash indexing
                 };
-                let diag_hash = tables.table(context_idx);
-
                 // Get current diagonal state
                 let (last_hit, hit_saved) = if use_array_indexing && diag_idx < diag_array_size {
                     let diag_entry = &hit_level_array[diag_idx];
@@ -731,7 +734,7 @@ fn scan_na_lookup_of<const HISTORY: bool, const DIAGNOSTICS: bool, const SEVERAL
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // No NCBI counterpart: a search of the chunk again takes the count back
             // (`diag_spec.rs`).
-            tables.first().note_scan();
+            BatchHashes::note_scan(state.diag_hash, state.more_hashes, state.searched);
         }
     }
 }

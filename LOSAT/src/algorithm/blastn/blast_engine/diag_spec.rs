@@ -130,6 +130,10 @@
 //! does not pass is searched again alone. Whether that happens depends on the threads' timing; the
 //! decisions are the one-thread ones either way.
 //!
+//! A lookup table of several NCBI batches has a hash for each, so all of this holds for each batch
+//! apart; `query_batches.rs` hands their records over together and searches again the batches that do
+//! not pass.
+//!
 //! Most sequences pass with any lengths: every reach of their chunks is 0. Such a sequence is never
 //! searched again, so its hand-over can wait: its chunks' words stay with the worker, and come with
 //! the next record of the same worker's block or, after the last one, with the block
@@ -880,6 +884,9 @@ pub(super) struct OrdinalCheck {
     /// The lengths before a sequence of more than one chunk (a chunk after the first that flips
     /// finds them moved on).
     before: ChainLengths,
+    /// The checks of the NCBI batches after the first one of the lookup table (`query_batches.rs`),
+    /// which the functions here leave alone.
+    pub(super) more: Vec<OrdinalCheck>,
 }
 
 impl OrdinalCheck {
@@ -888,6 +895,7 @@ impl OrdinalCheck {
         Self {
             lengths: ChainLengths::new(window),
             before: ChainLengths::new(window),
+            more: Vec::new(),
         }
     }
 
@@ -902,6 +910,24 @@ impl OrdinalCheck {
         Self {
             before: lengths.clone(),
             lengths,
+            more: Vec::new(),
+        }
+    }
+
+    /// `table`, a worker's that has nothing to hand over, goes on from the one-thread table
+    /// (`take_over`): the check of the chunks that follow.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn go_on(&self, table: &mut DiagHashTable) -> Self {
+        debug_assert!((table.spec.as_ref())
+            .is_some_and(|spec| spec.verify.is_none() && spec.found.is_empty()));
+        self.begin_again(table);
+        Self {
+            lengths: self.lengths.clone(),
+            before: self.lengths.clone(),
+            more: Vec::new(),
         }
     }
 
@@ -984,9 +1010,10 @@ impl OrdinalCheck {
 }
 
 /// Takes `counts`, of a search whose results do not stand, out of `good_init_extends` (of the NCBI
-/// batch whose hash noted them, `query_batches::BatchExtensions`), where the search counted its saved hits or where that count is added in the end, and out of the batch's
-/// LOSAT_TIMING counters `timing`. (LOSAT_TIMING's times keep every search: each took its time.) A count that
-/// is added later leaves `good_init_extends` below 0 until then: atomic arithmetic wraps.
+/// batch whose hash noted them, `query_batches::BatchExtensions`), where the search counted its
+/// saved hits or where that count is added in the end, and out of the batch's LOSAT_TIMING counters
+/// `timing`. (LOSAT_TIMING's times keep every search: each took its time.) A count that is added
+/// later leaves `good_init_extends` below 0 until then: atomic arithmetic wraps.
 pub(super) fn take_back(
     counts: ChunkCounts,
     good_init_extends: &std::sync::atomic::AtomicU64,
@@ -1013,9 +1040,16 @@ pub(super) struct HandedOver {
 
 impl HandedOver {
     /// Before the first sequence of a pass (`OrdinalCheck::new`).
+    #[cfg(test)]
     pub(super) fn new(window: i32) -> Self {
+        Self::of_batches(window, 1)
+    }
+
+    /// Before the first sequence of a pass, for a lookup table of `batches` NCBI batches
+    /// (`OrdinalCheck::of_batches`).
+    pub(super) fn of_batches(window: i32, batches: usize) -> Self {
         Self {
-            check: Mutex::new(OrdinalCheck::new(window)),
+            check: Mutex::new(OrdinalCheck::of_batches(window, batches)),
             next: AtomicUsize::new(0),
         }
     }
@@ -1057,7 +1091,7 @@ impl DiagHashTable {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     pub(super) fn take_over(&mut self, ordinal: usize) -> Option<OrdinalCheck> {
-        let handed_over = self.handed_over.as_ref()?;
+        let handed_over = Arc::clone(self.handed_over.as_ref()?);
         let spec = self.spec.as_deref()?;
         if spec.verify.is_some()
             || !spec.found.is_empty()
@@ -1065,12 +1099,8 @@ impl DiagHashTable {
         {
             return None;
         }
-        let lengths = handed_over.check().lengths.clone();
-        self.begin_exact(&lengths);
-        Some(OrdinalCheck {
-            before: lengths.clone(),
-            lengths,
-        })
+        let check = handed_over.check().go_on(self);
+        Some(check)
     }
 
     /// The start of a chunk searched without the history: empty chains, cells made at the tails
@@ -1257,6 +1287,12 @@ impl DiagHashTable {
             }
         }
         Some(self.hand_over(known))
+    }
+
+    /// Whether the sequence just searched without the history may wait for a later hand-over
+    /// (`hand_over_kept`).
+    pub(super) fn can_wait(&self) -> bool {
+        self.spec.as_deref().is_some_and(|spec| !spec.found.asks)
     }
 
     /// Whether the table is a worker's (`begin_worker`), which hands its sequences over for the

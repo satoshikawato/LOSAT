@@ -20,16 +20,38 @@
 //!
 //! A search of one batch runs the same steps with nothing chosen per pair: `PairTables` is fixed for
 //! one batch or for several at compile time (`SEVERAL`), by one test per call of a fold.
+//!
+//! The hand-over in ordinal order (`diag_spec.rs`) is one check per batch: a batch's decisions depend
+//! on its own hash only. The batches' records of a sequence travel together (`BatchHandOver`): the
+//! sequence waits when it may for every batch, and it counts as handed over after the check of the last
+//! one. A batch that does not pass is searched again alone (`BatchSet`): the pairs of the others are
+//! skipped, so their hashes, counts and HSPs stay. Its new HSPs replace its old ones
+//! (`TableBatches::replace`):
+//! - every batch's HSPs keep their own order, and a chunk's list is the one-thread list again. That
+//!   one is sorted by score, and ties come in the order of the contexts: a gapped list was sorted by
+//!   context before (`purge_prelim_hits_with_common_endpoints`), an ungapped one by the offset in the
+//!   concatenated query; two HSPs of one context that tie there are of one batch;
+//! - a subject's list of several chunks can order ties of two batches otherwise, which nothing reads:
+//!   the merge of two chunks' lists joins HSPs of one context, the best-hit filter compares within a
+//!   context, the finish of an ungapped list judges each HSP alone, and the collector
+//!   (`PrelimHitCollector`) splits the list by query before a hit list, a limit, the traceback, or a
+//!   culling or best-hit writer reads it.
 
 use super::super::super::extension::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, UngappedData,
 };
-use super::{advance_diag_hash_offset, DiagHashTable, QueryContext, UngappedHit};
+use super::diag_spec::{self, HandOver, HandedOver, OrdinalCheck, Packed};
+use super::prelim_subject::PrelimBatch;
+use super::{
+    advance_diag_hash_offset, score_compare_prelim_hits, DiagHashTable, PrelimHit, QueryContext,
+    SubjectScratch, UngappedHit,
+};
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::x_ungap_count::{extend_counted_seed, SeedBound};
 use crate::algorithm::common::database::PASS_BATCHES;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// The batches of one lookup table, in the order of their queries.
 pub(super) struct TableBatches {
@@ -42,6 +64,9 @@ pub(super) struct TableBatches {
     letters: Vec<Range<usize>>,
     /// The batch of each context.
     of_context: Vec<u32>,
+    /// The test that asked for a batch per query: what the hand-over did.
+    #[cfg(test)]
+    noted: Option<Arc<tests::Noted>>,
 }
 
 impl TableBatches {
@@ -70,13 +95,15 @@ impl TableBatches {
         Self {
             letters,
             of_context,
+            #[cfg(test)]
+            noted: None,
         }
     }
 
     /// The one batch of a search's lookup table (`contexts` are all of its contexts).
     pub(super) fn of_search(contexts: &[QueryContext], query_length: usize) -> Self {
         #[cfg(test)]
-        if EACH_QUERY_A_BATCH.with(std::cell::Cell::get) {
+        if let Some(noted) = EACH_QUERY_A_BATCH.with(|split| split.borrow().clone()) {
             let ends: Vec<usize> = (1..=contexts.len())
                 .filter(|&c| {
                     contexts
@@ -84,7 +111,10 @@ impl TableBatches {
                         .is_none_or(|next| next.query_idx != contexts[c - 1].query_idx)
                 })
                 .collect();
-            return Self::new(contexts, &ends, query_length);
+            return Self {
+                noted: Some(noted),
+                ..Self::new(contexts, &ends, query_length)
+            };
         }
         Self::new(contexts, &[contexts.len()], query_length)
     }
@@ -92,12 +122,68 @@ impl TableBatches {
     pub(super) fn len(&self) -> usize {
         self.letters.len()
     }
+
+    /// The batch of `context`.
+    #[inline(always)]
+    pub(super) fn of(&self, context: usize) -> usize {
+        self.of_context[context] as usize
+    }
+
+    /// `again`, the HSPs that a search of `batch` alone gives, in place of the batch's in `hits`, a
+    /// chunk's or a subject's list (module doc, on the order).
+    fn replace(&self, hits: &mut Vec<PrelimHit>, batch: usize, again: Vec<PrelimHit>) {
+        if self.len() == 1 {
+            *hits = again;
+            return;
+        }
+        let of = |hit: &PrelimHit| self.of(hit.context_idx as usize);
+        debug_assert!(again.iter().all(|hit| of(hit) == batch));
+        let others = std::mem::take(hits);
+        let mut again = again.into_iter().peekable();
+        for hit in others.into_iter().filter(|hit| of(hit) != batch) {
+            while let Some(first) = again.next_if(|next| {
+                score_compare_prelim_hits(next, &hit)
+                    .then(batch.cmp(&of(&hit)))
+                    .is_lt()
+            }) {
+                hits.push(first);
+            }
+            hits.push(hit);
+        }
+        hits.extend(again);
+    }
+}
+
+/// Batches of a lookup table, a bit each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BatchSet(u32);
+
+const _: () = assert!(PASS_BATCHES <= u32::BITS as usize);
+
+impl BatchSet {
+    pub(super) const ALL: Self = Self(u32::MAX);
+
+    fn one(batch: usize) -> Self {
+        Self(1 << batch)
+    }
+
+    #[inline(always)]
+    fn has(self, batch: usize) -> bool {
+        self.0 >> batch & 1 != 0
+    }
+
+    #[inline(always)]
+    fn first(self) -> usize {
+        self.0.trailing_zeros() as usize
+    }
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The searches of this thread take each query as an NCBI batch of its own.
-    static EACH_QUERY_A_BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The searches of this thread take each query as an NCBI batch of its own and note here what
+    /// their hand-overs do (`TableBatches::of_search` runs on the caller's thread, before the pool).
+    static EACH_QUERY_A_BATCH: std::cell::RefCell<Option<Arc<tests::Noted>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The letters the ungapped extensions of a batch's hits may read: NCBI's query sequence of the
@@ -118,7 +204,7 @@ impl<'a> BatchQuery<'a> {
         context: usize,
     ) -> Self {
         if SEVERAL {
-            let letters = &batches.letters[batches.of_context[context] as usize];
+            let letters = &batches.letters[batches.of(context)];
             Self {
                 letters: &query[letters.clone()],
                 start: letters.start,
@@ -250,52 +336,80 @@ pub(super) struct PairTables<'s, T, const SEVERAL: bool> {
     first: &'s mut T,
     rest: &'s mut [T],
     batches: &'s TableBatches,
+    /// The batches searched now; not read with one batch.
+    searched: BatchSet,
 }
 
 impl<'s, T, const SEVERAL: bool> PairTables<'s, T, SEVERAL> {
     /// Of a slice of the tables.
-    pub(super) fn of(tables: &'s mut [T], batches: &'s TableBatches) -> Self {
+    pub(super) fn of(tables: &'s mut [T], batches: &'s TableBatches, searched: BatchSet) -> Self {
         let (first, rest) = tables.split_first_mut().expect("a table for each batch");
-        Self::new(first, rest, batches)
+        Self::new(first, rest, batches, searched)
     }
 
     #[inline(always)]
-    pub(super) fn new(first: &'s mut T, rest: &'s mut [T], batches: &'s TableBatches) -> Self {
+    pub(super) fn new(
+        first: &'s mut T,
+        rest: &'s mut [T],
+        batches: &'s TableBatches,
+        searched: BatchSet,
+    ) -> Self {
         debug_assert!(rest.len() + 1 == batches.len() && SEVERAL != rest.is_empty());
         Self {
             first,
             rest,
             batches,
+            searched,
         }
     }
 
-    /// The first batch's table, which has what a chunk notes once for all batches.
+    /// The table of the first batch searched now: all of them are searched one way (with the
+    /// one-thread history, without it, or one alone in its second scan, `diag_spec.rs`).
     #[inline(always)]
-    pub(super) fn first(&mut self) -> &mut T {
-        &mut *self.first
-    }
-
-    /// The diagonal table of the batch of `context`.
-    #[inline(always)]
-    pub(super) fn table(&mut self, context: usize) -> &mut T {
+    pub(super) fn lead(&mut self) -> &mut T {
         if SEVERAL {
-            let batch = self.batches.of_context[context] as usize;
-            if batch > 0 {
-                return &mut self.rest[batch - 1];
-            }
+            of_batch(&mut *self.first, &mut *self.rest, self.searched.first())
+        } else {
+            &mut *self.first
         }
-        &mut *self.first
+    }
+
+    /// The diagonal table of the batch of `context`; `None` when that batch is not searched now.
+    #[inline(always)]
+    pub(super) fn table(&mut self, context: usize) -> Option<&mut T> {
+        if SEVERAL {
+            let batch = self.batches.of(context);
+            if !self.searched.has(batch) {
+                return None;
+            }
+            return Some(of_batch(&mut *self.first, &mut *self.rest, batch));
+        }
+        Some(&mut *self.first)
+    }
+}
+
+/// Batch `batch`'s of `first` and `rest`.
+#[inline(always)]
+fn of_batch<'t, T>(first: &'t mut T, rest: &'t mut [T], batch: usize) -> &'t mut T {
+    if batch > 0 {
+        &mut rest[batch - 1]
+    } else {
+        first
     }
 }
 
 /// A thread's diagonal hashes, one per batch of the lookup table. Every hash sees the same chunks, so
-/// all have one offset. A chunk's scan and its gapped extensions, which are of the whole table, are
-/// noted on the first; its ungapped extensions and saved hits on the hash of their batch.
+/// all have one offset. A chunk's scan is noted on the hash of every batch searched, its extensions
+/// and saved hits on the hash of their batch.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:97-106
 pub(super) struct BatchHashes {
     pub(super) first: DiagHashTable,
     pub(super) rest: Vec<DiagHashTable>,
+    /// The batches searched now; not read with one batch.
+    pub(super) searched: BatchSet,
+    /// Whether the one batch searched is in its second scan (`diag_spec.rs`).
+    second_scan: bool,
 }
 
 impl BatchHashes {
@@ -303,15 +417,13 @@ impl BatchHashes {
         Self {
             first: DiagHashTable::new(window),
             rest: (1..batches).map(|_| DiagHashTable::new(window)).collect(),
+            searched: BatchSet::ALL,
+            second_scan: false,
         }
     }
 
-    /// The hash of a table of one batch. The hand-over in ordinal order (`diag_spec.rs`) takes the
-    /// chunks of one batch so far.
-    #[inline(always)]
-    pub(super) fn only(&mut self) -> &mut DiagHashTable {
-        assert!(self.rest.is_empty(), "the hand-over takes one batch");
-        &mut self.first
+    fn tables(&mut self) -> impl Iterator<Item = &mut DiagHashTable> {
+        std::iter::once(&mut self.first).chain(&mut self.rest)
     }
 
     /// The end of a chunk of `subject_len` letters for the batches after the first
@@ -331,6 +443,293 @@ impl BatchHashes {
             debug_assert_eq!(same, first);
         }
         first
+    }
+
+    /// `DiagHashTable::begin_worker` for every batch.
+    pub(super) fn begin_worker(&mut self, handed_over: &Arc<HandedOver>) {
+        for table in self.tables() {
+            table.begin_worker(handed_over);
+        }
+    }
+
+    /// `DiagHashTable::begin_spec` for every batch.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn begin_spec(&mut self) {
+        for table in self.tables() {
+            table.begin_spec();
+        }
+    }
+
+    /// `DiagHashTable::is_verify` of the batch searched.
+    #[inline(always)]
+    pub(super) fn is_verify(&self) -> bool {
+        self.second_scan
+    }
+
+    /// `DiagHashTable::skips_scan` of the batch searched.
+    #[inline(always)]
+    pub(super) fn skips_scan(&self) -> bool {
+        self.second_scan
+            && match self.searched.first() {
+                0 => self.first.skips_scan(),
+                batch => self.rest[batch - 1].skips_scan(),
+            }
+    }
+
+    /// `DiagHashTable::hand_over` for every batch.
+    pub(super) fn hand_over(&mut self, known: bool) -> BatchHandOver {
+        if self.rest.is_empty() {
+            return BatchHandOver::One(self.first.hand_over(known));
+        }
+        let found: Box<[HandOver]> = self.tables().map(|table| table.hand_over(known)).collect();
+        if found.iter().all(|found| matches!(found, HandOver::Nothing)) {
+            return BatchHandOver::One(HandOver::Nothing);
+        }
+        BatchHandOver::Several(found)
+    }
+
+    /// `DiagHashTable::hand_over_kept` for every batch: the sequence waits when its chunks pass with
+    /// any lengths in all of them.
+    #[inline]
+    pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<BatchHandOver> {
+        if self.rest.is_empty() {
+            return (self.first.hand_over_kept(known, kept)).map(BatchHandOver::One);
+        }
+        if known || self.tables().any(|table| !table.can_wait()) {
+            return Some(self.hand_over(known));
+        }
+        for table in self.tables() {
+            table.hand_over_kept(known, kept);
+        }
+        kept.then_some(BatchHandOver::One(HandOver::Later))
+    }
+
+    /// `DiagHashTable::end_of_block` for every batch: each keeps the same chunks.
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
+    pub(super) fn end_of_block(&mut self) -> Option<BatchHandOver> {
+        if self.rest.is_empty() {
+            return self.first.end_of_block().map(BatchHandOver::One);
+        }
+        (self.tables().map(DiagHashTable::end_of_block))
+            .collect::<Option<_>>()
+            .map(BatchHandOver::Several)
+    }
+
+    /// `DiagHashTable::append_spec_chunks` for every batch.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn append_spec_chunks(&mut self, found: BatchHandOver) {
+        match found {
+            BatchHandOver::One(found) => self.first.append_spec_chunks(found),
+            BatchHandOver::Several(found) => {
+                for (table, found) in self.tables().zip(found.into_vec()) {
+                    table.append_spec_chunks(found);
+                }
+            }
+        }
+    }
+
+    /// `DiagHashTable::take_over` for every batch: the checks of all of them, or none.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn take_over(&mut self, ordinal: usize) -> Option<OrdinalCheck> {
+        let mut check = self.first.take_over(ordinal)?;
+        if let (false, Some(handed_over)) = (self.rest.is_empty(), &self.first.handed_over) {
+            // (Every batch's hash saw the same chunks, so none of them has one that waits.)
+            let checks = handed_over.check();
+            check.more = (checks.more.iter().zip(&mut self.rest))
+                .map(|(check, table)| check.go_on(table))
+                .collect();
+        }
+        Some(check)
+    }
+
+    /// Batch `batch` is the one searched, on its table as it is; the others' tables take its offset
+    /// (`BatchHashes`), which is all that is read of them.
+    fn begin_alone(&mut self, batch: usize) {
+        let table = of_batch(&mut self.first, &mut self.rest, batch);
+        let (offset, second_scan) = (table.offset, table.is_verify());
+        for table in self.tables() {
+            table.offset = offset;
+        }
+        self.searched = BatchSet::one(batch);
+        self.second_scan = second_scan;
+    }
+
+    /// A chunk's scan (`DiagHashTable::note_scan`), for every batch searched.
+    pub(super) fn note_scan(
+        first: &mut DiagHashTable,
+        rest: &mut [DiagHashTable],
+        searched: BatchSet,
+    ) {
+        for (batch, table) in std::iter::once(first).chain(rest).enumerate() {
+            if searched.has(batch) {
+                table.note_scan();
+            }
+        }
+    }
+
+    /// A chunk's gapped extensions of each batch (`DiagHashTable::note_gapped`).
+    pub(super) fn note_gapped(&mut self, calls: &[AtomicU64; PASS_BATCHES]) {
+        for (table, calls) in self.tables().zip(calls) {
+            table.note_gapped(calls.load(Ordering::Relaxed));
+        }
+    }
+}
+
+/// What the search of a sequence, or of a chunk of a long subject, hands over for each batch of the
+/// lookup table, in their order.
+#[derive(Debug)]
+pub(super) enum BatchHandOver {
+    /// Of a table of one batch; or `Nothing` or `Later`, for every batch.
+    One(HandOver),
+    Several(Box<[HandOver]>),
+}
+
+impl super::database::XWaitingBytes for BatchHandOver {
+    fn x_waiting_bytes(&self) -> usize {
+        match self {
+            Self::One(found) => found.x_waiting_bytes(),
+            Self::Several(found) => found
+                .iter()
+                .map(HandOver::x_waiting_bytes)
+                .fold(std::mem::size_of_val(&**found), usize::saturating_add),
+        }
+    }
+}
+
+/// The batches of a sequence whose check does not pass, with what each handed over.
+pub(super) struct Refused(Vec<(usize, Packed)>);
+
+/// A scratch that has a thread's diagonal hashes.
+pub(super) trait HasHashes {
+    fn hashes(&mut self) -> &mut BatchHashes;
+}
+
+impl HasHashes for SubjectScratch {
+    fn hashes(&mut self) -> &mut BatchHashes {
+        &mut self.diag_hashes
+    }
+}
+
+/// The checks of all batches of a lookup table: the first one's, with the others' (`more`).
+impl OrdinalCheck {
+    /// `OrdinalCheck::new` for each of `batches`.
+    pub(super) fn of_batches(window: i32, batches: usize) -> Self {
+        let mut check = Self::new(window);
+        check.more = (1..batches).map(|_| Self::new(window)).collect();
+        check
+    }
+
+    /// `OrdinalCheck::of_table` for each hash.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn of_hashes(hashes: &BatchHashes) -> Self {
+        let mut check = Self::of_table(&hashes.first);
+        check.more = hashes.rest.iter().map(Self::of_table).collect();
+        check
+    }
+
+    /// `accepts` for each batch.
+    pub(super) fn accepts_batches(&mut self, found: BatchHandOver) -> Result<(), Refused> {
+        let found = match found {
+            BatchHandOver::One(found) => {
+                debug_assert!(
+                    self.more.is_empty() || matches!(found, HandOver::Nothing | HandOver::Later)
+                );
+                return (self.accepts(found)).map_err(|found| Refused(vec![(0, found)]));
+            }
+            BatchHandOver::Several(found) => found,
+        };
+        debug_assert_eq!(found.len(), self.more.len() + 1);
+        let mut refused = Vec::new();
+        for (batch, found) in found.into_vec().into_iter().enumerate() {
+            if let Err(found) = self.batch(batch).accepts(found) {
+                refused.push((batch, found));
+            }
+        }
+        if refused.is_empty() {
+            Ok(())
+        } else {
+            Err(Refused(refused))
+        }
+    }
+
+    fn batch(&mut self, batch: usize) -> &mut Self {
+        if batch > 0 {
+            &mut self.more[batch - 1]
+        } else {
+            self
+        }
+    }
+
+    /// `search_again` for each batch of `refused`, alone among the batches searched. `hits`, what the
+    /// first search found, gets the HSPs of each that is searched again. The counts taken back go out
+    /// of `extensions` and of LOSAT_TIMING's.
+    pub(super) fn search_batches_again<S: HasHashes, E>(
+        &mut self,
+        refused: Refused,
+        batch: &PrelimBatch<'_>,
+        extensions: &BatchExtensions,
+        state: &mut S,
+        mut search: impl FnMut(&mut S) -> Result<Vec<PrelimHit>, E>,
+        hits: &mut Vec<PrelimHit>,
+    ) -> Result<(), E> {
+        let batches = batch.query_batches;
+        for (alone, found) in refused.0 {
+            let again = self.batch(alone).search_again(
+                found,
+                state,
+                |state| {
+                    let hashes = state.hashes();
+                    of_batch(&mut hashes.first, &mut hashes.rest, alone)
+                },
+                |counts| diag_spec::take_back(counts, extensions.of(alone), batch.timing_ref),
+                |state| {
+                    let searched = state.hashes().searched;
+                    state.hashes().begin_alone(alone);
+                    let found = search(state);
+                    state.hashes().searched = searched;
+                    state.hashes().second_scan = false;
+                    found
+                },
+            )?;
+            #[cfg(test)]
+            if let Some(noted) = &batches.noted {
+                noted.settled(batches, alone, hits, again.as_deref());
+            }
+            if let Some(again) = again {
+                batches.replace(hits, alone, again);
+            }
+        }
+        Ok(())
+    }
+
+    /// `begin_again` for each batch.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn begin_batches_again(&self, hashes: &mut BatchHashes) {
+        self.begin_again(&mut hashes.first);
+        for (check, table) in self.more.iter().zip(&mut hashes.rest) {
+            check.begin_again(table);
+        }
     }
 }
 
@@ -389,10 +788,9 @@ impl BatchExtensions {
     ) {
         let mut saved = [0usize; PASS_BATCHES];
         for hit in hits {
-            saved[batches.of_context[hit.context_idx as usize] as usize] += 1;
+            saved[batches.of(hit.context_idx as usize)] += 1;
         }
-        let tables = std::iter::once(&mut hashes.first).chain(&mut hashes.rest);
-        for ((table, count), saved) in tables.zip(&self.0).zip(saved) {
+        for ((table, count), saved) in hashes.tables().zip(&self.0).zip(saved) {
             table.note_saved(saved);
             count.fetch_add(saved as u64, Ordering::Relaxed);
         }

@@ -33,7 +33,7 @@
 
 use super::neg_window::NegSteps;
 use super::prelim_subject::ScanBatch;
-use super::query_batches::{BatchQuery, PairTables};
+use super::query_batches::{BatchQuery, BatchSet, PairTables};
 use super::x_bn_ext_first;
 use super::{
     blastn_trace, mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_dc_csr,
@@ -110,6 +110,7 @@ pub(super) struct PairExtendState<'s, N> {
     pub(super) diag_hash: &'s mut DiagHashTable,
     /// The hashes of the NCBI batches after the first one (`query_batches.rs`).
     pub(super) more_hashes: &'s mut [DiagHashTable],
+    pub(super) searched: BatchSet,
     /// The debug counters (written only when `debug_enabled`).
     pub(super) dbg_window_seeds: &'s mut usize,
     pub(super) dbg_left_ext_iters: &'s mut usize,
@@ -160,6 +161,7 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
             scan,
             x,
             neg,
+            state.searched,
             &mut *state.ungapped_hits,
             offset_pairs,
             offset_pairs_len,
@@ -177,16 +179,21 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     };
     // No NCBI counterpart: whether the table has the one-thread history (`diag_spec.rs`), asked once
     // per batch: with it no hit asks.
-    let history = !state.diag_hash.is_spec();
     let extend = if scan.query_batches.len() == 1 {
-        match (ext_first, history) {
+        match (ext_first, !state.diag_hash.is_spec()) {
             (true, true) => extend_pairs_in::<true, true, false, N>,
             (true, false) => extend_pairs_in::<true, false, false, N>,
             (false, true) => extend_pairs_in::<false, true, false, N>,
             (false, false) => extend_pairs_in::<false, false, false, N>,
         }
     } else {
-        match (ext_first, history) {
+        let mut tables = PairTables::<_, true>::new(
+            &mut *state.diag_hash,
+            &mut *state.more_hashes,
+            scan.query_batches,
+            state.searched,
+        );
+        match (ext_first, !tables.lead().is_spec()) {
             (true, true) => extend_pairs_in::<true, true, true, N>,
             (true, false) => extend_pairs_in::<true, false, true, N>,
             (false, true) => extend_pairs_in::<false, true, true, N>,
@@ -295,6 +302,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, const SEVERAL: bo
         &mut *state.diag_hash,
         &mut *state.more_hashes,
         query_batches,
+        state.searched,
     );
     let dbg_window_seeds = &mut *state.dbg_window_seeds;
     let dbg_left_ext_iters = &mut *state.dbg_left_ext_iters;
@@ -308,7 +316,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, const SEVERAL: bo
         None
     } else {
         tables
-            .first()
+            .lead()
             .pairs_in_question(&offset_pairs[..*offset_pairs_len])
     };
     let verify = in_question.is_some();
@@ -377,6 +385,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, const SEVERAL: bo
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
         let context_idx = query_context_index.context_for_offset(q_off0);
+        let Some(diag_hash) = tables.table(context_idx) else {
+            continue;
+        };
         let ctx = &query_contexts[context_idx];
         let q_idx = context_idx as u32;
         let q_context_start = ctx.query_offset as usize;
@@ -498,7 +509,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, const SEVERAL: bo
             s_ext_start as isize - q_ext_start as isize
         };
         let diag_idx = if use_array_indexing { diag as usize } else { 0 };
-        let diag_hash = tables.table(context_idx);
         let (last_hit, hit_saved) = if use_array_indexing && diag_idx < diag_array_size {
             let diag_entry = &hit_level_array[diag_idx];
             (diag_entry.last_hit, diag_entry.flag != 0)
@@ -969,7 +979,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, const SEVERAL: bo
         // Gapped extension deferred to batch processing phase
     }
     if let Some((buffer, _)) = in_question {
-        tables.first().keep_buffer(buffer);
+        tables.lead().keep_buffer(buffer);
     }
     *offset_pairs_len = 0;
 }

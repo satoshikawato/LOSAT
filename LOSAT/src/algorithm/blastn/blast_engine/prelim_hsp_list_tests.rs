@@ -272,6 +272,7 @@ impl Lists {
             s_len,
             reuse_prelim_hits: form.ahead,
             total_ungapped: self.hits.len(),
+            batch_calls: None,
         };
         pool.install(|| f(&gapped, &mut Scratch::new()))
     }

@@ -41,6 +41,7 @@
 use super::neg_window::NegSteps;
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
+use super::query_batches::{BatchHashes, BatchSet};
 use super::{
     first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
     scan_subject_disc_words_with_ranges, scan_subject_kmers_with_ranges, select_mb_scan_kind,
@@ -96,6 +97,7 @@ pub(super) struct TwoStageScanState<'s> {
     pub(super) diag_hash: &'s mut DiagHashTable,
     /// The hashes of the NCBI batches after the first one (`query_batches.rs`).
     pub(super) more_hashes: &'s mut [DiagHashTable],
+    pub(super) searched: BatchSet,
     /// The batch of offset pairs (NCBI's `offset_pairs`, allocated for `offset_array_size` pairs).
     pub(super) offset_pairs: &'s mut Vec<OffsetPair>,
     /// The debug counters (written only when `debug_enabled`).
@@ -249,6 +251,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         hit_len_array: &mut *hit_len_array,
         diag_hash: &mut *diag_hash,
         more_hashes: &mut *more_hashes,
+        searched: state.searched,
         dbg_window_seeds: &mut *dbg_window_seeds,
         dbg_left_ext_iters: &mut dbg_left_ext_iters,
         dbg_right_ext_iters: &mut dbg_right_ext_iters,
@@ -699,7 +702,11 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // No NCBI counterpart: a search of the chunk again takes the count back
             // (`diag_spec.rs`).
-            pair_state.diag_hash.note_scan();
+            BatchHashes::note_scan(
+                pair_state.diag_hash,
+                pair_state.more_hashes,
+                pair_state.searched,
+            );
         }
     }
 

@@ -1012,6 +1012,8 @@ impl<'s> GiMaskReader<'s> {
     }
 }
 
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 #[cfg(test)]
 #[path = "gi_mask_tests.rs"]
 mod tests;

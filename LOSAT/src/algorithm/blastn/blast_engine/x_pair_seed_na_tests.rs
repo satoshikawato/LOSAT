@@ -177,6 +177,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             nucl_score_table: &nucl_score_table,
             exact_ungapped: word_length < 11,
             seed_bound: None,
+            seed_batch: None,
             diag_offset,
             diag_hash_window: diag_hash_insert_window(0, 0, word_length),
             use_array_indexing: false,
@@ -209,7 +210,7 @@ fn seed_stage_on_strips_equals_one_scan() {
                     }
                     let q_off0 = q_off_1 as usize - 1;
                     seeds.push(Seed {
-                        context: index.context_for_offset(q_off0) as u32,
+                        context: 0,
                         q: q_off0 as u32,
                         s: kmer_start as u32,
                         s_range: s_range as u32,
@@ -287,7 +288,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             let rejected = seeds
                 .iter()
                 .filter(|seed| {
-                    let c = seed.context as usize;
+                    let c = index.context_for_offset(seed.q as usize);
                     bound.below_cutoff(
                         &concat,
                         &packed,
@@ -305,10 +306,21 @@ fn seed_stage_on_strips_equals_one_scan() {
                 serial_fold(&plain),
                 "word {word_length} masked {masked} {reward}/{penalty} {cutoffs:?} {drops:?}"
             );
+            // (LOSAT_X_BNFLANKS: the thresholds of all contexts first)
+            let flanked = NaInputs {
+                seed_batch: bound.batch_thresholds(&drops, &cutoffs),
+                ..bounded
+            };
+            assert_eq!(
+                serial_fold(&flanked),
+                serial_fold(&plain),
+                "word {word_length} masked {masked} {reward}/{penalty} {cutoffs:?} {drops:?} flanks"
+            );
         }
         // (the stage on strips below runs with the bound at even thread counts)
         let x_bound = NaInputs {
             seed_bound: Some(&bound_1_3),
+            seed_batch: bound_1_3.batch_thresholds(x.x_dropoff_scores, x.cutoff_scores),
             ..x
         };
         let grid = s_len - word_length + 1;

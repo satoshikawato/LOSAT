@@ -274,7 +274,7 @@ impl RequestRecord for FastaRecord {
             defline,
             title: &self.title,
             // The whole record, also when a range cut it (`FastaRecord::archive_letters`).
-            letters: self.archive_letters(),
+            letters: crate::report::archive::bioseq::BioseqLetters::Ascii(self.archive_letters()),
             protein,
             hist: self
                 .source

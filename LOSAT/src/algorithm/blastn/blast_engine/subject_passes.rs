@@ -441,6 +441,7 @@ impl SubjectPasses<'_> {
                 cutoff_scores: &cutoffs.0,
                 x_dropoff_scores: &cutoffs.2,
                 reduced_cutoff_scores: &cutoffs.3,
+                seed_batch: ScanBatch::seed_batch_of(scan.seed_bound, &cutoffs.2, &cutoffs.0),
                 ..*scan
             });
             let passes = SubjectPasses {

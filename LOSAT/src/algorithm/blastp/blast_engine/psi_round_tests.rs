@@ -765,7 +765,7 @@ fn a_line_apart_keeps_its_formats_round_counts_to_the_runs_end() {
         };
         write_round_epilogs(
             &args,
-            BlastpSubjectSource::Fasta(&[]),
+            BlastpSubjectSource::Fasta(SubjectSet::none().subjects()),
             "",
             &mut outputs,
             &ends,

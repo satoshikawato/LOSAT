@@ -2355,27 +2355,19 @@ type BatchLead<'r> = Option<(usize, Option<&'r crate::seqid::ParsedSeqId>)>;
 impl HeldIds {
     /// Notes the searched query `query` with the Seq-id `id` (`None`: no ids of its own), which
     /// an earlier searched query of its batch may match where `candidate` (its ids meet the scope
-    /// other than `Meets::New`, or `QueryScope::add_version_form`); `earlier` gives the Seq-ids of
-    /// the searched queries of its batch before it, in order, the first being the run's query
-    /// `batch_start`. Whether it is the run's first.
+    /// other than `Meets::New`, or `QueryScope::add_version_form`); `shown`: the first of its
+    /// batch that it matches (the run's number). Whether it is the run's first.
     fn note<'r>(
         &mut self,
         lead: &mut BatchLead<'r>,
         query: usize,
         id: Option<&'r crate::seqid::ParsedSeqId>,
         candidate: bool,
-        earlier: impl Iterator<Item = Option<&'r crate::seqid::ParsedSeqId>>,
-        batch_start: usize,
+        shown: Option<usize>,
     ) -> bool {
         let matches = Self::matches;
-        if candidate {
-            if let Some(shown) = earlier
-                .enumerate()
-                .find_map(|(n, other)| matches(other, id).then_some(n))
-            {
-                let shown = batch_start + shown;
-                self.labels.push(Label { query, shown });
-            }
+        if let Some(shown) = shown {
+            self.labels.push(Label { query, shown });
         }
         let joins = match (&*lead, &self.lead) {
             (Some((_, lead_id)), _) => candidate && matches(*lead_id, id),
@@ -2403,12 +2395,19 @@ impl HeldIds {
         a: Option<&crate::seqid::ParsedSeqId>,
         b: Option<&crate::seqid::ParsedSeqId>,
     ) -> bool {
-        use crate::seqid::relation::{handle_mark, OwnKeys};
         a.zip(b).is_some_and(|(a, b)| {
             crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
-                && (OwnKeys::of(a).keys() != OwnKeys::of(b).keys()
-                    || handle_mark(a) == handle_mark(b))
+                && !Self::two_handles(a, b)
         })
+    }
+
+    /// Whether `a` and `b`, which `CSeq_id::Match` takes for one, are of one own key and two handles.
+    /// Apart from `matches`, which asks the queries of a batch one after the other: few match.
+    #[cold]
+    #[inline(never)]
+    fn two_handles(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
+        use crate::seqid::relation::{handle_mark, OwnKeys};
+        a != b && OwnKeys::of(a).keys() == OwnKeys::of(b).keys() && handle_mark(a) != handle_mark(b)
     }
 
     /// Notes the end of the batch whose `searched` searched queries start at `batch_start`, of
@@ -3578,6 +3577,8 @@ impl QueryScopes {
         // the held report's lead as they meet it.
         let mut searched = 0;
         let mut holds_first = false;
+        // Whether every record of the batch so far has one id at most, its Seq-id.
+        let mut one_id = true;
         let mut lead: BatchLead<'r> = None;
         let mut first_id = None;
         let records = records.into_iter();
@@ -3639,18 +3640,39 @@ impl QueryScopes {
             if is_searched {
                 let id = believed.map(|believed| &believed.best);
                 let candidate = other_form || (id.is_some() && meets != Some(Meets::New));
-                let earlier = batch_records
-                    .clone()
-                    .take(place)
-                    .filter(|&(_, _, searched)| searched)
-                    .map(|(believed, _, _)| believed.map(|believed| &believed.best));
                 let query = first_searched + searched;
+                one_id &= believed.is_none_or(|believed| believed.ids.len() == 1);
+                // The first record of the scope with the query's Seq-id is the first query of the
+                // batch that it matches where the batch has that record, every record of it is
+                // searched and has no other id, and no earlier id is this one in another form.
+                let repeats = match meets {
+                    Some(Meets::Repeat { first: (first, _) })
+                        if one_id && !other_form && searched == place =>
+                    {
+                        first.checked_sub(before)
+                    }
+                    _ => None,
+                };
+                let shown = repeats.or_else(|| {
+                    if !candidate {
+                        return None;
+                    }
+                    // The searched queries of the batch before it, in order.
+                    let mut earlier = (batch_records.clone().take(place))
+                        .filter(|&(_, _, searched)| searched)
+                        .map(|(believed, _, _)| believed.map(|believed| &believed.best));
+                    earlier.position(|other| HeldIds::matches(other, id))
+                });
                 if searched == 0 {
                     first_id = id;
                 }
-                holds_first |=
-                    self.held
-                        .note(&mut lead, query, id, candidate, earlier, first_searched);
+                holds_first |= self.held.note(
+                    &mut lead,
+                    query,
+                    id,
+                    candidate,
+                    shown.map(|shown| first_searched + shown),
+                );
                 searched += 1;
             }
         }

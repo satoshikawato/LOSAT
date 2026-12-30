@@ -3065,6 +3065,7 @@ impl QueryHandles {
 
     /// Adds the id `id` of the record `record` (not below one added before), whose own keys `own`
     /// the record `earlier` has first ([`QueryIndex::add_keys`]).
+    #[inline]
     pub(crate) fn add(
         &mut self,
         record: usize,
@@ -3072,6 +3073,16 @@ impl QueryHandles {
         own: &[u64],
         earlier: Option<usize>,
     ) {
+        // A local id that starts with a letter has no mark ([`handle_mark`]): most ids of a user's
+        // own are such.
+        if !matches!(id, ParsedSeqId::Local(ObjectId::Str(text))
+            if text.first().is_some_and(u8::is_ascii_alphabetic))
+        {
+            self.add_marked(record, id, own, earlier);
+        }
+    }
+
+    fn add_marked(&mut self, record: usize, id: &ParsedSeqId, own: &[u64], earlier: Option<usize>) {
         let (Some(&own), Some(mark)) = (own.first(), handle_mark(id)) else {
             return;
         };

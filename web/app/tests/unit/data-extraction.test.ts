@@ -442,7 +442,7 @@ describe('the letters of records', () => {
 });
 
 describe('an extraction from the bytes of its runs', () => {
-  it('writes the letters that the test wrote, for pieces of several records, roles and runs in any order', async () => {
+  it('writes the letters that the test wrote, for pieces of several records, inputs and runs in any order', async () => {
     const random = seeded(101);
     const data = service({ readChunkBytes: 512, letters: new FakeLetterReader(97) });
     const inputs: { run: RunRef; subject: RunInput; query: RunInput; letters: { subject: readonly string[]; query: readonly string[] } }[] = [];
@@ -455,29 +455,30 @@ describe('an extraction from the bytes of its runs', () => {
     }
     const targets = Array.from({ length: 60 }, (_, rank) => {
       const { run, subject, query } = pick(random, inputs);
-      const role = pick(random, ['query', 'subject'] as const);
+      // A subject of the subject input, or one after them that was found as a query.
+      const found = pick(random, [true, false]);
       const position = between(random, 0, 2);
-      const { id, length } = recordKeyAt((role === 'query' ? query : subject).records, position);
+      const { id, length } = recordKeyAt((found ? query : subject).records, position);
       const [start, end] = [between(random, 1, length), between(random, 1, length)];
-      return extractionTarget(run, { q_idx: position, s_idx: position, rank, q_start: start, q_end: end, s_start: start, s_end: end, query_frame: null, subject_frame: null }, role, { id, length });
+      return extractionTarget(run, { q_idx: 0, s_idx: position + (found ? 3 : 0), rank, s_start: start, s_end: end }, { id, length, ...(found ? { foundAs: position } : {}) });
     });
-    const plan = planExtraction(targets, { region: { kind: 'flanked', flanks: { left: 30, right: 5 } }, join: 'separate' });
+    const plan = planExtraction(targets, { kind: 'flanked', flanks: { left: 30, right: 5 } });
     const inputOf = (runId: string) => inputs.find(({ run }) => run.runId === runId)!;
     let reads = 0;
     const read: ReadResidues = (requests) => {
       reads += requests.length;
-      return residues(data, ...oneBlob(requests.map(({ runId, source: role, position, intervals }) => recordRead(inputOf(runId)[role as 'query' | 'subject'], position, intervals))));
+      return residues(data, ...oneBlob(requests.map(({ runId, source, position, intervals }) => recordRead(inputOf(runId)[source as 'query' | 'subject'], position, intervals))));
     };
     const expected = plan.pieces
       // Records without a title: NCBI's header keeps the space after the ID (BLAST+ 2.17.0 blastdbcmd `>rec2 `).
-      .map((piece) => `>${sequenceHeader(piece)} \n${cut(inputOf(piece.runId).letters[piece.role][piece.position]!, piece.interval.actual).replace(/.{1,80}/g, '$&\n')}`)
+      .map((piece) => `>${sequenceHeader(piece)} \n${cut(inputOf(piece.runId).letters[piece.source as 'query' | 'subject'][piece.foundAs ?? piece.position]!, piece.interval.actual).replace(/.{1,80}/g, '$&\n')}`)
       .join('');
     for (const maxResidues of [80, 1200, undefined]) {
       reads = 0;
       let file = '';
       for await (const block of extractionFasta(plan, read, maxResidues)) file += text(block);
       expect(file).toBe(expected);
-      expect(reads).toBe(new Set(plan.pieces.map(({ runId, role, position }) => `${runId} ${role} ${position}`)).size);
+      expect(reads).toBe(new Set(plan.pieces.map(({ runId, position }) => `${runId} ${position}`)).size);
     }
   });
 });

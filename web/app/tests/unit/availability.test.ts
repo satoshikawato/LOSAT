@@ -803,6 +803,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
 describe('the remedy', () => {
   it('ends the message as a sentence, and says what a reload loses', () => {
     expect(withRemedy(SERIAL)).toBe(`${SERIAL}. Reload the page.`);
+    expect(withRemedy('The part of LOSAT that keeps the results stopped.', false)).toBe('The part of LOSAT that keeps the results stopped. Reload the page.');
     expect(withRemedy('The part of LOSAT that keeps the results stopped.', true)).toBe(
       'The part of LOSAT that keeps the results stopped. Reload the page; the results of this session are then lost.',
     );

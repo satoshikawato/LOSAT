@@ -118,18 +118,18 @@ async function press(target: RowPart, key: string, modifiers: Record<string, boo
 }
 
 describe('the keys of a list of rows', () => {
-  it('move from a row to a row, and from a check box to the check box of the other row', async () => {
-    const { row, control } = listOf({ count: 5 });
+  it('move from a row to a row, and from a control to the same control of the other row', async () => {
+    const { row, control } = listOf({ count: 5, controls: () => ['mark', 'open'] });
     expect(await press(row(0), 'ArrowDown')).toBe(true);
     expect(focus).toBe('1');
     expect(await press(control(1), 'ArrowDown')).toBe(true);
     expect(focus).toBe('2 mark');
-    await press(control(2), 'End');
-    expect(focus).toBe('4 mark');
+    await press(control(2, 'open'), 'End');
+    expect(focus).toBe('4 open');
     // Tab leaves the list from the row last focused, and comes back to it.
     expect(state.activePosition).toBe(4);
-    await press(control(4), 'ArrowUp');
-    expect(focus).toBe('3 mark');
+    await press(control(4, 'open'), 'ArrowUp');
+    expect(focus).toBe('3 open');
     await press(control(3), 'Home');
     expect(focus).toBe('0 mark');
   });
@@ -168,7 +168,7 @@ describe('the keys of a list of rows', () => {
     }
   });
 
-  it('Enter and Space click a row; a button and a check box click themselves', async () => {
+  it('Enter and Space click a row; a button and a control click themselves', async () => {
     const plain = listOf({ count: 2 });
     for (const key of ['Enter', ' ']) {
       expect(await press(plain.row(0), key)).toBe(true);

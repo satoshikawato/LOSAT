@@ -1,14 +1,17 @@
 // The FASTA files that the Descriptions and the Alignments ask for (ui/fasta-files.ts): NCBI's items of their "Download",
-// where the file was asked and what came of it, one file at a time, what the page says while it is written, and what a
-// screen reader is told.
+// the lengths of the flanks, where the file was asked and what came of it, one file at a time, what the page says while it
+// is written, and what a screen reader is told; and what the page shows of a file written (ui/FastaFileStatus.vue).
 import { effectScope, nextTick, shallowRef } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AppState } from '../../src/application/coordinator';
-import type { ExtractOptions, OutputResult, SequenceFiles, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
+import type { AppState, LettersJobView } from '../../src/application/coordinator';
+import type { ClippedSequence, ExtractOptions, NotWritten, OutputResult, SequenceFiles, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { told } from '../../src/ui/announcer';
-import { FASTA_FILES, fastaFiles, savedText } from '../../src/ui/fasta-files';
+import { withoutTags } from '../../src/domain/made-outfmt0';
+import { FASTA_FILES, fastaFiles, flankOf, FLANKING_FILE, flanksOf, savedText } from '../../src/ui/fasta-files';
+import FastaFileStatus from '../../src/ui/FastaFileStatus.vue';
+import { renderHtml } from './support/ssr';
 
-const SEQUENCES: SequencesSummary = { output: 'sequences', fileName: 'run-3.sequences.fa', role: 'subject', hsps: 4, sequences: 3, bytes: 485, notWritten: [] };
+const SEQUENCES: SequencesSummary = { fileName: 'run-3.sequences.fa', hsps: 4, sequences: 3, bytes: 485, notWritten: [], clipped: [] };
 const EXTRACT = { sources: [], fileName: 'run-3.sequences.fa', region: { kind: 'whole' } } as unknown as ExtractOptions;
 const LIST = 'run-1/0/0';
 const SUBJECT = 'run-1/0/0/subject 2';
@@ -57,6 +60,44 @@ describe("NCBI's items of Download", () => {
       ['FASTA (aligned sequences)', 'aligned', { kind: 'hit' }],
     ]);
   });
+
+  it('have the file with flanks under them, with a name of its own', () => {
+    expect(FLANKING_FILE.label).toBe('FASTA (aligned and flanking sequences)');
+    expect(FASTA_FILES.map(({ name }) => name)).not.toContain(FLANKING_FILE.name);
+  });
+});
+
+describe('the lengths of the flanks', () => {
+  const NOT_WHOLE = 'A flank is a whole number, 0 or more.';
+
+  it.each([
+    ['', 0],
+    ['  ', 0],
+    ['0', 0],
+    [' 12 ', 12],
+    ['007', 7],
+    ['1234567890', 1_234_567_890],
+    ['1000000000000000', 1e15],
+    ['1000000000000001', 'A flank is at most 1,000,000,000,000,000.'],
+    ['99999999999999999999999', 'A flank is at most 1,000,000,000,000,000.'],
+    ['1e3', NOT_WHOLE],
+    ['-1', NOT_WHOLE],
+    ['+1', NOT_WHOLE],
+    ['1.5', NOT_WHOLE],
+    ['1,000', NOT_WHOLE],
+    ['1 000', NOT_WHOLE],
+    ['0x10', NOT_WHOLE],
+    ['ten', NOT_WHOLE],
+  ])('takes "%s" as %s', (text, taken) => {
+    expect(flankOf(text)).toBe(taken);
+  });
+
+  it('are the two boxes together, or what is wrong with the first that has no length', () => {
+    expect(flanksOf({ left: ' 10 ', right: '' })).toEqual({ left: 10, right: 0 });
+    expect(flanksOf({ left: 'ten', right: '5' })).toBe(NOT_WHOLE);
+    expect(flanksOf({ left: '5', right: '-5' })).toBe(NOT_WHOLE);
+    expect(flanksOf({ left: '1000000000000001', right: 'ten' })).toMatch(/^A flank is at most /);
+  });
 });
 
 describe('savedText', () => {
@@ -83,6 +124,21 @@ describe('fastaFiles', () => {
     page.files.extract(SUBJECT, EXTRACT);
     expect(page.files.asked.value).toEqual({ place: SUBJECT });
     expect(page.files.phase.value).toBe('Reading the sequences…');
+    page.end(result);
+    await toldNow();
+    expect(page.files.asked.value).toEqual({ place: SUBJECT, result });
+  });
+
+  it('begins with flanks of 100 letters, and keeps those that were typed while files are written and fail', async () => {
+    const page = files();
+    expect(flanksOf(page.files.flanks.value)).toEqual({ left: 100, right: 100 });
+    page.files.flanks.value = { left: '20', right: 'x' };
+    for (const result of [{ ok: true, summary: SEQUENCES }, { ok: false, message: 'The file q.fa cannot be read.' }] as const) {
+      page.files.extract(LIST, EXTRACT);
+      page.end(result);
+      await toldNow();
+    }
+    expect(page.files.flanks.value).toEqual({ left: '20', right: 'x' });
   });
 
   it('writes one file at a time: another is not asked, and the first keeps its place', () => {
@@ -122,5 +178,67 @@ describe('fastaFiles', () => {
     expect(page.files.problem({ ok: false, message: 'The file q.fa cannot be read.' })).toBe('The file q.fa cannot be read.');
     expect(page.files.problem({ ok: false, message: 'cancelled', cancelled: true })).toBeUndefined();
     expect(page.files.problem({ ok: true, summary: SEQUENCES })).toBeUndefined();
+  });
+
+  it('says which run the letters of a database wait for, and that they are read once they have the engine', async () => {
+    const page = files();
+    const letters = (job: Partial<LettersJobView>) => [{ runId: 'r1', runNumber: 1, ...job }] as unknown as readonly LettersJobView[];
+    const running = [{ snapshot: { number: 2 }, status: 'running' }] as unknown as AppState['runs'];
+    page.files.extract(LIST, EXTRACT);
+    page.app.value = { ...page.app.value, runs: running, letters: letters({}) };
+    expect(page.files.phase.value).toBe('Waiting for run 2');
+    // Between two jobs nothing has the engine.
+    page.app.value = { ...page.app.value, runs: [], letters: letters({}) };
+    expect(page.files.phase.value).toBe('Waiting');
+    page.app.value = { ...page.app.value, letters: letters({ startedAt: 5 }) };
+    expect(page.files.phase.value).toBe('Reading the sequences…');
+  });
+});
+
+describe('what the page shows of a file written (FastaFileStatus)', () => {
+  /** The HTML of the place that asked, and the text of its elements with a test ID. */
+  async function shown(summary: Partial<SequencesSummary>, place = LIST) {
+    const page = files();
+    page.files.extract(LIST, EXTRACT);
+    page.end({ ok: true, summary: { ...SEQUENCES, ...summary } });
+    await toldNow();
+    const html = await renderHtml(FastaFileStatus, { files: page.files, place });
+    const texts = (testid: string) =>
+      [...html.matchAll(new RegExp(`<(\\w+)\\b[^>]*data-testid="${testid}"[^>]*>([^]*?)</\\1>`, 'g'))].map((match) => withoutTags(match[2]!).replace(/[ \n]+/g, ' ').trim());
+    return { html, texts };
+  }
+  const clip = (n: number): ClippedSequence => ({
+    ...{ name: `chr${n}`, runNumber: 3, round: 0, hsps: [`1.${n}`], recordLength: 1000 + n, unit: 'nt' },
+    ...{ requested: { from: -99, to: 160 }, actual: { from: 1, to: 160 } },
+  });
+
+  it('says that it is saved, where it was asked alone, and nothing of ends where no end cut a sequence', async () => {
+    const { html, texts } = await shown({});
+    expect(texts('fasta-saved')).toEqual(['Saved run-3.sequences.fa: 3\u00a0sequences, 485\u00a0bytes']);
+    expect(html).not.toContain('fasta-shorter');
+    expect(html).not.toContain('Not written');
+    expect((await shown({}, SUBJECT)).html).not.toContain('fasta-saved');
+  });
+
+  it('counts the sequences that the end of a subject cut in a closed list, which names each with the range written and the one asked', async () => {
+    const psi: ClippedSequence = { ...clip(2), round: 2, hsps: ['1.2', '1.4'], unit: 'aa', requested: { from: 950, to: 1100 }, actual: { from: 950, to: 1002 } };
+    const { html, texts } = await shown({ clipped: [clip(1), psi] });
+    expect(/<details\b[^>]*data-testid="fasta-shorter"[^>]*>/.exec(html)![0]).not.toMatch(/\bopen\b/);
+    expect(withoutTags(/<summary[^>]*>([^]*?)<\/summary>/.exec(html)![1]!)).toBe('2 of 3 sequences shorter than asked, as the subject ends there');
+    expect(texts('fasta-clipped')).toEqual([
+      'chr1 (Run 3, HSP 1.1): 1 to 160 of 1,001\u00a0nt, asked -99 to 160',
+      'chr2 (Run 3, round 2, HSPs 1.2, 1.4): 950 to 1002 of 1,002\u00a0aa, asked 950 to 1100',
+    ]);
+  });
+
+  it('lists the HSPs that the file does not have, with the reason, and counts what is past the first 20 of each list', async () => {
+    const reason = 'Its letters cannot be read.';
+    const not = (n: number): NotWritten => ({ runNumber: 3, round: n, hsps: Array.from({ length: n === 0 ? 23 : 1 }, (_, i) => `1.${i + 1}`), reason });
+    const { html, texts } = await shown({ notWritten: Array.from({ length: 21 }, (_, n) => not(n)), clipped: Array.from({ length: 25 }, (_, n) => clip(n)) });
+    const twenty = Array.from({ length: 20 }, (_, i) => `1.${i + 1}`).join(', ');
+    expect(texts('fasta-not-written')).toHaveLength(20);
+    expect(texts('fasta-not-written').slice(0, 2)).toEqual([`Run 3, HSPs ${twenty} and 3 more: ${reason}`, `Run 3, round 1, HSP 1.1: ${reason}`]);
+    expect(texts('fasta-clipped')).toHaveLength(20);
+    expect([...html.matchAll(/<li class="muted">([^<]*)</g)].map((match) => match[1])).toEqual(['and 1 more', 'and 5 more']);
   });
 });

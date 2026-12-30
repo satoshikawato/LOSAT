@@ -1,30 +1,45 @@
-// NCBI's "Download" of hit sequences in the band of the shown subject (ui/FastaDownload.vue in AlignmentsView's box of
-// its buttons, `listIn`): the open list goes into that box, after the buttons' row. The box can leave the page and come
-// back: Vue writes null into its template ref when it leaves, and the Download drawn with the new box gets that null
-// until the new box is in the page. The list still opens in the box.
+// The "Download" of hit sequences (ui/FastaDownload.vue) as it is drawn and pressed.
+// In the band of the shown subject (AlignmentsView's box of its buttons, `listIn`) the open list goes into that box, after
+// the buttons' row. The box can leave the page and come back: Vue writes null into its template ref when it leaves, and the
+// Download drawn with the new box gets that null until the new box is in the page. The list still opens in the box.
+// The last item of the list, the file with flanks, is a form: its button and Enter in a box of its lengths submit it.
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compile, createRenderer, defineComponent, nextTick, ref, shallowRef, ssrContextKey, type Component } from 'vue';
 import { compileScript, parse } from 'vue/compiler-sfc';
 import type { ResultsBrowser, ResultsState } from '../../src/application/results';
+import type { ExtractOptions } from '../../src/application/sequence-files';
+import { told } from '../../src/ui/announcer';
 import FastaDownload from '../../src/ui/FastaDownload.vue';
-import type { FastaFiles } from '../../src/ui/fasta-files';
+import type { FastaFiles, FlankTexts } from '../../src/ui/fasta-files';
 
-beforeEach(() => vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {} }));
+beforeEach(() => {
+  focused = undefined;
+  for (const kind of ['status', 'alert'] as const) told[kind].value = { key: told[kind].value.key, text: '' };
+  vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {} });
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-// A test renderer of Vue's own (the tests run in Node, with no document): its elements keep their tag and props, and
-// its tree changes only as Vue renders.
+// A test renderer of Vue's own (the tests run in Node, with no document): its elements keep their tag, props and text,
+// and its tree changes only as Vue renders.
 interface Node {
   tag: string;
+  /** The text that is the whole content of an element (no text in the middle of others). */
+  text?: string;
   props: Record<string, unknown>;
   children: Node[];
   parent: Node | null;
+  focus(): void;
 }
-const node = (tag: string): Node => ({ tag, props: {}, children: [], parent: null });
+/** The test ID of what was given the focus last. */
+let focused: unknown;
+function node(tag: string): Node {
+  const made: Node = { tag, props: {}, children: [], parent: null, focus: () => (focused = made.props['data-testid']) };
+  return made;
+}
 function detach(child: Node): void {
   const siblings = child.parent?.children;
   if (siblings !== undefined) siblings.splice(siblings.indexOf(child), 1);
@@ -35,8 +50,9 @@ const renderer = createRenderer<Node, Node>({
   createText: () => node('#text'),
   createComment: () => node('#comment'),
   setText: () => undefined,
-  setElementText: (element) => {
+  setElementText: (element, text) => {
     element.children = [];
+    element.text = text.trim();
   },
   insert: (child, parent, anchor) => {
     detach(child);
@@ -70,7 +86,7 @@ const Download = { ...(FastaDownload as object), ssrRender: undefined, render } 
 /** AlignmentsView's band, whose box of its buttons is in the page while `shown`; what Vue warns of, and what threw. */
 function band() {
   const shown = ref(true);
-  const files = { state: shallowRef({}) } as unknown as FastaFiles;
+  const files = { state: shallowRef({}), flanks: shallowRef({ left: '100', right: '100' }) } as unknown as FastaFiles;
   const Band = defineComponent({
     components: { FastaDownload: Download },
     setup: () => ({ shown, buttons: ref<Node>(), files, results: {} as ResultsBrowser, state: {} as ResultsState }),
@@ -118,5 +134,152 @@ describe('FastaDownload in the band of the shown subject', () => {
     await nextTick();
     expect({ opened: await openedIn(root), warned: warned(), thrown }).toEqual({ opened: 'box, after row', warned: [], thrown: [] });
     stop();
+  });
+});
+
+/** Two places with a "Download" (the Descriptions and the Alignments), their boxes of the lengths, and the files asked. */
+function twoPlaces(unit: 'nt' | 'aa' = 'nt') {
+  const asked: { readonly place: string; readonly options: ExtractOptions }[] = [];
+  const files = {
+    state: shallowRef({}),
+    flanks: shallowRef<FlankTexts>({ left: '100', right: '100' }),
+    extract: (place: string, options: ExtractOptions) => void asked.push({ place, options }),
+  } as unknown as FastaFiles;
+  // The subjects' HSPs, and what a file takes of each.
+  const results = {
+    hspIdsOfSubjects: (sIdxs: readonly number[], occurrence?: number) => sIdxs.map((sIdx) => `HSP of ${sIdx} in ${occurrence ?? 'all'}`),
+    hitSources: (ids: readonly string[]) => ids.map((id) => `source: ${id}`),
+  } as unknown as ResultsBrowser;
+  const snapshot = { number: 3, program: 'tblastn', queuedAt: Date.UTC(2026, 11, 30, 1, 2, 3) };
+  const state = { loaded: { run: { snapshot }, units: { query: 'aa', subject: unit } } } as unknown as ResultsState;
+  const Page = defineComponent({
+    components: { FastaDownload: Download },
+    setup: () => ({ files, results, state }),
+    render: compile(`<div>
+      <FastaDownload :results="results" :state="state" :files="files" place="table" :s-idxs="[4, 1]" :occurrence="2" testid="table" />
+      <FastaDownload :results="results" :state="state" :files="files" place="subject" :s-idxs="[1]" testid="subject" />
+    </div>`),
+  });
+  const app = renderer.createApp(Page);
+  app.provide(ssrContextKey, {});
+  const root = node('#root');
+  app.mount(root);
+  const part = (testid: string) => {
+    const found = find(root, testid);
+    if (found === undefined) throw new Error(`no ${testid} on the page`);
+    return found;
+  };
+  const press = async (testid: string) => {
+    (part(testid).props.onClick as (event: unknown) => void)({});
+    await nextTick();
+  };
+  const type = async (testid: string, value: string) => {
+    (part(testid).props.onInput as (event: unknown) => void)({ target: { value } });
+    await nextTick();
+  };
+  /** What the item's button does, and Enter in a box of the form: the browser submits the form that they are in. */
+  const submit = async (testid: string) => {
+    let form: Node | null = part(testid);
+    while (form !== null && form.tag !== 'form') form = form.parent;
+    const event = { preventDefault: vi.fn() };
+    (form!.props.onSubmit as (event: unknown) => void)(event);
+    // The page is not left for the form's address.
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    await nextTick();
+  };
+  const isOpen = (testid: string) => find(root, `${testid}-menu`) !== undefined;
+  const lengths = (testid: string) => ['left', 'right'].map((side) => part(`${testid}-flank-${side}`).props.value);
+  return { files, asked, part, press, type, submit, isOpen, lengths, has: (testid: string) => find(root, testid) !== undefined, stop: () => app.unmount() };
+}
+const PREFIX = 'losat-run3-tblastn-20261230T010203Z';
+
+describe('the file with flanks', () => {
+  it('is asked with the lengths in its boxes, every HSP of the subjects and a file name of its own, by its button and by Enter in a box', async () => {
+    const page = twoPlaces();
+    await page.press('table');
+    expect(page.lengths('table')).toEqual(['100', '100']);
+    expect(page.part('table-flanking').props).toMatchObject({ type: 'submit' });
+    await page.submit('table-flanking');
+    const sources = ['source: HSP of 4 in 2', 'source: HSP of 1 in 2'];
+    const file = (left: number, right: number) => ({ place: 'table', options: { sources, region: { kind: 'flanked', flanks: { left, right } }, fileName: `${PREFIX}.flanking.fa` } });
+    expect(page.asked).toEqual([file(100, 100)]);
+    // The list closes with the choice, and the focus stays on its button.
+    expect([page.isOpen('table'), focused]).toEqual([false, 'table']);
+
+    await page.press('table');
+    await page.type('table-flank-left', ' 25 ');
+    await page.type('table-flank-right', '');
+    expect(page.has('table-flank-error')).toBe(false);
+    await page.submit('table-flank-right');
+    expect(page.asked).toEqual([file(100, 100), file(25, 0)]);
+    page.stop();
+  });
+
+  it("leaves NCBI's files as they are, whatever its boxes say", async () => {
+    const page = twoPlaces();
+    await page.press('subject');
+    await page.type('subject-flank-left', 'x');
+    await page.press('subject-aligned');
+    await page.press('subject');
+    await page.press('subject-complete');
+    const sources = ['source: HSP of 1 in all'];
+    expect(page.asked).toEqual([
+      { place: 'subject', options: { sources, region: { kind: 'hit' }, fileName: `${PREFIX}.aligned.fa` } },
+      { place: 'subject', options: { sources, region: { kind: 'whole' }, fileName: `${PREFIX}.sequences.fa` } },
+    ]);
+    page.stop();
+  });
+
+  it('has one pair of lengths for every place, kept while the lists are closed, in the letters of the subject', async () => {
+    const page = twoPlaces();
+    await page.press('table');
+    await page.type('table-flank-left', '7');
+    await page.press('table');
+    expect(page.isOpen('table')).toBe(false);
+    await page.press('subject');
+    expect(page.lengths('subject')).toEqual(['7', '100']);
+    await page.type('subject-flank-right', '8');
+    await page.submit('subject-flank-right');
+    expect(page.asked.map(({ options }) => options.region)).toEqual([{ kind: 'flanked', flanks: { left: 7, right: 8 } }]);
+    await page.press('table');
+    expect(page.lengths('table')).toEqual(['7', '8']);
+    page.stop();
+    for (const unit of ['nt', 'aa'] as const) {
+      const other = twoPlaces(unit);
+      await other.press('table');
+      const boxes = other.part('table-flank-right').parent!.parent!;
+      expect(boxes.children.at(-1)!.text).toBe(unit);
+      other.stop();
+    }
+  });
+
+  it.each([
+    ['left', '-1', 'A flank is a whole number, 0 or more.'],
+    ['right', '1.5', 'A flank is a whole number, 0 or more.'],
+    ['right', '1000000000000001', 'A flank is at most 1,000,000,000,000,000.'],
+  ] as const)('is not asked with a wrong length (%s "%s"), by its button or by Enter, and says why at its box', async (side, text, reason) => {
+    const page = twoPlaces();
+    const other = side === 'left' ? 'right' : 'left';
+    await page.press('table');
+    expect(page.part('table-flanking').props['aria-disabled']).toBeUndefined();
+    await page.type(`table-flank-${side}`, text);
+    await nextTick();
+    const error = page.part('table-flank-error');
+    expect(error.text).toBe(reason);
+    expect(told.alert.value.text).toBe(reason);
+    expect(page.part(`table-flank-${side}`).props).toMatchObject({ 'aria-invalid': 'true', 'aria-describedby': error.props.id });
+    expect(page.part(`table-flank-${other}`).props['aria-invalid']).toBeUndefined();
+    expect(page.part('table-flanking').props['aria-disabled']).toBe(true);
+    await page.submit('table-flanking');
+    await page.submit(`table-flank-${side}`);
+    expect(page.asked).toEqual([]);
+    // The list stays open for the correction.
+    expect(page.isOpen('table')).toBe(true);
+    await page.type(`table-flank-${side}`, '3');
+    expect(page.has('table-flank-error')).toBe(false);
+    expect(page.part(`table-flank-${side}`).props['aria-invalid']).toBeFalsy();
+    await page.submit(`table-flank-${side}`);
+    expect(page.asked.map(({ options }) => options.region)).toEqual([{ kind: 'flanked', flanks: { left: 100, right: 100, [side]: 3 } }]);
+    page.stop();
   });
 });

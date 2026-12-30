@@ -12,8 +12,8 @@ import {
   planExtraction,
   residueRequests,
   sequenceHeader,
-  type ExtractionOptions,
   type ExtractionPlan,
+  type ExtractionRegion,
   type ReadResidues,
   type RecordTitle,
   type ResidueRequest,
@@ -22,7 +22,7 @@ import {
 
 const RUN: RunRef = { runId: 'run-a', number: 2, program: 'blastn' };
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
-const HIT: ExtractionOptions = { region: { kind: 'hit' }, join: 'separate' };
+const HIT: ExtractionRegion = { kind: 'hit' };
 
 /** Letters of a record, the same for the same record. */
 const lettersOf = (length: number, record: number): Uint8Array =>
@@ -31,14 +31,14 @@ const lettersOf = (length: number, record: number): Uint8Array =>
 /** Records of 10,000, 500 and 2,000 letters; HSPs given as [record, start, end]. */
 const LENGTHS = [10_000, 500, 2_000];
 const RECORDS = LENGTHS.map(lettersOf);
-function plan(hsps: ReadonlyArray<readonly [number, number, number]>, options = HIT, records = RECORDS): ExtractionPlan {
+function plan(hsps: ReadonlyArray<readonly [number, number, number]>, region = HIT, records = RECORDS): ExtractionPlan {
   const targets = hsps.map(([s_idx, s_start, s_end], rank) =>
-    extractionTarget(RUN, { q_idx: 0, s_idx, rank, q_start: 1, q_end: 10, s_start, s_end, query_frame: null, subject_frame: null }, 'subject', {
+    extractionTarget(RUN, { q_idx: 0, s_idx, rank, s_start, s_end }, {
       id: `r${s_idx}`,
       length: records[s_idx]!.length,
     }),
   );
-  return planExtraction(targets, options);
+  return planExtraction(targets, region);
 }
 
 /** A reader of `records` in chunks of `chunk` letters that do not end where a record or an interval ends. */
@@ -78,7 +78,7 @@ const expected = (p: ExtractionPlan, records: readonly Uint8Array[] = RECORDS): 
   p.pieces
     .map((piece) => {
       const { from, to } = piece.interval.actual;
-      return `>${sequenceHeader(piece)} \n${text(records[piece.position]!.subarray(from - 1, to)).replace(/.{1,80}/g, '$&\n')}`;
+      return `>${sequenceHeader(piece)} \n${text(records[piece.foundAs ?? piece.position]!.subarray(from - 1, to)).replace(/.{1,80}/g, '$&\n')}`;
     })
     .join('');
 
@@ -106,7 +106,7 @@ describe('what an extraction reads', () => {
 
   it('refuses sequences that disagree about the length of the record that both are read from', () => {
     const shown = (length: number) =>
-      extractionTarget(RUN, { q_idx: 0, s_idx: length, rank: 0, q_start: 1, q_end: 2, s_start: 1, s_end: 2, query_frame: null, subject_frame: null }, 'subject', { id: 'q1', length, foundAs: 0 });
+      extractionTarget(RUN, { q_idx: 0, s_idx: length, rank: 0, s_start: 1, s_end: 2 }, { id: 'q1', length, foundAs: 0 });
     expect(() => residueRequests(planExtraction([shown(10), shown(11)], HIT))).toThrow('the sequences of query record 1 of run 2 disagree about its length');
   });
 });
@@ -159,11 +159,12 @@ describe('the FASTA file of an extraction', () => {
   it('asks for the records of each input of each run one after another, by rising position', async () => {
     const targets = (['run-b', 'run-a'] as const).flatMap((runId, r) =>
       [2, 0, 1].flatMap((position, rank) =>
-        (['subject', 'query'] as const).map((role) => {
+        // The first three subjects are read from the subject input, and the next three, found as the queries, from the query input.
+        [false, true].map((found) => {
           const { length } = RECORDS[position]!;
-          const from = 1 + r * 5 + rank * 7 + (role === 'query' ? 3 : 0);
-          const hsp = { q_idx: position, s_idx: position, rank, q_start: from, q_end: from + 70, s_start: from, s_end: from + 70, query_frame: null, subject_frame: null };
-          return extractionTarget({ runId, number: r + 1, program: 'blastn' }, hsp, role, { id: `${role}${position}`, length });
+          const from = 1 + r * 5 + rank * 7 + (found ? 3 : 0);
+          const hsp = { q_idx: 0, s_idx: position + (found ? 3 : 0), rank, s_start: from, s_end: from + 70 };
+          return extractionTarget({ runId, number: r + 1, program: 'blastn' }, hsp, { id: `r${position}`, length, ...(found ? { foundAs: position } : {}) });
         }),
       ),
     );
@@ -209,7 +210,7 @@ describe('the FASTA file of an extraction', () => {
   });
 
   it('holds no more of a long sequence than what it was given: it writes each part before it asks for the next', async () => {
-    const p = plan([[0, 1, 10_000], [1, 1, 500]], { region: { kind: 'whole' }, join: 'separate' });
+    const p = plan([[0, 1, 10_000], [1, 1, 500]], { kind: 'whole' });
     const { read, given } = reader(500);
     let out = 0;
     for await (const block of extractionFasta(p, read, 960)) {
@@ -276,14 +277,14 @@ describe('the FASTA file of an extraction', () => {
     ] as const;
     const records = shown.map((_, i) => lettersOf(100, i));
     const titles: RecordTitle[] = shown.map(([line]) => ({ alone: Uint8Array.from(Buffer.from(line, 'latin1')) }));
-    const headers = async (options: ExtractionOptions) => {
+    const headers = async (region: ExtractionRegion) => {
       const targets = shown.map(([, id], s_idx) =>
-        extractionTarget({ ...RUN, database: true }, { q_idx: 0, s_idx, rank: s_idx, q_start: 1, q_end: 8, s_start: 2, s_end: 9, query_frame: null, subject_frame: null }, 'subject', { id, length: 100 }),
+        extractionTarget({ ...RUN, database: true }, { q_idx: 0, s_idx, rank: s_idx, s_start: 2, s_end: 9 }, { id, length: 100 }),
       );
-      const file = await written(extractionFasta(planExtraction(targets, options), reader(7, records, titles).read));
+      const file = await written(extractionFasta(planExtraction(targets, region), reader(7, records, titles).read));
       return file.split('\n').filter((line) => line.startsWith('>'));
     };
-    expect(await headers({ region: { kind: 'whole' }, join: 'separate' })).toEqual(['> s1 first subject', '>', '>   ', '>TPA: a third party', '>s4  two spaces ', '>', '>c6 after a tab']);
+    expect(await headers({ kind: 'whole' })).toEqual(['> s1 first subject', '>', '>   ', '>TPA: a third party', '>s4  two spaces ', '>', '>c6 after a tab']);
     expect(await headers(HIT)).toEqual([
       '>s1:2-9 first subject',
       '>BL_ORD_ID:1:2-9',

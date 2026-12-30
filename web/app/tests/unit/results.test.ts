@@ -10,6 +10,7 @@ import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } f
 import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { Store } from '../../src/application/store';
+import type { ExtractionRegion } from '../../src/domain/extraction';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
@@ -1742,7 +1743,7 @@ describe("the Run select's options (ResultsPanel)", () => {
     const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
     // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
     const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
-    const html = await renderHtml(ResultsPanel, { coordinator, results, runs });
+    const html = await renderHtml(ResultsPanel, { coordinator, results, files: pageFiles(), runs, marks: NO_MARKS });
     expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');
@@ -2821,7 +2822,7 @@ describe('ResultsBrowser', () => {
 // --- NCBI's "Download" of hit sequences as FASTA (SubjectTable, AlignmentsView) ---------------
 
 /** A file of NCBI's "Download" written for one subject (ui/fasta-files.ts). */
-const SAVED: SequencesSummary = { output: 'sequences', fileName: 'run-1.sequences.fa', role: 'subject', hsps: 2, sequences: 1, bytes: 520, notWritten: [] };
+const SAVED: SequencesSummary = { fileName: 'run-1.sequences.fa', hsps: 2, sequences: 1, bytes: 520, notWritten: [], clipped: [] };
 const LOCAL_DATABASE: DatabaseSnapshot = { name: 'nt_small', kind: 'nucleotide', fileCount: 8, totalBytes: 4096, taxdb: false, sqlite: false };
 
 /** The FASTA files of the page as SubjectTable and AlignmentsView are given them: none written now, and `asked` the last one asked. */
@@ -2829,6 +2830,7 @@ function pageFiles(asked?: AskedFile): FastaFiles {
   return {
     state: shallowRef<SequenceFilesState>({}),
     asked: shallowRef(asked),
+    flanks: shallowRef({ left: '100', right: '100' }),
     phase: computed(() => undefined),
     extract: () => {},
     cancel: () => {},
@@ -2910,8 +2912,8 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
       const asked: { readonly place: string; readonly options: ExtractOptions }[] = [];
       const files: FastaFiles = { ...pageFiles(), extract: (place, options) => void asked.push({ place, options }) };
       const choose = (place: string, sIdxs: readonly number[], item: FastaFileItem) => {
-        const { state: download, stop } = runSetup<{ choose(file: FastaFileItem): void }>(FastaDownload, () => ({ results, state, files, place, sIdxs, testid: 'download' }));
-        download.choose(item);
+        const { state: download, stop } = runSetup<{ choose(name: string, region: ExtractionRegion): void }>(FastaDownload, () => ({ results, state, files, place, sIdxs, testid: 'download' }));
+        download.choose(item.name, item.region);
         stop();
         return asked.at(-1);
       };
@@ -2948,8 +2950,9 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
       results.selectRound(1);
       const state = results.state.get();
       // Subject 2 has an HSP in each of the first two occurrences: the round's file has both, a table's file its own.
-      const queryStarts = (occurrence?: number) => results.hitSources(results.hspIdsOfSubjects([2], occurrence)).map((source) => source.coordinates.q_start);
-      expect([queryStarts(), queryStarts(1), queryStarts(2), queryStarts(3)]).toEqual([[10, 200], [10], [200], []]);
+      // The ranks count over the round.
+      const hsps = (occurrence?: number) => results.hitSources(results.hspIdsOfSubjects([2], occurrence)).map(({ id, coordinates }) => [id.rank, coordinates.s_start]);
+      expect([hsps(), hsps(1), hsps(2), hsps(3)]).toEqual([[[1, 11], [2, 51]], [[1, 11]], [[2, 51]], []]);
 
       const marks = shallowRef<SubjectMarks>(NO_MARKS);
       interface Table { markedSIdxs: readonly number[]; place: string; allMarked: boolean; markAll(on: boolean): Promise<void>; mark(sIdxs: readonly number[], on: boolean): void }
@@ -3007,6 +3010,19 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("puts its list in the box that `listIn` gives, and after its buttons without one: none given, or the box's element gone (Vue sets a template ref to null when its element unmounts)", async () => {
+    const { results } = setup();
+    await results.open('r1');
+    const state = results.state.get();
+    const props = { results, state, files: pageFiles(), place: subjectPlace(state, 1), sIdxs: [1], testid: 'download' };
+    // The server renderer draws the list's place after the buttons when the Teleport is disabled, and in the box's
+    // buffer when it is not.
+    const after = await renderHtml(FastaDownload, props);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: undefined })).toBe(after);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: null })).toBe(after);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: {} })).not.toBe(after);
   });
 
   it("marks subjects in the Descriptions' order, counts those that the table lists, and selects all of them", async () => {

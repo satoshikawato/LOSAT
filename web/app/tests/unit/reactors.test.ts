@@ -1,5 +1,6 @@
 // build/reactors.ts: a site built with the engine carries none of the development build's fakes, and the code that
-// the page's first paint does not need (the Results tab, the four tools) loads in later chunks.
+// the page's first paint does not need (the Results tab, the four tools, the writing of FASTA files of hits) loads in
+// later chunks.
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import vue from '@vitejs/plugin-vue';

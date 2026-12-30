@@ -3,7 +3,7 @@
 //!
 //! The engine's import (`losat::web_adapter::import_strategy`) renders every query and subject
 //! of the strategy as FASTA text. LOSAT Web reads the arguments of an argv again at each of its
-//! entries (`start`, `validate`, `register_inputs`, `run`) and in several places of each, so that
+//! entries (`start`, `validate`, `register_inputs`, `strategy`, `run`) and in several places of each, so that
 //! an import for each reading was a full render of the strategy's sequences each time. The import
 //! of a run is held here instead, where the run's state is: the arguments that it made, and the
 //! texts, which `register_inputs` reads and `losat_web2_strategy` sends (`emit_inputs`), and which

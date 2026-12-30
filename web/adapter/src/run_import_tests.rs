@@ -1914,6 +1914,16 @@ fn an_argv_that_reads_no_strategy_file_is_not_an_error_of_the_file() {
                 "{more:?}"
             );
         }
+        // A name that is no program of a search is refused, also beside a word that prints.
+        for program in ["foo", "rpsblast"] {
+            let words = [program, "-import_search_strategy", name, "-version"];
+            let refusal = crate::run::validate(&words).unwrap_err();
+            assert_eq!(
+                given_inputs(&words).unwrap_err(),
+                format!("the command line is refused before its search strategy file is read:\n{refusal}"),
+                "{program}"
+            );
+        }
         files::release(handle).unwrap();
     }
 }

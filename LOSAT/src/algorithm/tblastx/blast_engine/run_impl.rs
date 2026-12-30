@@ -7396,7 +7396,7 @@ fn search_query_batch<S: TbxScore>(
             x_letter_frames_later,
             mut x_kept,
             s_len,
-            s_frames,
+            s_frames: s_frames_made,
             s_frames_preliminary_owned,
             x_db_mask,
         } = match subject_prep::subject_frames(
@@ -7418,7 +7418,7 @@ fn search_query_batch<S: TbxScore>(
                 return;
             }
         };
-        let s_frames_report = &s_frames;
+        let s_frames_report = &s_frames_made;
         // The statistics the rest of this closure reads (`SubjectStatistics`), once per subject
         // that passed the length check above: the subject's own where NCBI computes the
         // statistics of each subject (`context_cutoffs::per_subject_cutoffs`), else the batch's.
@@ -7490,15 +7490,16 @@ fn search_query_batch<S: TbxScore>(
         // subject, whose ambiguous bases NCBI replaced by compatible bases drawn from
         // `CRandom` (`preliminary_subject_bases`); the re-evaluation and the identities
         // read the frames of the ncbi4na subject (`s_frames`, ambiguous codons are X).
-        let s_frames_preliminary: &[OwnedFrame] =
-            s_frames_preliminary_owned.as_deref().unwrap_or(&s_frames);
+        let s_frames_preliminary: &[OwnedFrame] = s_frames_preliminary_owned
+            .as_deref()
+            .unwrap_or(&s_frames_made);
         // The frames the HSP lists of the seed stage index (`get_ungapped_hsp_list`, the frame
         // bases of the first linking call): only their number and lengths are read, which the
         // frames of the letters and the preliminary frames share.
         let s_frames_listed: &[OwnedFrame] = if x_letter_frames_later {
             s_frames_preliminary
         } else {
-            &s_frames
+            &s_frames_made
         };
         x_lap.lap(XStage::Translate);
 
@@ -7735,7 +7736,7 @@ fn search_query_batch<S: TbxScore>(
             x_lap.lap(XStage::Translate);
             (&x_letter_frames, &x_letter_frames)
         } else {
-            (&s_frames, s_frames_report)
+            (&s_frames_made, s_frames_report)
         };
         // The HSPs of length 0 or less, which NCBI's re-evaluation deletes without reading them
         // (`subject_link::drop_unread_int4_inverted`).
@@ -7797,7 +7798,7 @@ fn search_query_batch<S: TbxScore>(
             if x_letter_frames_later {
                 x_letter_frames
             } else {
-                s_frames
+                s_frames_made
             },
         );
         subject_emit.emit(st, s_idx);

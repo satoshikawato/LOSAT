@@ -452,7 +452,8 @@ fn x_merge<R: XRecord + Send>(
                 let (_, mut hits) = frame.into_inner().unwrap_or_else(|e| e.into_inner());
                 if combined_ungapped_hits.is_empty() {
                     combined_ungapped_hits = hits;
-                    combined_ungapped_hits.reserve_exact(records - combined_ungapped_hits.len());
+                    combined_ungapped_hits
+                        .reserve_exact(x_frame_capacity(records) - combined_ungapped_hits.len());
                 } else {
                     x_merge_frame(&mut combined_ungapped_hits, &mut hits);
                 }

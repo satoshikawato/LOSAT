@@ -88,6 +88,7 @@ export const DATABASE_FIELDS = {
   blastdbEnv: 'as it is',
   filterFiles: 'as it is',
   madeBy: 'not in the file',
+  notHeld: 'not in the file', // so of every database of a file
 } as const satisfies Record<keyof DatabaseSnapshot, FieldRule>;
 
 export const RECORD_FIELDS = {
@@ -315,7 +316,7 @@ export function loadedRuns(parts: SessionParts, newId: () => string, taken: Read
       sha256,
       revisionIds: Object.freeze([]),
       records: parts.keys(records),
-      // Where the engine read other records than the input's own, the session looks for their places itself.
+      // Where the engine read other records than the input's own, a scan finds their places (application/residues.ts).
       ...(places?.table === records ? { recordStarts: places.recordStarts, recordEnds: places.recordEnds } : {}),
     });
   };
@@ -330,11 +331,11 @@ export function loadedRuns(parts: SessionParts, newId: () => string, taken: Read
         number: taken.has(run.number) ? ++last : run.number,
         query: inputOf(run, 'query'),
         subject: inputOf(run, 'subject'),
-        ...(database === undefined ? {} : { database }),
-        ...(filteringDb === undefined ? {} : { filteringDb }),
+        ...(database === undefined ? {} : { database: Object.freeze({ ...database, notHeld: true as const }) }),
+        ...(filteringDb === undefined ? {} : { filteringDb: Object.freeze({ ...filteringDb, notHeld: true as const }) }),
         ...(conffile === undefined ? {} : { conffile: withoutHeld(conffile) }),
         ...(group === undefined ? {} : { group: Object.freeze({ groupId: groups.get(group.index)!, position: group.position, size: group.size }) }),
-        ...(windowMasker === undefined ? {} : { windowMasker: Object.freeze({ ...windowMasker, file: new Blob() }) }),
+        ...(windowMasker === undefined ? {} : { windowMasker }),
       }),
       record: Object.freeze({
         ...recorded,

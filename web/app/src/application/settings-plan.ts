@@ -59,7 +59,7 @@ export interface SettingsPlan {
   readonly filterFilesAsked: Readonly<Record<string, string>>;
   readonly regions: Readonly<Partial<Record<InputRole, RegionText>>>;
   readonly notApplied: readonly LeftOut[];
-  /** The roles of the run whose PSSM, alignment or database the form does not hold. */
+  /** The roles of the run whose PSSM, alignment or database (or FASTA, where a session file only names it) the form does not hold. */
   readonly missing: readonly InputRole[];
 }
 

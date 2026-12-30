@@ -5,7 +5,7 @@
 import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKeys } from 'losat/domain';
 import { databaseRuns } from '../domain/database-letters';
 import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } from '../domain/extraction';
-import { searchedProgram, type RunRecord, type RunSnapshot } from '../domain/run';
+import { notInSessionFile, searchedProgram, type RunRecord, type RunSnapshot } from '../domain/run';
 import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
 
@@ -148,12 +148,12 @@ function wholeInputs(): (bytes: Uint8Array) => Blob {
 /** Where the records of an input are in its bytes. */
 type RecordPlaces = Pick<InputIndex, 'recordStarts' | 'recordEnds'>;
 
-/** `enginePlaces` of the runs asked for, by the records that the engine read (`RunRecord.readRecords`): one index scan a run. */
+/** `enginePlaces` of the runs asked for, by the records that the engine read (`inputPlaces`): one index scan a run. */
 const scanned = new WeakMap<RecordKeys, Promise<RecordPlaces>>();
 
 /**
- * Where the records are that the engine read of a run's input, where they are others than the files alone give: the starts
- * and ends of the files' records do not tell. The index scan of the whole input must find the records that the run read.
+ * Where the records are that the engine read of a run's input, where the snapshot does not tell: they are others than the files
+ * alone give, or a session file did not say. The index scan of the whole input must find the records that the run read.
  */
 function enginePlaces(engineRead: RecordKeys, scan: () => Promise<InputIndex>): Promise<RecordPlaces> {
   let places = scanned.get(engineRead);
@@ -183,10 +183,11 @@ async function inputPlaces(
   const role: InputRole = source === 'query' ? 'query' : 'subject';
   const input = run.snapshot[role];
   const { bytes } = input;
+  if (input.notHeld !== undefined) throw new Error(notInSessionFile(run.snapshot.number, `the sequences of its ${role}`));
   if (input.reader === undefined) throw noRecord(first);
   // The program that searched read the input, which a search strategy file can name.
   const reader: FastaReader = { ...input.reader, program: searchedProgram(run) ?? input.reader.program };
-  const engineRead = run.record.readRecords?.[role];
+  const engineRead = run.record.readRecords?.[role] ?? (input.recordStarts === undefined ? input.records : undefined);
   const { recordStarts, recordEnds }: Partial<RecordPlaces> =
     engineRead === undefined ? input : await untilAborted(enginePlaces(engineRead, () => sources.data.indexInput(reader, whole(bytes))), signal);
   const places = requests.map(({ position }) => {

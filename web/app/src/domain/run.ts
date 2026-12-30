@@ -47,7 +47,7 @@ export interface InputSnapshot {
   readonly bytes: Uint8Array;
   /** Lower-case hex SHA-256 of `bytes`. */
   readonly sha256: string;
-  /** Of a run of a session file saved without its sequences: `bytes` is empty, and this input of `sha256` had so many. */
+  /** Of a run of a session file saved without its sequences: `bytes` is empty, and this input of `sha256` had so many (`inputSize`). */
   readonly notHeld?: { readonly size: number };
   /**
    * Dataset revisions whose included records made up `bytes`, in order: ids only (the engine's
@@ -80,7 +80,9 @@ export interface InputSnapshot {
  * that the run's engine reads under its name. It lives in the working session only, as the
  * run does (the file of a taxonomy ID is kept by the browser, and the run reads it from there).
  */
-export interface CountsSnapshot extends CountsFile {
+export interface CountsSnapshot extends Omit<CountsFile, 'file'> {
+  /** Absent in a run of a session file, which only names it. */
+  readonly file?: Blob;
   /**
    * Lower-case hex SHA-256 of the ends of the file (`countsEnds`) at "Run LOSAT". Until the run has completed only this tells the
    * file from one that changed on the disk: Firefox keeps the old size and time of such a file.
@@ -145,6 +147,8 @@ export interface DatabaseSnapshot {
   readonly filterFiles?: readonly OptionFileSnapshot[];
   /** The number of the makeblastdb run that made the database, when it came from one ("Use as Database (-db)", `Make database`). */
   readonly madeBy?: number;
+  /** In a run of a session file, which only names the database: its files are not in this session. */
+  readonly notHeld?: true;
 }
 
 /** Metadata of a file-based query (`-in_pssm` or `-in_msa`) fixed when a run is queued. */
@@ -289,6 +293,12 @@ export interface RunRecord {
 export function searchedProgram(run: { readonly snapshot: RunSnapshot; readonly record: RunRecord }): ProgramId | undefined {
   return run.snapshot.strategy === undefined || run.snapshot.prints !== undefined ? run.snapshot.program : run.record.program;
 }
+
+/** The bytes of an input that a run read, also where a session file only names it. */
+export const inputSize = ({ bytes, notHeld }: Pick<InputSnapshot, 'bytes' | 'notHeld'>): number => notHeld?.size ?? bytes.length;
+
+/** What a run of a session file is without, as the end of a sentence that says what cannot be had for it. */
+export const notInSessionFile = (number: number, what: string): string => `run ${number} was opened from a session file, which does not have ${what}`;
 
 /**
  * The records that a run actually searched for `role`: the engine's own reading when an assembled

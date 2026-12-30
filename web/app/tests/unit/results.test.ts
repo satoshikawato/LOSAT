@@ -991,7 +991,7 @@ describe('archiveOf', () => {
 
   // blast_formatter refuses a PHI-BLAST search's -outfmt 11 (WUX-WEB-PHI), which stays an output of the run as written.
   it("says that blast_formatter cannot read a PHI-BLAST search's archive, stored or lost; its file is served as 11", () => {
-    const unreadable = { unreadable: PHI_WHY.slice(0, -1) };
+    const unreadable = { unreadable: PHI_WHY.slice(0, -1), remedy: 'run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search)' };
     for (const argv of [PHI_ARGV, ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern=p.pat']]) {
       const phi = view({ argv });
       expect(archiveOf(phi)).toEqual(unreadable);
@@ -1010,6 +1010,21 @@ describe('archiveOf', () => {
     const psi = view({ argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-num_iterations', '2'] });
     expect(archiveOf(psi)).toEqual({ output: ARCHIVE_STREAM });
     expect(formatProblem(psi, '5')).toBeUndefined();
+  });
+
+  // A session file only names the database of a run (domain/saved-session-runs.ts), and the archive has no letters of it.
+  it('says that a run opened from a session file is without its database; its file is served as 11', () => {
+    const searched = view();
+    const database = { name: 'mydb/nr', kind: 'protein', fileCount: 1, totalBytes: 9, files: [], taxdb: false, sqlite: false } as const;
+    const inSession: RunView = { ...searched, snapshot: { ...searched.snapshot, number: 3, database } };
+    const opened: RunView = { ...searched, snapshot: { ...searched.snapshot, number: 3, database: { ...database, notHeld: true } } };
+    expect(formatProblem(inSession, '5')).toBeUndefined();
+    expect(['0', '6', '7', '11'].map((value) => formatProblem(opened, value))).toEqual([undefined, undefined, undefined, undefined]);
+    expect(formatSourceOf(opened, '11')).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveProblemParts(formatProblem(opened, '5')!, opened).map((part) => part.text).join('')).toBe(
+      'Other formats cannot be made from this run: blast_formatter needs the files of the database, and run 3 was opened from a session file, which does not have those of mydb/nr. ' +
+        'To get another format, run the search again (Edit Search asks for the database).',
+    );
   });
 
   it('gives none for a run that is not a completed search with a result', () => {

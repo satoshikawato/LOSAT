@@ -109,9 +109,12 @@ describe('the runs of a session file', () => {
     const msa: SavedRun = { ...alignment, snapshot: { ...alignment.snapshot, argv: ['psiblast', '-in_msa', 'm', '-subject', 's.fa'], query: await input('query.fa', ''), queryFile: { flag: '-in_msa', name: 'm', size: 3, sha256: SHA } } };
     const loaded = await open(await fileOf([full, msa]));
     expect(loaded.map(kept)).toEqual([full, msa].map(kept));
+    // What the file only names: no counts file to give to an engine, and a database without its files.
+    expect(loaded[0]!.snapshot.windowMasker).not.toHaveProperty('file');
+    expect([loaded[0]!.snapshot.database, loaded[0]!.snapshot.filteringDb].map((database) => database?.notHeld)).toEqual([true, true]);
     const leftOut = (rules: Readonly<Record<string, string>>) => Object.keys(rules).filter((key) => rules[key] === 'not in the file');
     expect([SNAPSHOT_FIELDS, INPUT_FIELDS, COUNTS_FIELDS, DATABASE_FIELDS, RECORD_FIELDS].map(leftOut)).toEqual([
-      ['kind', 'runId'], ['revisionIds', 'recordStarts', 'recordEnds'], ['file'], ['madeBy'], ['error', 'diagnostics'],
+      ['kind', 'runId'], ['revisionIds', 'recordStarts', 'recordEnds'], ['file'], ['madeBy', 'notHeld'], ['error', 'diagnostics'],
     ]);
     // Every field with a value is in the test, so that none is lost without a word.
     const present = Object.keys(full.snapshot).filter((key) => key !== 'queryFile' && full.snapshot[key as keyof RunSnapshot] !== undefined);

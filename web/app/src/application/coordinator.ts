@@ -18,6 +18,7 @@ import {
   recordKeys,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
+  type CountsFile,
   type DirectoryFile,
   type FastaReader,
   type PrintedKind,
@@ -67,6 +68,7 @@ import {
 } from '../domain/output-format';
 import {
   isTerminal,
+  notInSessionFile,
   type CountsSnapshot,
   type DatabaseSnapshot,
   type InputPart,
@@ -1049,8 +1051,10 @@ export class Coordinator {
    * name that the run's command gives them, so that the command runs on it (line WQA's D22, 2026-11-23).
    */
   async exportInput(runId: string, role: 'query' | 'subject'): Promise<void> {
-    const input = this.findSearch(runId)?.snapshot[role];
+    const view = this.findSearch(runId);
+    const input = view?.snapshot[role];
     if (input?.from === undefined) throw new Error(`the run's ${role} is a file of yours as you gave it`);
+    if (input.notHeld !== undefined) throw new Error(notInSessionFile(view!.snapshot.number, `the sequences of its ${role}`));
     this.deps.downloader.save(input.name, input.bytes, 'text/plain');
   }
 
@@ -1369,6 +1373,8 @@ export class Coordinator {
    */
   lettersTurn(runId: string, signal?: AbortSignal): Promise<LettersTurn> {
     if (signal?.aborted) return Promise.reject(signal.reason);
+    const { number, database } = this.findSearch(runId)?.snapshot ?? {};
+    if (database?.notHeld) return Promise.reject(new Error(notInSessionFile(number!, `the files of its database ${database.name}`)));
     const id = this.deps.newRunId();
     return new Promise((resolve, reject) => {
       let over!: () => void;
@@ -1701,7 +1707,7 @@ export class Coordinator {
           // The BLASTDB of the run's command (`BLASTDB=<folders> losat …`, argv.ts `commandWords`): the engine has it too.
           ...(snapshot.database?.blastdbEnv === undefined ? {} : { blastdb: snapshot.database.blastdbEnv }),
           requestedThreads: snapshot.requestedThreads,
-          ...(snapshot.windowMasker === undefined ? {} : { windowMasker: snapshot.windowMasker }),
+          ...(snapshot.windowMasker === undefined ? {} : { windowMasker: engineCounts(snapshot.windowMasker) }),
           ...(snapshot.conffile === undefined || conffile === undefined ? {} : { conffile: { name: snapshot.conffile.name, file: conffile } }),
           ...(snapshot.strategy === undefined || strategy === undefined ? {} : { strategy: { name: snapshot.strategy.name, file: strategy } }),
         },
@@ -2409,6 +2415,7 @@ function inputName(input: SequenceInput, role: 'query' | 'subject', run: Paramet
 }
 
 function engineInput(input: InputSnapshot): EngineInput {
+  if (input.notHeld !== undefined) throw new Error(`the sequences of ${input.name} are not in this session`);
   return {
     bytes: input.bytes,
     sha256: input.sha256,
@@ -2416,6 +2423,12 @@ function engineInput(input: InputSnapshot): EngineInput {
     records: input.records,
     ...(input.assembled === true ? { assembled: true } : {}),
   };
+}
+
+/** The counts file of a run as the engine reads it; a run of a session file only names it, and never starts. */
+function engineCounts({ file, ...counts }: CountsSnapshot): CountsFile {
+  if (file === undefined) throw new Error(`the counts file ${counts.name} is not in this session`);
+  return { ...counts, file };
 }
 
 /**

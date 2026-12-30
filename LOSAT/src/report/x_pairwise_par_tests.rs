@@ -1644,7 +1644,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         vec![vec![0], vec![2], vec![1]]
     );
     // Ids that do not `Match`: two hits, even where the subjects would join.
-    let other = [(0, id(b"A")), (1, id(b"B")), (2, id(b"C"))];
+    let other = [(0, id(b"A")), (1, id(b"B")), (2, id(b"C"))].map(SeqAlignIds::from);
     let joins_0_2: fn(u32, u32) -> bool = |before, s_idx| (before, s_idx) == (0, 2);
     assert_eq!(group_of(&other, joins_0_2).subject_order, vec![0, 2, 1]);
     // No ids (a search): the subjects' `rejoins` decide.

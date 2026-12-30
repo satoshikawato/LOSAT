@@ -1733,9 +1733,9 @@ impl LoaderRun {
         self.reads_noted.set(false);
     }
 
-    /// Whether the object begun last is the run's first, whose query Bioseqs' records lie in
-    /// memory in the order NCBI's process made them (`relation::RecordPlaces`).
-    fn first_object(&self) -> bool {
+    /// Whether the object begun last is the run's first, where the first of unlike records of one id
+    /// counts (`own_record::OwnRecords`).
+    pub(super) fn first_object(&self) -> bool {
         self.objects.get() <= 1
     }
 

@@ -250,11 +250,11 @@ fn lost(id: &ParsedSeqId) -> anyhow::Error {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:405-468
-/// Refuses an object without a database, before its first byte, where a hit's record under a shared
-/// id is not the sequence aligned: the identical letters of the two records along the Seq-align are
-/// not the archive's count (`num_ident`); else which subject ids are of one hit. A letter that a search replaces, or an ambiguous one, may
-/// count or not. A row whose id is not shared reads no letter; a Seq-align without a count, or
-/// that the formats cannot read, is left to them.
+/// Which subject ids of an object without a database are of one hit. Before its first byte, a hit
+/// whose record under a shared id is not the sequence aligned is refused: the identical letters of
+/// the two records along the Seq-align are not the archive's count (`num_ident`). A letter that a
+/// search replaces, or an ambiguous one, may count or not. A row whose id is not shared reads no
+/// letter; a Seq-align without a count, or that the formats cannot read, is left to them.
 pub(super) fn prove(
     request: &Request,
     sets: &[Range<usize>],

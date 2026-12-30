@@ -1066,7 +1066,13 @@ impl<'r, 'o> Run<'r, 'o> {
         let alignments = search.results.alignments();
         let hit_ids = match database {
             Some(_) => HitIds::default(),
-            None => self.prove(request, &sets, &alignments, search_options)?,
+            None => own_hits(
+                request,
+                &sets,
+                &alignments,
+                search_options,
+                (self.formatter_options.as_ref(), &self.loaders),
+            )?,
         };
         let iteration = Self::iteration(self.psi_step, search_options.program);
         let args = super::structured::ObjectArgs {
@@ -1124,24 +1130,6 @@ impl<'r, 'o> Run<'r, 'o> {
         } else {
             Ok(None)
         }
-    }
-
-    /// `own_record::prove` of an object without a database.
-    fn prove(
-        &self,
-        request: &Request,
-        sets: &[std::ops::Range<usize>],
-        alignments: &[V<'_>],
-        options: &BuiltOptions,
-    ) -> anyhow::Result<HitIds> {
-        let ungapped = (self.formatter_options.as_ref()).is_some_and(|options| !options.gapped);
-        super::own_record::prove(
-            request,
-            sets,
-            alignments,
-            (ungapped, self.loaders.first_object()),
-            &super::tabular::genetic_codes(options),
-        )
     }
 
     /// The stored messages as `LoadFromArchive` posts them at the diagnostic level `Warning`:
@@ -1276,6 +1264,16 @@ impl<'r, 'o> Run<'r, 'o> {
                 .matrix_name = Some(matrix);
         }
         if formatting.choice.number == output_format::ARCHIVE_FORMAT {
+            // The queries that are locations are looked up (`archive_out::located_endpoint`).
+            if database.is_none() && request.queries.seq_locs().next().is_some() {
+                let sets = search
+                    .results
+                    .alignment_sets(&request.queries)
+                    .map_err(stop_error)?;
+                let alignments = search.results.alignments();
+                let of_run = (self.formatter_options.as_ref(), &self.loaders);
+                own_hits(request, &sets, &alignments, search_options, of_run)?;
+            }
             let name = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
                 &search,
@@ -1329,9 +1327,13 @@ impl<'r, 'o> Run<'r, 'o> {
         let alignments = search.results.alignments();
         let hit_ids = match database {
             Some(_) => HitIds::default(),
-            None if structured || reported => {
-                self.prove(request, &sets, &alignments, search_options)?
-            }
+            None if structured || reported => own_hits(
+                request,
+                &sets,
+                &alignments,
+                search_options,
+                (self.formatter_options.as_ref(), &self.loaders),
+            )?,
             None => super::own_record::hit_ids(request, &alignments, self.loaders.first_object()),
         };
         let iteration = Self::iteration(self.psi_step, search_options.program);
@@ -1758,6 +1760,24 @@ pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(
 ) -> Result<Vec<A>, Stop> {
     let kept = prune_seqalign_len(set, number, hit_ids, |_, _| {})?;
     Ok(set[..kept].to_vec())
+}
+
+/// `own_record::prove` of an object without a database.
+fn own_hits(
+    request: &Request,
+    sets: &[std::ops::Range<usize>],
+    alignments: &[V<'_>],
+    options: &BuiltOptions,
+    (formatter, loaders): (Option<&FormatterOptions>, &super::tabular::LoaderRun),
+) -> anyhow::Result<HitIds> {
+    let ungapped = formatter.is_some_and(|options| !options.gapped);
+    super::own_record::prove(
+        request,
+        sets,
+        alignments,
+        (ungapped, loaders.first_object()),
+        &super::tabular::genetic_codes(options),
+    )
 }
 
 /// `prune_seqalign` as the number of Seq-aligns it keeps (the first ones of `set`), each of which

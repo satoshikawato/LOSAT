@@ -13,6 +13,7 @@ use crate::report::serial::asn_types::read::read_document;
 use crate::report::serial::asn_types::table::named;
 use crate::report::serial::asn_types::Value;
 use crate::report::serial::seqalign::write_document;
+use crate::seqid::defline_set::{compare, Sic};
 
 #[path = "../../tests/windows_text_mode_support/mod.rs"]
 mod windows_text_mode_support;

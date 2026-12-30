@@ -115,3 +115,39 @@ fn the_count_takes_ambiguous_letters_either_way() {
     // A record that is shorter than the alignment is not the aligned one.
     assert!(count("MKVL", "AM").is_none_or(|(_, high)| high < 3));
 }
+
+#[test]
+fn ids_that_match_are_one_hit_where_they_name_one_record() {
+    let align = |subject: &str| {
+        let text = format!(
+            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ {B}, \
+             {subject} }}, starts {{ 0, 0 }}, lens {{ 2 }} }} }}"
+        );
+        read(&text, named::SEQ_ALIGN)
+    };
+    let aligns = [align(A), align(A1)];
+    let aligns: Vec<V<'_>> = (aligns.iter())
+        .map(|align| V::new(named::SEQ_ALIGN, align))
+        .collect();
+    let ids: Vec<&ParsedSeqId> = iter_set(&aligns, false)
+        .map(|align| align.seq_id(1).unwrap())
+        .collect();
+    let one_hit = |subjects: &[(&str, &str)]| {
+        let (queries, subjects) = (set(&[(B, "MK")]), set(subjects));
+        let queries = bioseqs(&queries).into_iter().map(Some).collect();
+        let records = OwnRecords::new(queries, bioseqs(&subjects), true);
+        let hit_ids = HitIds::of(&records, &aligns);
+        let same = hit_ids.same(ids[0], ids[1]);
+        assert_eq!(hit_ids.same(ids[1], ids[0]), same);
+        // The ids are held only where they do not tell.
+        assert_eq!(hit_ids.tell(), same);
+        same
+    };
+    let both = &format!("{A}, {A1}");
+    assert!(!one_hit(&[(A, "MK"), (A1, "MKV")]));
+    assert!(!one_hit(&[(A, "MK"), (A1, "MK")]));
+    assert!(one_hit(&[(both, "MK")]));
+    assert!(one_hit(&[(both, "MK"), (both, "MK")]));
+    // With a database no record is held here: the ids tell.
+    assert!(HitIds::default().same(ids[0], ids[1]));
+}

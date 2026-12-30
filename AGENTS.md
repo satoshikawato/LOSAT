@@ -228,6 +228,7 @@ authoritative, current guidance for agent behavior in LOSAT.
        (the Owner's decisions of 2026-11-15 on `taxdb.btd` and of 2026-12-01 on index files,
        `PD-LOSAT-NCBI-DEFECTS` exception 14, stand).
      - A file that NCBI's or LOSAT's own programs write is not damaged, however unusual it is.
+     - `blastdbcheck`, whose work is to report damage, goes on writing NCBI's report of it.
      - Output that is silently wrong, a panic and a hang stay defects. End them with an error.
      - No new code copies NCBI on a damaged file. Code kept only for that is taken out in small pull
        requests of its own, where that removes code; until then what LOSAT does today stands. Open no

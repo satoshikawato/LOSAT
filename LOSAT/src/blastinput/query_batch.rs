@@ -2802,8 +2802,10 @@ pub(crate) fn repeat_counted_input(
 /// earlier batch and only a scope that spans the run (`-subject`, outfmt 5) meets them; but with
 /// `-phi_pattern` and one round (`PsiblastPhi::Local`) a batch holds the queries without letters
 /// before its query too, which may repeat each other. NCBI BLAST+ 2.17.0 searches a query read
-/// within its earlier record's letters, and crashes (SIGSEGV; exit 3 with `-phi_pattern`) where
-/// one reads past their end (probe 4 of line RG-KB item 7d), whose batch stays refused.
+/// within its earlier record's letters, and crashes (SIGSEGV) where one reads past their end
+/// (probe 4 of line RG-KB item 7d); with `-phi_pattern` it ends there with exit 3, or, where the
+/// earlier record has no letters, reports hits without the query's letters. That batch stays
+/// refused.
 /// DELTABLAST goes on to its PSSM engine, which fails a batch at its first query read past its
 /// earlier record's end (`read_deltablast_query_batches`).
 fn follows_repeats(program: &str, repeats: &[(usize, RepeatQuery)]) -> bool {

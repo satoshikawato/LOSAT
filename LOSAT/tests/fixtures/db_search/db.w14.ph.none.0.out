@@ -1,0 +1,63 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: protein slice of a shrimp virus proteome
+           35 sequences; 14,391 total letters
+
+
+q1 a: Sequence contains no data 
+Results from round 1
+
+
+Query= q1 a
+
+Length=0
+1 occurrence(s) of pattern: 
+M-A-S-L at position(s) 1 of query sequence
+pattern probability=1.12419e-05
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT61857.1 innexin [Penaeus monodon majanivirus A]                    45.3    2e-14
+
+
+
+Significant alignments for pattern occurrence 1 at position 1
+
+>BDT61857.1 innexin [Penaeus monodon majanivirus A]
+Length=378
+
+ Score = 45.3 bits (127),  Expect = 2e-14
+ Identities = 0/30 (0%), Positives = 0/30 (0%), Gaps = 0/30 (0%)
+
+pattern      ****                          
+Query    1   ------------------------------  30
+                                           
+Sbjct    1   MASLGLLSTLRGILQGKRNADIENLISKLH  30
+
+
+
+
+
+
+Effective search space used: 0
+
+
+  Database: protein slice of a shrimp virus proteome
+    Posted date:  Oct 16, 2026  1:46 AM
+  Number of letters in database: 14,391
+  Number of sequences in database:  35
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

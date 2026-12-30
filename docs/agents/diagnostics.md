@@ -7942,9 +7942,10 @@ Scheduling (each value computed by one thread with the original function; order 
   against f16bdf0d70; every report the same bytes): 30 sequences of 1.5 to 3.1 Mb with one protein, `-db`, at 1 / 4 /
   16 threads wall -16 / -17 / -16 %, max RSS -18 / -49 / -67 % (18 / 31 / 84 MiB before); the same as `-subject` wall
   -0.2 / -0.7 / -3.8 %, max RSS -3 / -32 / -56 %; 12 E. coli sequences of 0.8 to 3.1 Mb `-db` wall -13 / -11 / -9 %,
-  max RSS -11 / -42 / -47 %; with 20 proteins wall -0.5 to -2.1 % on both sets. **Where it does not hold:** at one
-  thread with 20 proteins the max RSS rose 0.5 MiB (17.5 MiB before) on 60 sequences of 480 to 800 kb and 0.6 MiB
-  (19.7 before) on 16 long sequences followed by 57,775 cDNAs, with the same time; one sequence of 1.0 or 1.6 Mb took
+  max RSS -11 / -42 / -47 %; with 20 proteins wall -0.5 to -2.1 % on both sets. At one
+  thread with 20 proteins `/usr/bin/time` gave 0.5 MiB more max RSS on 60 sequences of 480 to 800 kb and 0.6 MiB more on 16 long
+  sequences followed by 57,775 cDNAs, but that kernel counts in steps of about 1 MiB: the exact peaks (page tables read at every
+  system call, 12 and 9 rounds) were +0.02 MiB (standard error 0.06) of 18.3 and -0.58 (0.07) of 20.8. **Where it does not hold:** one sequence of 1.0 or 1.6 Mb took
   0.2 to 0.3 % more instructions and 1 to 4 % less time. A lower bound was measured and not taken: from 393, 196, 98 or
   49 kb on, sequences of 60 to 460 kb took 1 to 4 % more time at one thread, since each strand reads the packed
   bytes again, and with no bound the 57,775 cDNAs took 4.2 times the time at 16 threads.

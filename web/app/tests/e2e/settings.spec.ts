@@ -279,7 +279,9 @@ test('Edit Search asks before it replaces a query or a subject that was not sear
     'The query (1 pasted sequence) and the subject (my proteins.faa) in the form have not been searched. This cannot be undone.',
   ] as const;
   await pickRun(page, 1);
-  await edit.click();
+  // By the keyboard, so that the button has the focus to get back: WebKit on macOS gives it to no button that is clicked.
+  await edit.focus();
+  await page.keyboard.press('Enter');
   await asks(page, ...question);
   await look(page, 'question', 'replace-input-dialog', '[data-testid="replace-input-dialog"]');
   await page.getByTestId('replace-input-cancel').click();

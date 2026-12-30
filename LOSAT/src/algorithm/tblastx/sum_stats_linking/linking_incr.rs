@@ -198,6 +198,7 @@ use crate::stats::sum_statistics::{
 };
 
 use super::params::LinkHspCutoffs;
+use crate::utils::x_block::{x_words, XBlock, XRoom};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:465-467
 // The same expressions over the default gap_size and overlap_size of HSP linking.
@@ -221,17 +222,23 @@ fn stats_enabled() -> bool {
 /// Flat maximum tree over the stable post-sort list indices, one channel per
 /// ordering method, with keys (`LinkKey`) and an update that stops at the
 /// first unchanged parent. `K::default()` is "no entry".
-struct MaxTree<K> {
+/// A tree of `n` leaves is `2 n` nodes: the leaves at `n..2 n`, the parent of `i` at `i / 2`, so
+/// every leaf is below node 1 for any `n >= 1`.
+struct MaxTree<'b, K> {
     cap: usize,
-    nodes: Vec<[K; 2]>,
+    nodes: &'b mut [[K; 2]],
 }
 
-impl<K: Copy + Ord + Default> MaxTree<K> {
-    fn new(n: usize) -> Self {
-        let cap = n.max(1).next_power_of_two();
+impl<'b, K: Copy + Ord + Default> MaxTree<'b, K> {
+    /// The words of the group's block that the tree of `n` leaves takes.
+    const fn words(n: usize) -> usize {
+        x_words::<[K; 2]>(2 * n)
+    }
+
+    fn new(n: usize, room: &mut XRoom<'b>) -> Self {
         Self {
-            cap,
-            nodes: vec![[K::default(); 2]; cap * 2],
+            cap: n,
+            nodes: room.array(2 * n, |_| [K::default(); 2]),
         }
     }
 
@@ -242,8 +249,11 @@ impl<K: Copy + Ord + Default> MaxTree<K> {
 
     #[inline]
     fn set(&mut self, i: usize, v: [K; 2]) {
+        let nodes = &mut *self.nodes;
         let leaf = self.cap + i;
-        self.nodes[leaf] = v;
+        nodes[leaf] = v;
+        // `m` is the value of node `pos`, so a parent is the maximum of `m` and of the other child,
+        // `pos ^ 1`.
         // On wasm32 (LOSAT Web) each channel walks up on its own, which leaves the same tree (a
         // parent whose channel does not change leaves its ancestors' channel unchanged). Walking
         // both channels at once, LLVM made the two maxima of `u64` keys one 64x2 vector, which needs
@@ -252,27 +262,28 @@ impl<K: Copy + Ord + Default> MaxTree<K> {
         #[cfg(target_arch = "wasm32")]
         for c in 0..2 {
             let mut pos = leaf;
+            let mut m = v[c];
             while pos > 1 {
+                m = m.max(nodes[pos ^ 1][c]);
                 pos >>= 1;
-                let m = self.nodes[pos * 2][c].max(self.nodes[pos * 2 + 1][c]);
-                if self.nodes[pos][c] == m {
+                if nodes[pos][c] == m {
                     break;
                 }
-                self.nodes[pos][c] = m;
+                nodes[pos][c] = m;
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let mut pos = leaf;
+            let mut m = v;
             while pos > 1 {
+                let other = nodes[pos ^ 1];
+                m = [m[0].max(other[0]), m[1].max(other[1])];
                 pos >>= 1;
-                let l = self.nodes[pos * 2];
-                let r = self.nodes[pos * 2 + 1];
-                let m = [l[0].max(r[0]), l[1].max(r[1])];
-                if self.nodes[pos] == m {
+                if nodes[pos] == m {
                     break;
                 }
-                self.nodes[pos] = m;
+                nodes[pos] = m;
             }
         }
     }
@@ -461,18 +472,18 @@ impl IncrStats {
 // find the HSPs that selected a given HSP.
 /// For one ordering method, the HSPs whose link is a given HSP, as
 /// intrusive doubly linked lists.
-struct Children {
-    first: Vec<u32>,
-    next: Vec<u32>,
-    prev: Vec<u32>,
+struct Children<'b> {
+    first: &'b mut [u32],
+    next: &'b mut [u32],
+    prev: &'b mut [u32],
 }
 
-impl Children {
-    fn new(n: usize) -> Self {
+impl<'b> Children<'b> {
+    fn new(n: usize, room: &mut XRoom<'b>) -> Self {
         Self {
-            first: vec![NONE; n],
-            next: vec![NONE; n],
-            prev: vec![NONE; n],
+            first: room.array(n, |_| NONE),
+            next: room.array(n, |_| NONE),
+            prev: room.array(n, |_| NONE),
         }
     }
 
@@ -808,63 +819,78 @@ fn link_group<'g, K: LinkKey>(
     let gap_prob = cutoffs.gap_prob;
     let ignore_small_gaps = cutoffs.ignore_small_gaps();
 
+    // No NCBI counterpart: the group's arrays lie in one block (`XBlock`), cut in the order below;
+    // the arrays that are done before the rounds use the room of the trees, which are cut last.
+    let above = |cutoff: i32| {
+        group_hits
+            .iter()
+            .filter(|hit| hit.raw_score > cutoff)
+            .count()
+    };
+    let in_grid = if ignore_small_gaps { 0 } else { above(c[0]) };
+    let in_sweep = above(c[1]);
+    let mut block = XBlock::new(
+        // Per HSP: score, qo, so, qe, se, indeg; sl, lk, sum, xsum; num; link, next_active,
+        // prev_active, children, rr, kq; alive, queued, sum_changed, leaf_dirty.
+        6 * x_words::<i32>(n)
+            + 6 * x_words::<f64>(n)
+            + 2 * x_words::<i16>(n)
+            + 12 * x_words::<u32>(n)
+            + 6 * x_words::<bool>(n)
+            + x_words::<u32>(in_grid)
+            + 2 * x_words::<u32>(in_sweep)
+            + x_words::<K>(in_sweep + 1)
+            + MaxTree::<K>::words(n),
+    );
+    let mut room = block.room();
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:545-550
     // The trimmed offsets, with the same expressions.
-    let mut score = Vec::with_capacity(n);
-    let mut qo = Vec::with_capacity(n);
-    let mut so = Vec::with_capacity(n);
-    let mut qe = Vec::with_capacity(n);
-    let mut se = Vec::with_capacity(n);
-    let mut sl = Vec::with_capacity(n);
-    let mut lk = Vec::with_capacity(n);
-    for hit in group_hits.iter() {
-        let q_off = hit.q_aa_start as i32;
-        let q_end = hit.q_aa_end as i32;
-        let s_off = hit.s_aa_start as i32;
-        let s_end = hit.s_aa_end as i32;
-        let qt = TRIM_SIZE.min((q_end - q_off) / 4);
-        let st = TRIM_SIZE.min((s_end - s_off) / 4);
-        score.push(hit.raw_score);
-        qo.push(q_off + qt);
-        so.push(s_off + st);
-        qe.push(q_end - qt);
-        se.push(s_end - st);
-        sl.push((hit.raw_score as f64) * query_contexts[hit.ctx_idx as usize].karlin_params.lambda);
-        lk.push(log_k_by_ctx[hit.ctx_idx as usize]);
-    }
+    let trim = |start: u32, end: u32| {
+        let (off, end) = (start as i32, end as i32);
+        let t = TRIM_SIZE.min((end - off) / 4);
+        (off + t, end - t)
+    };
+    let score = &*room.array(n, |i| group_hits[i].raw_score);
+    let qo = &*room.array(n, |i| {
+        trim(group_hits[i].q_aa_start, group_hits[i].q_aa_end).0
+    });
+    let so = &*room.array(n, |i| {
+        trim(group_hits[i].s_aa_start, group_hits[i].s_aa_end).0
+    });
+    let qe = &*room.array(n, |i| {
+        trim(group_hits[i].q_aa_start, group_hits[i].q_aa_end).1
+    });
+    let se = &*room.array(n, |i| {
+        trim(group_hits[i].s_aa_start, group_hits[i].s_aa_end).1
+    });
+    let sl = &*room.array(n, |i| {
+        let hit = &group_hits[i];
+        (hit.raw_score as f64) * query_contexts[hit.ctx_idx as usize].karlin_params.lambda
+    });
+    let lk = &*room.array(n, |i| log_k_by_ctx[group_hits[i].ctx_idx as usize]);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:750-757,764-766
     // The pass values of LinkHSPStruct (hsp_link.sum, num, xsum, link) per method, initialised to
     // the values of an HSP without a predecessor; `indeg` is linked_to.
-    let mut sum: [Vec<i64>; 2] = [
-        (0..n)
-            .map(|i| i64::from(score[i]) - i64::from(c[0]))
-            .collect(),
-        (0..n)
-            .map(|i| i64::from(score[i]) - i64::from(c[1]))
-            .collect(),
-    ];
-    let base_xsum: Vec<f64> = (0..n).map(|i| sl[i] - lk[i]).collect();
-    let mut xsum: [Vec<f64>; 2] = [base_xsum.clone(), base_xsum];
-    let mut num: [Vec<i16>; 2] = [vec![1; n], vec![1; n]];
-    let mut link: [Vec<u32>; 2] = [vec![NONE; n], vec![NONE; n]];
-    let mut indeg: Vec<i32> = vec![0; n];
-    let mut alive: Vec<bool> = vec![true; n];
-    let mut next_active: Vec<u32> = (0..n)
-        .map(|i| if i + 1 < n { (i + 1) as u32 } else { NONE })
-        .collect();
-    let mut prev_active: Vec<u32> = (0..n)
-        .map(|i| if i > 0 { (i - 1) as u32 } else { NONE })
-        .collect();
+    let mut sum = c.map(|c| room.array(n, |i| i64::from(score[i]) - i64::from(c)));
+    let mut xsum = [(); 2].map(|()| room.array(n, |i| sl[i] - lk[i]));
+    let mut num = [(); 2].map(|()| room.array(n, |_| 1i16));
+    let mut link = [(); 2].map(|()| room.array(n, |_| NONE));
+    let indeg = room.array(n, |_| 0i32);
+    let alive = room.array(n, |_| true);
+    let next_active = room.array(n, |i| if i + 1 < n { (i + 1) as u32 } else { NONE });
+    let prev_active = room.array(n, |i| if i > 0 { (i - 1) as u32 } else { NONE });
     let mut active_head: u32 = 0;
-    let mut children = [Children::new(n), Children::new(n)];
-    // Per pass: queued for a method, sum changed in this pass, leaf to write.
-    let mut queued: [Vec<bool>; 2] = [vec![false; n], vec![false; n]];
-    let mut sum_changed: [Vec<bool>; 2] = [vec![false; n], vec![false; n]];
+    let mut children = [(); 2].map(|()| Children::new(n, &mut room));
+    // Per pass: queued for a method, sum changed in this pass, leaf to write. The lists are of the
+    // passes after the first, which visits every HSP and writes every leaf.
+    let mut queued = [(); 2].map(|()| room.array(n, |_| false));
+    let mut sum_changed = [(); 2].map(|()| room.array(n, |_| false));
     let mut sum_changed_list: Vec<(u8, u32)> = Vec::new();
-    let mut leaf_dirty: Vec<bool> = vec![false; n];
+    let leaf_dirty = room.array(n, |_| false);
     let mut leaf_list: Vec<u32> = Vec::new();
-    let mut seeds: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
+    let mut seeds: Vec<u32> = Vec::new();
     let mut addback_hsps: Vec<u32> = Vec::new();
     let mut removed: Vec<u32> = Vec::new();
     let mut heap: BinaryHeap<Reverse<u32>> = BinaryHeap::new();
@@ -878,23 +904,23 @@ fn link_group<'g, K: LinkKey>(
         (((q.div_euclid(w)) as u32 as u64) << 32) | ((s.div_euclid(w)) as u32 as u64)
     };
     let mut grid_index: FxHashMap<u64, (u32, u32)> = FxHashMap::default();
-    let mut grid_items: Vec<u32> = Vec::new();
+    let grid_items = room.array(in_grid, |_| 0u32);
     if !ignore_small_gaps {
-        let mut cells: Vec<(u64, u32)> = (0..n)
-            .filter(|&i| score[i] > c[0])
-            .map(|i| (cell_of(qo[i], so[i]), i as u32))
-            .collect();
+        let mut scratch = room.scratch();
+        let mut eligible = (0..n).filter(|&i| score[i] > c[0]);
+        let cells = scratch.array(in_grid, |_| {
+            let i = eligible.next().expect("in_grid HSPs above the cutoff");
+            (cell_of(qo[i], so[i]), i as u32)
+        });
         cells.sort_unstable();
-        grid_items.reserve(cells.len());
+        grid_index.reserve(cells.chunk_by(|a, b| a.0 == b.0).count());
         let mut start = 0usize;
-        while start < cells.len() {
-            let cell = cells[start].0;
-            let mut end = start;
-            while end < cells.len() && cells[end].0 == cell {
-                grid_items.push(cells[end].1);
-                end += 1;
+        for cell in cells.chunk_by(|a, b| a.0 == b.0) {
+            let end = start + cell.len();
+            for (item, &(_, i)) in grid_items[start..end].iter_mut().zip(cell) {
+                *item = i;
             }
-            grid_index.insert(cell, (start as u32, end as u32));
+            grid_index.insert(cell[0].0, (start as u32, end as u32));
             start = end;
         }
     }
@@ -902,30 +928,41 @@ fn link_group<'g, K: LinkKey>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:827-861
     // The structures of the index-1 scan: the orders, ranks and Fenwick tree of the sweep (module
     // documentation, "Index 1"), over the HSPs with score > cutoff[1].
-    let elig1: Vec<u32> = (0..n)
-        .filter(|&i| score[i] > c[1])
-        .map(|i| i as u32)
-        .collect();
-    let mut qorder: Vec<u32> = elig1.clone();
+    let mut eligible = (0..n).filter(|&i| score[i] > c[1]);
+    let qorder = room.array(in_sweep, |_| {
+        eligible.next().expect("in_sweep HSPs above the cutoff") as u32
+    });
+    let iorder = room.array(in_sweep, |k| qorder[k]);
     qorder.sort_unstable_by(|&a, &b| qe[b as usize].cmp(&qe[a as usize]).then_with(|| a.cmp(&b)));
-    let mut iorder: Vec<u32> = elig1.clone();
     iorder.sort_unstable_by(|&a, &b| qo[b as usize].cmp(&qo[a as usize]).then_with(|| a.cmp(&b)));
-    let mut so_vals: Vec<i32> = elig1.iter().map(|&i| so[i as usize]).collect();
-    so_vals.sort_unstable();
-    so_vals.dedup();
-    let msz = so_vals.len();
-    let mut rr: Vec<u32> = vec![0; n];
-    let mut kq: Vec<u32> = vec![0; n];
-    for &i in elig1.iter() {
-        let i = i as usize;
-        let rank = so_vals.partition_point(|&v| v < so[i]);
-        rr[i] = (msz - rank) as u32;
-        let le = so_vals.partition_point(|&v| v <= se[i]);
-        kq[i] = (msz - le) as u32;
-    }
-    let mut fen: Vec<K> = vec![K::default(); msz + 1];
+    // The remaining HSPs of the two orders, at their start.
+    let mut q_left = in_sweep;
+    let mut i_left = in_sweep;
+    let rr = room.array(n, |_| 0u32);
+    let kq = room.array(n, |_| 0u32);
+    let msz = {
+        let so_vals = room.scratch().array(in_sweep, |k| so[qorder[k] as usize]);
+        so_vals.sort_unstable();
+        let mut msz = 0usize;
+        for k in 0..so_vals.len() {
+            if k == 0 || so_vals[k] != so_vals[msz - 1] {
+                so_vals[msz] = so_vals[k];
+                msz += 1;
+            }
+        }
+        let so_vals = &so_vals[..msz];
+        for &i in qorder.iter() {
+            let i = i as usize;
+            let rank = so_vals.partition_point(|&v| v < so[i]);
+            rr[i] = (msz - rank) as u32;
+            let le = so_vals.partition_point(|&v| v <= se[i]);
+            kq[i] = (msz - le) as u32;
+        }
+        msz
+    };
+    let fen = room.array(msz + 1, |_| K::default());
 
-    let mut tree = MaxTree::<K>::new(n);
+    let mut tree = MaxTree::<K>::new(n, &mut room);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:584-589
     // The rounds, one call of `LinkRounds::round` each (its own function on wasm32 only).
@@ -938,7 +975,6 @@ fn link_group<'g, K: LinkKey>(
             c,
             gap_prob,
             ignore_small_gaps,
-            msz,
             w,
             eff_query_len,
             eff_subject_len,
@@ -947,38 +983,40 @@ fn link_group<'g, K: LinkKey>(
             options,
             group_hits: &mut *group_hits,
             stats: &mut stats,
-            score: &score,
-            qo: &qo,
-            so: &so,
-            qe: &qe,
-            se: &se,
-            sl: &sl,
-            lk: &lk,
+            score,
+            qo,
+            so,
+            qe,
+            se,
+            sl,
+            lk,
             sum: &mut sum,
             xsum: &mut xsum,
             num: &mut num,
             link: &mut link,
-            indeg: &mut indeg,
-            alive: &mut alive,
-            next_active: &mut next_active,
-            prev_active: &mut prev_active,
+            indeg: &mut *indeg,
+            alive: &mut *alive,
+            next_active: &mut *next_active,
+            prev_active: &mut *prev_active,
             children: &mut children,
             queued: &mut queued,
             sum_changed: &mut sum_changed,
             sum_changed_list: &mut sum_changed_list,
-            leaf_dirty: &mut leaf_dirty,
+            leaf_dirty: &mut *leaf_dirty,
             leaf_list: &mut leaf_list,
             seeds: &mut seeds,
             addback_hsps: &mut addback_hsps,
             removed: &mut removed,
             heap: &mut heap,
             grid_index: &grid_index,
-            grid_items: &grid_items,
-            qorder: &mut qorder,
-            iorder: &mut iorder,
-            rr: &rr,
-            kq: &kq,
-            fen: &mut fen,
+            grid_items: &*grid_items,
+            qorder: &mut *qorder,
+            iorder: &mut *iorder,
+            q_left: &mut q_left,
+            i_left: &mut i_left,
+            rr: &*rr,
+            kq: &*kq,
+            fen: &mut *fen,
             tree: &mut tree,
             remaining: &mut remaining,
             first_pass: &mut first_pass,
@@ -1002,13 +1040,12 @@ fn link_group<'g, K: LinkKey>(
 // `round` is inlined into the loop, which it was the body of.
 /// One round's view of a group: its read-only values, and references to the pass values and
 /// structures and to the loop's variables, which `link_group` owns.
-struct LinkRounds<'r, K> {
+struct LinkRounds<'r, 'b, K> {
     // Read-only values of the group.
     n: usize,
     c: [i32; 2],
     gap_prob: f64,
     ignore_small_gaps: bool,
-    msz: usize,
     w: i32,
     eff_query_len: f64,
     eff_subject_len: f64,
@@ -1026,32 +1063,34 @@ struct LinkRounds<'r, K> {
     se: &'r [i32],
     sl: &'r [f64],
     lk: &'r [f64],
-    sum: &'r mut [Vec<i64>; 2],
-    xsum: &'r mut [Vec<f64>; 2],
-    num: &'r mut [Vec<i16>; 2],
-    link: &'r mut [Vec<u32>; 2],
-    indeg: &'r mut Vec<i32>,
-    alive: &'r mut Vec<bool>,
-    next_active: &'r mut Vec<u32>,
-    prev_active: &'r mut Vec<u32>,
-    children: &'r mut [Children; 2],
-    queued: &'r mut [Vec<bool>; 2],
-    sum_changed: &'r mut [Vec<bool>; 2],
+    sum: &'r mut [&'b mut [i64]; 2],
+    xsum: &'r mut [&'b mut [f64]; 2],
+    num: &'r mut [&'b mut [i16]; 2],
+    link: &'r mut [&'b mut [u32]; 2],
+    indeg: &'r mut [i32],
+    alive: &'r mut [bool],
+    next_active: &'r mut [u32],
+    prev_active: &'r mut [u32],
+    children: &'r mut [Children<'b>; 2],
+    queued: &'r mut [&'b mut [bool]; 2],
+    sum_changed: &'r mut [&'b mut [bool]; 2],
     sum_changed_list: &'r mut Vec<(u8, u32)>,
-    leaf_dirty: &'r mut Vec<bool>,
+    leaf_dirty: &'r mut [bool],
     leaf_list: &'r mut Vec<u32>,
-    seeds: &'r mut [Vec<u32>; 2],
+    seeds: &'r mut Vec<u32>,
     addback_hsps: &'r mut Vec<u32>,
     removed: &'r mut Vec<u32>,
     heap: &'r mut BinaryHeap<Reverse<u32>>,
     grid_index: &'r FxHashMap<u64, (u32, u32)>,
     grid_items: &'r [u32],
-    qorder: &'r mut Vec<u32>,
-    iorder: &'r mut Vec<u32>,
+    qorder: &'r mut [u32],
+    iorder: &'r mut [u32],
+    q_left: &'r mut usize,
+    i_left: &'r mut usize,
     rr: &'r [u32],
     kq: &'r [u32],
-    fen: &'r mut Vec<K>,
-    tree: &'r mut MaxTree<K>,
+    fen: &'r mut [K],
+    tree: &'r mut MaxTree<'b, K>,
     // The loop's variables: number_of_hsps, first_pass, path_changed and the head of the list of
     // remaining HSPs.
     remaining: &'r mut usize,
@@ -1060,7 +1099,7 @@ struct LinkRounds<'r, K> {
     active_head: &'r mut u32,
 }
 
-impl<K: LinkKey> LinkRounds<'_, K> {
+impl<K: LinkKey> LinkRounds<'_, '_, K> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:589-980
     // One round of the loop: the body of `link_group`'s loop statement for statement, on
     // link_group's locals through the fields of the same names (the loop's variables read at the
@@ -1076,7 +1115,6 @@ impl<K: LinkKey> LinkRounds<'_, K> {
             c,
             gap_prob,
             ignore_small_gaps,
-            msz,
             w,
             eff_query_len,
             eff_subject_len,
@@ -1114,6 +1152,8 @@ impl<K: LinkKey> LinkRounds<'_, K> {
             grid_items,
             qorder,
             iorder,
+            q_left,
+            i_left,
             rr,
             kq,
             fen,
@@ -1133,14 +1173,6 @@ impl<K: LinkKey> LinkRounds<'_, K> {
         // Inlined into link_group (other targets), the loop compiles to fewer instructions with
         // these slices and references than as the locals it was (callgrind: link_group -5 to -6 %
         // on TBLASTX at one thread).
-        let (indeg, alive, next_active, prev_active, leaf_dirty, fen) = (
-            &mut indeg[..],
-            &mut alive[..],
-            &mut next_active[..],
-            &mut prev_active[..],
-            &mut leaf_dirty[..],
-            &mut fen[..],
-        );
         let [sum0, sum1] = sum;
         let sum = [&mut sum0[..], &mut sum1[..]];
         let [xsum0, xsum1] = xsum;
@@ -1190,12 +1222,8 @@ impl<K: LinkKey> LinkRounds<'_, K> {
             // the previous pass are taken out, and the HSPs that selected them are computed again.
             if first_pass {
                 for m in usize::from(ignore_small_gaps)..2 {
-                    seeds[m].clear();
                     for i in 0..n {
-                        if score[i] > c[m] {
-                            queued[m][i] = true;
-                            seeds[m].push(i as u32);
-                        }
+                        queued[m][i] = score[i] > c[m];
                     }
                 }
             } else {
@@ -1216,7 +1244,9 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                             children[m].prev[cu] = NONE;
                             if alive[cu] && !queued[m][cu] {
                                 queued[m][cu] = true;
-                                seeds[m].push(ch);
+                                if m == 0 {
+                                    seeds.push(ch);
+                                }
                             }
                             ch = next;
                         }
@@ -1239,18 +1269,21 @@ impl<K: LinkKey> LinkRounds<'_, K> {
             for m in usize::from(ignore_small_gaps)..2 {
                 let sweep = m == 1;
                 if sweep {
-                    seeds[1].clear();
                     for f in fen.iter_mut() {
                         *f = K::default();
                     }
                 }
-                let ilen = iorder.len();
+                // The remaining HSPs of the orders as slices of their own length: the loops below then
+                // index them without bounds checks.
+                let qorder = &mut qorder[..*q_left];
+                let iorder = &mut iorder[..*i_left];
                 let mut p = 0usize;
                 let mut qw = 0usize;
                 let mut qi = 0usize;
+                let mut next0 = 0usize;
                 if !sweep {
                     heap.clear();
-                    heap.extend(seeds[m].drain(..).map(Reverse));
+                    heap.extend(seeds.drain(..).map(Reverse));
                 }
                 loop {
                     // The next HSP to visit: from the heap in list order, or the next remaining HSP of
@@ -1266,7 +1299,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                             qorder[qw] = i as u32;
                             qw += 1;
                             let h_qe = qe[i];
-                            while p < ilen {
+                            while p < iorder.len() {
                                 let j = iorder[p] as usize;
                                 if qo[j] <= h_qe {
                                     break;
@@ -1275,7 +1308,9 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                                 if alive[j] {
                                     let k = K::new(sum[1][j], j);
                                     let mut f = rr[j] as usize;
-                                    while f <= msz {
+                                    // `fen` ends at `msz`; its length as the limit is also the
+                                    // bounds check.
+                                    while f < fen.len() {
                                         if fen[f] >= k {
                                             break;
                                         }
@@ -1296,6 +1331,16 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                             break;
                         }
                         found as usize
+                    } else if first_pass {
+                        // Every HSP above the cutoff, in list order. An HSP selects one before it, so
+                        // no visit queues an HSP that this walk has passed.
+                        while next0 < n && !queued[0][next0] {
+                            next0 += 1;
+                        }
+                        if next0 == n {
+                            break;
+                        }
+                        next0
                     } else {
                         match heap.pop() {
                             Some(Reverse(x)) => x as usize,
@@ -1430,7 +1475,8 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                         num[m][x] = new_num;
                         xsum[m][x] = new_xsum;
                         link[m][x] = h_link;
-                        if sum_moved {
+                        // Only later passes read the changed sums, and the first writes every leaf.
+                        if sum_moved && !first_pass {
                             sum_changed[m][x] = true;
                             sum_changed_list.push((m as u8, x as u32));
                             if !leaf_dirty[x] {
@@ -1443,7 +1489,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                             let cu = ch as usize;
                             if alive[cu] && !queued[m][cu] {
                                 queued[m][cu] = true;
-                                if !sweep {
+                                if !sweep && !first_pass {
                                     heap.push(Reverse(ch));
                                 }
                             }
@@ -1452,8 +1498,16 @@ impl<K: LinkKey> LinkRounds<'_, K> {
                     }
                 }
                 if sweep {
-                    qorder.truncate(qw);
-                    iorder.retain(|&j| alive[j as usize]);
+                    *q_left = qw;
+                    let mut kept = 0usize;
+                    for k in 0..iorder.len() {
+                        let j = iorder[k];
+                        if alive[j as usize] {
+                            iorder[kept] = j;
+                            kept += 1;
+                        }
+                    }
+                    *i_left = kept;
                 }
             }
 
@@ -1513,7 +1567,7 @@ impl<K: LinkKey> LinkRounds<'_, K> {
         // Same statements. The add-back changes the stored sum, which is the leaf of the key tree.
         let mut prob = [f64::MAX, f64::MAX];
         // The value is clamped to the range of the key (module documentation, "Sums").
-        let addback = |tree: &mut MaxTree<K>, m: usize, bi: usize, stats: &mut IncrStats| {
+        let addback = |tree: &mut MaxTree<'_, K>, m: usize, bi: usize, stats: &mut IncrStats| {
             let mut v = tree.leaf(bi);
             let added = v[m]
                 .value()
@@ -1651,5 +1705,57 @@ impl<K: LinkKey> LinkRounds<'_, K> {
         *path_changed_at = path_changed;
         *active_head_at = active_head;
         true
+    }
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::{LinkKey, MaxTree};
+    use crate::utils::x_block::XBlock;
+
+    /// After every update, every inner node of a tree of `n` leaves is the maximum of its children
+    /// and the root the maximum of the leaves, for sizes that are powers of two and others.
+    fn every_node_is_the_maximum_of_its_children<K: LinkKey + std::fmt::Debug>() {
+        for n in 1..=33usize {
+            let mut block = XBlock::new(MaxTree::<K>::words(n));
+            let mut tree = MaxTree::<K>::new(n, &mut block.room());
+            let mut leaves = vec![[K::default(); 2]; n];
+            let mut state = n as u64;
+            for step in 0..6 * n {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                // The first round writes the leaves in list order, as the first pass does.
+                let i = if step < n {
+                    step
+                } else {
+                    (state >> 33) as usize % n
+                };
+                let key = |bits: u64| match bits % 5 {
+                    0 => K::default(),
+                    value => K::new(value as i64 - 3, i),
+                };
+                let v = [key(state >> 40), key(state >> 50)];
+                leaves[i] = v;
+                tree.set(i, v);
+                assert_eq!(tree.leaf(i), v);
+                for c in 0..2 {
+                    for pos in 1..n {
+                        let children = tree.nodes[2 * pos][c].max(tree.nodes[2 * pos + 1][c]);
+                        assert_eq!(tree.nodes[pos][c], children, "n {n} step {step} node {pos}");
+                    }
+                    assert_eq!(
+                        Some(tree.root()[c]),
+                        leaves.iter().map(|leaf| leaf[c]).max()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_tree_holds_the_maxima_for_every_size() {
+        every_node_is_the_maximum_of_its_children::<u64>();
+        every_node_is_the_maximum_of_its_children::<u128>();
     }
 }

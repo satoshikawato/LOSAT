@@ -426,6 +426,111 @@ fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1651-1688
+/// A sequence whose alignments run out of the decoded ranges (`LOSAT_X_BNTBRANGEPAD=16`) is traced
+/// again on the letters that its traceback can be given, not on the whole sequence, and is
+/// reported as from the whole sequence.
+#[test]
+fn a_second_traceback_holds_the_windows_and_not_the_sequence() {
+    let dir = temp_dir("again");
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut letters = |count: usize| -> String {
+        (0..count)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                char::from(b"ACGT"[(state >> 33) as usize % 4])
+            })
+            .collect()
+    };
+    let record = letters(400_000);
+    // Two hits far apart: exact cores with a mismatch every 12 letters on both sides, which the
+    // preliminary extension leaves early or late, and one gap.
+    let worn = |from: usize, to: usize| -> String {
+        record[from..to]
+            .char_indices()
+            .map(|(at, letter)| match (at % 12 == 7, letter) {
+                (false, letter) => letter,
+                (true, 'A') => 'C',
+                (true, _) => 'A',
+            })
+            .collect()
+    };
+    let hit = |at: usize| {
+        format!(
+            "{}{}{}{}",
+            worn(at - 400, at),
+            &record[at..at + 60],
+            &record[at + 63..at + 120],
+            worn(at + 120, at + 520)
+        )
+    };
+    let set = dir.join("set.fna");
+    std::fs::write(&set, format!(">s\n{record}\n")).unwrap();
+    let query = dir.join("query.fna");
+    std::fs::write(
+        &query,
+        format!(">a\n{}\n>b\n{}\n", hit(100_000), hit(300_000)),
+    )
+    .unwrap();
+    let db = dir.join("set");
+    let output = losat()
+        .args(["makeblastdb", "-dbtype", "nucl", "-in"])
+        .arg(&set)
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let mut again = 0;
+    for task in ["blastn", "blastn-short", "dc-megablast", "megablast"] {
+        let search = |vars: &[(&str, &str)]| {
+            let output = losat()
+                .envs(vars.iter().copied())
+                .args([
+                    "blastn",
+                    "-task",
+                    task,
+                    "-dust",
+                    "no",
+                    "-outfmt",
+                    "6 std btop",
+                ])
+                .arg("-query")
+                .arg(&query)
+                .arg("-db")
+                .arg(&db)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{task} {vars:?}: {output:?}");
+            (
+                String::from_utf8(output.stdout).unwrap(),
+                String::from_utf8(output.stderr).unwrap(),
+            )
+        };
+        let (whole, _) = search(&[("LOSAT_X_BNTBRANGE", "0")]);
+        assert!(whole.lines().count() >= 2, "{task}: {whole}");
+        let (ranged, log) = search(&[
+            ("LOSAT_X_BNTBRANGEMIN", "0"),
+            ("LOSAT_X_BNTBRANGEPAD", "16"),
+            ("LOSAT_X_BNTBRANGELOG", "1"),
+        ]);
+        assert_eq!(ranged, whole, "{task}");
+        let count = |name: &str| -> usize {
+            log.split([',', '\n'])
+                .find_map(|part| part.trim().rsplit_once(name))
+                .and_then(|(_, value)| value.trim().parse().ok())
+                .unwrap_or_else(|| panic!("{task}: no {name} in {log}"))
+        };
+        assert_eq!(count("traced again whole "), 0, "{task}: {log}");
+        assert!(count("held ") < 100_000, "{task}: {log}");
+        again += log.contains(" traced again 1,") as usize;
+    }
+    assert!(again > 0, "no task met a fence");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // blast_args.cpp:2364-2381: `-db` excludes `-subject` and `-subject_loc` (NCBI's argument
 // reader reports it, exit status 1); blast_app_util.hpp:185-203: a database that is not found is NCBI's
 // `LOSAT database error` (NCBI's `BLAST Database error`), exit status 2.

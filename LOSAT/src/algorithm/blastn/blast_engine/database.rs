@@ -2273,7 +2273,9 @@ where
 /// whole fetch's letters), its runs decoded once (`XListedLetters::x_blastna_ranges`) into a buffer
 /// that holds those ranges and the ranges of `windows` alone (`BasePieces`; `windows` gives, for the
 /// sequence's length, every range that the traceback of the kept HSPs can be given); when a
-/// traceback alignment meets a fence, the sequence is decoded whole and traced again from `kept`.
+/// traceback alignment meets a fence, the ranges of `windows` are decoded in full and the sequence
+/// is traced again from `kept` on them, and on the whole sequence only were a letter outside them
+/// asked for.
 /// Its slices have the whole sequence's letters, so the alignments that meet no fence are those of
 /// the whole sequence, and the lists traced at once give what they give in turn. A shorter
 /// sequence, or with `=0` every sequence that is not damaged, is decoded whole.
@@ -2391,13 +2393,24 @@ where
             crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", x_in_ranges);
         }
         if x_in_ranges {
-            let ranges = shared::x_partial_ranges(spans(kept), length);
-            let blastna = slices(&ranges, Some(&runs))?;
-            let traced = on_slices(scratch, &blastna, kept);
-            if x_tb_range_log() {
-                x_tb_range_count(length, &ranges, blastna.1.bases(), traced.is_none());
+            let mut in_ranges = |ranges: &[(usize, usize)],
+                                 again: bool|
+             -> Result<Option<Option<R>>> {
+                let blastna = slices(ranges, Some(&runs))?;
+                let traced = on_slices(scratch, &blastna, kept);
+                if x_tb_range_log() {
+                    x_tb_range_count(length, ranges, blastna.1.bases(), again, traced.is_none());
+                }
+                Ok(traced)
+            };
+            let mut traced = in_ranges(&shared::x_partial_ranges(spans(kept), length), false)?;
+            if traced.is_none() {
+                // An alignment met a fence. Every letter that the traceback of `kept` can be given
+                // is decoded, so that no alignment meets one: what NCBI's fetch of the whole
+                // sequence gives, without the letters that nothing reads.
+                let all = BasePieces::new(windows(kept, length), length).ranges();
+                traced = in_ranges(&all, true)?;
             }
-            drop(blastna);
             if let Some(result) = traced {
                 x_done_listed(stored);
                 return Ok(result.map(Traced::One));
@@ -2577,11 +2590,12 @@ fn x_blastna_whole(
     Ok(blastna)
 }
 
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): sequences decoded in ranges, those traced again whole, their
-/// bases, the bases of their ranges and those their buffers held (`x_tb_range_print_summary`),
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): sequences decoded in ranges, those traced again on all the
+/// letters that their traceback can be given, those traced again whole, their bases, and of each
+/// decode the bases of its ranges and those its buffer held (`x_tb_range_print_summary`),
 /// counted only where LOSAT_X_BNTBRANGELOG is `1` (`x_tb_range_log`).
-static X_TB_RANGE_COUNTS: [std::sync::atomic::AtomicU64; 5] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+static X_TB_RANGE_COUNTS: [std::sync::atomic::AtomicU64; 6] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 /// No NCBI counterpart: whether LOSAT_X_BNTBRANGELOG is `1` (read once): only then are the
 /// sequences of LOSAT_X_BNTBRANGE counted and their line printed.
@@ -2590,14 +2604,26 @@ fn x_tb_range_log() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOSAT_X_BNTBRANGELOG").is_some_and(|v| v == "1"))
 }
 
-fn x_tb_range_count(length: usize, ranges: &[(usize, usize)], held: usize, fenced: bool) {
+/// Counts one decode in `ranges` of a sequence of `length` bases, `again` the one after an
+/// alignment met a fence; `fenced`: the traceback on it met one.
+fn x_tb_range_count(
+    length: usize,
+    ranges: &[(usize, usize)],
+    held: usize,
+    again: bool,
+    fenced: bool,
+) {
     use std::sync::atomic::Ordering::Relaxed;
     let in_ranges: usize = ranges.iter().map(|range| range.1 - range.0).sum();
-    X_TB_RANGE_COUNTS[0].fetch_add(1, Relaxed);
-    X_TB_RANGE_COUNTS[1].fetch_add(u64::from(fenced), Relaxed);
-    X_TB_RANGE_COUNTS[2].fetch_add(length as u64, Relaxed);
-    X_TB_RANGE_COUNTS[3].fetch_add(in_ranges as u64, Relaxed);
-    X_TB_RANGE_COUNTS[4].fetch_add(held as u64, Relaxed);
+    if again {
+        X_TB_RANGE_COUNTS[1].fetch_add(1, Relaxed);
+        X_TB_RANGE_COUNTS[2].fetch_add(u64::from(fenced), Relaxed);
+    } else {
+        X_TB_RANGE_COUNTS[0].fetch_add(1, Relaxed);
+        X_TB_RANGE_COUNTS[3].fetch_add(length as u64, Relaxed);
+    }
+    X_TB_RANGE_COUNTS[4].fetch_add(in_ranges as u64, Relaxed);
+    X_TB_RANGE_COUNTS[5].fetch_add(held as u64, Relaxed);
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGELOG=1): one stderr line with the counts of LOSAT_X_BNTBRANGE.
@@ -2606,10 +2632,10 @@ pub(super) fn x_tb_range_print_summary() {
     if !x_tb_range_log() {
         return;
     }
-    let [ranged, fenced, bases, in_ranges, held] =
+    let [ranged, again, whole, bases, in_ranges, held] =
         X_TB_RANGE_COUNTS.each_ref().map(|c| c.load(Relaxed));
     crate::report::ostream::diag_line!(
-        "[X_BNTBRANGE] sequences in ranges {ranged}, traced again whole {fenced}, bases {bases}, in ranges {in_ranges}, held {held}"
+        "[X_BNTBRANGE] sequences in ranges {ranged}, traced again {again}, traced again whole {whole}, bases {bases}, in ranges {in_ranges}, held {held}"
     );
 }
 

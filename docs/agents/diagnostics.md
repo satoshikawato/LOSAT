@@ -2092,8 +2092,9 @@ Rebuilding less:
   every byte it gives, so there each thread of the traceback held a chromosome at one byte per base. The traceback kernels stop at a fence as NCBI's do; their
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also from the look-ahead helpers and the `LOSAT_X_QGROUPPAR`
-  tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` decodes the whole sequence and traces
-  it again from the same kept HSPs (NCBI refetches the whole sequence and traces the list again from its copy,
+  tasks), the traceback loop makes no HSP once it is marked, and `traceback_listed` decodes every letter of those
+  windows and traces the sequence again on them from the same kept HSPs; no fence lies in them, and were a letter
+  outside them asked for, the sequence would be traced once more on its whole decode (NCBI refetches the whole sequence and traces the list again from its copy,
   blast_traceback.c:307-310, 516-520, 1651-1688). An alignment that met no fence read only decoded bytes, which are the
   whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so values and order never
   change. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,
@@ -2111,7 +2112,7 @@ Rebuilding less:
   `LOSAT_X_BNTBRANGEMIN=<bases>` the shortest sequence decoded in ranges (0 = every sequence; default 1,048,576),
   `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
-  meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit (sequences in ranges, traced again whole, their bases,
+  meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit (sequences in ranges, traced again, traced again whole, their bases,
   the bases of their ranges, `held` the bases of the buffers they were decoded into). Tests: the unit tests of `database.rs` (NCBI's ranges; the decode in ranges against the
   whole decode on the `nucl_mv` fixture) and `seqdb/volume.rs` (the runs over ranges against the whole decode with
   shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures

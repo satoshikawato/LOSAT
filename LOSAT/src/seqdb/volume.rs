@@ -3323,6 +3323,11 @@ impl BasePieces {
         Self::new(vec![(0, length)], length)
     }
 
+    /// The bases `[from, to)` of each piece, in order.
+    pub fn ranges(&self) -> Vec<(usize, usize)> {
+        self.pieces.iter().map(|piece| (piece.0, piece.1)).collect()
+    }
+
     /// The number of bases that the pieces hold.
     pub fn bases(&self) -> usize {
         self.pieces

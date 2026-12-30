@@ -61,8 +61,8 @@ reported hang alone (`./fuzz.sh one`) before looking for its cause. The files of
 `/dev/shm/losat-fuzz-<process>`; the next start removes those of ended processes. `corpus/`,
 `artifacts/` and `target/` are not committed.
 
-With `LOSAT_FUZZ_COUNT=<file>` in the environment `seqdb_rps` adds a line to the file for each input: the
-fixture, then `not-opened`, `intact` (read as the intact files, no search), `high-scores` (no search),
+With `LOSAT_FUZZ_COUNT=<file>` in the environment `seqdb_rps` adds a line to the file for each input, and
+one for each intact fixture when a process starts: the fixture, then `not-opened`, `intact` (read as the intact files, no search), `high-scores` (no search),
 `refused` (the search ended with an error) or `reported`. `sort <file> | uniq -c` tells how many inputs
 reached the search in each.
 

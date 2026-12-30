@@ -309,6 +309,15 @@ describe.each([
     await expect(data.unchanged([revisionId])).rejects.toMatchObject(refused);
   });
 
+  it('is still to be read where it was empty, of which nothing was read for the run', async () => {
+    const data = service(blockBytes);
+    const file = new DiskFile('', 'q.fa');
+    const { revisionId } = await chosen(data, file);
+    file.now = OLD;
+    expect((await data.buildRunInput([revisionId])).filesUnread).toBe(true);
+    await expect(data.unchanged([revisionId])).rejects.toMatchObject(refused);
+  });
+
   it('is not read again when it is text that the page holds', async () => {
     const data = service(blockBytes);
     const file = new DiskFile(OLD, 'pasted.fa');

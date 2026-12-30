@@ -68,6 +68,7 @@ import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
+import { runTime } from '../../src/domain/run';
 import { filesWaiting } from '../../src/ui/run-phase';
 import { DiskFile } from './support/disk-file';
 import { servedHashing } from './support/hashing';
@@ -2930,6 +2931,38 @@ describe('a search of a file whose run input the page holds', () => {
     await waitFor(coordinator, runId!, 'completed');
     expect(view(runId!).result).toBeDefined();
     expect(file.streams).toBe(1);
+  });
+
+  it('leaves the wait for the reading out of its time, and says no more of it once it has ended', async () => {
+    const { engine, coordinator, press, view, read } = await searched();
+    const [runId] = await press();
+    await waitFor(coordinator, runId!, 'running');
+    engine.finish(runId!);
+    await vi.waitFor(() => expect(filesWaiting(view(runId!))).toBeDefined());
+    const states: string[] = [];
+    coordinator.state.subscribe(() => view(runId!).status === 'finalizing' && states.push(String(filesWaiting(view(runId!)))));
+    read();
+    await waitFor(coordinator, runId!, 'completed');
+    expect(states.at(-1)).toBe('undefined');
+    expect(view(runId!).record.fileWait).toMatchObject({ from: expect.any(Number), to: expect.any(Number) });
+    expect(runTime({ startedAt: 10, endedAt: 100, fileWait: { from: 20, to: 90 } })).toBe(20);
+    // The clock stands still meanwhile.
+    expect(runTime({ startedAt: 10, fileWait: { from: 20 } }, 70)).toBe(10);
+  });
+
+  it('is not ended by the stopped reading of a cancelled run', async () => {
+    const { engine, coordinator, press, view, read } = await searched();
+    const [first, second] = await press('>q\nACGT\n', '>q2\nACGA\n');
+    await waitFor(coordinator, first!, 'running');
+    (coordinator as unknown as { failActive(runId: string, error: Error): void }).failActive(second!, new Error('of another run'));
+    await tick();
+    await tick();
+    expect(view(first!).status).toBe('running');
+    coordinator.cancel(first!);
+    await waitFor(coordinator, second!, 'running');
+    engine.finish(second!);
+    read();
+    await waitFor(coordinator, second!, 'completed');
   });
 
   it('says nothing of the reading where that ends first', async () => {

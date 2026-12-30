@@ -1597,8 +1597,8 @@ export class Coordinator {
     this.fileChecks.set(runId, checks);
     ended.catch((error: Error) => {
       const view = this.find(runId);
-      // Not a run that ended meanwhile, which let the reading go (`releaseFiles`).
-      if (view === undefined || this.fileChecks.get(runId) !== checks) return;
+      if (view === undefined) return;
+      // Neither does anything to a run that ended meanwhile, which let the reading go (`releaseFiles`).
       if (!this.endQueued(runId, view, { status: 'failed', error: failureSentence(error) })) this.failActive(runId, error);
     });
   }

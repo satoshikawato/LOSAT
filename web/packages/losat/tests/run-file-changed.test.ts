@@ -138,6 +138,7 @@ describe.each<[string, (of: WasmEngine) => Promise<unknown>, object]>([
     const error = await failed(page, new RunFileChangedError('db/a.fa', { cause: new Error('I/O error') }));
     expect(error).toBeInstanceOf(RunFileChangedError);
     expect(error).toMatchObject(refusal);
+    expect((error as Error).cause).toMatchObject({ name: 'Error', message: 'I/O error' });
     expect(await call(page)).toMatchObject(good);
     expect(workers.map((worker) => worker.terminated)).toEqual([false]);
     expect(engine.made).toBe(1);

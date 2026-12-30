@@ -77,6 +77,8 @@ for (const name of ['s.fa', 's.fa.gz']) {
       await page.getByTestId('tab-search').click();
       await page.getByTestId('subject-source-0-make-db-button').click();
       await expect(page.getByTestId('subject-source-0-make-db-error'), edit).toHaveText(`Database not made: ${CHANGED(name)}`);
+      // Its run failed.
+      run += 1;
       await page.getByTestId('subject-source-0-remove').click();
     }
   });

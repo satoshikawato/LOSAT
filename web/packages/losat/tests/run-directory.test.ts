@@ -1670,6 +1670,25 @@ describe("a user's file that comes with the marks of its blocks", () => {
   const pageRead = (name: string, bytes: Uint8Array, blockBytes = BLOCK): DirectoryFile => ({ name, file: new Blob([bytes as BlobPart]), blocks: marksOf(bytes, blockBytes) });
   const changedAt = (bytes: Uint8Array, at: number) => bytes.map((byte, i) => (i === at ? byte ^ 1 : byte));
 
+  it('gives a block without a mark that of its first reading, which a later one is compared with', () => {
+    // Blocks larger than what a read keeps: the second read of the block goes to the browser again.
+    const size = 1024 * 1024;
+    const bytes = letters(3 * size);
+    const whole = pageRead('a.fa', bytes, size);
+    const file: DirectoryFile = { ...whole, blocks: { blockBytes: size, marks: [whole.blocks!.marks[0], undefined, undefined] } };
+    const disk = diskOf([[file, bytes]]);
+    const directory = new RunDirectory(undefined, disk.reader);
+    directory.open([file]);
+    const g = guest(directory);
+    const { fd } = g.open('a.fa');
+    expect(g.pread(fd, 10, BigInt(size)).errno).toBe(ERRNO.SUCCESS);
+    expect(directory.marks).toEqual(new Map([['a.fa', [whole.blocks!.marks[0], whole.blocks!.marks[1], undefined]]]));
+    g.pread(fd, 10, 0n);
+    disk.put(file, changedAt(bytes, size + 4000));
+    expect(g.pread(fd, 10, BigInt(size + 900_000)).errno).toBe(ERRNO.IO);
+    expect(directory.refused).toMatchObject({ fileName: 'a.fa' });
+  });
+
   /** What the browser gives now for each File: its bytes (or fewer), or the error of its read. */
   function diskOf(given: Array<[DirectoryFile, Uint8Array | DOMException]>) {
     const contents = new Map<Blob, Uint8Array>();
@@ -1751,6 +1770,8 @@ describe("a user's file that comes with the marks of its blocks", () => {
     const { refused } = directory;
     expect(refused).toBeInstanceOf(RunFileChangedError);
     expect(refused).toMatchObject({ name: 'RunFileChangedError', fileName: 'db/a.fa', message: 'The file db/a.fa is not as the page read it: it was changed, moved or deleted' });
+    // With the browser's reason, where it gave one.
+    expect(refused!.cause).toBe(now instanceof DOMException ? now : undefined);
     // Nothing of the failed read is kept, and a file that is as it was again gives its bytes; the run stays without a result.
     expect(g.pread(fd, 10, BigInt(offset)).errno).toBe(ERRNO.IO);
     disk.put(file, bytes);

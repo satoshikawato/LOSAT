@@ -1,6 +1,7 @@
 // Runs and "Make database" of files on a disk that does not answer, or that changed where only one reading tells it.
 import { expect, it, vi } from 'vitest';
 import { subjectForDatabase } from '../../src/application/draft';
+import { uncheckedFilesMessage } from '../../src/domain/chosen-file';
 import { InputMemoryError } from '../../src/ports/data';
 import { DiskFile } from './support/disk-file';
 import { runEnd } from './support/run-end';
@@ -75,4 +76,9 @@ it('a search keeps its results, and its record names the file, when the file can
   }
   // The text that was pasted is not read again.
   expect(file.streams).toBe(4);
+});
+
+it('names the files that could not be checked in one sentence', () => {
+  expect(uncheckedFilesMessage(['a.fa'])).toBe('The file a.fa could not be checked for changes.');
+  expect(uncheckedFilesMessage(['a.fa', 'b.fa', 'c.fa'])).toBe('The files a.fa, b.fa and c.fa could not be checked for changes.');
 });

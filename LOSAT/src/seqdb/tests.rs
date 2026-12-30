@@ -2943,6 +2943,34 @@ fn the_opening_of_a_file_records_the_file_that_it_opened() {
     assert!(files.changed());
 }
 
+// Each refusal of the system marks the record of a session's files, whose next call then opens the
+// database again: a file that does not open, one whose first byte is not read, and a later read,
+// also one that goes past the file's end to the end of its page.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_the_system_refuses_marks_the_record() {
+    use crate::utils::files_read::{enter, FilesRead};
+    let dir = temp_dir("files-refused");
+    let path = dir.join("name");
+    std::fs::write(&path, [7; 9000]).unwrap();
+    let files = std::sync::Arc::new(FilesRead::default());
+    let _run = enter(Some(files.clone()));
+    let marked = |refused: bool| {
+        assert!(refused && files.changed());
+        files.forget();
+    };
+    let opened = file::DbFile::open(&path).unwrap().zero_pad_last_page();
+    file::failing_ranges::fail(&path, 4096, 4100);
+    file::failing_ranges::fail(&path, 8990, 8995);
+    assert!(opened.read_range(0, 4096).is_ok() && opened.read_range(8995, 9005).is_ok());
+    assert!(!files.changed());
+    marked(opened.read_range(4090, 4100).is_err());
+    marked(opened.read_range(8980, 9005).is_err());
+    marked(file::DbFile::open_existing(&dir.join("none")).is_err());
+    file::refused_reads::refuse(&path, &dir);
+    marked(file::DbFile::open(&path).is_err());
+}
+
 #[test]
 fn x_check_range_gives_the_errors_of_read_range() {
     let dir = temp_dir("x-check-range");

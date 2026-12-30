@@ -124,3 +124,21 @@ fn the_search_path_is_that_of_the_first_look_up() {
     let _alone = enter(None);
     assert_eq!(search_environment(|| read("b")), read("b"));
 }
+
+/// A refusal changes the record of the thread's own run, whatever the files are, until that record
+/// is forgotten; the error stays the system's.
+#[test]
+fn a_file_that_the_system_refuses_is_a_change() {
+    let refuse = || {
+        let error = failed(io::Error::new(io::ErrorKind::PermissionDenied, "refused"));
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(error.to_string(), "refused");
+    };
+    let other = recorded(|| ());
+    let files = recorded(refuse);
+    refuse();
+    assert!(files.changed() && !other.changed());
+    assert!(files.names().iter().all(Vec::is_empty));
+    files.forget();
+    assert!(!files.changed());
+}

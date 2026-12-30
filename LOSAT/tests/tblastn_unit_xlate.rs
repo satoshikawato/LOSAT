@@ -65,7 +65,8 @@ fn inputs() -> &'static (PathBuf, PathBuf, [usize; 2]) {
         let (long, middle) = (copies(11), copies(3));
         assert!(long.len() / 3 + 2 >= 1 << 20, "{} bases", long.len());
         assert!(genome.len() < 786_429 && (786_429..3_145_722).contains(&middle.len()));
-        assert!(middle.len() / 4 + 1 + 100_000 / 4 + 1 <= 256 << 10);
+        let stored = |bases: usize| bases / 4 + 1;
+        assert!(stored(middle.len()) + stored(100_000) <= 256 << 10);
         let mut file = Vec::new();
         for (name, bases) in [
             ("long", &long[..]),

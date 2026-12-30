@@ -256,12 +256,28 @@ pub fn check_identity_compressed_lookup(
 ) -> anyhow::Result<()> {
     let matrix_name = matrix_name.as_ref();
     if compressed_lookup && matrix_name.eq_ignore_ascii_case(b"IDENTITY") {
-        anyhow::bail!(
-            "-matrix {} with the compressed lookup table (-word_size {word_size}), with which NCBI BLAST+'s {ncbi_program} crashes, is not supported by LOSAT's {program}",
-            String::from_utf8_lossy(matrix_name)
-        );
+        return Err(compressed_lookup_refusal(
+            matrix_name,
+            word_size,
+            ncbi_program,
+            program,
+        ));
     }
     Ok(())
+}
+
+/// The refusal of `check_identity_compressed_lookup`, also of another matrix without frequency
+/// ratios (`common::unknown_matrix::batch_error`).
+pub(crate) fn compressed_lookup_refusal(
+    matrix_name: &[u8],
+    word_size: i32,
+    ncbi_program: &str,
+    program: &str,
+) -> anyhow::Error {
+    anyhow::anyhow!(
+        "-matrix {} with the compressed lookup table (-word_size {word_size}), with which NCBI BLAST+'s {ncbi_program} crashes, is not supported by LOSAT's {program}",
+        String::from_utf8_lossy(matrix_name)
+    )
 }
 
 #[cfg(test)]

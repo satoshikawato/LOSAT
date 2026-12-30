@@ -230,8 +230,18 @@ pub struct PastScan {
     pub frame: Option<i8>,
     pub left: i64,
     pub right: i64,
-    /// The end of the range's chunk, for a range inside the sequence that ends past it.
-    pub chunk_end: Option<i64>,
+    /// The end of the range's chunk that it reads past, for a range inside the sequence.
+    pub past_chunk: Option<ChunkSide>,
+}
+
+/// The end of a chunk that a range of [`PastScan`] reads past, in the sequence's (or frame's)
+/// coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkSide {
+    /// The range starts before the chunk, which starts here.
+    Start(i64),
+    /// The range ends past the chunk, which ends here.
+    End(i64),
 }
 
 /// One chunk of a subject's hard ranges ([`HardSplitState::next_chunk`]).

@@ -109,6 +109,7 @@ use super::{
     link_hsp_group_ncbi, link_shadow_enabled, BufferPools, KarlinParams, LinkHspCutoffs,
     LinkingParams, QueryContext, UngappedHit,
 };
+use crate::utils::x_mapped::x_mapped_capacity;
 // Diagnostic (LOSAT_TIMING): the clock of the linking call (tblastx/x_link_timing.rs); the
 // linking reads nothing from it.
 use crate::algorithm::tblastx::x_link_timing::{KernelTimes, LinkLap, LinkStage};
@@ -419,6 +420,19 @@ where
     link_groups_as(hits, call, lap, use_legacy, fast_shadow)
 }
 
+// No NCBI counterpart: chooses only the capacity of the list.
+/// Gives `hits` the capacity `x_mapped_capacity` gives for its length: a long list stays mapped above
+/// glibc's largest threshold, so that its free gives it back and raises no threshold
+/// (`utils/x_mapped.rs`).
+fn x_fit_list(hits: &mut Vec<UngappedHit>) {
+    let capacity = x_mapped_capacity(hits.len(), std::mem::size_of::<UngappedHit>());
+    if hits.capacity() > capacity {
+        hits.shrink_to(capacity);
+    } else {
+        hits.reserve_exact(capacity - hits.len());
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:553-558
 // `link_groups` with the two variables that choose the literal port and size the scratch given
 // (`link_modes`; the tests run both ways, and a one-hit list with an HSP of length 0 or less asks
@@ -434,7 +448,7 @@ fn link_groups_as(
 ) -> (Vec<UngappedHit>, usize) {
     // The list may arrive with spare capacity (it was grown by `extend`); give it back first, so
     // the slices below and the replay at the end work on a list of exactly its length.
-    hits.shrink_to_fit();
+    x_fit_list(&mut hits);
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
     let starts = group_starts(&hits);
     let groups = group_slices(&mut hits, &starts);

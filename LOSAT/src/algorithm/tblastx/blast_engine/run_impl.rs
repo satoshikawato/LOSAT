@@ -5010,6 +5010,7 @@ fn read_batch_titles<'s>(
             }
             Ok(titled.loads)
         }
+        Err(error) if error.is::<crate::utils::stop::Stopped>() => Err(error),
         Err(error) => {
             use crate::blastinput::app::ErrorAfterBatchReports;
             match ErrorAfterBatchReports::after_seq_aligns(error, aligned())

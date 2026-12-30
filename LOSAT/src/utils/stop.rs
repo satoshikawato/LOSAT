@@ -207,10 +207,10 @@ thread_local! {
 
 /// The signal of the library call that this thread runs for; `None` without one.
 /// `utils::threading::with_search_pool` reads it once for each search, and the engine's code gets
-/// it from its pool (`SearchPool::stop`). The reads of a database that follow a search on the call's
-/// thread, without its pool, read it once each (`common::database::HeaderReader`, blastp's
-/// `x_read_shown`). A thread that the engine starts itself and that opens a
-/// pool enters its parent's first.
+/// it from its pool (`SearchPool::stop`). The reads of a database that follow a search, without its
+/// pool, read it once each, on a thread that has it (`common::database::HeaderReader`, blastp's
+/// `x_read_shown`). A thread that the engine starts itself and that opens a pool enters its
+/// parent's first.
 pub(crate) fn current() -> Option<StopSignal> {
     CURRENT.with(|current| current.borrow().clone())
 }

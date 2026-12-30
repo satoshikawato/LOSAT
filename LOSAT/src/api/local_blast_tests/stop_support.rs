@@ -203,7 +203,11 @@ pub(super) fn stop_everywhere(name: &str, search: &Search, case: &Case) -> Vec<&
     }
     if case.database.is_some() {
         let [[all, read]] = times_from_a_stop_at(search, case, "titles", ["titles"]);
-        assert!(read == 1 && all >= 1, "{name}: {read} of {all} titles");
+        let one = case.subject.len() == 1;
+        assert!(
+            read == 1 && (all > 1 || one),
+            "{name}: {read} of {all} titles"
+        );
     }
     took
 }

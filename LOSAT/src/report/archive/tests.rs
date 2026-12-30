@@ -326,37 +326,6 @@ fn hold_test_handle() -> ArchiveHandle {
     )
 }
 
-/// `ArchiveHandle::refuse_short_btd`: an error where the messages saved for the archive hold LOSAT's
-/// warning of a short taxdb.btd, none for another text of the taxonomy database and none once an
-/// archive took them.
-#[test]
-fn an_archive_with_the_warning_of_a_short_btd_is_refused() {
-    use crate::report::diag_log::{ERROR, WARNING};
-    use crate::seqdb::taxdb::{err_post_line, tests::short_btd_line, MSG_WRONG_MAGIC};
-    let handle = hold_test_handle();
-    handle.refuse_short_btd().unwrap();
-    let mut stream: Vec<u8> = Vec::new();
-    let mut diagnostics = RunDiagnostics::new(&mut stream, Some(&handle));
-    let opening = err_post_line(Some("psiblast"), MSG_WRONG_MAGIC) + "\n";
-    diagnostics.post(ERROR, opening.as_bytes()).unwrap();
-    assert!(handle.has_messages());
-    handle.refuse_short_btd().unwrap();
-    let taxdb = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/seqdb/taxdb/offset_last_past_end");
-    for prefix in [Some("psiblast"), None] {
-        let warning = short_btd_line(&taxdb, 99990, prefix);
-        let mut diagnostics = RunDiagnostics::new(&mut stream, Some(&handle));
-        diagnostics.post(WARNING, warning.as_bytes()).unwrap();
-        let error = handle.refuse_short_btd().unwrap_err().to_string();
-        assert!(
-            error.contains("taxdb.tar.gz") && error.contains("-outfmt 11"),
-            "{error}"
-        );
-        handle.take_messages();
-        handle.refuse_short_btd().unwrap();
-    }
-}
-
 /// A search with several formats writes its queries' posts once, with its first format; where
 /// that is not the archive (the handle muted), the archive saves each query's posts that a run
 /// of the archive alone saves where it reaches the query (`ArchiveHandle::at_query`), each once,

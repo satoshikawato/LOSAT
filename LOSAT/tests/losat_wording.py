@@ -98,10 +98,35 @@ NCBI_OFFSET_POST = re.compile(rb"Error: (?:\[[a-z0-9_]+\] )?Error: Offset error 
 SHORT_BTD_WARNING = re.compile(rb"Warning: (?:\[[a-z0-9_]+\] )?" + re.escape(_short_btd()) + rb"[^\n]*\n")
 
 
+# One message of a BLAST archive in ASN.1 text (a `Blast4-error`), and the archive's list of them.
+ARCHIVED = rb'    \{\n      code \d+,\n      message "((?:[^"]|"")*)"\n    \},?\n'
+ARCHIVED_LIST = re.compile(rb",\n  messages \{\n((?:" + ARCHIVED + rb")+)  \}(?=\n)")
+
+
+def _without_archived(output: bytes, post: re.Pattern) -> tuple[bytes, int]:
+    """`output` without the messages in its BLAST archives that are `post`, and their number. A list left empty goes, as
+    an archive without messages has none."""
+    dropped = 0
+
+    def kept(found: re.Match) -> bytes:
+        nonlocal dropped
+        entries = [entry.group(0).rstrip(b",\n") for entry in re.finditer(ARCHIVED, found.group(1))
+                   if not post.fullmatch(entry.group(1).replace(b"\n", b"") + b"\n")]
+        dropped += len(re.findall(ARCHIVED, found.group(1))) - len(entries)
+        return b",\n  messages {\n" + b",\n".join(entries) + b"\n  }" if entries else b""
+
+    return ARCHIVED_LIST.sub(kept, output), dropped
+
+
 def without_short_btd(ncbi: bytes, losat: bytes) -> tuple[bytes, bytes]:
     """`ncbi` (frozen, in LOSAT's words) without its posts of a `taxdb.btd` that is shorter than `taxdb.bti` says, and
     `losat` without the one warning that stands for them all: neither their number nor their place is compared (AGENTS.md
-    rule 3, damaged input). Both as they are, so that they differ, unless NCBI posts and LOSAT warns once."""
+    rule 3, damaged input). As they are, so that they differ, unless NCBI posts and LOSAT warns once. The same for the
+    messages of the BLAST archives in them, by themselves: NCBI's archives hold a post each, LOSAT's the warning once."""
+    (ncbi_rest, posts), (losat_rest, warnings) = (_without_archived(ncbi, NCBI_OFFSET_POST),
+                                                  _without_archived(losat, SHORT_BTD_WARNING))
+    if posts and warnings == 1:
+        ncbi, losat = ncbi_rest, losat_rest
     if NCBI_OFFSET_POST.search(ncbi) and len(SHORT_BTD_WARNING.findall(losat)) == 1:
         return NCBI_OFFSET_POST.sub(b"", ncbi), SHORT_BTD_WARNING.sub(b"", losat)
     return ncbi, losat

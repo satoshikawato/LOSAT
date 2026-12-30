@@ -950,9 +950,9 @@ impl DiagLog {
         self.saved.append(&mut messages);
     }
 
-    /// The messages that wait for an archive.
-    pub fn saved(&self) -> &[Message] {
-        &self.saved
+    /// Whether no message is waiting for an archive.
+    pub fn is_empty(&self) -> bool {
+        self.saved.is_empty()
     }
 }
 

@@ -867,3 +867,83 @@ fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-276
+// psiblast's archive (`-outfmt 11`) over a `taxdb.btd` shorter than its `taxdb.bti` says, where the
+// search looks the last taxid up before the archive is written: NCBI saves a post of each lookup
+// in the archive. LOSAT writes the archive with its one warning a run, in the archive of the round
+// whose load met it first (the first with a prefetch, else the second, whose PSSM reads the
+// sequence), and once on standard error (AGENTS.md rule 3, damaged files; it ended with an error at
+// first). blast_formatter reads the archives as those of a sound taxonomy database, and writes
+// psiblast's own report where the run has one archive.
+#[test]
+fn a_psiblast_archive_holds_the_one_warning_of_a_short_btd() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = temp_support::unique_dir("archive-short-btd");
+    let run = |taxdb: &str, limit: Option<&str>, arguments: &[&str]| {
+        let mut command = Command::new(BIN);
+        command
+            .current_dir(tests.join("db_search"))
+            .args(arguments)
+            .env_remove("BATCH_SIZE")
+            .env_remove("PRE_FETCH_SEQS_LIMIT")
+            .env("BLASTDB", tests.join("seqdb/taxdb").join(taxdb));
+        if let Some(limit) = limit {
+            command.env("PRE_FETCH_SEQS_LIMIT", limit);
+        }
+        empty_home(&mut command, dir.path());
+        let output = command.output().expect("run LOSAT CLI");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{arguments:?}: {stderr}");
+        output
+    };
+    let short = "offset_last_past_end";
+    for (query, rounds, limit, warned) in [
+        ("ids/txr_q.faa", "1", Some("2147483647"), 0),
+        ("ids/txr_q.faa", "2", None, 1),
+        ("ids/txr_q3.faa", "2", None, 1),
+    ] {
+        let case = format!("{query} {rounds} {limit:?}");
+        let search = |taxdb, outfmt| {
+            let options = ["-num_iterations", rounds, "-outfmt", outfmt];
+            let input = ["psiblast", "-db", "ids/txr_p", "-query", query];
+            run(taxdb, limit, &[&input[..], &options[..]].concat())
+        };
+        let output = search(short, "11");
+        assert_eq!(short_btd_warnings(&output.stderr), 1, "{case}");
+        // The archives' texts, which the writer breaks over lines.
+        let text = String::from_utf8(output.stdout.clone()).unwrap();
+        let archives: Vec<usize> = text
+            .split("Blast4-archive ::=")
+            .skip(1)
+            .map(|archive| short_btd_warnings(archive.replace('\n', "").as_bytes()))
+            .collect();
+        let mut expected = vec![0; archives.len()];
+        expected[warned] = 1;
+        assert_eq!(archives, expected, "{case}");
+
+        let sound = search("good", "11");
+        let report = |name: &str, archive: &[u8], outfmt: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, archive).unwrap();
+            let path = path.to_str().unwrap();
+            run(
+                short,
+                None,
+                &["blast_formatter", "-archive", path, "-outfmt", outfmt],
+            )
+            .stdout
+        };
+        for outfmt in ["0", "6 std staxids sscinames"] {
+            let formatted = report("short", &output.stdout, outfmt);
+            assert!(!formatted.is_empty(), "{case} {outfmt}");
+            assert!(
+                formatted == report("sound", &sound.stdout, outfmt),
+                "{case} {outfmt}"
+            );
+            if archives.len() == 1 {
+                assert!(formatted == search(short, outfmt).stdout, "{case} {outfmt}");
+            }
+        }
+    }
+}

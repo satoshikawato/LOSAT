@@ -11,6 +11,7 @@ pattern probability=8.338e-05
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
+Error: [psiblast] Error: Offset error at end of taxdb file.
 BDT63550.1 thymidine kinase [Pasiphaea japonica whispovirus]          116     2e-34
 BDT63556.1 wsv447-like protein [Pasiphaea japonica whispovirus]        3.6    1.2  
 BDT63554.1 wsv440-like protein [Pasiphaea japonica whispovirus]        2.7    2.1  
@@ -185,3 +186,18 @@ Lambda      K        H        a         alpha    sigma
    0.270   0.0470     1.00     0.00     0.00     0.00 
 
 Effective search space used: 66050
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 2,
+      message "Error: [psiblast] Error: Offset error at end of taxdb file."
+    }
+  }
+}

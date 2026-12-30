@@ -960,38 +960,10 @@ impl ArchiveHandle {
     /// Whether messages are saved since the last archive: of the archive written now, where
     /// the call has several (`with_archives`).
     pub fn has_messages(&self) -> bool {
-        self.any_message(|_| true)
-    }
-
-    /// Whether one of the messages of [`ArchiveHandle::has_messages`] is `wanted`.
-    fn any_message(&self, wanted: impl Fn(&[u8]) -> bool) -> bool {
-        self.with_inner(|inner| {
-            inner
-                .turns
-                .waiting()
-                .map_or(inner.real.log.saved(), Vec::as_slice)
-                .iter()
-                .any(|(_, text)| wanted(text))
+        self.with_inner(|inner| match inner.turns.waiting() {
+            Some(messages) => !messages.is_empty(),
+            None => !inner.real.log.is_empty(),
         })
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-276
-    /// LOSAT's error where the messages saved for the archive written now, or for the error archive
-    /// that ends the run, hold its warning of a short `taxdb.btd`: NCBI's archive holds a message of
-    /// every lookup that the file's end cuts off, and LOSAT warns once a run
-    /// (`seqdb::taxdb::LazyTaxDb::warned`), so its archive would be another one. Only psiblast's and
-    /// deltablast's lookups come before their archive (`ResolvedBlastpArgs::archive_prefetches`).
-    pub(crate) fn refuse_short_btd(&self) -> anyhow::Result<()> {
-        if self.any_message(crate::seqdb::taxdb::is_short_btd_line) {
-            anyhow::bail!(
-                "the taxonomy database is damaged or its two files (taxdb.bti, taxdb.btd) are of \
-                 different releases: NCBI BLAST+ 2.17.0 saves a message of it in the BLAST archive \
-                 (-outfmt 11) at each lookup, which LOSAT does not support. Download \
-                 taxdb.tar.gz again and put both files in place together, or move them off the \
-                 BLASTDB path."
-            );
-        }
-        Ok(())
     }
 
     /// The messages of the archive written now (NCBI's `WriteArchive` copies them into the

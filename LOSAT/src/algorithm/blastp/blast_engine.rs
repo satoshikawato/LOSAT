@@ -5220,11 +5220,6 @@ pub fn run(
     );
     // `~CBlastFormat` and `CATCH_ALL`: a failed report ends the run as NCBI's does.
     let result = stream.finish(result);
-    // A load after the last archive, whose messages the error archive would hold.
-    let result = result.and_then(|()| match &archive {
-        Some(handle) => handle.refuse_short_btd(),
-        None => Ok(()),
-    });
     // NCBI writes an error archive after the archives of the batches before when the
     // application stops with one of its own errors, and when the run ends with messages that
     // no archive carried (`PrintErrorArchive` after its `CATCH_ALL`, whatever the status).
@@ -7397,8 +7392,7 @@ fn blastp_xml_failing_query(
 ///   but writes their texts at the arrival of the batch's round 1, after the prefetch's. The one
 ///   warning of a short `taxdb.btd` is no such text (`TaxdbRun::loads_write_texts`): with it the
 ///   run is written, and may lack the warning where NCBI posts it at one of these loads. Elsewhere
-///   every
-///   call takes the held report's `Hit`s of its database and hands its own on (psiblast's
+///   every call takes the held report's `Hit`s of its database and hands its own on (psiblast's
 ///   rounds, deltablast's results of round 1, its later rounds and its domain sections:
 ///   `held_report::HeldCarries`), and the report's loads write their texts where NCBI makes it
 ///   (`BlastpDatabase::held_arrival`).

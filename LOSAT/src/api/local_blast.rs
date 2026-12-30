@@ -2173,13 +2173,7 @@ impl<'a> ReportOutputs<'a> {
                         .or_else(|| crate::report::archive::silent_end_lines(handle, error))
                 }
                 (None, Ok(())) if no_query => None,
-                (None, Ok(())) => match handle.refuse_short_btd() {
-                    Ok(()) => handle.has_messages().then(Vec::new),
-                    Err(error) => {
-                        write_error.get_or_insert(error);
-                        None
-                    }
-                },
+                (None, Ok(())) => handle.has_messages().then(Vec::new),
             };
             let Some(lines) = lines else {
                 continue;

@@ -980,8 +980,6 @@ pub fn write_archive<A: AlignSource>(
     // in `DoPsiBlastIterations`), which omit the messages argument and do not call
     // `ResetMessages`.
     let takes_messages = batch.round.is_none_or(|round| round.takes_messages);
-    // Before a byte of the archive, also of one that leaves the messages to the error archive.
-    handle.refuse_short_btd()?;
     let messages = if takes_messages {
         handle.archive_messages()
     } else {

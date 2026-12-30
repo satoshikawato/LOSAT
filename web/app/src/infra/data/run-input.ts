@@ -1,7 +1,8 @@
 // The bytes of a run input, as ranges of the sources that it joins (DataService.buildRunInput and checkInput): the line ends
-// between them, and the reads that the page waits for. The engine's check reads the same ranges (WorkerInputChecker).
+// between them, and the reads that the page waits for. The engine's check reads the same ranges (WorkerInputChecker). Every
+// read here is that of the range's source (BlobRange.read: SourceFile.reader), which tells a file that was changed.
 import type { BlobRange, BlobRanges } from 'losat';
-import { readRange } from './input-memory';
+import { pageMemory } from './input-memory';
 
 const LF = 0x0a;
 const CR = 0x0d;
@@ -9,29 +10,36 @@ const CR = 0x0d;
 const LF_END: BlobRange = { blob: new Blob(['\n']), start: 0, end: 1 };
 const CR_END: BlobRange = { blob: new Blob(['\r']), start: 0, end: 1 };
 
-/** The bytes of `ranges` from `from` on, in reads of at most a window, each made when it is asked for (readRange). */
-export async function* readPieces(ranges: BlobRanges, from = 0): AsyncGenerator<Uint8Array> {
+/**
+ * The most bytes of a run's input that one read gives, unless the input is a whole source. Each read of a Blob has a cost of its
+ * own, whatever its length: in Chromium, an input of 320 MB read one piece after another took about 1.4 times as long as one
+ * read of it in pieces of 8 MiB, and no longer in pieces of 64 MiB (line WPUB-BIGFA, 2026-12-26).
+ */
+const RUN_PIECE_BYTES = 64 * 1024 * 1024;
+
+/** The bytes of `ranges` from `from` on, in reads of at most `most` bytes, each made when it is asked for; InputMemoryError at one that the page has no memory for. */
+export async function* readPieces(ranges: BlobRanges, from = 0, most = ranges.windowBytes): AsyncGenerator<Uint8Array> {
   for (let at = from; at < ranges.size; ) {
-    const { blob, start, end, take } = ranges.readAt(at, ranges.windowBytes);
-    const piece = take(await readRange(blob, start, end));
+    const read = ranges.readAt(at, most);
+    const piece = await pageMemory(() => read.load());
     at += piece.length;
     yield piece;
   }
 }
 
-/** The bytes of `ranges` in a buffer of their own: that of the read itself where one read gives them alone, as for a whole source. */
+/** The bytes of `ranges` in a buffer of their own: that of the read itself for a whole source. */
 export async function readWhole(ranges: BlobRanges): Promise<Uint8Array> {
-  let whole: Uint8Array | undefined;
-  for (let at = 0; at < ranges.size; ) {
-    const { blob, start, end, take } = ranges.readAt(at, ranges.size - at);
-    const piece = take(await readRange(blob, start, end));
-    // A read over left-out bytes is a part of a longer buffer, which may be as long as the input.
-    if (piece.length === ranges.size && piece.buffer.byteLength === ranges.size) return piece;
-    whole ??= new Uint8Array(ranges.size);
+  if (ranges.size === 0) return new Uint8Array();
+  const read = ranges.readAt(0, ranges.size);
+  // Any other read may hold more than it gives: left-out bytes, or the blocks in which it starts and ends.
+  if (ranges.columns.starts.length === 1 && ranges.size === read.blob.size) return pageMemory(() => read.load());
+  const whole = new Uint8Array(ranges.size);
+  let at = 0;
+  for await (const piece of readPieces(ranges, 0, RUN_PIECE_BYTES)) {
     whole.set(piece, at);
     at += piece.length;
   }
-  return whole ?? new Uint8Array();
+  return whole;
 }
 
 /**
@@ -54,8 +62,8 @@ export async function lineEndsBefore(
     lineEnds[i] = lineEnd;
     if (i === filled.at(-1)) break;
     const ranges = parts[i]!;
-    const { blob, end } = ranges.at(-1)!;
-    const [last] = await readRange(blob, end - 1, end);
+    const end = ranges.at(-1)!;
+    const [last] = await pageMemory(() => inPieces([{ ...end, start: end.end - 1 }]).readAt(0, 1).load());
     lineEnd = undefined;
     if (last === LF) {
       hasLf = true;

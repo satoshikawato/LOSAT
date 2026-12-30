@@ -8,7 +8,6 @@ import {
   type FastaParserKind,
   type FastaReader,
   type IndexedRecord,
-  type InputRole,
   type RecordKey,
   type RecordKeys,
   type SequenceKind,
@@ -438,15 +437,4 @@ export function duplicateCount(table: RecordTable): number {
   let count = 0;
   for (const mark of duplicateMarks(table)) count += mark;
   return count;
-}
-
-/**
- * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
- * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
- * Here and not in extraction.ts, which loads with the first file only: the Candidates tab shows it.
- */
-export function recordLabel(id: string, place: { readonly role: InputRole; readonly position: number; readonly source: InputRole | 'database' }): string {
-  if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
-  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
-  return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
 }

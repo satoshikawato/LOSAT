@@ -154,7 +154,8 @@ A host that keeps every chunk would keep output that the command line does not w
 name `StartInfo.logFileName`), the search strategy file that
 `-export_search_strategy` names (`StartInfo.strategyFile`), and whether the argv has `-dryrun`. Give the
 file of `-conffile` under that name to `engine.validate(argv, registry)` and as
-`EngineRunRequest.conffile`; `reactorControl` validates it on an instance of its own, opened with its
+`EngineRunRequest.conffile`. The file of `-import_search_strategy` goes the same way: under the name that the argv
+gives, to `engine.validate(argv, registry, strategy)` and as `EngineRunRequest.strategy`. `reactorControl` validates them on an instance of its own, opened with its
 second argument. A run returns the `-logfile` file and the search strategy file in
 `RuntimeInfo.runFiles`, each `RunFile` with the option that names it (`runFileOption(file)`:
 `'logfile'` or `'export_search_strategy'`). When a run fails, `runFilesOf(error)` returns them. A run that the engine failed after it began to write ends

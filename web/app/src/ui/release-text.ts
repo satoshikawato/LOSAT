@@ -18,15 +18,12 @@ export function offlineText(offline: OfflineState): string {
   }
 }
 
-/** What this tab holds, as far as the words of an update depend on it. */
-export type WorkOfTab = Pick<AttentionState, 'busy' | 'selfTest' | 'workOpen' | 'candidatesHeld'>;
-
-/** What a reload ends or loses of this tab, if anything. The candidates are named with their notes, which only the user can write again. */
-function reloadText({ busy, selfTest, workOpen, candidatesHeld }: WorkOfTab): string {
+/** What a reload ends or loses of this tab, if anything. */
+function reloadText({ busy, selfTest, workOpen }: Pick<AttentionState, 'busy' | 'selfTest' | 'workOpen'>): string {
   if (!workOpen) return '';
   // While the self-test has the engine, what else there is waits for it.
   const ends = selfTest ? (busy ? 'ends the self-test and the waiting search, and ' : 'ends the self-test and ') : busy ? 'ends the running search and ' : '';
-  return ` Reloading ${ends}clears the inputs, options${candidatesHeld ? ', results, candidates and notes' : ' and results'} of this tab.`;
+  return ` Reloading ${ends}clears the inputs, options and results of this tab.`;
 }
 
 function downloadingText(bytes: number, total: number): string {
@@ -35,7 +32,7 @@ function downloadingText(bytes: number, total: number): string {
 }
 
 /** `work`: what this tab holds now. */
-export function updateText(update: UpdateState, work: WorkOfTab): string {
+export function updateText(update: UpdateState, work: Pick<AttentionState, 'busy' | 'selfTest' | 'workOpen'>): string {
   switch (update.kind) {
     case 'none':
       return '';

@@ -21,8 +21,9 @@ export type SourceCheck =
 /** A check that reads its input from Blobs. ReactorInputChecker is one too, on the thread that calls it, without `stop`. */
 export interface SourceChecker {
   /**
-   * Rejects with the reason of `stop` once that is given. After another failure `source.unread` and `source.failed` say how
-   * far the input was read, and whether the failure is that of a read.
+   * Rejects with the reason of `stop` once that is given. After a verdict or another failure `source.unread` says how far the
+   * caller's thread read the input ahead, by the reads of its ranges (BlobRange.read), and `source.failed` whether the failure
+   * is that of a read.
    */
   check(reader: FastaReader, source: BlobSource, stop?: AbortSignal): Promise<SourceCheck>;
 }
@@ -289,6 +290,8 @@ class CheckWorker {
           this.grown = answer.grown;
           const { check } = this;
           this.check = undefined;
+          // The engine may have ended before the input did: it had what decides.
+          if (check !== undefined && this.ahead !== undefined) check.source.unread = check.source.size;
           this.ahead?.end();
           this.ahead = undefined;
           check?.resolve(answer.check);

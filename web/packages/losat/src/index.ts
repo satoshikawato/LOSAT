@@ -49,7 +49,7 @@ export { ReactorInflater } from './infra/reactor/inflater.js';
 export type { LoadOptions } from './infra/reactor/download.js';
 export { compileReactor, instantiateSerial, loadReactor, reopening, type CompiledReactor, type ReactorInstance } from './infra/reactor/instance.js';
 export { ReactorLetterReader } from './infra/reactor/letters.js';
-export { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, fileReaderSync, type BlobRange, type BlobRead, type BlobReader, type RangeColumns } from './infra/reactor/input-source.js';
+export { BLOB_WINDOW_BYTES, BlobRanges, BlobSource, fileReaderSync, type BlobRange, type BlobRead, type BlobReader, type RangeColumns, type RangeReader } from './infra/reactor/input-source.js';
 export { RunDirectory, TABLE_BYTES } from './infra/reactor/run-directory.js';
 export { ReactorScanner } from './infra/reactor/scanner.js';
 export { MAX_CHECKS, WorkerInputChecker, type SourceCheck, type SourceChecker } from './infra/reactor/worker-checker.js';

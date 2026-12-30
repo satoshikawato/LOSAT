@@ -79,11 +79,16 @@ export class PieceSource implements InputSource {
   }
 }
 
+/** Gives the bytes `start` to `end` of a Blob in a buffer of their own, or rejects where they are not those that the input is made of. */
+export type RangeReader = (start: number, end: number) => Promise<Uint8Array>;
+
 /** The bytes `start` to `end` of a Blob. */
 export interface BlobRange {
   readonly blob: Blob;
   readonly start: number;
   readonly end: number;
+  /** How the thread that made the range reads it, one for all ranges of a source; the Blob's own read without it. No message carries it. */
+  readonly read?: RangeReader | undefined;
 }
 
 /**
@@ -93,14 +98,16 @@ export interface BlobRange {
 const GAP_BYTES = 256 * 1024;
 
 /** One read of a Blob for the bytes of an input that follow each other. */
-export interface BlobRead extends BlobRange {
+export interface BlobRead extends Omit<BlobRange, 'read'> {
   /** The input's bytes among those that were read, joined in the memory of `bytes`. */
   take(bytes: Uint8Array): Uint8Array;
+  /** Reads them (BlobRange.read), and gives what `take` gives. */
+  load(): Promise<Uint8Array>;
 }
 
 /** Ranges of Blobs as columns: a message copies the columns of a million ranges at once, and a million objects one by one. */
 export interface RangeColumns {
-  /** The Blobs of the ranges, each once. */
+  /** The Blobs of the ranges, each once for each `read` of its ranges. */
   readonly blobs: readonly Blob[];
   /** Which of `blobs` each range is in, and the bytes of it: from `starts` to `ends`. */
   readonly blobAt: Uint32Array;
@@ -108,19 +115,26 @@ export interface RangeColumns {
   readonly ends: Float64Array;
 }
 
-function columnsOf(ranges: readonly BlobRange[]): RangeColumns {
-  const numbers = new Map<Blob, number>();
+/** The ranges as columns, and the `read` of each of their Blobs. */
+function columnsOf(ranges: readonly BlobRange[]): { readonly columns: RangeColumns; readonly readers: ReadonlyArray<RangeReader | undefined> } {
+  const numbers = new Map<Blob | RangeReader, number>();
+  const blobs: Blob[] = [];
+  const readers: Array<RangeReader | undefined> = [];
   const blobAt = new Uint32Array(ranges.length);
   const starts = new Float64Array(ranges.length);
   const ends = new Float64Array(ranges.length);
-  for (const [i, { blob, start, end }] of ranges.entries()) {
-    const number = numbers.get(blob) ?? numbers.size;
-    numbers.set(blob, number);
+  for (const [i, { blob, start, end, read }] of ranges.entries()) {
+    let number = numbers.get(read ?? blob);
+    if (number === undefined) {
+      number = blobs.push(blob) - 1;
+      readers.push(read);
+      numbers.set(read ?? blob, number);
+    }
     blobAt[i] = number;
     starts[i] = start;
     ends[i] = end;
   }
-  return { blobs: [...numbers.keys()], blobAt, starts, ends };
+  return { columns: { blobs, blobAt, starts, ends }, readers };
 }
 
 /** An input made of ranges of Blobs that follow each other, none empty, and the reads that give its bytes. */
@@ -128,6 +142,8 @@ export class BlobRanges {
   readonly size: number;
   /** The ranges, from which a worker that gets them in a message makes the same BlobRanges. */
   readonly columns: RangeColumns;
+  /** The `read` of each Blob of `columns`; none for ranges that came in a message. */
+  private readonly readers: ReadonlyArray<RangeReader | undefined>;
   /** Where each range ends in the input. */
   private readonly inputEnds: Float64Array;
 
@@ -136,7 +152,7 @@ export class BlobRanges {
     ranges: readonly BlobRange[] | RangeColumns,
     readonly windowBytes: number = BLOB_WINDOW_BYTES,
   ) {
-    this.columns = 'blobAt' in ranges ? ranges : columnsOf(ranges);
+    ({ columns: this.columns, readers: this.readers } = 'blobAt' in ranges ? { columns: ranges, readers: [] } : columnsOf(ranges));
     const { starts, ends } = this.columns;
     this.inputEnds = endsOf(ends.map((end, i) => end - starts[i]!));
     this.size = this.inputEnds.at(-1) ?? 0;
@@ -164,26 +180,33 @@ export class BlobRanges {
       if (start + to < ends[i]!) break;
     }
     const read = kept[kept.length - 1]!;
+    const blob = blobs[blobAt[first]!]!;
+    const reader = this.readers[blobAt[first]!];
+    const take = (bytes: Uint8Array): Uint8Array => {
+      if (bytes.length !== read) throw new Error('the file is shorter than when it was chosen');
+      let at = kept[1]!;
+      for (let i = 2; i < kept.length; i += 2) {
+        bytes.copyWithin(at, kept[i]!, kept[i + 1]!);
+        at += kept[i + 1]! - kept[i]!;
+      }
+      return at === read ? bytes : bytes.subarray(0, at);
+    };
     return {
-      blob: blobs[blobAt[first]!]!,
+      blob,
       start,
       end: start + read,
-      take: (bytes) => {
-        if (bytes.length !== read) throw new Error('the file is shorter than when it was chosen');
-        let at = kept[1]!;
-        for (let i = 2; i < kept.length; i += 2) {
-          bytes.copyWithin(at, kept[i]!, kept[i + 1]!);
-          at += kept[i + 1]! - kept[i]!;
-        }
-        return at === read ? bytes : bytes.subarray(0, at);
-      },
+      take,
+      load: async () => take(reader === undefined ? new Uint8Array(await blob.slice(start, start + read).arrayBuffer()) : await reader(start, start + read)),
     };
   }
 }
 
 /** The bytes of BlobRanges as the engine reads them: a BlobSource, or a SharedSource (read-ahead.ts). */
 export interface RangeSource extends InputSource {
-  /** Where the read that failed began, if one did; else the end of the bytes read so far. */
+  /**
+   * How far the input was read by the thread that made its ranges, as `BlobRange.read` reads: where the read that failed began,
+   * if one did, else the end of the bytes read so far; 0 where the engine's thread reads the Blobs itself.
+   */
   readonly unread: number;
   /** Whether a read of the Blobs failed, so that the error of `read` is the source's. */
   readonly failed: boolean;
@@ -191,7 +214,8 @@ export interface RangeSource extends InputSource {
 
 /**
  * The bytes of BlobRanges, read synchronously by the thread that asks. It holds the bytes it read last, at most a window of
- * them, so that an input no larger is read once, however often and in whatever windows the engine reads it.
+ * them, so that an input no larger is read once, however often and in whatever windows the engine reads it. These reads are
+ * the browser's own, not those of `BlobRange.read`: `unread` stays 0, unless the check ran where the caller reads ahead.
  */
 export class BlobSource implements RangeSource {
   readonly size: number;
@@ -247,12 +271,8 @@ export class BlobSource implements RangeSource {
 
   /** The bytes from `offset` of the input on that one read gives, at most `most` of them. */
   private part(offset: number, most: number): Uint8Array {
-    const { unread } = this;
-    this.unread = offset;
     if (this.readBlob === undefined) throw new Error('this thread cannot read a file synchronously (FileReaderSync)');
     const read = this.ranges.readAt(offset, most);
-    const bytes = read.take(this.readBlob(read.blob, read.start, read.end));
-    this.unread = Math.max(unread, offset + bytes.length);
-    return bytes;
+    return read.take(this.readBlob(read.blob, read.start, read.end));
   }
 }

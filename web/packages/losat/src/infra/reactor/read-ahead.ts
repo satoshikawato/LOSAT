@@ -82,13 +82,11 @@ export class ReadAhead {
       const into = new Uint8Array(shared, HEADER_BYTES + slot * ranges.windowBytes, length);
       while (done < length) {
         if (this.ended) return;
-        const { blob, start, end, take } = ranges.readAt(window + done, length - done);
-        const bytes = new Uint8Array(await blob.slice(start, end).arrayBuffer());
-        const part = take(bytes);
+        const part = await ranges.readAt(window + done, length - done).load();
         into.set(part, done);
         done += part.length;
         // The memory of the read goes now, not when the browser next looks for garbage.
-        (bytes.buffer as { transfer?: (size: number) => ArrayBuffer }).transfer?.(0);
+        (part.buffer as { transfer?: (size: number) => ArrayBuffer }).transfer?.(0);
       }
     } catch (error) {
       failures[slot] = { window, at: window + done, error };

@@ -166,7 +166,7 @@ describe("a check's worker", () => {
       name: 'EngineStoppedError',
       message: 'The engine stopped (it ran out of memory)',
       outOfMemory: true,
-      unread: TEXT.length,
+      unread: 0,
       readFailed: false,
     });
     const gone = new DOMException('The requested file could not be read', 'NotReadableError');
@@ -175,7 +175,7 @@ describe("a check's worker", () => {
       name: 'NotReadableError',
       message: 'The requested file could not be read',
       outOfMemory: false,
-      unread: 5,
+      unread: 0,
       readFailed: true,
     });
   });

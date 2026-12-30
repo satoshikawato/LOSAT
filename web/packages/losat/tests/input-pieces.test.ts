@@ -174,20 +174,37 @@ describe('BlobSource', () => {
     expect(new BlobRanges(new BlobRanges([]).columns).size).toBe(0);
   });
 
-  it('throws the error of a read, tells where it began, and else how far the input was read', () => {
+  it('loads what take gives, by the read of a range where it has one: one for all ranges of a source, also two of one Blob', async () => {
+    const blob = new Blob(['0123456789']);
+    const asked: string[] = [];
+    const by = (name: string) => async (start: number, end: number) => {
+      asked.push(`${name} ${start}-${end}`);
+      return new Uint8Array(await blob.slice(start, end).arrayBuffer());
+    };
+    const [a, b] = [by('a'), by('b')];
+    const ranges = new BlobRanges([{ blob, start: 1, end: 3, read: a }, { blob, start: 5, end: 7, read: a }, { blob, start: 0, end: 4, read: b }, { blob, start: 8, end: 10 }]);
+    let text = '';
+    for (let at = 0; at < ranges.size; at = text.length) text += new TextDecoder().decode(await ranges.readAt(at, ranges.size - at).load());
+    expect(text).toBe('1256012389');
+    expect(asked).toEqual(['a 1-7', 'b 0-4']);
+    expect(ranges.columns.blobs).toEqual([blob, blob, blob]);
+    const gone = new Error('changed');
+    await expect(new BlobRanges([{ blob, start: 0, end: 4, read: () => Promise.reject(gone) }]).readAt(0, 4).load()).rejects.toBe(gone);
+    await expect(new BlobRanges([{ blob, start: 0, end: 11 }]).readAt(0, 11).load()).rejects.toThrow('the file is shorter than when it was chosen');
+  });
+
+  it('throws the error of a read, and says that the thread of the ranges read nothing', () => {
     const gone = new DOMException('The requested file could not be read', 'NotReadableError');
     const { ranges, read } = ranged(8, gone);
     const source = new BlobSource(new BlobRanges(ranges, 4), read);
-    expect(source.unread).toBe(0);
     readBy(source, 7);
-    expect(source.unread).toBe(15);
     // A read that is not inside the input is its caller's error, no failed read.
     expect(() => source.read(15, new Uint8Array(1))).toThrow(RangeError);
     expect(source.failed).toBe(false);
     // The second pass fails in its second read, which begins where the first one ended.
     expect(() => readBy(source, 7)).toThrow(gone);
-    expect(source.unread).toBe(4);
     expect(source.failed).toBe(true);
+    expect(source.unread).toBe(0);
     // A file that gives fewer bytes than its size, and a thread that has no synchronous read.
     expect(() => new BlobSource(new BlobRanges(ranges), () => new Uint8Array(2)).read(0, new Uint8Array(1))).toThrow('the file is shorter than when it was chosen');
     expect(() => new BlobSource(new BlobRanges(ranges)).read(0, new Uint8Array(1))).toThrow('this thread cannot read a file synchronously (FileReaderSync)');

@@ -30,6 +30,7 @@ import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
 import { opfsAccess } from '../data/opfs-block-store';
 import { beginDataSession, type SessionLocks } from '../data/session';
+import { workerHashing } from './hashing';
 import type { EngineDownloadPost } from './methods';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
@@ -116,7 +117,7 @@ const parts = sessionParts(
   { scanner, inflater, checker, letters, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),
-    counts: (kept) => opfsCountsStore(heldLocks(), kept, estimateStorage),
+    counts: (kept) => opfsCountsStore(heldLocks(), kept, workerHashing, estimateStorage),
   },
 );
 

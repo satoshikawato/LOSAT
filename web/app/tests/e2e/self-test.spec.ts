@@ -29,7 +29,7 @@ const test = base.extend<{ processors: number }>({
 
 const NCBI = `NCBI BLAST+ ${NCBI_BLAST_VERSION}`;
 const ALL_SAME = `All 12 searches gave the outputs of ${NCBI}.`;
-const IN_USE = problemSentence('in-use', { resultsHeld: false, candidatesHeld: false });
+const IN_USE = problemSentence('in-use', false);
 /** A whole self-test, on a CI machine whose other browser searches too. */
 const WHOLE = 120_000;
 
@@ -291,7 +291,7 @@ test.describe('the self-test on the engine', () => {
       await expect(different.getByRole('rowheader')).toHaveText(['TBLASTN', 'TBLASTN']);
       await expect(different.getByRole('cell').last()).toHaveText('Differs from NCBI BLAST+ in outfmt 6');
       const advice = page.getByTestId('self-test-advice');
-      await expect(advice).toContainText(`${adviceSentence(true, { resultsHeld: true, candidatesHeld: false })} If it ends the same way, use another browser`);
+      await expect(advice).toContainText(`${adviceSentence(true, true)} If it ends the same way, use another browser`);
       await expect(advice.getByRole('link')).toHaveAttribute('href', 'https://github.com/satoshikawato/LOSAT/issues');
       const report = page.getByTestId('self-test-report');
       expect((await report.textContent())?.startsWith(await reportHead(page))).toBe(true);
@@ -308,7 +308,7 @@ test.describe('the self-test on the engine', () => {
     await page.getByTestId('self-test-start').click();
     await ended(page);
     await expect(page.getByTestId('self-test-summary')).toHaveText(`0 of 12 searches gave the outputs of ${NCBI}; 12 failed.`);
-    await expect(page.getByTestId('self-test-advice')).toContainText(`${adviceSentence(false, { resultsHeld: false, candidatesHeld: false })} If it ends the same way, use another browser`);
+    await expect(page.getByTestId('self-test-advice')).toContainText(`${adviceSentence(false, false)} If it ends the same way, use another browser`);
     const report = (await page.getByTestId('self-test-report').textContent()) ?? '';
     const head = await reportHead(page);
     expect(report.slice(0, head.length)).toBe(head);

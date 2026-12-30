@@ -288,14 +288,14 @@ pub(super) const X_PREFETCH_DISTANCE: usize = 16;
 // No NCBI counterpart: a cache hint for one diagonal entry; it reads nothing and changes no value.
 #[inline(always)]
 pub(super) fn x_prefetch(diag_array: &[DiagStruct], index: usize) {
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[cfg(target_arch = "x86_64")]
     if let Some(entry) = diag_array.get(index) {
         // SAFETY: a prefetch of a valid address has no effect on program state.
         unsafe {
             crate::utils::x_hint::prefetch((entry as *const DiagStruct).cast::<i8>());
         }
     }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(not(target_arch = "x86_64"))]
     let _ = (diag_array, index);
 }
 
@@ -871,7 +871,7 @@ impl<'a> XDiagTable<'a> {
     /// [`x_prefetch`] (the index is at most `mask`), for the loop of [`x_cell_per_hit_bf`].
     #[inline(always)]
     fn prefetch_bf(&self, query_offset: i32, subject_offset: i32) {
-        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        #[cfg(target_arch = "x86_64")]
         {
             let coord = (query_offset.wrapping_sub(subject_offset) & self.mask) as u32 as usize;
             // SAFETY: coord <= mask < entries.len() (checked in `new`), so the address is inside
@@ -880,7 +880,7 @@ impl<'a> XDiagTable<'a> {
                 crate::utils::x_hint::prefetch(self.entries.as_ptr().add(coord).cast::<i8>());
             }
         }
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(not(target_arch = "x86_64"))]
         let _ = (query_offset, subject_offset);
     }
 }

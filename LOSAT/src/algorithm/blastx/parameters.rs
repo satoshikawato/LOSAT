@@ -36,7 +36,7 @@ pub(crate) fn ka_once_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXKAONCE"))
 }
 
-/// The BLOSUM62 ideal Karlin block of the standard composition against itself, as `score_block`
+/// The BLOSUM62 ideal Karlin block of the standard composition against itself, as `score_block_in`
 /// computes it for each call without `LOSAT_X_BXKAONCE`.
 fn ideal_block_computed(std: &[f64; crate::utils::matrix::BLASTAA_SIZE]) -> KarlinParams {
     let ideal_profile =
@@ -53,7 +53,7 @@ fn ideal_block() -> KarlinParams {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2776-2801
-/// `score_block` with the search's matrix: BLOSUM62's is `score_block`, another matrix's
+/// The contexts' blocks of the search's matrix: BLOSUM62's are `score_block_in`'s, another matrix's
 /// `score_block_of`.
 pub fn score_block_for(
     batch: &PreparedQueryBatch,
@@ -158,10 +158,10 @@ fn x_blocks_on_board(
     )
 }
 
-/// `score_block` with another matrix than BLOSUM62: the contexts' score profiles over the
+/// `score_block_in` with another matrix than BLOSUM62: the contexts' score profiles over the
 /// matrix's score range (`sbp->loscore`, `sbp->hiscore`) and its ideal block
 /// (`ideal_karlin_params_of`, the block TBLASTN's and BLASTP's searches with that matrix take).
-/// Not inlined, so that BLOSUM62's `score_block` keeps its code.
+/// Not inlined, so that BLOSUM62's `score_block_in` keeps its code.
 #[cold]
 #[inline(never)]
 fn score_block_of(
@@ -204,11 +204,13 @@ fn score_block_of(
     })
 }
 
-pub fn score_block(batch: &PreparedQueryBatch) -> Vec<ContextParameters> {
+/// `score_block_for` with BLOSUM62, for the unit tests.
+#[cfg(test)]
+pub(crate) fn score_block(batch: &PreparedQueryBatch) -> Vec<ContextParameters> {
     score_block_in(batch, false)
 }
 
-/// `score_block`, on the pool where `on_pool` (`score_block_for_in`).
+/// BLOSUM62's blocks, on the pool where `on_pool` (`score_block_for_in`).
 fn score_block_in(batch: &PreparedQueryBatch, on_pool: bool) -> Vec<ContextParameters> {
     let std = compute_std_aa_composition();
     let ideal = if ka_once_on() {

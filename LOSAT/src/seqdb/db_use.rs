@@ -1049,8 +1049,10 @@ impl DbUse {
     /// algorithm tables that the formatter's resolution of the option reads
     /// ([`MaskUse::Algorithms`], `algorithm::common::database::open_names_at_formatter`), not
     /// the ranges (a database with GI masks: the `.nog`), which only its search reads. It opens no
-    /// RPS file: `rpsblast` opens them at its search and `rpstblastn` where it sets its search up,
-    /// after the XInclude check; `rpsblast`'s check of composition-based statistics before it
+    /// RPS file: `rpsblast` opens them after the XInclude check and `rpstblastn` where it sets its
+    /// search up, after the check too, but for the `.aux`'s scoring, which it reads where the
+    /// database opens unless the run ends at the check (`ResolvedOptions::take_database`);
+    /// `rpsblast`'s check of composition-based statistics before the XInclude check
     /// (`CheckForFreqRatioFile`) only looks whether the first volume's `.freq` is there, as
     /// NCBI's does, and a file that is only looked at is not read: the log of a `-logfile` that
     /// names it is made before the check, by NCBI and by LOSAT, and the run ends without opening

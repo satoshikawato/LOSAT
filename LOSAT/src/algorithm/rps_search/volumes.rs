@@ -1324,10 +1324,8 @@ impl RpsVolumeSetup {
             );
         }
         // The scores of an alignment of a profile add up to at most the sum of its rows' best
-        // scores; above `INT4_MAX` NCBI's 32-bit scores overflow (undefined behavior). Below it
-        // only an extension that scores more than half of `INT4_MAX` can, which is refused where it
-        // is made (`pssm_search::rows::a_side_can_overflow`). The file is read through a small
-        // buffer, not the mapping.
+        // scores; above `INT4_MAX` NCBI's 32-bit scores overflow (undefined behavior). The
+        // file is read through a small buffer, not the mapping.
         let (bounds, lowest) = files.profile_score_bounds(volume.base()).ok_or_else(|| {
             anyhow::anyhow!(
                 "a profile database whose .rps file cannot be read is not supported by LOSAT's {}",

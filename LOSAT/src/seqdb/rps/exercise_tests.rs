@@ -37,8 +37,8 @@ pub(crate) enum Opened {
     Yes,
     /// Opened, with a profile whose rows' best scores add up to more than half of `INT4_MAX`. In a
     /// build with overflow checks (the tests, the fuzz program) the gapped extension of an alignment
-    /// that scores more than that can panic, where the product wraps around and then refuses the
-    /// search (`pssm_search::rows::a_side_can_overflow`): such a volume is not searched here.
+    /// that scores more than that can panic, where the product and NCBI BLAST+ wrap around: such a
+    /// volume is not searched here.
     HighScores,
 }
 

@@ -59,7 +59,6 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 
-use super::scoring::overflow_refusal;
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::traceback0::TraceReads;
 use crate::common::GapEditOp;
@@ -85,9 +84,6 @@ pub(crate) enum ProfileRead {
     StartInMapping,
     /// E: this profile letter (28 or more) in a substituted column of a traced alignment.
     Substitution(u8),
-    /// No read: an alignment of this score, whose 32-bit scores can have overflowed
-    /// (`pssm_search::rows::a_side_can_overflow`).
-    Overflow(i32),
 }
 
 impl ProfileRead {
@@ -103,7 +99,6 @@ impl ProfileRead {
                 "starts an alignment past the consensus".to_string()
             }
             Self::Substitution(letter) => format!("reads letter {letter} past its score matrix"),
-            Self::Overflow(score) => format!("scores {score} and overflows"),
         }
     }
 }
@@ -191,9 +186,6 @@ impl<'a> TracebackProfile<'a> {
 
     /// LOSAT's refusal of the read `read`.
     pub(crate) fn refusal(&self, read: ProfileRead) -> String {
-        if let ProfileRead::Overflow(score) = read {
-            return overflow_refusal(score.into(), self.program).to_string();
-        }
         format!(
             "a hit of the profile of OID {}, whose consensus has {} letters in .psq for {} columns of scores in .rps (makeprofiledb writes it for a scored profile whose seq-data is nucleotide-coded or has more or fewer letters than its length), where NCBI BLAST+ 2.17.0's traceback {}, is not supported by LOSAT's {}",
             u64::from(self.first_oid) + u64::from(self.oid),
@@ -477,10 +469,6 @@ impl TraceReads for ProfileTraceReads<'_> {
             }
         }
         true
-    }
-
-    fn score_overflows(&self, score: i32) {
-        self.profile.record(ProfileRead::Overflow(score));
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1124-1204

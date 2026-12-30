@@ -55,32 +55,6 @@ pub(crate) trait PssmRows: Sync {
     fn letters_read(&self, _row: &[i32; BLASTAA_SIZE], _letters: impl Iterator<Item = u8>) {}
 }
 
-/// The highest score for which an extension's differences of scores hold in 32 bits: a cell that the
-/// X-drop test left is `MININT` (half of `INT4_MIN`), a later cell scores that or more, and the test
-/// takes it from the best score of the extension so far.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:865-880
-pub(crate) const HIGHEST_SIDE_SCORE: i32 = i32::MAX / 2;
-
-/// Whether a gapped alignment of RPS-BLAST from the row `start`, which scored `score` on the rows
-/// `from..to`, can have passed `HIGHEST_SIDE_SCORE` in one of its two extensions (to the left with
-/// the row `start`, to the right without it), whose best scores add up to `score`: when the sum does
-/// and the rows of a side can score that much. A lower sum has no such side.
-#[inline]
-pub(crate) fn a_side_can_overflow<R: PssmRows>(
-    rows: &R,
-    score: i32,
-    (from, start, to): (i32, i32, i32),
-) -> bool {
-    let most = |side: std::ops::Range<i32>| -> i64 {
-        side.map(|pos| i64::from(*rows.row(pos as usize).iter().max().unwrap_or(&0)).max(0))
-            .sum()
-    };
-    score > HIGHEST_SIDE_SCORE
-        && most(from..start + 1).max(most(start + 1..to)) > i64::from(HIGHEST_SIDE_SCORE)
-}
-
 /// The PSSM of a query: `rows[position][residue]`, as NCBI's `psi_matrix->pssm->data`, one row
 /// per column of the PSSM. The query's positions are the first `len()` rows; the rows after them
 /// (`past`, 0 but for `QueryPssm::of_range`) are NCBI's too and are read only where NCBI reads

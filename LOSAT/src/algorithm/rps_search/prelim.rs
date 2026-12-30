@@ -6,7 +6,6 @@
 
 use anyhow::{bail, Result};
 
-use super::scoring::overflow_refusal;
 use super::wordfinder::{word_finder, RpsInitHsp, RpsWordParams, RpsWordScratch};
 use super::ProfileSlice;
 use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, TreeHsp};
@@ -19,7 +18,6 @@ use crate::algorithm::pssm_search::gapalign::{
     pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment, PssmGapScratch,
 };
 use crate::algorithm::pssm_search::prelim::{purge_hsps_with_common_endpoints, score_compare};
-use crate::algorithm::pssm_search::rows::a_side_can_overflow;
 use crate::core::blast_hits::merge_subject_chunk_hsps;
 use crate::core::subject_pos::ChunkOrigin;
 use crate::core::subject_split::{HardChunk, HardSplitState, DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
@@ -499,10 +497,6 @@ impl RpsPrelim<'_> {
                 self.x_drop_gapped,
                 gap,
             );
-            let (from, to) = (aligned.query_start, aligned.query_stop);
-            if a_side_can_overflow(&profile, aligned.score, (from, init.q_off, to)) {
-                return Err(overflow_refusal(aligned.score.into(), self.program));
-            }
             if aligned.score < self.hit_cutoff {
                 continue;
             }

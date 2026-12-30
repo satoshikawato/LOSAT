@@ -71,42 +71,28 @@ fn the_reading_without_ratios_meets_the_damage_that_a_search_reads() {
     assert_eq!(read(), intact);
 }
 
-/// A gapped alignment can score more than half of `INT4_MAX` without an overflow, as long as neither of
-/// its two extensions does (the overflow checks of this build stand by): it is reported. Where the
-/// rows of an extension can score more, the search is refused. The sum of the profile's row maxima, at
-/// most `INT4_MAX` in both, refuses neither.
+/// A gapped alignment that scores more than half of `INT4_MAX` is reported, as NCBI BLAST+ reports one
+/// of a profile database of a very large scale: neither of its two extensions overflows (the overflow
+/// checks of this build stand by).
 #[test]
-fn an_alignment_is_refused_where_one_extension_can_score_half_of_int4() {
+fn an_alignment_that_scores_more_than_half_of_int4_is_reported() {
     let dir = TempDir::unique("damaged-rps-half");
     copy_fixtures(&dir, &delta(), &["deltatest"]);
     let search = SmallSearch::new(&dir, "deltatest", true);
     let letters = SeqDb::open(dir.join("deltatest").to_str().unwrap(), SeqType::Protein)
         .and_then(|db| db.read_sequence(0))
         .unwrap();
-    let letters = letters.protein(0);
     let mut rps = std::fs::read(dir.join("deltatest.rps")).unwrap();
-    let mut score = |row: usize, letter: u8, score: i32| {
-        let profiles = u32::from_le_bytes(rps[4..8].try_into().unwrap()) as usize;
-        let at = 8 + 4 * (profiles + 1) + 4 * (28 * row + usize::from(letter));
-        rps[at..at + 4].copy_from_slice(&score.to_le_bytes());
-        std::fs::write(dir.join("deltatest.rps"), &rps).unwrap();
-    };
+    let scores = 8 + 4 * (u32::from_le_bytes(rps[4..8].try_into().unwrap()) as usize + 1);
     // The 30 letters of the query, each 40,000,000 against its own row.
-    for (row, &letter) in letters.iter().enumerate().take(30) {
-        score(row, letter, 40_000_000);
+    for (row, &letter) in letters.protein(0).iter().enumerate().take(30) {
+        let at = scores + 4 * (28 * row + usize::from(letter));
+        rps[at..at + 4].copy_from_slice(&40_000_000i32.to_le_bytes());
     }
+    std::fs::write(dir.join("deltatest.rps"), &rps).unwrap();
     let report = String::from_utf8(search.report().unwrap()).unwrap();
     let own = "q\tCDD:29117\t100.000\t30\t0\t0\t1\t30\t1\t30\t";
     assert!(report.contains(own), "{report}");
-    // Tryptophan, which none of the last letters is, scores more in one row of them.
-    const W: u8 = 20;
-    assert!(!letters[20..30].contains(&W));
-    score(25, W, 400_000_000);
-    let error = search.report().unwrap_err().to_string();
-    assert_eq!(
-        error,
-        "a gapped alignment of a profile that scores 1200000000, where the 32-bit scores of NCBI BLAST+'s gapped extension can overflow (above 1073741823), is not supported by LOSAT's RPSBLAST"
-    );
 }
 
 /// Scores of the `.rps` file that 32-bit scores of alignments cannot hold are refused when the volume is

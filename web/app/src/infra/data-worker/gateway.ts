@@ -6,13 +6,13 @@
 // "Organizing results", a pasted text "Reading the records…" and Run LOSAT "Starting…". Where the
 // browser refuses that lock (a site whose data is blocked, in Chromium and Firefox), nothing shows
 // such an end, and its calls wait for good as before (worker-life.ts, holdLife).
-import { UnavailableError, watchLife, webLocks } from 'losat';
+import { limitStart, UnavailableError, watchLife, webLocks } from 'losat';
 import { isUnread } from 'losat/domain';
 import type { EngineDownloadProgress } from 'losat/ports';
 import { DATA_WORKER_METHODS, isEngineDownloadPost, type DataWorkerApi, type RunOutputPost } from './methods';
 import { rpcClient } from './rpc';
 
-/** Why every call fails when the worker's script could not be loaded or did not start (line WQA's sweep, D1). */
+/** Why every call fails when the worker's script could not be loaded or did not run in time (line WQA's sweep, D1). */
 export const DATA_NOT_STARTED = 'LOSAT could not start the part that keeps the results';
 /** Why every call fails once the worker ended (line WQA's sweep, D2); the name is ResumeNotice's. */
 export const DATA_ENDED = 'The part of LOSAT that keeps the results stopped';
@@ -30,7 +30,12 @@ export function startDataWorker(
   let end: (error: Error) => void = () => undefined;
   const ended = new Promise<Error>((resolve) => (end = resolve));
   const data = rpcClient<DataWorkerApi>(worker, DATA_WORKER_METHODS, {
-    notStarted: () => new UnavailableError(DATA_NOT_STARTED),
+    notStarted: () => {
+      // A script that comes after the limit must not run: the page has said that nothing keeps the results.
+      worker.terminate();
+      return new UnavailableError(DATA_NOT_STARTED);
+    },
+    limitStart,
     ended,
     ...(onEnd === undefined ? {} : { onEnd }),
   });

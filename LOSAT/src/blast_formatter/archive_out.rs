@@ -361,7 +361,8 @@ fn build_program_options(
 /// archive's database name, `opened` the database that the run opened for it (the scope's loader
 /// of the queries given as locations, `tabular::located_queries`, with the run's taxonomy record
 /// `taxdb`; `believe` is `-parse_deflines`). `shared` are the ids that several Bioseqs of the
-/// request may have (`None` where none is shared, `archive_places::found_in_places`).
+/// request may have (`archive_places::found_in_places`), `None` where none is shared and with a
+/// database, for which `build_request_endpoints` collects those of the queries.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_archive(
     search: &Search,
@@ -580,7 +581,9 @@ fn build_request_endpoints<'a>(
                 .map(|bioseq| bioseq.ids().next().expect("checked in check_queries"))
                 .collect();
             let any_local = ids.iter().any(|id| is_local_id(id));
-            let bioseqs = match shared {
+            // The database, also one of an object before (`m_Dbs`), stands for the subjects.
+            let of_queries = database.and_then(|_| SharedIds::of(&bioseqs, &subjects));
+            let bioseqs = match shared.or(of_queries.as_ref()) {
                 Some(shared) => {
                     let found = found_in_places(shared, bioseqs, subjects, &[], first)?;
                     subjects = found.subjects;

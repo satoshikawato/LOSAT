@@ -804,8 +804,8 @@ What runs per target:
   the megablast lookup fill in batches (`LOSAT_X_MBFILL`) instead of the prefetch, the Dekker product in
   the ErfC emulation (`DEKKER`, graduated); everything else is the same Rust as on x86_64
   without AVX2.
-- aarch64: the NEON X-drop DP (the two-register `DPNEON2` kernels, the `DPW128` kernels where
-  they decline; no 256-bit AVX2 kernel), the lookup fill in batches (`LOSAT_X_MBFILL`) as on wasm32;
+- aarch64: the NEON X-drop DP (blastn's score-only kernel `DPNTSO`, the two-register `DPNEON2` kernels, the
+  `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the lookup fill in batches (`LOSAT_X_MBFILL`) as on wasm32;
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
@@ -942,8 +942,8 @@ Same values, faster computation:
   (8; user x0.838), 4 threads x0.985 (6); D. melanogaster cDNAs x genome `-db` dc-megablast 16 threads
   x1.011 (4 pairs, 0.993-1.015; user x1.000, instructions x0.9995); blastp sp4 `-subject` x1.000 (6),
   yeast `-db` x1.001 (4); user-space instructions x0.970-0.9995 in every cell.
-- `LOSAT_X_DPNTSO=1` (x86-64 with SSSE3 and SSE4.1, speed; in the strict set from the pull request that
-  added it, 2026-12-27; `=0` returns to `xdrop_align`'s kernels) blastn's preliminary gapped stage
+- `LOSAT_X_DPNTSO=1` (x86-64 with SSSE3 and SSE4.1 and, since perf/spd-arm-ntso, 2026-12-30, aarch64; speed; in
+  the strict set from the pull request that added it, 2026-12-27; `=0` returns to `xdrop_align`'s kernels) blastn's preliminary gapped stage
   runs the score-only extension of a packed subject (`s_BlastAlignPackedNucl`) on its own 8-bit
   kernel (`utils/x_xdrop_ntso.rs`) in every task that extends by dynamic programming (blastn,
   blastn-short, rmblastn, dc-megablast, megablast with `-no_greedy`). The shared kernel sets up for
@@ -951,13 +951,20 @@ Same values, faster computation:
   buffers around each call, and one hit of this stage is two calls of a few dozen rows. This one
   updates one H row in place, loads the letters from the query, and leaves every lane outside the band
   0, so nothing is cleared. The lanes compute the same values (the argument is at the head of the
-  file); a unit test compares it with the scalar NCBI loop on both instances (SSE4.1, AVX2), and
+  file); a unit test compares it with the scalar NCBI loop on every instance (SSE4.1, AVX2, NEON), and
   `tests/blastn_dp_ntso.rs` compares whole reports with `=0`. `LOSAT_X_STATS=1` prints
   `[X_STATS] DPNTSO calls= declined=`: the calls it ran, and the calls it handed to `xdrop_align`
   after it began (none in a search). A call whose X-drop, gap costs or reward the 8-bit lanes cannot
   hold is refused before by a test of a few instructions and not counted. `LOSAT_X_DPNO8=1` turns
-  it off and `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
-  `LOSAT_X_DPCAPTURE` records its calls only with `LOSAT_X_DPNTSO=0`.
+  it off and, on x86-64, `LOSAT_X_DPNOAVX=1` keeps it on SSE4.1, as they do for the shared kernels;
+  `LOSAT_X_DPCAPTURE` records its calls only with `LOSAT_X_DPNTSO=0`. aarch64 runs the AVX2 instance's
+  blocks with 32 lanes in two registers (`utils/x_xdrop_ntso_lanes.rs` holds the lane operations of both
+  targets) and has no 16-lane instance. Tried on Neoverse-N2 and V3 and not taken (wall against dev, blastn AP027131 x
+  AP027133, where the form taken gives x0.92-0.93): 16-lane blocks only x1.01 (N2; on V3 x1.01
+  for Sakai x EDL933), blocks that start on multiples
+  of 32 lanes (each row loads what the last one stored) x1.01-1.03, the row gap in the form of
+  the DPW128 kernels (a carry of two operations) no change. The last two on x86-64 with AVX2 against the
+  kernel as it is: x1.06 (blocked store forwards x0.20, more blocks per row) and x1.00.
   Instructions against `=0` (same binary, one thread, reports equal): rmblastn of 800 queries against a
   synthetic nucleotide database x0.583; LvMJNV x MeenMJNV rmblastn x0.973, blastn x0.863, blastn 1/-2 x0.790,
   megablast (greedy, does not run it) x0.998.
@@ -1047,9 +1054,11 @@ Same values, faster computation:
   `utils/x_xdrop_w128.rs`; the kernel bodies are the ones x86_64 and wasm32 run). They always run
   on aarch64; there is no switch back to the scalar port, which stays for the calls the kernels
   decline. Platform checks no longer have the mode `noneon`; they hash the default (NEON) and, on
-  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the DPW128 NEON kernels).
+  the Linux and macOS arm64 runners, `nodpneon2` (`LOSAT_X_DPNEON2=0`, the DPW128 NEON kernels; blastn's
+  score-only calls run DPNTSO in both modes).
 - `LOSAT_X_DPNEON2=1` (aarch64 only, speed; in the strict set since 2026-10-24: on unless
-  `LOSAT_X_DPNEON2=0`, which runs the DPW128 NEON kernels)
+  `LOSAT_X_DPNEON2=0`, which runs the DPW128 NEON kernels; blastn's score-only calls that DPNTSO takes come to
+  neither)
   the X-drop DP kernels of the 256-bit AVX2 kernels on NEON, each
   256-bit vector in two registers (32 x i8 or 16 x i16 lanes per block, the same band steps, the
   row gap in the form of the DPW128 kernels): the same values and result as the 128-bit kernels; a

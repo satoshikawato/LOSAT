@@ -94,11 +94,13 @@ In rare settings on alignments of more than about 32,768 matched bases (gap cost
 
 When definition lines give one accession prefix two of `gb`, `emb` and `dbj`, custom tabular fields (`sseqid` with `-db`; `qseqid` with `-parse_deflines`; `sseqid` and `sallseqid` with `-subject -parse_deflines`) and `-outfmt` 5, 8, 9, 11, 12 and 13–16 print the stored type in LOSAT (matching NCBI with `OBJECTS_PACK_TEXTID=0`). NCBI can print another type (e.g. `gb|AF000002.1|` for `emb|AF000002.1|`). Default tabular fields do not show this.
 
-### Two database sequences whose ids match
+### Two sequences whose ids match
 
-NCBI BLAST+ puts two different database sequences that follow each other in the hits into one hit when their ids match, such as `pdb|1ABC|` and `pdb|1ABC|A`, or `gb|X00001|` and `gb|X00001.1|`. Its reports (`-outfmt 0` to `5` and `13` to `16`) then show the alignments of the second sequence under the name and length of the first and never name the second, and the counts of `-max_target_seqs` (in `psiblast`, `rpsblast` and `rpstblastn`), `-num_descriptions` and `-num_alignments` and the columns `qcovs` and `qcovus` take the two for one sequence.
+NCBI BLAST+ puts two different sequences that follow each other in the hits into one hit when their ids match, such as `pdb|1ABC|` and `pdb|1ABC|A`. Its reports (`-outfmt 0` to `5`, `13` to `16` and `18`) then show the alignments of the second sequence under the name and length of the first and never name the second, and the counts of `-max_target_seqs` (in `psiblast`, `rpsblast` and `rpstblastn`), `-num_descriptions` and `-num_alignments` and the columns `qcovs` and `qcovus` take the two for one sequence.
 
-LOSAT writes two hits, each with its own name, length, alignments and coverage, in every format. In `psiblast` and `deltablast` each of the two also has its own row in the alignment from which the next round's PSSM is made, where NCBI BLAST+ gives them one row; so the scores of later rounds can differ. Copies of one record in two databases are still one hit, as in NCBI BLAST+, and so are two `-subject` records whose ids match under `-parse_deflines`. `blast_formatter` groups the hits of an archive by their ids, as NCBI BLAST+ does.
+LOSAT writes two hits, each with its own name, length, alignments and coverage, in every format, for the sequences of a database and for `-subject` sequences with `-parse_deflines`. In `psiblast` and `deltablast` each of the two also has its own row in the alignment from which the next round's PSSM is made, where NCBI BLAST+ gives them one row; so the scores of later rounds can differ. Copies of one record in two databases are still one hit, as in NCBI BLAST+.
+
+Two cases stay as in NCBI BLAST+: `blast_formatter` groups the hits of an archive by their ids, and a database sequence without a version (`gb|X00001|`) for which NCBI BLAST+ finds the versioned one next to it (`gb|X00001.1|`) is shown as that one, in one hit with it.
 
 ### `-taxids` expansion, and an accession on very many sequences
 

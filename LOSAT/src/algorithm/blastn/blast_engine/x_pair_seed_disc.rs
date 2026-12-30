@@ -97,9 +97,9 @@ fn lean_on() -> bool {
 
 /// No NCBI counterpart: reads LOSAT_X_DCSEEDLEAN once (a switch of the strict set: on unless
 /// `LOSAT_X_DCSEEDLEAN=0`). With it the partitioned stage of the strips (`seed_stage_of` with a
-/// `part::FoldPart`) folds without recording the buckets it changes and, in LOSAT_X_PAIRPARHOME's
-/// home loop, scans each strip into its partitions' lists (`seed_stage_lists`). The same seeds folded in the same order into the
-/// same tables, so it does not change any value NCBI computes.
+/// `part::FoldPart`) scans, in LOSAT_X_PAIRPARHOME's home loop, each strip into its partitions' lists
+/// (`seed_stage_lists`). The same seeds folded in the same order into the same tables, so it does not
+/// change any value NCBI computes.
 fn seed_lean_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_DCSEEDLEAN"))
@@ -1057,8 +1057,15 @@ impl FoldTable for Latest<'_> {
 /// (`insert_inl`). `MEMO` says the table has the memo of LOSAT_X_DIAGLV2 (`x_last`); without it
 /// the retrieve and the insert do not test for one, so with both off this is the fold before
 /// those switches.
+///
+/// The fold on NCBI's diagonal hash, the code before LOSAT_X_DCLATEST, written out here and not
+/// through `FoldTable`: every form of `fold_two_hit_on` on that table that was tried (a table struct
+/// holding the hash; the trait on `DiagHashTable` itself, with the fold's constants in a struct or in
+/// the locals of this function) compiled to other code than this, and the struct form cost about
+/// 4 % more cycles at 8 and 16 threads with LOSAT_X_DCLATEST=0 (FD-3, 2026-11-24, on the table's
+/// linked lists). The tests run `fold_two_hit_on` on that table against this function (hits and
+/// table).
 #[allow(clippy::too_many_arguments)]
-#[inline(always)]
 fn fold_two_hit<const PT: bool, const LEAN: bool, const MEMO: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],

@@ -25,7 +25,7 @@
 //! This module is a child of `run` for the items it keeps private (the types `DiagHashTable`,
 //! `SubjectChunk` and `UngappedHit`; `scan_subject_kmers_with_ranges`, `select_mb_scan_kind`,
 //! `x_push_ungapped`, `mask_lookup_index` and `packed_kmer_at_seed_mask`). The fold of
-//! LOSAT_X_PAIRPARNA (`x_pair_seed_na.rs` `fold_na_t`) does the steps of one-hit mode with the
+//! LOSAT_X_PAIRPARNA (`x_pair_seed_na.rs` `fold_na`) does the steps of one-hit mode with the
 //! diagonal hash in the same order (`x_pair_seed_na::context_left`: the bound's two functions,
 //! `SeedBound::batch_rejects` and `SeedBound::context_rejects`, and the context between them).
 //! What the scan reads is `NaScanInputs` (the batch's word finder, `prelim_subject::ScanBatch` or

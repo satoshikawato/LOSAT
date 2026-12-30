@@ -1,5 +1,5 @@
 //! EXPERIMENT (LOSAT_X_DCLATEST, a strict-set switch since 2026-11-23): the two-hit fold of
-//! dc-megablast's strips stage (`x_pair_seed_disc.rs` `fold_two_hit_t`: the owner's fold without a
+//! dc-megablast's strips stage (`x_pair_seed_disc.rs` `fold_two_hit`: the owner's fold without a
 //! pool or partitions, and each partition's fold of `LOSAT_X_PAIRPARFOLD`) keeps per diagonal only
 //! its latest insert, in a map of its own (`DiagLatest`), instead of NCBI's diagonal hash, 512
 //! buckets of chains of cells whose stale cells later inserts of the bucket take over. No NCBI

@@ -28,7 +28,7 @@
 //! `scan_na_lookup` (`na_scan.rs`, the other tables), not while the debug, trace or window
 //! diagnostics print what they read; the one-hit fold of PAIRPAR (`x_pair_seed.rs` `fold`), the
 //! two-hit fold of `LOSAT_X_PAIRPARDISC` (`x_pair_seed_disc.rs` `fold_two_hit`), the na fold
-//! of `LOSAT_X_PAIRPARNA` (`x_pair_seed_na.rs` `fold_na_t`) and the bucket-split folds of
+//! of `LOSAT_X_PAIRPARNA` (`x_pair_seed_na.rs` `fold_na`) and the bucket-split folds of
 //! `LOSAT_X_PAIRPARFOLD` (`x_pair_seed_part.rs` `last_hit`). The
 //! off-diagonal retrieves (`scan_range > 0`, an unported option) stay plain walks.
 //!
@@ -124,7 +124,7 @@
 //!   after a chunk changes no cell, so (iv) and (v) hold over the stages of a table; the tests'
 //!   tables made from cells start at `LvLast::UNKNOWN` (`other = i32::MAX`), which never
 //!   answers. The stage copies of `LOSAT_X_PAIRPARFOLD` (`rebuild`) copy the memo with the
-//!   chains. `copy_hash`, the merge (per changed bucket, from the partition that owns it) and the
+//!   chains. `copy_hash`, the merge (per bucket, from the partition that owns it) and the
 //!   clear keep it too: the next stage reads it.
 //! - (vi) For any other diagonal, the cell the walk would return is not the latest insert's, so
 //!   by (v) its level is below the bound, and by (ii) it makes the decisions of no cell. The

@@ -6,12 +6,11 @@
 //! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes how a one-template table's CSR is built on the pool (in steps over two sets of
 //! buckets) and how the partitioned stage of the strips hands each partition its seeds (the scan
-//! into the partitions' lists) and merges them back (every bucket, the folds recording none), not
+//! into the partitions' lists), not
 //! the table, the seeds or their order, so the property under test is that the report does not
 //! depend on it, and that the default took the switch's path (`LOSAT_X_REACH`).
 //! Against a subject file (`-subject`) at two and four threads, against `=0` at both (and at four with
-//! `LOSAT_X_PAIRPARHOME=0`, where the stage cuts the strips as before but folds without recording
-//! its buckets): Sakai against MG1655 (a table laid out as CSR, built on the pool, and 16,720 hits
+//! `LOSAT_X_PAIRPARHOME=0`, where the stage cuts the strips as with `=0`): Sakai against MG1655 (a table laid out as CSR, built on the pool, and 16,720 hits
 //! in the partitioned stage), and 9,800 letters of LC738874 against LC738868 (a table of chains,
 //! below the CSR's size rule, and a partitioned stage).
 //! That those bytes equal NCBI's is the business of the fixture suites.

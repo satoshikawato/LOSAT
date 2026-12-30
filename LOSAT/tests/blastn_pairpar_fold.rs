@@ -7,8 +7,8 @@
 //! with the same result: the word hits of the strips paths
 //! (PAIRPAR, which has no variable, for megablast and blastn; `LOSAT_X_PAIRPARDISC` for
 //! dc-megablast) folded into the diagonal hash by the owner thread in scan order, or by every
-//! thread of the pool, each into the buckets of its partition, with the hits and the table's
-//! cell numbers put back in the reference order. So the property under test is that the report
+//! thread of the pool, each into the buckets of its partition, with the hits put back in the
+//! reference order and the buckets taken back into the table. So the property under test is that the report
 //! does not depend on it: with the switch at 2, 4 and 8 threads (also with `LOSAT_X_DIAGLV`),
 //! and (dc-megablast) with the stage's `[TIMING]` line showing every chunk folded in one partition
 //! per thread, the searches give the bytes of the search without it at one thread. That those

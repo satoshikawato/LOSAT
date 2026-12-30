@@ -2050,7 +2050,7 @@ Rebuilding less:
   24-nt primer, which never takes the bound), speed; in the strict set from the pull request that added it
   (perf/spd-rt-c3a, line SPD-RT item c3a, a port of the round-tiles experiment's 8-letter flank bound): on unless it is
   `0`) the word finder of such a table (`blastn/blast_engine/na_scan.rs` `scan_na_lookup` and the fold of
-  `LOSAT_X_PAIRPARNA`, `x_pair_seed_na.rs` `fold_na_t`) asks, for each seed that would be extended (no off-diagonal hit
+  `LOSAT_X_PAIRPARNA`, `x_pair_seed_na.rs` `fold_na`) asks, for each seed that would be extended (no off-diagonal hit
   found), whether its exact ungapped extension can reach its context's cutoff (`blastn/x_ungap_count.rs` `SeedBound`):
   the seed's word is a run of matches (the table's key is the whole word, its letters canonical), and the eight cells on
   each side, read as one bit each (a canonical letter against another base or a sentinel, or not) through a table of 256
@@ -5653,7 +5653,7 @@ Scheduling (each value computed by one thread with the original function; order 
   build and each partitioned stage, always the switch's side while it is on. Tests: `csr_on_a_pool_lists_the_chains`
   (`csr_on_pool` and `csr_on_pool_steps` on pools of 2, 3 and 5 threads, chunks of 1, 97, 5,000 and `CHUNK_POSITIONS`
   positions, against the chains of the serial loop), `seed_stage_part_equals_the_reference_fold` (the stage with and
-  without the lists and untracked folds, in every pairing with the home loop for each level setting, one scratch
+  without the lists, in every pairing with the home loop for each level setting, one scratch
   passing its strip buffers from one form to the other, against the reference fold's hits and table cell for cell),
   the dc-megablast stage test of `x_pair_seed_disc.rs` (both forms in both `LOSAT_X_FOLDLEAN` instances against the
   reference fold) and `LOSAT/tests/blastn_dc_seed_lean.rs` (the reports at 2 and 4 threads, and at 4 with
@@ -6371,8 +6371,10 @@ Scheduling (each value computed by one thread with the original function; order 
   of `LOSAT/tests/blastn_pairpar_fold.rs` compare the reports, and the `[TIMING] x_pairpardisc_seed` fields
   (`merges=` equal to `chunks=`, `partitions=` the thread count) show that every chunk folded in partitions.
   RSS grows with the thread count: every partition has a table (P =
-  threads, at most 512; all of them together hold one copy of the chunk's cells, 12 bytes each, since 2026-12-31;
-  P copies of 20 bytes before, also in the figures below), and up to `2 x threads` strips of
+  threads, at most 512; since 2026-12-31 each with its own buckets' cells only, so all of them together
+  hold one copy of the chunk's cells, at 12 bytes per cell of room: a bucket with a cell has room for 8 at least, doubled when
+  full, and a table that grows leaves half as much again free; plus 6 KB of bucket bounds and the level bounds per
+  partition; P copies of 20 bytes a cell before, also in the figures below), and up to `2 x threads` strips of
   seeds are in flight. On the inputs below the tables are small (thousands of cells per chunk), so the
   growth stayed below the spread of single runs, and max RSS with the switch did not rise from 16 to 64
   threads (one run each on the workstation's node 1, 64 threads on 60 CPUs): dc-megablast one batch 104 /

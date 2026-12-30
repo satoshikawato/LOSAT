@@ -5,12 +5,11 @@
 //!
 //! The switch is in the strict set (`src/utils/xswitch.rs`): it is on unless its variable is `0`.
 //! It changes how the partitioned stage of the strips hands each partition its seeds (the scan
-//! into the partitions' lists) and merges them back (every bucket, the folds recording none), not
+//! into the partitions' lists), not
 //! the seeds or their order, so the property under test is that the report does not depend on
 //! it, and that the default took the switch's path (`LOSAT_X_REACH`).
 //! Against a subject file (`-subject`) at two and four threads, against `=0` at both (and at four
-//! with `LOSAT_X_PAIRPARHOME=0`, where the stage cuts the strips as before but folds without
-//! recording its buckets): `-task blastn` and `megablast` of LC738874 against LC738868 (the
+//! with `LOSAT_X_PAIRPARHOME=0`, where the stage cuts the strips as with `=0`): `-task blastn` and `megablast` of LC738874 against LC738868 (the
 //! two-stage table, `LOSAT_X_PAIRPAR`), and `-task blastn-short` of 700 24-mers cut from
 //! LC738868 against it (16,800 letters, the direct table, `LOSAT_X_PAIRPARNA`).
 //! That those bytes equal NCBI's is the business of the fixture suites.

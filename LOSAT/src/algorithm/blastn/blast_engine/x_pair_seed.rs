@@ -1814,7 +1814,7 @@ fn seed_stage_of(
     stage(x, threads, hash, hits, timing, timed, fold_part, lists)
 }
 
-/// `seed_stage_of`, with `HISTORY` on a table that has the one-thread history (`fold_t`).
+/// `seed_stage_of`, with `HISTORY` on a table that has the one-thread history (`fold`).
 #[allow(clippy::too_many_arguments)]
 fn seed_stage_in<const HISTORY: bool>(
     x: &Inputs<'_>,

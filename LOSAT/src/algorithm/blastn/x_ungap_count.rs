@@ -7,7 +7,7 @@
 //! Where it runs. The exact extension (word sizes below 11, blastn-short among them, and the exact
 //! pass that follows `extend_hit_ungapped_approx_ncbi` when its score reaches the reduced cutoff)
 //! runs `walk` from two kinds of callers. The word finders of a table that is not two-stage
-//! (`na_scan::scan_na_lookup` and the PAIRPARNA fold `x_pair_seed_na::fold_na_t`) call
+//! (`na_scan::scan_na_lookup` and the PAIRPARNA fold `x_pair_seed_na::fold_na`) call
 //! `extend_counted_seed` (from their `extend_seed`), with the seeds' bound (LOSAT_X_BNSEEDBOUND,
 //! below; none with the switch off), which gives the walk the seed's word. Every other caller (the
 //! other word finders, `pair_extend`, `x_pair_seed`, `x_pair_seed_disc` and `neg_window`, the word
@@ -41,7 +41,7 @@
 //! `code * 16 + base` is in the 256-cell matrix.
 //!
 //! LOSAT_X_BNSEEDBOUND (in the strict set: on unless it is `0`): the word finder of a table whose
-//! key is the whole word (`na_scan::scan_na_lookup` and the PAIRPARNA fold `fold_na_t`, the
+//! key is the whole word (`na_scan::scan_na_lookup` and the PAIRPARNA fold `fold_na`, the
 //! searches whose table is not two-stage: blastn-short and the other word sizes 4 to 8 when the
 //! query block is large enough for a full-width table, `coordination::choose_na_lookup_table`;
 //! a two-stage table, such as blastn-short's of 6 letters for one 24-nt primer, never takes it)
@@ -101,7 +101,7 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-241
 /// The exact extension of a hit of a table whose key is the whole word (`na_scan::scan_na_lookup`
-/// and the PAIRPARNA fold `x_pair_seed_na::fold_na_t`), with the seeds' bound `seed`
+/// and the PAIRPARNA fold `x_pair_seed_na::fold_na`), with the seeds' bound `seed`
 /// (LOSAT_X_BNSEEDBOUND): `walk` with the word the bound gives (`SeedBound::word`), or without a
 /// word for `None` (as `extend_hit_ungapped_exact_counted`). The word comes from the bound here,
 /// not from the word finders. Inlined into their own extension calls (`na_scan::extend_seed`,
@@ -252,7 +252,7 @@ pub(crate) fn seed_bound_on() -> bool {
 }
 
 /// No NCBI counterpart: reads LOSAT_X_BNFLANKS once (a strict-set switch: on unless it is `0`):
-/// whether `na_scan::scan_na_lookup` and `x_pair_seed_na::fold_na_t` keep the flanks of a subject
+/// whether `na_scan::scan_na_lookup` and `x_pair_seed_na::fold_na` keep the flanks of a subject
 /// word for its query offsets and ask the batch's thresholds before a seed's context; it changes
 /// no value NCBI computes.
 pub(crate) fn seed_flanks_on() -> bool {

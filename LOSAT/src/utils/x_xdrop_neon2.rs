@@ -28,9 +28,10 @@
 //!    inclusive prefix maximum, `F[i] = sat(max(pw[i-1], carry) - i*g)` (`pw[-1]` = 0) and the next
 //!    carry `sat(max(carry, pw[L-1]) - L*g)`. That item shows these are the values of the C loop
 //!    (the AVX2 file's form differs only in how the same maxima are grouped).
-//! 3. Lane masks. The any-lane test is `umaxv` over the two registers; lane positions (the cell of
-//!    a new best, the first and last survivor) come from a mask with 4 bits per lane (`shrn #4`),
-//!    the 16-bit lanes first narrowed to one byte each (`uzp1`).
+//! 3. Lane masks. The any-lane test ORs the two registers and tests the low 64 bits of the result's
+//!    `umaxp` with itself; lane positions (the cell of a new best, the first and last survivor)
+//!    come from a mask with 4 bits per lane (`shrn #4`), the 16-bit lanes first narrowed to one
+//!    byte each (`uzp1`).
 //! 4. Column residues and row tables: the 128-bit NEON `fill_cols` and `build_row` of
 //!    `x_xdrop_w128.rs` (16 columns at a time; the same bytes as the AVX2 file's 32 at a time).
 //!
@@ -119,24 +120,25 @@ pub(super) unsafe fn align(
 // ---------------------------------------------------------------------------
 
 /// No NCBI counterpart: one 256-bit vector of the AVX2 file in two registers (`.0` = lanes of the
-/// low half, `.1` = lanes of the high half).
+/// low half, `.1` = lanes of the high half). The helpers visible to `utils` also serve blastn's
+/// score-only kernel (`x_xdrop_ntso_lanes.rs`).
 #[derive(Clone, Copy)]
-struct W(V, V);
+pub(in crate::utils) struct W(pub(in crate::utils) V, pub(in crate::utils) V);
 
 #[inline(always)]
-unsafe fn ldw<T>(p: *const T) -> W {
+pub(in crate::utils) unsafe fn ldw<T>(p: *const T) -> W {
     let p = p as *const u8;
     W(vld1q_u8(p), vld1q_u8(p.add(16)))
 }
 #[inline(always)]
-unsafe fn stw<T>(p: *mut T, v: W) {
+pub(in crate::utils) unsafe fn stw<T>(p: *mut T, v: W) {
     let p = p as *mut u8;
     vst1q_u8(p, v.0);
     vst1q_u8(p.add(16), v.1);
 }
 /// A value that is the same in every lane, for both registers.
 #[inline(always)]
-fn bc(v: V) -> W {
+pub(in crate::utils) fn bc(v: V) -> W {
     W(v, v)
 }
 
@@ -149,11 +151,11 @@ unsafe fn adds_u16(a: V, b: V) -> V {
     vreinterpretq_u8_u16(vqaddq_u16(vreinterpretq_u16_u8(a), vreinterpretq_u16_u8(b)))
 }
 #[inline(always)]
-unsafe fn max_u8(a: V, b: V) -> V {
+pub(in crate::utils) unsafe fn max_u8(a: V, b: V) -> V {
     vmaxq_u8(a, b)
 }
 #[inline(always)]
-unsafe fn adds_u8(a: V, b: V) -> V {
+pub(in crate::utils) unsafe fn adds_u8(a: V, b: V) -> V {
     vqaddq_u8(a, b)
 }
 
@@ -162,7 +164,7 @@ macro_rules! pairwise {
     ($($w:ident = $f:ident;)*) => {
         $(
             #[inline(always)]
-            unsafe fn $w(a: W, b: W) -> W {
+            pub(in crate::utils) unsafe fn $w(a: W, b: W) -> W {
                 W($f(a.0, b.0), $f(a.1, b.1))
             }
         )*
@@ -247,7 +249,7 @@ unsafe fn pmax_s16w(w: W) -> W {
 }
 /// Inclusive prefix maximum over the 16 lanes of one register, 8 bits, unsigned.
 #[inline(always)]
-unsafe fn pmax_u8x(w: V) -> V {
+pub(in crate::utils) unsafe fn pmax_u8x(w: V) -> V {
     let p = max_u8(w, upb::<1>(w));
     let p = max_u8(p, upb::<2>(p));
     let p = max_u8(p, upb::<4>(p));
@@ -263,7 +265,7 @@ unsafe fn pmax_s8x(w: V) -> V {
 }
 /// Inclusive prefix maximum over the 32 lanes of 8 bits, unsigned (`pmax8` of the AVX2 file).
 #[inline(always)]
-unsafe fn pmax_u8w(w: W) -> W {
+pub(in crate::utils) unsafe fn pmax_u8w(w: W) -> W {
     let a = pmax_u8x(w.0);
     let b = pmax_u8x(w.1);
     W(a, max_u8(b, vdupq_laneq_u8::<15>(a)))
@@ -277,17 +279,18 @@ unsafe fn pmax_s8w(w: W) -> W {
 }
 /// Any bit set in one register.
 #[inline(always)]
-unsafe fn any(v: V) -> bool {
-    vmaxvq_u32(vreinterpretq_u32_u8(v)) != 0
+pub(in crate::utils) unsafe fn any(v: V) -> bool {
+    let v = vreinterpretq_u32_u8(v);
+    vgetq_lane_u64::<0>(vreinterpretq_u64_u32(vpmaxq_u32(v, v))) != 0
 }
 /// Any bit set in the pair (the nonzero test of `movemask` in the AVX2 file).
 #[inline(always)]
-unsafe fn anyw(v: W) -> bool {
+pub(in crate::utils) unsafe fn anyw(v: W) -> bool {
     any(vorrq_u8(v.0, v.1))
 }
 /// A byte mask (each byte 0 or 255) as 4 bits per byte: byte `i` at bits `4i..4i + 4`.
 #[inline(always)]
-unsafe fn nib8(m: V) -> u64 {
+pub(in crate::utils) unsafe fn nib8(m: V) -> u64 {
     vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(
         m,
     ))))
@@ -299,7 +302,7 @@ unsafe fn nib16w(m: W) -> u64 {
 }
 /// An 8-bit lane mask of the pair as 4 bits per lane, lanes 0..32.
 #[inline(always)]
-unsafe fn nib8w(m: W) -> u128 {
+pub(in crate::utils) unsafe fn nib8w(m: W) -> u128 {
     nib8(m.0) as u128 | (nib8(m.1) as u128) << 64
 }
 /// The script bytes of 16 lanes of 16 bits: the low byte of each lane (the values are 0..=0x56, or

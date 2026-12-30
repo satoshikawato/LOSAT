@@ -80,6 +80,7 @@
 // The list itself is the same on every thread: the Engine worker gives it to each thread that the run starts
 // (thread-host.ts, `start`), and a File crosses to a worker without its bytes; each thread builds the same files and
 // folders from it, in the same order.
+import { fileReaderSync, type BlobReader } from './input-source.js';
 import { isInstanceOf } from '../../domain/failure.js';
 import type { DirectoryFile } from '../../domain/run-files.js';
 import type { DirectoryFrame } from '../../domain/tool-frames.js';
@@ -198,24 +199,6 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 
 /** Now, in nanoseconds since the epoch: the time that a change gives a file. */
 const nowNs = () => BigInt(Date.now()) * 1_000_000n;
-
-/** Reads the bytes `start` to `end` of a Blob, synchronously (on a worker: `FileReaderSync`). */
-export type BlobReader = (blob: Blob, start: number, end: number) => Uint8Array;
-
-interface FileReaderSyncLike {
-  readAsArrayBuffer(blob: Blob): ArrayBuffer;
-}
-
-/**
- * The browser's synchronous read of a Blob, which dedicated workers have (the Engine worker and the thread workers
- * of every browser); undefined elsewhere (the main thread, Node).
- */
-export function fileReaderSync(): BlobReader | undefined {
-  const Reader = (globalThis as { FileReaderSync?: new () => FileReaderSyncLike }).FileReaderSync;
-  if (Reader === undefined) return undefined;
-  const reader = new Reader();
-  return (blob, start, end) => new Uint8Array(reader.readAsArrayBuffer(blob.slice(start, end)));
-}
 
 /**
  * The path `path` of the directory as its names (`a/./b//c` is `a`, `b`, `c`; `..` takes the name before it), or

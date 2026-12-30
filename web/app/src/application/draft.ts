@@ -2163,7 +2163,10 @@ export class SearchDraft {
     await this.validationSettled();
     const problem = this.printsText() ? undefined : accessions();
     if (problem !== undefined) return { ok: false, message: problem };
-    await this.idle();
+    // An input that comes just as the work before it ends (an Example, woken by the same answer) is waited for too: the form is
+    // read in the step that finds nothing left to wait for.
+    do await this.idle();
+    while (this.timers.size > 0 || this.pending.size > 0);
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();
     for (const role of ROLES) {

@@ -53,7 +53,7 @@ import { instantiateSerial, instantiateThreadedMain, type ReactorInstance } from
 import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
 import { RunOutputWriter } from '../run-output/writer.js';
-import { takePieces } from './input-pieces.js';
+import { PieceSource } from '../reactor/input-source.js';
 import type { InstanceUse } from './instance-use.js';
 import type {
   RuntimePath,
@@ -361,7 +361,7 @@ export class EngineRuntime {
       let together: RegisteredInputs | undefined;
       if (!prints && started.start.registerInputs && !(database && fileQuery)) {
         if (!database) this.releaseRetained(loaded);
-        together = abi.registerInputs(argv, takePieces(request.query?.pieces ?? []), takePieces(request.subject?.pieces ?? []));
+        together = fromPieces([request.query, request.subject], (query, subject) => abi.registerInputs(argv, query, subject));
         ownSubject = together.subject?.handle;
       }
       let handles: readonly [number, number] = [0, 0];
@@ -375,7 +375,7 @@ export class EngineRuntime {
         let queryHandle = 0;
         const givenQuery = request.query;
         if (givenQuery !== undefined) {
-          const registered = together?.query ?? abi.register(request.program, ROLE_QUERY, dataLoaders, false, takePieces(givenQuery.pieces));
+          const registered = together?.query ?? fromPieces([givenQuery], (source) => abi.register(request.program, ROLE_QUERY, dataLoaders, false, source));
           query = registered.handle;
           const queryMismatch = recordMismatch(givenQuery.records, registered.records);
           if (queryMismatch !== undefined) {
@@ -608,7 +608,7 @@ export class EngineRuntime {
     const abi = loaded.instance.abi;
     if (this.retains(loaded, given, dataLoaders)) return loaded.retained!;
     this.releaseRetained(loaded);
-    const registered = abi.register(program, ROLE_SUBJECT, dataLoaders, false, takePieces(given.pieces));
+    const registered = fromPieces([given], (source) => abi.register(program, ROLE_SUBJECT, dataLoaders, false, source));
     loaded.retained = { key: given.key, dataLoaders, handle: registered.handle, records: registered.records };
     return loaded.retained;
   }
@@ -664,6 +664,19 @@ export class EngineRuntime {
 /** Whether a serial instance was loaded by a check and has run nothing and holds no subject, counts file or warm-up since. */
 function unused(loaded: Loaded): boolean {
   return loaded.checkOnly && loaded.runs === 0 && loaded.ran.size === 0 && loaded.retained === undefined && loaded.counts === undefined;
+}
+
+/**
+ * Registers inputs from the pieces that the run's message moved here (none: an empty input), and gives their memory back, so
+ * that no input is held a second time during the search.
+ */
+function fromPieces<T>(inputs: ReadonlyArray<WorkerInput | undefined>, register: (...sources: PieceSource[]) => T): T {
+  const sources = inputs.map((input) => new PieceSource(input?.pieces ?? []));
+  try {
+    return register(...sources);
+  } finally {
+    for (const source of sources) source.free();
+  }
 }
 
 /** A runtime that the Gateway ends starts nothing and makes no call into its threaded instance. */

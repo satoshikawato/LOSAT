@@ -11,10 +11,15 @@
 
 mod ncbi;
 
-use losat::web_adapter::ReaderConfig;
+use std::cell::RefCell;
+use std::io::{self, Read};
+
+use losat::web_adapter::{BytesReader, InputBytes, ReaderConfig, MAX_RECORD_LETTERS};
+
+use crate::input::{Input, InputReader};
 
 pub(crate) use ncbi::Tally;
-pub use ncbi::{NcbiScanner, ReaderStop, Residues, Scanned, Sink};
+pub use ncbi::{DeflineLines, NcbiScanner, ReaderStop, Residues, Scanned, Sink, WithDeflines};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanRecord {
@@ -131,11 +136,131 @@ impl Scanner {
     }
 }
 
-/// Scans a whole input at once with the reader `config`.
-pub fn scan_ncbi(input: &[u8], config: ReaderConfig) -> Result<Scanned, ScanError> {
-    let mut scanner = NcbiScanner::new(config);
-    scanner.feed(input);
-    scanner.finish()
+/// Scans a whole input with the reader `config`.
+pub fn scan_ncbi<'a>(
+    input: impl Into<Input<'a>>,
+    config: ReaderConfig,
+) -> Result<Scanned, ScanError> {
+    ScannedReading::new(input.into(), NcbiScanner::new(config))
+        .end()
+        .map(|(records, stop)| Scanned { records, stop })
+}
+
+/// The refusal of a record longer than LOSAT reads, before a reader holds what it read of it (such
+/// a record does not fit in the browser). Only an input of more bytes than that has one, but for
+/// the letters of a gap line, which have no bytes: no other input is read here.
+fn long_record_refused(
+    input: Input<'_>,
+    config: ReaderConfig,
+) -> Result<Result<(), ScanError>, String> {
+    if input.len() as u64 <= MAX_RECORD_LETTERS {
+        return Ok(Ok(()));
+    }
+    input.whole(scan_ncbi(input, config).map(|_| ()))
+}
+
+/// What a scan's sink holds, the reader's error that ended the records, and what a reading beside the
+/// scan gave; or the scan's refusal.
+pub type ScannedRead<S, T> = Result<(S, Option<ReaderStop>, T), ScanError>;
+
+/// What the scan with the reader `config` and `read` make of `input`, which the host gives once: the
+/// scan's records, the reader's error that ended them, and what `read` gave. A refusal goes before
+/// what `read` says, and the host's failure before both.
+pub fn read_scanned<'a, S: Sink, T>(
+    input: Input<'a>,
+    config: ReaderConfig,
+    sink: S,
+    read: impl FnOnce(&ScannedReading<'a, S>) -> T,
+) -> Result<ScannedRead<S, T>, String> {
+    if let Err(refusal) = long_record_refused(input, config)? {
+        return Ok(Err(refusal));
+    }
+    let reading = ScannedReading::new(input, NcbiScanner::with_sink(config, sink));
+    let made = read(&reading);
+    let scanned = input.whole(reading.end())?;
+    Ok(scanned.map(|(sink, stop)| (sink, stop, made)))
+}
+
+/// An input whose first reading gives its bytes to a scan too. A scan that refuses the input ends
+/// the reading.
+pub struct ScannedReading<'a, S> {
+    input: Input<'a>,
+    scan: RefCell<Scan<S>>,
+}
+
+struct Scan<S> {
+    scanner: NcbiScanner<S>,
+    /// How many bytes of the input the scanner has had.
+    fed: usize,
+}
+
+impl<S: Sink> Scan<S> {
+    /// Takes `bytes`, which are at `offset` of the input and not past `fed`.
+    fn take(&mut self, offset: usize, bytes: &[u8]) {
+        if let Some(next) = bytes.get(self.fed - offset..) {
+            self.scanner.feed(next);
+            self.fed += next.len();
+        }
+    }
+}
+
+impl<'a, S: Sink> ScannedReading<'a, S> {
+    fn new(input: Input<'a>, scanner: NcbiScanner<S>) -> Self {
+        let scan = RefCell::new(Scan { scanner, fed: 0 });
+        Self { input, scan }
+    }
+
+    /// Scans the bytes that no reading has had, and ends the scan.
+    fn end(self) -> Result<(S, Option<ReaderStop>), ScanError> {
+        let Scan { mut scanner, fed } = self.scan.into_inner();
+        if scanner.failure().is_none() {
+            self.input.pieces_from(fed, |piece| {
+                scanner.feed(piece);
+                scanner.failure().is_none()
+            });
+        }
+        scanner.end()
+    }
+}
+
+impl<S: Sink> InputBytes for ScannedReading<'_, S> {
+    type Reader<'r>
+        = ScannedReader<'r, S>
+    where
+        Self: 'r;
+
+    fn reader(&self) -> ScannedReader<'_, S> {
+        ScannedReader {
+            reader: self.input.reader(),
+            offset: 0,
+            scan: &self.scan,
+        }
+    }
+}
+
+pub struct ScannedReader<'r, S> {
+    reader: InputReader<'r>,
+    offset: usize,
+    scan: &'r RefCell<Scan<S>>,
+}
+
+impl<S: Sink> BytesReader for ScannedReader<'_, S> {
+    fn left(&self) -> usize {
+        self.reader.left()
+    }
+}
+
+impl<S: Sink> Read for ScannedReader<'_, S> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let read = self.reader.read(into)?;
+        let mut scan = self.scan.borrow_mut();
+        scan.take(self.offset, &into[..read]);
+        if scan.scanner.refused() {
+            return Err(io::Error::other("the scan refused the input"));
+        }
+        self.offset += read;
+        Ok(read)
+    }
 }
 
 /// Writes the *scan* answer (docs/web/abi_v2.md §9, version 23): the records as columns 0 to 7 of

@@ -45,9 +45,10 @@ fn a_phi_result_joins_the_held_report_of_its_query() {
 fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
     use super::super::held_report::tests::{held_writer, hsp, params_of, row, run};
     use crate::report::blast_xml::matrix::FormattingMatrix;
-    use crate::report::blast_xml::{ResultSet, XmlTitles};
+    use crate::report::blast_xml::ResultSet;
     use crate::report::blast_xml2::Xml2Kind;
     use crate::report::db_subject::{HeldKey, HitLoads, ParsedSubject};
+    use crate::report::subject_titles::SubjectTitles;
     use std::sync::Arc;
     let set = crate::seqid::DeflineSet {
         deflines: vec![crate::seqid::BlastDefline {
@@ -77,7 +78,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
     let subjects = XmlSubjects::Database {
         ordinals: &[7],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: XmlTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&titles),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 120,
@@ -187,10 +188,11 @@ fn a_held_report_s_hit_found_as_the_call_s_query_shows_that_query() {
     use super::super::held_report::tests::{held_writer, hsp, row, run};
     use crate::report::blast_xml::matrix::FormattingMatrix;
     use crate::report::blast_xml::subjects::FoundHits;
-    use crate::report::blast_xml::{ResultSet, XmlTitles};
+    use crate::report::blast_xml::ResultSet;
     use crate::report::blast_xml2::Xml2Kind;
     use crate::report::db_subject::{HeldKey, HitLoads, ParsedSubject};
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    use crate::report::subject_titles::SubjectTitles;
     use std::sync::Arc;
     let set = crate::seqid::DeflineSet {
         deflines: vec![crate::seqid::BlastDefline {
@@ -227,7 +229,7 @@ fn a_held_report_s_hit_found_as_the_call_s_query_shows_that_query() {
     let subjects = XmlSubjects::Database {
         ordinals: &[7],
         oids: crate::seqdb::OidMap::unrestricted(),
-        titles: XmlTitles::Shared(&titles),
+        titles: SubjectTitles::Shared(&titles),
         taxids: &[],
         taxonomy: &[],
         length: &|_| 120,

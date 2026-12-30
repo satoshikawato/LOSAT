@@ -726,8 +726,8 @@ fn a_subject_find_that_no_writer_makes_fails_the_call_under_fails_alone_too() {
         &Commands::Tblastn(tblastn_args(query, subject, &extra)),
         Some(crate::api::input::RecordFiles::default()),
         true,
-        &std::fs::read(path(query)).expect("query"),
-        &std::fs::read(path(subject)).expect("subject"),
+        &std::fs::read(path(query)).expect("query")[..],
+        &std::fs::read(path(subject)).expect("subject")[..],
     )
     .map_err(|error| crate::api::Error::from(error).to_string())
     .expect("inputs");

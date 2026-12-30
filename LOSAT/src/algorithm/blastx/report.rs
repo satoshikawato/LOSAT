@@ -6,6 +6,7 @@ use super::{
 use crate::algorithm::tblastx::report::display_codon;
 use crate::common::GapEditOp;
 use crate::report::query_warnings::{messages_of, QueryRead};
+use crate::report::subject_titles::SubjectTitles;
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
 use super::PROTEIN_SUBJECTS;
@@ -1123,7 +1124,7 @@ fn write_pairwise(
             pairwise, reported, ..
         } => Some((
             *pairwise,
-            reported.stored_titles(),
+            SubjectTitles::Shared(reported.stored_titles()),
             reported.parsed(),
             reported.sources(),
             // The search skips no HSP (`BlastxDatabaseSubjects`).
@@ -1308,7 +1309,7 @@ fn write_pairwise(
             |_| crate::report::pairwise::SectionRows::Blastx,
             (
                 hits,
-                reported.stored_titles(),
+                SubjectTitles::Shared(reported.stored_titles()),
                 reported.parsed(),
                 Some(reported.loads()),
             ),

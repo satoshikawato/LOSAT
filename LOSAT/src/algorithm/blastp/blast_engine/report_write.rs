@@ -1708,8 +1708,7 @@ pub(super) fn write_pairwise(
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2938-2958
     // (`line_length`: `-line_length`, else 60; 60 too where the report is in a BLAST archive,
     // whose number is above 4: PHI-BLAST's round and deltablast's domain section. `args.sort`:
-    // blastp's
-    // `-sorthits` and `-sorthsps`, none for psiblast and rpsblast.)
+    // blastp's `-sorthits` and `-sorthsps`, none for psiblast and rpsblast.)
     // Outfmt 1 to 4 sort by `-sorthits` as outfmt 0 and read no `-sorthsps`
     // (`PairwiseView::report_sort`).
     let pairwise_config = PairwiseConfig {

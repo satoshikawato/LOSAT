@@ -3296,8 +3296,8 @@ impl UngappedHit {
 /// the folded strips puts them together, `x_pair_seed_part.rs`; the scratch of their stable sort by
 /// score (LOSAT_X_BNSORTINPLACE at `0`), but not in the per-query groups of `LOSAT_X_QGROUPPAR`; and
 /// the destinations of their grouping by query, `x_qgroup_par::group_in_place`) are kept in buffers
-/// that glibc maps from 1 MiB on, so that they are returned when they are dropped instead of staying in the
-/// arena of the worker thread that freed them; the database's buffers and the sort's scratch go
+/// that glibc maps from 1 MiB on, so that they are returned when they are dropped instead of
+/// staying in the arena of the worker thread that freed them; the database's buffers and the sort's scratch go
 /// to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so that the next
 /// thread that needs one takes it with its pages resident. A worker of the preliminary stage
 /// reads its blocks below 1 MiB into one buffer that it keeps from one block to the next, only its

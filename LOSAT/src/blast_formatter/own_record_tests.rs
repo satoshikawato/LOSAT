@@ -153,8 +153,9 @@ fn ids_that_match_are_one_hit_where_they_name_one_record() {
 }
 
 // The located queries of an object with a database (`prove_located`): `e6_one_c`'s query
-// `gb|AB000011.1|` is the database's record of that id, as its counts of identities say. With
-// another count the database's record is not the sequence that was aligned, and nothing is written.
+// `gb|AB000011.1|`, `gb|AB000011|` in its Seq-aligns, is the database's record of that id, as its
+// counts of identities say. With another count the database's record is not the sequence that was
+// aligned, and nothing is written.
 #[test]
 fn a_location_whose_database_record_was_not_aligned_is_refused() {
     let archive = concat!(
@@ -181,7 +182,7 @@ fn a_location_whose_database_record_was_not_aligned_is_refused() {
         let (status, written, err) = run(&other, format);
         assert_eq!((status, written), (1, 0), "{format}: {err}");
         assert!(
-            err.contains("does not hold the sequence of gb|AB000011.1|"),
+            err.contains("does not hold the sequence of gb|AB000011| "),
             "{format}: {err}"
         );
     }

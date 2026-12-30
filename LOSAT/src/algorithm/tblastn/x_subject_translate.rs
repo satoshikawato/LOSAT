@@ -21,9 +21,10 @@
 //! With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNXLATESIMD codons_vector= codons_scalar=`
 //! at exit, when a packed subject was translated.
 //!
-//! A long packed subject (a first frame of 1 MiB or more, `x_units_translate`) whose plan is made for its use
-//! alone (the search keeps no plan of it: fewer than four query batches, or a plan over the limit of
-//! kept plans, `XSubjectSide::keeps`) gets a plan without residues (`x_packed_lean_plan`;
+//! A long packed subject (more residues than the 1.5 MiB buffer a thread keeps, from 786,429 bases
+//! on, `x_units_translate`) whose plan is made for its use alone (the search keeps no plan of it:
+//! fewer than four query batches, or a plan over the limit of kept plans, `XSubjectSide::keeps`)
+//! gets a plan without residues (`x_packed_lean_plan`;
 //! `LOSAT_X_TBNUNITXLATE`, in the strict set: on unless it is `0`): its frames have their lengths
 //! only, and each (frame, chunk) unit translates the residues it reads into a buffer the threads
 //! of a query batch share (`x_unit_residues`; `search_gapped::XUnitResiduesPool`, freed at the
@@ -336,6 +337,10 @@ fn x_frame_capacity(length: usize) -> usize {
 /// for its next plan. A longer subject's frames have a buffer each, which fit the free space of the
 /// heap where one block of all six does not, and are freed with their plan.
 const X_JOINED_BYTES: usize = 1536 << 10;
+
+/// The longest subject, in bases, whose residues fit `X_JOINED_BYTES`: the six frames of `length`
+/// bases, 5 or more, take `2 * length + 8` bytes (`XFrames::residue_bytes`).
+const X_JOINED_BASES: usize = (X_JOINED_BYTES - 8) / 2;
 
 thread_local! {
     /// The buffers this thread keeps between the subject plans it makes for one use.
@@ -742,20 +747,20 @@ fn x_units_on() -> bool {
 }
 
 // No NCBI counterpart for the rule: NCBI translates the six frames of every subject into one
-// buffer (blast_engine.c:772-775). A frame of `X_MAPPED_FRAME` bytes or more is mapped when it is
-// made and unmapped when its plan is dropped (`x_frame_capacity`); on a genome database that is
-// six fresh frames of up to 83 MB per chromosome, made by one thread before the units of the
-// chromosome start, and their pages are faulted in and returned again (human genome, one protein,
-// 16 threads: 5.2 GiB at most, most of it the frames of the chromosomes searched at the same
-// time). A unit reads its chunk and nothing else.
+// buffer (blast_engine.c:772-775). A thread keeps one buffer of up to `X_JOINED_BYTES` for the plans
+// it makes for one use, and a plan that fits is translated whole into it, both strands of a phase in
+// one pass. A longer plan would have a buffer per frame, all six filled by one thread before the
+// units of the subject start and held until the last unit ends (one protein, `-db`, 16 threads: two
+// thirds of the peak memory on 30 sequences of 1.5 to 3.1 Mb; 5.2 GiB at most on the human genome,
+// most of it the frames of the chromosomes searched at the same time). A unit reads its chunk and
+// nothing else.
 /// EXPERIMENT (LOSAT_X_TBNUNITXLATE): whether the plan of a packed subject of `length` bases
 /// made for its use alone (a search that keeps no plan of it: no `XSubjectSide`, or one whose
 /// limit of kept plans refuses it, `XSubjectSide::keeps`) is made
-/// without residues (`x_packed_lean_plan`): with the switch, when its first frame has
-/// `X_MAPPED_FRAME` bytes or more (the frames that are mapped on Linux with glibc; the rule is the
-/// same everywhere).
+/// without residues (`x_packed_lean_plan`): with the switch, when its residues do not fit the one
+/// buffer a thread keeps (`X_JOINED_BASES`: from 786,429 bases on).
 pub(super) fn x_units_translate(length: usize) -> bool {
-    x_units_on() && length / 3 + 2 >= X_MAPPED_FRAME
+    x_units_on() && length > X_JOINED_BASES
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:772-775,805-812

@@ -1,6 +1,6 @@
 # Differences from NCBI BLAST+
 
-LOSAT v0.2.1 writes the output of NCBI BLAST+ 2.17.0 except in the cases below. Refused inputs and options are on [What LOSAT refuses](refusals.md).
+LOSAT v0.3.0 writes the output of NCBI BLAST+ 2.17.0 except in the cases below. Refused inputs and options are on [What LOSAT refuses](refusals.md).
 
 Unless another record is linked, items under **Search results** and **Databases and tools** are covered by [the decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), and items under **Command line and files** by [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
 

@@ -401,7 +401,8 @@ fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
             let output = losat()
                 .envs(vars.iter().copied())
                 .args([
-                    "blastn", "-task", task, "-dust", "no", "-outfmt", "6", "-query",
+                    "blastn", "-task", task, "-evalue", "1e-3", "-dust", "no", "-outfmt", "6",
+                    "-query",
                 ])
                 .arg(&query)
                 .arg("-db")
@@ -414,6 +415,10 @@ fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
         let whole = search(&[("LOSAT_X_BNTBRANGE", "0")]);
         assert!(
             whole.lines().any(|row| row.starts_with("clean\t")),
+            "{task}: {whole}"
+        );
+        assert!(
+            !whole.lines().any(|row| row.starts_with("end\t")),
             "{task}: {whole}"
         );
         assert_eq!(search(&[("LOSAT_X_BNTBRANGEMIN", "0")]), whole, "{task}");

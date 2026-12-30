@@ -467,6 +467,7 @@ impl Pass {
 /// usual index are fewer, and the divisions of `pass_below` cost more than these few steps.
 const LAST_COUNTED_PASS: u64 = 64;
 
+// NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex_sp.hpp:214-276
 /// The next pass to try after a pass `d` above 1 at an offset `n` that `d` does not divide. A pass
 /// below `d` that divides `n` has a quotient of at least `k` = ⌈`n` / (`d` - 1)⌉, so it is at most
 /// `n / k`: NCBI's count down from `d - 1` reaches `n / k` at the same offset without a root. From any

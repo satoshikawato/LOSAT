@@ -454,7 +454,7 @@ fn the_passes_left_out_give_no_root() {
 }
 
 /// The search of a volume ends whatever its word size hint says, with the seeds of the intact index: a
-/// hint near 2^31 or 2^32 (NCBI's blastn counts 700 million passes and more down for each Nmer), and
+/// hint near 2^31 or 2^32 (NCBI's blastn counts from 659,903,832 passes down for each Nmer at the first of them), and
 /// one below the Nmer length less 1, whose first pass wraps to nearly 2^64 / `stride`.
 #[test]
 fn a_damaged_word_size_hint_does_not_hold_the_search() {

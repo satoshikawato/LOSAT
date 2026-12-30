@@ -18,7 +18,7 @@
     "check": "npm run check -w losat && npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "dependencies": {
-    "losat": "0.2.1",
+    "losat": "0.3.0",
     "vue": "3.5.48"
   },
   "devDependencies": {

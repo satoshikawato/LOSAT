@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: If you use this software, please cite it as below.
 title: LOSAT
 type: software
-version: 0.2.1
+version: 0.3.0
 abstract: >-
   LOSAT (LOcal Sequence Alignment Tool) is a pure-Rust reimplementation of the
   local search programs and database tools of NCBI BLAST+, as a command-line

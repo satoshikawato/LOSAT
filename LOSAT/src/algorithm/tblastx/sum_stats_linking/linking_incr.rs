@@ -820,7 +820,8 @@ fn link_group<'g, K: LinkKey>(
     let ignore_small_gaps = cutoffs.ignore_small_gaps();
 
     // No NCBI counterpart: the group's arrays lie in one block (`XBlock`), cut in the order below;
-    // the arrays that are done before the rounds use the room of the trees, which are cut last.
+    // the arrays that are done before the rounds use the room of the trees, which are cut last (the
+    // key tree alone has 2 n words or more, and none of those arrays needs more than n).
     let above = |cutoff: i32| {
         group_hits
             .iter()
@@ -883,8 +884,9 @@ fn link_group<'g, K: LinkKey>(
     let prev_active = room.array(n, |i| if i > 0 { (i - 1) as u32 } else { NONE });
     let mut active_head: u32 = 0;
     let mut children = [(); 2].map(|()| Children::new(n, &mut room));
-    // Per pass: queued for a method, sum changed in this pass, leaf to write. The lists are of the
-    // passes after the first, which visits every HSP and writes every leaf.
+    // Per pass: queued for a method, sum changed in this pass, leaf to write. Their lists (`seeds`,
+    // `sum_changed_list`, `leaf_list`) and the heap are of the passes after the first, which visits
+    // every HSP above the cutoff and writes every leaf.
     let mut queued = [(); 2].map(|()| room.array(n, |_| false));
     let mut sum_changed = [(); 2].map(|()| room.array(n, |_| false));
     let mut sum_changed_list: Vec<(u8, u32)> = Vec::new();
@@ -963,6 +965,11 @@ fn link_group<'g, K: LinkKey>(
     let fen = room.array(msz + 1, |_| K::default());
 
     let mut tree = MaxTree::<K>::new(n, &mut room);
+    // Every word of the block is cut but those of equal `so` values, which have one rank.
+    debug_assert_eq!(
+        room.words_left(),
+        x_words::<K>(in_sweep + 1) - x_words::<K>(msz + 1)
+    );
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:584-589
     // The rounds, one call of `LinkRounds::round` each (its own function on wasm32 only).
@@ -1167,7 +1174,7 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
         let mut first_pass = *first_pass_at;
         let mut path_changed = *path_changed_at;
         let mut active_head = *active_head_at;
-        // The vectors that a round only indexes, as slices: their buffers and lengths are values
+        // The arrays that a round only indexes, as slices: their buffers and lengths are values
         // of this call, so they are not read again from link_group's frame after each store
         // (that is what `round` would otherwise do where it is its own function, on wasm32).
         // Inlined into link_group (other targets), the loop compiles to fewer instructions with
@@ -1274,7 +1281,7 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                     }
                 }
                 // The remaining HSPs of the orders as slices of their own length: the loops below then
-                // index them without bounds checks.
+                // read them without bounds checks.
                 let qorder = &mut qorder[..*q_left];
                 let iorder = &mut iorder[..*i_left];
                 let mut p = 0usize;
@@ -1286,8 +1293,9 @@ impl<K: LinkKey> LinkRounds<'_, '_, K> {
                     heap.extend(seeds.drain(..).map(Reverse));
                 }
                 loop {
-                    // The next HSP to visit: from the heap in list order, or the next remaining HSP of
-                    // the sweep (which also fills the Fenwick tree with the HSPs before it).
+                    // The next HSP to visit: in list order (the first pass walks the list, the others
+                    // take it from the heap), or the next remaining HSP of the sweep (which also fills
+                    // the Fenwick tree with the HSPs before it).
                     let x = if sweep {
                         let mut found = NONE;
                         while qi < qorder.len() {

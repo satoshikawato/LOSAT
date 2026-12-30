@@ -3422,7 +3422,7 @@ Rebuilding less:
   (`rayon::yield_local`): a broadcast (a later batch's subject loop) ends only after every thread ran its
   part. wasm32 (LOSAT Web) keeps the previous loop (plan v4 line W).
   Memory: the groups of one linking call are linked at once (as the pool path already did), so the
-  kernels' per-HSP arrays (about 203 bytes per HSP, `link_group`) of a self pair's four large groups are
+  kernels' per-HSP arrays (at most 182 bytes per HSP, in one block, `link_group`) of a self pair's four large groups are
   live together instead of one at a time; and the next batch's tables are built while the batch
   before's last units run, so two batches' tables are held for that time. A frame merge's chunk init
   list and converted list get glibc's mapped capacity from 1 MiB on (`x_kmerge.rs` `x_frame_capacity`):

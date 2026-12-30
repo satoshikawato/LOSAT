@@ -1,5 +1,5 @@
-use super::{x_words, XBlock, X_BLOCK_MAPPED_FROM};
-use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES};
+use super::{x_words, XBlock};
+use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES, X_MAPPED_FROM};
 
 #[test]
 fn arrays_lie_apart_and_hold_their_values() {
@@ -37,15 +37,29 @@ fn scratch_is_cut_again() {
 #[test]
 #[should_panic]
 fn a_room_too_small_panics() {
-    // Above the mapped size the capacity would be larger than asked.
     XBlock::new(2).room().array(9, |_| 0u32);
 }
 
 #[test]
+#[should_panic]
+fn a_mapped_block_has_no_more_room_than_asked() {
+    let words = X_MAPPED_FROM / std::mem::size_of::<u128>();
+    XBlock::new(words).room().array(words + 1, |_| 0u128);
+}
+
+#[test]
+#[should_panic]
+fn an_array_whose_size_overflows_panics() {
+    let n = usize::MAX / std::mem::size_of::<[u128; 2]>() + 1;
+    XBlock::new(2).room().array(n, |_| [0u128; 2]);
+}
+
+#[test]
 fn a_block_is_mapped_from_the_threshold_on() {
-    let from = X_BLOCK_MAPPED_FROM / std::mem::size_of::<u128>();
+    let from = X_MAPPED_FROM / std::mem::size_of::<u128>();
     let bytes = |words| XBlock::new(words).0.capacity() * std::mem::size_of::<u128>();
     assert!(bytes(from - 1) < X_MAPPED_BYTES);
-    assert!(bytes(from) >= X_BLOCK_MAPPED_FROM);
+    assert!(bytes(from) >= X_MAPPED_FROM);
     assert_eq!(bytes(from) >= X_MAPPED_BYTES, X_MAPPED_ALLOCATOR);
+    assert_eq!(XBlock::new(from).room().words_left(), from);
 }

@@ -3,41 +3,35 @@
 //! No NCBI counterpart: it chooses only where LOSAT's arrays lie and when their memory is freed; no
 //! value NCBI computes changes.
 
-use super::x_mapped::x_unthresholded_capacity;
-
-/// No NCBI counterpart: the size in bytes from which a block is mapped: glibc's mmap threshold
-/// before any free raises it (DEFAULT_MMAP_THRESHOLD_MIN). A smaller block comes from the heap, as
-/// glibc itself would place it.
-const X_BLOCK_MAPPED_FROM: usize = 128 << 10;
+use super::x_mapped::x_mapped_capacity;
 
 /// No NCBI counterpart: one buffer for all the arrays of plain numbers that a piece of work needs
-/// (TBLASTX's linking of one group of HSPs), so that they are allocated and freed as one block: from
-/// `X_BLOCK_MAPPED_FROM` bytes on it is mapped and goes back to the system when the work is done,
-/// whichever thread did it, and its free raises no threshold (`x_mapped`'s module documentation).
-pub(crate) struct XBlock(Vec<u128>);
+/// (TBLASTX's linking of one group of HSPs), so that they are allocated and freed as one block. With
+/// 64-bit glibc a block of `x_mapped::X_MAPPED_FROM` bytes or more is mapped: it goes back to the
+/// system when the work is done, whichever thread did it, and its free raises no threshold
+/// (`x_mapped`'s module documentation). A smaller one comes from the heap: a mapping for each of many
+/// small groups costs time in the kernel, where the threads wait for each other. Second field: the
+/// words asked for (the capacity of a mapped block is larger).
+pub(crate) struct XBlock(Vec<u128>, usize);
 
 impl XBlock {
     /// A block with room for arrays of `words` words in all (`x_words`).
     pub(crate) fn new(words: usize) -> Self {
-        let size = std::mem::size_of::<u128>();
-        Self(Vec::with_capacity(
-            if words.saturating_mul(size) >= X_BLOCK_MAPPED_FROM {
-                x_unthresholded_capacity(words, size)
-            } else {
-                words
-            },
-        ))
+        let capacity = x_mapped_capacity(words, std::mem::size_of::<u128>());
+        Self(Vec::with_capacity(capacity), words)
     }
 
     /// The block's room, to be cut into arrays.
     pub(crate) fn room(&mut self) -> XRoom<'_> {
-        XRoom(self.0.spare_capacity_mut())
+        XRoom(&mut self.0.spare_capacity_mut()[..self.1])
     }
 }
 
-/// No NCBI counterpart: the words of an `XBlock` that an array of `n` elements takes.
+/// No NCBI counterpart: the words of an `XBlock` that an array of `n` elements takes; more words than
+/// any block has when the array's size overflows, so that no room holds such an array.
 pub(crate) const fn x_words<T>(n: usize) -> usize {
-    (n * std::mem::size_of::<T>()).div_ceil(std::mem::size_of::<u128>())
+    n.saturating_mul(std::mem::size_of::<T>())
+        .div_ceil(std::mem::size_of::<u128>())
 }
 
 /// No NCBI counterpart: the part of an `XBlock` that no array holds yet.
@@ -56,15 +50,21 @@ impl<'a> XRoom<'a> {
         let (words, rest) = std::mem::take(&mut self.0).split_at_mut(x_words::<T>(n));
         self.0 = rest;
         let base = words.as_mut_ptr().cast::<std::mem::MaybeUninit<T>>();
-        // SAFETY: `words` is at least `n * size_of::<T>()` bytes (`x_words`), aligned for `u128` and
-        // so for `T`, borrowed for `'a` by this array alone (`split_at_mut`); a `MaybeUninit` element
-        // needs no initialized bytes.
+        // SAFETY: `words` is at least `n * size_of::<T>()` bytes (`x_words`; a size that overflows is
+        // more words than the room has, so `split_at_mut` panicked), aligned for `u128` and so for
+        // `T`, borrowed for `'a` by this array alone (`split_at_mut`); a `MaybeUninit` element needs
+        // no initialized bytes.
         let array = unsafe { std::slice::from_raw_parts_mut(base, n) };
         for (i, element) in array.iter_mut().enumerate() {
             element.write(value(i));
         }
         // SAFETY: the loop above wrote every element, and `MaybeUninit<T>` has `T`'s layout.
         unsafe { &mut *(std::ptr::from_mut(array) as *mut [T]) }
+    }
+
+    /// The words that no array holds yet.
+    pub(crate) fn words_left(&self) -> usize {
+        self.0.len()
     }
 
     /// The same room for arrays that are done before the next array is cut from it.

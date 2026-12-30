@@ -50,7 +50,7 @@
 //!    `clone_from_slice`, record for record.
 //! 3. A kernel writes only fields of its own records and changes no order, so the list after the
 //!    kernels equals the reference's concatenated list record for record. `link_group` reads
-//!    `group_hits.len()`, `group_hits[0].ctx_idx` and `group_hits.iter()`, writes
+//!    `group_hits.len()`, `group_hits.iter()` and records by index (`group_hits[i]`), writes
 //!    `group_hits[best_i].hsp_link_num` and five fields of `&mut group_hits[cur]`, and returns
 //!    the slice it was given; it has no push, removal, swap or sort. The literal port
 //!    `link_hsp_group_ncbi` writes `start_of_chain`, `hsp_link_num`, `ordering_method`,

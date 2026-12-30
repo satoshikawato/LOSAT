@@ -298,6 +298,10 @@
 //! - the values of the description table (`FormatObserver::subject_scores`) read one query's HSPs, its
 //!   length and the call's one subject set: the blocks' lists one after the other are those of the
 //!   search of all queries, and go to the observer once, after the records.
+//! - psiblast's PHI-BLAST call (`-phi_pattern`) searches each query batch alone, and a block holds
+//!   whole batches: a batch's pattern positions (`FormatObserver::phi_pattern_positions`) come from
+//!   its block's call, with the query's number in the run, and the occurrence of each record
+//!   (`FormatObserver::phi_occurrences`) goes to the observer once, before the records.
 //!
 //! An outfmt 13 to 16 output does not take blocks in such a call: the
 //! document's run-level frame and `Xml2Carry` were argued and checked for a call of one output
@@ -481,9 +485,10 @@ fn x_all_in_groups(
 // the list of all queries, the blocks' lists one after the other.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the caller's observer for one block, whose HSP indices are
 /// those of the block's list plus `base`, the number of HSPs of the blocks before. The events that
-/// it leaves out never come from a block's call: those of a database, of a PSSM query, of
-/// psiblast's rounds and of subjects that the scope finds as queries, which take the search of all
-/// queries (`blast_engine.rs` `x_query_block_plan`).
+/// it leaves out never come from a block's call: those of a database, of a PSSM query and of
+/// subjects that the scope finds as queries, whose searches take no blocks (`blast_engine.rs`
+/// `x_query_block_plan`), and those of psiblast's rounds, whose driver runs before that plan
+/// (`psi_round::search_rounds`).
 pub(crate) struct XOffsetObserver<'a> {
     pub(crate) inner: &'a mut (dyn FormatObserver + Send),
     pub(crate) base: HspIndex,

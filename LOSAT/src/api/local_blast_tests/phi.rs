@@ -1,5 +1,5 @@
 //! psiblast's PHI-BLAST search (`-phi_pattern`; line PS item PS8b) in process: the HSP numbers
-//! that its formats give the observer.
+//! that its formats give the observer, and what the search tells it of the whole hit list.
 
 use super::support::{
     assert_tabular_ranges, field, reader_records, run_formats, search_database_alone, TempFasta,
@@ -92,11 +92,16 @@ struct ListEvents {
     occurrences: Vec<Vec<PhiOccurrence>>,
     /// `subject_scores`, a list for each call.
     scores: Vec<Vec<crate::report::subject_scores::SubjectScores>>,
+    /// Whether a query's statistics came before the occurrences, as from a search in blocks.
+    reports_first: bool,
 }
 
 impl FormatObserver for ListEvents {
     fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
     fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
+    fn query_stats(&mut self, _q_idx: usize, _stats: crate::report::blast_xml::XmlStats) {
+        self.reports_first |= self.occurrences.is_empty();
+    }
     fn wants_subject_scores(&self) -> bool {
         true
     }
@@ -116,8 +121,8 @@ impl FormatObserver for ListEvents {
 // result of each hit record once, before the records, and the pattern's positions in each query
 // batch. The queries are copies of `ps8_e1_q3.faa`, whose record without letters names the hits of
 // the query after it, so that a record's query and its result's differ. The reference is the same
-// search with a BLAST archive too (outfmt 11), which the block search declines in a call with an
-// observer (`x_query_block_plan`).
+// search with outfmt 10 too, which the block search declines (`x_query_block_plan`; not the BLAST
+// archive: with a pattern it is a search of its own, `BlastpArgs::archive_joins`).
 #[test]
 fn a_phi_search_in_blocks_gives_each_hsp_its_pattern_occurrence() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
@@ -194,7 +199,11 @@ fn a_phi_search_in_blocks_gives_each_hsp_its_pattern_occurrence() {
         drop(outputs);
         (events, hits, written.swap_remove(0))
     };
-    let (events, hits, rows) = call(&["6"]);
+    let (mut events, hits, rows) = call(&["6"]);
+    assert!(
+        std::mem::take(&mut events.reports_first),
+        "a search in blocks"
+    );
     assert_eq!(events.occurrences.len(), 1, "one call of phi_occurrences");
     let occurrences = &events.occurrences[0];
     assert!(!hits.is_empty(), "the fixture must produce hits");
@@ -203,7 +212,7 @@ fn a_phi_search_in_blocks_gives_each_hsp_its_pattern_occurrence() {
         (hits.iter().zip(occurrences)).any(|(hit, result)| hit.hit.q_idx != result.query),
         "hits that the reports name by the record without letters"
     );
-    let (all_events, all_hits, all_rows) = call(&["6", "11"]);
+    let (all_events, all_hits, all_rows) = call(&["6", "10"]);
     assert_eq!(events, all_events);
     assert_eq!(format!("{hits:?}"), format!("{all_hits:?}"));
     assert!(rows == all_rows, "outfmt 6");

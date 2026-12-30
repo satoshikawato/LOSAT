@@ -11,12 +11,27 @@ fn an_unknown_matrix_fails_each_query_with_the_warnings_of_its_setup() {
     with_o[77] = b'O';
     with_o[97] = b'o';
     let queries = [Vec::new(), with_o, vec![b'M'; 480], vec![b'X'; 32]];
+    let matrix = NamedMatrix {
+        name: b"FOO",
+        file: None,
+        compressed_word: None,
+        program: "TBLASTN",
+    };
+    let error =
+        check_unlisted_matrix(matrix, &subject_slices(&queries), (None, 0), &[]).unwrap_err();
+    let error = error
+        .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+        .expect("the batch's failure")
+        .error;
     assert_eq!(
-        SetupEngineError::unknown_matrix(&subject_slices(&queries), (None, 0)).0,
-        "Error: Unknown error code -1 Warning: Sequence contains no data \
-         Error: Unknown error code -1 Warning: One or more O characters replaced by X for \
-         alignment score calculations at positions 77, 97 \
-         Error: Unknown error code -1 Error: Unknown error code -1 "
+        error.to_string(),
+        crate::blastinput::app::engine_error(
+            b"Error: Unknown error code -1 Warning: Sequence contains no data \
+              Error: Unknown error code -1 Warning: One or more O characters replaced by X for \
+              alignment score calculations at positions 77, 97 \
+              Error: Unknown error code -1 Error: Unknown error code -1 "
+        )
+        .to_string()
     );
 }
 
@@ -1661,7 +1676,7 @@ fn alternate_blosum45_word2_local_stage_d_matches_ncbi() {
             final_xdrop_bits: 25.0,
             word_xdrop_bits: 7.0,
             gapped: true,
-            unknown_matrix: false,
+            unlisted_matrix: None,
             smith_waterman: false,
         },
         Some(&mut boundary),

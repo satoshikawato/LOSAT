@@ -23,6 +23,7 @@ use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
 use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi};
 use crate::report::query_warnings::{ReportHook, ReportPlace};
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::x_pairwise_par::{DisplayAt, HitKey, QueryGroup, QuerySections};
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -82,7 +83,7 @@ pub(crate) fn write_psiblast_round_report(
     config: &PairwiseConfig,
     queries: &[BlastpPairwiseQuery],
     query_titles: &[Arc<[u8]>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[crate::report::defline::SourceTaxname],
     // The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).

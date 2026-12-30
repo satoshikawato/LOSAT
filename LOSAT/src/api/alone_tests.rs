@@ -1281,7 +1281,7 @@ fn strategy_batches(
             seq_loc: None,
             defline: std::borrow::Cow::Owned([&b">"[..], title].concat()),
             title,
-            letters: b"MWCHWCMWCHWC",
+            letters: crate::report::archive::bioseq::BioseqLetters::Ascii(b"MWCHWCMWCHWC"),
             protein: true,
             hist: false,
         }];
@@ -1714,9 +1714,10 @@ fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
 
 /// An observer that keeps the queries whose statistics (`FormatObserver::query_stats`), whose
 /// pattern positions (`FormatObserver::phi_pattern_positions`) and whose messages
-/// (`FormatObserver::search_messages`, with their number) it is given.
+/// (`FormatObserver::search_messages`, with their number) it is given, and whether a list
+/// restricted the database of each `FormatObserver::database_subjects`.
 #[derive(Default)]
-struct Stats(Vec<usize>, Vec<usize>, Vec<(usize, usize)>);
+struct Stats(Vec<usize>, Vec<usize>, Vec<(usize, usize)>, Vec<bool>);
 
 impl FormatObserver for Stats {
     fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
@@ -1737,6 +1738,10 @@ impl FormatObserver for Stats {
         messages: Vec<crate::report::query_warnings::SearchMessage>,
     ) {
         self.2.push((q_idx, messages.len()));
+    }
+
+    fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>, listed: bool) {
+        self.3.push(listed);
     }
 }
 
@@ -1791,6 +1796,7 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
                         };
                         observer.search_messages(query, messages);
                         observer.phi_pattern_positions(query, vec![1]);
+                        observer.database_subjects(Vec::new(), query == 0);
                     }
                     if let Some(hits) = outputs.hits.as_deref_mut() {
                         hits(std::sync::Arc::new(Vec::new()));
@@ -1816,6 +1822,11 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
             stats.2,
             [(0, 0), (1, of_second)],
             "{before:?}: each query's messages once"
+        );
+        assert_eq!(
+            stats.3,
+            [true, false],
+            "{before:?}: each database event as given"
         );
     }
 }

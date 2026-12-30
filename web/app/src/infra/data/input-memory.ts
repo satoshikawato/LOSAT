@@ -23,6 +23,19 @@ export async function pageMemory<T>(work: () => T | Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    throw isMemoryFailure(error) ? new InputMemoryError({ cause: error }) : error;
+    throw pageError(error);
   }
+}
+
+/** The error of the page's own work as `pageMemory` throws it. */
+export function pageError(error: unknown): unknown {
+  return isMemoryFailure(error) ? new InputMemoryError({ cause: error }) : error;
+}
+
+/**
+ * The bytes of a source from `start` to `end` (a scan and a check read a range a piece at a time); InputMemoryError when the
+ * page has no memory for them.
+ */
+export async function readRange(file: Blob, start: number, end: number): Promise<Uint8Array> {
+  return pageMemory(async () => new Uint8Array(await file.slice(start, end).arrayBuffer()));
 }

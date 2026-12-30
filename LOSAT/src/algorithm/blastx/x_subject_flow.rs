@@ -13,18 +13,18 @@
 //! owner takes each task's subjects in order, or searches the task itself when no helper has
 //! started it, and makes the same sink calls, in the same order, as the waves.
 //!
-//! A task's value is `compute_subject` for each of its subjects, which depends on the subject and
-//! the query chunk alone, not on the diagonal table it runs on, while no diagonal offset passes
-//! 2^30: an entry left by an earlier subject lies at least a window behind the next subject's
-//! offsets (`Diagonals::finish_subject`), as in a cleared table. `chosen` keeps the waves when
-//! `-window_size` plus twice the longest subject exceeds 2^28, where the bit-field wrap of NCBI's
-//! `DiagStruct` could make the table's history matter; otherwise the offset, reset at
-//! INT4_MAX / 4, stays below 2^29 + 2^28 < 2^30.
+//! A task's value is `compute_subject_any` for each of its subjects (the search and the statistics
+//! of its HSPs), which depends on the subject and the query chunk alone, not on the diagonal table
+//! it runs on, while no diagonal offset passes 2^30: an entry left by an earlier subject lies at
+//! least a window behind the next subject's offsets (`Diagonals::finish_subject`), as in a cleared
+//! table. `chosen` keeps the waves when `-window_size` plus twice the longest subject exceeds 2^28,
+//! where the bit-field wrap of NCBI's `DiagStruct` could make the table's history matter; otherwise
+//! the offset, reset at INT4_MAX / 4, stays below 2^29 + 2^28 < 2^30.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 //! NCBI scans the subjects one after another in this loop (with `-num_threads 1`). The flow keeps
-//! the loop's order for everything after `compute_subject` (the sink: linking, reaping, the HSP
-//! stream) and changes only which thread computes a subject and when.
+//! the loop's order for the sink (the HSP stream) and changes only which thread computes a subject,
+//! its links, e-values and reap with it (`statistics::SubjectStatistics::finish`), and when.
 
 use super::{compute_subject_any, SubjectComputation};
 use crate::algorithm::blastx::{
@@ -33,6 +33,7 @@ use crate::algorithm::blastx::{
     query_setup::PreparedQueryBatch,
     search::PreliminarySink,
     seed::{BxLookup, Diagonals},
+    statistics::SubjectStatistics,
     subjects::Subjects,
 };
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::XBuildBoard;
@@ -40,7 +41,7 @@ use crate::utils::xahead::with_helpers;
 use anyhow::Result;
 use std::sync::OnceLock;
 
-/// No NCBI counterpart: the subjects of one task, the oid of the first subject `compute_subject`
+/// No NCBI counterpart: the subjects of one task, the oid of the first subject `compute_subject_any`
 /// refused and its error. A task stops at its first error, so the owner hands the subjects before
 /// it to the sink and then returns the error, as the waves do.
 type Task = (
@@ -270,7 +271,7 @@ fn search_task(
     lookup: &BxLookup,
     diagonals: &mut Diagonals,
     xdrop: i32,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
 ) -> Task {
     let mut kept = Vec::new();
     let (first, end) = (range.start, range.end);
@@ -283,15 +284,7 @@ fn search_task(
     let subjects = subjects.x_with_block(x_block.as_ref());
     for oid in first..end {
         match compute_subject_any(
-            subjects,
-            batch,
-            params,
-            options,
-            lookup,
-            diagonals,
-            xdrop,
-            oid,
-            x_containment,
+            subjects, batch, params, options, lookup, diagonals, xdrop, oid, statistics,
         ) {
             Ok(computed) => {
                 if !computed.is_empty() {
@@ -331,13 +324,16 @@ fn x_shadow_check(kept: &[(usize, SubjectComputation)], failed_at: Option<usize>
         again.0.len(),
         "LOSAT_X_BXSUBJFLOWSHADOW: the subjects with results differ"
     );
+    // What the sink gets: `raw`, `purged` and `containment` are kept only for a sink that reads
+    // them, so an HSP that the reap drops is compared only there, unless the other search keeps it.
     for ((oa, ca), (ob, cb)) in kept.iter().zip(&again.0) {
         assert!(
             oa == ob
                 && ca.raw == cb.raw
                 && ca.purged == cb.purged
                 && ca.containment == cb.containment
-                && ca.prepared_link == cb.prepared_link,
+                && ca.prepared_link == cb.prepared_link
+                && format!("{:?}", ca.hsps) == format!("{:?}", cb.hsps),
             "LOSAT_X_BXSUBJFLOWSHADOW: subject {oa} differs"
         );
     }
@@ -346,9 +342,9 @@ fn x_shadow_check(kept: &[(usize, SubjectComputation)], failed_at: Option<usize>
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 /// The subject loop of one query chunk: every subject of `subjects` in oid order, with the sink
-/// calls of the waves' replay loop (`subject_start`, `containment`, `preliminary_purge`,
-/// `subject`); `diagonals` is the owner's table, `helper_tables` one table per helper (its own, or
-/// with `LOSAT_X_BXDIAGKEEP` the one its thread keeps, `x_bx_mem::XScratch`); `leaving` = the
+/// calls of the waves' replay loop (`SubjectComputation::hand_to`); `diagonals` is the owner's
+/// table, `helper_tables` one table per helper (its own, or with `LOSAT_X_BXDIAGKEEP` the one its
+/// thread keeps, `x_bx_mem::XScratch`); `leaving` = the
 /// helpers leave once every task is claimed: the chunk's batch is one of the capped batch flow
 /// (`x_bx_mem::in_capped_batch`) or a reader batch searched whole
 /// (`x_bx_mem::whole_batch_threads`), which other units may search beside it.
@@ -363,7 +359,7 @@ pub(super) fn run(
     diagonals: &mut Diagonals,
     helper_tables: Vec<super::x_bx_mem::XScratch<'_>>,
     xdrop: i32,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
     leaving: bool,
     sink: &mut impl PreliminarySink,
 ) -> Result<()> {
@@ -390,15 +386,7 @@ pub(super) fn run(
             Err(error) => return (Vec::new(), Some((range.start, error))),
         };
         search_task(
-            range,
-            subjects,
-            batch,
-            params,
-            options,
-            lookup,
-            table,
-            xdrop,
-            x_containment,
+            range, subjects, batch, params, options, lookup, table, xdrop, statistics,
         )
     };
     // Four tasks per thread ahead of the owner: a helper always finds one while the owner hands a
@@ -429,23 +417,10 @@ pub(super) fn run(
                     &compute(task, &mut own),
                 );
             }
-            let range = bounds.range(task);
-            let end = error.as_ref().map_or(range.end, |(oid, _)| *oid);
-            let mut kept = kept.into_iter().peekable();
-            for oid in range.start..end {
-                let computed = match kept.next_if(|(kept_oid, _)| *kept_oid == oid) {
-                    Some((_, computed)) => computed,
-                    None => SubjectComputation::empty(),
-                };
-                sink.subject_start(oid, batch, params, computed.prepared_link)?;
-                for (h, contained) in &computed.containment {
-                    sink.containment(h, *contained);
-                }
-                let SubjectComputation { raw, purged, .. } = computed;
-                if options.gapped && !raw.is_empty() {
-                    sink.preliminary_purge(oid, &raw, &purged)?;
-                }
-                sink.subject(oid, &purged, batch, params)?;
+            // `kept` has the task's subjects with something for the sink, all before the one
+            // with the error.
+            for (oid, computed) in kept {
+                computed.hand_to(oid, options, sink)?;
             }
             if let Some((_, error)) = error {
                 return Err(error);
@@ -682,7 +657,7 @@ pub(super) fn run_chunks(
     options: &ResolvedOptions,
     helpers: usize,
     keep: bool,
-    x_containment: bool,
+    statistics: &SubjectStatistics,
     capped: bool,
     is_split: bool,
     sink: &mut impl PreliminarySink,
@@ -721,7 +696,7 @@ pub(super) fn run_chunks(
             &ready.lookup,
             table,
             ready.xdrop,
-            x_containment,
+            statistics,
         )
     };
     // Sixteen tasks per thread ahead of this thread (`run` keeps four): a task much slower than
@@ -757,8 +732,6 @@ pub(super) fn run_chunks(
                 // No valid context: the serial loop goes on to the next chunk.
                 continue;
             };
-            let batch = &chunk.prepared;
-            let params = &ready.params;
             for task in 0..tasks {
                 let index = first + task;
                 offer(index);
@@ -773,23 +746,10 @@ pub(super) fn run_chunks(
                         &compute(index, &mut own),
                     );
                 }
-                let range = bounds.range(task);
-                let end = error.as_ref().map_or(range.end, |(oid, _)| *oid);
-                let mut kept = kept.into_iter().peekable();
-                for oid in range.start..end {
-                    let computed = match kept.next_if(|(kept_oid, _)| *kept_oid == oid) {
-                        Some((_, computed)) => computed,
-                        None => SubjectComputation::empty(),
-                    };
-                    sink.subject_start(oid, batch, params, computed.prepared_link)?;
-                    for (h, contained) in &computed.containment {
-                        sink.containment(h, *contained);
-                    }
-                    let SubjectComputation { raw, purged, .. } = computed;
-                    if options.gapped && !raw.is_empty() {
-                        sink.preliminary_purge(oid, &raw, &purged)?;
-                    }
-                    sink.subject(oid, &purged, batch, params)?;
+                // `kept` has the task's subjects with something for the sink, all before the one
+                // with the error.
+                for (oid, computed) in kept {
+                    computed.hand_to(oid, options, sink)?;
                 }
                 if let Some((_, error)) = error {
                     return Err(error);

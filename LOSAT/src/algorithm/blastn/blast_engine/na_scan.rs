@@ -622,7 +622,8 @@ const HASH_SPEC: u8 = 2;
 /// EXPERIMENT (LOSAT_X_BNUNITS): `hook` walks the ranges (`x_bnunits::ScanHook`): `()`, the walk
 /// of every range, or `Split` (`scan_na_with`). A hook that stops the walk before a segment stops
 /// the scan there (no batch to extend: each seed's steps ran when it was found), and the return
-/// value says where it stopped.
+/// value says where it stopped. Only a chunk in the strips stage's scope gets one
+/// (`x_pair_seed_na::scope`: a diagonal hash in one-hit mode), so no other form is compiled for it.
 pub(super) fn scan_na_lookup<H: ScanHook>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,
@@ -639,6 +640,15 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
         || scan.seed_bound.is_some_and(SeedBound::counts_seeds)
     {
         return scan_with_diagnostics(x, state, table, hook);
+    }
+    if H::SPLITS {
+        return match (table, scan.two_hits) {
+            (HASH, false) => scan_words::<HASH, false, false, H>(x, state, NOT_HANDED_OVER, hook),
+            (HASH_SPEC, false) => {
+                scan_words::<HASH_SPEC, false, false, H>(x, state, NOT_HANDED_OVER, hook)
+            }
+            _ => unreachable!("a scan with a split hook is one-hit on a diagonal hash"),
+        };
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:985-992
     match (table, scan.two_hits) {

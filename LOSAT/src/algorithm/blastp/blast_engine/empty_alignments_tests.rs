@@ -163,7 +163,7 @@ fn the_refusal_of_a_freeing_merge_reads_each_querys_found_records() {
             &hit_lists,
             Some(&rows[..]),
             &|_: Range<usize>| -> Result<Vec<PairwiseHit>> { unreachable!("the call's rows") },
-            &titles,
+            SubjectTitles::Shared(&titles),
             (&parsed, found_records),
             false,
         )

@@ -13,6 +13,7 @@ pub mod emit;
 pub mod files;
 pub mod imported;
 pub mod inflate;
+pub mod input;
 pub mod json;
 pub mod letters;
 pub mod run;
@@ -24,6 +25,7 @@ pub mod zip;
 #[cfg(target_arch = "wasm32")]
 mod zip;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -89,7 +91,9 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
     Ok(words(text(ptr, len, "argv")?))
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 23 since the *scan*, *register* and *inputs*
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 24 since `register` and `register_inputs` take
+/// the length of each input and ask the host for its bytes (`losat_host.input_read`, `input.rs`);
+/// 23 since the *scan*, *register* and *inputs*
 /// answers give their records as columns on stream 16 (`emit::STREAM_RECORD_COLUMNS`,
 /// `columns::ColumnWriter`) and only their number and the reader's error on stream 2 (line
 /// WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22); 22 since a run of `-db` ends with the *database* response, which says
@@ -146,7 +150,7 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    23
+    24
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -251,7 +255,8 @@ fn flag(value: u32, name: &str) -> Result<bool, String> {
     }
 }
 
-/// Reads the FASTA `bytes` of `program`'s input of `role` (`0` query, `1` subject) with NCBI's
+/// Reads the FASTA of `input_len` bytes that the host holds as input 0 (`input::HostInput`),
+/// `program`'s input of `role` (`0` query, `1` subject) with NCBI's
 /// data loaders on (`data_loaders` 1) or off (0) and `-parse_deflines` on (`parse_deflines` 1) or
 /// off (0), as the run's *validation* gives them (`store::register`); emits the records on stream 16
 /// and the *register* JSON on stream 2, and returns the handle.
@@ -265,26 +270,27 @@ pub unsafe extern "C" fn losat_web2_register(
     role: u32,
     data_loaders: u32,
     parse_deflines: u32,
-    bytes_ptr: *const u8,
-    bytes_len: usize,
+    input_len: usize,
 ) -> i32 {
     guarded(|| {
         let program = text(program_ptr, program_len, "program")?;
         let data_loaders = flag(data_loaders, "data_loaders")?;
         let parse_deflines = flag(parse_deflines, "parse_deflines")?;
+        input::reserve([input_len]);
         let (handle, response) = store::register(
             program,
             role,
             data_loaders,
             parse_deflines,
-            bytes(bytes_ptr, bytes_len),
+            &input::HostInput::new(0, input_len, &Cell::new(false)),
         )?;
         emit(STREAM_RESPONSE, response.as_bytes());
         i32::try_from(handle).map_err(|_| "input handle space exhausted".to_string())
     })
 }
 
-/// Reads the query and the subject FASTA of the run of `argv` together, as the CLI reads its
+/// Reads the query (input 0) and the subject (input 1) of the run of `argv`, FASTA of `query_len` and
+/// `subject_len` bytes that the host holds (`input::HostInput`), together, as the CLI reads its
 /// `-query` and `-subject` files for that argv (`store::register_inputs`): the inputs of a run with
 /// `-parse_deflines`, whose ids are read in one scope for the query and the subjects. Emits the
 /// records of both inputs on stream 16 and the *inputs* JSON (both handles) on stream 2; only the
@@ -296,17 +302,17 @@ pub unsafe extern "C" fn losat_web2_register(
 pub unsafe extern "C" fn losat_web2_register_inputs(
     argv_ptr: *const u8,
     argv_len: usize,
-    query_ptr: *const u8,
     query_len: usize,
-    subject_ptr: *const u8,
     subject_len: usize,
 ) -> i32 {
     guarded(|| {
         let argv = call_argv(argv_ptr, argv_len)?;
+        input::reserve([query_len, subject_len]);
+        let failed = Cell::new(false);
         let (_, _, response) = store::register_inputs(
             &argv,
-            bytes(query_ptr, query_len),
-            bytes(subject_ptr, subject_len),
+            &input::HostInput::new(0, query_len, &failed),
+            &input::HostInput::new(1, subject_len, &failed),
         )
         // Inputs that fail to read start no run: the import's texts are dropped.
         .inspect_err(|_| imported::end_run())?;

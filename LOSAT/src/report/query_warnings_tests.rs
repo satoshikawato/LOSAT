@@ -1055,7 +1055,7 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q"),
         title: b"q",
-        letters: b"MKV",
+        letters: crate::report::archive::bioseq::BioseqLetters::Ascii(b"MKV"),
         protein: true,
         hist: false,
     }];

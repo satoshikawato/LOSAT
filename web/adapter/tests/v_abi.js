@@ -296,10 +296,23 @@ function parseArgs(argv) {
 // ---------------------------------------------------------------------------
 // The ABI, over one reactor instance.
 
+// The exports whose Buffer arguments are inputs that the module asks the host for (abi_v2.md §3): by
+// the position of the argument, the input's number.
+const HOST_INPUTS = {
+  losat_web2_register: new Map([[4, 0]]),
+  losat_web2_register_inputs: new Map([[1, 0], [2, 1]]),
+};
+
 class Reactor {
   constructor(exports, memory) {
     this.exports = exports;
     this.memory = memory;
+    // The inputs of the call that runs, by number, and the number of its reads that are answered
+    // before one fails (every read, unless a check sets it), and of the bytes that its reads gave.
+    this.inputs = new Map();
+    this.reads = 0;
+    this.given = 0;
+    this.answers = Infinity;
     this.streams = new Map();
     this.chunks = new Map();
   }
@@ -315,6 +328,17 @@ class Reactor {
     this.streams.get(stream).push(chunk);
   }
 
+  // `losat_host.input_read` (§3): the bytes of an input of this call, which the module asks for inside it.
+  inputRead(input, offset, ptr, len) {
+    const bytes = this.inputs.get(input >>> 0);
+    [offset, ptr, len] = [offset >>> 0, ptr >>> 0, len >>> 0];
+    assert.ok(bytes !== undefined && len > 0 && offset + len <= bytes.length, `input_read(${input}, ${offset}, ${len}) is in no input`);
+    if (this.reads++ >= this.answers) return 1;
+    new Uint8Array(this.memory().buffer, ptr, len).set(bytes.subarray(offset, offset + len));
+    this.given += len;
+    return 0;
+  }
+
   take() {
     const result = new Map();
     for (const [stream, chunks] of this.streams) result.set(stream, Buffer.concat(chunks));
@@ -328,11 +352,21 @@ class Reactor {
     return Buffer.from(new Uint8Array(this.memory().buffer, e.losat_web2_last_error_ptr() >>> 0, e.losat_web2_last_error_len() >>> 0)).toString();
   }
 
-  // Calls an export; Buffer and string arguments become (ptr, len) pairs.
+  // Calls an export; Buffer and string arguments become (ptr, len) pairs, and an input that stays
+  // with the host its length (HOST_INPUTS): a Buffer, or what has its `length` and `subarray`.
   call(name, ...args) {
     const e = this.exports, allocations = [], flat = [];
-    for (const arg of args) {
+    this.inputs.clear();
+    this.reads = 0;
+    this.given = 0;
+    for (const [position, arg] of args.entries()) {
       if (typeof arg === "number") { flat.push(arg); continue; }
+      const input = HOST_INPUTS[name]?.get(position);
+      if (input !== undefined) {
+        this.inputs.set(input, arg);
+        flat.push(arg.length);
+        continue;
+      }
       const bytes = Buffer.isBuffer(arg) ? arg : Buffer.from(arg);
       const ptr = e.losat_web2_alloc(bytes.length) >>> 0;
       new Uint8Array(this.memory().buffer, ptr, bytes.length).set(bytes);
@@ -551,6 +585,14 @@ function registerTaxidCounts(reactor, counts, search) {
   return { name: WEB_WINDOW_MASKER_PATH, held: registered ? "registered" : "kept" };
 }
 
+// The module's own imports (abi_v2.md §3); `reactor` gives the instance's `Reactor`.
+function hostImports(reactor) {
+  return {
+    emit: (stream, ptr, len) => reactor().emit(stream, ptr, len),
+    input_read: (input, offset, ptr, len) => reactor().inputRead(input, offset, ptr, len),
+  };
+}
+
 // The serial reactor; `directory`, the run's working directory that it preopens as `/work` (a search of -db, a tool's
 // run); `env`, its environment (LOSAT Web's host gives `TZ` alone: abi_v2.md §3; none here unless a row needs it), or
 // `environment`, a function that gives it each time the module reads it (`environImports`: a host whose `TZ` changes
@@ -568,7 +610,7 @@ async function openSerial(wasmPath, directory, env = {}, environment = undefined
       ...directoryReads(unsignedWasiImports(wasi.wasiImport), guestMemory, directory ?? "/"),
       ...(environment === undefined ? {} : environImports(environment, () => memory)),
     },
-    losat_host: { emit: (stream, ptr, len) => reactor.emit(stream, ptr, len) },
+    losat_host: hostImports(() => reactor),
   };
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), imports);
   memory = instance.exports.memory;
@@ -584,7 +626,7 @@ async function openThreads(wasmPath, directory, environment = undefined, outside
     directory,
     environment,
     outside,
-    imports: { losat_host: { emit: (stream, ptr, len) => reactor.emit(stream, ptr, len) } },
+    imports: { losat_host: hostImports(() => reactor) },
   });
   reactor = new Reactor(host.instance.exports, () => host.memory);
   return { reactor, close: () => host.close(), waitForWorkers: () => host.waitForWorkers() };
@@ -1046,6 +1088,60 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
   return records.length;
 }
 
+// An input of several windows is read once. A read that the host fails (abi_v2.md §3, §4), at any window: the call fails
+// with the engine's words, whatever it read before, emits nothing, takes no handle, and the next call works.
+function checkHostReadFailure(reactor) {
+  const contig = `${"ACGTTGCA".repeat(10)}\n`.repeat(40000);
+  const query = Buffer.from(`>a one\n${contig}>b \n${contig}`), subject = Buffer.from(`>s\n${contig}>t\n${contig}`);
+  const argv = "blastn\0-query\0q\0-subject\0s\0-parse_deflines";
+  for (const [name, args, statusOf] of [
+    ["losat_web2_register", ["blastn", 0, 1, 0, query], (call) => call.status > 0],
+    ["losat_web2_register", ["blastn", 1, 1, 0, subject], (call) => call.status > 0],
+    ["losat_web2_register_inputs", [argv, query, subject], (call) => call.status === 0],
+  ]) {
+    const whole = reactor.call(name, ...args), { reads, given } = reactor;
+    assert.ok(statusOf(whole), whole.error);
+    assert.ok(reads >= 4, `${name}: ${reads} reads`);
+    assert.equal(given, args.reduce((sum, arg) => sum + (Buffer.isBuffer(arg) ? arg.length : 0), 0), `${name}: every byte once`);
+    const handles = () => whole.streams.get(2).toString().match(/"handle":\d+/g).map((handle) => Number(handle.slice(9)));
+    for (const handle of handles()) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
+    const next = Math.max(...handles()) + 1;
+    for (let answered = 0; answered < reads; answered++) {
+      reactor.answers = answered;
+      const failed = reactor.call(name, ...args);
+      reactor.answers = Infinity;
+      assert.deepEqual([failed.status, failed.error, failed.streams.size], [-1, "the host could not read the input", 0], `${name}, read ${answered}`);
+      assert.equal(reactor.reads, answered + 1, "the module asks for no more after a failure");
+    }
+    const again = reactor.call(name, ...args);
+    assert.ok(statusOf(again), again.error);
+    const taken = again.streams.get(2).toString().match(/"handle":\d+/g).map((handle) => Number(handle.slice(9)));
+    assert.equal(Math.min(...taken), next, "a call that failed took no handle");
+    assert.deepEqual(again.frames, whole.frames, `${name} after a failure`);
+    for (const handle of taken) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
+  }
+}
+
+// A record longer than LOSAT reads is refused before the reader takes memory for its letters, which the
+// module could not get. The host makes the input's bytes as they are asked for.
+function checkLongRecord(reactor) {
+  const line = 1 << 20, letters = 2 ** 31;
+  const input = {
+    length: line + letters + Math.ceil(letters / (line - 1)),
+    subarray(from, to) {
+      const bytes = Buffer.alloc(to - from, "A");
+      if (from === 0) bytes.write(">");
+      for (let end = Math.ceil((from + 1) / line) * line - 1; end < to; end += line) bytes[end - from] = 10;
+      return bytes;
+    },
+  };
+  const before = reactor.memory().buffer.byteLength;
+  const refused = reactor.call("losat_web2_register", "blastn", 1, 1, 0, input);
+  assert.deepEqual([refused.status, refused.error], [-1, "a subject record longer than 2147483647 letters is not supported by LOSAT's BLASTN"]);
+  const grown = reactor.memory().buffer.byteLength - before;
+  assert.ok(grown < 64 * 2 ** 20, `the refusal took ${grown} bytes`);
+}
+
 // describe, validate, register and scan: the responses and errors the application sees.
 function checkSurface(reactor, native) {
   for (const program of Object.keys(FORMATS)) {
@@ -1305,6 +1401,8 @@ function checkSurface(reactor, native) {
   assert.ok(data.status > 0, data.error);
   assert.deepEqual(recordAnswer(data, "register", "a first line read as data").records.map((r) => [r.id, r.length]), [["", 13]]);
   assert.equal(reactor.call("losat_web2_release", data.status).status, 0);
+  checkHostReadFailure(reactor);
+  checkLongRecord(reactor);
   // scan_begin and register with parse_deflines=1 read other-molecule Seq-id records with NCBI's alphabet and
   // encoding, matching register_inputs (line RG-XT item X7-5, ABI version 15).
   for (const [program, file, plainLens, pdLens] of [
@@ -2960,7 +3058,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 23);
+    assert.equal(own.exports.losat_web2_abi_version(), 24);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);

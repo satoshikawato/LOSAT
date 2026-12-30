@@ -1061,7 +1061,7 @@ impl BlastnDatabase {
     /// database with its list (`open_restricted`), BLASTN's mixer for its first size
     /// (`shared::open_for_total`). The formatter's opening of each name and its reads are made too
     /// (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         let database = Self::open_restricted(
             name.as_ref(),
@@ -2192,8 +2192,9 @@ where
     if x_db_stream::x_bn_db_stream() {
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", false);
         // No driver (one thread, or a database of one sequence): this thread hands each block
-        // over itself, with no owner and no other thread.
-        if super::x_bnstream::x_bn_hand_any() {
+        // over itself, with no owner and no other thread. Only a run that records reads the
+        // switch here.
+        if crate::utils::xreach::recording() && super::x_bnstream::x_bn_hand_any() {
             crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
         }
     }

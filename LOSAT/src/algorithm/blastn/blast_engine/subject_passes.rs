@@ -611,11 +611,12 @@ impl SubjectPasses<'_> {
                 crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", false);
                 // No driver (one thread, one subject, or LOSAT_X_BNFEWSUBJ's serial subjects):
                 // this thread hands each subject over itself, with no owner and no other thread.
+                // Only a run that records reads the switch here.
                 #[cfg(all(
                     feature = "parallel",
                     any(not(target_arch = "wasm32"), feature = "wasm-threads")
                 ))]
-                if x_bnstream::x_bn_hand_any() {
+                if crate::utils::xreach::recording() && x_bnstream::x_bn_hand_any() {
                     crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
                 }
             }

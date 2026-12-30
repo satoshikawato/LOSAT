@@ -1119,6 +1119,11 @@ impl<T: Resting> std::ops::DerefMut for Sparse<T> {
 /// A list whose entries are all the resting value (`Default`) held as its length, with no heap
 /// piece: the warning lines and record sets of a `-subject` set's results, one entry for each
 /// query or format, none of them with anything in it.
+#[expect(
+    clippy::box_collection,
+    reason = "held for each query and record of a `-subject` set, most of them blank: a boxed list \
+              keeps the blank ones at 16 bytes, not a list's 24"
+)]
 pub(super) enum Blanks<T> {
     Blank(usize),
     Held(Box<Vec<T>>),

@@ -1,0 +1,36 @@
+# The Bioseqs that -outfmt 11 writes in the places of the request (line WQA-AR item D75-OUT11, split from #2182, frozen 2026-12-14 to 2026-12-26). NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, each run twice with identical bytes under unshare -cn, rc 0, stderr empty. NCBI writes each place as the Bioseq that its scope finds for the place's id: a query Bioseq, else the -subject Bioseq found before, else the first added.
+# in/d75_jn.asn is NCBI's own archive of `blastn -subject -parse_deflines` of gb||OTHER, gb||LOCUSY and emb||LOCUSY (the emb record is listed as a second copy of gb||LOCUSY). The others are that file edited by hand. ttl, letr: the second gb||LOCUSY has another title; one other letter, and comes first. threet: a third copy. acc_v3ne, acc_v23: the accession AB000011 as gb and emb of version 3; in versions 2 and 3. xid2: the second copy also has the id lcl|two. lnum: local id 5 and local str "5", which match each other.
+d75_jn_11	-archive in/d75_jn.asn -outfmt 11
+d75_ttl_11	-archive in/d75_ttl.asn -outfmt 11
+d75_letr_11	-archive in/d75_letr.asn -outfmt 11
+d75_threet_11	-archive in/d75_threet.asn -outfmt 11
+d75_acc_v3ne_11	-archive in/d75_acc_v3ne.asn -outfmt 11
+d75_acc_v23_11	-archive in/d75_acc_v23.asn -outfmt 11
+d75_xid2_11	-archive in/d75_xid2.asn -outfmt 11
+d75_lnum_11	-archive in/d75_lnum.asn -outfmt 11
+# The query holds the -subject Bioseqs' id gb||LOCUSY: as its only id (pq1: one -subject Bioseq of it), or after lcl|q1 (pq3b: two). NCBI writes the query in their places.
+d75_pq1_11	-archive in/d75_pq1.asn -outfmt 11
+d75_pq3b_11	-archive in/d75_pq3b.asn -outfmt 11
+# Two ids alike that NCBI does not match to each other, each its own Bioseq: a patent's number and app-number (app), general tags id -5 and str "-5" (neg).
+d75_app_11	-archive in/d75_app.asn -outfmt 11
+d75_neg_11	-archive in/d75_neg.asn -outfmt 11
+# An archive of cases.d/rgff3-scope.tsv whose queries gb||AB12 and prf||AB12 match each other: each is written as itself, as NCBI's scope holds every query from its add on (NCBI's bytes frozen 2026-12-30, the conda build on ws).
+scope_S_gp_11	-archive in/scope_S_gp.asn -outfmt 11
+# Queries given as locations (frozen 2026-12-26), whose ids NCBI looks up first. ln021: the locations find the Bioseqs of s4 and then s2, and the places of lcl|sh and lcl|SH, one handle, take of those two the first added (s2). lp182: the second location's id and the first Bioseq's match the name LOCN alone of the Bioseq of lcl|s1, which the first location found before.
+d75_ln021_11	-archive in/d75_ln021.asn -outfmt 11
+d75_lp182_11	-archive in/d75_lp182.asn -outfmt 11
+# Two objects, the second with a UniProt sequence and its isoform (one name, two accessions) as -subject Bioseqs: two handles, each its own Bioseq also in a later object (NCBI's bytes frozen 2026-12-30, twice the same).
+out11_lb2_11	-archive in/out11_lb2.asn -outfmt 11
+# An archive of a database search with two queries lcl|q1 that differ: NCBI writes the first in both places (NCBI's bytes frozen 2026-12-30, twice the same).
+out11_db1_11	-archive in/out11_db1.asn -outfmt 11
+# That archive, then one with -subject Bioseqs of one id (d75_ttl): the database stays the subject of the second object, whose own subjects are not looked up (NCBI's bytes frozen 2026-12-30, twice the same).
+out11_dbsub_11	-archive in/out11_dbsub.asn -outfmt 11
+# NCBI's own output of of11_loc_db_lens read again: its query lcl|len_1025 has no sequence data (NCBI leaves it out from 1,025 to 65,536 letters), and the loader of the archive's database finds it (NCBI's output = the input, 2026-12-30, twice the same).
+out11_nd_db_11	-archive in/out11_nd_db.asn -outfmt 11
+# Two queries pdb|1ABC|A, the first with a release date, and a database: each query is found by its own id (NCBI's bytes frozen 2026-12-30, twice the same).
+out11_pdbq_11	-archive in/out11_pdbq.asn -outfmt 11
+# Refused by LOSAT (REFUSED_ROWS), archives of cases.d/rgff3-scope.tsv; NCBI's bytes frozen 2026-12-30, the conda build on ws. scope_dated: the query holds pdb|1ABC|A with a release date, the -subject Bioseq without: NCBI writes the query in its place. scope_giim: a -subject Bioseq whose shown id is a giim id, on which NCBI ends (status 3).
+scope_dated_11	-archive in/scope_dated.asn -outfmt 11
+scope_giim_11	-archive in/scope_giim.asn -outfmt 11
+# out11_nd1: a query lcl|q1 without sequence data, which NCBI does not add to its scope, and a -subject Bioseq lcl|q1, which NCBI writes in both places.
+out11_nd1_11	-archive in/out11_nd1.asn -outfmt 11

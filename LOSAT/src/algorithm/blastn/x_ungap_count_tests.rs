@@ -454,3 +454,127 @@ fn an_ungapped_score_past_int4_is_the_mark() {
         }
     }
 }
+
+/// `SeedBound::below_cutoff` as one statement of its conditions and its sums, apart from the
+/// steps the scan takes them in (`thresholds`, `flanks`, `reach`, `reject`).
+#[allow(clippy::too_many_arguments)]
+fn below_cutoff_in_one(
+    bound: &SeedBound,
+    query: &[u8],
+    packed: &[u8],
+    q: usize,
+    s: usize,
+    n: usize,
+    drop: i32,
+    cutoff: i32,
+) -> bool {
+    let k = bound.word.len;
+    let x = i64::from(drop);
+    if !(0..bound.x_limit).contains(&x)
+        || i64::from(cutoff) <= bound.word_score
+        || q < 8
+        || s < 8
+        || query.len() < q + k + 8
+        || n < s + k + 8
+    {
+        return false;
+    }
+    let base = |p: usize| packed[p / 4] >> (2 * (3 - p % 4)) & 3;
+    // Bit `j`: the cell `j` steps from the word.
+    let mask = |cell: &dyn Fn(usize) -> (u8, u8)| {
+        (0..8).fold(0usize, |mask, j| {
+            let (letter, base) = cell(j);
+            let set = letter == 15 || (letter < 4 && letter != base);
+            mask | usize::from(set) << j
+        })
+    };
+    let (a, da) = bound.prefix[mask(&|j| (query[q - 1 - j], base(s - 1 - j)))];
+    let (b, db) = bound.prefix[mask(&|j| (query[q + k + j], base(s + k + j)))];
+    i64::from(da) > x
+        && i64::from(db) > x
+        && bound.word_score + i64::from(a) + i64::from(b) < i64::from(cutoff)
+}
+
+/// LOSAT_X_BNFLANKS: over seeds at and around the last place with eight cells on each side, one
+/// subject word's flanks tried with several query offsets and the thresholds of random contexts
+/// (all equal, mixed, an invalid context with X-drop 0 and cutoff `INT_MAX`, an X-drop below 0) give
+/// the answers of the bound as one statement, and a seed that the batch's thresholds reject is
+/// rejected in every context; with equal thresholds the batch's answer is each context's.
+#[test]
+fn batch_thresholds_reject_only_what_every_context_rejects() {
+    let mut rng = 0x51a3_77c0_9be1_0d43;
+    for (reward, penalty) in PAIRS {
+        let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(reward, penalty);
+        let (mut by_batch, mut by_context) = (0u64, 0u64);
+        for k in 1..=12 {
+            let bound = SeedBound::new(k, &matrix).unwrap();
+            let limit = bound.x_limit as i32;
+            for round in 0..1500 {
+                let s = 6 + next(&mut rng) as usize % 8;
+                let n = s + k + 6 + next(&mut rng) as usize % 8;
+                let q = 6 + next(&mut rng) as usize % 8;
+                let q_len = q + k + 6 + next(&mut rng) as usize % 8;
+                let (query, packed) = seed_case(&mut rng, round, q, s, k, n, q_len);
+                let word_score = reward * k as i32;
+                let mut context = |mixed: bool| {
+                    let v = next(&mut rng);
+                    match v % 16 {
+                        0 if mixed => (0, i32::MAX),
+                        1 if mixed && round % 7 == 0 => (-1 - (v >> 32) as i32 % 9, 30),
+                        _ => (
+                            ((v >> 8) as i32 & 0xffff) % (limit + 3),
+                            word_score - 1 + ((v >> 32) as i32 & 0xffff) % (12 * reward + 2),
+                        ),
+                    }
+                };
+                let mixed = round % 2 == 0;
+                let first = context(mixed);
+                let contexts: Vec<(i32, i32)> = (0..4)
+                    .map(|_| if mixed { context(true) } else { first })
+                    .collect();
+                let (drops, cutoffs): (Vec<i32>, Vec<i32>) = contexts.iter().copied().unzip();
+                let batch = bound.batch_thresholds(&drops, &cutoffs);
+                assert_eq!(
+                    batch.is_none(),
+                    contexts.iter().all(|&(drop, cutoff)| {
+                        drop < 0 || drop >= limit || cutoff <= word_score
+                    })
+                );
+                let flanks = bound.flanks(&packed, s, n);
+                assert_eq!(flanks.is_some(), s >= 8 && n >= s + k + 8);
+                // Every offset of the query buffer: the bound reads classes, not the word.
+                for q in 0..=q_len - k {
+                    let reach =
+                        flanks.map_or(SeedReach::UNKNOWN, |flanks| bound.reach(&query, q, flanks));
+                    let rejected = batch.is_some_and(|batch| batch.reject(reach));
+                    by_batch += u64::from(rejected);
+                    for &(drop, cutoff) in &contexts {
+                        let at = format!(
+                            "{reward}/{penalty} k {k} q {q}/{q_len} s {s}/{n} X {drop} cutoff {cutoff}"
+                        );
+                        let below =
+                            below_cutoff_in_one(&bound, &query, &packed, q, s, n, drop, cutoff);
+                        assert_eq!(
+                            bound.below_cutoff(&query, &packed, q, s, n, drop, cutoff),
+                            below,
+                            "{at}"
+                        );
+                        assert_eq!(
+                            bound
+                                .thresholds(drop, cutoff)
+                                .is_some_and(|thresholds| thresholds.reject(reach)),
+                            below,
+                            "{at}"
+                        );
+                        assert!(!rejected || below, "{at}: {contexts:?}");
+                        assert!(mixed || rejected == below, "{at}");
+                        by_context += u64::from(below);
+                    }
+                }
+            }
+            assert!(bound.batch_thresholds(&[], &[]).is_none());
+        }
+        let some = penalty < 0;
+        assert_eq!((by_batch > 0, by_context > by_batch), (some, some));
+    }
+}

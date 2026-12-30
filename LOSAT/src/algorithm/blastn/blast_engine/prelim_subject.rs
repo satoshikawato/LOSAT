@@ -52,7 +52,7 @@ use super::{
     diag_spec::{self, HandOver, OrdinalCheck},
     x_few_subj, MAX_DBSEQ_LEN,
 };
-use crate::algorithm::blastn::x_ungap_count::{self, SeedBound};
+use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
 
 use super::database::{StageBlock, StageLetters, StageWindow};
 use super::{
@@ -270,6 +270,10 @@ pub(super) struct ScanBatch<'a> {
     /// approximate extension, and with the trace lines or the debug window, which print each
     /// extension's score (the debug counters count a rejected seed as a failed extension).
     pub(super) seed_bound: Option<&'a SeedBound>,
+    /// LOSAT_X_BNFLANKS: the thresholds of all contexts at once (`SeedBound::batch_thresholds` of
+    /// `x_dropoff_scores` and `cutoff_scores`, those of the subject in `special_subject`'s copy);
+    /// `None` with the switch off, without a bound and where the bound can reject no seed.
+    pub(super) seed_batch: Option<SeedThresholds>,
     /// The words: the word size capped at 31 letters (`safe_k`, the na tables' word), the word and
     /// lookup word lengths (the two-stage table's, else `safe_k`), the scan step, the off-diagonal
     /// range, the window and whether it is a two-hit search, the size at which a batch of offset
@@ -423,6 +427,17 @@ impl<'a> ScanBatch<'a> {
         }
     }
 
+    /// No NCBI counterpart: `ScanBatch::seed_batch` of the contexts' X-drops and cutoffs.
+    pub(super) fn seed_batch_of(
+        seed_bound: Option<&SeedBound>,
+        x_dropoffs: &[i32],
+        cutoffs: &[i32],
+    ) -> Option<SeedThresholds> {
+        seed_bound
+            .filter(|_| x_ungap_count::seed_flanks_on())
+            .and_then(|bound| bound.batch_thresholds(x_dropoffs, cutoffs))
+    }
+
     /// The word finder's values of `batch` with its lookup tables `tables` and its bound of the
     /// seeds (`seed_bound_of`).
     pub(super) fn new(
@@ -463,6 +478,11 @@ impl<'a> ScanBatch<'a> {
             nucl_score_table: batch.nucl_score_table,
             exact_ungapped,
             seed_bound,
+            seed_batch: Self::seed_batch_of(
+                seed_bound,
+                batch.x_dropoff_scores,
+                batch.cutoff_scores,
+            ),
             safe_k,
             word_length,
             lut_word_length,
@@ -948,6 +968,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     nucl_score_table: scan.nucl_score_table,
                     exact_ungapped: scan.exact_ungapped,
                     seed_bound: scan.seed_bound,
+                    seed_batch: scan.seed_batch,
                     diag_offset,
                     diag_hash_window: diag_hash_insert_window(
                         scan.window_size,
@@ -989,6 +1010,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     hit_level_array: &mut *hit_level_array,
                     hit_len_array: &mut *hit_len_array,
                     diag_hash: &mut *diag_hash,
+                    scan_pause_ns: 0,
                     dbg_total_s_positions: &mut dbg_total_s_positions,
                     dbg_seeds_found: &mut dbg_seeds_found,
                     dbg_window_seeds: &mut dbg_window_seeds,

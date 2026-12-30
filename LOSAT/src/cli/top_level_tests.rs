@@ -16,7 +16,7 @@ use super::{top_level, TopLevel};
 const FORMS: &str = include_str!("../../tests/fixtures/top_level/forms.tsv");
 
 /// The text that the fixture names (`@help`): the top level's help, which `losat` alone writes to
-/// the standard error, with its usage naming `losat`.
+/// the standard error, with its usage naming `losat` and `{version}` for LOSAT's version.
 const HELP: &str = include_str!("../../tests/fixtures/top_level/help.txt");
 
 /// The usage line of `HELP`.
@@ -50,6 +50,7 @@ fn on_this_platform(os: &str) -> bool {
 fn help(name: &str) -> String {
     assert!(HELP.starts_with(USAGE));
     HELP.replacen(USAGE, &format!("USAGE\n  {name} <COMMAND>\n"), 1)
+        .replace("{version}", env!("CARGO_PKG_VERSION"))
 }
 
 /// The forms of the fixture on this platform: each one's argv and what the top level writes.

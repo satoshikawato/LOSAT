@@ -45,12 +45,17 @@
 //! searches whose table is not two-stage: blastn-short and the other word sizes 4 to 8 when the
 //! query block is large enough for a full-width table, `coordination::choose_na_lookup_table`;
 //! a two-stage table, such as blastn-short's of 6 letters for one 24-nt primer, never takes it)
-//! first asks `SeedBound::rejects` whether the walk of a seed can reach its context's cutoff at
+//! first asks the `SeedBound` whether the walk of a seed can reach its context's cutoff at
 //! all, from the eight letters on each side of the word (the proof is at `SeedBound`). A seed that
 //! cannot gets what a failed extension gets (the diagonal's insert of a seed below the cutoff),
 //! without the walk; any other seed is walked by `extend_counted_seed` with the word it was found
 //! by (`DirectWord`), whose cells the right walk adds without reading them. `=0`: every seed is
 //! walked without a word, as before.
+//! LOSAT_X_BNFLANKS (in the strict set too): both ask in two stages on the same eight letters, the
+//! subject's unpacked once for the seeds of a word that follow each other (`SeedBound::flanks`):
+//! what a seed can reach (`SeedBound::reach`) against the batch's thresholds
+//! (`SeedBound::batch_thresholds`, `batch_rejects`), then, for a seed they leave, against its
+//! context's (`SeedBound::thresholds`, `context_rejects`).
 
 use super::extension::UngappedData;
 use crate::core::score_limit::{alignment_score, past_limit};
@@ -289,9 +294,32 @@ pub(crate) fn seed_bound_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSEEDBOUND"))
 }
 
-/// No NCBI counterpart: the seeds that `SeedBound::rejects` rejected, counted only while
-/// LOSAT_X_STATS is set (`SeedBound::count`).
+/// No NCBI counterpart: reads LOSAT_X_BNFLANKS once (a strict-set switch: on unless it is `0`):
+/// whether `na_scan::scan_na_lookup` and `x_pair_seed_na::fold_na_t` keep the flanks of a subject
+/// word for its query offsets and ask the batch's thresholds before a seed's context; it changes
+/// no value NCBI computes.
+pub(crate) fn seed_flanks_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNFLANKS"))
+}
+
+/// No NCBI counterpart: the seeds that the bound rejected (`SeedBound::rejects`, and with
+/// LOSAT_X_BNFLANKS `SeedBound::note`), counted only while LOSAT_X_STATS is set
+/// (`SeedBound::count`).
 static X_SEED_BOUND_REJECTED: AtomicU64 = AtomicU64::new(0);
+
+/// No NCBI counterpart: the seeds of LOSAT_X_BNFLANKS by their `SeedFate`, counted with the above.
+static X_SEED_FATES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// No NCBI counterpart: what became of a seed that a word finder (`na_scan::scan_na_lookup`,
+/// `x_pair_seed_na::context_left`) asked the bound for with LOSAT_X_BNFLANKS: rejected by the
+/// batch's thresholds, rejected by its context's, or extended.
+#[derive(Clone, Copy)]
+pub(crate) enum SeedFate {
+    Batch,
+    Context,
+    Extended,
+}
 
 /// No NCBI counterpart: the summary line `main` prints at exit under LOSAT_X_STATS (`utils/xexit.rs`);
 /// it prints a counter and changes no value NCBI computes.
@@ -300,6 +328,16 @@ pub(crate) fn seed_bound_print_summary() {
         let rejected = X_SEED_BOUND_REJECTED.load(Ordering::Relaxed);
         if rejected > 0 {
             crate::report::ostream::diag_line!("[X_STATS] BNSEEDBOUND rejected={}", rejected);
+        }
+        let [batch, context, extended] =
+            [0, 1, 2].map(|fate: usize| X_SEED_FATES[fate].load(Ordering::Relaxed));
+        if batch + context + extended > 0 {
+            crate::report::ostream::diag_line!(
+                "[X_STATS] BNFLANKS batch={} context={} extended={}",
+                batch,
+                context,
+                extended
+            );
         }
     }
 }
@@ -390,6 +428,58 @@ fn mismatches<const LEFT: bool>(query: &[u8], q: usize, bases: u64) -> u8 {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+/// The subject's eight bases on each side of a word (`bases_at`), from `SeedBound::flanks`.
+#[derive(Clone, Copy)]
+pub(crate) struct Flanks {
+    left: u64,
+    right: u64,
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+/// What the walk of a seed can reach on its eight cells a side (`SeedBound::reach`): the most it
+/// adds to the word's score if it stops within them on both sides (`gain`, `a + b` of
+/// `SeedBound`), and the largest X-drop below which it does (`loss`, the smaller of `da` and `db`).
+#[derive(Clone, Copy)]
+pub(crate) struct SeedReach {
+    gain: i64,
+    loss: i32,
+}
+
+impl SeedReach {
+    /// No NCBI counterpart: a seed of which nothing is known (no thresholds reject it, as theirs
+    /// are X-drops of at least 0).
+    pub(crate) const UNKNOWN: Self = Self {
+        gain: i64::MAX,
+        loss: 0,
+    };
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+/// An X-drop (0 to below `x_limit`) and a cutoff, as what it leaves above the word's score (above
+/// 0), that satisfy the conditions of `SeedBound`'s proof (`SeedBound::thresholds`), or `NEVER`.
+#[derive(Clone, Copy)]
+pub(crate) struct SeedThresholds {
+    x: i32,
+    room: i64,
+}
+
+impl SeedThresholds {
+    /// No NCBI counterpart: thresholds that reject no seed (no loss is above `i32::MAX`).
+    const NEVER: Self = Self {
+        x: i32::MAX,
+        room: 0,
+    };
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// Whether the exact ungapped extension of the seed of `reach` scores below the cutoff, by the
+    /// proof of `SeedBound`: `false` where it does not say.
+    #[inline(always)]
+    pub(crate) fn reject(self, reach: SeedReach) -> bool {
+        reach.loss > self.x && reach.gain < self.room
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
 /// LOSAT_X_BNSEEDBOUND: the proof that the exact ungapped extension of a seed (a hit of
 /// `DirectWord` `word`) cannot reach the cutoff, from the eight cells on each side of its word,
 /// built once from the matrix of the search (any reward and penalty).
@@ -417,7 +507,8 @@ fn mismatches<const LEFT: bool>(query: &[u8], q: usize, bases: u64) -> u8 {
 /// cut at `i32::MAX`, which only weakens it (an `a` cut at `i32::MAX` is at least any cutoff).
 ///
 /// A seed is rejected only when every condition below holds; otherwise the walk runs (each is a
-/// condition of the proof for that seed, not a choice between searches): `0 <= X < x_limit`
+/// condition of the proof for that seed, not a choice between searches; `thresholds` tests those of
+/// the X-drop and the cutoff, `flanks` the subject's, `reach` the query's): `0 <= X < x_limit`
 /// (`x_limit` the smaller of the largest loss of any mask, past which no mask can stop the walk
 /// -- 24, 8 times 3, for reward 1 and penalty -3 -- and
 /// `c_min - i32::MIN + 1`), a cutoff above `k * reward` and eight cells on each side within the
@@ -432,8 +523,8 @@ pub(crate) struct SeedBound {
     x_limit: i64,
     /// `(a, da)` per mask of eight cells (bit `j` the class of step `j`).
     prefix: [(i32, i32); 256],
-    /// LOSAT_X_STATS, read when the bound is built: `SeedBound::rejects` counts the seeds it
-    /// rejects.
+    /// LOSAT_X_STATS, read when the bound is built: `SeedBound::rejects` and `SeedBound::note`
+    /// count.
     count: bool,
 }
 
@@ -494,6 +585,108 @@ impl SeedBound {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// The thresholds of a context for `SeedThresholds::reject`: its X-drop `x_dropoff` (positive)
+    /// and its `cutoff`; `None` where the proof's conditions on them do not hold (see `SeedBound`),
+    /// so that they reject no seed.
+    #[inline(always)]
+    pub(crate) fn thresholds(&self, x_dropoff: i32, cutoff: i32) -> Option<SeedThresholds> {
+        let room = i64::from(cutoff) - self.word_score;
+        ((0..self.x_limit).contains(&i64::from(x_dropoff)) && room > 0)
+            .then_some(SeedThresholds { x: x_dropoff, room })
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// LOSAT_X_BNFLANKS: the thresholds of a whole batch, the largest of the contexts' X-drops with
+    /// the smallest of their cutoffs. A seed they reject is rejected in every context: its loss is
+    /// above the largest X-drop, so above the context's, and its gain below the smallest room, so
+    /// below the context's; and the conditions of the proof hold for the context as they hold for
+    /// the batch (`x <= X < x_limit`, `cutoff >= C > k * reward`, and an X-drop below 0 in any context
+    /// gives `NEVER`). An invalid context (X-drop 0, cutoff `i32::MAX`) changes neither.
+    /// `SeedThresholds::NEVER` where the conditions do not hold for the batch: each context then
+    /// decides alone. `None` where they hold for no context: the bound rejects no seed.
+    pub(crate) fn batch_thresholds(
+        &self,
+        x_dropoffs: &[i32],
+        cutoffs: &[i32],
+    ) -> Option<SeedThresholds> {
+        x_dropoffs
+            .iter()
+            .zip(cutoffs)
+            .find_map(|(&x_dropoff, &cutoff)| self.thresholds(x_dropoff, cutoff))?;
+        let x_dropoff = x_dropoffs.iter().copied().max()?;
+        let cutoff = cutoffs.iter().copied().min()?;
+        let all = x_dropoffs.iter().all(|&x_dropoff| x_dropoff >= 0);
+        Some(
+            self.thresholds(x_dropoff, cutoff)
+                .filter(|_| all)
+                .unwrap_or(SeedThresholds::NEVER),
+        )
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+    /// The subject's eight bases on each side of the word at subject offset `s` (of `packed`,
+    /// `subject_len` bases), the same for every query offset of the word; `None` where one side has
+    /// fewer.
+    #[inline(always)]
+    pub(crate) fn flanks(&self, packed: &[u8], s: usize, subject_len: usize) -> Option<Flanks> {
+        let k = self.word.len;
+        if s < 8 || subject_len < s + k + 8 {
+            return None;
+        }
+        debug_assert!(subject_len.div_ceil(4) <= packed.len());
+        Some(Flanks {
+            left: bases_at(packed, s - 8),
+            right: bases_at(packed, s + k),
+        })
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241
+    /// What the seed at query offset `q` (in `query`, the buffer the extension reads) can reach
+    /// with the subject's `flanks`, whatever its thresholds: `a + b` and the smaller of `da` and `db`
+    /// of `SeedBound`; `SeedReach::UNKNOWN` where the query has fewer than eight cells on a side.
+    #[inline(always)]
+    pub(crate) fn reach(&self, query: &[u8], q: usize, flanks: Flanks) -> SeedReach {
+        let k = self.word.len;
+        if q < 8 || query.len() < q + k + 8 {
+            return SeedReach::UNKNOWN;
+        }
+        let left = mismatches::<true>(query, q - 8, flanks.left);
+        let right = mismatches::<false>(query, q + k, flanks.right);
+        let (a, da) = self.prefix[left as usize];
+        let (b, db) = self.prefix[right as usize];
+        SeedReach {
+            gain: i64::from(a) + i64::from(b),
+            loss: da.min(db),
+        }
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// LOSAT_X_BNFLANKS, the first question for a seed at query offset `q` (in `query`, the buffer
+    /// the extension reads): whether the `batch`'s thresholds reject it on the `flanks` of its word
+    /// (`flanks` of the word's subject offset; `None` rejects nothing), and what it can reach there,
+    /// for `context_rejects`.
+    #[inline(always)]
+    pub(crate) fn batch_rejects(
+        &self,
+        batch: SeedThresholds,
+        query: &[u8],
+        q: usize,
+        flanks: Option<Flanks>,
+    ) -> (bool, SeedReach) {
+        let reach = flanks.map_or(SeedReach::UNKNOWN, |flanks| self.reach(query, q, flanks));
+        (batch.reject(reach), reach)
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// LOSAT_X_BNFLANKS, the second question, for a seed that the batch's thresholds left: whether
+    /// its context's X-drop `x_dropoff` and `cutoff` reject what it can `reach`.
+    #[inline(always)]
+    pub(crate) fn context_rejects(&self, reach: SeedReach, x_dropoff: i32, cutoff: i32) -> bool {
+        self.thresholds(x_dropoff, cutoff)
+            .is_some_and(|thresholds| thresholds.reject(reach))
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
     /// Whether the exact ungapped extension of the seed at query offset `q` (in `query`, the
     /// buffer the extension reads) and subject offset `s` (of `packed`, `subject_len` bases),
     /// with the X-drop `x_dropoff` (positive) of the seed's context, scores below `cutoff` (see
@@ -510,24 +703,11 @@ impl SeedBound {
         x_dropoff: i32,
         cutoff: i32,
     ) -> bool {
-        let k = self.word.len;
-        let x = i64::from(x_dropoff);
-        if !(0..self.x_limit).contains(&x)
-            || i64::from(cutoff) <= self.word_score
-            || q < 8
-            || s < 8
-            || query.len() < q + k + 8
-            || subject_len < s + k + 8
-        {
+        let Some(thresholds) = self.thresholds(x_dropoff, cutoff) else {
             return false;
-        }
-        debug_assert!(subject_len.div_ceil(4) <= packed.len());
-        let left = mismatches::<true>(query, q - 8, bases_at(packed, s - 8));
-        let right = mismatches::<false>(query, q + k, bases_at(packed, s + k));
-        let (a, da) = self.prefix[left as usize];
-        let (b, db) = self.prefix[right as usize];
-        i64::from(da.min(db)) > x
-            && self.word_score + i64::from(a) + i64::from(b) < i64::from(cutoff)
+        };
+        self.flanks(packed, s, subject_len)
+            .is_some_and(|flanks| thresholds.reject(self.reach(query, q, flanks)))
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
@@ -551,6 +731,21 @@ impl SeedBound {
             X_SEED_BOUND_REJECTED.fetch_add(1, Ordering::Relaxed);
         }
         rejected
+    }
+
+    /// No NCBI counterpart: whether the bound counts its seeds (LOSAT_X_STATS).
+    pub(crate) fn counts_seeds(&self) -> bool {
+        self.count
+    }
+
+    /// No NCBI counterpart: counts a seed of LOSAT_X_BNFLANKS under LOSAT_X_STATS.
+    pub(crate) fn note(&self, fate: SeedFate) {
+        if self.count {
+            X_SEED_FATES[fate as usize].fetch_add(1, Ordering::Relaxed);
+            if !matches!(fate, SeedFate::Extended) {
+                X_SEED_BOUND_REJECTED.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 }
 

@@ -1986,6 +1986,39 @@ impl Resolver<'_, '_> {
         (&last.normal, last.settled)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:809-813
+    // NCBI compares the names as they are spelled. A name such as `./a` or `../x/a` makes a longer
+    // spelling of the same file at each pass, so NCBI goes round until the path is too long to
+    // open, or until its stack is full (PD-LOSAT-NCBI-DEFECTS exception #PRNUM).
+    /// Whether the alias file `path` is one of those being expanded, however both are spelled: the
+    /// same file name in the same folder ([`Self::normal_dir`]). A link of another folder to such
+    /// a file is another alias file: its names are looked for beside the link.
+    fn is_being_read(&mut self, path: &Path) -> bool {
+        let path = path_bytes(path);
+        let mut folder = None;
+        for at in 0..self.recurse.len() {
+            if base_name(&self.recurse[at]) != base_name(&path) {
+                continue;
+            }
+            let folder = folder.get_or_insert_with(|| self.normal_dir(dir_name(&path)).0.to_vec());
+            let name = std::mem::take(&mut self.recurse[at]);
+            let same = self.normal_dir(dir_name(&name)).0 == folder.as_slice();
+            self.recurse[at] = name;
+            if same {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// NCBI's error of alias files that name each other.
+    fn mutually_recursive(&self, path: PathBuf) -> SeqDbError {
+        SeqDbError::Format {
+            path: self.display_path(path),
+            message: "Illegal configuration: DB alias files are mutually recursive.".to_string(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:453-460
     // `kSeqDBGroupAliasFileName` is "index.alx" (seqdbcommon.cpp:48), and
@@ -2079,6 +2112,13 @@ impl Resolver<'_, '_> {
     // files); where every alias file of the cycle was found by this step,
     // NCBI recurses without end. LOSAT walks as NCBI does and reports the
     // second as an unsupported database (at the restart below).
+    //
+    // An alias file that is being expanded is not expanded again under another spelling
+    // (`read_again`). NCBI, once its path is too long to open, finds neither the alias file nor
+    // the volume beside it, and goes on with the local copy and the restart: LOSAT goes on there
+    // at once, so an alias file that names the volume of its own name as `./a` finds it in the
+    // working directory as with NCBI. An alias file found by that restart, or nothing, is the
+    // error of mutually recursive alias files.
     fn expand(
         &mut self,
         node: &mut AliasNode,
@@ -2116,17 +2156,14 @@ impl Resolver<'_, '_> {
                 .iter()
                 .any(|name| **name == *path_bytes(&new_db_path))
             {
-                return Err(SeqDbError::Format {
-                    path: self.display_path(new_db_path),
-                    message: "Illegal configuration: DB alias files are mutually recursive."
-                        .to_string(),
-                });
+                return Err(self.mutually_recursive(new_db_path));
             }
+            let read_again = self.is_being_read(&new_db_path);
             // NCBI looks a name up in the group alias file of its directory
             // before the alias file itself (`FindAliasPath` above,
             // seqdbalias.cpp:206-247); LOSAT does not read group alias files.
             self.reject_group_alias(&base)?;
-            if self.exists_recorded(&new_db_path) {
+            if !read_again && self.exists_recorded(&new_db_path) {
                 let subnode = self.alias_node(&base)?;
                 node.subnodes.push(subnode);
                 continue;
@@ -2142,7 +2179,8 @@ impl Resolver<'_, '_> {
             // The local copy, unless it is the volume beside the alias file as both are spelled
             // (the alias file's directory is the local copy's, told without making its path):
             // that file is checked below, once.
-            let local_base = if skip_local || combines_to(&self.local_dir, base_name(entry), &base)
+            let local_base = if skip_local
+                || (!read_again && combines_to(&self.local_dir, base_name(entry), &base))
             {
                 None
             } else {
@@ -2163,7 +2201,7 @@ impl Resolver<'_, '_> {
                     }
                 }
             }
-            if found.is_none() {
+            if found.is_none() && !read_again {
                 let base_idx = self.index_path(&base);
                 if self.exists_recorded(&base_idx) {
                     found = Some(base);
@@ -2208,6 +2246,9 @@ impl Resolver<'_, '_> {
             if let Some((result, aside)) = restarted {
                 let new_alias = self.alias_path(&result);
                 if self.exists_recorded(&new_alias) {
+                    if read_again {
+                        return Err(self.mutually_recursive(new_db_path));
+                    }
                     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:169,809-813,891
                     // NCBI expands the alias file that the restart finds (`x_AppendSubNode`,
                     // :891, pushed at :169) without the check of :809-813, so one already being
@@ -2253,6 +2294,9 @@ impl Resolver<'_, '_> {
                     }
                 }
                 continue;
+            }
+            if read_again {
+                return Err(self.mutually_recursive(new_db_path));
             }
 
             let shown_entry = self.display_bytes(entry);

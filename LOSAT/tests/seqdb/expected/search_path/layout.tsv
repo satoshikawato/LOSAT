@@ -185,3 +185,26 @@ copy	ord.pdb.phr	xs/svol.phr
 copy	ord.pdb.psq	xs/svol.psq
 text	xs/outer.pal	DBLIST svol inner\n
 text	xs/inner.pal	DBLIST ./svol\n
+dir	ring
+dir	ring/sub
+dir	ring/sub/sub
+text	ring/two_a.pal	DBLIST two_b\n
+text	ring/two_b.pal	DBLIST ./two_a\n
+text	ring/three_a.pal	DBLIST three_b\n
+text	ring/three_b.pal	DBLIST three_c\n
+text	ring/three_c.pal	DBLIST ./three_a\n
+text	ring/down.pal	DBLIST sub/up\n
+text	ring/sub/up.pal	DBLIST ../down\n
+text	ring/own.pal	TITLE an alias that names itself with its folder\nDBLIST ./own\n
+copy	ord.pdb.pin	ring/own.pin
+copy	ord.pdb.phr	ring/own.phr
+copy	ord.pdb.psq	ring/own.psq
+text	ring/linked.pal	TITLE one alias file in two folders\nDBLIST sub/linked\n
+symlink	../linked.pal	ring/sub/linked.pal
+copy	sub/ord-extra.pin	ring/sub/sub/linked.pin
+copy	sub/ord-extra.phr	ring/sub/sub/linked.phr
+copy	sub/ord-extra.psq	ring/sub/sub/linked.psq
+text	ring/pair.pal	DBLIST ./left ../ring/right\n
+text	ring/left.pal	DBLIST ./third\n
+text	ring/right.pal	DBLIST sub/../third\n
+text	ring/third.pal	TITLE named by two alias files\nDBLIST own\n

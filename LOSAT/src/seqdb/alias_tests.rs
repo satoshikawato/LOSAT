@@ -2702,3 +2702,71 @@ fn combines_to_tells_the_path_that_combine_path_makes() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:809-813
+/// Alias files that name each other as `./a` or `../x/a` end each walk over them with the error of
+/// mutually recursive alias files, however many they are: the open of a database, the `-logfile`
+/// check's list of the files read (each file once, as first spelled) and the removal's listing.
+/// Two alias files that name a third are no such ring.
+#[test]
+fn alias_files_that_name_each_other_by_other_spellings_end_every_walk() {
+    use super::super::SearchPath;
+    use super::{database_lookup_files, list_volume_paths, LocalCopy};
+    const RECURSIVE: &str = "Illegal configuration: DB alias files are mutually recursive.";
+    let dir = crate::utils::test_dir::TempDir::unique("alias-ring");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::create_dir_all(dir.join("away")).unwrap();
+    let write = |name: &str, dblist: &str| {
+        std::fs::write(dir.join(name), format!("DBLIST {dblist}\n")).unwrap();
+    };
+    write("one.pal", "./one");
+    for at in 0..40 {
+        write(
+            &format!("many{at}.pal"),
+            &format!("./many{}", (at + 1) % 40),
+        );
+    }
+    write("down.pal", "sub/up");
+    write("sub/up.pal", "../down");
+    let base = |name: &str| dir.join(name).into_os_string().into_encoded_bytes();
+    let search = || SearchPath::new(&dir.join("away"), None, None);
+    let message = |error: SeqDbError| String::from_utf8(error.ncbi_message().unwrap()).unwrap();
+    let listed = |name: &str| {
+        let away = base("away");
+        let listed = list_volume_paths(
+            &base(name),
+            SeqType::Protein,
+            LocalCopy::NotedIn(&away),
+            &search,
+            |_| (),
+        );
+        listed.unwrap().1
+    };
+    for (name, files) in [("one", 1), ("many0", 40), ("down", 2), ("sub/up", 2)] {
+        let opened = SeqDb::open_in(&base(name), SeqType::Protein, &search());
+        assert_eq!(message(opened.unwrap_err()), RECURSIVE, "{name}");
+        assert_eq!(message(listed(name).unwrap_err()), RECURSIVE, "{name}");
+        let mut read = database_lookup_files(
+            &base(name),
+            SeqType::Protein,
+            None,
+            DbUse::of_program("blastp"),
+            None,
+        );
+        read.retain(|path| path.ends_with(b".pal") && path_of(path).exists());
+        assert_eq!(read.len(), files, "{name}: {read:?}");
+    }
+    write("left.pal", "./third");
+    write("right.pal", "sub/../third");
+    write("both.pal", "left ./right");
+    write("third.pal", "volume");
+    std::fs::write(dir.join("volume.pin"), b"").unwrap();
+    let (volumes, alias_files) = listed("both").unwrap().files;
+    assert_eq!(volumes.len(), 3, "{volumes:?}");
+    assert_eq!(alias_files.len(), 5, "{alias_files:?}");
+}
+
+/// The path of the bytes that the database lookups give.
+fn path_of(path: &[u8]) -> PathBuf {
+    PathBuf::from(std::str::from_utf8(path).unwrap())
+}

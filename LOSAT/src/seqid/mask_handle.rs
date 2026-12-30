@@ -65,10 +65,10 @@ pub(crate) enum TreeHandle {
 /// (`CSeq_id_Mapper::GetHandle` -> `FindOrCreate`): two Seq-ids are one handle exactly when
 /// their keys are equal. `Ok(None)`: a Textseq-id with neither accession nor name, which gets a
 /// new handle on every call (seq_id_tree.cpp:1187-1198) and so is one handle with no Seq-id,
-/// itself included.
+/// itself included. The key is written on the stack and allocated once, at its length.
 pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeHandle> {
-    let mut key = Vec::new();
-    Ok(mask_handle_key_into(id, &mut key)?.then_some(key))
+    let mut key = StackKeyBuf::new();
+    Ok(mask_handle_key_into_sink(id, &mut key)?.then(|| key.as_slice().to_vec()))
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200

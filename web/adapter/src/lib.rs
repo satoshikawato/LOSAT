@@ -276,6 +276,7 @@ pub unsafe extern "C" fn losat_web2_register(
         let program = text(program_ptr, program_len, "program")?;
         let data_loaders = flag(data_loaders, "data_loaders")?;
         let parse_deflines = flag(parse_deflines, "parse_deflines")?;
+        input::reserve([input_len]);
         let (handle, response) = store::register(
             program,
             role,
@@ -306,6 +307,7 @@ pub unsafe extern "C" fn losat_web2_register_inputs(
 ) -> i32 {
     guarded(|| {
         let argv = call_argv(argv_ptr, argv_len)?;
+        input::reserve([query_len, subject_len]);
         let failed = Cell::new(false);
         let (_, _, response) = store::register_inputs(
             &argv,

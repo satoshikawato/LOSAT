@@ -17,6 +17,7 @@ import {
   reopening,
   sha256Hex,
   toProgramDescription,
+  ROLE_SUBJECT,
 } from 'losat';
 import { INFLATED_TOO_LARGE, InputMismatchError, type EngineDownloadProgress } from 'losat/ports';
 import { parseToolDescription, recordAt, recordId, recordKeyList, recordKeys } from 'losat/domain';
@@ -1443,6 +1444,34 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     expect(grown).toHaveLength(2);
     expect(grown[0]!()).toBeGreaterThan(16_000_000);
     expect(grown[1]!()).toBeLessThan(8_000_000);
+  });
+
+  // In steps of a few pages it grew 25,000 times for 2 GB, and WebKit's check took a third longer (line WPUB-BIGFA, 2026-12-30).
+  it('has the memory for an input before it reads it, and grows none for a short one, also after a long one', async () => {
+    const abi = await open();
+    const sizes = (text: string): readonly number[] => {
+      const bytes = new TextEncoder().encode(text);
+      const at = [abi.memoryBytes()];
+      const input = {
+        size: bytes.length,
+        read: (offset: number, into: Uint8Array) => {
+          into.set(bytes.subarray(offset, offset + into.length));
+          at.push(abi.memoryBytes());
+        },
+      };
+      abi.release(abi.register('blastn', ROLE_SUBJECT, true, false, input).handle);
+      return [...at, abi.memoryBytes()];
+    };
+    const short = `>a\n${'ACGT'.repeat(250)}\n`;
+    const [opened, ...later] = sizes(short);
+    expect(new Set(later)).toEqual(new Set([opened]));
+    const long = `>a\n${'ACGT'.repeat(8_000_000)}\n`;
+    const [before, first] = sizes(long);
+    expect(first! - before!).toBeGreaterThan(0.9 * long.length);
+    // One that is not over it finds its memory there.
+    const [grown, ...again] = sizes(long);
+    expect(new Set(again)).toEqual(new Set([grown]));
+    expect(new Set(sizes(short))).toEqual(new Set([grown]));
   });
 
   it("checks an input with the engine's register: the verdict and the message", async () => {

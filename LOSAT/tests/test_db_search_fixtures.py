@@ -659,7 +659,7 @@ class OwnIdTests(unittest.TestCase):
                                     ("16", b"<len>9</", b"<len>0</"), ("15", b'"len": 10,', b'"len": 0,'),
                                     ("6", b"q\ts\t9.0\t10\t0\n", b"q\ts\t0.0\t0\t0\n"), ("7 slen std", b"7\tq\n", b"0\tq\n"),
                                     ("10 mismatch length", b"0,1\n", b"0,0\n"),
-                                    ("6 delim=; std slen", b"q;s;9;5\n", b"q;s;0;0\n"),
+                                    ("+6 delim=; std slen", b"q;s;9;5\n", b"q;s;0;0\n"),
                                     ("0", b"\n", b"id no longer exists in database\n")):
             self.assertEqual(self.judged(lambda q, s, new: (found, b"", 0), outfmt=outfmt), found)
             self.assertEqual(self.judged(lambda q, s, new: (lost, b"", 0), outfmt=outfmt), lost)
@@ -677,7 +677,7 @@ class OwnIdTests(unittest.TestCase):
         for outfmt in ("0", "7", "10", "18"):
             self.assertIsNone(ncbi_own.own_problems(row, "both", [], outfmt))
         for change, side, arguments, outfmt in (
-                *(({}, "query", [], outfmt) for outfmt in ("8", "9", "11", "12", "19", "20", "21")),
+                *(({}, "query", [], outfmt) for outfmt in ("8", "9", "11", "12", "19", "20", "21", "+11", "08")),
                 *(({}, "db", [option, "x"], "6") for option in ncbi_own.ID_FILES),
                 *(({}, "query", [option, "x"], "6") for option in ncbi_own.STRATEGIES),
                 ({"files": "pssm-asn"}, "query", [], "6"), ({"files": "pssm-both"}, "query", [], "6"),

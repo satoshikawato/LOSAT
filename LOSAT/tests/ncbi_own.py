@@ -717,9 +717,15 @@ def query_file(row: dict[str, str]) -> str | None:
     return None if cell.startswith(("pssm:", "pssm-gz:", "msa:", "none:", "stdin")) else cell
 
 
+def plain_number(outfmt: str) -> str:
+    """The number of an output format as NCBI reads it: `+11` is 11 and `08` is 8."""
+    return outfmt.lstrip("+").lstrip("0") or "0"
+
+
 def own_problems(row: dict[str, str], side: str, arguments: list[str], outfmt: str) -> str | None:
     """Why `row` cannot be judged with new ids on `side`, by its cells alone (`arguments`: its extra_args; `outfmt`: its
     format's number); None when nothing speaks against it."""
+    outfmt = plain_number(outfmt)
     if outfmt in ID_IN_PARTS:
         return f"outfmt {outfmt} writes ids in parts or packed"
     if outfmt in NOT_PROVED:
@@ -960,6 +966,7 @@ def empty_hits(outfmt: str, got) -> int:
     texts = [part for part in shown(got) if isinstance(part, bytes)]
     count = sum(len(EMPTY_HIT.findall(text)) for text in texts)
     number, *words = outfmt.split() or ["0"]
+    number = plain_number(number)
     if number in ("6", "7", "10"):
         names = [word for word in words if not word.startswith("delim=")] or ["std"]
         columns = list(dict.fromkeys(name for word in names for name in (STD_COLUMNS if word == "std" else [word])))

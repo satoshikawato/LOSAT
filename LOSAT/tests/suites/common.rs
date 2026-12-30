@@ -229,6 +229,8 @@ mod rps_pipeline;
 mod rps_score_check;
 #[path = "../rps_seg_once.rs"]
 mod rps_seg_once;
+#[path = "../rps_volume_flow.rs"]
+mod rps_volume_flow;
 #[path = "../rpsblast_long_query.rs"]
 mod rpsblast_long_query;
 #[path = "../rpsbproc_fixtures.rs"]

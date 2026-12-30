@@ -11162,6 +11162,79 @@ fn loads_scope<'a>(
     }
 }
 
+/// Adds each query's result warnings of a batch to its posts (`posts`, those of the batch's
+/// queries), and hands each query's messages to the caller's observer
+/// (`FormatObserver::search_messages`), whichever formats the call writes. `context_karlin`,
+/// `records`, `lengths`, `ordinals` and `repeats` are the batch's, `searched` tells whether NCBI
+/// searched it, and `start` is its first query among the searched queries of the run.
+fn warn_batch_queries(
+    args: &BlastnArgs,
+    (context_karlin, searched, source): (&[Option<ContextKarlin>], bool, SubjectSource<'_>),
+    (records, lengths, ordinals): (&[FastaRecord], &[usize], &[usize]),
+    (repeats, start): (
+        &[Option<crate::blastinput::query_batch::RepeatQuery>],
+        usize,
+    ),
+    outputs: &mut ReportOutputs<'_>,
+    posts: &mut [Posts],
+) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
+    // The warning of an invalid query comes with its report (`PrintOneResultSet`),
+    // before its preamble (`QueryWarnings`): a query without letters has the message of
+    // its set-up (`SetupQueries_OMF`, in `run_in_pool`), any other invalid query that of its
+    // Karlin-Altschul parameters.
+    // A structured format (outfmt 8, 12) writes no result warnings
+    // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
+    // where it writes them, and are also kept for the later formats that write them, each to
+    // the caller's receiver of its own, where the caller takes them (`Posts::later`,
+    // `ReportOutputs::later_warnings`).
+    let result_warnings = outputs.first_writes_query_warnings();
+    let keeps_later = outputs.keeps_later_query_warnings();
+    if !result_warnings && !keeps_later && outputs.observer.is_none() {
+        return;
+    }
+    let filtered_empty = match source {
+        SubjectSource::Database(database) => database.filtered_empty(),
+        _ => false,
+    };
+    // The query's first valid context (`-strand minus`: its minus context).
+    let first_context = QueryStrand::from_option(&args.strand).first_context();
+    for (index, karlin) in context_karlin
+        .iter()
+        .skip(first_context)
+        .step_by(2)
+        .enumerate()
+    {
+        let mut messages = Vec::new();
+        if karlin.is_none() {
+            messages.push(crate::report::query_warnings::invalid_query_message(
+                repeats.get(index).copied().flatten(),
+                lengths[index] == 0,
+            ));
+        }
+        if searched && filtered_empty {
+            messages.push(crate::report::query_warnings::EMPTY_DATABASE_MESSAGE.to_string());
+        }
+        // The query's index among the searched queries of the run, as `query_stats`'.
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            observer.search_messages(
+                start + index,
+                crate::report::query_warnings::search_messages(&messages),
+            );
+        }
+        if messages.is_empty() || !(result_warnings || keeps_later) {
+            continue;
+        }
+        let text = query_warning(
+            args.app().ncbi_name(),
+            args.first_query_ordinal + ordinals[index],
+            &records[index],
+            &messages,
+        );
+        posts[index].query_result_lines(&text, result_warnings, keeps_later);
+    }
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -12404,55 +12477,16 @@ fn run_in_pool(
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
             database.reset_scope();
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-        // The warning of an invalid query comes with its report (`PrintOneResultSet`),
-        // before its preamble (`QueryWarnings`): a query without letters has the message of
-        // its set-up (`SetupQueries_OMF`, above), any other invalid query that of its
-        // Karlin-Altschul parameters.
-        // A structured format (outfmt 8, 12) writes no result warnings
-        // (`ReportFormat::writes_query_warnings`); the warnings go with the first written format
-        // where it writes them, and are also kept for the later formats that write them, each to
-        // the caller's receiver of its own, where the caller takes them (`Posts::later`,
-        // `ReportOutputs::later_warnings`).
-        let result_warnings = outputs.first_writes_query_warnings();
-        let keeps_later = outputs.keeps_later_query_warnings();
-        let filtered_empty = match source {
-            SubjectSource::Database(database) => database.filtered_empty(),
-            _ => false,
-        };
-        // The query's first valid context (`-strand minus`: its minus context).
-        let first_context = QueryStrand::from_option(&args.strand).first_context();
         {
             let bw = batch_warnings_slice!();
-            for (index, karlin) in batch
-                .context_karlin
-                .iter()
-                .skip(first_context)
-                .step_by(2)
-                .enumerate()
-            {
-                if !result_warnings && !keeps_later {
-                    continue;
-                }
-                let mut messages = Vec::new();
-                if karlin.is_none() {
-                    messages.push(crate::report::query_warnings::invalid_query_message(
-                        repeats.get(index).copied().flatten(),
-                        batch_lengths[index] == 0,
-                    ));
-                }
-                if batch.searched && filtered_empty {
-                    messages
-                        .push(crate::report::query_warnings::EMPTY_DATABASE_MESSAGE.to_string());
-                }
-                let text = query_warning(
-                    args.app().ncbi_name(),
-                    args.first_query_ordinal + batch_ordinals[index],
-                    &batch_records.searched()[index],
-                    &messages,
-                );
-                bw[index].query_result_lines(&text, result_warnings, keeps_later);
-            }
+            warn_batch_queries(
+                &args,
+                (&batch.context_karlin, batch.searched, source),
+                (batch_records.searched(), &batch_lengths, &batch_ordinals),
+                (&repeats, start),
+                outputs,
+                bw,
+            );
             // The texts of the first format's fetches one by one are its own, as its result
             // warnings (`Posts::first_format`).
             for (index, messages) in query_fetches.into_iter().enumerate() {

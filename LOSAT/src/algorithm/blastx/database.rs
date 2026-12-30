@@ -992,7 +992,7 @@ impl ReportedSubjects {
         earlier: shared::EarlierUtf8,
     ) -> Result<BatchTitles> {
         // Every listed subject gets a record (the tabular writer looks its list's subject
-        // up before it filters the HSPs); only the reported ones have their titles read.
+        // up before it filters the HSPs); only the reported ones have their titles kept.
         let mut listed: BTreeMap<usize, Option<Arc<[u8]>>> = BTreeMap::new();
         let mut parsed: BTreeMap<usize, Arc<ParsedSubject>> = BTreeMap::new();
         // The sources of the empty stored titles that NCBI makes from them.
@@ -1015,11 +1015,20 @@ impl ReportedSubjects {
                     {
                         continue;
                     }
+                    let ordinal = u32::try_from(list.oid)?;
                     if !reported {
+                        // NCBI reads the id of every subject of the final hit lists, also of one
+                        // whose HSPs all have score 0 (`shared::BatchSubjects`): its reader error
+                        // and its warning of a UTF8String come here; no report shows its title.
+                        shared::read_header(
+                            &headers,
+                            ordinal,
+                            batch.query_ordinal + qidx,
+                            database.program,
+                        )?;
                         listed.insert(list.oid, None);
                         continue;
                     }
-                    let ordinal = u32::try_from(list.oid)?;
                     subjects.push(ordinal);
                     match shared::read_header(
                         &headers,

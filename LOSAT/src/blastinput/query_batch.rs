@@ -4575,9 +4575,11 @@ impl QueryBatches {
 
     /// The searched queries before this one that IDENTITY's reset of the composition mode warns
     /// (`reset`): the first batch's (`searched_done` with one batch or none), as NCBI resets the
-    /// options that every batch reuses at the first batch; none without the reset.
-    pub(crate) fn identity_warned(&self, reset: bool) -> usize {
-        if !reset {
+    /// options that every batch reuses at the first batch; none without the reset, nor in a call of
+    /// `api::run_batches` for a later batch of the run (`first_query_ordinal`, the run's queries
+    /// before the call's).
+    pub(crate) fn identity_warned(&self, reset: bool, first_query_ordinal: usize) -> usize {
+        if !reset || first_query_ordinal != 0 {
             return 0;
         }
         self.starts

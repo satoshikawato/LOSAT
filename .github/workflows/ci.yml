@@ -31,7 +31,8 @@ concurrency:
 # runs before it in its slot (`queue: max` keeps up to 100 waiting; without it GitHub cancels all but
 # the newest). Two runs can meet in a slot while another slot is free. A push to dev or main, a run by
 # hand and a pull request into main have a slot of their own and never wait here; so has a run whose
-# slot was not set. A new job of more than about two minutes takes the same lines: test_ci_scope.py.
+# slot was not set. Every job here and in web.yml that takes more than about two minutes in a pull
+# request run has these lines, except web.yml's `walk`, which few runs have: test_ci_scope.py.
 jobs:
   # What a pull request needs of the jobs below, from the files it changes (LOSAT/tests/ci_scope.py):
   # a pull request of documents or of LOSAT Web alone ran every Rust test, about 90 job-minutes

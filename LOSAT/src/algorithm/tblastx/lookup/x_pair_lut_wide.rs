@@ -1022,7 +1022,7 @@ fn x_wide_list_part(
         if let Some(pool) = lent {
             if targets.capacity() - targets.len() < list_most {
                 // `targets` may move while T(s) is appended: the pool forgets the address it lent
-                // it at first (`XPool::take`), as `XBxChunkStore::open` does.
+                // it at first (`XPool::take`).
                 pool.x_disown(&targets);
                 lent = None;
             }

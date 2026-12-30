@@ -18,6 +18,7 @@ pub(crate) mod profile;
 pub(crate) mod redo;
 pub(crate) mod rescale;
 pub(crate) mod scan;
+pub(crate) mod scoring;
 pub(crate) mod traceback;
 pub(crate) mod volumes;
 pub(crate) mod wordfinder;

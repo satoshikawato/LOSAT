@@ -3474,29 +3474,39 @@ fn psiblast_refuses_joined_hits_in_the_held_reports_alone() {
         }
         argv
     };
-    for (cut, refusal, hits) in [
-        (false, "follow each other in the hits of query 1 and", 2),
-        (true, "that the cut to -max_target_seqs 1 counts", 1),
+    let table = "6 sseqid qcovs";
+    // A call cuts the lists of outfmt 5 and 13 to 16 apart from a table's (`ListCut`), so the call
+    // with the cut asks no table beside them.
+    for (cut, refusal, hits, written) in [
+        (
+            false,
+            "follow each other in the hits of query 1 and",
+            2,
+            &[("5", false), (table, false)][..],
+        ),
+        (
+            true,
+            "that the cut to -max_target_seqs 1 counts",
+            1,
+            &[("5", false)][..],
+        ),
     ] {
         let argv = argv(cut);
-        let table = "6 sseqid qcovs";
-        for formats in [
-            [("15", true), ("5", false), (table, false)],
-            [("5", false), (table, false), ("16", true)],
-        ] {
-            assert_formats_as_alone(&argv, &formats);
-        }
+        assert_formats_as_alone(&argv, &[&[("15", true)][..], written].concat());
+        assert_formats_as_alone(&argv, &[written, &[("16", true)][..]].concat());
         for held in ["13", "14", "15", "16"] {
             let error = search_refusing(&argv, &[(held, false)]).0.unwrap_err();
             assert!(error.contains(refusal), "outfmt {held}: {error}");
         }
-        let (result, sinks, _) = search_refusing(&argv, &[("5", false), (table, false)]);
-        assert_eq!(result, Ok(()));
-        let xml = String::from_utf8_lossy(&sinks[0]);
+        let alone = |outfmt| {
+            let (result, mut sinks, _) = search_refusing(&argv, &[(outfmt, false)]);
+            assert_eq!(result, Ok(()), "outfmt {outfmt}");
+            String::from_utf8(sinks.remove(0)).unwrap()
+        };
+        let (xml, rows) = (alone("5"), alone(table));
         let first = xml.split("</Hit>").next().unwrap();
         assert_eq!(xml.matches("<Hit>").count(), hits, "{xml}");
         assert_eq!(first.matches("<Hsp>").count(), 4, "{first}");
-        let rows = String::from_utf8_lossy(&sinks[1]);
         let rows_of = |id: &str| rows.lines().filter(|row| row.starts_with(id)).count();
         assert_eq!(
             [rows_of("pdb|1ABC| \t"), rows_of("pdb|1ABC|A\t")],

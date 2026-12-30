@@ -532,6 +532,7 @@ impl PackedNucleotide {
     /// The bases `[from, from + out.len())` as packed, one `A`, `C`, `G` or `T` each (an ambiguous
     /// base as resolved): the letters of `codes_into`'s codes.
     #[inline]
+    #[cfg(test)]
     pub fn bases_into(&self, from: usize, out: &mut [u8]) {
         self.view().bases_into(from, out)
     }
@@ -622,6 +623,12 @@ impl<'a> PackedRef<'a> {
             length,
             ambiguity,
         }
+    }
+
+    /// The 2-bit data `bases_into` reads (as `PackedNucleotide::packed`; a sequence of a database
+    /// block may go on past its last base).
+    pub fn packed(&self) -> &'a [u8] {
+        self.packed
     }
 
     /// The number of bases.

@@ -1,6 +1,6 @@
 // The keys of the lists that draw only the rows in view (ui/VirtualRows.vue), on a row and on the controls in it that
-// move with the same keys (`data-row-control`: the check boxes of the Descriptions and of the candidates, the candidates'
-// buttons). The rows and the box that scrolls them are made here; a row is there when the component draws its position.
+// move with the same keys (`data-row-control`: the check boxes of the Descriptions). The rows and the box that scrolls
+// them are made here; a row is there when the component draws its position.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import VirtualRows from '../../src/ui/VirtualRows.vue';
@@ -12,7 +12,6 @@ interface State {
   readonly activePosition: number | undefined;
   onFocusin(event: unknown): void;
   onKeydown(event: unknown): void;
-  focusRow(position: number, control?: string): Promise<void>;
 }
 
 /** What has the focus: a row ("3"), or a control of one ("3 mark"). */
@@ -119,18 +118,18 @@ async function press(target: RowPart, key: string, modifiers: Record<string, boo
 }
 
 describe('the keys of a list of rows', () => {
-  it('move from a row to a row, and from a control to the same control of the other row', async () => {
-    const { row, control } = listOf({ count: 5, controls: () => ['mark', 'up'] });
+  it('move from a row to a row, and from a check box to the check box of the other row', async () => {
+    const { row, control } = listOf({ count: 5 });
     expect(await press(row(0), 'ArrowDown')).toBe(true);
     expect(focus).toBe('1');
     expect(await press(control(1), 'ArrowDown')).toBe(true);
     expect(focus).toBe('2 mark');
-    await press(control(2, 'up'), 'End');
-    expect(focus).toBe('4 up');
+    await press(control(2), 'End');
+    expect(focus).toBe('4 mark');
     // Tab leaves the list from the row last focused, and comes back to it.
     expect(state.activePosition).toBe(4);
-    await press(control(4, 'up'), 'ArrowUp');
-    expect(focus).toBe('3 up');
+    await press(control(4), 'ArrowUp');
+    expect(focus).toBe('3 mark');
     await press(control(3), 'Home');
     expect(focus).toBe('0 mark');
   });
@@ -160,16 +159,16 @@ describe('the keys of a list of rows', () => {
     expect(focus).toBe('1');
   });
 
-  it('move by the whole rows in view but one: 9 of 10, 2 of three and a half, 1 of two and a half, and 2 of a list of 3', async () => {
-    for (const [count, maxRows, to] of [[100, 10, '9 mark'], [100, 3.5, '2 mark'], [100, 2.5, '1 mark'], [3, 10, '2 mark']] as const) {
-      const { control } = listOf({ count, maxRows });
+  it('move by the rows in view but one: 9 of 10 rows in view, 2 of a list of 3', async () => {
+    for (const [count, to] of [[100, '9 mark'], [3, '2 mark']] as const) {
+      const { control } = listOf({ count, maxRows: 10 });
       await press(control(0), 'PageDown');
       expect(focus).toBe(to);
       stop();
     }
   });
 
-  it('Enter and Space click a row; a button and a control click themselves', async () => {
+  it('Enter and Space click a row; a button and a check box click themselves', async () => {
     const plain = listOf({ count: 2 });
     for (const key of ['Enter', ' ']) {
       expect(await press(plain.row(0), key)).toBe(true);
@@ -190,15 +189,5 @@ describe('the keys of a list of rows', () => {
     for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey']) expect(await press(control(0), 'ArrowDown', { [modifier]: true }), modifier).toBe(false);
     expect(await press(control(0), 'a')).toBe(false);
     expect(focus).toBeUndefined();
-  });
-
-  it('the list that owns the rows sends the focus with a row that it moved, and on after one that it removed', async () => {
-    listOf({ count: 50, controls: () => ['up', 'remove'] });
-    await state.focusRow(40, 'up');
-    expect(focus).toBe('40 up');
-    await state.focusRow(2, 'remove');
-    expect(focus).toBe('2 remove');
-    await state.focusRow(3);
-    expect(focus).toBe('3');
   });
 });

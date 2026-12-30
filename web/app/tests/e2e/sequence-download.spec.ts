@@ -713,9 +713,6 @@ test.describe('engine build', () => {
     await expect(page.getByTestId('subject-download-menu')).toHaveCount(0);
     await page.getByTestId(`subject-mark-${sIdx}`).check();
     await showSubject(page, sIdx);
-    // The button beside each Download ("Add to candidates", "Add all matches to candidates") is before its list, which
-    // opens under both: Tab goes to it, then to the list's items.
-    const beside = { 'subject-download': 'subject-add', 'alignments-download': 'alignments-add-subject' } as const;
     for (const place of ['subject-download', 'alignments-download'] as const) {
       const button = page.getByTestId(place);
       const menu = page.getByTestId(`${place}-menu`);
@@ -725,8 +722,6 @@ test.describe('engine build', () => {
       await expect(button).toHaveAttribute('aria-expanded', 'true');
       await expect(menu).toBeVisible();
       await expect(button).toHaveAttribute('aria-controls', (await menu.getAttribute('id'))!);
-      await page.keyboard.press('Tab');
-      expect(await focused(page), place).toBe(beside[place]);
       await page.keyboard.press('Tab');
       expect(await focused(page), place).toBe(`${place}-complete`);
       await page.keyboard.press('Tab');
@@ -741,8 +736,6 @@ test.describe('engine build', () => {
       await page.keyboard.press(' ');
       await expect(menu).toBeVisible();
       await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
-      expect(await focused(page), place).toBe(`${place}-complete`);
       const download = page.waitForEvent('download');
       await page.keyboard.press('Enter');
       expect((await download).suggestedFilename()).toMatch(/\.sequences\.fa$/);
@@ -774,14 +767,14 @@ test.describe('engine build', () => {
     }
   });
 
-  test("the band's Previous, Next, Download and the button of the candidates stay where they are when its list opens and while an item is pressed; a press of each item saves its file; the items are whole, on one line", async ({
+  test("the band's Previous, Next and Download stay where they are when its list opens and while an item is pressed; a press of each item saves its file; the items are whole, on one line", async ({
     page,
   }) => {
     await sixteenSRun(page);
     await showSubject(page, await subjectIndex(page, 'NR_112725.1'));
     const band = page.getByTestId('alignments-subject');
     const menu = page.getByTestId('alignments-download-menu');
-    const buttons = ['alignments-prev-subject', 'alignments-next-subject', 'alignments-download', 'alignments-add-subject'] as const;
+    const buttons = ['alignments-prev-subject', 'alignments-next-subject', 'alignments-download'] as const;
     // Where the buttons are in the band (the page may scroll under a press: press-hold.ts keeps the pressed item in place).
     const places = async () => {
       const origin = (await band.boundingBox())!;
@@ -798,24 +791,12 @@ test.describe('engine build', () => {
         expect(Math.abs(now.y - closed[i]!.y), `${now.id} y ${when}`).toBeLessThanOrEqual(1);
       }
     };
-    // Download on the row of Previous and Next (their tops within 1 px), also where the button of the candidates goes
-    // to a line of its own: as one box with that button, Download went down to a second row at 440 px and stood alone
-    // on it at 390 px.
-    const expectWithNext = async (when: string) => {
-      const [next, download] = await Promise.all(
-        ['alignments-next-subject', 'alignments-download'].map(async (id) => (await page.getByTestId(id).boundingBox())!),
-      );
-      expect(Math.abs(download!.y - next!.y), `Download on the row of Next ${when}`).toBeLessThanOrEqual(1);
-    };
-    // 1280 px: the row beside "Subject N of M" has room to spare; 690 px: it is nearest to going under the words (at
-    // 684 px it does, closed; at 686-692 px a list in the row took it there, 96-102 px left and 24.5 px down); 440 and
-    // 390 px: under the words, the button of the candidates on a line of its own and Download beside Next (in Chromium
-    // the button of the candidates goes down at 588 px, Download at 335 px).
-    for (const width of [1280, 690, 440, 390]) {
+    // 1280 px: the row beside "Subject N of M" has room to spare; 440 px: it is nearest to going under the words (at
+    // 420 px it does, closed); 390 px: the buttons are under the words.
+    for (const width of [1280, 440, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await page.getByTestId('alignments-download').scrollIntoViewIfNeeded();
       const closed = await places();
-      await expectWithNext(`with the list closed at ${width} px`);
       for (const [item, name] of [
         ['complete', /\.sequences\.fa$/],
         ['aligned', /\.aligned\.fa$/],
@@ -823,7 +804,6 @@ test.describe('engine build', () => {
         await page.getByTestId('alignments-download').click();
         await expect(menu).toBeVisible();
         await expectAt(closed, `with the list open at ${width} px`);
-        await expectWithNext(`with the list open at ${width} px`);
         // Each item's words whole and on one line (its text's line boxes), none past its box.
         const items = await menu.getByRole('button').evaluateAll((list) =>
           list.map((el) => {

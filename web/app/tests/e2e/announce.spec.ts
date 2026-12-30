@@ -298,7 +298,7 @@ test('a click on the made text, in the notice or in the Alignments, focuses noth
   await expect(page.getByTestId('alignments-making')).toBeVisible();
   const notice = madeNotice(page);
   const inNotice = { name: 'notice', holder: notice, holderId: 'results-notice', before: 'filter-clear' };
-  const inAlignments = { name: 'Alignments', holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-add-subject' };
+  const inAlignments = { name: 'Alignments', holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-download' };
   const clickText = async (text: Locator) => {
     await text.scrollIntoViewIfNeeded();
     const box = (await text.boundingBox())!;
@@ -452,7 +452,7 @@ for (const place of ['Descriptions', 'Alignments'] as const) {
     const section = page.getByTestId(ids.section);
     const progress = section.getByTestId('fasta-progress');
     await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
-    /** The Download reached with the keyboard, its first item (after the button of the candidates) pressed, and Tab to the Cancel of the file's line there. */
+    /** The Download reached with the keyboard, its first item pressed, and Tab to the Cancel of the file's line there. */
     const ask = async () => {
       await download.focus();
       await page.keyboard.press('Shift+Tab');
@@ -461,12 +461,8 @@ for (const place of ['Descriptions', 'Alignments'] as const) {
       await page.keyboard.press('Enter');
       await expect(page.getByTestId(`${ids.download}-menu`)).toBeVisible();
       await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
-      await expect(page.getByTestId(`${ids.download}-complete`)).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(progress).toBeVisible();
-      // The focus is on Download again; the button of the candidates is between it and the Cancel.
-      await page.keyboard.press('Tab');
       await page.keyboard.press('Tab');
       await expect(progress.getByTestId('fasta-progress-cancel')).toBeFocused();
     };

@@ -57,9 +57,7 @@ const DNA = 'ACGTTGCAAGCTTGCAGGCATCGATCGGATCGATTTAGCGCGATATCGCGATTAGCGGCTAATCGGA
  * or grid item, an inline block, a cell, a float or a placed box, which a word shrinks to and then breaks in).
  */
 async function wordsBrokenInside(page: Page, names: readonly string[] = []): Promise<string[]> {
-  return page.evaluate(async (given) => {
-    // After a new width, the lists that read it from matchMedia (useNarrow) follow the style sheet in the next frame.
-    await new Promise((settled) => requestAnimationFrame(() => requestAnimationFrame(settled)));
+  return page.evaluate((given) => {
     const broken: string[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
@@ -449,29 +447,6 @@ test.describe("the page's own words and its helps", () => {
           await page.getByTestId('results-download-all').click();
         }
       }
-    },
-    'tab-candidates': async (page) => {
-      await expect(page.getByTestId('candidates-empty')).toBeVisible();
-      await expectWholeWords(page, 'Candidates, none');
-      // Those of the search (run 1): the list, both parts of its form, the file that was saved, and the runs.
-      await page.getByTestId('tab-results').click();
-      await pickRun(page, 1);
-      await page.getByTestId('results-view-hits').click();
-      await page.getByTestId('alignments-add-subject').click();
-      await page.getByTestId('tab-candidates').click();
-      await expect(page.getByTestId('candidate-1')).toBeVisible();
-      await expectWholeWords(page, 'Candidates');
-      await page.getByTestId('extract-role-query').check();
-      await page.getByTestId('extract-flank-left').fill('x');
-      await expect(page.getByTestId('extract-flank-error')).toBeVisible();
-      await expectWholeWords(page, 'Candidates, a flank that is not a number');
-      // A flank longer than the sequence: the page lists where the ends cut it.
-      await page.getByTestId('extract-flank-left').fill('1000');
-      const saved = page.waitForEvent('download');
-      await page.getByTestId('extract-download').click();
-      await saved;
-      await expect(page.getByTestId('fasta-clipped').first()).toBeVisible();
-      await expectWholeWords(page, 'Candidates, a file saved');
     },
     'tab-tools': async (page) => {
       const toolTabs = await page

@@ -23,9 +23,9 @@ import { until } from './support/wait';
 
 const reactors = findReactors();
 const AMINO_ACIDS = 'ACDEFGHIKLMNPQRSTVWY';
-/** The headers of the NCBI-form file that `options` make, without `>`. */
-async function headersOf(session: EngineSession, options: Omit<ExtractOptions, 'fileName' | 'form'>): Promise<readonly string[]> {
-  const made = await session.files.extract({ form: 'ncbi', fileName: 'run.sequences.fa', ...options });
+/** The headers of the file that `options` make, without `>`. */
+async function headersOf(session: EngineSession, options: Omit<ExtractOptions, 'fileName'>): Promise<readonly string[]> {
+  const made = await session.files.extract({ fileName: 'run.sequences.fa', ...options });
   if (!made.ok) throw new Error(made.message);
   const file = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
   return file.split('\n').filter((line) => line.startsWith('>')).map((line) => line.slice(1));
@@ -222,7 +222,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
         files: [...(db.files ?? []), ...lists],
         parameters: [['-max_hsps', '1'], ...lists.map(({ name }) => ['-seqidlist', name] as const)],
       });
-      const made = await session.files.extract({ sources: await session.sources(run.snapshot.runId), form: 'ncbi', fileName: 'run.sequences.fa', region: { kind: 'whole' } });
+      const made = await session.files.extract({ sources: await session.sources(run.snapshot.runId), fileName: 'run.sequences.fa', region: { kind: 'whole' } });
       if (!made.ok) throw new Error(made.message);
       const records = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes).split(/^>/m).slice(1);
       for (const record of records) expect(letters).toContain(record.slice(record.indexOf('\n') + 1).replaceAll('\n', ''));
@@ -242,7 +242,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     const file = new File([letters.map((each, i) => `>${definitions[i]!}\n${each}\n`).join('')], 'in.fa');
     const files = await withoutIds(await madeOf(file, 'noid', 'protein', ['-parse_seqids']), 'noid', { 1: [0], 2: [0] });
     const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...(await database('noid', 'protein', files)), parameters: [['-max_hsps', '1']] });
-    const made = await session.files.extract({ sources: await session.sources(run.snapshot.runId), form: 'ncbi', fileName: 'run.sequences.fa', region: { kind: 'whole' } });
+    const made = await session.files.extract({ sources: await session.sources(run.snapshot.runId), fileName: 'run.sequences.fa', region: { kind: 'whole' } });
     if (!made.ok) throw new Error(made.message);
     const records = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes).split(/^>/m).slice(1);
     const read = records.map((record) => [record.split('\n')[0]!, record.slice(record.indexOf('\n') + 1).replaceAll('\n', '')]);
@@ -397,7 +397,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     const rows = new TextDecoder().decode(await session.data.readOutput(run.snapshot.runId, 6));
     const sources = await session.sources(run.snapshot.runId);
     const saved = async (region: NonNullable<ExtractOptions['region']>) => {
-      const made = await session.files.extract({ form: 'ncbi', sources, fileName: 'run.fa', region });
+      const made = await session.files.extract({ sources, fileName: 'run.fa', region });
       if (!made.ok) throw new Error(made.message);
       return new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
     };
@@ -407,7 +407,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       .split('\n')
       .map((row) => row.split('\t'))
       .map(([, id, , , , , , , from, to]) => ({ id: id!, range: `${Math.min(Number(from), Number(to))}-${Math.max(Number(from), Number(to))}` }));
-    return { rows, intervals, sources, whole: await saved({ kind: 'whole' }), hits: await saved({ kind: 'hit' }) };
+    return { rows, intervals, whole: await saved({ kind: 'whole' }), hits: await saved({ kind: 'hit' }) };
   }
 
   /**
@@ -472,14 +472,6 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(titles.hits.split('\n').filter((line) => line.startsWith('>'))).toEqual(
       dbtype === 'prot' ? ['>p1:13-72 first protein', '>unnamed:8-52'] : ['>s1:101-250 first subject', '>BL_ORD_ID:1:71-190'],
     );
-    // The Candidates tab's file has the interval in each header: the same title after the ID, without the spaces around it.
-    for (const region of [{ kind: 'hit' }, { kind: 'whole' }] as const) {
-      const made = await session.files.extract({ form: 'candidates', sources: titles.sources, fileName: 'run.fa', region });
-      if (!made.ok) throw new Error(made.message);
-      const headers = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes).split('\n').filter((line) => line.startsWith('>'));
-      expect(headers.map((line) => /^>(\S+):\d+-\d+ run=/.exec(line)![1])).toEqual(titles.intervals.map(({ id }) => id));
-      expect(headers.map((line) => /hit_strand=\w+(.*)$/.exec(line)![1])).toEqual([dbtype === 'prot' ? ' first protein' : ' first subject', '']);
-    }
   });
 });
 

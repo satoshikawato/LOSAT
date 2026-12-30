@@ -2128,6 +2128,20 @@ label.inline {
   color: var(--accent-hover);
 }
 
+/* The file with flanks (FastaDownload): the lengths under its button, in line with its words. */
+.flank-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 0 12px 6px;
+}
+
+.download-flanks .error {
+  margin: 0;
+  padding: 0 12px 6px;
+}
+
 /* An output being made from the run's archive for "Download All" (FormatProgress): in the same place as the list. */
 .results-run > .format-progress {
   flex-basis: 100%;
@@ -2413,13 +2427,6 @@ label.inline {
   align-items: center;
 }
 
-/* # has room for the last candidate's number (--n-digits, by CandidatesPanel), and --n-least at least. A digit of
-   tabular-nums is a little wider than 1ch, and a whole pixel wider where the browser rounds a letter's width (Chromium). */
-.candidate-grid {
-  --n-least: 4ch;
-  --n-width: max(var(--n-least), var(--n-digits, 1) * (1ch + 1px));
-}
-
 /* The HSPs' E value column is at least 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
    wide, wider than the 8.25ch that fitted the system font, and it ran past its header. */
 
@@ -2474,21 +2481,13 @@ label.inline {
   margin: 0;
 }
 
-/* What a list's marked rows are for: "select all", their count, and the buttons that take them; the open list of "Download"
-   goes under them. */
+/* What the marked subjects are for: "select all", their count, and "Download", whose open list goes under them. */
 .band-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 14px;
   margin-top: 6px;
-}
-
-/* Buttons side by side: "Download" and the button of the candidates (FastaDownload.vue), the Candidates tab's files. */
-.band-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 /* A check box and its words: a target of 24 px (WCAG 2.5.8). */
@@ -2506,109 +2505,14 @@ label.inline {
 
 /* A FASTA file being written, and what its result says (FastaFileStatus). */
 .fasta-status p,
-.fasta-status ul {
+.fasta-status ul,
+.fasta-status details {
   margin: 6px 0 0;
 }
 
 .subject-grid > [data-col='sseqid'],
 .subject-grid > [data-field='sseqid'] {
   padding-left: 12px;
-}
-
-/* The candidates: the mark, #, subject and query, subject range, strand, bit score, E value, run and mode, note, buttons.
-   The E value has the width of the other tables, and the bit score the same, for "1.213e+06"; the range holds
-   "123456789 to 234567890". */
-.candidate-grid {
-  display: grid;
-  gap: 6px;
-  align-items: center;
-  grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 23ch 6ch 9.5ch 9.5ch 13ch minmax(12ch, 18ch) 296px;
-}
-
-.candidate-grid > [data-field='range'] {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Where the table is wider than the window, the note and the buttons are a second line of the row (CandidatesPanel's
-   useNarrow has the same width), so that nothing lies outside it. The rules for phones, below, replace these. */
-@media (max-width: 1199px) {
-  .candidate-grid {
-    grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 23ch 6ch 9.5ch 9.5ch 13ch;
-  }
-
-  .candidate-grid.table-row {
-    grid-template-rows: 40px 36px;
-    gap: 2px 6px;
-    align-content: center;
-  }
-
-  .candidate-grid > [data-field='note'] {
-    grid-column: 3 / span 2;
-  }
-
-  .candidate-grid > [data-field='actions'] {
-    grid-column: 5 / -1;
-  }
-}
-
-.candidate-grid > [data-field='run'],
-.candidate-grid > [role='columnheader']:nth-child(8) {
-  padding-left: 8px;
-}
-
-/* A second line under a value. */
-.candidate-id,
-.candidate-more {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.candidate-grid > [data-field='note'],
-.candidate-grid > [data-field='actions'] {
-  overflow: visible;
-}
-
-.candidate-grid > [data-field='note'] input {
-  box-sizing: border-box;
-  width: 100%;
-}
-
-.candidate-grid > [data-field='actions'] {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-}
-
-.candidate-grid > [data-field='actions'] button {
-  padding: 4px 8px;
-  font-size: 1em;
-}
-
-.extract,
-.candidate-origins {
-  margin-top: 18px;
-}
-
-.extract-options {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px 24px;
-  margin: 6px 0 10px;
-}
-
-.extract-flanks {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  margin: 2px 0 4px 24px;
-}
-
-.extract-letters {
-  margin: 0 0 10px;
 }
 
 /* #, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query, Subject, [Frames],
@@ -2725,14 +2629,6 @@ label.inline {
   gap: 6px;
 }
 
-/* In the row, "Download" and the button of the candidates (the span of FastaDownload.vue) wrap each on its own, so
-   "Download" stays beside Next where it fits there. As one box they went down to a second row where both did not fit
-   after Next (588 px and less in Chromium), and below 440 px broke, "Download" alone on a row between Previous and Next
-   and the button of the candidates. The DOM and the Tab order stay. */
-.alignments-button-row > .band-buttons {
-  display: contents;
-}
-
 .alignments-buttons > .download-list {
   contain: inline-size;
 }
@@ -2772,18 +2668,6 @@ pre.subject-heading {
   gap: 4px 16px;
 }
 
-.range-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 14px;
-}
-
-.range-title button.link {
-  min-height: 24px;
-  font-size: 0.9em;
-}
-
 /* The label of the Range that is moved to stops 8 px below the window's edge, inside its own block (AlignmentsView.vue, reveal). */
 .range-label {
   margin: 0;
@@ -2802,7 +2686,6 @@ pre.subject-heading {
   min-height: 24px;
 }
 
-.range-title button.link[aria-disabled='true'],
 .range-buttons button.link:disabled {
   color: var(--muted);
   text-decoration: none;
@@ -2892,11 +2775,10 @@ pre.range-text > .output-chunk {
   overflow-wrap: anywhere;
 }
 
-/* Below 480 px each label of the lists of labels and values (the header block, Run details, the runs of the
-   candidates) is above its value, which then has the whole width: beside a column of labels such as "Threads
-   requested", the values of a 320 px window had 114 to 134 px, and option names such as -min_raw_gapped_score broke
-   inside (line WQA's sweep 2, S2-1 round 2, 2026-11-20). OptionName's break at the line's end stays for a name
-   longer than the whole line. */
+/* Below 480 px each label of the results' lists of labels and values (the header block, Run details) is above its
+   value, which then has the whole width: beside a column of labels such as "Threads requested", the values of a
+   320 px window had 114 to 134 px, and option names such as -min_raw_gapped_score broke inside (line WQA's sweep 2,
+   S2-1 round 2, 2026-11-20). OptionName's break at the line's end stays for a name longer than the whole line. */
 @media (max-width: 479px) {
   .results-summary {
     grid-template-columns: minmax(0, 1fr);
@@ -2911,8 +2793,7 @@ pre.range-text > .output-chunk {
     padding-top: 1px;
   }
 
-  .details-grid,
-  .candidate-origins .details-list {
+  .details-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -3029,10 +2910,6 @@ pre.range-text > .output-chunk {
     container-type: inline-size;
   }
 
-  .candidate-grid {
-    --n-least: 3ch;
-  }
-
   .table-scroll.marks .subject-grid {
     gap: 4px;
     padding-left: 4px;
@@ -3086,80 +2963,6 @@ pre.range-text > .output-chunk {
   .subject-grid > [data-col='description'],
   .subject-grid > [data-field='description'] {
     order: 8;
-  }
-
-  /* A candidate is a card: the mark, # and subject with its query; range, and strand at the right; bit score and E value;
-     run; note; buttons. The range reaches over the column that takes what is left, so its length does not push the
-     E value out of the card. */
-  .candidate-grid.table-row {
-    grid-template-columns: 24px var(--n-width) auto minmax(0, 1fr) auto;
-    grid-template-rows: 58px 20px 18px 18px 40px 36px;
-    gap: 2px 8px;
-    align-items: center;
-    align-content: normal;
-    padding: 4px 8px 4px 0;
-  }
-
-  .candidate-grid > [data-field='mark'],
-  .candidate-grid > [data-field='n'] {
-    align-self: start;
-    line-height: 24px;
-  }
-
-  .candidate-grid > [data-field='subject'] {
-    grid-column: 3 / -1;
-    align-self: start;
-  }
-
-  /* An ID takes a second line, broken after _ . | or : (a <wbr>), rather than ending in an ellipsis. */
-  .candidate-id {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    font-weight: 600;
-    white-space: normal;
-    line-height: 19px;
-  }
-
-  .candidate-grid > [data-field='range'] {
-    grid-column: 3 / 5;
-  }
-
-  .candidate-grid > [data-field='bitscore'] {
-    grid-column: 3;
-  }
-
-  .candidate-grid > [data-field='evalue'] {
-    grid-column: 4 / -1;
-  }
-
-  .candidate-grid > [data-field='bitscore'],
-  .candidate-grid > [data-field='evalue'] {
-    text-align: left;
-  }
-
-  .candidate-grid > [data-field='run'],
-  .candidate-grid > [data-field='note'] {
-    grid-column: 3 / -1;
-  }
-
-  .candidate-more {
-    display: inline;
-  }
-
-  .candidate-grid > [data-field='run'] {
-    padding-left: 0;
-  }
-
-  .candidate-grid > [data-field='actions'] {
-    grid-column: 1 / -1;
-    padding-left: 8px;
-    justify-content: space-between;
-  }
-
-  .candidate-grid > [data-field='actions'] button {
-    min-height: 36px;
   }
 
   /* HSPs: #, Bit score, E value, [Frames], Query, Subject, Orientation, Identity, Length,

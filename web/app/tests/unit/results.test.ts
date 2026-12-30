@@ -6,7 +6,6 @@ import { computed, nextTick, ref, shallowRef, type ShallowRef } from 'vue';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordIds, recordKeys, type MessagePlace, type StoredOutput } from 'losat/domain';
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
-import { candidateKey, Candidates, type CandidatesState } from '../../src/application/candidates';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
@@ -326,7 +325,7 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     results.selectSubject(2);
     await settle();
     expect(results.state.get().ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
-    const alignments = plainHtml(await renderHtml(AlignmentsView, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles() }));
+    const alignments = plainHtml(await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() }));
     expect(alignments.split('data-testid="range-not-shown"')).toHaveLength(2);
     expect(alignments).toContain(`The alignment of this HSP is not shown: ${PHI_WHY}`);
     const notice = shownText(await renderHtml(ResultNotices, { state }));
@@ -460,7 +459,7 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     await results.open('r1');
     results.selectRound(1);
     const state = results.state.get();
-    const second = withoutComments(await renderHtml(SubjectTable, { results, state, ...CANDIDATE_PROPS, files: pageFiles(), marks: NO_MARKS, occurrence: state.occurrences[1]! }));
+    const second = withoutComments(await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS, occurrence: state.occurrences[1]! }));
     expect(second).toContain('data-occurrence="2"');
     expect(second).toMatch(/data-testid="subject-occurrence"[^>]*>for pattern occurrence 2 at position 209</);
     // A space between the caption and the count: Vue drops the whitespace between two elements on separate lines.
@@ -471,12 +470,12 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     expect(second).not.toContain('No value');
     // Each table's grid has a name of its own.
     expect(second).toContain('aria-label="Subjects, pattern occurrence 2"');
-    const third = await renderHtml(SubjectTable, { results, state, ...CANDIDATE_PROPS, files: pageFiles(), marks: NO_MARKS, occurrence: state.occurrences[2]! });
+    const third = await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS, occurrence: state.occurrences[2]! });
     expect(third).toContain('No hits found for this pattern occurrence.');
     // Nothing to select there: pressed, the box would stay checked over no marks.
     const markAll = (html: string) => /<input[^>]*data-testid="subject-mark-all"[^>]*>/.exec(html)![0];
     expect([second, third].map((html) => / disabled/.test(markAll(html)))).toEqual([false, true]);
-    const round = await renderHtml(SubjectTable, { results, state, ...CANDIDATE_PROPS, files: pageFiles(), marks: NO_MARKS });
+    const round = await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS });
     expect(round).not.toContain('subject-occurrence');
     expect(round).toContain('aria-label="Subjects"');
   });
@@ -1343,7 +1342,7 @@ function unescapeHtml(text: string): string {
 describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECISIONS 66, Owner 2026-12-22)", () => {
   /** The Descriptions cell of a subject: its attributes and its text. */
   async function descriptionCell(results: ResultsBrowser, sIdx: number): Promise<{ tag: string; text: string; title?: string; busy: boolean }> {
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles(), marks: NO_MARKS });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     expect(html).not.toContain('not in outfmt 0');
     const cell = new RegExp(`data-testid="subject-row-${sIdx}"[\\s\\S]*?(<span[^>]*data-field="description"[^>]*>)([^<]*)</span>`).exec(html);
     expect(cell, `expected the description of subject ${sIdx} in ${html}`).not.toBeNull();
@@ -1550,7 +1549,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     expect(table).toContain('data-field="orientation"');
     expect(table).not.toContain('outfmt0');
     expect(table).not.toContain('not shown');
-    const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles() });
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() });
     expect(html).not.toContain('outfmt 0 does not show');
     expect(html).not.toContain('not-in-outfmt0');
     expect(html).not.toContain('not shown');
@@ -1567,7 +1566,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     results.selectSubject(2);
     await settle();
     const making = async (waiting?: string) =>
-      shownText(/<p[^>]*data-testid="alignments-making"[^>]*>([\s\S]*?)<\/p>/.exec(await renderHtml(AlignmentsView, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles(), waiting }))?.[1] ?? '');
+      shownText(/<p[^>]*data-testid="alignments-making"[^>]*>([\s\S]*?)<\/p>/.exec(await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles(), waiting }))?.[1] ?? '');
     expect(await making()).toBe("Making the description and alignments of this subject from the run's archive (blast_formatter)…");
     expect(await making('Waiting for run 2')).toBe(
       "Waiting for run 2 before making the description and alignments of this subject from the run's archive (blast_formatter)…",
@@ -1586,7 +1585,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     results.selectSubject(2);
     await settle();
     await settle();
-    const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles() });
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() });
     expect(html).not.toContain('data-testid="detail-heading"');
     expect(html).not.toContain('data-testid="detail-error"');
     expect(shownText(/<p[^>]*data-testid="alignments-not-shown"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '')).toBe(
@@ -1602,7 +1601,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     page.results.selectSubject(2);
     await settle();
     await settle();
-    expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get(), ...CANDIDATE_PROPS, files: pageFiles() })).toContain('data-testid="alignments-retry"');
+    expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get(), files: pageFiles() })).toContain('data-testid="alignments-retry"');
   });
 
   // Review MAIN round 2, L3: a run opened again while the job that makes its text is queued or making (ResultsPanel's
@@ -1639,7 +1638,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     await settle();
     // While its job is queued or making (ResultsPanel's `cancellable`), both lines carry its Cancel.
     const noticeHtml = (cancellable: boolean) => renderHtml(ResultNotices, { state: results.state.get(), cancellable });
-    const alignmentsHtml = (cancellable: boolean) => renderHtml(AlignmentsView, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles(), cancellable });
+    const alignmentsHtml = (cancellable: boolean) => renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles(), cancellable });
     expect(await noticeHtml(true)).toMatch(/data-kind="outfmt0-partial"[^>]*>[^]*data-testid="made-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
     expect(await noticeHtml(false)).not.toContain('data-testid="made-cancel"');
     expect(await alignmentsHtml(true)).toMatch(/data-testid="alignments-making"[^>]*>[^]*data-testid="alignments-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
@@ -1711,8 +1710,7 @@ describe('what a run read otherwise than its record tables (ResultsPanel)', () =
     await results.open('r1');
     // The chosen HSP's alignment is read by now: a panel measures the page at each change of the results.
     await settle();
-    const candidates = { state: new Store<CandidatesState>({ candidates: [], selected: new Set(), lost: new Map() }) };
-    const props = { coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), candidates, marks: NO_MARKS, runs: [view] };
+    const props = { coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), marks: NO_MARKS, runs: [view] };
     // Its setup listens to the document.
     vi.stubGlobal('document', new EventTarget());
     const { state, stop } = runSetup<{ readonly readDiffs: typeof said; view: string }>(ResultsPanel, () => props);
@@ -1744,8 +1742,7 @@ describe("the Run select's options (ResultsPanel)", () => {
     const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
     // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
     const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
-    const candidates = { state: new Store<CandidatesState>({ candidates: [], selected: new Set(), lost: new Map() }) };
-    const html = await renderHtml(ResultsPanel, { coordinator, results, runs, candidates, marks: NO_MARKS });
+    const html = await renderHtml(ResultsPanel, { coordinator, results, runs });
     expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');
@@ -2091,7 +2088,7 @@ describe('ResultsBrowser', () => {
   it("shows NCBI's columns with the strings of the engine, and no HSPs column", async () => {
     const { results } = setup();
     await results.open('r1');
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles(), marks: NO_MARKS });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     // The mark first: the subjects of every run have NCBI's check boxes.
     expect([...html.matchAll(/data-col="(\w+)"/g)].map((m) => m[1])).toEqual([
       'mark', 'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
@@ -2107,7 +2104,7 @@ describe('ResultsBrowser', () => {
       ],
     });
     await results.open('r1');
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles(), marks: NO_MARKS });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     // The HTML of a row's cell, by its `data-field`: from its opening tag to the next cell.
     const cell = (sIdx: number, field: string) => {
       const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
@@ -2131,7 +2128,7 @@ describe('ResultsBrowser', () => {
     });
     await results.open('r1');
     expect(results.state.get().subjects.find((s) => s.sIdx === 1)!.values?.query_cover).toBeNull();
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles(), marks: NO_MARKS });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     const cell = (sIdx: number, field: string) => {
       const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
       const at = row.indexOf(`data-field="${field}"`);
@@ -2216,7 +2213,7 @@ describe('ResultsBrowser', () => {
     const state = results.state.get();
     expect(state.atSubjectLimit).toBe(true);
     expect(state.subjects.map((s) => s.atHspLimit)).toEqual([true, false, false]);
-    const summary = async () => (await renderHtml(AlignmentsView, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles() })).includes('data-testid="hsp-limit"');
+    const summary = async () => (await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() })).includes('data-testid="hsp-limit"');
     expect(await summary()).toBe(true);
     results.selectSubject(0);
     expect(await summary()).toBe(false);
@@ -2824,7 +2821,7 @@ describe('ResultsBrowser', () => {
 // --- NCBI's "Download" of hit sequences as FASTA (SubjectTable, AlignmentsView) ---------------
 
 /** A file of NCBI's "Download" written for one subject (ui/fasta-files.ts). */
-const SAVED: SequencesSummary = { output: 'sequences', fileName: 'run-1.sequences.fa', role: 'subject', hsps: 2, sequences: 1, bytes: 520, notWritten: [], clipped: [], notes: [] };
+const SAVED: SequencesSummary = { output: 'sequences', fileName: 'run-1.sequences.fa', role: 'subject', hsps: 2, sequences: 1, bytes: 520, notWritten: [] };
 const LOCAL_DATABASE: DatabaseSnapshot = { name: 'nt_small', kind: 'nucleotide', fileCount: 8, totalBytes: 4096, taxdb: false, sqlite: false };
 
 /** The FASTA files of the page as SubjectTable and AlignmentsView are given them: none written now, and `asked` the last one asked. */
@@ -2834,14 +2831,10 @@ function pageFiles(asked?: AskedFile): FastaFiles {
     asked: shallowRef(asked),
     phase: computed(() => undefined),
     extract: () => {},
-    write: () => {},
     cancel: () => {},
     problem: () => undefined,
   };
 }
-
-/** What SubjectTable and AlignmentsView are given of the candidates: none, where a test is not about them. */
-const CANDIDATE_PROPS = { candidates: {} as Candidates, inCandidates: new Set<string>() };
 
 /** The band of the shown subject in the Alignments: Previous, Next, and what follows them up to the subject's heading or summary. */
 function alignmentsBand(html: string): string {
@@ -2851,16 +2844,15 @@ function alignmentsBand(html: string): string {
 }
 
 describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Alignments)", () => {
-  it('is in the band of the shown subject in the Alignments, after Previous and Next and before the button of the candidates, for a search of a FASTA file', async () => {
+  it('is in the band of the shown subject in the Alignments, after Previous and Next, for a search of a FASTA file', async () => {
     const { results } = setup();
     await results.open('r1');
-    const band = alignmentsBand(await renderHtml(AlignmentsView, { results, state: results.state.get(), ...CANDIDATE_PROPS, files: pageFiles() }));
+    const band = alignmentsBand(await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() }));
     const buttons = [...band.matchAll(/<button\b[^>]*data-testid="([\w-]+)"[^>]*>\s*([^<]*?)\s*</g)].map((m) => [m[1], m[2]]);
     expect(buttons).toEqual([
       ['alignments-prev-subject', 'Previous'],
       ['alignments-next-subject', 'Next'],
       ['alignments-download', 'Download'],
-      ['alignments-add-subject', 'Add all matches to candidates'],
     ]);
     // As the Descriptions' button: a closed list that it controls.
     const tag = /<button\b[^>]*data-testid="alignments-download"[^>]*>/.exec(band)![0];
@@ -2876,7 +2868,7 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     const shown = state.sIdx!;
     const other = state.subjects.find((subject) => subject.sIdx !== shown)!.sIdx;
     const band = async (place: string) =>
-      alignmentsBand(await renderHtml(AlignmentsView, { results, state, ...CANDIDATE_PROPS, files: pageFiles({ place, result: { ok: true, summary: SAVED } }) }));
+      alignmentsBand(await renderHtml(AlignmentsView, { results, state, files: pageFiles({ place, result: { ok: true, summary: SAVED } }) }));
     expect(await band(subjectPlace(state, shown))).toContain('<p data-testid="fasta-saved">Saved run-1.sequences.fa: 1\u00a0sequence, 520\u00a0bytes</p>');
     expect(await band(subjectList(state))).not.toContain('fasta-saved');
     expect(await band(subjectPlace(state, other))).not.toContain('fasta-saved');
@@ -2888,8 +2880,8 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
       await results.open('r1');
       const state = results.state.get();
       const html = [
-        await renderHtml(AlignmentsView, { results, state, ...CANDIDATE_PROPS, files: pageFiles() }),
-        await renderHtml(SubjectTable, { results, state, ...CANDIDATE_PROPS, files: pageFiles(), marks: NO_MARKS }),
+        await renderHtml(AlignmentsView, { results, state, files: pageFiles() }),
+        await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS }),
       ].join('');
       return [...html.matchAll(/data-testid="(alignments-download|subject-download|subject-mark-all|subject-marked|subject-mark-\d+)"|data-col="(mark)"|class="(fasta-status)"/g)].map((m) => m[1] ?? m[2] ?? m[3]);
     };
@@ -2909,7 +2901,7 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     expect(await shownControls({ database: LOCAL_DATABASE, argv: ['blastn', '-query', 'q.fa', '-db', 'nt_small'] })).toEqual(controls);
   });
 
-  it("asks the file of the shown subject in the Alignments and of the marked subjects in the Descriptions in one way: every HSP of each, in NCBI's form, as NCBI names its files", async () => {
+  it('asks the file of the shown subject in the Alignments and of the marked subjects in the Descriptions in one way: every HSP of each, as NCBI names its files', async () => {
     vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {} });
     try {
       const { results, view } = setup();
@@ -2929,15 +2921,15 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
       expect(results.hspIdsOfSubjects([1])).toHaveLength(2);
       expect(choose(subjectPlace(state, 1), [1], complete)).toEqual({
         place: subjectPlace(state, 1),
-        options: { sources: results.hitSources(results.hspIdsOfSubjects([1])), region: { kind: 'whole' }, form: 'ncbi', fileName: `${prefix}.sequences.fa` },
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1])), region: { kind: 'whole' }, fileName: `${prefix}.sequences.fa` },
       });
       expect(choose(subjectPlace(state, 1), [1], aligned)).toEqual({
         place: subjectPlace(state, 1),
-        options: { sources: results.hitSources(results.hspIdsOfSubjects([1])), region: { kind: 'hit' }, form: 'ncbi', fileName: `${prefix}.aligned.fa` },
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1])), region: { kind: 'hit' }, fileName: `${prefix}.aligned.fa` },
       });
       expect(choose(subjectList(state), [1, 0], aligned)).toEqual({
         place: subjectList(state),
-        options: { sources: results.hitSources(results.hspIdsOfSubjects([1, 0])), region: { kind: 'hit' }, form: 'ncbi', fileName: `${prefix}.aligned.fa` },
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1, 0])), region: { kind: 'hit' }, fileName: `${prefix}.aligned.fa` },
       });
     } finally {
       vi.unstubAllGlobals();
@@ -2962,7 +2954,7 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
       const marks = shallowRef<SubjectMarks>(NO_MARKS);
       interface Table { markedSIdxs: readonly number[]; place: string; allMarked: boolean; markAll(on: boolean): Promise<void>; mark(sIdxs: readonly number[], on: boolean): void }
       const tables = state.occurrences.map((occurrence) =>
-        runSetup<Table>(SubjectTable, () => ({ results, state, ...CANDIDATE_PROPS, files: pageFiles(), occurrence, marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) })),
+        runSetup<Table>(SubjectTable, () => ({ results, state, files: pageFiles(), occurrence, marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) })),
       );
       const marked = () => tables.map(({ state: table }) => table.markedSIdxs);
       await tables[0]!.state.markAll(true);
@@ -3017,19 +3009,6 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     }
   });
 
-  it("puts its list in the box that `listIn` gives, and after its buttons without one: none given, or the box's element gone (Vue sets a template ref to null when its element unmounts)", async () => {
-    const { results } = setup();
-    await results.open('r1');
-    const state = results.state.get();
-    const props = { results, state, files: pageFiles(), place: subjectPlace(state, 1), sIdxs: [1], testid: 'download' };
-    // The server renderer draws the list's place after the buttons when the Teleport is disabled, and in the box's
-    // buffer when it is not.
-    const after = await renderHtml(FastaDownload, props);
-    expect(await renderHtml(FastaDownload, { ...props, listIn: undefined })).toBe(after);
-    expect(await renderHtml(FastaDownload, { ...props, listIn: null })).toBe(after);
-    expect(await renderHtml(FastaDownload, { ...props, listIn: {} })).not.toBe(after);
-  });
-
   it("marks subjects in the Descriptions' order, counts those that the table lists, and selects all of them", async () => {
     // The table measures its columns (useColumnWidths) once mounted: Node has no ResizeObserver, frames or fonts.
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -3047,7 +3026,7 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
         allMarked: boolean;
         mark(sIdxs: readonly number[], on: boolean): void;
         markAll(on: boolean): Promise<void>;
-      }>(SubjectTable, () => ({ results, state: shown.value, ...CANDIDATE_PROPS, files: pageFiles(), marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) }));
+      }>(SubjectTable, () => ({ results, state: shown.value, files: pageFiles(), marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) }));
       expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[], '0 sequences selected', false]);
       // One check box at a time, as a user does: the main view gives the marks back before the next.
       table.mark([0], true);
@@ -3080,123 +3059,5 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-});
-
-// --- the candidates (SubjectTable, AlignmentsView; the tab's "Show in results") ---------------
-
-/** The candidates of the page of `setup`; no test here writes a file of them. */
-function pageCandidates(runs: Store<AppState>) {
-  const files = { extract: () => Promise.reject(new Error('no file in this test')), exportAlignments: () => Promise.reject(new Error('no file in this test')) };
-  const candidates = new Candidates({ runs, files, now: () => 0 });
-  const keys = () => candidates.state.get().candidates.map((candidate) => candidate.key);
-  return { candidates, keys };
-}
-
-describe('"Add to candidates" of the results, and the candidate shown in the results again', () => {
-  it("takes the HSPs of a PHI-BLAST occurrence's table alone, and shows the HSP of either occurrence", async () => {
-    // The table measures its columns (useColumnWidths) once mounted: Node has no ResizeObserver, frames or fonts.
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-    vi.stubGlobal('requestAnimationFrame', () => 0);
-    vi.stubGlobal('cancelAnimationFrame', () => {});
-    vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {}, fonts: { addEventListener() {}, removeEventListener() {} } });
-    try {
-      const { results, runs } = setup({ specs: PHI, argv: PHI_ARGV });
-      await results.open('r1');
-      results.selectRound(1);
-      const state = results.state.get();
-      // Subject 2 has an HSP in each of the first two occurrences: the ranks count over the round, so their keys differ.
-      const sources = (occurrence?: number) =>
-        results.candidateSources(results.hspIdsOfSubjects([2], occurrence)).map((source) => [candidateKey(source.id), source.index, source.coordinates.q_start, source.row.qstart, source.row.bitscore]);
-      const first = ['r1/0/1/1', 1, 10, '10', '3.6'];
-      const second = ['r1/0/1/2', 2, 200, '200', '5.8'];
-      expect([sources(), sources(1), sources(2), sources(3)]).toEqual([[first, second], [first], [second], []]);
-
-      const { candidates, keys } = pageCandidates(runs);
-      const inCandidates = shallowRef<ReadonlySet<string>>(new Set());
-      candidates.state.subscribe(() => (inCandidates.value = new Set(keys())));
-      const marks = shallowRef<SubjectMarks>(NO_MARKS);
-      interface Table { allAdded: boolean; mark(sIdxs: readonly number[], on: boolean): void; addMarked(): void }
-      const tables = state.occurrences.map((occurrence) =>
-        runSetup<Table>(SubjectTable, () => ({
-          results,
-          state,
-          candidates,
-          inCandidates: inCandidates.value,
-          files: pageFiles(),
-          occurrence,
-          marks: marks.value,
-          'onUpdate:marks': (next: SubjectMarks) => (marks.value = next),
-        })),
-      );
-      const allAdded = () => tables.map(({ state: table }) => table.allAdded);
-      for (const { state: table } of tables.slice(0, 2)) {
-        table.mark([2], true);
-        await nextTick();
-      }
-      expect(allAdded()).toEqual([false, false, false]);
-      tables[1]!.state.addMarked();
-      await nextTick();
-      expect(keys()).toEqual(['r1/0/1/2']);
-      expect(told.status.value.text).toBe('1 HSP added to the candidates');
-      // The other table's button still adds: its HSP of the same subject is another one.
-      expect(allAdded()).toEqual([false, true, false]);
-      // The Alignments show the subject's HSPs of the whole round: the one Range is a candidate, not all matches.
-      const addButtons = async () => {
-        const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), candidates, inCandidates: inCandidates.value, files: pageFiles() });
-        return [...html.matchAll(/<button\b[^>]*data-testid="(?:alignments-add-subject|range-add-[\w-]+)"[^>]*>\s*([^<]*?)\s*</g)].map((m) => m[1]);
-      };
-      results.selectSubject(2);
-      await settle();
-      expect(await addButtons()).toEqual(['Add all matches to candidates', 'Add to candidates', 'In candidates']);
-      tables[0]!.state.addMarked();
-      await nextTick();
-      expect(keys()).toEqual(['r1/0/1/2', 'r1/0/1/1']);
-      expect(allAdded()).toEqual([true, true, false]);
-      expect(await addButtons()).toEqual(['All matches in candidates', 'In candidates', 'In candidates']);
-      for (const { stop } of tables) stop();
-
-      // "Show in results" of each, from another round: its round, its subject with the HSPs of both occurrences, and its own text.
-      for (const [at, section] of [' Score = 5.8 bits\n\nQuery  200  ACGT  230\n', ' Score = 3.6 bits\n\nQuery  10  ACGT  40\n'].entries()) {
-        results.selectRound(2);
-        expect(results.state.get()).toMatchObject({ round: 2, sIdx: 1 });
-        const { id } = candidates.state.get().candidates[at]!;
-        results.selectHsp(id);
-        await settle();
-        expect(results.state.get()).toMatchObject({ qIdx: 0, round: 1, sIdx: 2, hsp: id, detail: { state: 'ready', id, section } });
-        expect(results.state.get().ranges.map((range) => candidateKey(range.id))).toEqual(['r1/0/1/1', 'r1/0/1/2']);
-      }
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it('takes a subject past the stored outfmt 0 without its made text, and shows it again with that text', async () => {
-    const { results, runs, madeAsked } = setup({ made: madeText() });
-    await results.open('r1');
-    await settle();
-    expect(subjectOf(results, 2).text).toBe('making');
-    const { candidates, keys } = pageCandidates(runs);
-    expect(candidates.add(results.candidateSources(results.hspIdsOfSubjects([2])))).toEqual({ ok: true, added: 1, already: 0 });
-    expect(keys()).toEqual([candidateKey(S2_RANK)]);
-    // Its values are the HSP table's and the outfmt 6 row's: no text was made for them.
-    const [candidate] = candidates.state.get().candidates;
-    expect(candidate).toMatchObject({ id: S2_RANK, index: 3, subject: { position: 2, id: 's2' }, coordinates: { q_start: 7, q_end: 7, s_start: 9, s_end: 9 }, row: { sseqid: 's2', bitscore: '70' } });
-    expect(madeAsked).toEqual([]);
-
-    results.selectSubject(1);
-    await settle();
-    expect(results.state.get()).toMatchObject({ sIdx: 1, hsp: { rank: 0 } });
-    results.selectHsp(candidate!.id);
-    await settle();
-    await settle();
-    expect(madeAsked).toEqual([['r1', 3]]);
-    expect(results.state.get()).toMatchObject({
-      sIdx: 2,
-      hsp: S2_RANK,
-      made: { phase: 'ready' },
-      detail: { state: 'ready', id: S2_RANK, heading: madeHeading('> s2 subject two, made'), section: madeSection([7, 7], [9, 9]) },
-    });
-    expect(results.state.get().ranges.map((range) => [range.id, range.text])).toEqual([[S2_RANK, 'made']]);
   });
 });

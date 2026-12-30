@@ -9,7 +9,7 @@ import type { InputRole, ProgramId } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
 import type { SearchRequest } from '../../../src/application/coordinator';
 import type { ExtractOptions, HitSource } from '../../../src/application/sequence-files';
-import { recordLabel } from '../../../src/domain/dataset';
+import { recordLabel } from '../../../src/domain/extraction';
 import { headingTitle } from '../../../src/domain/outfmt0';
 import { reverseComplement, translate } from './genetic-code';
 import type { engineSession } from './node-engine';
@@ -83,9 +83,9 @@ export async function searched(session: EngineSession, request: Omit<SearchReque
   };
 }
 
-/** The sequences of the NCBI-form file that `options` make of a run's HSPs. */
-async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: Omit<ExtractOptions, 'sources' | 'fileName' | 'form'>): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
-  const made = await session.files.extract({ form: 'ncbi', sources, fileName: 'run.sequences.fa', ...options });
+/** The sequences of the file that `options` make of a run's HSPs. */
+async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: Omit<ExtractOptions, 'sources' | 'fileName'>): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
+  const made = await session.files.extract({ sources, fileName: 'run.sequences.fa', ...options });
   if (!made.ok) throw new Error(made.message);
   expect(made.summary.notWritten).toEqual([]);
   const file = new TextDecoder().decode(session.saved.at(-1)!.bytes);
@@ -153,12 +153,12 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       same(got, written(i).slice(from - 1, to), where(i));
       const translated = TRANSLATED[program].includes(role);
       const minus = start > end;
-      const { run: { database }, subject } = run.sources[i]!;
+      const { subject } = run.sources[i]!;
       const foundAs = role === 'subject' ? subject.foundAs : undefined;
       // NCBI's header (web-publish DECISIONS 69): `{id}:{from}-{to} {title}`, the space kept without a title. The subject's
       // title is the one that the run's results show, which begins with the ID in outfmt 0. The results show no title of the
       // query, and that of a subject found as a query is the query's.
-      const place = `${recordLabel(run.sources[i]![role].id, { role, source: role === 'subject' && database === true ? 'database' : role, position: position(i) })}:${from}-${to}`;
+      const place = `${recordLabel(run.sources[i]![role].id, { role, source: role, position: position(i) })}:${from}-${to}`;
       const { title } = rows[i]!;
       const own = title === subject.id ? '' : title.startsWith(`${subject.id} `) ? title.slice(subject.id.length + 1) : title;
       if (role === 'subject' && foundAs == null) expect(hits[i]!.header, where(i)).toBe(`${place} ${own}`);

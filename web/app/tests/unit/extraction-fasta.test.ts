@@ -22,7 +22,7 @@ import {
 
 const RUN: RunRef = { runId: 'run-a', number: 2, program: 'blastn' };
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
-const HIT: ExtractionOptions = { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' };
+const HIT: ExtractionOptions = { region: { kind: 'hit' }, join: 'separate' };
 
 /** Letters of a record, the same for the same record. */
 const lettersOf = (length: number, record: number): Uint8Array =>
@@ -78,7 +78,7 @@ const expected = (p: ExtractionPlan, records: readonly Uint8Array[] = RECORDS): 
   p.pieces
     .map((piece) => {
       const { from, to } = piece.interval.actual;
-      return `>${sequenceHeader(piece, 'ncbi')} \n${text(records[piece.position]!.subarray(from - 1, to)).replace(/.{1,80}/g, '$&\n')}`;
+      return `>${sequenceHeader(piece)} \n${text(records[piece.position]!.subarray(from - 1, to)).replace(/.{1,80}/g, '$&\n')}`;
     })
     .join('');
 
@@ -151,7 +151,7 @@ describe('the FASTA file of an extraction', () => {
     expect(await positions(960, 1)).toEqual([[0], [1], [2]]);
     // Record 0 needs more than one read, and is held, as a later piece needs it too.
     expect(await positions(640)).toEqual([[0], [1, 2]]);
-    expect(EXTRACTION_READ_RESIDUES % FASTA_LINE_WIDTH.ncbi).toBe(0);
+    expect(EXTRACTION_READ_RESIDUES % FASTA_LINE_WIDTH).toBe(0);
     expect(EXTRACTION_READ_RESIDUES).toBeGreaterThan(4_000_000);
     expect(EXTRACTION_READ_RECORDS).toBe(100_000);
   });
@@ -209,7 +209,7 @@ describe('the FASTA file of an extraction', () => {
   });
 
   it('holds no more of a long sequence than what it was given: it writes each part before it asks for the next', async () => {
-    const p = plan([[0, 1, 10_000], [1, 1, 500]], { region: { kind: 'whole' }, join: 'separate', form: 'ncbi' });
+    const p = plan([[0, 1, 10_000], [1, 1, 500]], { region: { kind: 'whole' }, join: 'separate' });
     const { read, given } = reader(500);
     let out = 0;
     for await (const block of extractionFasta(p, read, 960)) {
@@ -241,30 +241,21 @@ describe('the FASTA file of an extraction', () => {
     // The second is not UTF-8, and has a TAB and a DEL, which outfmt 0 leaves out; the third record has no title.
     const titles = [Uint8Array.from(Buffer.from('first; two words  3')), Uint8Array.of(0x4d, 0xfc, 0x09, 0x6c, 0x7f, 0x6c), new Uint8Array()];
     const hsps = [[2, 1, 6], [1, 1, 4], [0, 1, 300], [1, 9, 6]] as const;
-    for (const maxResidues of [FASTA_LINE_WIDTH.ncbi, undefined]) {
+    for (const maxResidues of [FASTA_LINE_WIDTH, undefined]) {
       const p = plan(hsps);
       const { read, batches } = reader(7, RECORDS, titles);
       const file = Buffer.concat(await blocks(extractionFasta(p, read, maxResidues)));
       const headers = file.toString('latin1').split('\n').filter((line) => line.startsWith('>'));
       expect(headers).toEqual([
-        `>${sequenceHeader(p.pieces[0]!, 'ncbi')} `,
-        `>${sequenceHeader(p.pieces[1]!, 'ncbi')} M\u00fc ll`,
-        `>${sequenceHeader(p.pieces[2]!, 'ncbi')} first; two words  3`,
-        `>${sequenceHeader(p.pieces[3]!, 'ncbi')} M\u00fc ll`,
+        `>${sequenceHeader(p.pieces[0]!)} `,
+        `>${sequenceHeader(p.pieces[1]!)} M\u00fc ll`,
+        `>${sequenceHeader(p.pieces[2]!)} first; two words  3`,
+        `>${sequenceHeader(p.pieces[3]!)} M\u00fc ll`,
       ]);
       // With 80 letters at once, the 300 of the first record are written as they are read.
       expect(batches.map((batch) => batch.map(({ id }) => id))).toEqual(maxResidues === undefined ? [['r0', 'r1', 'r2']] : [['r1', 'r2'], ['r0']]);
       expect(await written(extractionFasta(p, reader().read, maxResidues))).toBe(expected(p));
     }
-  });
-
-  it("writes the Candidates tab's form: its header, the title without the spaces around it, 60 letters a line", async () => {
-    const titles = [Uint8Array.from(Buffer.from('  spaced   title ')), new Uint8Array()];
-    const p = plan([[0, 1, 130], [1, 1, 4]], { ...HIT, form: 'candidates' });
-    const lines = text(Buffer.concat(await blocks(extractionFasta(p, reader(7, RECORDS, titles).read)))).split('\n');
-    expect(lines.filter((line) => line.startsWith('>'))).toEqual([`>${sequenceHeader(p.pieces[0]!, 'candidates')} spaced   title`, `>${sequenceHeader(p.pieces[1]!, 'candidates')}`]);
-    expect(lines[0]).toMatch(/^>r0:1-130 run=\d+ subject_record=1 length=\d+ unit=nt hsps=1\.1 hit_strand=plus spaced {3}title$/);
-    expect(lines.slice(1, 4).map((line) => line.length)).toEqual([60, 60, 10]);
   });
 
   it('writes a sequence of a database without IDs of its own: whole, `>` and its definition line; an interval, its title after the ID that the results show', async () => {
@@ -292,7 +283,7 @@ describe('the FASTA file of an extraction', () => {
       const file = await written(extractionFasta(planExtraction(targets, options), reader(7, records, titles).read));
       return file.split('\n').filter((line) => line.startsWith('>'));
     };
-    expect(await headers({ region: { kind: 'whole' }, join: 'separate', form: 'ncbi' })).toEqual(['> s1 first subject', '>', '>   ', '>TPA: a third party', '>s4  two spaces ', '>', '>c6 after a tab']);
+    expect(await headers({ region: { kind: 'whole' }, join: 'separate' })).toEqual(['> s1 first subject', '>', '>   ', '>TPA: a third party', '>s4  two spaces ', '>', '>c6 after a tab']);
     expect(await headers(HIT)).toEqual([
       '>s1:2-9 first subject',
       '>BL_ORD_ID:1:2-9',
@@ -302,13 +293,6 @@ describe('the FASTA file of an extraction', () => {
       '>unnamed:2-9',
       '>c6:2-9 after a tab',
     ]);
-    // The Candidates tab's form has the interval in each header, also of a whole sequence: the title after the ID, as an
-    // interval's, without the spaces around it.
-    for (const region of [{ kind: 'hit' }, { kind: 'whole' }] as const) {
-      const candidates = await headers({ region, join: 'separate', form: 'candidates' });
-      expect(candidates.map((line) => line.slice(0, line.indexOf(' run=')))).toEqual(shown.map(([, id]) => `>${id}:${region.kind === 'hit' ? '2-9' : '1-100'}`));
-      expect(candidates.map((line) => /hit_strand=plus(.*)$/.exec(line)![1])).toEqual([' first subject', '', '', ' TPA: a third party', ' two spaces', '', ' after a tab']);
-    }
   });
 
   it('fails where the reader gives fewer or more letters than were asked for, held or written as read', async () => {
@@ -341,7 +325,7 @@ describe('the FASTA file of an extraction', () => {
     const p = plan([[0, 1, 10]]);
     for (const bad of [1000, 60, 79, 0, -80, 80.5]) await expect(written(extractionFasta(p, reader().read, bad))).rejects.toThrow(RangeError);
     const none = reader();
-    expect(await written(extractionFasta({ pieces: [], form: 'ncbi', notes: [] }, none.read))).toBe('');
+    expect(await written(extractionFasta({ pieces: [] }, none.read))).toBe('');
     expect(none.batches).toEqual([]);
   });
 

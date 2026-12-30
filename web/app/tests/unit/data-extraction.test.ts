@@ -1,11 +1,11 @@
 // The Data worker's part of the extraction of sequences (infra/data/data-service.ts): where the records of a run's
-// input are in its bytes, the letters of a record's intervals (`openResidues`, `nextResidues`, `closeResidues`), and the
-// HSP records of a committed run by their index (`readHspRecords`). The records are written by the test, which keeps
+// input are in its bytes and the letters of a record's intervals (`openResidues`, `nextResidues`, `closeResidues`).
+// The records are written by the test, which keeps
 // their letters (support/fasta-writer.ts); the readers are the fakes, or stubs that show what they were given.
 import { describe, expect, it, vi } from 'vitest';
-import { RunOutputWriter, sha256Hex } from 'losat';
-import { OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, type FastaReader } from 'losat/domain';
-import type { HspRecord, LettersRequest, RecordLetterReader, RecordLetters } from 'losat/ports';
+import { sha256Hex } from 'losat';
+import { recordColumns, recordKeyAt, recordKeyList, type FastaReader } from 'losat/domain';
+import type { LettersRequest, RecordLetterReader, RecordLetters } from 'losat/ports';
 import { residues } from '../../src/application/residues';
 import type { Interval } from '../../src/domain/coordinates';
 import { extractionFasta, extractionTarget, planExtraction, sequenceHeader, type ReadResidues, type RunRef } from '../../src/domain/extraction';
@@ -17,7 +17,6 @@ import { between, FastaWriter, pick, randomLetters, seeded, type LineEnd } from 
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
 
-const encoder = new TextEncoder();
 const text = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes);
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
 const PROTEIN: FastaReader = { program: 'blastp', role: 'query', dataLoaders: true, parseDeflines: false };
@@ -462,7 +461,7 @@ describe('an extraction from the bytes of its runs', () => {
       const [start, end] = [between(random, 1, length), between(random, 1, length)];
       return extractionTarget(run, { q_idx: position, s_idx: position, rank, q_start: start, q_end: end, s_start: start, s_end: end, query_frame: null, subject_frame: null }, role, { id, length });
     });
-    const plan = planExtraction(targets, { region: { kind: 'flanked', flanks: { left: 30, right: 5 } }, join: 'separate', form: 'ncbi' });
+    const plan = planExtraction(targets, { region: { kind: 'flanked', flanks: { left: 30, right: 5 } }, join: 'separate' });
     const inputOf = (runId: string) => inputs.find(({ run }) => run.runId === runId)!;
     let reads = 0;
     const read: ReadResidues = (requests) => {
@@ -471,7 +470,7 @@ describe('an extraction from the bytes of its runs', () => {
     };
     const expected = plan.pieces
       // Records without a title: NCBI's header keeps the space after the ID (BLAST+ 2.17.0 blastdbcmd `>rec2 `).
-      .map((piece) => `>${sequenceHeader(piece, 'ncbi')} \n${cut(inputOf(piece.runId).letters[piece.role][piece.position]!, piece.interval.actual).replace(/.{1,80}/g, '$&\n')}`)
+      .map((piece) => `>${sequenceHeader(piece)} \n${cut(inputOf(piece.runId).letters[piece.role][piece.position]!, piece.interval.actual).replace(/.{1,80}/g, '$&\n')}`)
       .join('');
     for (const maxResidues of [80, 1200, undefined]) {
       reads = 0;
@@ -480,110 +479,5 @@ describe('an extraction from the bytes of its runs', () => {
       expect(file).toBe(expected);
       expect(reads).toBe(new Set(plan.pieces.map(({ runId, role, position }) => `${runId} ${role} ${position}`)).size);
     }
-  });
-});
-
-describe('HSP records by their index', () => {
-  const hit = (index: number, aligned: string): HspRecord => ({
-    index,
-    q_idx: 0,
-    s_idx: index % 3,
-    rank: index,
-    raw_score: 10,
-    bit_score: 20.5,
-    e_value: 1e-5,
-    q_start: 1,
-    q_end: aligned.length,
-    s_start: aligned.length,
-    s_end: 1,
-    query_frame: null,
-    subject_frame: null,
-    subject_length: 100,
-    query_aligned: aligned,
-    subject_aligned: aligned.toLowerCase(),
-    out6: [index * 10, index * 10 + 10],
-    out0: null,
-    out0_subject: null,
-  });
-
-  /** A run whose stream 1 is `content`, and the ranges read of its blocks. */
-  async function committed(content: string, readChunkBytes?: number) {
-    const store = new MemoryBlockStore();
-    const reads: number[] = [];
-    const read = store.read.bind(store);
-    store.read = async (path, offset, length) => {
-      reads.push(length);
-      return read(path, offset, length);
-    };
-    const data = service({ store, ...(readChunkBytes === undefined ? {} : { readChunkBytes }) });
-    const writer = new RunOutputWriter(await data.openRun('run-1', OUTPUT_FORMATS));
-    // Split anywhere, as the engine's chunks may come.
-    const bytes = encoder.encode(content);
-    for (let at = 0; at < bytes.length; at += 997) writer.write(1, bytes.subarray(at, at + 997));
-    writer.end();
-    await data.commitRun('run-1');
-    reads.length = 0;
-    return { data, store, reads };
-  }
-
-  it('gives the records of the indices asked for, in that order, with their aligned rows, and reads in bounded ranges', async () => {
-    const records = Array.from({ length: 50 }, (_, i) => hit(i, `ACGT-${'A'.repeat(i)}`));
-    const lines = records.flatMap((record, i) => (i % 10 === 3 ? ['', '  ', JSON.stringify(record)] : [JSON.stringify(record)]));
-    for (const end of ['', '\n', '\n\n']) {
-      const { data, reads } = await committed(lines.join('\n') + end, 64);
-      expect(await data.readHspRecords('run-1', [42, 0, 7, 42])).toEqual([records[42], records[0], records[7], records[42]]);
-      expect(Math.max(...reads)).toBeLessThanOrEqual(Math.max(...lines.map((line) => line.length)));
-      reads.length = 0;
-      expect(await data.readHspRecords('run-1', [49])).toEqual([records[49]]);
-      // Where the lines are is known now: the record's line alone is read.
-      expect(reads).toEqual([JSON.stringify(records[49]).length]);
-      await expect(data.readHspRecords('run-1', [50])).rejects.toThrow('run run-1 has no HSP 50 (it has 50 HSP records)');
-      for (const bad of [-1, 0.5, Number.NaN]) await expect(data.readHspRecords('run-1', [bad])).rejects.toThrow(RangeError);
-      await expect(data.readHspRecords('run-2', [0])).rejects.toThrow('run run-2 has no committed result');
-      expect(await data.readHspRecords('run-1', [])).toEqual([]);
-    }
-  });
-
-  it('gives the same records as readHits, with names of letters outside ASCII', async () => {
-    const records = Array.from({ length: 9 }, (_, i) => ({ ...hit(i, 'MKV'), note: 'é'.repeat(i) }));
-    const { data } = await committed(records.map((record) => JSON.stringify(record)).join('\n'), 50);
-    expect(await data.readHspRecords('run-1', records.map((record) => record.index))).toEqual(await data.readHits('run-1'));
-  });
-
-  it('reads lines that lie close together with one read of the store, and not the bytes between lines far apart', async () => {
-    const records = Array.from({ length: 1000 }, (_, i) => hit(i, 'ACGT'.repeat(10)));
-    const { data, reads } = await committed(records.map((record) => JSON.stringify(record)).join('\n'));
-    await data.readHspRecords('run-1', [0]);
-    reads.length = 0;
-    const backwards = Array.from({ length: 1000 }, (_, i) => 999 - i);
-    expect((await data.readHspRecords('run-1', backwards)).map((record) => record.index)).toEqual(backwards);
-    expect(reads).toHaveLength(1);
-    reads.length = 0;
-    expect((await data.readHspRecords('run-1', [999, 0, 1, 2])).map((record) => record.index)).toEqual([999, 0, 1, 2]);
-    expect(reads).toHaveLength(2);
-    expect(reads.reduce((sum, length) => sum + length, 0)).toBeLessThan(5 * JSON.stringify(records[999]).length);
-  });
-
-  it('finds the records by their index where the lines are not in the order of the indices', async () => {
-    const records = Array.from({ length: 12 }, (_, i) => hit(i, 'MKV'.repeat(i + 1)));
-    const { data, reads } = await committed([...records].reverse().map((record) => JSON.stringify(record)).join('\n'), 50);
-    for (const indices of [[3, 11, 0], [5, 6], [11]]) {
-      expect(await data.readHspRecords('run-1', indices)).toEqual(indices.map((index) => records[index]));
-    }
-    reads.length = 0;
-    await data.readHspRecords('run-1', [2]);
-    expect(reads).toHaveLength(1);
-    await expect(data.readHspRecords('run-1', [12])).rejects.toThrow('run run-1 has no HSP 12 (it has 12 HSP records)');
-  });
-
-  it('looks for the lines again after a read of the store that failed, and not in a run that was deleted', async () => {
-    const { data, store } = await committed([hit(0, 'AC'), hit(1, 'GT')].map((record) => JSON.stringify(record)).join('\n'));
-    const { read } = store;
-    store.read = () => Promise.reject(new Error('the disk did not answer'));
-    await expect(data.readHspRecords('run-1', [1])).rejects.toThrow('the disk did not answer');
-    store.read = read;
-    expect((await data.readHspRecords('run-1', [1]))[0]!.query_aligned).toBe('GT');
-    await data.deleteRun('run-1');
-    await expect(data.readHspRecords('run-1', [1])).rejects.toThrow('run run-1 has no committed result');
   });
 });

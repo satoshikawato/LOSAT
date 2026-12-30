@@ -55,8 +55,8 @@
 | 途中結果 | 完了queryの結果は仮表示。抽出・候補登録・出力は当該実行の正常完了後。取消した実行の仮結果は破棄 |
 | 基本結果画面 | query切替→Subject一覧→HSP・詳細。表・図・詳細・抽出の対象を連動 |
 | 図 | 二配列ドットプロット、ズーム・パン・逆向き識別・HSP選択 |
-| 配列回収 | 周辺配列付き、ヒット区間、Subject全長、選択候補multi-FASTA、ギャップ付きアラインメント |
-| 候補 | 複数実行から候補を集め、元結果へ戻る。メモ、並べ替え、削除、由来一覧 |
+| 配列回収 | 周辺配列付き、ヒット区間、Subject全長、印を付けたSubjectのmulti-FASTA |
+| 候補 | 取りやめ（2026-12-29、Owner）。複数実行から候補を集める画面とメモは持たない。配列は各実行の結果の「Download」から取る |
 | 出力 | outfmt 0・6・7相当、CSV、構造化JSON、結果レポート、設定ファイル、設定＋結果のセッションファイル |
 | 環境 | Windows・macOS・Linux、Chromium系・Firefox・Safari／WebKit、モバイル。組合せ・規模は検証表で具体化 |
 | オフライン | 必要資産取得後に五つの検索・詳細・採用した抽出・出力まで完結。更新適用は利用者の明示操作 |
@@ -93,7 +93,7 @@ Subjectを開いたままQueryを変更する。同じSubjectの入力参照・�
 
 ### 3.3 結果確認と回収
 
-正常完了後、queryを選び、Subject一覧から候補を選ぶ。HSP、ドットプロット、アラインメントを確認し、必要に応じて候補トレイに登録する。元配列区間、左右の周辺、全長、ギャップ付きアラインメントを、意味を区別して取得する。
+正常完了後、queryを選び、Subject一覧から候補を選ぶ。HSP、ドットプロット、アラインメントを確認し、元配列区間、左右の周辺、全長を、意味を区別して取得する。
 
 保存用ファイルはDownload／Exportを押した場合に作る。アプリの次回起動時に作業を勝手に復元しない。セッションファイルの読み込みは利用者がファイルを選ぶ明示操作であり、自動永続保存とは別である。
 
@@ -101,7 +101,7 @@ Subjectを開いたままQueryを変更する。同じSubjectの入力参照・�
 
 ```text
 LOSAT                            Local processing / Runtime / Help
-[ Search ] [ Results ]           [ Queue ] [ Candidates ]
+[ Search ] [ Results ]           [ Queue ]
 
 Search
   [five program tabs: 表示名は別途確定]
@@ -116,10 +116,10 @@ Results
   Run selector / Query selector
   [ Hits ] [ Dotplot ] [ Alignments ] [ Run details ]
   Subject list → HSP selection → aligned sequences
-  [ Extract ] [ Add to candidates ] [ Export ]
+  [ Extract ] [ Export ]
 ```
 
-Queue・Candidatesは補助パネルの提案であり、第三・第四の大きな作業モードを要求するものではない。モバイルは同じ機能関係を保って縦に配置する。
+Queueは補助パネルの提案であり、第三の大きな作業モードを要求するものではない。モバイルは同じ機能関係を保って縦に配置する。
 
 根拠：Q006–Q007、Q021、Q027–Q040、Q050–Q056、R02–R04、R06、R09、R11、R15–R18。
 
@@ -131,7 +131,7 @@ Queue・Candidatesは補助パネルの提案であり、第三・第四の大�
                          ▼
 UI + Application coordinator（main thread：軽い状態・操作）
   ├─ SearchDraft / RunSnapshot / Queue
-  ├─ ViewState / CandidateTray
+  ├─ ViewState
   ├─ DatasetService ──────────┐
   ├─ ResultService ───────────┤
   ├─ ExportService ───────────┤
@@ -173,7 +173,6 @@ Service Workerを検索の実行主体や、タブ終了後も解析し続ける
 | RunState | 待機・実行・整理・完了・取消・失敗、進捗 | 一回のrunに限定 |
 | ResultSet | HSP索引、詳細参照、統計、元出力用情報、実行記録 | runの完了後、明示削除／作業終了まで |
 | ViewState | 選択、列、表示フィルター、ソート、表示範囲 | 元ResultSetを書き換えない |
-| Candidate | 元runとHSP（その入力レコード、座標、outfmt 6の値）への参照、メモ、追加した時刻。抽出条件（領域・flank・結合）は持たず、ファイルを作るときに選んだ候補全部へ一度だけ指定する | 別検索・取消に巻き込まれず作業中に保持。ページの中だけで保存しない。ブラウザが元runの結果を消しても候補とメモは残り、その行にそう示す |
 
 キュー登録時には入力と検索条件を固定するが、実際に起動できたスレッド数やフォールバック経路まで未測定のまま確定しない。要求値はRunSnapshot、実際の実行情報はRunRecordで区別し、両者をそのrunの記録として保持する。
 
@@ -410,7 +409,7 @@ NCBI Webに準じる入力項目、初期値、列、coverage・identity等を�
 
 原配列の文字は、検索に使ったエンジンの読み取りがrunの入力から読み、アプリはFASTAの読み取りを別に持たない（`docs/web/abi_v2.md` §4の`losat_web2_letters_begin`）。レコードごとにそのバイトを読むが、改行に単独のCRとLFの両方を含む入力では、NCBIの行の読み方がそれまでに読んだ行で変わり、レコードの範囲だけからは同じ文字が得られないので、抽出するレコードを位置の順に並べ、入力を先頭から一度読む間にまとめて取り出す。一度に取り出すのは約420万文字（10万レコード）までで、それを超えると先頭から読み直す。
 
-同じSubject上の複数HSPは、各HSPを別配列にする方式と、間の配列を含む一つの連続区間を選べる。未検証のCDS復元やスプライシング推定は行わない。重複・重なりは勝手に統合しない。
+同じSubject上の複数HSPは、各HSPを別配列にする。未検証のCDS復元やスプライシング推定は行わない。重複・重なりは勝手に統合しない。
 
 **書き出すファイル**は、NCBIの「Download」の二つの項目で、結果のDescriptionsで印をつけたSubjectと、Alignmentsで見ているSubjectから書く。どちらの場所も同じ書き方で、明示操作でだけ、一度に一つを書き、読んだ分から順にWriterへ渡す（§12.1）。
 
@@ -419,18 +418,9 @@ NCBI Webに準じる入力項目、初期値、列、coverage・identity等を�
 
 どちらも配列をレコードの向きで書き、マイナス鎖のヒットも逆相補にしない（NCBIの同じ項目のファイルがそうである。2026-12-22に確かめた）。文字はエンジンの読み取りが持つ形（大文字、核酸の`U`は`T`、`>?`の行は`N`か`X`）。見出しはNCBIのファイルの形で、全長は`>{id} {title}`、区間は`>{id}:{from}-{to} {title}`、1行80文字。`{id}`は結果が示すID、`{from}-{to}`は先頭1・両端を含む区間（from ≤ to、向きによらない）、`{title}`はレコードの定義行（最初の制御文字の前まで）の前後の空白を除き、最初の語（ID）とその後の空白1つを除いた残りで、中の空白はそのまま。題名の無いレコードでも`{id}`の後の空白は書く（NCBIの書き方）。同じ区間の配列が二つあると見出しは同じになる。書けなかったHSPは、書いたファイルの名前・配列の数・大きさと並べて、理由とともに画面に列挙する。`-db`の検索のSubjectにも同じ二つの項目を出し、文字と題名はエンジンの`blastdbcmd`がデータベースのファイルから読む（題名はデータベースが持つ形のまま、空白もそのまま）。IDを持つデータベース（`-parse_seqids`で作ったもの）では、ファイルはNCBI BLAST+ 2.17.0の`blastdbcmd -entry <結果が示すID> -target_only`（全長）と、同じIDの`-range <from>-<to> -target_only`（区間）と同じbytesである。定義行が複数ある配列は結果が示すIDの行だけを書く（最初の行が自身のIDを持たず、結果が後の行のIDで示す配列は最初の行。`-seqidlist`などのlistが絞った検索ではlistが残す最初の行）。PIRのIDは接頭辞なしで示して書く（`blastdbcmd`が`>pir||A12345 pir one`と書く配列は`>A12345 pir one`）。`-parse_seqids`なしで作ったデータベース（「Make database」が作るもの）はIDを持たない。全長は`blastdbcmd -entry`のbytes（`>`とデータベースが持つ定義行そのもの。`> s1 first subject`、空の行は`>`）、区間は`>{id}:{from}-{to} {title}`である（`{id}`は結果が示すID。そのデータベースの`blastdbcmd -range`は`>:39-120 s3`と区間を行の前に書く）。この`{title}`は、行の先頭の空白を除いた残りが`{id}`の語で始まるときはその語と後の空白1つを除いたもの（ほかの空白は残る。`>s4  two spaces`の区間は`>s4:31-100  two spaces`）、始まらないときは残り全部（結果が`a`と示す`TPA: a third party`の区間は`>a:21-105 TPA: a third party`）で、空なら区間の後に空白を書かない（`>s3`の区間は`>s3:39-120`、空の行は`>BL_ORD_ID:1:21-105`、BLASTPでは`>unnamed:21-105`）。
 
-候補の画面（Candidates）は別に二つのファイルを書く。同じく明示操作でだけ、一度に一つを書き、互いに混ぜない。
+三つ目のファイル「FASTA (aligned and flanking sequences)」（`run-N.flanking.fa`）はLOSATのもので、HSPの区間の左右に、利用者が決めた長さの配列を足して書く（左は位置1の側。単位はSubjectのntかaa。既定は左右とも100）。見出しの区間は実際に書いた区間で、ほかは「FASTA (aligned sequences)」と同じ形である。レコードの端で短くなった配列は、要求した区間と実際の区間を画面に列挙する。
 
-- **配列**（`losat-candidates.fa`）：SubjectかQueryのレコードの文字を、レコードの向きで、1行60文字で書く。文字は検索に使ったエンジンの読み取りが持つ形（大文字、核酸の`U`は`T`、`>?`の行は`N`か`X`）で、アプリが別に読み直さない。範囲は、HSPの区間（既定）、その左右にflankを足した区間（左は位置1の側）、レコード全長の三つ。同じ結果の一覧（runまたはPSI-BLASTのround）の同じレコード上の複数HSPは、各HSPを別の配列にするか、最小から最大の位置までの1区間にするかを選ぶ。全長は1レコードを1配列にして、選んだHSPを見出しに並べる。レコードの端で切れたときは、実際の区間を書き、要求した区間を見出しの`requested`に残す。見出し（アプリの形式で、NCBIのものではない）：
-
-  `>{id}:{from}-{to} run={N}[ round={R}] {role}_record={K}[ found_as=query_record_{F}] length={L} unit={nt|aa} hsps={Q.R,...}[ more_hsps={M}] hit_strand={plus|minus|unknown|mixed}[ requested={a}-{b}][ {title}]`
-
-  `{from}-{to}`は先頭1・両端を含む区間（from ≤ to）。`N`はそのページでのrunの番号、`K`は入力の中のレコードの位置+1（同じIDのレコードを区別する）、`-db`の検索のSubjectは`subject_record`の代わりに`subject_oid={OID}`、`Q.R`は各HSP（queryレコード+1、そのqueryとroundの中の順位+1）で、見出しは最初の10個を挙げ、残りの数を`more_hsps`に書く。`hit_strand`は、そのレコード上のHSPの向き（BLASTNの1文字のHSPはレコードに向きが無いので`unknown`、HSPごとに違うとき`mixed`）。`{title}`はレコードの定義行からIDを除いた残りで、データベースが1本の配列に定義行を複数持つときは、結果が示すIDの行のものを取る（「Download」と同じ行。`-parse_seqids`なしで作ったデータベースでは「Download」の区間の`{title}`と同じもので、ここでは前後の空白も除く）。同じ区間の配列が二つあると見出しの最初の語は同じになる。区別は`hsps`でつき、番号などは足さない。単位`unit`は文字の種類で決める（BLASTXとTBLASTXのQuery、TBLASTNとTBLASTXのSubjectは核酸の区間）。検索結果がSubjectをQueryとして見つけて示した場合は、そのQueryの文字を書き、`found_as`に示す。どのQueryか決まらないときと、QueryがFASTAでない（`-in_msa`、`-in_pssm`）ときは、その配列を書けない理由を、書く前にボタンの近くと書いた後のファイルの下に出す。
-- **ギャップ付きアラインメント**（`losat-candidates-aligned.fa`）：HSPごとに、HSPレコードの`query_aligned`と`subject_aligned`を、エンジンが書いたまま2配列で書く（原配列から作り直さない）。見出しは`>{id}:{start}-{end} run={N}[ round={R}] {role}_record={K} hsp={Q.R} aligned[ frame={f}]`で、座標はstart > endのままにして検索の向きを残し、`frame`は翻訳した側だけにつく。レコードを読まないので、題名は付けない。整列文字列の無いHSPは書かず、理由を示す。ブラウザが元runの結果を消した後は書けない（配列は、runの入力かデータベースから読めるので書ける）。
-
-ここに挙げたHSPのうち書かなかったものと、レコードの端で短くなった配列は、書いたファイルの名前・数・大きさと並べて画面に列挙する。文字と題名の読み方は上の二つのファイルと同じである（`-db`の検索のSubjectも`blastdbcmd`が読む）。
-
-**ギャップ付きアラインメント出力は、原配列区間の抽出とは別**である。逆向きヒットのアラインメントは検索で得た向きに忠実に示す。原配列抽出の既定方向に合わせてアラインメントの内容まで反転させない。候補の画面の配列も、DescriptionsとAlignmentsの「Download」の二つのファイルも、いつもレコードの向きで書き、候補の画面ではそう画面に書く。
+書かなかったHSPは、理由と一緒に、書いたファイルの名前・数・大きさと並べて画面に列挙する。どのファイルも、逆向きのヒットもレコードの向きで書く。
 
 ## 12. 出力・セッション・再現性
 

@@ -1,7 +1,7 @@
 // The application on the built serial reactor, in this process: for unit tests that search with the real engine
 // (LOSAT_WEB_REACTORS, build/reactors.ts). `NodeEngine` runs a search as the Engine worker does (the package's
-// EngineRuntime, on one thread) and checks an argv as the Data worker does, without the workers. A tool (makeblastdb, and
-// the blastdbcmd of `Coordinator.lettersTurn`) runs on the same runtime, with the package's router for its outputs.
+// EngineRuntime, on one thread) and checks an argv as the Data worker does, without the workers. A tool (makeblastdb)
+// runs on the same runtime, with the package's router for its outputs.
 import { instantiateSerial, reactorControl, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl, type ToolControl } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutputSink, ToolRunOptions, ToolRunResult, ToolValidateOptions } from 'losat/ports';
@@ -143,7 +143,6 @@ export function engineSession(bytes: Uint8Array) {
   const files = new SequenceFiles({
     runs: coordinator.state,
     residues: { run: find, lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
-    data,
     downloader: memoryDownloader((file) => saved.push(file)),
   });
 
@@ -169,7 +168,7 @@ export function engineSession(bytes: Uint8Array) {
     await results.open(runId);
     if (results.state.get().phase !== 'ready') throw new Error(`run ${runId} did not open: ${results.state.get().message}`);
     const hits = await data.readHits(runId);
-    return results.candidateSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
+    return results.hitSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
   }
 
   return { engine, data, coordinator, files, saved, search, sources };

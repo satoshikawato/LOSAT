@@ -181,6 +181,9 @@ describe('the runs of a session file', () => {
     // Saved again, the file has the text of the query, and it is not the subject's still.
     const [again] = await open(await fileOf(loaded));
     expect(again!.snapshot.subject.notHeld).toEqual({ size: 8, why });
+    // Both texts, each at the other's place.
+    const crossed = await reopened([run], (text) => text.replace('"text":1', '"text":0').replace('"text":2', '"text":1').replace('"text":0', '"text":2'));
+    expect(crossed.lacks[0]!.map((item) => item.what === 'sequences' && item.role)).toEqual(['query', 'subject']);
   });
 
   it('open beside a run whose text does not give its records, in any order, with one scan of each text', async () => {
@@ -243,6 +246,10 @@ describe('the runs of a session file', () => {
     })));
     expect(size(searched) - size(searched.slice(0, 1))).toBeLessThan(3000);
     expect((await open(await fileOf(searched))).map(kept)).toEqual(searched.map(kept));
+    // Two databases: each run has its own one's files.
+    const second = searched[1]!;
+    const other = { ...second, snapshot: { ...second.snapshot, database: { ...database, files: files.slice(0, 2), fileCount: 2 } } };
+    expect((await open(await fileOf([searched[0]!, other]))).map(kept)).toEqual([searched[0]!, other].map(kept));
   });
 
   it('are refused with found subjects at positions that they do not have', async () => {

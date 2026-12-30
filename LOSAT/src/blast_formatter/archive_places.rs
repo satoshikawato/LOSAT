@@ -26,8 +26,7 @@ const PDB_IDS: &str =
     "a PDB chain that several sequences of the request hold in Seq-ids that are not equal";
 
 /// What LOSAT refuses where NCBI's scope lacks a query Bioseq (`HasRawSequenceData`).
-const NO_DATA: &str =
-    "a query without sequence data whose Seq-id another sequence of the request can have";
+const NO_DATA: &str = "a query without sequence data";
 
 /// What LOSAT refuses where the walk of the matching handles ends at two Bioseqs.
 const SEVERAL_FOUND: &str = "a Seq-id that matches the Seq-ids of several sequences of the request";
@@ -39,12 +38,12 @@ pub(super) struct SharedIds {
 }
 
 impl SharedIds {
-    /// Those of `queries` and `subjects`, `None` where no two Bioseqs have a key alike and none has
-    /// a `giim` id or an accession that finds another id's name (`finds_name`): every id then finds
-    /// its own Bioseq (an ordinary archive).
+    /// Those of `queries` and `subjects`, `None` where no two Bioseqs have a key alike, none has a
+    /// `giim` id or an accession that finds another id's name (`finds_name`), and each query has
+    /// its data: every id then finds its own Bioseq (an ordinary archive).
     pub(super) fn of(queries: &[Bioseq<'_>], subjects: &[Bioseq<'_>]) -> Option<SharedIds> {
         let mut keys = Vec::with_capacity(2 * (queries.len() + subjects.len()));
-        let mut more = false;
+        let mut more = queries.iter().any(|query| !query.has_raw_data());
         for (at, bioseq) in queries.iter().chain(subjects).enumerate() {
             for id in bioseq.ids() {
                 more |= matches!(id, ParsedSeqId::Giim(_)) || finds_name(id);
@@ -58,11 +57,14 @@ impl SharedIds {
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3466-3481, 3552-3572
-    /// Whether several of the Bioseqs hold PDB ids of one molecule and chain (`alike_key`) that are
-    /// not one handle: with another release date, or a `chain` beside another `chain-id`. NCBI's
-    /// scope finds the Bioseq of one by the other, which the handles here do not.
-    fn pdb_ids_differ(&self, bioseqs: &[Bioseq<'_>]) -> bool {
-        let mut alike = self.keys.chunk_by(|a, b| a.0 == b.0);
+    /// Whether several Bioseqs, one of them a `-subject` one (from the place `split` on), hold PDB
+    /// ids of one molecule and chain (`alike_key`) that are not one handle. NCBI's scope finds the
+    /// Bioseq of one by the other where the release date of only one is in its handle, or where a
+    /// `chain` stands beside another `chain-id`, which the handles here do not. Two unlike dates,
+    /// which NCBI keeps apart, are among them too.
+    fn pdb_ids_differ(&self, bioseqs: &[Bioseq<'_>], split: usize) -> bool {
+        let alike = self.keys.chunk_by(|a, b| a.0 == b.0);
+        let mut alike = alike.filter(|group| group.len() > 1 && group[group.len() - 1].1 >= split);
         alike.any(|group| {
             let ids = group.iter().flat_map(|&(key, at)| {
                 bioseqs[at].ids().filter(move |id| {
@@ -72,18 +74,8 @@ impl SharedIds {
                 })
             });
             let mut handles = ids.filter_map(|id| mask_handle_key(id).ok().flatten());
-            let first = handles.next().filter(|_| group.len() > 1);
+            let first = handles.next();
             first.is_some_and(|first| handles.any(|handle| handle != first))
-        })
-    }
-
-    /// Whether a query Bioseq (those before the place `split`) without sequence data shares a key
-    /// with another Bioseq: NCBI does not add the run's first such query to its scope.
-    fn holds_query_without_data(&self, bioseqs: &[Bioseq<'_>], split: usize) -> bool {
-        let mut alike = self.keys.chunk_by(|a, b| a.0 == b.0);
-        alike.any(|group| {
-            let mut ats = group.iter().map(|&(_, at)| at);
-            group.len() > 1 && ats.any(|at| at < split && !bioseqs[at].has_raw_data())
         })
     }
 }
@@ -197,10 +189,12 @@ pub(super) fn found_in_places<'a>(
     if bioseqs.iter().any(|&bioseq| giim_beside_ids_alike(bioseq)) {
         return Err(refused_in(ARCHIVE_FORMATS, GIIMPORT_ID));
     }
-    if shared.holds_query_without_data(&bioseqs, split) {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:148-168
+    // NCBI does not add the run's first query Bioseq without data to its scope.
+    if bioseqs[..split].iter().any(|query| !query.has_raw_data()) {
         return Err(refused_in(ARCHIVE_FORMATS, NO_DATA));
     }
-    if shared.pdb_ids_differ(&bioseqs) {
+    if shared.pdb_ids_differ(&bioseqs, split) {
         return Err(refused_in(ARCHIVE_FORMATS, PDB_IDS));
     }
     let ids_of = |at: usize| bioseqs[at].ids();

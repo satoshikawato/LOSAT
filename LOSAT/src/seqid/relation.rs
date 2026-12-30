@@ -1586,7 +1586,8 @@ fn class_keys(held: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// The classes of the ids that the text id `id` can match weakly ([`weak_match_with`]): its
 /// accession, of its version where it has one (`x_FindMatchByAcc`); its name, where it has an
 /// accession only of the ids without one (`x_FindMatchByName`); and the ids that have the
-/// accession as their name alone (`eOnlyName`, for a `pir` or `prf` accession alone).
+/// accession as their name alone (`eOnlyName`: [`weak_match_with`] takes them for a `pir` or `prf`
+/// accession alone).
 fn sought_class_keys(id: &TextseqId) -> impl Iterator<Item = u64> + '_ {
     let accession = id.accession.as_deref();
     [
@@ -1618,7 +1619,7 @@ fn sought_class_keys(id: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle, each slot the handle's key and the Bioseq.
     keys: HandleKeys<(u64, usize)>,
-    /// The Bioseqs with a text id of each accession or name (`class_keys`), in the order added.
+    /// The Bioseqs with a text id of each class (`class_keys`), in the order added.
     classes: FxHashMap<u64, Vec<usize>>,
 }
 

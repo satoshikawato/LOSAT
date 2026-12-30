@@ -1208,7 +1208,12 @@ impl<'r, 'o> Run<'r, 'o> {
         // The format 11 asks the scope for each Bioseq of the request, its queries too.
         let archive_format = formatting.choice.number == output_format::ARCHIVE_FORMAT;
         let shared = if archive_format {
-            SharedIds::of(&request.queries.bioseqs(), &request.subject.bioseqs())
+            // The database of an object before stays the subject (`m_Dbs`).
+            let subjects = match &database {
+                Some(_) => Vec::new(),
+                None => request.subject.bioseqs(),
+            };
+            SharedIds::of(&request.queries.bioseqs(), &subjects)
         } else {
             None
         };

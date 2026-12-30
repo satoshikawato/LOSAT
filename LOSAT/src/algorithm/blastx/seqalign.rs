@@ -15,7 +15,7 @@
 //!   `subject.frame` 0;
 //! - `score`, `num`, `evalue`, `bit_score`: `hsp.score`, `num`, `evalue` (the sum e-value of a
 //!   linked set), `bit_score`;
-//! - `num_ident`, `num_positives`: `identity`, `positive` (`statistics::identity_and_positive`:
+//! - `num_ident`, `num_positives`: `identity`, `positive` (`statistics::count_identities`:
 //!   NCBI's `Blast_HSPGetNumIdentitiesAndPositives` on the unmasked query frame, positives by
 //!   the match's composition-adjusted matrix, `RedoneHsp::identity_matrix`), not the
 //!   tabular formatter's recount from the displayed rows;

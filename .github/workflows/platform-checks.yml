@@ -254,8 +254,8 @@ jobs:
   # x64 (4 CPUs, 14 GB; 47.5 min), and both jobs hit the limit of 150 minutes. C5 built with the test
   # profile at -j 3 on the development host (Linux x64, 2026-12-10): the one build took 1,412 s
   # with its rustc processes at 15.1 GB at most together; `lib` takes 933 s and 13.6 GB, `rest`
-  # 847 s and 7.1 GB. By 2026-12-30 `lib` took 18.3 GB; [profile.test] of LOSAT/Cargo.toml now
-  # brings it to 14.0 GB.
+  # 847 s and 7.1 GB. Measured apart (2026-12-30, 4 jobs, the unit tests' rustc alone): 18.3 GB
+  # with the settings of that time, 14.0 GB with [profile.test] of LOSAT/Cargo.toml as it is now.
   tests:
     name: cargo test (${{ matrix.id }} ${{ matrix.part }})
     needs: [changes]

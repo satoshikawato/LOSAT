@@ -227,12 +227,12 @@ opt-level = 3
 
 # Optimized test code; the test profile keeps the dev profile's debug assertions
 # and overflow checks. The workflows build with these settings; none sets its own, but
-# dev-quick.yml for one text test. They keep the rustc of the unit tests within the 16 GB of
-# GitHub's Linux runner: 14.0 GB (2026-12-30), against 16.3 GB at opt-level 3 with line tables and
-# 18.3 GB there with the default LTO within the crate and 16 codegen units. A panic still names its
-# file and line; a backtrace names functions only (CARGO_PROFILE_TEST_DEBUG=line-tables-only
-# gives it lines). With full debug information the wasm32 test binary passed the 1 GiB that Node
-# compiles (#2285).
+# dev-quick.yml for one text test. The rustc of the unit tests alone takes most of the 16 GB of
+# GitHub's Linux runner (peaks with 4 jobs, 2026-12-30): 14.0 GB as set here, 16.2 GB with line
+# tables; at opt-level 3 with line tables 16.3 GB, and 18.3 GB with the default LTO within the
+# crate and 16 codegen units. A panic still names its file and line; a backtrace names functions
+# only (CARGO_PROFILE_TEST_DEBUG=line-tables-only gives it lines). With full debug information the
+# wasm32 test binary passed the 1 GiB that Node compiles (#2285).
 [profile.test]
 opt-level = 1
 debug = false

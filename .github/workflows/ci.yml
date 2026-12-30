@@ -530,9 +530,9 @@ jobs:
           tool: cargo-nextest@0.9.148
       # The unit tests run no example: their archive is made without .github/nextest.toml, whose
       # include of target/debug/examples (on-missing = error) is for the `rest` archive.
-      # One rustc compiles LOSAT with all its unit tests. Near the runner's 16 GB the runner stops
-      # answering and the job ends without a log, so the log shows the peak ([profile.test] of
-      # LOSAT/Cargo.toml has the numbers).
+      # One rustc compiles LOSAT with all its unit tests and takes most of the runner's 16 GB, so
+      # the log shows its peak: 13,659,976 KiB (14.0 GB) on a workstation, 2026-12-30. In December
+      # some jobs ended in this step without a log; that fits a lack of memory, but no log shows it.
       - name: cargo nextest archive --all-features --lib
         if: matrix.part == 'lib'
         run: |

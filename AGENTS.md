@@ -216,18 +216,33 @@ authoritative, current guidance for agent behavior in LOSAT.
        named case that the records on dev, before the pull request, do not mark as superseded, or
        where the reviewer doubts that the result is a bug. A difference whose cause is not found
        is a LOSAT defect.
-   - Damaged and hand-made input (Owner, 2026-12-29): two kinds of input need not match NCBI
-     where LOSAT ends with an error and a nonzero exit code, where only the words or the order of
-     messages differ, or where NCBI itself fails: a damaged file (cut short, or with bytes that its
-     format does not allow), and a sound input that exists only because somebody edited it by hand (a
-     hand-written archive, one Seq-id written twice on purpose, a test-only environment variable).
-     Open no item, review finding or pull request for such a case. Output that differs with exit
-     code 0, a panic and a hang stay defects there, except the right result in the place of a bug
-     of NCBI (item above): end them with NCBI's output or with an error, whichever takes less
-     code. Input that ordinary use makes is not covered: one record in two
-     databases searched together, two versions of a record in one file, one name for a gene and its
-     protein, any command-line option, any file that NCBI's or LOSAT's own programs write, and what
-     shows with a small `BATCH_SIZE` alone, since a large query file reaches it too.
+   - A damaged file is refused (Owner, 2026-12-31): a file cut short, or with bytes that its format
+     does not allow. LOSAT does not copy what NCBI makes of the damage:
+     - Damage in what a run reads for its result ends the run with an error and a nonzero exit code.
+       The message names the file and says what to do. Where a report is already partly written, the
+       run ends there.
+     - Where only notes beside the result are missing (the names of a taxonomy database cut short),
+       the run writes one warning and goes on.
+     - Damage is found where the damaged part is read. No search reads a whole database first to look
+       for it (`blastdbcheck` does), and a run that never uses the damaged part need not notice it
+       (the Owner's decisions of 2026-11-15 on `taxdb.btd` and of 2026-12-01 on index files,
+       `PD-LOSAT-NCBI-DEFECTS` exception 14, stand).
+     - A file that NCBI's or LOSAT's own programs write is not damaged, however unusual it is.
+     - Output that is silently wrong, a panic and a hang stay defects. End them with an error.
+     - No new code copies NCBI on a damaged file. Code kept only for that is taken out in small pull
+       requests of its own, where that removes code; until then what LOSAT does today stands. Open no
+       item, review finding or pull request because LOSAT's error differs from NCBI's result there.
+   - Hand-made input (Owner, 2026-12-29): a sound input that exists only because somebody edited it by
+     hand (a hand-written archive, one Seq-id written twice on purpose, a test-only environment
+     variable) need not match NCBI where LOSAT ends with an error and a nonzero exit code, where only
+     the words or the order of messages differ, or where NCBI itself fails. Open no item, review
+     finding or pull request for such a case. Output that differs with exit code 0, a panic and a hang
+     stay defects there, except the right result in the place of a bug of NCBI (item above): end them
+     with NCBI's output or with an error, whichever takes less code.
+   - Input that ordinary use makes is neither damaged nor hand-made: one record in two databases
+     searched together, two versions of a record in one file, one name for a gene and its protein, any
+     command-line option, any file that NCBI's or LOSAT's own programs write, and what shows with a
+     small `BATCH_SIZE` alone, since a large query file reaches it too.
 
 4. NCBI references are mandatory for modifications.
    - Every code change must cite the NCBI C/C++ source it follows, by path and line numbers

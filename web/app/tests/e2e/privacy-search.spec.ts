@@ -85,14 +85,46 @@ test('a completed search: its views, filters and downloads', async ({ page, net 
   await expect(page.getByTestId('filter-problem')).toBeVisible();
   await page.getByTestId('filter-clear').click();
 
-  // The Download of the hit sequences, in both of its places.
+  // The Download of the hit sequences, in both of its places; the flanks as the user types them, and those that a record's end cut.
   await page.getByTestId('subject-mark-all').check();
   for (const place of ['subject-download', 'alignments-download']) {
-    for (const item of ['complete', 'aligned']) {
+    for (const item of ['complete', 'aligned', 'flanking']) {
       await page.getByTestId(place).click();
-      expect(await downloaded(page, page.getByTestId(`${place}-${item}`)), `${place}-${item}`).toContain(`>${MARKER.word}_s`);
+      if (item === 'flanking') {
+        const right = page.getByTestId(`${place}-flank-right`);
+        await right.fill(MARKER.word);
+        await expect(page.getByTestId(`${place}-flank-error`)).toBeVisible();
+        await right.fill(MARKER.digits);
+      }
+      const text = await downloaded(page, page.getByTestId(`${place}-${item}`));
+      expect(text, `${place}-${item}`).toContain(`>${MARKER.word}_s`);
+      if (item === 'flanking') {
+        expect(text.replace(/^>.*$/gm, '>').replaceAll('\n', '')).toContain(MARKER.nucleotide);
+        await expect(page.getByTestId('fasta-clipped').first()).toContainText(`${MARKER.word}_s`);
+      }
     }
   }
+  expect(net.take()).toEqual([]);
+
+  // A file is written in some milliseconds: the page itself presses its Cancel, as soon as it is there.
+  const cancelled = page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          const cancel = document.querySelector<HTMLButtonElement>('[data-testid="fasta-progress-cancel"]');
+          if (cancel === null) return;
+          observer.disconnect();
+          cancel.click();
+          resolve();
+        });
+        observer.observe(document.body, { subtree: true, childList: true });
+      }),
+  );
+  await page.getByTestId('subject-download').click();
+  await page.getByTestId('subject-download-complete').click();
+  await cancelled;
+  await expect(page.getByTestId('fasta-progress')).toHaveCount(0);
+  await expect(page.getByTestId('fasta-summary')).toHaveCount(0);
   await page.getByTestId('results-view-details').click();
   await expect(page.getByTestId('run-argv')).toContainText(MARKER.word);
   expect(net.take()).toEqual([]);
@@ -137,7 +169,7 @@ test('a completed search: its views, filters and downloads', async ({ page, net 
   expect(net.take()).toEqual([]);
 });
 
-test('a region of each sequence, and a database made from the subject', async ({ page, net }) => {
+test('a region of each sequence, and a database made from the subject, with the sequences of its hits', async ({ page, net }) => {
   await openSearch(page);
   await program(page, 'blastn');
   await paste(page, 'query', record('q1', nucleotides(0)));
@@ -163,6 +195,16 @@ test('a region of each sequence, and a database made from the subject', async ({
   await expect(page.getByTestId('subject-db-selected')).toContainText(`run2/${MARKER.word}-subject.fa`, { timeout: 60_000 });
   await submit(page);
   await waitStatus(page, 3, 'completed');
+  expect(net.take()).toEqual([]);
+
+  await chooseRun(page, 3);
+  await page.getByTestId('subject-mark-all').check();
+  for (const item of ['complete', 'aligned', 'flanking']) {
+    await page.getByTestId('subject-download').click();
+    const text = await downloaded(page, page.getByTestId(`subject-download-${item}`));
+    // The FakeEngine's database has sequences of its own.
+    if (BUILD_HAS_ENGINE) expect(text, item).toContain(`>${MARKER.word}_`);
+  }
   expect(net.take()).toEqual([]);
 });
 

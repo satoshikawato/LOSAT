@@ -461,6 +461,7 @@ for (const place of ['Descriptions', 'Alignments'] as const) {
       await page.keyboard.press('Enter');
       await expect(page.getByTestId(`${ids.download}-menu`)).toBeVisible();
       await page.keyboard.press('Tab');
+      await expect(page.getByTestId(`${ids.download}-complete`)).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(progress).toBeVisible();
       await page.keyboard.press('Tab');

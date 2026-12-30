@@ -1,4 +1,4 @@
-// WA2-AX-12 (W7): the tabs that look like tabs are tabs in ARIA's pattern: Search / Results, the
+// WA2-AX-12 (W7): the tabs that look like tabs are tabs in ARIA's pattern: Search / Results / Tools, the
 // results' views (Hits, Dot Plot, Run details, Outputs) and the Outputs' formats. A tablist of
 // tabs, the chosen one aria-selected and the only Tab stop of its list, each controlling a
 // tabpanel that the chosen tab labels; Left and Right (around the ends), Home and End choose (the

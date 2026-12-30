@@ -190,7 +190,7 @@ async function mask(page: Page, number: number): Promise<void> {
   await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', String(number));
 }
 
-test('after one visit LOSAT opens without a network, cross-origin isolated, and searches, runs a tool and saves an output', async ({
+test('after one visit LOSAT opens without a network, cross-origin isolated, and searches, runs a tool, and saves an output and the sequence of a hit', async ({
   page,
   context,
   profile,
@@ -226,6 +226,14 @@ test('after one visit LOSAT opens without a network, cross-origin isolated, and 
   const download = other.waitForEvent('download');
   await other.getByTestId('export-output').click();
   expect(await readFile((await (await download).path())!, 'latin1')).toContain(BUILD_HAS_ENGINE ? 'BLASTN (LOSAT ' : 'FAKE ENGINE OUTPUT');
+  // The sequence of a hit, whose code loads at the first Download.
+  await chooseRun(other, 1);
+  await other.getByTestId('results-view-hits').click();
+  await other.getByTestId('subject-mark-all').check();
+  await other.getByTestId('subject-download').click();
+  const sequence = other.waitForEvent('download');
+  await other.getByTestId('subject-download-flanking').click();
+  expect(await readFile((await (await sequence).path())!, 'latin1')).toMatch(/^>s1:\d+-\d+ *\n[A-Z\n]+$/);
   await mask(other, modes.length + 1);
   await expect(offlineState(other)).toHaveText('Works offline');
   await expect(notice(other)).toHaveCount(0);

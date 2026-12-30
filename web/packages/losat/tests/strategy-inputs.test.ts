@@ -122,13 +122,12 @@ describe.skipIf(REACTORS === undefined)('the sequences of a search strategy', ()
       expect(alone.streams[6]).toBeTruthy();
       const location = queryRange === undefined ? [] : ['-query_loc', `${queryRange.from}-${queryRange.to}`];
       const over = search([...own, '-query', 'q', '-subject', 's', ...location], ...texts);
-      // The lower-case masks of a strategy are not in its text.
-      if (file === 'blastn.sub_lcase') expect({ ...over, streams: alone.streams }).toEqual(alone);
-      else {
-        // The reports of a strategy leave the name of the subject input empty, as NCBI's do.
-        over.streams[0] = over.streams[0]!.replaceAll('(Input: s)', '(Input: )');
-        expect(over).toEqual(alone);
-      }
+      // The reports of a strategy do not name the subject input, as NCBI's do not, so that the records' offsets in them differ.
+      const unnamed = ({ streams, ...rest }: typeof over) => ({
+        ...rest,
+        streams: { 0: streams[0]!.replaceAll(' (Input: s).', '.'), 1: streams[1]!.replaceAll(/,"out0":[^\n]*/g, ''), 6: streams[6] },
+      });
+      expect(unnamed(over)).toEqual(unnamed(alone));
     }
   });
 

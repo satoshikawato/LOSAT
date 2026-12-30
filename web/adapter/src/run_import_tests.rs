@@ -1577,9 +1577,8 @@ fn given_inputs(words: &[&str]) -> Result<(String, Vec<u8>, Vec<u8>), String> {
 /// given as the inputs of `-query` and `-subject`, with the query range as `-query_loc`, they are the
 /// same records under the same ids and the search has the same HSPs and reports. NCBI's own
 /// strategies of each program, of ids, odd definition lines, lower case, ranges and strands, with
-/// `-parse_deflines` and without. Two things are not of the sequences: the name of the subject
-/// input, which the reports of a strategy leave empty as NCBI's do (`(Input: )`), and the
-/// lower-case masks of a strategy, which are not in its upper-case text.
+/// `-parse_deflines` and without. The reports of a strategy lack the name of the subject input, as
+/// NCBI's do (`unnamed_input`).
 #[test]
 fn the_sequences_of_a_strategy_are_those_its_run_reads() {
     let mut files: Vec<String> = [
@@ -1631,18 +1630,14 @@ fn the_sequences_of_a_strategy_are_those_its_run_reads() {
             if columns(&own, b"", b"") != columns(&inputs, &query, &subject) {
                 failed.push(format!("{own:?}: the records"));
             }
-            if file == "blastn.sub_lcase" {
-                continue;
-            }
             let run = |words: &[&str], query: &[u8], subject: &[u8]| {
                 run_imported(words, query, subject)
                     .unwrap_or_else(|error| panic!("{words:?}: {error}"))
             };
             let (alone, given) = (run(&own, b"", b""), run(&inputs, &query, &subject));
             for stream in [0, crate::emit::STREAM_HITS, 6] {
-                let named = given.get(&stream).map(|bytes| unnamed_input(bytes));
-                assert!(alone.contains_key(&stream), "{own:?}: stream {stream}");
-                if alone.get(&stream) != named.as_ref() {
+                assert!(!alone[&stream].is_empty(), "{own:?}: stream {stream}");
+                if unnamed_input(&alone[&stream]) != unnamed_input(&given[&stream]) {
                     failed.push(format!("{own:?}: stream {stream}"));
                 }
             }
@@ -1652,18 +1647,25 @@ fn the_sequences_of_a_strategy_are_those_its_run_reads() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// A report of a run of `-subject s` with the input's name left out.
-fn unnamed_input(report: &[u8]) -> Vec<u8> {
-    let (named, unnamed) = (&b"(Input: s)"[..], &b"(Input: )"[..]);
-    let mut out = Vec::with_capacity(report.len());
-    let mut rest = report;
-    while let Some(at) = rest.windows(named.len()).position(|part| part == named) {
-        out.extend_from_slice(&rest[..at]);
-        out.extend_from_slice(unnamed);
-        rest = &rest[at + named.len()..];
-    }
-    out.extend_from_slice(rest);
-    out
+/// The output of a run without the name of the input of `-subject s` in its report, and so without
+/// the offsets of the HSP records in that report (their last fields).
+fn unnamed_input(output: &[u8]) -> String {
+    text(output)
+        .replace(" (Input: s).", ".")
+        .lines()
+        .map(|line| line.split(",\"out0\":").next().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The queries of FASTA `text` (`unwrapped`) under the ids that a strategy's queries have, NCBI's
+/// `lcl|Query_N`, which the reports show.
+fn queries_of(text: &[u8]) -> Vec<(String, String)> {
+    unwrapped(text)
+        .into_iter()
+        .enumerate()
+        .map(|(at, (title, letters))| (format!("lcl|Query_{} {title}", at + 1), letters))
+        .collect()
 }
 
 /// The definition lines and the letters of FASTA `text`, upper case, one line a record.
@@ -1722,13 +1724,12 @@ fn a_strategys_sequences_are_the_whole_records_of_its_run() {
         let handle = register_strategy(&name, &bytes);
         let words = [program, "-import_search_strategy", &name];
         let (_, own_query, own_subject) = given_inputs(&words).unwrap();
-        for (own, input) in [(own_query, query), (own_subject, subject)] {
-            assert_eq!(
-                unwrapped(&own),
-                unwrapped(input.as_bytes()),
-                "{program} {options:?}"
-            );
-        }
+        let expected = (queries_of(query.as_bytes()), unwrapped(subject.as_bytes()));
+        assert_eq!(
+            (unwrapped(&own_query), unwrapped(&own_subject)),
+            expected,
+            "{program} {options:?}"
+        );
         files::release(handle).unwrap();
     }
 }
@@ -1884,7 +1885,7 @@ fn the_sequences_of_a_strategy_come_once_in_frames() {
     let (_, query, subject) = given_inputs(&words).unwrap();
     assert_eq!(imports() - before, 1, "one import");
     assert!(!crate::imported::holds(), "the import is dropped");
-    assert_eq!(unwrapped(&query), unwrapped(short.as_bytes()));
+    assert_eq!(unwrapped(&query), queries_of(short.as_bytes()));
     assert!(unwrapped(&subject) == unwrapped(long.as_bytes()));
     files::release(handle).unwrap();
 }

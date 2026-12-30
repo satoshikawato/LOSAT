@@ -2131,7 +2131,7 @@ async function checkStrategyImports(engine, native, scratch) {
 
 // losat_web2_strategy (version 25): the sequences that a strategy file gives (stream 17) are those that the CLI's run of the
 // same argv searches: the CLI with them as its -query and -subject, and the range as its -query_loc, writes the same outfmt 0, 6
-// and 7 but for the name of the -subject file, which the reports of a strategy leave empty as NCBI's do. A strategy of a database
+// and 7 but for the name of the -subject file, which the reports of a strategy lack as NCBI's do. A strategy of a database
 // gives its name, and a file cut short the CLI's error.
 function checkStrategyInputs(reactor, native, scratch) {
   const folder = path.join(ROOT, "LOSAT/tests/fixtures/strategy/import/ss"), directory = fs.mkdtempSync(path.join(scratch, "given."));
@@ -2159,7 +2159,7 @@ function checkStrategyInputs(reactor, native, scratch) {
         const inputs = ["-query", "q.fa", "-subject", "s.fa", ...(range === null ? [] : ["-query_loc", range.join("-")])];
         const [own, over] = [argv, [...argv, ...inputs]].map((words) => cli([...words, "-outfmt", format]));
         assert.equal(own.status, 0, `${name}: ${own.stderr}`);
-        assert.ok(own.stdout.length > 0 && own.stdout.toString("latin1") === over.stdout.toString("latin1").replaceAll("(Input: s.fa)", "(Input: )"), `${name} ${more} -outfmt ${format}: the CLI's output with the sequences given`);
+        assert.ok(own.stdout.length > 0 && own.stdout.toString("latin1") === over.stdout.toString("latin1").replaceAll(" (Input: s.fa).", ".").replaceAll("(Input: s.fa)", "(Input: )"), `${name} ${more} -outfmt ${format}: the CLI's output with the sequences given`);
         rows++;
       }
     }

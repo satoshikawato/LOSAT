@@ -174,14 +174,9 @@ fn a_location_whose_database_record_was_not_aligned_is_refused() {
         let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
         (status, out.len(), String::from_utf8(err).unwrap())
     };
-    // The first hit is the whole query, 400 letters: with its count the record is the query, and no
-    // other count is read.
-    let (before, count) = text.split_at(text.find("num_ident").unwrap());
-    let first = before.to_owned() + &count.replacen("value int 400", "value int 399", 1);
-    let other = text.replacen("value int 390", "value int 389", 1);
-    assert!(text != first && text != other);
-    assert_eq!(run(&text, "6"), run(&other, "6"));
-    let other = first;
+    let recount = |text: &str| text.replacen("value int 390", "value int 389", 1);
+    let other = recount(&text);
+    assert_ne!(text, other);
     for format in ["0", "5", "6 qseqid", "11", "15", "17", "18"] {
         let (status, written, err) = run(&text, format);
         assert!(status == 0 && written > 0, "{format}: {err}");
@@ -192,4 +187,13 @@ fn a_location_whose_database_record_was_not_aligned_is_refused() {
             "{format}: {err}"
         );
     }
+    // Where the rows name the query by the location's id, the first hit, the whole query with 400
+    // letters alike, tells that the record is the query: no other count is read.
+    let named = text.replace("\"AB000011\"\n", "\"AB000011\", version 1\n");
+    assert_eq!(run(&named, "6"), run(&recount(&named), "6"));
+    assert_eq!(run(&named, "6").0, 0);
+    let (before, counts) = named.split_at(named.find("num_ident").unwrap());
+    let first = before.to_owned() + &counts.replacen("value int 400", "value int 399", 1);
+    let (status, written, err) = run(&first, "6");
+    assert_eq!((status, written), (1, 0), "{err}");
 }

@@ -495,8 +495,8 @@ pub(super) fn prove_located(
     Ok(())
 }
 
-/// Whether each query location is the database's one sequence of its id: a hit on that sequence is
-/// the whole query ([`is_whole`]) and the sequence no longer. The prefetch has then loaded it
+/// Whether each query location, by whose id all its rows name it, is the database's one sequence of
+/// that id: a hit on it is the whole query ([`is_whole`]), and it is no longer. The prefetch has loaded it
 /// before the report looks the id up, which finds it by the id itself; the loads of the archive's
 /// earlier objects hold no other sequence of the id, as the database has none.
 fn database_whole(
@@ -534,13 +534,20 @@ fn database_whole(
         let Some(oid) = only(query) else {
             return false;
         };
-        length_of(oid) == Some(length)
-            && iter_set(&alignments[set], false).any(|align| {
-                is_whole(&align, length)
-                    && align
-                        .seq_id(1)
-                        .is_ok_and(|id| id == query || only(id) == Some(oid))
-            })
+        if length_of(oid) != Some(length) {
+            return false;
+        }
+        // A row looks its query up by its own Seq-align's id.
+        let mut whole = false;
+        for align in iter_set(&alignments[set], false) {
+            if !align.seq_id(0).is_ok_and(|id| id == query) {
+                return false;
+            }
+            whole = whole
+                || is_whole(&align, length)
+                    && (align.seq_id(1)).is_ok_and(|id| id == query || only(id) == Some(oid));
+        }
+        whole
     })
 }
 

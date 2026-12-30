@@ -1059,7 +1059,9 @@ fn the_queries_of_each_form_are_read() {
         results.alignment_sets(&versions.queries).unwrap()
     };
     let (one, two) = (gb(", version 1"), gb(", version 2"));
-    assert_eq!(sets(&[one.clone(), one, two.clone()]), [0..2, 2..3]);
+    assert_eq!(sets(&[one.clone(), one.clone(), two.clone()]), [0..2, 2..3]);
+    assert_eq!(sets(&[gb(""), one.clone(), two.clone()]), [0..2, 2..3]);
+    assert_eq!(sets(&[one.clone(), gb(""), one]), [0..3, 3..3]);
     assert_eq!(sets(&[two]), [0..0, 0..1]);
     assert_eq!(sets(&[gb(""), gb("")]), [0..2, 2..2]);
     let null_first = request(

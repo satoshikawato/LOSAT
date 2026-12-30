@@ -85,7 +85,7 @@ impl Results {
     /// the alignments of that query, as a range of [`Results::alignments`]. The alignments are
     /// cut where the id of their first row changes; each query takes the next run when its id is
     /// the run's, else no alignment. NCBI's looser match of two ids (`CSeq_id::Compare`), which
-    /// takes `gb|X|` and `gb|X.1|` for one, holds only for an id that no query has exactly.
+    /// takes `gb|X|` and `gb|X.1|` for one, holds unless two queries have exactly these ids.
     /// (`GetResultSet` then gives one empty set when there is no query: `alignments.resize(1)`.)
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:405-468
     // (A null query id, `(*it)->Compare`, is dereferenced only while a run is left.)
@@ -97,9 +97,11 @@ impl Results {
         let query_ids = QueryIds::new(queries.query_ids()?);
         let mut runs: Vec<(Range<usize>, &ParsedSeqId)> = Vec::new();
         for (at, &id) in ids.iter().enumerate() {
-            match runs.last_mut() {
-                Some((run, current)) if query_ids.same(id, current) => run.end = at + 1,
-                _ => runs.push((at..at + 1, id)),
+            let last = runs.last_mut();
+            if last.is_some_and(|(_, run)| query_ids.goes_on(id, run)) {
+                runs.last_mut().expect("the run that goes on").0.end = at + 1;
+            } else {
+                runs.push((at..at + 1, id));
             }
         }
         let mut sets = Vec::with_capacity(query_ids.ids.len());
@@ -167,7 +169,10 @@ impl Results {
             let current = seq_loc_id(first);
             let current =
                 current.ok_or(Stop::NullPointer("a mask whose first location has no id"))?;
-            if previous.is_none_or(|last| !query_ids.same(current, last)) {
+            if !previous
+                .as_mut()
+                .is_some_and(|last| query_ids.goes_on(current, last))
+            {
                 let next = previous.map_or(0, |_| index + 1);
                 index = query_ids.next(current, next).unwrap_or(next);
                 previous = Some(current);
@@ -305,6 +310,20 @@ impl<'a> QueryIds<'a> {
     /// exactly `id`.
     fn same(&self, id: &ParsedSeqId, other: &ParsedSeqId) -> bool {
         id == other || (!self.first.contains_key(id) && compare(id, other) == Sic::Yes)
+    }
+
+    /// Whether `id` goes on with the run of `run`, a query's exact id once one was in it: equal,
+    /// or a match of NCBI's unless two queries have exactly these ids.
+    fn goes_on<'b>(&self, id: &'b ParsedSeqId, run: &mut &'b ParsedSeqId) -> bool {
+        if id == *run {
+            return true;
+        }
+        let exact = self.first.contains_key(id);
+        let goes_on = !(exact && self.first.contains_key(*run)) && compare(id, run) == Sic::Yes;
+        if goes_on && exact {
+            *run = id;
+        }
+        goes_on
     }
 
     /// Whether a query has exactly `id` and another an id that is not equal but matches it.

@@ -156,7 +156,7 @@ test('without a network: LOSAT opens from what this browser keeps, searches, and
 
   // The Download of the hit sequences, whose code loads at its first press.
   await tab.getByTestId('subject-mark-all').check();
-  for (const item of ['complete', 'aligned']) {
+  for (const item of ['complete', 'aligned', 'flanking']) {
     await tab.getByTestId('subject-download').click();
     expect(await downloaded(tab, tab.getByTestId(`subject-download-${item}`))).toContain(`>${MARKER.word}_s1`);
   }

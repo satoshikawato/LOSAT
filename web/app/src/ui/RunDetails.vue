@@ -13,13 +13,13 @@ import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
-import { programById } from '../domain/programs';
 import { runInputRecords } from '../domain/run';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
 import { NO_WARNINGS, sentenceParts, warningsPlaceParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
+import { runProgramText } from './run-phase';
 import { vScrollFocus } from './scroll-focus';
 
 const props = defineProps<{ run: RunView; loaded: LoadedRun }>();
@@ -97,7 +97,7 @@ const inputs = computed(() => {
   return roles.map(({ key, label }) => {
     const input = snapshot.value[key];
     const records = runInputRecords(props.run, key);
-    const readDiff = readDifferenceText(input.records, record.value.readRecords?.[key], input.from?.length ?? 1);
+    const readDiff = readDifferenceText(input.records, record.value.readRecords?.[key], input.from?.length ?? 1, snapshot.value.strategy === undefined ? undefined : runProgramText(props.run));
     return { key, role: label, input, records, readDiff };
   });
 });
@@ -117,7 +117,7 @@ const inputs = computed(() => {
           {{ snapshot.number }}<template v-if="snapshot.group">, group run {{ snapshot.group.position }} of {{ snapshot.group.size }}</template>
         </dd>
         <dt>Mode</dt>
-        <dd>{{ programById(snapshot.program).label }}</dd>
+        <dd><span data-testid="run-program">{{ runProgramText(run) }}</span></dd>
         <dt>Arguments</dt>
         <dd><code data-testid="run-argv"><CommandText :words="userArgv(snapshot)" :takes-value="takesValue" /></code></dd>
         <template v-if="searched && snapshot.queryFile">
@@ -171,6 +171,13 @@ const inputs = computed(() => {
           <dt>-conffile</dt>
           <dd>
             <span data-testid="run-conffile">{{ snapshot.conffile.name }}: {{ snapshot.conffile.fileName }}, {{ formatBytes(snapshot.conffile.size) }}</span>
+          </dd>
+        </template>
+        <template v-if="snapshot.strategy">
+          <!-- The search strategy file of -import_search_strategy, in the same way: the search's options are the file's. -->
+          <dt>-import_search_strategy</dt>
+          <dd>
+            <span data-testid="run-strategy">{{ snapshot.strategy.name }}: {{ snapshot.strategy.fileName }}, {{ formatBytes(snapshot.strategy.size) }}</span>
           </dd>
         </template>
         <template v-if="snapshot.dryRun">

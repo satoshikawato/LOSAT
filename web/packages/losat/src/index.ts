@@ -60,3 +60,4 @@ export { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, DEFAULT_RENEWAL, type Rene
 export { RunOutputReceiver, type RunOutputResult } from './infra/run-output/receiver.js';
 export { RunOutputWriter } from './infra/run-output/writer.js';
 export { holdLife, watchLife, webLocks, type LifeLocks } from './infra/worker-life.js';
+export { limitStart } from './infra/worker-start.js';

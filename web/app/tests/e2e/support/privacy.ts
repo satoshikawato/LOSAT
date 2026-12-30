@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { Markers, NetworkLog, REPORTS } from './network-log';
+import { BROWSERS_OWN, Markers, NetworkLog, REPORTS } from './network-log';
 import { checked, fasta, waitStatus, type CheckedPanel } from './search';
 import { buildWithReports, DeployedSite, DIST } from './site';
 import { test as base, withStepTime } from './test';
@@ -47,8 +47,8 @@ export const test = base.extend<{ net: NetworkLog; routed: boolean; site: Deploy
     await use(site);
     await site.stop();
   },
-  net: async ({}, use) => {
-    const net = await NetworkLog.start(new Markers(Object.values(MARKER)));
+  net: async ({}, use, testInfo) => {
+    const net = await NetworkLog.start(new Markers(Object.values(MARKER)), BROWSERS_OWN[testInfo.project.name]);
     await use(net);
     await net.stop();
     expect(net.take(), 'requests that V-PRIV does not allow').toEqual([]);

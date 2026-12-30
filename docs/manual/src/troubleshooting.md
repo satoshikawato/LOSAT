@@ -126,6 +126,8 @@ Text `-seqidlist` or `-negative_seqidlist` files print `Warning: [blastp] To obt
 
 `-query`, `-subject` and `makeblastdb -in` files named `.gz`, `.bz2` or `.zst` inflate by suffix alone. A file with those suffixes that is not really compressed fails before searching (`-query: 'x.fa.gz' is named .gz but is not gzip data`, exit status 1); rename or decompress it. Search programs write the inflated copy next to the input; if that folder refuses it or has no room, they use `TMPDIR`, so point it to a folder with room (`makeblastdb` streams without a copy; [Environment variables](environment.md#temporary-files)); WASI has no `TMPDIR` ([below](#wasi-host-problems)).
 
+A `.bz2` or `.zst` file cut short is read without an error up to what its decoder gave out before the cut (which can end well before the cut, since bzip2 emits nothing for an incomplete block): if a database or query looks shorter than expected, test the file (`bzip2 -t`, `zstd -t`) or fetch it again. A `.gz` file cut inside a member's header, right after it or inside its compressed data fails (`is named .gz but is not gzip data (...)`), except for the short-cut and trailing-8-byte cases that `makeblastdb` accepts ([Compressed inputs](differences.md#compressed--query--subject-and--in)).
+
 ## macOS blocks the downloaded program
 
 A browser download can carry a quarantine mark; Gatekeeper can then refuse to start the unsigned `losat`, saying it cannot be opened because it comes from an unidentified developer. This is the standard macOS step, not something LOSAT checks (the maintainers cannot test on Apple hardware). If you trust the file, first [check it](installation.md#check-a-download) against `SHA256SUMS`, then clear the mark:
@@ -175,7 +177,7 @@ Both take `-db` only; `-subject` prints usage and `Unknown argument: "subject"` 
 
 ## `blastn -use_index true` stops with an error
 
-`losat blastn -use_index true` refuses damaged or mismatched `makembindex` volumes ([What LOSAT refuses](refusals.md#blastn)); omit `-use_index true` to search unindexed.
+On damaged or mismatched `makembindex` volumes, `losat blastn -use_index true` stops with NCBI's error—`LOSAT indexed database error: Database index: could not load index<path>: ...` (exit status 2) for a later old-style volume that cannot be opened or has a damaged or wrong-endian header, or any old-style volume of an index version other than 5 and 6, and `LOSAT engine error:` (exit status 3) for a wrong-version or bad-header new-style volume or a short old-style index across multiple query batches or chunks—while other damaged or mismatched volumes are refused with exit status 1 ([What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search unindexed.
 
 ## `deltablast`, `rpsblast`, `rpstblastn`, or `rpsbproc` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 

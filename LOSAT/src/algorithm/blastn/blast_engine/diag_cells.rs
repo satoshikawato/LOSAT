@@ -140,9 +140,7 @@ impl DiagCells {
         mask: impl Fn(&[i32; LANES], &[i32; LANES]) -> u32,
     ) -> Option<usize> {
         let bucket = self.buckets[bucket];
-        let Some(last) = (bucket.len as usize).checked_sub(1) else {
-            return None;
-        };
+        let last = (bucket.len as usize).checked_sub(1)?;
         let room = bucket.room as usize;
         let (diags, rest) = self.words[bucket.words()].split_at(room);
         let (diags, levels) = (diags.as_chunks().0, rest[..room].as_chunks().0);
@@ -292,7 +290,11 @@ impl DiagCells {
     }
 
     /// Tests: an allocation that a table keeps.
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
     pub(super) fn test_place(&self) -> *const () {
         self.buckets.as_ptr().cast()
     }

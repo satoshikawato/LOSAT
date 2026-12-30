@@ -278,14 +278,7 @@ fn the_merge_grows_its_list_as_the_pushes_do() {
     hits_by_strips_here(&mut here, &lists_of(&states), strips, &mut Vec::new());
     let mut merged = Vec::new();
     let mut hash = DiagHashTable::new(16);
-    merge(
-        &mut hash,
-        &mut merged,
-        &mut states,
-        strips,
-        &mut Vec::new(),
-        &mut Vec::new(),
-    );
+    merge(&mut hash, &mut merged, &mut states, strips, &mut Vec::new());
     let mut want = Vec::new();
     super::super::super::x_reserve_ungapped(&mut want, 40_000, super::super::super::x_bn_mapped());
     for (name, hits) in [("pool", &on_pool), ("here", &here), ("merge", &merged)] {

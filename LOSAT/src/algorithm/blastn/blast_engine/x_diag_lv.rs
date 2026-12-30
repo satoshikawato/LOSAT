@@ -110,8 +110,8 @@
 //!   the insert's values. `insert` walks the chain from its head and stops at the first cell of
 //!   its diagonal or at the first stale cell, whichever comes first, and writes its values there
 //!   (a take-over gives the stale cell the diagonal, and no cell before it has that diagonal), or
-//!   appends a cell at the head. Only an insert of the same bucket changes a cell of the bucket
-//!   or links a cell into its chain, and there is none after the latest; the growth of the chain
+//!   makes a cell at the head. Only an insert of the same bucket changes a cell of the bucket
+//!   or makes one in it, and there is none after the latest; the growth of the bucket's room
 //!   and the merge of `LOSAT_X_PAIRPARFOLD` (which takes each chain over as it is)
 //!   change neither. So the walk of the retrieve for that diagonal returns the latest insert's
 //!   values, which the memo returns.

@@ -1,12 +1,12 @@
+use super::super::super::{
+    build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
+    diag_hash_insert_window, QueryContext, QueryContextIndex,
+};
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use super::super::super::scan_subject_disc_words_with_ranges;
-use super::super::super::{
-    build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
-    diag_hash_insert_window, DiagHashCell, QueryContext, QueryContextIndex,
-};
+use super::super::super::{scan_subject_disc_words_with_ranges, DiagHashCell};
 use super::*;
 use crate::algorithm::blastn::disc_lookup::DiscWordType;
 use crate::algorithm::blastn::lookup::x_dc_csr::RING;
@@ -1251,7 +1251,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                             &xw,
                             &seeds,
                             &mut Traced {
-                                inner: Chains::<false, false, false, true>::new(&xw, &mut hash),
+                                inner: Chains::<false, false, false>::new(&xw, &mut hash),
                                 seeds: lv,
                                 reads: &mut reads,
                                 inserts: &mut inserts,
@@ -1608,7 +1608,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                     &x,
                     &seeds,
                     &mut Traced {
-                        inner: Chains::<false, false, false, true>::new(&x, &mut hash),
+                        inner: Chains::<false, false, false>::new(&x, &mut hash),
                         seeds: lv,
                         reads: &mut reads,
                         inserts: &mut inserts,
@@ -1656,7 +1656,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                             &x,
                             &seeds,
                             &mut Traced {
-                                inner: Chains::<false, false, false, true>::new(&x, &mut got_hash),
+                                inner: Chains::<false, false, false>::new(&x, &mut got_hash),
                                 seeds: lv,
                                 reads: &mut got_reads,
                                 inserts: &mut got_inserts,
@@ -1737,7 +1737,7 @@ struct MapFold {
     state: latest::MapState,
     hits: Vec<(u32, u32, u32, u64, u64)>,
     counts: (u64, u64),
-    out: (Vec<u64>, Vec<(u64, u32)>, Vec<u16>, u64),
+    out: (Vec<u64>, u64),
     extensions: u64,
 }
 
@@ -1887,7 +1887,7 @@ impl RegCover {
             }
         }
         self.rejected += f.counts.1;
-        self.extended += f.extensions + f.out.3;
+        self.extended += f.extensions + f.out.1;
         self.hits += f.hits.len() as u64;
         self.most_buckets = self.most_buckets.max(f.state.0.len());
         self.most_stash = self.most_stash.max(f.state.1.len());

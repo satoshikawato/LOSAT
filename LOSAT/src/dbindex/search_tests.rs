@@ -373,6 +373,127 @@ fn a_pass_divides_as_the_remainder() {
     }
 }
 
+/// The offsets of a list and the pass at which each is a root, by `OffsetIter`.
+fn roots_of_list(offsets: &[Word], first: u64, last: u64, min_offset: u64) -> Vec<(u64, Word)> {
+    let mut iter = OffsetIter {
+        curr: Some(0),
+        offset: 0,
+        more: Pass::new(first),
+        modulus: last,
+        boundary: false,
+        min_offset,
+    };
+    let mut roots = Vec::new();
+    while iter.more() {
+        let pass = iter.more.d;
+        if iter.next(offsets).unwrap() {
+            roots.push((pass, iter.offset));
+        }
+    }
+    roots
+}
+
+/// The same by NCBI's count: every pass from `first` down, each from the offset that ended the one
+/// before; a boundary code and the offset after it are roots at any pass.
+fn roots_by_counting(offsets: &[Word], first: u64, last: u64, min_offset: u64) -> Vec<(u64, Word)> {
+    let (mut roots, mut at, mut pass) = (Vec::new(), 1, first);
+    let mut after_code = false;
+    while pass != 0 && offsets[at] != 0 {
+        let offset = u64::from(offsets[at]);
+        let code = offset < min_offset;
+        if code || after_code || offset % pass == 0 {
+            roots.push((pass, offsets[at]));
+            after_code = code;
+            at += 1;
+        } else {
+            pass = if pass <= last { 0 } else { pass - 1 };
+        }
+    }
+    roots
+}
+
+/// The passes that `OffsetIter` leaves out give no root: its roots are those of NCBI's count.
+#[test]
+fn the_passes_left_out_give_no_root() {
+    // Multiples of many passes, of few and of none but 1 and themselves (4,099 and 65,537 are
+    // primes); boundary codes (below 64) at the start, in the middle, before a multiple and before an
+    // offset that the pass does not divide.
+    let lists: [&[Word]; 7] = [
+        &[0, 0],
+        &[0, 5040, 0],
+        &[0, 27_720, 5040, 7560, 720, 96, 65, 0],
+        &[0, 4099, 65_537, 131_074, 4096, 97, 0],
+        &[0, 9, 4099, 10_080, 17, 5040, 4098, 63, 101, 4097, 720, 0],
+        &[0, 1 << 20, 3 << 18, 1 << 16, 33, 1 << 16, 99_999, 128, 0],
+        &[0, 1_000_003, 999_999, 1_000_000, 64, 1, 64, 67, 0],
+    ];
+    let firsts = (1..=200).chain([255, 256, 257, 720, 1000, 1023, 4096, 4098, 4099, 5040, 9973]);
+    for first in firsts {
+        for last in [0, 1, 2, 4, 7, 60, 63, 64, 65, 66, 97, 720, 4099, 20_000] {
+            for offsets in lists {
+                assert_eq!(
+                    roots_of_list(offsets, first, last, 64),
+                    roots_by_counting(offsets, first, last, 64),
+                    "passes {first} to {last} of {offsets:?}"
+                );
+            }
+        }
+    }
+    // Every offset at every pass near it, to the first root or the end.
+    for offset in 64..700 {
+        for first in 65..720 {
+            for last in [1, 5, 80] {
+                assert_eq!(
+                    roots_of_list(&[0, offset, 0], first, last, 64),
+                    roots_by_counting(&[0, offset, 0], first, last, 64),
+                    "passes {first} to {last} of {offset}"
+                );
+            }
+        }
+    }
+}
+
+/// The search of a volume ends whatever its word size hint says, with the seeds of the intact index: a
+/// hint near 2^31 or 2^32 (NCBI's blastn counts from 659,903,832 passes down for each Nmer at the first of them), and
+/// one below the Nmer length less 1, whose first pass wraps to nearly 2^64 / `stride`.
+#[test]
+fn a_damaged_word_size_hint_does_not_hold_the_search() {
+    let mut options = small_options();
+    options.legacy = false;
+    options.stride = 3;
+    options.ws_hint = 16;
+    let s1 = test_letters(3000, 23);
+    let fasta = format!(">s1\n{s1}\n>s2\n{}\n", &s1[1000..1400]);
+    let (_dir, path) = test_volume("hint", &fasta, &options);
+    let intact = std::fs::read(&path).unwrap();
+    let query = blastna(&[&s1[900..1300], &s1[2000..2400]].concat());
+    let seeds = |hint: u32| {
+        let mut bytes = intact.clone();
+        bytes[0x18..0x1c].copy_from_slice(&hint.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        let volume = IndexVolume::open(&path).unwrap();
+        assert_eq!(volume.ws_hint, u64::from(hint));
+        let seeds = search(
+            &volume,
+            &query,
+            &[(0, 400), (400, 800)],
+            SearchOptions {
+                word_size: 16,
+                two_hits: 0,
+            },
+            &[],
+            &SearchPool::x_serial(),
+        )
+        .unwrap();
+        [0, 1].map(|subject| seeds.seeds(subject, 0).map(<[Seed]>::to_vec))
+    };
+    let expected = seeds(16);
+    assert!(expected.iter().all(Option::is_some));
+    for hint in [28, 1000, 1 << 20, 0x7600_0010, u32::MAX, 6, 0] {
+        assert_eq!(seeds(hint), expected, "hint {hint}");
+    }
+}
+
 /// `query_byte` packs four letters as NCBI's byte loops do one by one, and names the letters that
 /// are not bases: the first from the left (`extend_right`) and from the right (`extend_left`).
 #[test]

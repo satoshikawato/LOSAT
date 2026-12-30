@@ -8,6 +8,7 @@ use crate::common::{evalue_comp, GapEditOp};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::wording::{ENGINE_ERROR, QUERY_OPTIONS_ERROR};
 use anyhow::Result;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::config::NuclScoringSpec;
@@ -166,6 +167,8 @@ mod other_answer;
 // not run (line RG item D5b).
 #[path = "mb_index.rs"]
 mod mb_index;
+#[cfg(losat_fuzz)]
+pub(crate) use mb_index::exercise_tests::load_index;
 // The index files that the loader reads, which `-logfile` must not name (`report::log_inputs`,
 // line WQA D26).
 pub(crate) use mb_index::{index_volume_names, old_style_names, volume_super_header};
@@ -5661,7 +5664,7 @@ fn blastn_subject_scores(
 fn blastn_pairwise_report(
     report: &BlastnReportInputs<'_>,
     unsearched: Vec<bool>,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
 ) -> Result<(Vec<BlastnPairwiseQuery>, BlastnPairwiseReport)> {
     let context_karlin = report.context_karlin;
@@ -6117,9 +6120,9 @@ fn post_process_hits_and_write(
     query_lengths: &[usize],
     outputs: &mut ReportOutputs<'_>,
     verbose: bool,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     output_formats: &[BlastnOutputFormat],
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     timing: Option<&BlastnTiming>,
     report: &BlastnReportInputs<'_>,
@@ -6127,35 +6130,23 @@ fn post_process_hits_and_write(
     query_warnings: &[Posts],
     mut sam: Vec<Option<SamTarget<'_>>>,
 ) -> Result<()> {
+    // The HSPs of the lists, counted for the messages of `verbose` alone.
+    let total_hits = |hit_lists: &[Option<BlastnHitList>]| -> usize {
+        hit_lists
+            .iter()
+            .flatten()
+            .flat_map(|list| &list.hsplist_array)
+            .map(|list| list.hsps.len())
+            .sum()
+    };
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:183-187
     if verbose {
-        let total_hits: usize = hit_lists
-            .iter()
-            .filter_map(|list| list.as_ref())
-            .map(|list| {
-                list.hsplist_array
-                    .iter()
-                    .map(|l| l.hsps.len())
-                    .sum::<usize>()
-            })
-            .sum();
         crate::report::ostream::diag_line!(
             "[INFO] Received {} raw hits total, starting post-processing...",
-            total_hits
+            total_hits(&hit_lists)
         );
     }
     let chain_start = std::time::Instant::now();
-
-    let total_hits: usize = hit_lists
-        .iter()
-        .filter_map(|list| list.as_ref())
-        .map(|list| {
-            list.hsplist_array
-                .iter()
-                .map(|l| l.hsps.len())
-                .sum::<usize>()
-        })
-        .sum();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:877-893
     if let Some(timing) = timing {
@@ -6170,14 +6161,14 @@ fn post_process_hits_and_write(
             crate::report::ostream::diag_line!(
                 "[INFO] Post-processing done in {:.2}s, {} hits after filtering, writing output...",
                 post_elapsed.as_secs_f64(),
-                total_hits
+                total_hits(&hit_lists)
             );
         }
     } else if verbose {
         crate::report::ostream::diag_line!(
             "[INFO] Post-processing done in {:.2}s, {} hits after filtering, writing output...",
             chain_start.elapsed().as_secs_f64(),
-            total_hits
+            total_hits(&hit_lists)
         );
     }
     let write_start = std::time::Instant::now();
@@ -6812,8 +6803,8 @@ fn write_custom_tabular(
     spec: &crate::report::tabular::TabularSpec,
     report: &BlastnReportInputs<'_>,
     hit_lists: &[Option<BlastnHitList>],
-    query_ids: &[Arc<[u8]>],
-    query_titles: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
+    query_titles: &[Cow<'_, [u8]>],
     query_lengths: &[usize],
     subject_title: &[u8],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
@@ -13540,14 +13531,9 @@ fn write_reports_untimed(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:482-496
     // The query ID of the tabular formats is the title's first word, or the local ID
     // (`FastaRecord::shown_id`).
-    let query_ids: Vec<Arc<[u8]>> = query_records
-        .iter()
-        .map(|record| Arc::from(record.shown_id()))
-        .collect();
-    let query_titles: Vec<Arc<[u8]>> = query_records
-        .iter()
-        .map(|record| Arc::from(record.query_line().as_ref()))
-        .collect();
+    let query_ids: Vec<&[u8]> = query_records.iter().map(FastaRecord::shown_id).collect();
+    let query_titles: Vec<Cow<'_, [u8]>> =
+        query_records.iter().map(FastaRecord::query_line).collect();
     // `User specified sequence set (Input: PATH)` for a subject set, the `-db` value for a
     // database (`ShownSubjects`).
     let subject_title = &subjects.shown.name;

@@ -623,7 +623,8 @@ const HASH_SPEC: u8 = 2;
 /// of every range, or `Split` (`scan_na_with`). A hook that stops the walk before a segment stops
 /// the scan there (no batch to extend: each seed's steps ran when it was found), and the return
 /// value says where it stopped. Only a chunk in the strips stage's scope gets one
-/// (`x_pair_seed_na::scope`: a diagonal hash in one-hit mode), so no other form is compiled for it.
+/// (`x_pair_seed_na::scope`: a diagonal hash in one-hit mode), so without diagnostics no other form
+/// is compiled for it.
 pub(super) fn scan_na_lookup<H: ScanHook>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,

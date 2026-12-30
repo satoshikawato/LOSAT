@@ -437,6 +437,9 @@ pub(crate) fn x_scan_byte() -> XScanByte {
 pub(crate) fn x_mode(name: &str) -> XScanByte {
     let value = crate::utils::xswitch::value(name, 1..=3, 1);
     let avx2 = !matches!(value, Some(2 | 3)) && avx2_detected();
+    if probe() & 8 != 0 && value == Some(1) {
+        return XScanByte::On { avx2 };
+    }
     if value == Some(2) || (value.is_some() && avx2) {
         XScanByte::On { avx2 }
     } else if value.is_some() {
@@ -1224,6 +1227,15 @@ fn candidates<T: XCand>(
     for k in 0..words {
         index[k].write(((a[k] as u16) << 10 | (b[k] as u16) << 5 | c[k] as u16) & mask);
     }
+    #[cfg(target_arch = "aarch64")]
+    if probe() & 3 != 0 && size_of::<T>() == 2 {
+        let cand = unsafe { &mut *(cand as *mut _ as *mut [MaybeUninit<u16>; X_BLOCK]) };
+        return if probe() & 1 != 0 {
+            unsafe { list_mask_arm::<false>(written(index), presence, cand) }
+        } else {
+            unsafe { list_mask_arm::<true>(written(index), presence, cand) }
+        };
+    }
     // SAFETY: every entry of `index` was written above, masked with `mask`, which is `X_MASK`.
     // Every presence byte is 0 or 1: the scan's presence bytes are an `XPresence`'s (`XByteTable`,
     // made only by `XByteTable::new`), and the unit tests check theirs (`run_candidates`).
@@ -1335,7 +1347,6 @@ unsafe fn candidates_avx2<T: XCand, const MASK: bool>(
 // No NCBI counterpart: how many words `list_mask` takes at a time; NCBI tests one word at a time.
 /// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_mask` (the bits of a step's mask, the
 /// bytes of a row of `X_MASK_POS`; the block lister of `lookup::x_clut_scan` asserts it is 8).
-#[cfg(target_arch = "x86_64")]
 pub(crate) const X_LIST_STEP: usize = 8;
 
 // No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
@@ -1382,18 +1393,15 @@ fn opaque_bits(mut bits: usize) -> usize {
 /// (bit `j` = word `j` of the step), the positions of its set bits in ascending order, then zeros
 /// (`list_mask`; the block lister of the compressed tables, `lookup::x_clut_scan`); 2 KiB, on
 /// cache-line boundaries.
-#[cfg(target_arch = "x86_64")]
 #[repr(C, align(64))]
 pub(crate) struct MaskPositions(pub(crate) [[u8; X_LIST_STEP]; 1 << X_LIST_STEP]);
 
 /// EXPERIMENT (LOSAT_X_LISTSTEP, LOSAT_X_CLUTBLOCK): `MaskPositions`, made when the crate is
 /// compiled.
-#[cfg(target_arch = "x86_64")]
 pub(crate) static X_MASK_POS: MaskPositions = MaskPositions(mask_positions());
 
 // No NCBI counterpart: builds `X_MASK_POS` when the crate is compiled.
 /// The positions of the set bits of each eight-bit mask, ascending, then zeros.
-#[cfg(target_arch = "x86_64")]
 const fn mask_positions() -> [[u8; X_LIST_STEP]; 1 << X_LIST_STEP] {
     let mut table = [[0u8; X_LIST_STEP]; 1 << X_LIST_STEP];
     let mut mask = 0;
@@ -1980,6 +1988,18 @@ unsafe fn write_cell<const AVX2: bool>(
     if AVX2 {
         return write_cell_avx2(d, cell, s_off);
     }
+    #[cfg(target_arch = "aarch64")]
+    if probe() & 4 != 0 {
+        use std::arch::aarch64::*;
+        let c = vld1q_u32(cell.cast::<u32>()); // num_used e0 e1 e2
+        let q = vextq_u32::<1>(c, c); // e0 e1 e2 num_used
+        let s = vdupq_n_u32(s_off);
+        vst1q_u32_x2(
+            d.cast::<u32>(),
+            uint32x4x2_t(vzip1q_u32(q, s), vzip2q_u32(q, s)),
+        );
+        return;
+    }
     let d = d.cast::<u64>();
     for j in 0..AA_HITS_PER_CELL {
         d.add(j)
@@ -2010,6 +2030,36 @@ unsafe fn write_chain<const AVX2: bool, const RUN: bool>(
     #[cfg(target_arch = "x86_64")]
     if AVX2 {
         return write_chain_avx2::<RUN>(table, d, cell, numhits, s_off);
+    }
+    #[cfg(target_arch = "aarch64")]
+    if probe() & 16 != 0 {
+        use std::arch::aarch64::*;
+        let cursor = (*cell).cursor();
+        let src = table.overflow.add(cursor).cast::<u32>();
+        let s = vdupq_n_u32(s_off);
+        let d = d.cast::<u32>();
+        if cursor + X_CHAIN_RUN <= table.overflow_len {
+            let mut j = 0;
+            while j < X_CHAIN_RUN {
+                let q = vld1q_u32_x2(src.add(j));
+                vst2q_u32(d.add(2 * j), uint32x4x2_t(q.0, s));
+                vst2q_u32(d.add(2 * j + 8), uint32x4x2_t(q.1, s));
+                j += 8;
+            }
+            while j < numhits {
+                if cursor + j + 4 > table.overflow_len {
+                    for i in j..numhits {
+                        d.cast::<u64>()
+                            .add(i)
+                            .write_unaligned(pair_bits(*src.add(i), s_off));
+                    }
+                    break;
+                }
+                vst2q_u32(d.add(2 * j), uint32x4x2_t(vld1q_u32(src.add(j)), s));
+                j += 4;
+            }
+            return;
+        }
     }
     let d = d.cast::<u64>();
     let cursor = (*cell).cursor();
@@ -2141,6 +2191,67 @@ unsafe fn write_chain_avx2<const RUN: bool>(
         };
         j += 1;
     }
+}
+
+/// PROBE: bits of LOSAT_PROBE_F.
+#[inline(always)]
+fn probe() -> u32 {
+    static F: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        std::env::var("LOSAT_PROBE_F")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+#[cfg(target_arch = "aarch64")]
+static X_MASK_COUNT: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = (i as u32).count_ones() as u8;
+        i += 1;
+    }
+    t
+};
+
+#[cfg(target_arch = "aarch64")]
+#[inline(never)]
+unsafe fn list_mask_arm<const CNT: bool>(
+    index: &[u16],
+    presence: &[u8; X_MASK + 1],
+    cand: &mut [MaybeUninit<u16>; X_BLOCK],
+) -> usize {
+    use std::arch::aarch64::*;
+    let start = cand.as_mut_ptr().cast::<u16>();
+    let mut out = start;
+    let p = presence.as_ptr();
+    let at = X_MASK_POS.0.as_ptr();
+    let (steps, rest) = index.as_chunks::<X_LIST_STEP>();
+    let mut lanes = vdupq_n_u16(0);
+    let on = vdupq_n_u16(X_LIST_STEP as u16);
+    for w in steps {
+        let b = w.map(|ix| *p.add(ix as usize) as usize);
+        let low = (b[0] + 2 * b[1]) + 4 * (b[2] + 2 * b[3]);
+        let high = (b[4] + 2 * b[5]) + 4 * (b[6] + 2 * b[7]);
+        let mask = low + 16 * high;
+        vst1q_u16(out, vaddw_u8(lanes, vld1_u8(at.add(mask).cast())));
+        out = out.add(if CNT {
+            mask.count_ones() as usize
+        } else {
+            *X_MASK_COUNT.get_unchecked(mask) as usize
+        });
+        lanes = vaddq_u16(lanes, on);
+    }
+    let mut k = steps.len() * X_LIST_STEP;
+    for &ix in rest {
+        let bit = *p.add(ix as usize) as usize;
+        out.write(k as u16);
+        out = out.add(bit);
+        k += 1;
+    }
+    out.offset_from_unsigned(start)
 }
 
 #[cfg(test)]

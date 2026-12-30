@@ -120,8 +120,8 @@ impl RunSetup {
             },
         };
         // An ungapped search's `-matrix` that NCBI's tables do not have is looked for as a file when
-        // NCBI sets up a query batch (`ApplicationSettings::matrix_file`): the first batch is refused
-        // then (`query_setup::matrix_error_message`), and a run without a batch reads no file.
+        // NCBI sets up a query batch (`ApplicationSettings::matrix_file`): each batch reads the file
+        // then (`query_setup::prepare_unit_queries`), and a run without a batch reads none.
         if let Ok(options) = &mut resolution {
             options.find_matrix_file(&settings.matrix_search)?;
         }

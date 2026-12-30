@@ -1383,7 +1383,8 @@ rule.
 2. **NCBI gives a deterministic result, even one that looks wrong:** LOSAT reproduces it
    byte for byte. This is not an exception. The maintainer may keep an explicit rejection
    instead for a setting without a practical use whose reproduction is costly (version
-   1.1: the two items so marked below).
+   1.1: the two items so marked below). (Since 2026-12-30 not where the result is a bug of
+   NCBI: `PD-LOSAT-NCBI-DEFECTS #2555`.)
 3. **NCBI fails, and no valid result can be defined or checked:** an explicit rejection
    ("... is not supported by LOSAT's BLASTN"). This is not an exception.
 4. **NCBI accepts an input deterministically that LOSAT rejected:** LOSAT ports it.

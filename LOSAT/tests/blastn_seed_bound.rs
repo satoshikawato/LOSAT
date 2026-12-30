@@ -23,8 +23,8 @@
 //!   sequences each have cutoffs of their own;
 //! - at four threads, a database whose sequences the workers search without the history of the
 //!   one-thread diagonal hash (`src/algorithm/blastn/blast_engine/diag_spec.rs`), so that the
-//!   hand-over scans some of them a second time: against one thread as well, whose decisions the
-//!   check of the rejected seeds' inserts has to give.
+//!   hand-over scans some of them a second time, and one of them is searched again: against one
+//!   thread as well, whose decisions the check of the rejected seeds' inserts has to give.
 //!
 //! Under `LOSAT_X_STATS` the searches print the seeds that the bound rejected (`[X_STATS]
 //! BNSEEDBOUND rejected=N`): none with it at `0`, and the same number, more than none, whichever way
@@ -447,16 +447,46 @@ fn calls(stderr: &str, stage: &str) -> u64 {
     counts.sum()
 }
 
-/// A database of four sequences, each longer than the one before, at four threads. The workers
-/// search all but the first without the history of the one-thread diagonal hash, and a longer
-/// sequence makes more cells in a bucket than the sequences before it left there, so its hand-over
-/// scans it a second time (`[X_STATS] DIAGSPEC second_scans=N`). The inserts of the seeds that the
-/// bound rejects are part of what is checked: the report, and the ungapped extensions of
-/// `LOSAT_TIMING`, from which a hand-over takes back what does not stand, are one thread's, with
-/// the bound asked either way.
+/// The search of the database `db` at four threads, whose workers search all sequences but the first
+/// without the history of the one-thread diagonal hash: `check_on`, and against one thread the
+/// report and the ungapped extensions of `LOSAT_TIMING`, from which a hand-over takes back what does
+/// not stand, with the bound asked either way. The hand-over scans a sequence a second time
+/// (`[X_STATS] DIAGSPEC second_scans=N again=N`), and with `again` searches one again, as a decision
+/// of the second scan was not one thread's. The inserts of the seeds that the bound rejects are part
+/// of what it checks.
+fn check_history(query: &Path, db: &Path, by: By, again: bool) {
+    const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
+    let target = ("-db", db);
+    let args = ["-task", "blastn-short", "-evalue", "10"];
+    check_on(query, target, &args, &[4], by);
+
+    let one_thread = blastn(query, target, &args, 1, &[TIMING]);
+    let extended = calls(&one_thread.1, "ungapped_extend");
+    assert!(extended > 0, "{}", one_thread.1);
+    for switches in [&[][..], &[FLANKS_OFF]] {
+        let timed = blastn(query, target, &args, 4, &[switches, &[TIMING]].concat());
+        assert!(timed.0 == one_thread.0, "{switches:?}: one thread's report");
+        assert_eq!(
+            calls(&timed.1, "ungapped_extend"),
+            extended,
+            "{switches:?}: the ungapped extensions of four threads and of one"
+        );
+        let stats = blastn(query, target, &args, 4, &[switches, &[STATS]].concat()).1;
+        assert!(rejected(&stats) > Some(0), "{switches:?}: {stats}");
+        let (_, searched_again) = stats
+            .lines()
+            .find_map(|line| line.strip_prefix("[X_STATS] DIAGSPEC second_scans="))
+            .and_then(|counts| counts.split_once(" again="))
+            .unwrap_or_else(|| panic!("{switches:?}: no second scan: {stats}"));
+        assert_eq!(searched_again != "0", again, "{switches:?}: {stats}");
+    }
+}
+
+/// Four sequences, each longer than the one before: a longer sequence makes more cells in a bucket
+/// than the sequences before it left there, so it is scanned a second time, and every decision
+/// turns out to be one thread's.
 #[test]
 fn database_sequences_scanned_a_second_time_give_the_same_search() {
-    const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
     let letters = subject_letters();
     let mut text = String::new();
     let mut start = 0;
@@ -466,26 +496,20 @@ fn database_sequences_scanned_a_second_time_give_the_same_search() {
         start += length;
     }
     let db = make_database(&write_file("history_db.fa", &text), "history_db");
-    let target = ("-db", db.as_path());
-    let args = ["-task", "blastn-short", "-evalue", "10"];
-    check_on(queries(), target, &args, &[4], By::Both);
+    check_history(queries(), &db, By::Both, false);
+}
 
-    let one_thread = blastn(queries(), target, &args, 1, &[TIMING]);
-    let extended = calls(&one_thread.1, "ungapped_extend");
-    assert!(extended > 0, "{}", one_thread.1);
-    for switches in [&[][..], &[FLANKS_OFF]] {
-        let timed = blastn(queries(), target, &args, 4, &[switches, &[TIMING]].concat());
-        assert!(timed.0 == one_thread.0, "{switches:?}: one thread's report");
-        assert_eq!(
-            calls(&timed.1, "ungapped_extend"),
-            extended,
-            "{switches:?}: the ungapped extensions of four threads and of one"
-        );
-        let stats = blastn(queries(), target, &args, 4, &[switches, &[STATS]].concat()).1;
-        assert!(rejected(&stats) > Some(0), "{switches:?}: {stats}");
-        let second_scans = stats
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_STATS] DIAGSPEC second_scans="));
-        assert!(second_scans.is_some(), "{switches:?}: {stats}");
-    }
+/// The hit-dense queries and sequences of `tests/blastn_diag_history.rs`: the second sequence's
+/// decisions are not one thread's, so it is searched again.
+#[test]
+fn a_database_sequence_searched_again_gives_the_same_search() {
+    let dense = |name: &str| {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/diag_history")
+            .join(name);
+        std::fs::read_to_string(file).expect("fixture")
+    };
+    let query = write_file("dense_query.fa", &dense("query.fa"));
+    let db = make_database(&write_file("dense_db.fa", &dense("db.fa")), "dense_db");
+    check_history(&query, &db, By::Batch, true);
 }

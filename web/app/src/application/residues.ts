@@ -8,6 +8,7 @@ import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } f
 import { notInSessionFile, searchedProgram, type RunRecord, type RunSnapshot } from '../domain/run';
 import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
+import { untilAborted } from './until-aborted';
 
 /**
  * The Data worker is given readings of inputs together up to this many bytes, so that one reading at most is copied beyond
@@ -217,25 +218,6 @@ async function* inputReadings(
       bytes: start === 0 && end === bytes.length ? whole(bytes) : (bytes.subarray(start, end) as Uint8Array<ArrayBuffer>),
       records: records.map((record, i) => ({ record, length: wanted[i]!.length, intervals: wanted[i]!.intervals })),
     };
-  }
-}
-
-/**
- * What `call` of the store answers, unless `signal` is aborted first: then it rejects at once with the signal's reason,
- * since the Data worker may answer much later, and the answer of the call is ignored.
- */
-export async function untilAborted<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (signal === undefined) return call;
-  let abort!: () => void;
-  const aborted = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason as Error);
-    if (signal.aborted) abort();
-    else signal.addEventListener('abort', abort, { once: true });
-  });
-  try {
-    return await Promise.race([aborted, call]);
-  } finally {
-    signal.removeEventListener('abort', abort);
   }
 }
 

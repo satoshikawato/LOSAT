@@ -10,9 +10,9 @@ import type { Compression } from '../ports/compression';
 import type { DataGateway } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import type { Coordinator } from './coordinator';
-import { untilAborted } from './residues';
 import { isToolRun } from './run-kept';
 import { named } from './search-settings';
+import { untilAborted } from './until-aborted';
 import type { SessionFileWork, SessionMessage, SessionProgress } from './session-file';
 
 export interface SessionFileDeps {

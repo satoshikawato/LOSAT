@@ -2,8 +2,8 @@
 // file, and those of a file added to it. This module is their part in the page's first code: the state for the screen, the
 // start and Cancel. The rest loads when one of them starts (application/session-file-work.ts).
 import { failureText } from 'losat/domain';
-import { untilAborted } from './residues';
 import { Store } from './store';
+import { untilAborted } from './until-aborted';
 
 export interface SessionMessage {
   /** `partial`: it was done, and `without` says what the file does not have. `error`: nothing was saved or opened. */

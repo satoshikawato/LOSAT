@@ -610,8 +610,8 @@ impl<'a> RecordNames<'a> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:533-543
     /// The id of the record in NCBI's warnings (`report::query_warnings::warning_query_id`): that
-    /// of its Seq-loc (`queries.GetSeqId(index)`; `seq_loc`), whatever record NCBI's scope finds
-    /// for it, whose title the warning shows (`queries.GetTitle(index)`).
+    /// of its Seq-loc (`seq_loc`), whatever record NCBI's scope finds for it, whose title the
+    /// warning shows.
     pub fn warning_id(self) -> &'a [u8] {
         match self.seq_loc {
             Some(ids) => &ids.warning_id,

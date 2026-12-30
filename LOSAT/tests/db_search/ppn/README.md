@@ -43,3 +43,11 @@ NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in ev
 `emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
 share the GenBank tree); a record 3 repeats the first earlier record with its handle. Each record is in one
 query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope holds one batch).
+- Added 2026-12-30: `embthenname` (`qn_embthenname.fna`) `emb|CP000001.1|` (128 letters), `gb|CP000001.1|NAMEY` (457
+  letters), and its `-subject` record `sn_embthenname.fna` (found by line RG-F3).
+- Added 2026-12-30, the three cases where NCBI BLAST+ searches the second query in the first one's letters and LOSAT in its
+  own (`PD-LOSAT-NCBI-DEFECTS #2558`); the row of each is compared with NCBI's run of a near input: `dust` (`qn_dust.fna`)
+  the letters of `names`, the first record with 60 `A` at its end, near: one query a batch; `untitled` (`qp_untitled.faa`)
+  `gb|X.1|KCNA` without a title, `gb|X.1|`, near: `untitlednames`, whose second record is `gb|X.1|KCNB`; `names` with one
+  query a batch and the subject `gb|X.1|KCNB` of `sp_keptfind.faa` (the letters of `KCW91010.1`, after `s_kcb9`), near:
+  `keptnear` (`qp_keptnear.faa`), whose first record is `gb|KCW99998.1|KCNA`.

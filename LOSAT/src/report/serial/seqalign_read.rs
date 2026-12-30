@@ -1604,28 +1604,26 @@ fn read_scores_of<const TABLE: bool>(
             }
             .into());
         };
-        let ("str", name) = id.choice() else {
+        let Some(name) = id.variant(member::object_id::STR) else {
             continue;
         };
         named = true;
         let value = score.field(member::score::VALUE);
-        let int = || match value.choice() {
-            ("int", n) => Ok(n.int()),
-            (current, _) => Err(ReadStop::Stop(Stop::InvalidSelection {
+        let not_selected = |required| {
+            ReadStop::Stop(Stop::InvalidSelection {
                 module: "NCBI-Seqalign",
                 type_name: "Score.value",
-                required: "int",
-                current,
-            })),
+                required,
+                current: value.choice().0,
+            })
         };
-        let real = || match value.choice() {
-            ("real", x) => Ok(x.real()),
-            (current, _) => Err(ReadStop::Stop(Stop::InvalidSelection {
-                module: "NCBI-Seqalign",
-                type_name: "Score.value",
-                required: "real",
-                current,
-            })),
+        let int = || match value.variant(member::score::value::INT) {
+            Some(n) => Ok(n.int()),
+            None => Err(not_selected("int")),
+        };
+        let real = || match value.variant(member::score::value::REAL) {
+            Some(x) => Ok(x.real()),
+            None => Err(not_selected("real")),
         };
         match name.str() {
             b"score" => scores.score = int()?,

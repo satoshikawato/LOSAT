@@ -20,9 +20,12 @@ use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::{Bioseq, Request};
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
+use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
+use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{iter_set, PairDenseg, ReadAlign};
 use crate::report::tabular_seqalign::{pair_denseg, row_extent, GeneticCodes, RowLetters};
+use crate::seqdb::SeqType;
 use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::relation::{weak_match_holds_with, NameBlockers};
 use crate::seqid::ParsedSeqId;
@@ -33,6 +36,8 @@ use crate::seqid::ParsedSeqId;
 struct Records<'r> {
     first: FxHashMap<&'r ParsedSeqId, usize>,
     unlike: FxHashMap<&'r ParsedSeqId, Vec<usize>>,
+    /// The places whose record has an id that another place holds too.
+    repeated: FxHashSet<usize>,
 }
 
 fn equal(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
@@ -49,7 +54,11 @@ impl<'r> Records<'r> {
             for id in bioseq.ids() {
                 let first = *records.first.entry(id).or_insert(at);
                 let held = |at: usize| get(at).is_some_and(|held| equal(held, bioseq));
-                if first == at || held(first) {
+                if first == at {
+                    continue;
+                }
+                records.repeated.extend([first, at]);
+                if held(first) {
                     continue;
                 }
                 let holders = records.unlike.entry(id).or_insert_with(|| vec![first]);
@@ -120,6 +129,13 @@ impl<'r> OwnRecords<'r> {
             Some(at) => Ok(Some(at)),
             None => self.no_exact(id).map(|()| None),
         }
+    }
+
+    /// The records with the queries `queries` in place of those held.
+    fn with_queries(mut self, queries: Vec<Option<Bioseq<'r>>>) -> Self {
+        self.by_query = Records::new(queries.len(), |at| queries[at]);
+        self.queries = queries;
+        self
     }
 
     /// The record of the hit's subject `id`; `None` where no record matches it. A `-subject` record
@@ -253,7 +269,10 @@ pub(super) fn lost(id: &ParsedSeqId) -> anyhow::Error {
     Refusal::LostSequence(String::from_utf8_lossy(&text).into_owned()).into()
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:405-468
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1088
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-69
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:148-168, 187-211, 231-246
+// (NCBI's archive writer and formatter look each sequence up by its id alone.)
 /// Which subject ids of an object without a database are of one hit. Before its first byte, a hit
 /// whose record under a shared id is not the sequence aligned is refused: the identical letters of
 /// the two records along the Seq-align are not the archive's count (`num_ident`). A letter that a
@@ -269,21 +288,36 @@ pub(super) fn prove(
     let (ungapped, codes) = (!inputs.formatter.gapped, genetic_codes(inputs.options));
     let nucleotide_query = inputs.options.program.query_is_nucleotide();
     let subjects = request.subject.bioseqs();
-    let mut queries: Vec<Option<Bioseq<'_>>> =
+    let queries: Vec<Option<Bioseq<'_>>> =
         request.queries.bioseqs().into_iter().map(Some).collect();
-    let mut located = false;
-    if queries.is_empty() {
-        let records = OwnRecords::new(Vec::new(), subjects.clone(), first_object);
+    let mut records = OwnRecords::new(queries, subjects, first_object);
+    // The places of the locations' records, and whether each location's is its query.
+    let mut places: Vec<Option<usize>> = Vec::new();
+    let mut whole = false;
+    if records.queries.is_empty() {
         for loc in request.queries.seq_locs() {
-            located = true;
-            let at = match super::tabular::location_id(&loc) {
+            places.push(match super::tabular::location_id(&loc) {
                 Some(id) => records.located(id)?,
                 None => None,
-            };
-            queries.push(at.map(|at| subjects[at]));
+            });
         }
+        let queries = places.iter().map(|at| at.map(|at| records.subjects[at]));
+        let queries = queries.collect();
+        records = records.with_queries(queries);
+        whole = whole_queries(sets, request, |q, length, set| {
+            let Some(at) = places[q].filter(|at| !records.by_subject.repeated.contains(at)) else {
+                return false;
+            };
+            let own = |align: &ReadAlign<'_>| match align.seq_id(1).map(|id| records.subject(id)) {
+                Ok(Ok(Some(Own::Query(own)))) => places[own] == Some(at),
+                _ => false,
+            };
+            records.subjects[at].length() == Some(length)
+                && iter_set(&alignments[set], false)
+                    .any(|align| is_whole(&align, length) && own(&align))
+        });
     }
-    let records = OwnRecords::new(queries, subjects, first_object);
+    let located = !places.is_empty();
     // The maps read last: the rows of a query and a hit read the same two.
     let mut maps: [Option<(usize, SeqMap<'_>)>; 2] = [None, None];
     for (q, set) in sets.iter().enumerate() {
@@ -297,7 +331,19 @@ pub(super) fn prove(
             if nucleotide_query && bioseq_aa(query) {
                 return Err(lost(align.seq_id(0).unwrap_or(id)));
             }
-            if !records.shared(q, located, id, own) {
+            // Each query is its record: another sequence stands only under the ids of a query, and
+            // the letters that such a record shares with it are the subject's too.
+            let alone = |at: usize| !records.by_subject.repeated.contains(&at);
+            let proven = whole
+                && match own {
+                    Own::Subject(at) => alone(at),
+                    Own::Query(at) => {
+                        let length = records.queries[at].and_then(Bioseq::length);
+                        places[at].is_some_and(alone)
+                            && length.is_some_and(|length| subject_within(&align, length))
+                    }
+                };
+            if proven || !records.shared(q, located, id, own) {
                 continue;
             }
             let Ok(count) = align.scores().map(|scores| scores.num_ident) else {
@@ -319,6 +365,50 @@ pub(super) fn prove(
     Ok(HitIds::of(&records, alignments))
 }
 
+/// Whether each query location of `sets` with Seq-aligns begins at its query's first letter and
+/// holds for `proven` (its place, its length, its set).
+fn whole_queries(
+    sets: &[Range<usize>],
+    request: &Request,
+    mut proven: impl FnMut(usize, i64, Range<usize>) -> bool,
+) -> bool {
+    let mut locs = request.queries.seq_locs();
+    sets.iter().enumerate().all(|(q, set)| {
+        let length = locs.next().and_then(|loc| match loc.choice() {
+            ("int", int) if int.field(member::seq_interval::FROM).int() == 0 => {
+                Some(int.field(member::seq_interval::TO).int() + 1)
+            }
+            _ => None,
+        });
+        set.is_empty() || length.is_some_and(|length| proven(q, length, set.clone()))
+    })
+}
+
+/// Whether `align` pairs a whole query of `length` letters with the first letters of its subject,
+/// all identical by the archive's count: the subject begins with the query.
+fn is_whole(align: &ReadAlign<'_>, length: i64) -> bool {
+    align
+        .scores()
+        .is_ok_and(|scores| scores.num_ident == length)
+        && align.pair_dense_seg().is_ok_and(|pair| {
+            pair.numseg() == 1
+                && [pair.start(0), pair.start(1)] == [0, 0]
+                && pair.widths == [1; 2]
+                && !pair.strands.contains(&Strand::Minus)
+        })
+}
+
+/// Whether the subject's row of `align` lies within a record of `length` letters.
+fn subject_within(align: &ReadAlign<'_>, length: i64) -> bool {
+    align.pair_dense_seg().is_ok_and(|pair| {
+        let lens = pair.lens().iter().enumerate();
+        pair.widths == [1; 2]
+            && lens
+                .filter(|&(segment, _)| pair.has_letters(2 * segment + 1))
+                .all(|(segment, &len)| pair.start(2 * segment + 1) + i64::from(len) <= length)
+    })
+}
+
 /// [`HitIds`] of an object without a database for the formats that show no sequence.
 pub(super) fn hit_ids(request: &Request, alignments: &[V<'_>], first_object: bool) -> HitIds {
     let queries = request.queries.bioseqs().into_iter().map(Some).collect();
@@ -326,7 +416,7 @@ pub(super) fn hit_ids(request: &Request, alignments: &[V<'_>], first_object: boo
     HitIds::of(&records, alignments)
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:187-221
 /// [`prove`] for the queries that are locations in an object with a database: NCBI's formatter
 /// takes the database's record of a location's id as the query, also where the query was another
 /// sequence. The lookups are the report's own, in its order, on a copy of the run's loaders (the
@@ -337,6 +427,9 @@ pub(super) fn prove_located(
     sets: &[Range<usize>],
     alignments: &[V<'_>],
 ) -> Result<()> {
+    if database_whole(inputs, request, sets, alignments) {
+        return Ok(());
+    }
     let loaders = inputs.loaders.clone();
     let inputs = &ObjectInputs {
         loaders: &loaders,
@@ -402,6 +495,55 @@ pub(super) fn prove_located(
     Ok(())
 }
 
+/// Whether each query location is the database's one sequence of its id: a hit on that sequence is
+/// the whole query ([`is_whole`]) and the sequence no longer. The prefetch has then loaded it
+/// before the report looks the id up, which finds it by the id itself; the loads of the archive's
+/// earlier objects hold no other sequence of the id, as the database has none.
+fn database_whole(
+    inputs: &ObjectInputs<'_>,
+    request: &Request,
+    sets: &[Range<usize>],
+    alignments: &[V<'_>],
+) -> bool {
+    let Some((_, db)) = inputs.database else {
+        return false;
+    };
+    let limit = crate::blastinput::app::prefetch_seqs_limit();
+    if !limit.is_ok_and(|limit| prefetches(limit, sets)) {
+        return false;
+    }
+    let Ok(lookup) = db.seqid_lookup() else {
+        return false;
+    };
+    let only = |id: &ParsedSeqId| match lookup.seqid_to_oids(id, true).as_deref() {
+        Ok(&[oid]) => Some(oid),
+        _ => None,
+    };
+    let length_of = |oid: u32| {
+        let ordinal = db.ordinal_of(oid);
+        match db.seqtype() {
+            SeqType::Protein => db.protein_length(ordinal).ok().map(i64::from),
+            _ => db.nucleotide_length_i64(ordinal).ok(),
+        }
+    };
+    let locs: Vec<V<'_>> = request.queries.seq_locs().collect();
+    whole_queries(sets, request, |q, length, set| {
+        let Some(query) = super::tabular::location_id(&locs[q]) else {
+            return false;
+        };
+        let Some(oid) = only(query) else {
+            return false;
+        };
+        length_of(oid) == Some(length)
+            && iter_set(&alignments[set], false).any(|align| {
+                is_whole(&align, length)
+                    && align
+                        .seq_id(1)
+                        .is_ok_and(|id| id == query || only(id) == Some(oid))
+            })
+    })
+}
+
 /// The least and the most identical letters of the records `bioseqs` along `align`; `None` where
 /// they do not read.
 fn identical<'r>(
@@ -461,21 +603,41 @@ fn letters_alike(
     if one.len() != other.len() {
         return None;
     }
-    let plain: &[u8] = match nucleotide == [true; 2] && pair.widths == [1; 2] {
-        true => b"ACGT",
-        false => b"ACDEFGHIKLMNPQRSTVWY",
+    let kinds = match nucleotide == [true; 2] && pair.widths == [1; 2] {
+        true => &NUCLEOTIDE_KINDS,
+        false => &PROTEIN_KINDS,
     };
     let (mut low, mut high) = (0, 0);
-    for (a, b) in one.iter().zip(&other) {
-        let gap = |letter: u8| !letter.is_ascii_alphabetic() && letter != b'*';
-        if gap(*a) || gap(*b) {
-            continue;
-        }
-        let sure = plain.contains(a) && plain.contains(b);
-        low += i64::from(sure && a == b);
-        high += i64::from(!sure || a == b);
+    for (&a, &b) in one.iter().zip(&other) {
+        let kind = kinds[usize::from(a)] & kinds[usize::from(b)];
+        let same = u8::from(a == b);
+        low += i64::from(kind >> 1 & same);
+        high += i64::from(kind & (!(kind >> 1) | same) & 1);
     }
     Some((low, high))
+}
+
+/// What a letter of a row can count: 0 a gap, 1 a letter that a search may replace or that is
+/// ambiguous, 3 one that is itself.
+static NUCLEOTIDE_KINDS: [u8; 256] = letter_kinds(b"ACGT");
+static PROTEIN_KINDS: [u8; 256] = letter_kinds(b"ACDEFGHIKLMNPQRSTVWY");
+
+const fn letter_kinds(plain: &[u8]) -> [u8; 256] {
+    let mut kinds = [0; 256];
+    kinds[b'*' as usize] = 1;
+    let mut letter = 0;
+    while letter < 128 {
+        if (letter as u8).is_ascii_alphabetic() {
+            kinds[letter] = 1;
+        }
+        letter += 1;
+    }
+    let mut at = 0;
+    while at < plain.len() {
+        kinds[plain[at] as usize] = 3;
+        at += 1;
+    }
+    kinds
 }
 
 #[cfg(test)]

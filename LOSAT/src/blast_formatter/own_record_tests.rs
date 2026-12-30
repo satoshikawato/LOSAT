@@ -174,8 +174,14 @@ fn a_location_whose_database_record_was_not_aligned_is_refused() {
         let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
         (status, out.len(), String::from_utf8(err).unwrap())
     };
+    // The first hit is the whole query, 400 letters: with its count the record is the query, and no
+    // other count is read.
+    let (before, count) = text.split_at(text.find("num_ident").unwrap());
+    let first = before.to_owned() + &count.replacen("value int 400", "value int 399", 1);
     let other = text.replacen("value int 390", "value int 389", 1);
-    assert_ne!(text, other);
+    assert!(text != first && text != other);
+    assert_eq!(run(&text, "6"), run(&other, "6"));
+    let other = first;
     for format in ["0", "5", "6 qseqid", "11", "15", "17", "18"] {
         let (status, written, err) = run(&text, format);
         assert!(status == 0 && written > 0, "{format}: {err}");

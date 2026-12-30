@@ -1099,7 +1099,7 @@ fn sparse_affine_greedy_matches_dense_across_ordinary_gap_costs() {
 
                 assert_eq!(
                     (score_s, q_s, s_s, fence_s, seed_s.start_q, seed_s.start_s, seed_s.match_length),
-                    (score_d, q_d, s_d, fence_d, seed_d.start_q, seed_d.start_s, seed_d.match_length),
+                    (i64::from(score_d), q_d, s_d, fence_d, seed_d.start_q, seed_d.start_s, seed_d.match_length),
                     "dense vs sparse mismatch case={case} rev={reverse} tb={traceback} scoring={:?}",
                     (reward, mismatch, gap_open, gap_extend, xdrop)
                 );

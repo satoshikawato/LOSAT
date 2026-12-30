@@ -305,10 +305,11 @@ pub struct Batches<'a> {
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
 /// iterator: the batches before it stand, as the reports that the command line has written by
-/// then do. Where a PSSM save of psiblast's run failed after the batch that made it (a file
-/// whose write fails only at the run's end, `-out_ascii_pssm` on a full device), the last batch is
-/// followed by that error (`Error::Search`, `BLAST failed to write output`), as the command line
-/// ends such a run with exit status 6 after its reports. A batch in which the run ends with exit status 0 and no message (a database header
+/// then do. Where a PSSM save of psiblast's run failed and the command line's run goes on (an
+/// `-out_ascii_pssm` file that does not open or write, an `-out_pssm` file that fails only at its
+/// close), the batches go on too, and the last is followed by that error (`Error::Search`, `BLAST
+/// failed to write output`), as the command line ends such a run with exit status 6 after its
+/// reports. A batch in which the run ends with exit status 0 and no message (a database header
 /// record that ends before NCBI's read enters its elements, which NCBI's search programs take as
 /// the end of the run) is the last: it has no HSPs and carries its diagnostics (with the first
 /// batch, the run's own), what the command line writes to its standard error up to that end. A
@@ -437,7 +438,7 @@ pub fn run_batches_written<'a>(
         start,
         start_messages,
         dry_run: false,
-        pssm_versions: Default::default(),
+        pssm_versions: crate::algorithm::psiblast::pssm::PssmVersions::of_batches(),
         failed_diagnostics: Vec::new(),
         failed_query_messages: Vec::new(),
     })

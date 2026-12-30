@@ -107,6 +107,8 @@ impl StackKeyBuf {
 trait KeySink {
     fn push(&mut self, byte: u8);
     fn extend_from_slice(&mut self, bytes: &[u8]);
+    /// The bytes written so far.
+    fn written(&mut self) -> &mut [u8];
 }
 
 impl KeySink for Vec<u8> {
@@ -118,6 +120,11 @@ impl KeySink for Vec<u8> {
     #[inline]
     fn extend_from_slice(&mut self, bytes: &[u8]) {
         Vec::extend_from_slice(self, bytes);
+    }
+
+    #[inline]
+    fn written(&mut self) -> &mut [u8] {
+        self
     }
 }
 
@@ -153,6 +160,14 @@ impl KeySink for StackKeyBuf {
                 *self = Self::Heap(vec);
             }
             Self::Heap(vec) => vec.extend_from_slice(bytes),
+        }
+    }
+
+    #[inline]
+    fn written(&mut self) -> &mut [u8] {
+        match self {
+            Self::Stack { buf, len } => &mut buf[..*len],
+            Self::Heap(vec) => vec,
         }
     }
 }
@@ -1047,10 +1062,10 @@ fn push_bytes(key: &mut impl KeySink, bytes: &[u8]) {
 
 /// `push_bytes` of the bytes in lower case (ASCII).
 fn push_lower(key: &mut impl KeySink, bytes: &[u8]) {
-    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    for &byte in bytes {
-        key.push(byte.to_ascii_lowercase());
-    }
+    push_bytes(key, bytes);
+    let written = key.written();
+    let from = written.len() - bytes.len();
+    written[from..].make_ascii_lowercase();
 }
 
 /// `push_opt_bytes` of the bytes in lower case (ASCII).

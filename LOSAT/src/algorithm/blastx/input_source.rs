@@ -281,21 +281,25 @@ impl QueryStreamSettings {
         }
     }
 
-    /// A stream of the query file for a read before the search: its ids go to a copy of the
-    /// search's (`IdScope::copy`), so that the search reads its records into its ids as before.
-    /// `files` as for `stream`.
-    pub(crate) fn stream_before_search(
+    /// A stream of the query file for a reading again of its records (`RecordsAgain`; `files` as for
+    /// `stream`), whose ids go nowhere: the search's scope has them. What the scope tells a record is
+    /// whether it is one with a record of the other role (`BelievedIds::shared`), and no query of BLASTX
+    /// or RPSTBLASTN is, whose subjects are of the other molecule type (`RecordMark`).
+    pub(crate) fn stream_again(
         &self,
         file: impl Into<crate::blastinput::input_files::InputFile>,
         files: crate::api::input::RecordFiles,
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
-        self.stream_in_copy(file, files).0
+        let mut stream = self.stream(file, files);
+        stream.source.set_id_scope(None);
+        stream
     }
 
-    /// `stream_before_search`, with the copy of the search's ids that its records go to: the
-    /// read before the search finds the `-subject` records in it as the search does
+    /// A stream of the query file for a read before the search, with the copy of the search's ids
+    /// (`IdScope::copy`) that its records go to, so that the search reads its records into its ids as
+    /// before: the read before the search finds the `-subject` records in the copy as the search does
     /// (`native::SubjectRecords::resolve`), so that it stops at the batch whose find the search
-    /// refuses (line RG-XT item X7-6).
+    /// refuses (line RG-XT item X7-6). `files` as for `stream`.
     pub(crate) fn stream_in_copy(
         &self,
         file: impl Into<crate::blastinput::input_files::InputFile>,

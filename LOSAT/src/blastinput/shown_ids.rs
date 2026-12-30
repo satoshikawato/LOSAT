@@ -189,9 +189,9 @@ impl NamedIds {
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:161-170, 193-200, 300-312
 // (`m_Variant`, the letter case, which `operator==` does not compare and `GetSeqId` gives back)
 /// An id of a name or a patent as [`NamedIds`] lists it: 40 bits of its handle's hash, and in 21 what NCBI
-/// shows of it in the spelling of the first id of its handle that its scope read, exactly: which letters of
-/// a name, or of a patent's country and number, are lower-case, and a patent's document type
-/// ([`Self::list`], [`Spelling`]). So two ids of one handle that are spelled apart never compare alike, whatever the
+/// shows of it in the spelling of the first id of its handle that its scope read, exactly: the case of the
+/// letters of a name, or of a patent's country and number, and a patent's document type ([`Self::list`],
+/// [`Spelling`]). So two ids of one handle that are spelled apart never compare alike, whatever the
 /// hash: no find is written on a hash taken for equality. Two handles of one hash may be refused as one. A
 /// handle keeps the type (`gb`, `emb`, `dbj`) and the release of a name, and gives back the letter case of an
 /// accession, a local or general id and a PDB id (NCBI BLAST+ 2.17.0, 2026-12-28).
@@ -229,7 +229,7 @@ impl NamedId {
                 let name = text.name.as_deref().unwrap_or_default();
                 let mut handle = FxHasher::default();
                 (key, id.alternative(), &text.release, name.len()).hash(&mut handle);
-                spelling.add_letters(name, |capitals| handle.write_u64(capitals));
+                spelling.add_letters(name, |step| handle.write_u64(step));
                 (Some(handle.finish()), name.len() > 20)
             }
             (ParsedSeqId::Patent(patent), None) => {
@@ -284,9 +284,10 @@ impl NamedId {
     }
 }
 
-/// Writes which letters of an id are lower-case, a bit each from the first, 56 a word: the last word is
-/// `word`, those before it are added to `listed` with [`Self::MORE`]. Two ids of one handle have as many
-/// letters, so they have the same words where they are spelled alike alone.
+/// Writes how the letters of an id are spelled, a bit each from the first, 56 a word: the last word is
+/// `word`, those before it are added to `listed` with [`Self::MORE`]. The bit is the one in which the two
+/// cases of a letter differ. Two ids of one handle have as many letters, which differ in their case alone,
+/// so they have the same words where they are spelled alike alone.
 struct Spelling<'l> {
     listed: &'l mut Vec<u64>,
     word: u64,
@@ -308,18 +309,23 @@ impl Spelling<'_> {
         }
     }
 
-    /// Adds the letters `letters` of an id, all that it has, and gives them to `each` in capitals, 8 a
-    /// step ([`Self::add_step`]).
+    /// Adds the letters `letters` of an id, all that it has, and gives them to `each` in one case, 8 a step
+    /// ([`Self::add_step`]).
     #[inline]
     fn add_letters(&mut self, letters: &[u8], mut each: impl FnMut(u64)) {
         let (steps, last) = letters.as_chunks::<8>();
         for step in steps {
             each(self.add_step(u64::from_le_bytes(*step)));
         }
-        if !last.is_empty() {
-            let last = last.iter().rev();
-            each(self.add_step(last.fold(0, |step, &letter| step << 8 | u64::from(letter))));
+        if last.is_empty() {
+            return;
         }
+        // The last 8 letters, less those of the step before.
+        let last = match letters.last_chunk::<8>() {
+            Some(step) => u64::from_le_bytes(*step) >> (8 * (8 - last.len())),
+            None => (last.iter().rev()).fold(0, |step, &letter| step << 8 | u64::from(letter)),
+        };
+        each(self.add_step(last));
     }
 
     /// Ends the word, and goes on with `next`.
@@ -330,23 +336,18 @@ impl Spelling<'_> {
     }
 
     /// Adds the 8 letters `letters`, the first in the lowest byte (0 after the last of an id), and gives
-    /// them in capitals.
+    /// them in one case: two steps of two ids of one handle alike.
     #[inline]
     fn add_step(&mut self, letters: u64) -> u64 {
-        const EACH: u64 = u64::MAX / 0xff;
-        const HIGH: u64 = EACH << 7;
-        let low = letters & !HIGH;
-        // In the high bit of a byte: from `a` on, and past `z`.
-        let from = low + EACH * (0x80 - b'a' as u64);
-        let past = low + EACH * (0x7f - b'z' as u64);
-        let lower = from & !past & !letters & HIGH;
+        const CASE: u64 = u64::MAX / 0xff * (b'a' ^ b'A') as u64;
         // The product takes the bit of byte n to bit 56 + n.
-        self.word |= (lower >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56 << self.at;
+        let spelled = ((letters & CASE) >> 5).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        self.word |= spelled << self.at;
         self.at += 8;
         if self.at == Self::LETTERS {
             self.end_word(0);
         }
-        letters & !(lower >> 2)
+        letters | CASE
     }
 }
 

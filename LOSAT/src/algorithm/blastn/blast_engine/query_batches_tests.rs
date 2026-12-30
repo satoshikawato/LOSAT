@@ -147,11 +147,12 @@ impl FormatObserver for Counts {
 }
 
 /// The rows and each NCBI batch's saved initial hits of a one-thread search of `queries` in one
-/// lookup table, each query a batch of its own when `each_a_batch`, else all of them one.
+/// lookup table, each query a batch of its own when `each_a_batch`, else all of them one. `window`:
+/// `-window_size`, also below 0, which only an imported search strategy gives.
 fn search(
     queries: &[(&str, &[u8])],
     subjects: &[Vec<u8>],
-    options: &[&str],
+    (options, window): (&[&str], Option<i32>),
     each_a_batch: bool,
 ) -> (String, Vec<i32>) {
     let fasta = |records: &mut dyn Iterator<Item = (String, &[u8])>| -> Vec<u8> {
@@ -168,12 +169,23 @@ fn search(
     );
     let queries = read_fasta(Program::Blastn, Role::Query, &query).unwrap();
     let subjects = read_fasta(Program::Blastn, Role::Subject, &subject).unwrap();
-    let command = ["losat", "blastn", "-query", "q", "-subject", "s"];
+    let command = [
+        "losat",
+        "blastn",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-num_threads",
+        "1",
+        "-task",
+    ];
     let cli = crate::cli::try_parse_from(command.iter().chain(options)).unwrap();
     let crate::cli::Commands::Blastn(mut args) = cli.command else {
         panic!("a BLASTN command")
     };
     args.one_query_batch = true;
+    args.window_size = window;
     let (mut counts, mut report, mut diagnostics) = (Counts::default(), Vec::new(), Vec::new());
     EACH_QUERY_A_BATCH.with(|split| split.set(each_a_batch));
     let result = run_local_blastn(
@@ -243,28 +255,14 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
     ends.extend(letters.take(40));
     subjects.push(ends);
 
-    let megablast: &[&str] = &["-task", "megablast", "-num_threads", "1"];
+    let one_hit: (&[&str], _) = (&["megablast"], None);
     for options in [
-        megablast,
-        &[
-            "-task",
-            "megablast",
-            "-window_size",
-            "40",
-            "-num_threads",
-            "1",
-        ],
-        &[
-            "-task",
-            "megablast",
-            "-window_size",
-            "-40",
-            "-num_threads",
-            "1",
-        ],
-        &["-task", "blastn", "-num_threads", "1"],
-        &["-task", "blastn", "-word_size", "10", "-num_threads", "1"],
-        &["-task", "dc-megablast", "-num_threads", "1"],
+        one_hit,
+        (&["megablast"], Some(40)),
+        (&["megablast"], Some(-40)),
+        (&["blastn"], None),
+        (&["blastn", "-word_size", "10"], None),
+        (&["dc-megablast"], None),
     ] {
         let (rows_a, count_a) = search(&[("a", &a)], &subjects, options, false);
         let (rows_b, count_b) = search(&[("b", &b)], &subjects, options, false);
@@ -273,7 +271,7 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
         let (rows, counts) = search(both, &subjects, options, true);
         assert_eq!(counts, [count_a[0], count_b[0]], "{options:?}");
         assert_eq!(rows, rows_a + &rows_b, "{options:?}");
-        if options == megablast {
+        if options == one_hit {
             // One batch of both queries, NCBI's search of the two: more saved hits.
             let (_, one_hash) = search(both, &subjects, options, false);
             assert!(

@@ -16,7 +16,7 @@
 //! A query whose Seq-ids repeat an earlier query of its scope (`query_batch::RepeatQuery`) is
 //! searched in that earlier record's letters (or invalidated past its end), as NCBI BLAST+ does,
 //! and one that a `-query_loc` range skips is passed over as NCBI's reader passes it (decision
-//! KB-B52-R1); partial or split id matches and `psiblast` past-end repeats stay refused.
+//! KB-B52-R1); partial id matches and `psiblast` past-end repeats stay refused.
 //! When an id's accession names the other molecule (`named_molecule`), LOSAT reproduces NCBI's
 //! deterministic reading (`fasta_reader::reader::FastaReader::parse_data_line`, line RG-XT item X7-5).
 
@@ -419,7 +419,7 @@ impl SeenIds for HashSet<u64> {
 
 /// LOSAT's refusal of the ids of a record, or `None`: an id that a record of the role read before
 /// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`, which follows
-/// full-id repeats via `RepeatQuery` and refuses partial or split id matches and `psiblast`
+/// full-id repeats via `RepeatQuery` and refuses partial id matches and `psiblast`
 /// past-end repeats). The readers
 /// refuse what `refused_id` refuses first. A name with and without an accession count as one id
 /// for two records, and so do an accession with a version and the same accession without one for
@@ -466,12 +466,10 @@ pub(crate) fn duplicate_id(
             let why: std::borrow::Cow<'static, str> = match (role, program) {
                 ("query", "PSIBLAST") => {
                     "NCBI BLAST+'s psiblast crashes where a repeat reads past its earlier record's \
-                     end, or its scope picks among partial or split id matches"
+                     end, or its scope picks among partial id matches"
                         .into()
                 }
-                ("query", _) => {
-                    "NCBI BLAST+'s scope picks among partial or split id matches".into()
-                }
+                ("query", _) => "NCBI BLAST+'s scope picks among partial id matches".into(),
                 _ => subject_pair_reason(ids, id, &*seen, fasta).into(),
             };
             return Some(anyhow::anyhow!(

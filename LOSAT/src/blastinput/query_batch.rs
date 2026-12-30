@@ -2039,8 +2039,7 @@ pub(crate) struct RefusedFind {
 /// (the first: its letters are searched for both), and a reported database sequence with the id
 /// of a query of its scope shows as that query (`DI7/DECISIONS.md` 8, 12 of the drop-in survey;
 /// `common::database::refuse_id_of_a_query`). Full-id query repeats are searched in the earlier
-/// record's letters (`RepeatQuery`); partial or split id matches and `psiblast` past-end repeats
-/// stay refused.
+/// record's letters (`RepeatQuery`); partial id matches and `psiblast` past-end repeats stay refused.
 #[derive(Debug)]
 pub(crate) struct QueryScopes {
     span: QueryScopeSpan,
@@ -2302,9 +2301,9 @@ impl RepeatQuery {
 /// (`>emb|A1.1|ref|NP_1.1|` then `>ref|NP_1.1|`, review F2 of line RG-KB item 7), and two records
 /// that the scope tells apart may match (`ref|NP_1.1|` and `ref|NP_1|`, `pdb|1ABC|A` and
 /// `pdb|1ABC|`; line RG-KB item 7c). Two of one accession and version under other names or types
-/// (`gb|X.1|A` and `gb|X.1|B`) do not match here, though NCBI's `Match` does not tell them apart and
-/// so heads the later one's result with the earlier one's id, title and length: each heads its own
-/// (`PD-LOSAT-NCBI-DEFECTS #2558`).
+/// (`gb|X.1|A` and `gb|X.1|B`), or of one name alone under other types (`gb||N` and `emb||N`), do not
+/// match here, though NCBI's `Match` does not tell them apart and so heads the later one's result with
+/// the earlier one's id, title and length: each heads its own (`PD-LOSAT-NCBI-DEFECTS #2558`).
 ///
 /// - The label: NCBI shows the result of a query with the id, title and length of the first query
 ///   of the result's batch whose Seq-id matches the result's (`labels`: where that is an earlier
@@ -2389,8 +2388,8 @@ impl HeldIds {
     // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
     /// Whether two searched queries' Seq-ids (`None`: no ids of its own) match as NCBI's
     /// formatter compares them (`CSeq_id::Match`, `seqid::defline_set::compare` gives `Sic::Yes`),
-    /// but for two of one own key and other handles (`HeldIds`): the one test of the labels, the
-    /// joins and `rounds_joins`.
+    /// but for two of other names or types (`two_handles`): the one test of the labels, the joins and
+    /// `rounds_joins`.
     fn matches(
         a: Option<&crate::seqid::ParsedSeqId>,
         b: Option<&crate::seqid::ParsedSeqId>,
@@ -2401,13 +2400,23 @@ impl HeldIds {
         })
     }
 
-    /// Whether `a` and `b`, which `CSeq_id::Match` takes for one, are of one own key and two handles.
-    /// Apart from `matches`, which asks the queries of a batch one after the other: few match.
+    /// Whether `a` and `b`, which `CSeq_id::Match` takes for one, are two handles of one own key (an
+    /// accession and version) or of a name alone, whose own key is its handle. Apart from `matches`,
+    /// which asks the queries of a batch one after the other: few match.
     #[cold]
     #[inline(never)]
     fn two_handles(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
         use crate::seqid::relation::{handle_mark, OwnKeys};
-        a != b && OwnKeys::of(a).keys() == OwnKeys::of(b).keys() && handle_mark(a) != handle_mark(b)
+        let name_alone = |id: &crate::seqid::ParsedSeqId| {
+            id.textseq().is_some_and(|text| text.accession.is_none())
+        };
+        if a == b {
+            false
+        } else if OwnKeys::of(a).keys() == OwnKeys::of(b).keys() {
+            handle_mark(a) != handle_mark(b)
+        } else {
+            name_alone(a) && name_alone(b)
+        }
     }
 
     /// Notes the end of the batch whose `searched` searched queries start at `batch_start`, of

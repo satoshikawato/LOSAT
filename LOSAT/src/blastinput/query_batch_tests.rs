@@ -503,8 +503,8 @@ fn a_query_of_another_handle_is_searched_with_its_own_letters() {
             "{ids:?}"
         );
     }
-    // Refused as before: an id of an earlier record beside a new one, and one record with two ids of
-    // one accession.
+    // Refused: an id of an earlier record beside a new one, and one record with two ids of one
+    // accession.
     for ids in [
         &["gi|5|gb|X12345.1|A", "gi|5|gb|Y12345.1|A"][..],
         &["gb|X12345.1|A|gb|X12345.1|B"],
@@ -531,6 +531,8 @@ fn a_query_of_another_handle_shows_itself() {
             b">gb|KCW99999.1|KCNA first\nMKV\n>dbj|KCW99999.1|KCNB second\nMK\n",
             b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1| second\nMK\n",
             b">gb|KCW99999.1| first\nMKV\n>ref|KCW99999.1| second\nMK\n",
+            b">gb||KCNA first\nMKV\n>emb||KCNA second\nMK\n",
+            b">sp||KCNA first\nMKV\n>tr||KCNA second\nMK\n",
         ] {
             for batch in [2, 1] {
                 assert_eq!(xml_shows(span, pair, batch), (vec![(None, false); 2], 1));
@@ -541,6 +543,10 @@ fn a_query_of_another_handle_shows_itself() {
         let pdb: &[u8] = b">pdb|1ABC|A first\nMKV\n>pdb|1abc|A second\nMK\n>pdb|1ABC|A third\nMK\n";
         let shows = vec![(None, false), (None, false), (Some(0), false)];
         assert_eq!(xml_shows(span, pdb, 3), (shows, 2));
+        // A repeat of the second shows the second.
+        let names: &[u8] = b">gb||KCNA first\nMKV\n>emb||KCNA second\nMK\n>emb||KCNA third\nMK\n";
+        let shows = vec![(None, false), (None, false), (Some(1), true)];
+        assert_eq!(xml_shows(span, names, 3), (shows, 1));
         // One type to the scope: a repeat of the first.
         let emb: &[u8] = b">gb|KCW99999.1| first\nMKV\n>emb|KCW99999.1| second\nMK\n";
         let shows = vec![(None, false), (Some(0), true)];

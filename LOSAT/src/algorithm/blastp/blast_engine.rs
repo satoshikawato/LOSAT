@@ -13320,7 +13320,8 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
 /// line writes one format; the library does not run it), whose batches prefetch only where a run
 /// of the archive alone does (`archive_prefetches`); elsewhere the posts here are the lines of the
 /// scope's alias id lists, which NCBI writes to standard error itself and no archive saves
-/// (`Posts::cerr`).
+/// (`Posts::cerr`). With rounds a domain section's report asks the scope itself, after the query's
+/// warnings (`DomainFormatter::of_rounds`): its posts stay for `query_warnings::query_posts`.
 fn write_posts_as_made(
     args: &ResolvedBlastpArgs,
     prefetched: &mut report_prep::ReportedPrefetch,
@@ -13328,10 +13329,11 @@ fn write_posts_as_made(
 ) -> Result<()> {
     if posts_as_made(args) {
         let title_posts = std::mem::take(&mut prefetched.title_posts);
-        for (_, posts) in title_posts
-            .into_iter()
-            .chain(std::mem::take(&mut prefetched.posts))
-        {
+        let prefetch_posts = match args.section_of_rounds() {
+            true => Vec::new(),
+            false => std::mem::take(&mut prefetched.posts),
+        };
+        for (_, posts) in title_posts.into_iter().chain(prefetch_posts) {
             posts.write(&mut *diagnostics, args.archive.as_ref())?;
         }
     }
@@ -17027,8 +17029,9 @@ fn report_call(
         title_posts,
         std::mem::take(&mut prefetched.posts),
         prefetched.archive_prefetches,
-        // (Every post of a domain section in an archive is the archive's, whose run alone it is.)
-        |query| match args.section_in_archive() {
+        // (A domain section of a run of rounds writes its query's warnings before the posts of its
+        // reads, and as the call's one format: an archive saves them.)
+        |query| match args.section_of_rounds() {
             true => usize::MAX,
             false => reports.reader_warnings.get(query).map_or(0, Vec::len),
         },

@@ -1049,6 +1049,14 @@ impl ResolvedBlastpArgs {
             .is_some_and(|formatter| formatter.in_archive)
     }
 
+    /// Whether the call is a domain section of `-show_domain_hits` in a run of rounds
+    /// (`DomainFormatter::of_rounds`).
+    pub(crate) fn section_of_rounds(&self) -> bool {
+        self.domain_formatter
+            .as_deref()
+            .is_some_and(|formatter| formatter.of_rounds)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     /// The matrix that the reports count the positives with and show the middle line of: the
     /// formatter's, which is deltablast's `-matrix` for a domain section of `-show_domain_hits`

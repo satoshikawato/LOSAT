@@ -2996,6 +2996,49 @@ test('the dot plot: the section shows its plot only as it comes near the window,
   await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
 });
 
+// macOS's Chromium in CI (run 52735280205) was at the page's end, pressed "Test this browser" and had its heading in the
+// window before the frame that shows the scroll there; that frame's scroll event then brought the plot above it, about
+// 500 px taller than its place, and the heading left the window. Here one task does the three, so no frame comes between.
+// At 720 px the section's top is above the window then, at 1000 px in it.
+for (const height of [720, 1000]) {
+  test(`the dot plot: what is read below the section stays in its place as the plot comes, in a window of ${height} px`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height });
+    // The panel's code is loaded: the panel opens again within the task of its press.
+    await page.getByTestId('self-test').click();
+    const heading = page.getByTestId('self-test-panel').getByRole('heading');
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await page.getByTestId('self-test-close').click();
+    const record = repeats(300, 6).toString();
+    await program(page, 'blastn');
+    await paste(page, 'query', record);
+    await paste(page, 'subject', record);
+    await run(page, 1);
+    await openRun(page, 1);
+    const section = page.getByTestId('results-dotplot');
+    await expect(section).toBeAttached();
+    const before = await section.evaluate(async (element) => {
+      const button = document.querySelector<HTMLElement>('[data-testid="self-test"]')!;
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      button.focus({ preventScroll: true });
+      button.click();
+      const title = document.querySelector('[data-testid="self-test-panel"] h2')!;
+      for (let turn = 0; turn < 100 && document.activeElement !== title; turn++) await Promise.resolve();
+      return {
+        plot: element.querySelector('[data-testid="dotplot"]') !== null,
+        focused: document.activeElement === title,
+        above: element.getBoundingClientRect().top < 0,
+        top: title.getBoundingClientRect().top,
+      };
+    });
+    expect(before, 'the panel is open, and the plot has yet to come').toMatchObject({ plot: false, focused: true, above: height === 720 });
+    await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    expect(Math.abs((await topIn(heading)) - before.top), 'the heading moved').toBeLessThanOrEqual(1);
+  });
+}
+
 test('the dot plot: made again while Outputs shows, as another query is chosen there, it is drawn at its stage width on Hits', async ({ page }) => {
   // Narrower than the plot's largest side: the plot's size follows the width of its stage.
   await page.setViewportSize({ width: 900, height: 720 });

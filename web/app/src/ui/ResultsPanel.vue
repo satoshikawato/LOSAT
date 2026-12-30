@@ -106,6 +106,17 @@ function stopDotPlotTriggers(): void {
   removeDotPlotTriggers = undefined;
 }
 
+/**
+ * Whether the reader is at what is below the section as its plot comes: the section's end is not below the window, and
+ * its top is above the window or the focus is below it on the screen. That end is then kept in its place: a plot taller
+ * than the placeholder pushed the footer, and the heading of "Test this browser" opened there, out of the window.
+ */
+function readBelow(section: HTMLElement): boolean {
+  const { top, bottom } = section.getBoundingClientRect();
+  const focus = document.activeElement?.getBoundingClientRect().top ?? 0;
+  return bottom < window.innerHeight && (top < 0 || (focus >= bottom && focus < window.innerHeight));
+}
+
 // Two triggers mount it, whichever comes first. The window's scroll event (the reader scrolls down to the section) runs
 // in the frame that shows the scroll, before its animation frames: the plot mounts, and DotPlot draws its first frame,
 // in that frame. An observer reports in a task after the frame it saw the section in: alone, it had the plot drawn
@@ -120,8 +131,8 @@ watch(
     stopDotPlotTriggers();
     if (element == null || dotPlotMounted.value) return;
     const mount = () => {
-      dotPlotMounted.value = true;
       stopDotPlotTriggers();
+      void keepInPlace(readBelow(element) ? () => element.getBoundingClientRect().bottom : NOWHERE, () => (dotPlotMounted.value = true));
     };
     const near = new IntersectionObserver(
       (entries) => {

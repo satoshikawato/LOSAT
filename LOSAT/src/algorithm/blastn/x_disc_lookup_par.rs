@@ -75,7 +75,7 @@
 //! `next_pos` entries were written by different workers (a cache line moving between cores for
 //! most writes): at 4 threads that build was no faster than the loop (ws, `logs/disclutpar_report.md`).
 //! Here each position is read once, each owner reads only its own words, and `next_pos` is
-//! written by spans; phase B prefetches the cells 16 entries ahead on x86_64.
+//! written by spans; phase B gives a cache hint for the cell 16 entries ahead.
 //!
 //! Why padded bucket headers and private counters (scheduling only). In the version of #252 the
 //! jobs' summed time was 3.8 times (4 threads) and 4.9 times (16) the loop's fill, and the cause
@@ -1199,9 +1199,8 @@ impl Fill<'_, '_> {
     }
 }
 
-/// No NCBI counterpart (scheduling only): how far ahead phase B prefetches the cells of a bucket
-/// on x86_64 (as the delay of `x_mb_lookup_par`'s fill).
-#[cfg(target_arch = "x86_64")]
+/// No NCBI counterpart (scheduling only): how far ahead phase B gives the cache hints for the
+/// cells of a bucket (as the delay of `x_mb_lookup_par`'s fill).
 const X_AHEAD: usize = 16;
 
 /// The updates of the entries of one bucket, in order, counting into `counters`; each entry's
@@ -1210,23 +1209,15 @@ const X_AHEAD: usize = 16;
 /// copy of the template's counters.
 #[inline]
 unsafe fn update_all(t: SharedTables, second: bool, counters: Shared<u32>, entries: &mut [Entry]) {
-    #[cfg(target_arch = "x86_64")]
     let cells = if second {
         t.second.hashtable
     } else {
         t.first.hashtable
     };
     for j in 0..entries.len() {
-        #[cfg(target_arch = "x86_64")]
         if let Some(ahead) = entries.get(j + X_AHEAD) {
             debug_assert!((ahead.value as usize) < cells.len);
-            // SAFETY: a cell index < the table size; a prefetch does not fault.
-            unsafe {
-                core::arch::x86_64::_mm_prefetch(
-                    cells.ptr.add(ahead.value as usize) as *const i8,
-                    core::arch::x86_64::_MM_HINT_T0,
-                );
-            }
+            crate::utils::x_hint::prefetch(cells.ptr.wrapping_add(ahead.value as usize));
         }
         let e = entries[j];
         // SAFETY: the cell is in the caller's blocks; `counters` is the caller's.

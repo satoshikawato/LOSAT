@@ -1,18 +1,18 @@
 //! EXPERIMENT (LOSAT_X_MBFILL): the one-thread word loop of
 //! `build_mb_lookup` (the contiguous megablast table and the two-stage table of blastn) with the
 //! words read run by run and the update of each applied `X_DELAY` words after a prefetch of its
-//! cell, as `x_fill_mb_queued`'s `Delay` queue does (x86_64), or in batches of `X_DELAY` words
-//! whose cells are read first, as its `Batch` queue does (wasm32, aarch64).
+//! cell, as `x_fill_mb_queued`'s `Delay` queue does (x86_64, aarch64), or in batches of `X_DELAY`
+//! words whose cells are read first, as its `Batch` queue does (wasm32).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1032-1091
 //!
 //! Where it runs. `build_mb_lookup` calls `fill` where it would call `x_fill_mb_queued`: the
 //! table is built on one thread (no pool of two threads or more: PAIRPAR fills the others), without
-//! database word counts (`limit_lookup`, which the command line does not offer). On x86_64 the
-//! queue prefetches the cell of each word and applies the word `X_DELAY` words later (`run_words`).
-//! wasm32 has no prefetch instruction (and stable Rust has no intrinsic for aarch64's), so on every
-//! other target the queue is a batch (`run_words_batch`): `X_DELAY` words are collected, their
-//! cells read in one loop (the cache misses overlap), then the words applied in order.
+//! database word counts (`limit_lookup`, which the command line does not offer). On x86_64
+//! and aarch64 (`X_HINT`) the queue prefetches the cell of each word and applies the word `X_DELAY`
+//! words later (`run_words`). wasm32 has no prefetch instruction, so on every other target the queue
+//! is a batch (`run_words_batch`): `X_DELAY` words are collected, their cells read in one loop (the
+//! cache misses overlap), then the words applied in order.
 //!
 //! Why the table is the same. A word is the `lut_word_length` bases that end at a position, and
 //! NCBI counts a word only after that many unambiguous bases in a row (`pos` is moved past each
@@ -61,18 +61,19 @@ use super::x_mb_lookup_par::Words;
 use super::{build_unmasked_ranges, x_mb_narrow, XMbTables, BLAST2NA_MASK, PV_ARRAY_MASK};
 #[cfg(test)]
 use super::{x_fill_mb_queued, x_mb_queue, XMbQueue};
+use crate::utils::x_hint::X_HINT;
 use std::sync::OnceLock;
 
 /// `kCompressionFactor` (2048), the number of cells that share one helper counter, as a shift.
 const K_COMPRESSION_FACTOR_SHIFT: usize = 11;
 
-/// The words between the prefetch of a word's cell and its update (x86_64), or of a batch
+/// The words between the prefetch of a word's cell and its update, or of a batch
 /// (`X_BATCH`).
 const X_DELAY: usize = 64;
 
-/// The queue is a batch (`run_words_batch`): every target but x86_64, whose queue prefetches
-/// (`run_words`).
-const X_BATCH: bool = !cfg!(target_arch = "x86_64");
+/// The queue is a batch (`run_words_batch`): every target without a prefetch instruction
+/// (`X_HINT`); the others prefetch (`run_words`).
+const X_BATCH: bool = !X_HINT;
 
 /// No NCBI counterpart: reads LOSAT_X_MBFILL once (a switch of the strict set: on unless it is
 /// `0`; off runs `x_fill_mb_queued`). It chooses a LOSAT code path and changes no value NCBI
@@ -449,24 +450,14 @@ unsafe fn run_words_batch<const ASC: bool, const H24: bool>(
     i
 }
 
-/// A prefetch of cell `bucket` of the table at `hashtable` (x86_64; nothing elsewhere); `H24`: of
-/// its 3-byte element.
+/// A cache hint for cell `bucket` of the table at `hashtable`; `H24`: for its 3-byte element.
 #[inline(always)]
 fn x_prefetch<const H24: bool>(hashtable: *mut u32, bucket: usize) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch does not fault.
-    unsafe {
-        core::arch::x86_64::_mm_prefetch(
-            if H24 {
-                x_mb_narrow::at(hashtable, bucket)
-            } else {
-                hashtable.wrapping_add(bucket) as *const i8
-            },
-            core::arch::x86_64::_MM_HINT_T0,
-        );
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = (hashtable, bucket);
+    crate::utils::x_hint::prefetch(if H24 {
+        x_mb_narrow::at(hashtable, bucket)
+    } else {
+        hashtable.wrapping_add(bucket) as *const i8
+    });
 }
 
 #[cfg(test)]

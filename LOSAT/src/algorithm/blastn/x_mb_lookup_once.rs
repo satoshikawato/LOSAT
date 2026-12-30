@@ -28,7 +28,7 @@
 //!   bit in its private copy of `pv_array` when `head == 0`, otherwise a saturating `+1` of the
 //!   cell's counter in its private copy of `helper_array` (the copies of
 //!   `x_mb_lookup_par::Copies`, zeroed by the owner in its first job); then `hashtable[cell] =
-//!   q_off_1`. It keeps `head` in the entry. On x86_64 it prefetches the cell 16 entries ahead.
+//!   q_off_1`. It keeps `head` in the entry. It gives a cache hint for the cell 16 entries ahead.
 //! - C (link, job = reader `a`): reader `a` writes `next_pos[q_off_1] = head` for the entries of
 //!   its sorted region.
 //!
@@ -278,8 +278,7 @@ fn chunk_positions(parts: usize) -> usize {
 }
 
 /// No NCBI counterpart (scheduling only): how far ahead phase B prefetches the cells of a
-/// sub-range on x86_64 (as `x_mb_lookup_par`'s fill and LOSAT_X_DISCLUTPAR's phase B).
-#[cfg(target_arch = "x86_64")]
+/// sub-range (as `x_mb_lookup_par`'s fill and LOSAT_X_DISCLUTPAR's phase B).
 const X_AHEAD: usize = 16;
 
 /// No NCBI counterpart (LOSAT_TIMING only): one phase's times, summed over the chunks of the
@@ -1016,7 +1015,6 @@ unsafe fn update_forward<const H24: bool>(
     entries: &mut [Entry],
 ) {
     for j in 0..entries.len() {
-        #[cfg(target_arch = "x86_64")]
         if let Some(ahead) = entries.get(j + X_AHEAD) {
             prefetch::<H24>(t.hashtable, ahead.value as usize);
         }
@@ -1035,7 +1033,6 @@ unsafe fn update_backward<const H24: bool>(
     entries: &mut [Entry],
 ) {
     for j in (0..entries.len()).rev() {
-        #[cfg(target_arch = "x86_64")]
         if j >= X_AHEAD {
             prefetch::<H24>(t.hashtable, entries[j - X_AHEAD].value as usize);
         }
@@ -1044,22 +1041,15 @@ unsafe fn update_backward<const H24: bool>(
     }
 }
 
-/// A prefetch of cell `cell` of `hashtable` (x86_64); `H24`: of its 3-byte element.
-#[cfg(target_arch = "x86_64")]
+/// A cache hint for cell `cell` of `hashtable`; `H24`: for its 3-byte element.
 #[inline(always)]
 fn prefetch<const H24: bool>(hashtable: Shared<u32>, cell: usize) {
     debug_assert!(H24 || cell < hashtable.len);
-    // SAFETY: a cell index < the table size; a prefetch does not fault.
-    unsafe {
-        core::arch::x86_64::_mm_prefetch(
-            if H24 {
-                super::x_mb_narrow::at(hashtable.ptr, cell)
-            } else {
-                hashtable.ptr.add(cell) as *const i8
-            },
-            core::arch::x86_64::_MM_HINT_T0,
-        );
-    }
+    crate::utils::x_hint::prefetch(if H24 {
+        super::x_mb_narrow::at(hashtable.ptr, cell)
+    } else {
+        hashtable.ptr.wrapping_add(cell) as *const i8
+    });
 }
 
 /// No NCBI counterpart (scheduling only): `job(0)`, ..., `job(parts - 1)`, on the pool of the

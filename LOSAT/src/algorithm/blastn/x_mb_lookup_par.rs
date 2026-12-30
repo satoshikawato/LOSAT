@@ -17,8 +17,8 @@
 //! its chain (`hashtable` and the `next_pos` links of its words), its presence bit and its
 //! counter; `longest_chain` is then computed from the same counters by the original code.
 //! The words of a worker are applied in reading order (a first-in first-out delay of 16
-//! words on x86_64, for a prefetch, as `x_fill_mb_queued` does). Workers write disjoint
-//! elements, so the number of workers changes the running time only.
+//! words where the target has a prefetch instruction (`X_HINT`), as `x_fill_mb_queued` does).
+//! Workers write disjoint elements, so the number of workers changes the running time only.
 //!
 //! The re-threading of `ascending_cells` (blast_lookup.c:74-76 order, see `build_mb_lookup`)
 //! touches the same cells and links of the same words, so each worker applies it to its own
@@ -100,6 +100,7 @@
 //! updates are the same, so the table is the same.
 
 use super::{build_unmasked_ranges, x_range_words, MaskedInterval, PvArrayType, PV_ARRAY_MASK};
+use crate::utils::x_hint::{self, X_HINT};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -622,11 +623,8 @@ fn fill_part<const H24: bool>(
     debug_assert!(!(H24 && words.ascending_cells));
     let lut_word_length = words.lut_word_length;
     let mut own_words: Vec<(u32, u32)> = Vec::new();
-    #[cfg(target_arch = "x86_64")]
     const X_DELAY: usize = 16;
-    #[cfg(target_arch = "x86_64")]
     let mut x_ring = [(0u32, 0u32); X_DELAY];
-    #[cfg(target_arch = "x86_64")]
     let mut x_ring_len = 0usize;
     for (q_idx, seq_blastna) in words.queries_blastna.iter().enumerate() {
         let seq = seq_blastna;
@@ -663,19 +661,12 @@ fn fill_part<const H24: bool>(
                     if words.ascending_cells {
                         own_words.push((bucket as u32, q_off_1));
                     }
-                    #[cfg(target_arch = "x86_64")]
-                    {
-                        // SAFETY: `bucket` < table size (masked k-mer); a prefetch does not fault.
-                        unsafe {
-                            core::arch::x86_64::_mm_prefetch(
-                                if H24 {
-                                    super::x_mb_narrow::at(t.hashtable.ptr, bucket)
-                                } else {
-                                    t.hashtable.ptr.add(bucket) as *const i8
-                                },
-                                core::arch::x86_64::_MM_HINT_T0,
-                            );
-                        }
+                    if X_HINT {
+                        x_hint::prefetch(if H24 {
+                            super::x_mb_narrow::at(t.hashtable.ptr, bucket)
+                        } else {
+                            t.hashtable.ptr.wrapping_add(bucket) as *const i8
+                        });
                         let slot = x_ring_len % X_DELAY;
                         if x_ring_len >= X_DELAY {
                             let (b, q) = x_ring[slot];
@@ -685,9 +676,7 @@ fn fill_part<const H24: bool>(
                         }
                         x_ring[slot] = (bucket as u32, q_off_1);
                         x_ring_len += 1;
-                    }
-                    #[cfg(not(target_arch = "x86_64"))]
-                    {
+                    } else {
                         // SAFETY: as above.
                         unsafe { t.apply::<H24>(bucket, q_off_1) };
                     }
@@ -695,14 +684,11 @@ fn fill_part<const H24: bool>(
             );
         }
     }
-    #[cfg(target_arch = "x86_64")]
-    {
-        let pending = x_ring_len.min(X_DELAY);
-        for k in x_ring_len - pending..x_ring_len {
-            let (b, q) = x_ring[k % X_DELAY];
-            // SAFETY: as above.
-            unsafe { t.apply::<H24>(b as usize, q) };
-        }
+    let pending = x_ring_len.min(X_DELAY);
+    for k in x_ring_len - pending..x_ring_len {
+        let (b, q) = x_ring[k % X_DELAY];
+        // SAFETY: as above.
+        unsafe { t.apply::<H24>(b as usize, q) };
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:74-76
     // The re-threading of `build_mb_lookup` for `ascending_cells`, on this part's words.

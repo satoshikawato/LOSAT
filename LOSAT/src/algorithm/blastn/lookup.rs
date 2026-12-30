@@ -2272,9 +2272,9 @@ pub(crate) fn build_disc_mb_lookup_kept(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1081-1091
 // No NCBI counterpart: how `x_fill_mb_queued` queues the update above, by CPU. `Delay`
-// (x86_64, once `LOSAT_X_MBDELAY`) prefetches the cell of each word and applies the update
-// sixteen words later, in the same order; only where a prefetch instruction exists (without
-// one, on Wasm, the delay alone costs time). `Batch` (every other target, once
+// (`x_hint::X_HINT`: x86_64 and aarch64; once `LOSAT_X_MBDELAY`) prefetches the cell of each word
+// and applies the update sixteen words later, in the same order; only where a prefetch instruction
+// exists (without one, on Wasm, the delay alone costs time). `Batch` (every other target, once
 // `LOSAT_X_MBBATCH`) collects `X_MB_BATCH` words, reads their cells in one tight loop (so the
 // cache misses overlap), then applies the updates in the original order; it needs no prefetch
 // instruction.
@@ -2289,7 +2289,7 @@ enum XMbQueue {
 const X_MB_BATCH: usize = 64;
 
 fn x_mb_queue() -> XMbQueue {
-    if cfg!(target_arch = "x86_64") {
+    if crate::utils::x_hint::X_HINT {
         XMbQueue::Delay
     } else {
         XMbQueue::Batch(X_MB_BATCH)
@@ -2415,19 +2415,11 @@ fn x_fill_mb_queued<const H24: bool>(
                     let q_off_1 = (query_offset + (pos + 1 - lut_word_length) + 1) as u32;
                     match queue {
                         XMbQueue::Delay => {
-                            #[cfg(target_arch = "x86_64")]
-                            // SAFETY: `bucket` < table size (masked k-mer); a prefetch does not
-                            // fault.
-                            unsafe {
-                                core::arch::x86_64::_mm_prefetch(
-                                    if H24 {
-                                        x_mb_narrow::at(t.hashtable.as_ptr(), bucket)
-                                    } else {
-                                        t.hashtable.as_ptr().add(bucket) as *const i8
-                                    },
-                                    core::arch::x86_64::_MM_HINT_T0,
-                                );
-                            }
+                            crate::utils::x_hint::prefetch(if H24 {
+                                x_mb_narrow::at(t.hashtable.as_ptr(), bucket)
+                            } else {
+                                t.hashtable.as_ptr().wrapping_add(bucket) as *const i8
+                            });
 
                             let slot = x_ring_len % X_DELAY;
                             if x_ring_len >= X_DELAY {

@@ -84,8 +84,10 @@ function roleWord(argv: readonly string[], role: 'query' | 'subject'): string {
 /**
  * What Run details say of one approved difference from NCBI BLAST+ (AGENTS.md, its approved exceptions): local subjects
  * searched with a non-default subject genetic code (TBLASTN `PD-TLOSAN-LOCAL-GENCODE-32`, TBLASTX), and a genetic code that
- * BLAST+ refuses (`refusedByNcbi`). Undefined for every other search, a search of a database (`-db`) included. The other
- * approved differences that a search can meet (docs/manual/src/differences.md) are not said here.
+ * BLAST+ refuses (`refusedByNcbi`), with a search strategy file too: it refuses the words before it reads the file. Undefined
+ * for every other search, a search of a database (`-db`) included, and one with a search strategy file, whose genetic code
+ * the argv does not say (its `-db_gencode` is not used). The other approved differences that a search can meet
+ * (docs/manual/src/differences.md) are not said here.
  */
 export function approvedDifference(program: ProgramId, argv: readonly string[]): string | undefined {
   if (program !== 'tblastn' && program !== 'tblastx') return undefined;
@@ -95,7 +97,7 @@ export function approvedDifference(program: ProgramId, argv: readonly string[]):
       'genetic code, so it has no command for this search.'
     );
   }
-  if (optionValue(argv, '-db') !== undefined) return undefined;
+  if (optionValue(argv, '-db') !== undefined || optionValue(argv, '-import_search_strategy') !== undefined) return undefined;
   const code = optionValue(argv, '-db_gencode')?.trim();
   if (code === undefined || code === '1') return undefined;
   const decision = program === 'tblastn' ? ' (PD-TLOSAN-LOCAL-GENCODE-32)' : '';

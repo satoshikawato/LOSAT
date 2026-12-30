@@ -306,7 +306,7 @@ fn x_search_core(
             db.set_up_search_oid_list();
         }
         let x_t = super::x_timing::lap();
-        // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`), taking the blocks: `score_block`'s
+        // LOSAT_X_BXKAONCE (in the strict set: on unless `=0`), taking the blocks: `score_block_for`'s
         // raw blocks, before the lengths, kept for the one chunk of a batch that is not split (the
         // chunk loop below; a split batch's chunks compute their own). No NCBI counterpart.
         let x_raw_params = ka_once_on().then(|| full_params.clone());

@@ -629,10 +629,18 @@ pub(super) fn note_generated_ids(
 /// (`Posts::later`, `ReportOutputs::later_warnings`), also where the first format writes them;
 /// `None` where they are not kept (`ReportOutputs::keeps_later_query_warnings`). Then whether the
 /// lines hold the queries' own messages (`warning_flags`), for the posts made of them: a refusal
-/// after this can change the first written format.
+/// after this can change the first written format. Last, the queries' own messages for the
+/// caller's observer (`FormatObserver::search_messages`), whichever formats the call writes: none
+/// without an observer, nor in a PHI-BLAST call, whose queries' messages are
+/// `phi_query_messages`'.
 pub(super) fn query_warning_lines(
     prep: &ReportPrep<'_, '_>,
-) -> (Vec<Vec<u8>>, Option<Vec<Vec<u8>>>, bool) {
+) -> (
+    Vec<Vec<u8>>,
+    Option<Vec<Vec<u8>>>,
+    bool,
+    crate::report::query_warnings::KeptMessages,
+) {
     let ReportPrep {
         args,
         reports,
@@ -645,6 +653,8 @@ pub(super) fn query_warning_lines(
         ..
     } = *prep;
     let (result_warnings, later, later_subject) = warning_flags(prep);
+    let observed = observes_messages(prep);
+    let mut kept = crate::report::query_warnings::KeptMessages::default();
     let mut later_lines = Vec::new();
     let mut lines: Vec<Vec<u8>> = query_records
         .iter()
@@ -667,9 +677,11 @@ pub(super) fn query_warning_lines(
                 .get(q_idx)
                 .cloned()
                 .unwrap_or_default();
+            if result_warnings || later || observed {
+                result_messages(args, later_subject, &mut messages);
+            }
             if result_warnings || later {
-                let text =
-                    query_warning_text(args, ranges, later_subject, q_idx, record, &messages);
+                let text = query_warning_text(args, ranges, q_idx, record, &messages);
                 // Both where the first format writes them and the caller takes each format's
                 // (line WQA's walk F2, plan C', 2026-12-24).
                 if later {
@@ -679,15 +691,24 @@ pub(super) fn query_warning_lines(
                     lines.extend(text);
                 }
             }
+            if observed {
+                kept.set(q_idx, messages);
+            }
             lines
         })
         .collect();
     // A query whose ids repeat an earlier record's has the messages of its read: out of line,
     // so that only the values of the return stay live past the pass of the queries.
     if reports.query_scopes.is_some() {
-        fix_repeat_warnings(prep, &mut lines, &mut later_lines);
+        fix_repeat_warnings(prep, &mut lines, &mut later_lines, &mut kept);
     }
-    (lines, later.then_some(later_lines), result_warnings)
+    (lines, later.then_some(later_lines), result_warnings, kept)
+}
+
+/// Whether `query_warning_lines` keeps the queries' messages for the caller's observer.
+#[inline(always)]
+fn observes_messages(prep: &ReportPrep<'_, '_>) -> bool {
+    prep.outputs.observer.is_some() && prep.args.phi.is_none()
 }
 
 /// `query_warning_lines`' flags: whether the first format writes the warnings
@@ -721,6 +742,7 @@ fn fix_repeat_warnings(
     prep: &ReportPrep<'_, '_>,
     lines: &mut [Vec<u8>],
     later_lines: &mut [Vec<u8>],
+    kept: &mut crate::report::query_warnings::KeptMessages,
 ) {
     let ReportPrep {
         args,
@@ -734,7 +756,8 @@ fn fix_repeat_warnings(
         ..
     } = *prep;
     let (result_warnings, later, later_subject) = warning_flags(prep);
-    if (result_warnings || later) && !rps_multi_volume {
+    let observed = observes_messages(prep);
+    if (result_warnings || later || observed) && !rps_multi_volume {
         let call_queries = lines.len();
         let warned = reports.identity_warned_in_call();
         let identity = crate::report::query_warnings::IdentityReset::of_call(
@@ -749,7 +772,7 @@ fn fix_repeat_warnings(
             call_queries,
             |q_idx, repeat| {
                 let record = &query_records[q_idx];
-                let messages = crate::report::query_warnings::messages_of(
+                let mut messages = crate::report::query_warnings::messages_of(
                     searched_letters(reports.psi_round, record.seq()),
                     crate::report::query_warnings::QueryRead::Protein,
                     Some(repeat),
@@ -757,39 +780,53 @@ fn fix_repeat_warnings(
                     identity.filter(|_| q_idx < warned),
                     filtered_empty && !query_batch_skipped[q_idx],
                 );
-                let text =
-                    query_warning_text(args, ranges, later_subject, q_idx, record, &messages);
-                if later {
-                    later_lines[q_idx] = text.clone();
+                result_messages(args, later_subject, &mut messages);
+                if result_warnings || later {
+                    let text = query_warning_text(args, ranges, q_idx, record, &messages);
+                    if later {
+                        later_lines[q_idx] = text.clone();
+                    }
+                    if result_warnings {
+                        let reader = reports.reader_warnings.get(q_idx).map_or(0, Vec::len);
+                        lines[q_idx].truncate(reader);
+                        lines[q_idx].extend(text);
+                    }
                 }
-                if result_warnings {
-                    let reader = reports.reader_warnings.get(q_idx).map_or(0, Vec::len);
-                    lines[q_idx].truncate(reader);
-                    lines[q_idx].extend(text);
+                if observed {
+                    kept.set(q_idx, messages);
                 }
             },
         );
     }
 }
 
-/// The warning of query `q_idx` (`record`) with its messages `messages` (`query_warning_lines`);
-/// inlined, so that the per-query pass is one body.
+/// Makes `messages`, those of a query's letters and read, the messages of its result
+/// (`query_warning_lines`): a later subject's result of deltablast's round 1 of a subject set has
+/// none of its query (`PsiRoundIo::later_subject`), and a PSSM search's (psiblast `-in_pssm`, a
+/// later round) has those of `PsiBlastSetupScoreBlock` too, which NCBI keeps with the query's
+/// others.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:188-193
+#[inline(always)]
+fn result_messages(args: &ResolvedBlastpArgs, later_subject: bool, messages: &mut Vec<String>) {
+    if later_subject {
+        messages.clear();
+    } else if let Some(psi) = args.psi_search.as_deref() {
+        messages.extend(psi.setup_messages.iter().cloned());
+    }
+}
+
+/// The warning of query `q_idx` (`record`) with the messages `messages` of its result
+/// (`result_messages`); inlined, so that the per-query pass is one body.
 #[inline(always)]
 fn query_warning_text(
     args: &ResolvedBlastpArgs,
     ranges: &BlastpRanges<'_>,
-    later_subject: bool,
     q_idx: usize,
     record: &FastaRecord,
     messages: &[String],
 ) -> Vec<u8> {
-    // A later subject's result of deltablast's round 1 of a subject set has no message of its
-    // query (`PsiRoundIo::later_subject`).
-    if later_subject {
-        Vec::new()
-    } else if let Some(psi) = args.psi_search.as_deref() {
-        // psiblast `-in_pssm`: the label is the PSSM's Seq-id, the record's local id; the
-        // messages add those of `PsiBlastSetupScoreBlock`.
+    if let Some(psi) = args.psi_search.as_deref() {
+        // psiblast `-in_pssm`: the label is the PSSM's Seq-id, the record's local id.
         pssm_hooks::pssm_query_warning(args.formatter_app().ncbi_name(), psi, record, messages)
     } else {
         crate::report::query_warnings::query_warning(
@@ -798,6 +835,25 @@ fn query_warning_text(
             record,
             messages,
         )
+    }
+}
+
+/// Hands each query's messages to the caller's observer (`FormatObserver::search_messages`), an
+/// empty list where it has none: PHI-BLAST's report's (`phi`, `phi_query_messages`), else those of
+/// the warnings of the call's `queries` queries (`kept`, `query_warning_lines`).
+pub(super) fn hand_over_messages(
+    (queries, kept): (usize, &crate::report::query_warnings::KeptMessages),
+    phi: Option<&[Vec<String>]>,
+    observer: &mut dyn crate::api::local_blast::FormatObserver,
+) {
+    let Some(phi) = phi else {
+        return kept.hand_over(queries, observer);
+    };
+    for (q_idx, messages) in phi.iter().enumerate() {
+        observer.search_messages(
+            q_idx,
+            crate::report::query_warnings::search_messages(messages),
+        );
     }
 }
 
@@ -7444,8 +7500,8 @@ pub(super) fn format_report_reading(
 /// Seq-align id matches the one before it counts as the same subject (`pruned_kept`, the one count
 /// of that cut), as the reports show the two in one hit (`db_subject::rank_joins_in_hit`). Line
 /// DBID item s7v-mts: `emb||X` after `gb||X`, where NCBI keeps one more record (row
-/// `db.x7.s7.v.ps.u.mts1`). A database's lists: `ListedTitles::joined_cut`; the frame of both:
-/// `database::lists_kept`.
+/// `db.x7.s7.v.ps.u.mts1`; line DBID item s7v: `gb|X.1|` after `gb|X|`, row `db.x7.s7.v.ps.mts1`).
+/// A database's lists: `ListedTitles::joined_cut`; the frame of both: `database::lists_kept`.
 fn records_joined_cut(
     hit_lists: &[Option<BlastpHitList>],
     records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -7765,6 +7821,7 @@ pub(super) fn report_values<'a>(
     let subject_keys = psi_round::SubjectKeys {
         listed_ordinals,
         parsed,
+        records: psi_round::id_records(args, shown_subjects),
         reads: &pssm_reads,
         held: None,
         found: psi_round::FoundReads::Keys,

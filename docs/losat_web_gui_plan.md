@@ -223,7 +223,7 @@ LOSAT は、NCBI BLAST+ を純 Rust で再実装したものである。宣言�
 ```text
 Main thread ─ Vue UI（表示だけ）
             └ Application coordinator（Vue に依存しない TS）
-                 Draft / Queue / Runs / 結果の索引 / ViewState / Candidates
+                 Draft / Queue / Runs / 結果の索引 / ViewState
                  │ postMessage                         │ postMessage
                  ▼                                     ▼
 Data worker（作業中はずっと動く）          Engine worker（取消のときに終了し、作り直す）
@@ -399,7 +399,7 @@ formatter は、HSP の行（outfmt 6/7）や節（outfmt 0 のスコアの行�
 | RunSnapshot | program、正規化した argv、入力の名前・バイト・SHA-256、要求スレッド数、グループ ID | argv を中心に据えた（S01 で実装） |
 | RunRecord | 実際の経路（threaded / serial）、実スレッド数、切り替えの理由、エンジンの build、段階の時刻、エラー | そのまま（S01 で実装） |
 | ResultSet | 形式ごとのテキストのブロック参照、HSP レコード、query ごとの状態（ヒット無し、上限到達の可能性） | そのまま |
-| ViewState、Candidate | 設計書のとおり | そのまま |
+| ViewState | 設計書のとおり | そのまま |
 | PreparedSubject | アプリのオブジェクトとしては持たない。Engine worker の中のハンドルだけ | R1 に合わせて縮小 |
 | RunState | 状態は §5.5 のとおり | 途中経過を持たない（DW-5） |
 
@@ -430,7 +430,7 @@ Combined は、複数ファイルのレコードをつないだ 1 回の実行�
 - 段階のイベントは、実行中で取消されていない実行のものだけを受け付ける。S09 で Worker を作り直すようになったら、イベントに `runtimeGeneration` を付け、古い世代のものを捨てる。
 - Auto のスレッド数（S09 で決めた。上限は 2026-10-18 に変えた）：入力（query と subject の FASTA）が 20,000 バイト未満なら serial、それ以上なら論理プロセッサの半分（1 MB 未満は最大 8、1 MB 以上は最大 32）。手動の指定はそのまま使う（`web/packages/losat/src/infra/engine-worker/policy.ts`）。結果の印は、V-BR がその program をその数のスレッドで走らせた時だけ Supported になるので、V-BR は program ごとに 1 から 32 の全部の数を走らせる（WA-RS-03、2026-11-04）。
 - instance の作り直し（S09 で決めた）：検索の後の linear memory が 512 MiB 以上なら作り直す（S09 の時点の threaded の最大値 1 GiB の半分。最大値を上げた後も 512 MiB のままにする：linear memory は縮まないので、大きな検索の後のメモリをブラウザに返すための値である）。実行回数では作り直さない（G12 の対策。linear memory は最初の 1〜3 回の検索で水準に達し、増え続けなかった）。
-- 設計書 §9.4 の Wake Lock の選択、終了前の注意、スリープやバックグラウンドからの復帰時の状態確認（S12、`REQ-22`）：Wake Lock は利用者が選び、Run が実行中か待っている間、ページが見えている間だけ持つ。Run が実行中か待っている間は離れる前に注意する。2026-11-04（WA-IN-06、`ncbi_ui_mapping.md` §4）からは、結果のある Run（Completed）がある間と、検索フォームに入力（貼った文か source）がある間も注意する：次の訪問で戻さず（REQ-20）server にも無いので、再読み込みで消えると戻せない。Run を消す操作が無いので、最初の Run が完了した後は tab の間ずっと注意する。候補（5.7）がある間も注意する。候補は完了した Run からしか作れないが、判断は候補そのものに尋ねる。Run があるまま 1 秒以上隠れたページが戻ると、隠れていた時間、Run ごとの前と今の状態、Data worker の応答を示す。タブを閉じても検索が続くとは言わない。
+- 設計書 §9.4 の Wake Lock の選択、終了前の注意、スリープやバックグラウンドからの復帰時の状態確認（S12、`REQ-22`）：Wake Lock は利用者が選び、Run が実行中か待っている間、ページが見えている間だけ持つ。Run が実行中か待っている間は離れる前に注意する。2026-11-04（WA-IN-06、`ncbi_ui_mapping.md` §4）からは、結果のある Run（Completed）がある間と、検索フォームに入力（貼った文か source）がある間も注意する：次の訪問で戻さず（REQ-20）server にも無いので、再読み込みで消えると戻せない。Run を消す操作が無いので、最初の Run が完了した後は tab の間ずっと注意する。Run があるまま 1 秒以上隠れたページが戻ると、隠れていた時間、Run ごとの前と今の状態、Data worker の応答を示す。タブを閉じても検索が続くとは言わない。
 
 ### 5.6 保存層と寿命
 
@@ -441,23 +441,22 @@ Combined は、複数ファイルのレコードをつないだ 1 回の実行�
 - 次回の起動時に自動で復元することはしない（設計書 T01、`REQ-20`）。
 - S10 の判断（`docs/evidence/losat_web_w2/README.md`）：確定はファイルを動かさず、Data worker の登録簿が持つ。所有の印は作業ごとの Web Lock だけで、ロックを持てないタブは OPFS を使わず Memory にする（他のタブがそのデータを放置と見なさないため）。OPFS が開けないとき（放置されたデータでクォータが一杯のときなど）は、先に回収してからもう一度開く。
 
-### 5.7 結果画面・抽出・候補
+### 5.7 結果画面・抽出
 
 - 画面の流れ：Run → Query → Subject 一覧 → HSP →（ドットプロット / 詳細）。選択の中心は HSP の ID で、行番号やヘッダーは使わない。
 - Subject 一覧の列は、outfmt 6 の値と、outfmt 0 の見出し部の値から始める。Total score や Query cover のように NCBI Web にしか無い集約列は、列定義表（設計書 §11.2）で採用が決まったものだけを、NCBI の `align_format` からエンジンへ移植する（S13 で判断し、必要ならセッションを挿入する）。TS で独自に計算しない。
 - ドットプロットは Canvas で描く。軸の単位（nt / aa）と frame・向きを示す。未採用の全対全計算を裏で行うことはしない。
-- 抽出の座標は `domain` の 1 か所（`web/app/src/domain/coordinates.ts`）で計算する。既定は元のレコードの向き。flank は左右を別々に指定でき、端で切り詰めたときは要求した範囲と実際の範囲を両方記録する。複数の HSP は、別々の配列にするか、間を含む 1 区間にするかを選べる。ギャップ付きアラインメントは HSP レコードの整列文字列（`query_aligned`・`subject_aligned`）をそのまま書き、原配列の抽出とは区別する。ファイルの見出しの形は設計書 §11.4。
+- 抽出の座標は `domain` の 1 か所（`web/app/src/domain/coordinates.ts`）で計算する。既定は元のレコードの向き。flank は左右を別々に指定でき、端で切り詰めたときは要求した範囲と実際の範囲を両方記録する。HSP はそれぞれ別の配列にする。ファイルの見出しの形は設計書 §11.4。
 - 原配列の文字は、検索に使ったエンジンの読み取りから読む（ABI 20、S14R）。レコードごとに読むが、改行に単独の CR と LF の両方を含む入力だけは、入力全体を先頭から一度読む。アプリは FASTA の第 2 の読み取りを持たない。`-db` の検索の subject は、エンジンの `blastdbcmd` に OID で尋ねる。見出しの後ろにはレコードの題名（入力の定義行か、`blastdbcmd` の答え）を付ける。ファイルは読んだ分から順に書く。持つのは、まとめて読むレコード（約 420 万文字まで）の、選んだ区間の文字だけである。それより長い配列は、レコードに 1 つだけなら読みながら書き、複数の配列に使うときは、その区間を持ってから書く。
-- 候補（`application/candidates.ts`）は application 層の状態で、元の run・HSP への参照（入力レコードと outfmt 6 の値を含む）とメモと追加した時刻を持つ。完了した run の HSP だけ足せる。ブラウザが run の結果を消しても候補とメモは残り、配列はその run の入力かデータベースから書けるが、アラインメントは書けない。保存はしない（セッションの file は S15）。
-- 画面（`docs/web/ncbi_ui_mapping.md`）：Descriptions の「select all」と行の印と「Download」（NCBI の「FASTA (complete sequence)」「FASTA (aligned sequences)」）、LOSAT の「Add to candidates」を Descriptions の帯、Alignments の subject の帯と各 Range、Dot Plot のポップアップに置く。主タブ「Candidates (n)」は候補の表（メモ、並べ替え、上下、結果へ戻る、削除）、「Download the selected candidates」（Sequence、Region、HSPs on the same sequence。「Download FASTA」と「Download gapped alignments (FASTA)」）、候補を出した run の一覧を持つ。
-- 判断（Owner-delegated、常設指示 2026-09-29 / 2026-10-07、2026-12-21）：文字はエンジンの読み取りで読む（OLD の TypeScript の読み取りを持ち込まない）。HSP の同一性は run・query・round・rank。翻訳する側の区間は核酸の区間で、単位は配列の種類で決める。FASTA でない query（`-in_msa`、`-in_pssm`）の配列は書けない理由を示す。Subject を query として見つけた結果は、その query の文字を書く。候補は主タブに置く（複数の run の HSP を集めるため）。
+- 画面（`docs/web/ncbi_ui_mapping.md`）：Descriptions の「select all」と行の印と「Download」、Alignments の subject の帯の「Download」。一覧は NCBI の「FASTA (complete sequence)」「FASTA (aligned sequences)」と、LOSAT の「FASTA (aligned and flanking sequences)」（Left と Right の長さは subject の nt か aa）。複数の run の HSP を集める候補の画面とメモ、query の配列、間を含む 1 区間、ギャップ付きアラインメントの file は、2026-12-29 に取りやめた（Owner）。
+- 判断（Owner-delegated、常設指示 2026-09-29 / 2026-10-07、2026-12-21）：文字はエンジンの読み取りで読む（OLD の TypeScript の読み取りを持ち込まない）。HSP の同一性は run・query・round・rank。翻訳する側の区間は核酸の区間で、単位は配列の種類で決める。Subject を query として見つけた結果は、その query の文字を書く。
 
 ### 5.8 出力・セッション・再現性
 
 - 互換出力（outfmt 0/6/7 のうち、その program が対応するもの。argv の `-outfmt` がほかの形式か 6 / 7 の列指定ならその出力も、DW-47、DW-51）：保存したバイト（outfmt 9 と、13・14 の ZIP は binary）を、1 バイトも変えずに書き出す。範囲は実行の結果全体だけで、フィルターや選択を反映した互換出力は作らない（S01 で書き出しを実装）。
 - CSV・JSON・レポート：HSP レコードから作り、ViewState のフィルターや選択を反映できる。アプリ独自の形式と明記し、NCBI と一致するというラベルは付けない。レポートは外部スクリプトも計測も含まない静的 HTML にし、入力はすべてエスケープする。
 - 設定ファイル：検索条件（program、argv のうち入力名以外、スレッドの設定）だけを書き出し、読み込むとフォームに入る（`REQ-15`）。
-- セッションファイル：manifest（schema の版、app / engine の版、RunSnapshot、レコード表、入力の SHA-256）と、テキスト・レコードのブロックを長さ付きで並べた単純なコンテナにし、`CompressionStream` で gzip する（依存ライブラリ無し）。読み込んでも検索は始めない。flank や全長の抽出には元の FASTA を選び直してもらい、SHA-256 が一致したときだけつなぎ直す（`REQ-23`）。候補とメモを含めるかは、S15 の前に保守者が決める。
+- セッションファイル：manifest（schema の版、app / engine の版、RunSnapshot、レコード表、入力の SHA-256）と、テキスト・レコードのブロックを長さ付きで並べた単純なコンテナにし、`CompressionStream` で gzip する（依存ライブラリ無し）。読み込んでも検索は始めない。flank や全長の抽出には元の FASTA を選び直してもらい、SHA-256 が一致したときだけつなぎ直す（`REQ-23`）。複数の run の候補とメモは持たないので、含めない（Owner 2026-12-29）。
 - CLI コマンドと NCBI との比較用コマンドは、RunSnapshot の argv から、出力形式ごとに作る。TBLASTX や TBLASTN で既定以外の subject 遺伝暗号を使う場合は、承認済みの例外（`AGENTS.md`）であることを注記する。
 
 ### 5.9 オフラインと明示更新
@@ -467,7 +466,7 @@ Combined は、複数ファイルのレコードをつないだ 1 回の実行�
 - 固定：ブラウザが開く release は 1 つに固定され、変わるのは利用者が「Update」を押したときだけ。固定の ID は Cache Storage の `losat-pin` に置く。
 - 最初の訪問：engine の読み込みが終わってから、ページが自分の release の全ファイル（2 つの wasm、Worker、文字、小さい Example、ライセンスを含む。約 20 MB）を取得し、SHA-256 を確かめて Cache Storage の `losat-release-<ID>` に置き、最後に固定する。保存するファイルには、その release の規則が決めるヘッダーを付ける（前の release から写すファイルにも）。利用者の配列や結果はここに入らない。
 - Service Worker（`/sw.js`）：固定した release の `index.html` と、保存した release のファイルを Cache Storage から答えるだけ。`/release.json` と `/sw.js`、ほかの origin には手を出さない。保存した release が読めなければネットワークに任せる。`skipWaiting` は使わず、どの worker が動いても開く release は固定が決める。
-- 更新：ページを開いたときと、最後に尋ねてから 1 時間以上たって表示されたときに `/release.json` を読む。engine の読み込みを待つのは最初の訪問だけで、release を保存したブラウザはすぐに読む。別の release なら System notices に知らせる。利用者が「Update」を押す → 新しいファイルだけを取得して確かめ、固定を切り替える → 開いている作業がなければ読み込み直す。入力・結果・候補とそのメモ・実行中の検索・実行中の self-test か、既定から変えた設定（Job Title を含む）があれば、失うものを言って「Reload」と「Later」を選んでもらう。取得が途中で終わる、サイトがその間に変わる、保存する場所が足りないときは、理由を言って今の release のままにする。
+- 更新：ページを開いたときと、最後に尋ねてから 1 時間以上たって表示されたときに `/release.json` を読む。engine の読み込みを待つのは最初の訪問だけで、release を保存したブラウザはすぐに読む。別の release なら System notices に知らせる。利用者が「Update」を押す → 新しいファイルだけを取得して確かめ、固定を切り替える → 開いている作業がなければ読み込み直す。入力・結果・実行中の検索・実行中の self-test か、既定から変えた設定（Job Title を含む）があれば、失うものを言って「Reload」と「Later」を選んでもらう。取得が途中で終わる、サイトがその間に変わる、保存する場所が足りないときは、理由を言って今の release のままにする。
 - 古い release：開いているタブが使っている間は消さない（Web Lock）。使うタブがなくなり、固定が外れて 10 分たった後、ページが次に `/release.json` を読む前に消す（10 分は、その release から開いている途中のページのため）。次の更新で保存する場所が足りないときは、10 分を待たずに消してからもう一度保存する。
 - サイトを `release.json` のある古い build に戻したときも、別の release として同じ文（「A new version of LOSAT is available.」。ページは順序を知らない）で知らせ、利用者が選ぶまで変えない。
 
@@ -548,7 +547,7 @@ NCBI BLAST+（oracle） ─[既存の認証]─► ネイティブ LOSAT の凍�
 | S12 | **W3** 検索画面 | program のタブ、入力、レコード一覧と除外、領域の指定（DW-9）、`describe` から作るフォーム、キュー、スレッド、段階と経過時間、診断、モバイル、Wake Lock など | 研究作業と境界条件の E2E。**完了（2026-10-06、[W3 のゲート記録](evidence/losat_web_w3/README.md)）** |
 | S13 | **W4** 結果画面 | Subject 一覧、HSP、詳細、ドットプロット、Run の詳細、検証バッジ（DW-59 で外した）、フィルター、列定義表 | 対応済みの全 program の E2E。HSP と行・節との対応の試験 |
 | S13b | **W4b** 画面を NCBI BLAST Web に寄せる | NCBI の参照画面を固定し、対応表を作り、検索画面と結果画面を NCBI の配置・節の順・言葉に寄せる。ブランドは写さず、値はエンジンが書いたまま示す（DW-25。[指示書](losat_web_gui_sessions/session_s13b_w4b_ncbi_style_ui.md)） | NCBI の参照画面との対応表、検索画面と結果画面がそれに従う（画面レビュー）、E2E と HSP の対応の試験、計測が S13 から大きく悪くならない |
-| S14 | **W5** 抽出と候補 | flank、ヒット区間、全長、複数 HSP、multi-FASTA、ギャップ付きアラインメント、候補（主タブ「Candidates」）、メモ。Descriptions の印と「Download」、Alignments・Dot Plot の「Add to candidates」。エンジンの文字の読み出し（ABI 20、S14R）と `-db` の subject の文字（`blastdbcmd`） | 領域指定、端、逆向き、翻訳の各場合で原配列と一致。実エンジンの検索（BLASTN・BLASTX、`-db`、PSI-BLAST の round）で、書いたファイルの文字が入力と一致 |
+| S14 | **W5** 抽出 | flank、ヒット区間、全長、multi-FASTA。Descriptions の印と「Download」、Alignments の「Download」。エンジンの文字の読み出し（ABI 20、S14R）と `-db` の subject の文字（`blastdbcmd`） | 領域指定、端、逆向き、翻訳の各場合で原配列と一致。実エンジンの検索（BLASTN・BLASTX、`-db`、PSI-BLAST の round）で、書いたファイルの文字が入力と一致 |
 | S15 | **W6** 出力と再現性 | CSV / JSON、レポート、設定ファイル、セッション、CLI コマンド、NCBI との比較用コマンド、使った入力 FASTA の書き出し | セッションを再読込しても再計算しない。元配列が無いとできない操作を明示する。勝手につなぎ直さない |
 | S16 | **W7** 配信の仕上げ | オフライン、明示更新、GA4 の方式の決定と実装、V-PRIV、例題 5 つ、最短のチュートリアル、任意のブラウザ自己試験、Cloudflare のプレビュー（デプロイは保守者） | V-OFF と V-PRIV が通る。プレビューで `crossOriginIsolated === true` |
 | SF | **E2h** FASTA の読み方（`CFastaReader` の移植） | NCBI の読み込みの経路（`CBlastFastaInputSource`・`CBlastInputReader`・`CFastaReader`・`CStreamLineReader` と、読んだ ID と題を使う報告）の棚卸しと一括の移植で、TD-12 と、E2b・E2e で TBLASTX・TBLASTN・BLASTP に入れた同じ種類の拒否をなくす（BLASTX は SX）。アダプタの `scan` に NCBI の読み込み器の種類を足し、`register` をそれで読む（TD-8、DW-13） | 棚卸しの表が経路を網羅し、未移植と差のある移植が残らない（残すものは明示的な拒否か承認済みの例外）。入力の読み方の fixture（abi_v2 の `register` の拒否の一覧と E2c の §E・§G・§M・§N の各場合、outfmt 0/6/7、スレッド 1/2/4、stdout・stderr・終了コード）で NCBI とバイト一致。入力の sweep が、一致、同じ誤り、明示的な拒否のどれか。新しい `scan` の種類がエンジンの読み込み器と性質試験で一致。各 program の既存のゲート、Gate A、TLOSAN の Stage G、fixture、sweep、v1 の検査に退行なし。変えた program の V-ABI。V-PERF の非退行。独立監査 |
@@ -611,7 +610,6 @@ NCBI BLAST+（oracle） ─[既存の認証]─► ネイティブ LOSAT の凍�
 | GA4 の方式 | 決定（2026-12-21：Google の標準のタグ。§5.10） |
 | §2.3 の閾値（取消の後の再準備、描画件数） | 取消の後の再準備は決定（DW-22：1 秒、S17 で対応規模の最大の入力で測り直す）。描画件数は S13 の実測の後 |
 | instance を作り直す条件 | 決定（S09：検索の後の linear memory が 512 MiB 以上。§5.5） |
-| セッションファイルに候補とメモを含めるか | S15 の前 |
 | Cloudflare に残す旧版の数、ドメイン名 | S16 の前 |
 | engine の 1 ファイルの大きさ（Cloudflare Workers Static Assets の 1 ファイル 25 MiB の上限） | 決定（DW-58：gzip のファイルで配信する。threads 9,660,237 B で上限まで 2.7 倍の余地。上限を超える PR は web.yml の `browser-engine` で落ちる） |
 | BLASTX の範囲の拡大（DW-11）を LOSATX 計画の範囲の記録に書くこと | SX の前（保守者） |

@@ -1,0 +1,94 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x7s7/v_repm.fa).
+           2 sequences; 1,314 total letters
+
+
+
+Query= AAA00001.1 v
+
+Length=510
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 v                                                          942     0.0  
+
+
+
+AAA00001.1  1    ATGTCTACCAACCCGAAACCGCAGCGTAAAACCAAACGTAACACCAACCGTCGTCCGCAG  60
+AAA00001.1  1    ............................................................  60
+AAA00001.1  804  ------------------------------------------------------------  745
+AAA00001.1  465  CG.A.C..G.CG.G.C.G.A.GTAAAC.CC.....CGA.CTG....C.ACC..GGAATTT  406
+AAA00001.1  340  ............................................................  399
+
+AAA00001.1  61   GATGTTAAATTCCCGGGTGGTGGTCAGATCGTTGGTGGTGTTTACCTGCTGCCGCGTCGT  120
+AAA00001.1  61   ............................................................  120
+AAA00001.1  744  ------------------------------------------------------------  685
+AAA00001.1  405  A.CA.CCTGCGGA..ACG.T....GTT.CGT.....TT.ACGCTG.G.T.T.G.GT.G..  346
+AAA00001.1  400  ............................................................  459
+
+AAA00001.1  121  GGTCCGCGTCTGGGTGTTCGTGCTACCCGTAAAACCTCTGAACGTTCTCAGGGTGATGTT  180
+AAA00001.1  121  ............................................................  180
+AAA00001.1  684  ------------------------------------------------------------  625
+AAA00001.1  345  A.A.ATACCT.T.T.T..GT.AGC.T.G..GT.GGTGAAACC..GAGC.T.ACC.G.     289
+AAA00001.1  460  ...................................................           510
+
+AAA00001.1  181  GAAAAAGGTaaaaaaaTCTTCGTTCAGAAATGCGCTCAGTGCCATACCGTTGAAAAAGGT  240
+AAA00001.1  181  ............................................................  240
+AAA00001.1  624  ------------------------------------------------------------  565
+
+AAA00001.1  241  GGTAAACATAAAACCGGTCCGAACCTGCATGGTCTGTTCGGTCGTAAAACCGGTCAGGCT  300
+AAA00001.1  241  ............................................................  300
+AAA00001.1  564  ------------------------------------------------------------  505
+
+AAA00001.1  301  CCGGGTTTCACCTACACCGATGCTAACAAAAACAAAGGTATGTCTACCAACCCGAAACCG  360
+AAA00001.1  301  ............................................................  360
+AAA00001.1  504  ---------------------------------------CG.A.C..G.CG.G.C.G.A.  445
+AAA00001.1  1                                           .....................  21
+AAA00001.1  804                                         ---------------------  784
+
+AAA00001.1  361  CAGCGTAAAACCAAACGTAACACCAACCGTCGTCCGCAGGATGTTAAATTCCCGGGTGGT  420
+AAA00001.1  361  ............................................................  420
+AAA00001.1  444  GTAAAC.CC.....CGA.CTG....C.ACC..GGAATTTA.CA.CCTGCGGA..ACG.T.  385
+AAA00001.1  22   ............................................................  81
+AAA00001.1  783  ------------------------------------------------------------  724
+
+AAA00001.1  421  GGTCAGATCGTTGGTGGTGTTTACCTGCTGCCGCGTCGTGGTCCGCGTCTGGGTGTTCGT  480
+AAA00001.1  421  ............................................................  480
+AAA00001.1  384  ...GTT.CGT.....TT.ACGCTG.G.T.T.G.GT.G..A.A.ATACCT.T.T.T..GT.  325
+AAA00001.1  82   ............................................................  141
+AAA00001.1  723  ------------------------------------------------------------  664
+
+AAA00001.1  481  GCTACCCGTAAAACCTCTGAACGTTCTCAG  510
+AAA00001.1  481  ..............................  510
+AAA00001.1  324  AGC.T.G..GT.GGTGAAACC..GAGC.T.  295
+AAA00001.1  142  ..............................  171
+AAA00001.1  663  ------------------------------  634
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 642420
+
+
+  Database: User specified sequence set (Input: tests/db_search/x7s7/v_repm.fa).
+    Posted date:  Unknown
+  Number of letters in database: 1,314
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

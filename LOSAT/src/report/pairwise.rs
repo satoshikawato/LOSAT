@@ -681,7 +681,7 @@ pub struct PairwiseHit {
     /// `blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
     /// only its rows' masks read such columns, which it scans for as it places them
     /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's, a
-    /// database subject's NCBI4na 0 in the HSP's range). NCBI counts the coordinates of the rows
+    /// `-` of the subject's own letters in the HSP's range). NCBI counts the coordinates of the rows
     /// by the Dense-seg, where these columns are residues (`write_hsp_rows`).
     pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// The columns (0-based) of `query_seq` whose letter is the gap residue of the query (`-` of
@@ -691,7 +691,7 @@ pub struct PairwiseHit {
     /// Bioseq read for it, as for `subject_stored_gaps` (the fills of `AlnMap::whole_aln_row`, or
     /// `stored_gap_columns` there). Empty when the query holds none; in BLASTN's search, as for
     /// `subject_stored_gaps` (`shown_rows_gaps` there: also the query record's end, for an HSP
-    /// outside its context).
+    /// outside its context, and a `-` of a library caller's query).
     pub query_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// How the reports compare the letters of `query_seq` (`row_letters::QueryCase`): a record's
     /// row, whose lower case is a mask, or a PSSM query's Bioseq letters as they are.
@@ -4397,7 +4397,10 @@ fn section_hsps(
 /// `anchored_section_stop`); `loads`: the loads of the writer's call (`HitLoads::anchored_row_in`
 /// in the scope of the section's query). The subjects that the scope finds as one query Bioseq
 /// (the section's own query or another) have one row, the first aligned one's, as a holder's
-/// copies do.
+/// copies do; and so have all subjects that are the section's own query's Bioseq (`is_query`), a
+/// copy of the query and a record found as it alike: the row of the first record found, where there
+/// is one, whose letters are the query's whole Bioseq (a copy's are the `-subject_loc` interval of
+/// its record, and its row is clipped nowhere, `ReportSequences::subject_size`).
 #[allow(clippy::too_many_arguments)]
 fn section_hsps_of(
     mut hsps: super::query_anchored::Hsps,
@@ -4438,6 +4441,9 @@ fn section_hsps_of(
     let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
         rustc_hash::FxHashMap::default();
     let is_found = |s_idx: u32| found.query_ids(q_idx, s_idx).is_some();
+    // The row of every aligned subject that is the section's query's Bioseq, as they are one
+    // `CAlnMixSeq`.
+    let mut own_row: Option<u32> = None;
     let rows = HitRows {
         group,
         aligned,
@@ -4477,11 +4483,26 @@ fn section_hsps_of(
                             bioseq => rows.row(bioseq),
                         }
                     });
-                    // The query's own Bioseq is one sequence too, whichever subjects are found as
-                    // it, in whichever hit.
-                    if let Some(row) = row.filter(|_| is_query(own)) {
+                    // The query's own Bioseq is one sequence too, whichever subjects are a copy
+                    // of it or are found as it, in whichever hit.
+                    let row = row.map(|row| {
+                        if !is_query(own) {
+                            return row;
+                        }
+                        let row = *own_row.get_or_insert_with(|| {
+                            if found.is_empty() || is_found(own) {
+                                return row;
+                            }
+                            (aligned.iter())
+                                .flat_map(|key| &group.subject_hits[key])
+                                .map(|hit| hit.hit.s_idx)
+                                .find(|&subject| is_query(subject) && is_found(subject))
+                                .unwrap_or(row)
+                        });
                         hsps.set_query_bioseq(row);
-                    }
+                        hsps.add_query_subject(own);
+                        row
+                    });
                     last = Some((own, row));
                     row
                 }

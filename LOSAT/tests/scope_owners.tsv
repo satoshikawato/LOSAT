@@ -113,6 +113,7 @@ not-a-site	self.found	a non-owner type's own `found` (common/database.rs: the ta
 not-a-site	rows.found	the tabular report rows' own `found` (a row index)	-
 not-a-site	subject.found	ParsedSubject's record found instead, the walk's answer kept on the subject (the walk counts where it starts)	-
 not-a-site	seen.holds	SeenIds::holds, the FASTA readers' duplicate-id check (NCBI's reader refuses a repeated id before any scope); its query side's QueryIndex::holds counts in query_batch.rs	-
+not-a-site	paired.holds	SeenIds::holds of the subject records of one weak family (believed::SubjectPairs): LOSAT's refusal of an untitled query of such a pair, before SubjectFinds::resolve judges the finds; it decides no holder	#2247
 not-a-site	longer.holds	dustmasker's own `holds`	-
 not-a-site	window.holds	seqdb's volume window's own `holds`	-
 not-a-site	self.holds	a non-owner type's own `holds` (objmgr's annotation ranges)	-

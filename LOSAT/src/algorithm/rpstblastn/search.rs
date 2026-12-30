@@ -1,6 +1,6 @@
 //! RPSTBLASTN's search of BLASTX's query batches (series PR, item PS12a, DECISIONS 38 D1): the six
 //! frames of each nucleotide query, set up as BLASTX sets them up (`prepare_unit_queries`: frames,
-//! strands, genetic codes, masks, `-query_loc`; `score_block` and `effective_lengths`: the frames'
+//! strands, genetic codes, masks, `-query_loc`; `score_block_for` and `effective_lengths`: the frames'
 //! Karlin-Altschul blocks and search spaces), are the "subjects" of the reversed RPS search
 //! (`rps_search::translated`); its final HSPs become BLASTX's results (`blastx_lists`), which
 //! BLASTX's reports write. The search takes the place of BLASTX's own (`RpsTblastnSearch`).
@@ -18,21 +18,23 @@ use crate::algorithm::blastx::database::BlastxDatabase;
 use crate::algorithm::blastx::input::FastaRecord;
 use crate::algorithm::blastx::native::{engine, BatchRender, QueryBatchReader};
 use crate::algorithm::blastx::parameters::{
-    effective_lengths, gapped_karlin, gumbel_block, score_block, ContextParameters,
+    effective_lengths, gapped_karlin, gumbel_block, score_block_for, ContextParameters,
 };
 use crate::algorithm::blastx::preliminary::PreliminaryHsp;
 use crate::algorithm::blastx::query_setup::{
-    prepare_unit_queries, unknown_matrix_message, PreparedQueryBatch,
+    prepare_unit_queries, score_block_message, PreparedQueryBatch,
 };
 use crate::algorithm::blastx::results::{Hsp, HspList};
 use crate::algorithm::blastx::runtime::BatchResults;
 use crate::algorithm::rps_search::engine::{
     batch_gapped_k, RpsFrame, RpsFrameSegs, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
 };
+use crate::algorithm::rps_search::scoring::RpsScoring;
 use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
     RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
 };
+use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::core::blast_util::frame_to_context;
 use crate::stats::KarlinParams;
 
@@ -71,6 +73,24 @@ pub(crate) struct TranslatedRpsSearch {
 }
 
 impl RpsTblastnSearch for TranslatedRpsSearch {
+    fn take_scoring(
+        &self,
+        options: &mut ResolvedOptions,
+        database: &BlastxDatabase,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
+    ) -> Arc<dyn RpsTblastnSearch> {
+        if let Some(scoring) = RpsScoring::of_database(database.x_seqdb(), PROGRAM) {
+            options.matrix_bytes = scoring.name.as_bytes().to_vec();
+            options.matrix = scoring.name;
+            options.scoring = scoring.spec.matrix;
+            options.gap_open = scoring.spec.gap_open;
+            options.gap_extend = scoring.spec.gap_extend;
+        }
+        let mut search = self.clone();
+        search.search.matrix_search = matrix_search.clone();
+        Arc::new(search)
+    }
+
     fn for_database(
         &self,
         options: &ResolvedOptions,
@@ -94,11 +114,16 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // NCBI's own errors of the files stay where NCBI's search of a batch raises them, as
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
-        let mut setup = RpsVolumeSetup::new(PROGRAM).with_database(
-            database.name(),
-            volumes.volumes.len(),
-            false,
-        );
+        let mut setup = RpsVolumeSetup::new(PROGRAM)
+            .with_scoring(
+                &self.search.matrix_search,
+                ProteinScoringSpec {
+                    matrix: options.scoring,
+                    gap_open: options.gap_open,
+                    gap_extend: options.gap_extend,
+                },
+            )
+            .with_database(database.name(), volumes.volumes.len(), false);
         // The files open as each batch's set-up opens them (`search_window`'s `reopen`): with
         // composition-based statistics the `.freq` file too, in NCBI's order.
         for &index in &volumes.order {
@@ -294,7 +319,7 @@ impl TranslatedRpsSearch {
     /// The searches of a window of query batches (D1 of PS12s), each batch in NCBI's order of
     /// its set-up (`blast_aux_priv.cpp` `BlastSetupPreliminarySearchEx`): the queries
     /// (`prepare_unit_queries`), then for each volume its RPS files (NCBI's errors) and the score
-    /// blocks of the frames (`score_block`), the batch searched in the volume only where a frame
+    /// blocks of the frames (`score_block_for`), the batch searched in the volume only where a frame
     /// is valid (NCBI's `CheckInternalData`). A batch without a valid frame keeps BLASTX's
     /// unsearched results: with one volume its queries get the Karlin-Altschul warning, with
     /// several the merge drops the warnings and gives each query an empty alignment set
@@ -332,7 +357,7 @@ impl TranslatedRpsSearch {
             return outcome;
         }
         // The composition-based statistics mode (`-comp_based_stats`; 1 by default), and with
-        // it BLOSUM62's score block for the redo's matrix information (rpsblast's,
+        // it the matrix's score block for the redo's matrix information (rpsblast's,
         // `rps_hooks::rps_search`), before any batch.
         let cbs = self.search.requested_cbs;
         let gapped = gapped_karlin(options);
@@ -385,10 +410,6 @@ impl TranslatedRpsSearch {
                 }
             }
         }
-        // BLOSUM62 (the `.aux`'s matrix, `RpsVolumeSetup::check`): BLASTX's ideal block, which
-        // `check_ideal` takes for RPSTBLASTN as for BLASTX.
-        //
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
         let x_drops = self.search.x_drop_bits();
         // Volume after volume, each mapped for the window's search alone, as NCBI's
         // `CLocalRPSBlast` searches each query batch.
@@ -425,11 +446,10 @@ impl TranslatedRpsSearch {
                     );
                     break;
                 }
-                // The empty matrix name fails every query's score block (blastx's unknown
-                // matrix: one "Unknown error code -1" per query; a query read past its earlier
-                // record's end keeps the failure of its read, `unknown_matrix_message`).
-                Ok(Err(RpsVolumeError::NoMatrix)) => {
-                    let text = unknown_matrix_message(batches[0]).into_bytes();
+                // The `.aux`'s matrix or gap costs fail every query's score block (a query read past its earlier
+                // record's end keeps the failure of its read, `score_block_message`).
+                Ok(Err(RpsVolumeError::ScoreBlock(errors))) => {
+                    let text = score_block_message(&errors, batches[0]);
                     fail(
                         &mut states,
                         &mut outcome,
@@ -461,7 +481,11 @@ impl TranslatedRpsSearch {
                     lengths: held,
                     ..
                 } = &mut states[batch];
-                let parameters = parameters.get_or_insert_with(|| score_block(prepared));
+                // With the ideal block of the `.aux`'s matrix, as BLASTX's (`check_ideal`).
+                //
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
+                let parameters =
+                    parameters.get_or_insert_with(|| score_block_for(prepared, options.scoring));
                 if !parameters.iter().any(|p| p.valid) {
                     continue;
                 }
@@ -573,6 +597,7 @@ impl TranslatedRpsSearch {
             let run = RpsRun {
                 queries,
                 batches: &spans,
+                matrix: options.scoring,
                 gapped,
                 gumbel: gumbel.as_ref(),
                 cutoff_subject_length,
@@ -734,7 +759,7 @@ impl TranslatedRpsSearch {
             }
         }
         for (batch, state) in states.into_iter().enumerate() {
-            outcome[batch] = Some(Ok(state.results()));
+            outcome[batch] = Some(Ok(state.results(options.scoring)));
         }
         outcome
     }
@@ -820,7 +845,7 @@ struct WindowBatch {
     prepared: PreparedQueryBatch,
     /// The SEG intervals of the queries' frames.
     segs: RpsFrameSegs,
-    /// The frames' score blocks (`score_block`, after the first volume's files open) and search
+    /// The frames' score blocks (`score_block_for`, after the first volume's files open) and search
     /// spaces (`effective_lengths`).
     parameters: Option<Vec<ContextParameters>>,
     /// The first unit's (the merged result's statistics), kept where a later unit's effective
@@ -895,11 +920,11 @@ impl WindowBatch {
     }
 
     /// The batch's results (`unsearched_batch` where no volume searched it).
-    fn results(self) -> BatchResults {
+    fn results(self, matrix: ScoringMatrix) -> BatchResults {
         let parameters = self
             .reported
             .or(self.parameters)
-            .unwrap_or_else(|| score_block(&self.prepared));
+            .unwrap_or_else(|| score_block_for(&self.prepared, matrix));
         if !self.searched {
             return unsearched_batch(&self.prepared, parameters);
         }
@@ -1017,7 +1042,7 @@ fn unsearched_batch(
 }
 
 /// The frames of each query of a prepared batch as the RPS engine reads them, with the
-/// statistics of their contexts (`score_block`, `effective_lengths`): BLASTX's layout of
+/// statistics of their contexts (`score_block_for`, `effective_lengths`): BLASTX's layout of
 /// `sequence_start` holds each frame with letters between two sentinels at its context's offset;
 /// `masked` holds a frame's letters where a 26-column database masks some
 /// (`mask_unsupported_letters`); `segs` the SEG intervals of each context. `-qcov_hsp_perc` reads

@@ -3455,8 +3455,8 @@ fn shift_hsp_to_records(hsp: &mut BlastpHsp, ranges: &BlastpRanges<'_>) {
 /// `-out_pssm` and/or `-out_ascii_pssm`, `psiblast_pssms`), by query, from the hit lists before
 /// the formatter's cut (`None` for a query without results), kept for the PSSMs that the call
 /// makes after its reports (`psi_round::PssmMaking`). The rows of each query's PSSM are the
-/// handles of the Seq-align ids that it takes (`SubjectKeys`): keys that NCBI's handles can take
-/// for one, and giim ids, are refused here, before any PSSM is made (`rounds::HandleIndex`).
+/// handles of the Seq-align ids that it takes (`SubjectKeys`): an id that NCBI's handles never take
+/// for one with an equal id is refused here, before any PSSM is made (`SetKey::check_handles`).
 fn psiblast_pssm_aligns(
     args: &ResolvedBlastpArgs,
     hit_lists: &[Option<BlastpHitList>],
@@ -3469,8 +3469,10 @@ fn psiblast_pssm_aligns(
         let rows: std::collections::BTreeSet<crate::algorithm::psiblast::rounds::SetKey> = hit_list
             .hsplist_array[..count]
             .iter()
-            .flat_map(|hsp_list| &hsp_list.hsps)
-            .filter(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh))
+            .filter_map(|hsp_list| {
+                (hsp_list.hsps.iter())
+                    .find(|hsp| psi_round::included(hsp.e_value, args.inclusion_ethresh))
+            })
             .map(|hsp| keys.key(hsp.s_idx))
             .collect();
         crate::algorithm::psiblast::rounds::SetKey::check_handles(&rows, args.app)?;
@@ -5587,7 +5589,7 @@ fn open_search_database(
             // rpsblast: its search units read the statistics where the formatter reads the
             // database (`rps_hooks::with_units`, `make_formatter`).
             let database = if rps {
-                rps_hooks::with_units(resolved, database)
+                rps_hooks::with_units(resolved, database, settings)
             } else {
                 database
             };
@@ -6603,20 +6605,19 @@ fn check_pairwise_shown_titles(
 /// The rows of a range of queries, of a record set (`run_call`'s closures).
 type RowsOf<'r> = dyn Fn(std::ops::Range<usize>) -> Result<Vec<PairwiseHit>> + 'r;
 
-/// The subjects that a pairwise report shows, those of the final lists of `view` (the rows'
-/// subjects), and LOSAT's refusal of their titles (`check_pairwise_shown_titles`).
-fn shown_in_pairwise(
+/// LOSAT's refusal of the titles (`check_pairwise_shown_titles`) of the subjects that a pairwise
+/// report shows, those of the final lists of `view` (the rows' subjects).
+fn check_shown_in_pairwise(
     view: &report_write::ReportView<'_>,
     pairwise: crate::report::pairwise::PairwiseView,
     rows_of: &RowsOf<'_>,
-) -> (std::collections::BTreeSet<usize>, Result<()>) {
+) -> Result<()> {
     let shown: std::collections::BTreeSet<usize> = (view.hit_lists.iter().flatten())
         .flat_map(|hit_list| hit_list.hsplist_array.iter().take(hit_list.hsplist_count))
         .flat_map(|hsp_list| &hsp_list.hsps)
         .map(|hsp| hsp.s_idx as usize)
         .collect();
-    let checked = check_pairwise_shown_titles(view, pairwise, &rows_of, &shown);
-    (shown, checked)
+    check_pairwise_shown_titles(view, pairwise, &rows_of, &shown)
 }
 
 /// The subjects of a search as it searches them (each cut to its `-subject_loc` interval)
@@ -7868,8 +7869,8 @@ fn refuse_rounds_join(
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// The `-subject` records `subjects` of a run under `-parse_deflines` that NCBI's scope finds as a
 /// query of the run's input records `input` with other contents
-/// (`query_batch::SubjectFinds::resolve`, for the run's reports): `None` where no read met such a
-/// record (`IdScope::differs`, an ordinary run) or no batch is searched. The `-subject` scope is
+/// (`query_batch::SubjectFinds::resolve`, for the run's reports): `None` where the reads give
+/// it nothing to judge (`IdScope::resolves`, an ordinary run) or no batch is searched. The `-subject` scope is
 /// the run's (`QueryScopeSpan::Run`), and the run reads its queries before it searches: a refused
 /// find stops the run at the batch of its found query (`QueryBatches::resolve_run_finds`).
 #[cold]
@@ -7881,7 +7882,7 @@ fn resolve_subject_finds(
     outputs: &mut ReportOutputs<'_>,
     batches: &mut crate::blastinput::query_batch::QueryBatches,
 ) -> Option<Arc<crate::blastinput::query_batch::SubjectFinds>> {
-    let scope = args.id_scope.as_deref().filter(|scope| scope.differs())?;
+    let scope = args.id_scope.as_deref().filter(|scope| scope.resolves())?;
     // The reports' requests fail the run in its call where they fail; no find is resolved then.
     let (formats, _) = call_setup::requested_reports(args, outputs).ok()?;
     let writers = BlastpReport::found_writers_of(args, &formats, None, true);
@@ -8094,6 +8095,7 @@ fn make_formatter(
     // item D35-RPSOID0).
     if let Some(database) = database {
         database.read_at_formatter()?;
+        rps_hooks::take_scoring(args, database);
         // rpsblast: what the application and each batch's RPS set-up set in the options handle,
         // which the requests of the archive and of the search strategy hold (written batch by
         // batch, after this point): the database's length is its search units'.
@@ -8394,7 +8396,8 @@ fn search_after_formatter(
     // through the options memento into the options that every query batch reuses: the first
     // batch resets the mode and warns its queries, and the later batches start in mode 0 without
     // the warning. These are the searched queries of the first batch.
-    let identity_warned = batches.identity_warned(args.identity_cbs_reset);
+    let identity_warned =
+        batches.identity_warned(args.identity_cbs_reset, args.first_query_ordinal);
     // When a single letter-window of a compressed table absorbs all queries during in-build
     // block closing (case 3a), Block 0's already-built lookup moves here so the single-call
     // search below uses it without rebuilding.
@@ -8650,11 +8653,17 @@ fn search_after_formatter(
         // queries, as the search of all queries makes it.
         let x_want_records = hits.is_some();
         let mut x_records: Option<Vec<PairwiseHit>> = x_want_records.then(Vec::new);
-        // The values of the blocks' subjects (`FormatObserver::subject_scores`), handed over with
-        // the records: a subject's values read its own query's HSPs only.
-        let mut x_scores =
-            crate::api::local_blast::wants_subject_scores(x_want_records, observer.as_deref())
-                .then(Vec::new);
+        // The values of the blocks' subjects (`FormatObserver::subject_scores`; a subject's values
+        // read its own query's HSPs only) and the pattern occurrence of each record
+        // (`FormatObserver::phi_occurrences`), handed over with the records.
+        let mut x_list_values = super::x_query_blocks::XListValues {
+            subject_scores: crate::api::local_blast::wants_subject_scores(
+                x_want_records,
+                observer.as_deref(),
+            )
+            .then(Vec::new),
+            phi_occurrences: None,
+        };
         // EXPERIMENT (LOSAT_X_BPQBLOCK): the framing state that the blocks of an outfmt 13 to 16
         // run hand on (such a run has one output, `x_query_block_plan`).
         let x_xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
@@ -8845,7 +8854,7 @@ fn search_after_formatter(
                 let mut x_state = x_block_overlap::XBlockState {
                     writers: &mut writers,
                     records: &mut x_records,
-                    scores: &mut x_scores,
+                    list_values: &mut x_list_values,
                     observer: &mut *observer,
                     hsps_before: &mut x_hsps_before,
                     mark: &mut x_mark,
@@ -8901,7 +8910,7 @@ fn search_after_formatter(
                     ),
                     (&batches, &all_batches, x_repeat),
                     (database, x_mark.take()),
-                    (&mut x_records, &mut x_scores, observer, x_hsps_before),
+                    (&mut x_records, &mut x_list_values, observer, x_hsps_before),
                     &mut writers,
                     &block_reports,
                 )?;
@@ -8917,7 +8926,7 @@ fn search_after_formatter(
                     &args,
                     (subject_source, subject_label, outputs),
                     (database, &batches, &searched_queries, &query_input),
-                    (&mut x_records, &mut x_scores),
+                    (&mut x_records, &mut x_list_values),
                     error,
                 ));
             }
@@ -8929,7 +8938,7 @@ fn search_after_formatter(
                     return Err(error);
                 }
                 // The blocks' state goes before the search of all queries.
-                drop((x_xml2_carries, x_records, x_scores));
+                drop((x_xml2_carries, x_records, x_list_values));
                 super::x_query_blocks::x_reach_block_search(false);
                 return start.restart(&args, database, outputs, &written, |outputs| {
                     all_queries.run(outputs, &search_batches)
@@ -8942,7 +8951,7 @@ fn search_after_formatter(
         }
         if searched_in_blocks {
             // EXPERIMENT (LOSAT_X_BPQBLOCK): the hit records of all queries, once.
-            x_hand_block_records(hits, &mut x_records, observer, &mut x_scores);
+            x_hand_block_records(hits, &mut x_records, observer, &mut x_list_values);
             return Ok(());
         }
     }
@@ -9582,19 +9591,27 @@ impl XBlockWriters<'_, '_> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-302
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): hands the caller the hit records of the blocks (`records`, to
-/// its sink `hits`) and the values of their subjects (`scores`, to its `observer`) once, as the
-/// search of all queries hands them at its end: after the last block, or after the search again
-/// of the batches before a failed one (`x_search_block_again`).
+/// its sink `hits`) and the values of their list (`list_values`, to its `observer`: the pattern
+/// occurrences before the records, the subjects' values after them) once, as the search of all
+/// queries hands them at its end: after the last block, or after the search again of the batches
+/// before a failed one (`x_search_block_again`).
 fn x_hand_block_records(
     hits: &mut Option<&mut crate::api::local_blast::HitsSink<'_>>,
     records: &mut Option<Vec<PairwiseHit>>,
     observer: &mut Option<&mut (dyn FormatObserver + Send)>,
-    scores: &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
+    list_values: &mut super::x_query_blocks::XListValues,
 ) {
+    let super::x_query_blocks::XListValues {
+        subject_scores,
+        phi_occurrences,
+    } = std::mem::take(list_values);
+    if let (Some(observer), Some(occurrences)) = (observer.as_deref_mut(), phi_occurrences) {
+        observer.phi_occurrences(occurrences);
+    }
     if let (Some(sink), Some(records)) = (hits.as_mut(), records.take()) {
         sink(std::sync::Arc::new(records));
     }
-    if let (Some(observer), Some(scores)) = (observer.as_deref_mut(), scores.take()) {
+    if let (Some(observer), Some(scores)) = (observer.as_deref_mut(), subject_scores) {
         observer.subject_scores(scores);
     }
 }
@@ -9620,10 +9637,10 @@ type XFailedBlock = (
 /// searches the batches before a failed one again from the run's start (`restart_taxonomy`). That
 /// search can fail at an earlier batch of the block (`-use_sw_tback`'s order of failures), which is
 /// searched again in turn. The search again gives its hit records to the run's records of the
-/// blocks before (`records`, where the caller takes them; with the subjects' values `scores`) and
-/// its HSPs to the caller's `observer` after the `hsps_before` of the blocks before, as each
-/// block's call does. The failed batch (`XBlockFailure`), whose messages and error the run writes
-/// next (`x_write_block_failure`).
+/// blocks before (`records`, where the caller takes them; with the values of their list,
+/// `list_values`) and its HSPs to the caller's `observer` after the `hsps_before` of the blocks
+/// before, as each block's call does. The failed batch (`XBlockFailure`), whose messages and error
+/// the run writes next (`x_write_block_failure`).
 #[allow(clippy::too_many_arguments)]
 fn x_search_block_again<'r>(
     (index, block, failure): XFailedBlock,
@@ -9645,9 +9662,9 @@ fn x_search_block_again<'r>(
         bool,
     ),
     (database, mut x_mark): (Option<&database::BlastpDatabase>, Option<database::RunMark>),
-    (records, scores, observer, hsps_before): (
+    (records, list_values, observer, hsps_before): (
         &mut Option<Vec<PairwiseHit>>,
-        &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
+        &mut super::x_query_blocks::XListValues,
         &mut Option<&mut (dyn FormatObserver + Send)>,
         HspIndex,
     ),
@@ -9691,7 +9708,7 @@ fn x_search_block_again<'r>(
                     inner,
                     base: hsps_before,
                     first_query: block.start,
-                    subject_scores: scores.as_mut(),
+                    list_values: &mut *list_values,
                 });
         let mut span_outputs = writers.call(
             records
@@ -9777,9 +9794,9 @@ fn x_write_block_failure(
         &[FastaRecord],
         &seq_range::QueryInput,
     ),
-    (records, scores): (
+    (records, list_values): (
         &mut Option<Vec<PairwiseHit>>,
-        &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
+        &mut super::x_query_blocks::XListValues,
     ),
     error: anyhow::Error,
 ) -> anyhow::Error {
@@ -9788,7 +9805,12 @@ fn x_write_block_failure(
         Err(error) => return error,
     };
     if failure.searched_start > 0 {
-        x_hand_block_records(&mut outputs.hits, records, &mut outputs.observer, scores);
+        x_hand_block_records(
+            &mut outputs.hits,
+            records,
+            &mut outputs.observer,
+            list_values,
+        );
     }
     match x_write_failed_block_batch(
         args,
@@ -14228,6 +14250,8 @@ struct CallPrefetch<'a> {
     output_format_start: Option<Instant>,
     query_warning_lines: Vec<Vec<u8>>,
     kept: Option<Vec<Vec<u8>>>,
+    /// The queries' messages for the caller's observer (`report_prep::query_warning_lines`).
+    observed_messages: crate::report::query_warnings::KeptMessages,
     results_written: bool,
     phi_messages: Option<Vec<Vec<String>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
@@ -15822,7 +15846,8 @@ fn prefetch_call<'a>(
         gapped_params: &gapped_params,
         phi: phi_call.as_ref(),
     };
-    let (mut query_warning_lines, kept, results_written) = report_prep::query_warning_lines(&prep);
+    let (mut query_warning_lines, kept, results_written, observed_messages) =
+        report_prep::query_warning_lines(&prep);
     // PHI-BLAST's reports (`report_write::write_phi_report`) with each query's messages.
     let phi_messages = phi_call
         .as_ref()
@@ -16348,6 +16373,7 @@ fn prefetch_call<'a>(
         output_format_start,
         query_warning_lines,
         kept,
+        observed_messages,
         results_written,
         phi_messages,
         phi_result_warnings,
@@ -16512,6 +16538,7 @@ fn report_call(
         output_format_start,
         mut query_warning_lines,
         kept,
+        observed_messages,
         results_written,
         phi_messages,
         phi_result_warnings,
@@ -16691,6 +16718,16 @@ fn report_call(
         for (q_idx, stats) in query_stats().into_iter().enumerate() {
             observer.query_stats(q_idx, stats);
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:257-293
+        // The messages of each query's result: none where the search of the call's first batch
+        // throws (`subject_start_exception`), which has no result.
+        if subject_start_exception.is_none() {
+            report_prep::hand_over_messages(
+                (query_records.len(), &observed_messages),
+                phi_messages.as_deref(),
+                observer,
+            );
+        }
     }
     let rps_request_spaces = rps_request_spaces(
         query_batches.iter().map(|batch| batch.searched.start),
@@ -16860,18 +16897,18 @@ fn report_call(
         .map(crate::report::archive::ArchiveHandle::formats);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1540
     // LOSAT's refusal of the titles that a pairwise report shows comes before the format's first
-    // byte (`shown_in_pairwise`): of the formats that come first it is made here, so that the
+    // byte (`check_shown_in_pairwise`): of the formats that come first it is made here, so that the
     // first written format (`ReportOutputs::lead`), whose run the diagnostics hold, is known
     // before its PSSM messages, their place and its posts are chosen; of the others in the loop.
-    let mut lead_shown = None;
+    let mut lead_checked = None;
     while let Some(lead) = outputs.lead() {
         let Some(&BlastpReport::Pairwise(pairwise)) = format_plans.get(lead) else {
             break;
         };
         let set = format_reads.enter(&mut report_view, lead);
-        let (shown, checked) = shown_in_pairwise(&report_view, pairwise, rows_of_set(set));
+        let checked = check_shown_in_pairwise(&report_view, pairwise, rows_of_set(set));
         if outputs.formats[lead].refusal.check(checked)? {
-            lead_shown = Some((lead, shown));
+            lead_checked = Some(lead);
             break;
         }
     }
@@ -17007,22 +17044,14 @@ fn report_call(
         // takes the warnings that the formats share, so that a format that fails alone
         // (`FormatRefusal::check`) leaves them to the next. The shown subjects are those of the
         // final lists (the rows' subjects).
-        let pairwise_shown: Option<std::collections::BTreeSet<usize>> = match outfmt {
-            BlastpReport::Pairwise(pairwise) => {
-                let lead = lead_shown.take_if(|(lead, _)| *lead == format_index);
-                match lead {
-                    Some((_, shown)) => Some(shown),
-                    None => {
-                        let (shown, checked) = shown_in_pairwise(&report_view, pairwise, rows_of);
-                        if !format.refusal.check(checked)? {
-                            continue;
-                        }
-                        Some(shown)
-                    }
+        if let BlastpReport::Pairwise(pairwise) = outfmt {
+            if lead_checked.take_if(|lead| *lead == format_index).is_none() {
+                let checked = check_shown_in_pairwise(&report_view, pairwise, rows_of);
+                if !format.refusal.check(checked)? {
+                    continue;
                 }
             }
-            _ => None,
-        };
+        }
         // The warnings that a format other than the archive writes are not the archive's
         // messages (a call with several formats, `run_local`), except the posts of its queries
         // that the first format writes and a run of the archive alone writes too, which the
@@ -17106,7 +17135,7 @@ fn report_call(
             outfmt,
             phi_reports,
             format,
-            (&mut warnings, &mut probe, &pairwise_shown, &side_sink),
+            (&mut warnings, &mut probe, &side_sink),
             (&first_context, &batch_spans, &query_stats, &rows_of),
             format_index,
         );
@@ -17202,7 +17231,7 @@ fn report_call(
 
 /// NCBI's error of a query batch whose score block cannot load an unknown `-matrix` name
 /// (`blastx::query_setup::unknown_matrix_message`), or the empty matrix name of an RPS database's
-/// `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::NoMatrix`: rpsblast's batch and deltablast's
+/// `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::ScoreBlock`: rpsblast's batch and deltablast's
 /// domain search): the error of each query, then the messages of
 /// its reader, as NCBI's `TSearchMessages::ToString` writes them: the O warning of a protein
 /// query and `Sequence contains no data` of a record without letters (`query_messages`), or the
@@ -17216,8 +17245,22 @@ fn unknown_matrix_message(
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     start: usize,
 ) -> String {
+    let errors = [crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX.to_vec()];
+    String::from_utf8(score_block_message(&errors, records, scopes, start))
+        .expect("messages of text are text")
+}
+
+/// `unknown_matrix_message` for a score block that posts `errors` for each query
+/// (`rps_hooks::rps_volume_error`).
+fn score_block_message(
+    errors: &[Vec<u8>],
+    records: &[FastaRecord],
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    start: usize,
+) -> Vec<u8> {
     use crate::report::query_warnings::{messages_of, QueryRead};
-    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
+    crate::algorithm::common::unknown_matrix::score_block_message_of(
+        errors,
         records.iter().enumerate().map(|(query, record)| {
             messages_of(
                 record.seq(),
@@ -17252,10 +17295,9 @@ fn write_format_report(
     outfmt: BlastpReport,
     phi_reports: Option<report_write::PhiPairwise<'_>>,
     format: &mut crate::api::local_blast::FormatOutput<'_>,
-    (warnings, probe, pairwise_shown, side_sink): (
+    (warnings, probe, side_sink): (
         &mut Option<crate::report::query_warnings::QueryWarnings<'_>>,
         &mut Option<crate::api::local_blast::FormatProbe<'_>>,
-        &Option<std::collections::BTreeSet<usize>>,
         &Option<crate::report::blast_xml2::SideFileSink>,
     ),
     (first_context, batch_spans, query_stats, rows_of): (
@@ -17273,7 +17315,6 @@ fn write_format_report(
             format,
             warnings,
             probe,
-            pairwise_shown,
             rows_of,
         ),
         // psiblast `-phi_pattern` (item PS8a): PHI-BLAST's reports.
@@ -17282,7 +17323,7 @@ fn write_format_report(
             (outfmt, format_index),
             phi_reports.expect("a PHI-BLAST call"),
             format,
-            (warnings, probe, pairwise_shown, side_sink),
+            (warnings, probe, side_sink),
             query_stats,
             rows_of,
         ),
@@ -17301,16 +17342,9 @@ fn write_format_report(
             query_stats,
             rows_of,
         ),
-        BlastpReport::Pairwise(view) => report_write::write_pairwise(
-            report_view,
-            view,
-            format,
-            warnings,
-            probe,
-            pairwise_shown,
-            rows_of,
-            None,
-        ),
+        BlastpReport::Pairwise(view) => {
+            report_write::write_pairwise(report_view, view, format, warnings, probe, rows_of, None)
+        }
         BlastpReport::CustomTabular(spec) => report_write::write_custom_tabular(
             report_view,
             spec,

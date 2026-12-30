@@ -58,7 +58,7 @@ const PROGRAM: &str = "TBLASTN";
 
 /// What the document says of the run besides the hit lists (`Parameters`), made once per run.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct XmlValues {
+pub(super) struct XmlValues<'a> {
     /// `Parameters_expect`: the e-value threshold.
     pub expect: f64,
     /// `-soft_masking`: the filter string ends with `m;`.
@@ -79,13 +79,17 @@ pub(super) struct XmlValues {
     /// `-in_pssm` (PSI-TBLASTN): `BlastOutput_program` and `_version` name `psitblastn`
     /// (`Blast_ProgramNameFromType` of the PSSM search's program type).
     pub pssm: bool,
+    /// The queries' messages where the caller's observer gets them (made with the warnings,
+    /// `tblastn_app::own_query_warnings`), which the documents then read; `None`: `prepare` makes
+    /// them.
+    pub messages: Option<&'a crate::report::query_warnings::KeptMessages>,
 }
 
 /// The document's texts, made (and refused) before the first byte of any format is written:
 /// the definition line and message of every query, the names of the subjects with hits, the
 /// statistics of every query.
-pub(super) struct PreparedXml {
-    values: XmlValues,
+pub(super) struct PreparedXml<'a> {
+    values: XmlValues<'a>,
     /// `None` for a matrix name the formatting table does not know (with a query that is an
     /// error; `prepare`): only a run without a query reaches `write` with it.
     positives: Option<FormattingMatrix>,
@@ -231,8 +235,8 @@ fn query_text_of(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn prepare(
-    values: XmlValues,
+pub(super) fn prepare<'a>(
+    values: XmlValues<'a>,
     query_records: &[FastaRecord],
     subject_records: &[FastaRecord],
     subject_letters: SubjectLetters<'_>,
@@ -250,7 +254,7 @@ pub(super) fn prepare(
     only_xml2: bool,
     taxa: XmlTaxa,
     pssm: Option<&crate::algorithm::pssm_search::PsiSearch>,
-) -> Result<PreparedXml> {
+) -> Result<PreparedXml<'a>> {
     ensure!(
         query_validity.len() == query_records.len()
             && parameters.lengths.len() >= query_records.len(),
@@ -289,19 +293,31 @@ pub(super) fn prepare(
         .zip(query_validity)
         .enumerate()
         .map(|(q_idx, ((query, hitlist), &valid))| {
-            let messages = query_messages(
-                query.seq(),
-                valid,
-                q_idx < values.identity_warned,
-                values.filtered_empty && !query_batch_skipped[q_idx],
-            );
+            let made;
+            let messages = match values.messages {
+                Some(kept) => kept.get(q_idx),
+                None => {
+                    made = query_messages(
+                        query.seq(),
+                        valid,
+                        q_idx < values.identity_warned,
+                        values.filtered_empty && !query_batch_skipped[q_idx],
+                    );
+                    made.as_slice()
+                }
+            };
             query_text_of(
-                scopes, reports, holds_back, q_idx, query, hitlist, &messages, titles,
+                scopes, reports, holds_back, q_idx, query, hitlist, messages, titles,
             )
         })
         .collect::<Result<Vec<_>>>()?;
     // A query whose ids repeat an earlier record's has the messages of that record's Bioseq
-    // (`query_warnings::messages_of`), set after the others.
+    // (`query_warnings::messages_of`), set after the others; the messages made with the warnings
+    // are those already.
+    let repeats = match values.messages {
+        Some(_) => 0,
+        None => reports,
+    };
     let identity = crate::report::query_warnings::IdentityReset::of_call(
         values.identity_warned,
         query_validity,
@@ -309,7 +325,7 @@ pub(super) fn prepare(
         scopes,
         |query| query_records[query].seq().is_empty(),
     );
-    for (q_idx, repeat) in crate::blastinput::query_batch::call_repeats(scopes, reports) {
+    for (q_idx, repeat) in crate::blastinput::query_batch::call_repeats(scopes, repeats) {
         let messages = messages_of(
             query_records[q_idx].seq(),
             QueryRead::Protein,
@@ -503,7 +519,7 @@ pub(super) fn row_masks(
         .collect()
 }
 
-impl PreparedXml {
+impl PreparedXml<'_> {
     /// What the XML2 and JSON documents need of the run beyond outfmt 5's (`Xml2Writer::new`).
     pub(super) fn xml2_run(&self) -> Xml2Run {
         self.xml2.clone()
@@ -676,7 +692,8 @@ impl PreparedXml {
                         .all(|list| list.hsps.hsps.is_empty() || list.oid >= 0),
                     "negative TBLASTN subject OID"
                 );
-                // A subject that follows another whose `Hit` shows it (`joins_in_hit`).
+                // A subject whose HSPs the `Hit` of an earlier one shows (`hit_ranges`:
+                // `joins_in_hit` of the `Hit`'s first subject).
                 let hits = hit_ranges(
                     lists,
                     |list| (!list.hsps.hsps.is_empty()).then_some(list.oid as usize),

@@ -137,7 +137,8 @@
 //! testing it cost x1.008 of the wall time where the walks it saves are one cell long
 //! (v4-A15 ab5). The reference fold, the one-hit strips folds, and with the switch off (or
 //! LOSAT_X_DIAGLV off: `x_last` empty) the dc-megablast strips folds call
-//! `retrieve_below::<false>` and `DiagHashTable::insert_plain`, the code before the switch.
+//! `retrieve_below::<false>` and an insert without the memo (`DiagHashTable::insert_of`,
+//! `insert_history`), the code before the switch.
 //! (Debug builds assert the memo's validity, `DiagHashTable::x_last_fresh`.)
 
 use super::{DiagHashTable, DIAGHASH_NUM_BUCKETS};

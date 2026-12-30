@@ -166,15 +166,78 @@ fn two_subjects_with_one_id_are_refused() {
     );
 }
 
+// Two subjects of one accession with and without a version: every report of NCBI BLAST+ shows
+// each as its scope reads it, the pairwise report among them (line DBID item s7v; NCBI's bytes in
+// rows `db.x7.s7.v.*`).
 #[test]
-fn two_subjects_with_one_accession_with_and_without_a_version_are_refused() {
-    refused(
-        "dupver",
-        &["q1 a"],
-        &["NP_000001 x", "NP_000001.1 y"],
-        "6",
-        "with and without a version",
-    );
+fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "dupver",
+            program,
+            query_letters,
+            subject_letters,
+            &["q1 a"],
+            &["NP_000001 x", "NP_000001.1 y"],
+            "0",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert!(
+            !stderr.contains("not supported by LOSAT"),
+            "{program}: {stderr}"
+        );
+        let stdout = String::from_utf8_lossy(&stdout);
+        assert!(stdout.contains("Query= q1"), "{program}");
+        // NCBI's one hit: the two records' HSPs under one `>` heading in each program (probes of
+        // review 3 of line DBID item s7v, `blastdb-ids-20261021/R/ad122/s7v/rv3b/work/probe/pds/`).
+        assert_eq!(
+            stdout.lines().filter(|line| line.starts_with('>')).count(),
+            1,
+            "{program}: {stdout}"
+        );
+    }
+}
+
+// The same pair with one record without a title: the reports that make a title for it may show one
+// record in the other's place in NCBI BLAST+, so LOSAT refuses the pair in them at the first query
+// (rows `db.x7.s7.v.*.map1.reject`); the table, which makes none, shows each record as itself.
+#[test]
+fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let search = |outfmt: &str| {
+            let (status, stdout, stderr) = run(
+                &format!("untitled{outfmt}"),
+                program,
+                query_letters,
+                subject_letters,
+                &["q1 a"],
+                &["NP_000001 x", "NP_000001.1"],
+                outfmt,
+            );
+            (status, String::from_utf8(stdout).unwrap(), stderr)
+        };
+        let (status, stdout, stderr) = search("0");
+        assert_eq!(status, 1, "{program}: {stderr}");
+        assert!(!stdout.contains("Query= "), "{program}: {stdout}");
+        let refusal = format!(
+            "two subject records have the accession of ref|NP_000001.1| with and without a version \
+             under -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and \
+             may then show one record in the other's place); this is not supported by LOSAT's {}",
+            program.to_uppercase()
+        );
+        assert!(stderr.contains(&refusal), "{program}: {stderr}");
+        let (status, stdout, stderr) = search("6");
+        assert_eq!(status, 0, "{program}: {stderr}");
+        let subjects: std::collections::BTreeSet<_> = stdout
+            .lines()
+            .filter_map(|row| row.split('\t').nth(1))
+            .collect();
+        assert_eq!(
+            subjects.into_iter().collect::<Vec<_>>(),
+            ["NP_000001", "NP_000001.1"],
+            "{program}: {stdout}"
+        );
+    }
 }
 
 // BLASTN, BLASTP and TBLASTX write a `-subject` record that NCBI's scope finds as a query, as

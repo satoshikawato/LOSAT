@@ -839,7 +839,8 @@ Same values, faster computation:
   take runs on the 128-bit kernel (`utils/x_xdrop_avx2.rs`). `LOSAT_X_DPNOAVX=1` turns it off.
 - `LOSAT_X_DP32=1` (every program's vector X-drop DP, speed; in the strict set from #1097,
   2026-11-14; `=0` returns to the previous path) a call whose X-drop the 16-bit lanes cannot hold
-  (raw X above about 26,700, or `gap_extend > 4095`: `fits_16bit`, the 16-bit kernels' own value-range test)
+  (raw X above about 26,700, or `gap_extend > 4095`: `fits_16bit`, the 16-bit kernels' own value-range test),
+  or whose prebuilt score tables hold a score above `MAX_M` (2000: blastn's `-reward`; always on the 32-bit lanes),
   no longer returns None to the caller's scalar port (`ALIGN_EX`, `Blast_SemiGappedAlign`,
   `s_BlastAlignPackedNucl`). First the X-drop is clamped to `R = max_m * min(M, N) + 3 * goe + ge * (M + N + 1)`:
   for every X >= R the C loops drop no cell and give the same offsets, score, fence flag, edit script and cells
@@ -850,7 +851,7 @@ Same values, faster computation:
   declines a call in which a row letter meets a column letter whose 16-bit table entry is -32768 (perhaps a
   clamped lower score), and the scalar port runs that call. `=0` runs neither the clamp nor the 32-bit lanes.
   The rule (conditional, not a new rule: the path runs exactly where the scalar fallback ran,
-  `docs/decisions/SWITCH_APPROVALS.md` (ii)) is marked per call (`x_reach!`: own path = an X-drop past the
+  `docs/decisions/SWITCH_APPROVALS.md` (ii)) is marked per call (`x_reach!`: own path = a call past the
   16-bit lanes, which the switch clamps onto the 16-bit or 8-bit lanes or runs on the 32-bit lanes). The 8-bit
   and 16-bit kernels' machine code is unchanged (x86_64 objdump of every function of the release binary
   against dev 3733304a0: 4,502 functions the same, among them every 8/16-bit kernel, `walk`, `XTrace` and

@@ -354,7 +354,7 @@ unsafe fn build_row(scores: &Scores<'_>, q: usize, out: &mut [u8]) -> bool {
             }
             &data[q * n..q * n + n]
         }
-        _ => return build_row_table(scores, q, out),
+        _ => return build_row_table(scores, q, out, MAX_M),
     };
     assert!(out.len() >= TAB);
     let n = row.len();
@@ -631,7 +631,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
     let k70 = _mm256_set1_epi8(0x70);
     let k10 = _mm256_set1_epi8(0x10);
     let static_tabs: Option<*const u8> = match scores {
-        Scores::Tables { t, .. } => Some(t.data.as_ptr()),
+        Scores::Tables { t, .. } => Some(t.lanes16()),
         _ => None,
     };
     let ncols = scores.ncols();
@@ -969,7 +969,7 @@ unsafe fn align8<const TB: bool, const EM: bool, const NIB: bool, const LM: bool
     let k70 = _mm256_set1_epi8(0x70);
     let k10 = _mm256_set1_epi8(0x10);
     let static_tabs: Option<*const u8> = match scores {
-        Scores::Tables { t, .. } => Some(t.data.as_ptr()),
+        Scores::Tables { t, .. } => Some(t.lanes16()),
         _ => None,
     };
     let small_alphabet = ncols <= 16;

@@ -792,7 +792,7 @@ fn ncbi_run<R>(f: impl FnOnce() -> R) -> (R, bool) {
 // passes the X-drop test and decides the best cell: score 715827876 at (35, 34), where the 64-bit
 // loops' deeper minus infinity gives 664140700 (line RG-XT's model of ALIGN_EX, 2026-12-22). The
 // same problem as score only on the packed subject (rows the subject) and as the reverse half on
-// the reversed sequences. The vector kernels decline it (scores past `MAX_M`).
+// the reversed sequences. The vector kernels decline it (scores past `MAX_M32`).
 #[test]
 fn band_gap_costs_keep_ncbis_mininit_decisions() {
     use super::{
@@ -1687,10 +1687,10 @@ enum Route {
     Kept,
 }
 
-/// The three scalar ports and their dispatches (the vector kernels decline the scores here, past
-/// their `MAX_M`) from the origin of `q` (rows; the packed subject of the score-only call) and `s`
-/// (columns), at `scores` and `costs` (gap open, gap extend, X-drop), each call on a fresh scratch:
-/// the result and the cells that `route` names.
+/// The three scalar ports and their dispatches from the origin of `q` (rows; the packed subject of
+/// the score-only call) and `s` (columns), at `scores` and `costs` (gap open, gap extend, X-drop),
+/// each call on a fresh scratch: the result and the cells that `route` names. Of a dispatch that the
+/// vector kernels answered, the result alone.
 fn reach_ports_give(
     q: &[u8],
     s: &[u8],
@@ -1714,6 +1714,11 @@ fn reach_ports_give(
     let fresh = GapAlignScratch::new;
     // the scratch after a port's call: the cells of the instances that ran
     let cells = |sc: &GapAlignScratch, what: &str| {
+        // only a scalar port asks for the matrix's bounds (`XMatrix::bounds`)
+        if sc.x_matrix.as_ref().is_some_and(|m| m.bounds.is_none()) {
+            assert!(what.ends_with("dispatch"), "{what}: a scalar port ran");
+            return;
+        }
         let (checked, wide) = (!sc.dp_mem_checked.is_empty(), !sc.dp_mem_wide.is_empty());
         match route {
             Route::Whole => assert!(!checked && !wide, "{what}: the Int4 instance alone"),
@@ -1953,7 +1958,7 @@ fn reach_ports_give(
     }
 }
 
-// No NCBI counterpart (reviews RV_IMX6 R6-1 and RV_IMX7 R7-1): with scores past the vector kernels'
+// No NCBI counterpart (reviews RV_IMX6 R6-1 and RV_IMX7 R7-1): with scores past the 16-bit lanes'
 // `MAX_M` and the X-drops of a search, a call keeps the `Int4` instance, as dev's did, while its best
 // score stays within `room` (2^31 - 1 less the largest score: `dp_fits_int4`), its rows in runs of
 // at most `room / max_m + 1` where `max_m * min(m, n)` passes `room`: two unrelated random sequences
@@ -2273,7 +2278,7 @@ fn calls_reading_the_gap_letter_bound_the_x_drop_by_its_mininit() {
 // No NCBI counterpart (review RV_IMX9 R9-1): NCBI's count of extra cells, `x_dropoff / gap_extend +
 // 3`, which the `Int4` instance forms in `Int4`, leaves `Int4` at a gap extension of 1 from an X-drop
 // of 2^31 - 3 on, where the sums' bound of `dp_fits_int4` (`x + max(goe + gap_extend, -low) <=
-// 2^31`, here `x + 2`) still holds. Scores 3000/-1 (past the vector kernels' `MAX_M`) and gap costs
+// 2^31`, here `x + 2`) still holds. Scores 3000/-1 (X-drops past the vector kernels) and gap costs
 // 0/1: at an X-drop of 2^31 - 4 (a count of 2^31 - 1) the call keeps the `Int4` instance, its walk
 // checked; at 2^31 - 3 and 2^31 - 2 `dp_fits_int4` sends it past that instance, `Int4Checked` sees
 // the count leave `Int4` (NCBI's run is undefined), and each scalar port and dispatch gives the
@@ -2584,7 +2589,7 @@ fn int4_checked_values_past_int4_end_the_rows_where_the_exact_values_do() {
 // No NCBI counterpart (p4ab row `pxe`): past the sums' bound of `dp_fits_int4` (under the gap-cost
 // bound, an X-drop that comes within `max(goe + gap_extend, -low)` of 2^31) a call runs
 // `Int4Checked` from its start, NCBI's values in `Int4` with each sum checked, and keeps its result
-// where NCBI's run is defined. Scores 30000/-30000 (past the vector kernels' `MAX_M`), a query of 6
+// where NCBI's run is defined. Scores 30000/-30000 (X-drops past the vector kernels), a query of 6
 // random letters and a subject of 2,100 that begins with them (line RG-XT's model of the ports,
 // 2026-12-25): row 0 runs down to its lowest score at or above `-x`, `L = -goe - (k - 1) *
 // gap_extend`, and row 1 forms `L - goe - gap_extend` at column `k`. At gap costs 524288/1048576

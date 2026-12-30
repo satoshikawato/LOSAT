@@ -675,7 +675,7 @@ pub(super) unsafe fn build_row(scores: &Scores<'_>, q: usize, out: &mut [u8]) ->
             }
             &data[q * n..q * n + n]
         }
-        _ => return build_row_table(scores, q, out),
+        _ => return build_row_table(scores, q, out, MAX_M),
     };
     assert!(out.len() >= TAB);
     // the row, then 0 up to 32 entries (as `build_row_table`)
@@ -955,7 +955,7 @@ unsafe fn body16_rows<const TB: bool, const NIB: bool>(
     let zero_v = zero();
     let hpm0 = load(HPM16.as_ptr());
     let static_tabs: Option<*const u8> = match scores {
-        Scores::Tables { t, .. } => Some(t.data.as_ptr()),
+        Scores::Tables { t, .. } => Some(t.lanes16()),
         _ => None,
     };
     let ncols = scores.ncols();
@@ -1203,7 +1203,7 @@ unsafe fn body8_rows_t<const TB: bool, const NIB: bool, const SMALL: bool>(
     let zero_v = zero();
     let hpm0 = load(HPM8.as_ptr());
     let static_tabs: Option<*const u8> = match scores {
-        Scores::Tables { t, .. } => Some(t.data.as_ptr()),
+        Scores::Tables { t, .. } => Some(t.lanes16()),
         _ => None,
     };
     debug_assert_eq!(SMALL, ncols <= 16);

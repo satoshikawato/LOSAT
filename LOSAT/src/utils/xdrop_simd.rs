@@ -63,8 +63,8 @@
 //! scalar loop. The module is integer arithmetic only. A problem that does not fit the lanes
 //! is not handled here and the scalar port runs.
 //!
-//! 32-bit lanes. A problem whose X-drop the 16-bit lanes cannot hold (`fits_16bit`: an X-drop
-//! above about 26,700) runs on 32-bit lanes, 4 per vector (`kernel::align_body32`): the same
+//! 32-bit lanes. A problem that the 16-bit lanes cannot hold (`fits_16bit`: an X-drop
+//! above about 26,700, or a score above `MAX_M`) runs on 32-bit lanes, 4 per vector (`kernel::align_body32`): the same
 //! blocks in the same order, the same script bits, traceback rows and walk, the same band and
 //! row-gap extension, 16 cells per step, with the stored value `score - base + bias` up to
 //! `i32::MAX` in place of 32767 (the unsigned saturating subtraction of the 16-bit lanes is
@@ -73,13 +73,15 @@
 //! -32768 may stand for a lower score (`build_row_table` clamps there; the BLASTNA gap letter's
 //! half of `INT4_MIN`). The argument covers that clamp only for an X-drop below 32768, so the 32-bit
 //! kernel declines a problem in which a row letter meets such an entry with a column letter of
-//! the problem (`x32_amb_of`), and the scalar port runs it. Switch: `LOSAT_X_DP32` (strict set,
+//! the problem (`x32_amb_of`), and the scalar port runs it. Prebuilt tables with a score above the
+//! 16-bit lanes' `MAX_M` (blastn's `-reward` above 2000) go to these lanes at any X-drop
+//! (`fits_16bit`): they hold every score of the tables, up to `MAX_M32`. Switch: `LOSAT_X_DP32` (strict set,
 //! `x_dp32`): `=0` runs neither the 32-bit lanes nor the clamp below, so such calls go to the
 //! scalar ports, as before.
 //!
 //! The X-drop clamp (`x_drop_for_lanes`). Let `M` be the rows, `N` the columns, `goe` =
 //! `gap_open + gap_extend`, `ge` = `gap_extend` (`>= 1`, `gap_open >= 0`, as every kernel
-//! requires), `max_m` the largest matrix score (at least 0; at most `MAX_M`, since a kernel
+//! requires), `max_m` the largest matrix score (at least 0; at most `MAX_M32`, since every kernel
 //! declines a row table with a larger one), and
 //! `R = max_m * min(M, N) + 3 * goe + ge * (M + N + 1)`. For every X-drop `X >= R` the C loops
 //! (`ALIGN_EX`, `Blast_SemiGappedAlign`, `s_BlastAlignPackedNucl`) run the same steps and return
@@ -172,8 +174,10 @@ const PAD: usize = 32;
 const VMAX: i64 = 32767;
 /// Largest substitution score the 16-bit path accepts.
 const MAX_M: i32 = 2000;
-// No NCBI counterpart: the value range of the 32-bit lanes (`kernel::align_body32`).
+// No NCBI counterpart: the value range of the 32-bit lanes (`kernel::align_body32`) and the largest
+// score they accept, the largest entry of the 16-bit tables.
 const VMAX32: i64 = i32::MAX as i64;
+const MAX_M32: i32 = i16::MAX as i32;
 
 // No NCBI counterpart (test only): counts of the 32-bit lanes on this thread: the calls they took
 // (`kernel::align_body32`), the calls they declined for a -32768 table entry (`x32_amb_of`), and
@@ -300,6 +304,16 @@ pub(crate) struct StaticTables {
     max: i32,
 }
 
+impl StaticTables {
+    /// No NCBI counterpart: the tables for the 8-bit and 16-bit lanes, which hold scores up to
+    /// `MAX_M`; `xdrop_align` gives them no other tables (`fits_16bit`).
+    #[inline(always)]
+    fn lanes16(&self) -> *const u8 {
+        debug_assert!(self.max <= MAX_M, "a score past the 16-bit lanes");
+        self.data.as_ptr()
+    }
+}
+
 impl Scores<'_> {
     /// Residues `>= ncols()` are not handled by the SIMD kernel.
     #[inline]
@@ -313,12 +327,12 @@ impl Scores<'_> {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:543,578
 /// Copies one row of the score matrix (the `matrix_row` of one row residue) into the lookup
-/// planes. It returns false, and the scalar port runs, if a score is outside the range of the
-/// 16-bit path.
+/// planes. It returns false, and the scalar port runs, if a score is above `top`, the largest the
+/// caller's lanes accept (`MAX_M` or `MAX_M32`).
 ///
 /// Build the per-row-residue lookup planes (32 low bytes, 32 high bytes, 32
-/// 8-bit scores). Returns false when a score is outside the 16-bit path's range.
-fn build_row_table(scores: &Scores<'_>, q: usize, out: &mut [u8]) -> bool {
+/// 8-bit scores).
+fn build_row_table(scores: &Scores<'_>, q: usize, out: &mut [u8], top: i32) -> bool {
     let mut tmp = [0i32; 32];
     match *scores {
         Scores::Rows28(m) => {
@@ -345,7 +359,7 @@ fn build_row_table(scores: &Scores<'_>, q: usize, out: &mut [u8]) -> bool {
     }
     for r in 0..32 {
         let v = tmp[r];
-        if v > MAX_M {
+        if v > top {
             return false;
         }
         // Any score <= -32768 puts the diagonal below every threshold of this
@@ -375,7 +389,8 @@ fn max_score(scores: &Scores<'_>) -> Option<i32> {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:543,578
-/// Builds the lookup planes of every matrix row; see `build_row_table`.
+/// Builds the lookup planes of every matrix row; see `build_row_table`. The 32-bit lanes hold every
+/// score of the tables; `fits_16bit` keeps those with one above `MAX_M` from the other lanes.
 ///
 /// Build all row tables for a fixed matrix (used once per matrix).
 pub(crate) fn build_tables(f: &dyn Fn(u8, u8) -> i32, n: usize) -> Option<Box<StaticTables>> {
@@ -385,7 +400,7 @@ pub(crate) fn build_tables(f: &dyn Fn(u8, u8) -> i32, n: usize) -> Option<Box<St
     });
     let scores = Scores::Func { f, n };
     for q in 0..n.min(32) {
-        if !build_row_table(&scores, q, &mut t.data[q * TAB..(q + 1) * TAB]) {
+        if !build_row_table(&scores, q, &mut t.data[q * TAB..(q + 1) * TAB], MAX_M32) {
             return None;
         }
         for r in 0..n.min(32) {
@@ -1407,8 +1422,8 @@ impl XdropScratch {
     }
 }
 
-/// No NCBI counterpart: `LOSAT_X_DP32` (strict set, read once): a call whose X-drop the 16-bit
-/// lanes cannot hold runs with the clamp at the head of this file and, where the clamped X-drop is
+/// No NCBI counterpart: `LOSAT_X_DP32` (strict set, read once): a call whose X-drop or scores the
+/// 16-bit lanes cannot hold runs with the clamp at the head of this file and, where the clamped X-drop is
 /// still past them, on the 32-bit lanes (`kernel::align_body32`). Off (`=0`): such a call returns
 /// None and the caller's scalar port runs it, as before. The same result either way (the clamp
 /// argument, and the 32-bit lanes' argument at the head of this file).
@@ -2495,7 +2510,7 @@ mod kernel {
     ) -> (V, V) {
         let hp = load(hr.add(b).sub(1));
         let ep = load(e.add(b));
-        // `hp` in 0 ..= VMAX32 - MAX_M and a score of the 16-bit tables (-32768 ..= MAX_M): no
+        // `hp` in 0 ..= VMAX32 - MAX_M32 and a score of the 16-bit tables (up to MAX_M32): no
         // overflow; a negative sum stands below every threshold, as 0 does
         let d = add32(hp, s);
         let h0 = max32(d, ep);
@@ -2644,9 +2659,9 @@ mod kernel {
             return None;
         }
         // Stored value = score - base + bias, as on 16-bit lanes, up to VMAX32.
-        let bias = x as i64 + goe as i64 + MAX_M as i64 + 1;
-        let limit_rebase = VMAX32 - bias - MAX_M as i64;
-        if limit_rebase < MAX_M as i64 || gap_extend as i64 * 4 > VMAX32 {
+        let bias = x as i64 + goe as i64 + MAX_M32 as i64 + 1;
+        let limit_rebase = VMAX32 - bias - MAX_M32 as i64;
+        if limit_rebase < MAX_M32 as i64 || gap_extend as i64 * 4 > VMAX32 {
             return None;
         }
         let bias = bias as i32;
@@ -2778,7 +2793,8 @@ mod kernel {
                 st.add(qa * TAB)
             } else {
                 if sc.tab_ok & (1u32 << qa) == 0 {
-                    if !build_row_table(scores, qa, &mut sc.tabs[qa * TAB..(qa + 1) * TAB]) {
+                    if !build_row_table(scores, qa, &mut sc.tabs[qa * TAB..(qa + 1) * TAB], MAX_M32)
+                    {
                         return None;
                     }
                     sc.tab_ok |= 1u32 << qa;
@@ -3262,13 +3278,17 @@ pub(crate) fn fits_8bit(
     }
 }
 
-/// No NCBI counterpart: whether the 16-bit lanes can hold a problem with these gap costs and this
-/// X-drop: the value-range test of `xdrop_bounds!` (`i16`, x_xdrop_rows.rs), which every 16-bit
+/// No NCBI counterpart: whether the 16-bit lanes can hold a problem with these scores, gap costs and
+/// this X-drop: no prebuilt table with a score above `MAX_M` (the kernels read such tables without a
+/// test; they test the rows they build themselves), and the value-range test of `xdrop_bounds!` (`i16`, x_xdrop_rows.rs), which every 16-bit
 /// kernel runs; keep the two equal. Where it fails, `xdrop_align` runs the 32-bit lanes
 /// (`align_32bit`). Gap costs whose sum overflows count as fitting: every kernel declines them
 /// (`checked_add`).
 #[inline(always)]
-fn fits_16bit(gap_open: i32, gap_extend: i32, x_drop: i32) -> bool {
+fn fits_16bit(scores: &Scores<'_>, gap_open: i32, gap_extend: i32, x_drop: i32) -> bool {
+    if matches!(scores, Scores::Tables { t, .. } if t.max > MAX_M) {
+        return false;
+    }
     let Some(goe) = gap_open.checked_add(gap_extend) else {
         return true;
     };
@@ -3295,7 +3315,7 @@ fn x_drop_for_lanes(
     gap_extend: i32,
     x_drop: i32,
 ) -> i32 {
-    if fits_16bit(gap_open, gap_extend, x_drop) {
+    if fits_16bit(scores, gap_open, gap_extend, x_drop) {
         return x_drop;
     }
     x_drop_clamp(scores, len1, len2, gap_open, gap_extend, x_drop)
@@ -3303,7 +3323,7 @@ fn x_drop_for_lanes(
 
 /// No NCBI counterpart: `R = max_m * min(M, N) + 3 * goe + ge * (M + N + 1)` and `min(x_drop, R)`
 /// (the clamp at the head of this file; `M` = `len1`, `N` = `len2`, `max_m` = the largest matrix
-/// score, at most `MAX_M`, and at least 0). Gap costs the kernels decline (`gap_extend < 1`,
+/// score, at most `MAX_M32`, and at least 0). Gap costs the kernels decline (`gap_extend < 1`,
 /// `gap_open < 0`) keep `x_drop`.
 #[cold]
 #[inline(never)]
@@ -3335,8 +3355,8 @@ fn x_drop_bound(
     gap_open: i32,
     gap_extend: i32,
 ) -> i64 {
-    // a matrix score the kernels use is at most `MAX_M` (`build_row_table`, `build_tables`)
-    let max_m = max_score(scores).map_or(MAX_M, |m| m.min(MAX_M)).max(0) as i64;
+    // a matrix score the kernels use is at most `MAX_M32` (`build_row_table`, `build_tables`)
+    let max_m = max_score(scores).map_or(MAX_M32, |m| m.min(MAX_M32)).max(0) as i64;
     let goe = gap_open as i64 + gap_extend as i64;
     let m = i64::try_from(len1).unwrap_or(i64::MAX);
     let n = i64::try_from(len2).unwrap_or(i64::MAX);
@@ -3713,7 +3733,7 @@ fn x_dp32_mark_ref() {
 }
 
 /// No NCBI counterpart: `LOSAT_X_DP32`'s own path (`x_dp32`, `x_reach!`), for a call whose X-drop
-/// the 16-bit lanes cannot hold (`fits_16bit`; the calls the scalar ports took before). The X-drop
+/// or scores the 16-bit lanes cannot hold (`fits_16bit`; the calls the scalar ports took before). The X-drop
 /// is clamped (`x_drop_for_lanes`: `min(x_drop, R)`, which gives every result `x_drop` gives, the
 /// argument at the head of this file). A clamped X-drop the 16-bit lanes hold runs through
 /// `xdrop_align` again, so on the 8-bit or 16-bit lanes and their dispatch (`LOSAT_X_DPCAPTURE`
@@ -3738,7 +3758,7 @@ fn xdrop_align_past16(
 ) -> Option<XdropResult> {
     crate::utils::xreach::x_reach!("LOSAT_X_DP32", true);
     let x_drop = x_drop_for_lanes(scores, len1, len2, gap_open, gap_extend, x_drop);
-    if fits_16bit(gap_open, gap_extend, x_drop) {
+    if fits_16bit(scores, gap_open, gap_extend, x_drop) {
         // the 8-bit and 16-bit dispatch (which may record the reference side, `x_dp32_mark_ref`,
         // as a call on those lanes does)
         return xdrop_align(
@@ -3757,10 +3777,10 @@ fn xdrop_align_past16(
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,426-429,601
     // No NCBI counterpart: the lanes hold NCBI's values only while NCBI's `MININT` (-2^30) plus a
-    // matrix score (at most `MAX_M`) stays below every X-drop threshold (head of this file):
-    // an X-drop, as the kernels run it (at least `gap_open + gap_extend`), of `2^30 - MAX_M` or
+    // matrix score (at most `MAX_M32`) stays below every X-drop threshold (head of this file):
+    // an X-drop, as the kernels run it (at least `gap_open + gap_extend`), of `2^30 - MAX_M32` or
     // more is declined, and the scalar port runs the call.
-    if (x_drop as i64).max(gap_open as i64 + gap_extend as i64) + MAX_M as i64 >= 1 << 30 {
+    if (x_drop as i64).max(gap_open as i64 + gap_extend as i64) + MAX_M32 as i64 >= 1 << 30 {
         return None;
     }
     align_32bit(
@@ -3786,12 +3806,11 @@ fn xdrop_align_past16(
 /// Score-only (`tb == false`) or traceback X-drop alignment.
 /// `None` means "not handled here": the caller must run the scalar kernel.
 ///
-/// No NCBI counterpart: with `LOSAT_X_DP32` on (`x_dp32`), a call whose X-drop the 16-bit lanes
+/// No NCBI counterpart: with `LOSAT_X_DP32` on (`x_dp32`), a call whose X-drop or scores the 16-bit lanes
 /// cannot hold goes to `xdrop_align_past16` (the clamp, then these lanes or the 32-bit lanes);
 /// every other call is the reference side of the switch (recorded once, `x_dp32_mark_ref`) and runs
 /// the 8-bit and 16-bit dispatch (`x_extra_dispatch`).
-/// `=0`: every call runs that dispatch, whose kernels decline such an X-drop at their first test,
-/// so the scalar port runs it, as before.
+/// `=0`: such a call is declined here, so the scalar port runs it, as before.
 pub(crate) fn xdrop_align(
     q: &RowSeq<'_>,
     s: &ColSeq<'_>,
@@ -3805,23 +3824,25 @@ pub(crate) fn xdrop_align(
     check_fence: bool,
     sc: &mut XdropScratch,
 ) -> Option<XdropResult> {
-    if !fits_16bit(gap_open, gap_extend, x_drop) {
-        if x_dp32() {
-            return xdrop_align_past16(
-                q,
-                s,
-                scores,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                tb,
-                check_fence,
-                sc,
-            );
+    if !fits_16bit(scores, gap_open, gap_extend, x_drop) {
+        if !x_dp32() {
+            return None;
         }
-    } else if !X_DP32_REF.load(std::sync::atomic::Ordering::Relaxed) {
+        return xdrop_align_past16(
+            q,
+            s,
+            scores,
+            len1,
+            len2,
+            gap_open,
+            gap_extend,
+            x_drop,
+            tb,
+            check_fence,
+            sc,
+        );
+    }
+    if !X_DP32_REF.load(std::sync::atomic::Ordering::Relaxed) {
         x_dp32_mark_ref();
     }
     x_extra_dispatch(

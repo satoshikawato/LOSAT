@@ -629,8 +629,9 @@ fn letters_at(seq: &[u8], first: isize, last: isize) -> &[u8] {
 /// Every call of an ordinary search passes and runs its rows at once: its gap costs are those of
 /// NCBI's tables, its X-drop is far below 2^30, and with `-reward 2` an extension would need more
 /// than 10^9 letters on both sides to count its rows. The vector kernels take nearly every call in
-/// any case; they decline one whose matrix has a score above their `MAX_M` (2000) or whose X-drop
-/// reaches 2^30 less `MAX_M`, and such calls come here (line RG-XT item imx-i32-walk-panic: with
+/// any case; they decline one whose matrix has a score above their `MAX_M32` (32767) or whose
+/// X-drop reaches 2^30 less `MAX_M32`, or that meets a letter pair of -32768 or less, and such calls
+/// come here (line RG-XT item imx-i32-walk-panic: with
 /// scores near NCBI's limit for one letter, such as `-reward 30000 -penalty -40000`, and an
 /// `-xdrop_gap_final` of about 6 x 10^4 bits or more, dev's `Int4` instance could stop at an
 /// overflowing sum in a debug build, stop at a traceback read outside its rows, write without a
@@ -756,7 +757,7 @@ const FENCE_SENTRY: u8 = 201;
 
 /// No NCBI counterpart: what a scratch keeps of the matrix it last met (`x_prepare_matrix`): a copy
 /// to recognise it, the vector kernels' lookup tables (`None` when the kernels cannot use the
-/// matrix, a score past their `MAX_M`, or are not compiled) and, once a scalar port has asked for
+/// matrix, a score past their `MAX_M32`, or are not compiled) and, once a scalar port has asked for
 /// them, its smallest and largest scores (`XMatrix::bounds`, `dp_fits_int4`).
 struct XMatrix {
     matrix: Box<BlastnaMatrix>,

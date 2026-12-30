@@ -500,7 +500,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
     let zero_v = zero();
     let hpm0 = load(HPM16.as_ptr());
     let static_tabs: Option<*const u8> = match scores {
-        Scores::Tables { t, .. } => Some(t.data.as_ptr()),
+        Scores::Tables { t, .. } => Some(t.lanes16()),
         _ => None,
     };
     let ncols = scores.ncols();
@@ -762,7 +762,7 @@ unsafe fn align8<const TB: bool, const NIB: bool>(
     let zero_v = zero();
     let hpm0 = load(HPM8.as_ptr());
     let static_tabs: Option<*const u8> = match scores {
-        Scores::Tables { t, .. } => Some(t.data.as_ptr()),
+        Scores::Tables { t, .. } => Some(t.lanes16()),
         _ => None,
     };
     let small_alphabet = ncols <= 16;

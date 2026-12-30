@@ -921,7 +921,7 @@ pub(super) fn col_seq(data: &[u8], rev: bool, zero_from: usize) -> ColSeq<'_> {
 }
 
 // No NCBI counterpart: `R` of the X-drop clamp (head of this file) from every score of the
-// matrix, without the `MAX_M` cap of `x_drop_bound`.
+// matrix, without the `MAX_M32` cap of `x_drop_bound`.
 fn clamp_bound(p: &Problem, len1: usize, len2: usize, go: i32, ge: i32) -> i64 {
     let max_m = p.m.iter().copied().max().unwrap_or(0).max(0) as i64;
     let goe = (go + ge) as i64;
@@ -1053,7 +1053,7 @@ fn wide_lanes_match_scalar_loops_on_random_problems() {
             if x_kernels_run() {
                 assert_eq!(
                     took_wide,
-                    x_dp32() && !fits_16bit(go, ge, x_lanes),
+                    x_dp32() && !fits_16bit(&scores, go, ge, x_lanes),
                     "case {case}: the 32-bit lanes run exactly where the 16-bit lanes end"
                 );
             }
@@ -1065,7 +1065,7 @@ fn wide_lanes_match_scalar_loops_on_random_problems() {
                 wide += 1;
                 forms[row_form] += 1;
                 wide_fences += usize::from(got.fence_hit);
-            } else if !fits_16bit(go, ge, x) {
+            } else if !fits_16bit(&scores, go, ge, x) {
                 // a large X-drop that the clamp brought into the 16-bit or 8-bit lanes
                 narrow += 1;
             }
@@ -1104,7 +1104,7 @@ fn wide_lanes_match_scalar_loops_on_random_problems() {
 }
 
 // The 32-bit lanes on their own (`align_32bit`, no clamp) at X-drops up to the largest they
-// hold, `i32::MAX - goe - 3 * MAX_M - 1` (every row rebases there), compared with the scalar
+// hold, `i32::MAX - goe - 3 * MAX_M32 - 1` (every row rebases there), compared with the scalar
 // loops; one past it they decline.
 #[test]
 fn wide_lanes_hold_x_drops_up_to_their_limit() {
@@ -1126,7 +1126,7 @@ fn wide_lanes_hold_x_drops_up_to_their_limit() {
         if len2 == 0 {
             continue;
         }
-        let top = (VMAX32 - (go + ge) as i64 - 3 * MAX_M as i64 - 1) as i32;
+        let top = (VMAX32 - (go + ge) as i64 - 3 * MAX_M32 as i64 - 1) as i32;
         let x = match case % 4 {
             0 => top,
             1 => top - rng.below(1 << 20) as i32,
@@ -1212,7 +1212,7 @@ fn x_drop_clamp_keeps_every_scalar_result() {
                 }
             }
             let r = clamp_bound(&p, len1, len2, go, ge);
-            if p.m.iter().all(|&v| v <= MAX_M) {
+            if p.m.iter().all(|&v| v <= MAX_M32) {
                 let scores = Scores::Flat { data: &p.m, n: p.n };
                 assert_eq!(x_drop_bound(&scores, len1, len2, go, ge), r);
             }
@@ -1292,6 +1292,84 @@ fn large_x_drop_takes_the_wide_lanes() {
             }
         }
     }
+}
+
+// Prebuilt tables with a score above the 16-bit lanes' `MAX_M` (blastn's `-reward` above 2000) take
+// the 32-bit lanes at every X-drop, small ones too: `xdrop_align` answers, `X32_RUNS` counts the
+// call, and the offsets, score, script and cells are the scalar loops'. Rewards up to 32767, the
+// largest that blastn accepts and the tables hold; every row form, both trace layouts.
+#[test]
+fn scores_past_the_16_bit_lanes_take_the_wide_lanes() {
+    let mut rng = Rng(0x3A84_6B1F_70D2_95CB);
+    let mut sc = XdropScratch::new();
+    let (mut small_x, mut ops_total) = (0usize, 0usize);
+    for case in 0..240usize {
+        sc.x_test_rows([Some(128), Some(320), None][case % 3]);
+        sc.x_nib = case % 2 == 0;
+        let len = 1 + rng.below(if case % 7 == 0 { 1200 } else { 200 }) as usize;
+        let mut p = nucleotide_problem(&mut rng, 1, len);
+        // the largest score at 2001 .. 32767, the others in proportion
+        let top = [2001, 3000, 30_000, i16::MAX as i32][case % 4];
+        let high = p.m.iter().copied().max().unwrap();
+        for v in p.m.iter_mut().filter(|v| **v > i32::MIN / 2) {
+            *v = (*v * (top / high)).max(-32_767);
+        }
+        for i in 0..4 {
+            p.m[i * p.n + i] = top;
+        }
+        // no gap letter (the 32-bit lanes decline its -32768 table entry)
+        for c in p.q.iter_mut().chain(p.s.iter_mut()).filter(|c| **c == 15) {
+            *c = 14;
+        }
+        let (go, ge) = wide_gap_costs(&mut rng, top / 2);
+        let (len1, len2) = (p.q.len(), p.s.len());
+        if len2 == 0 {
+            continue;
+        }
+        let x = match case % 3 {
+            0 => rng.below(20_000) as i32,
+            1 => rng.below(40 * top as u64) as i32,
+            _ => (1 << 20) + rng.below(1 << 29) as i32,
+        };
+        let (m, n) = (&p.m, p.n);
+        let t = build_tables(&|a: u8, b: u8| m[a as usize * n + b as usize], n)
+            .expect("the tables hold every score up to 32767");
+        let scores = Scores::Tables { t: &t, n };
+        let row_form = (case / 4) % 4;
+        let rd = row_data(&p.q, row_form);
+        let rows = row_seq(&rd, row_form, len1);
+        let cols = col_seq(&p.s, false, len2);
+        for tb in [false, true] {
+            let runs = X32_RUNS.with(|n| n.get());
+            let got = xdrop_align(
+                &rows, &cols, &scores, len1, len2, go, ge, x, tb, tb, &mut sc,
+            );
+            if !x_kernels_run() || !x_dp32() {
+                assert!(got.is_none(), "case {case}: the scalar port runs the call");
+                continue;
+            }
+            let got = got.expect("the 32-bit lanes answer");
+            assert_eq!(X32_RUNS.with(|n| n.get()) - runs, 1, "case {case}");
+            let expected = reference(&p, len1, len2, go, ge, x, tb, false);
+            assert_eq!(
+                (got.a_offset, got.b_offset, got.score, got.fence_hit),
+                (expected.0, expected.1, expected.2, expected.3),
+                "case {case} tb={tb} top={top} go={go} ge={ge} x={x} len1={len1} len2={len2}"
+            );
+            assert_eq!(sc.ops, expected.4, "case {case} tb={tb} traceback");
+            assert_eq!(got.cells, expected.5, "case {case} tb={tb} cell count");
+            small_x += usize::from(x < 20_000);
+            ops_total += sc.ops.len();
+        }
+    }
+    if x_kernels_run() && x_dp32() {
+        assert!(small_x > 100 && ops_total > 0, "small X-drops {small_x}");
+    }
+    let past = |a: u8, b: u8| if a == b { i16::MAX as i32 + 1 } else { -1 };
+    assert!(
+        build_tables(&past, 16).is_none(),
+        "a score the tables cannot hold"
+    );
 }
 
 // The decline for a -32768 table entry (`x32_amb_of`) is what keeps such a call exact: with a

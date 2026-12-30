@@ -1071,7 +1071,7 @@ fn x_standard_tables_give_the_scalar_port_for_every_matrix() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,426-429,601-606
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:783-786,874,886-889
 // No NCBI counterpart: the 32-bit lanes decline an X-drop that, as they run it (`min(x_drop, R)`
-// after the clamp, at least `gap_open + gap_extend`), reaches `2^30 - MAX_M`
+// after the clamp, at least `gap_open + gap_extend`), reaches `2^30 - MAX_M32`
 // (`xdrop_align_past16`): there NCBI's `MININT` (-2^30) plus a score can pass the X-drop test,
 // as the lanes' minus infinity cannot. blastx and tblastn reach the same two dispatch functions.
 // Synthetic gap costs 2^28/2^20 on sequences of about 150 residues give `R` above 2^30 (`3 * goe

@@ -145,7 +145,7 @@ fn row_tables_match_build_row_table() {
         let q = rng.below(30) as usize;
         let (mut a, mut b) = ([0u8; TAB], [0u8; TAB]);
         let rows = Scores::Rows28(&m);
-        let ra = build_row_table(&rows, q, &mut a);
+        let ra = build_row_table(&rows, q, &mut a, MAX_M);
         // SAFETY: AVX2 detected above.
         let rb = unsafe { build_row(&rows, q, &mut b) };
         assert_eq!(ra, rb, "Rows28 q={q}");
@@ -158,7 +158,7 @@ fn row_tables_match_build_row_table() {
         let q = rng.below(n as u64 + 2) as usize;
         let flat = Scores::Flat { data: &data, n };
         let (mut a, mut b) = ([0u8; TAB], [0u8; TAB]);
-        let ra = build_row_table(&flat, q, &mut a);
+        let ra = build_row_table(&flat, q, &mut a, MAX_M);
         // SAFETY: AVX2 detected above.
         let rb = unsafe { build_row(&flat, q, &mut b) };
         assert_eq!(ra, rb, "Flat n={n} q={q}");

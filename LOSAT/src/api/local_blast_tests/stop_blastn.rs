@@ -323,6 +323,10 @@ fn a_stop_before_the_ungapped_stage_of_a_sequence_skips_it() {
                 step();
             }
         }
+        // (a database sequence passes the look of the case before first: a stop after that one)
+        let before = "ungapped subject stage";
+        let [stage] = times_from_a_stop_at(search, &cases[1].1, before, ["ungapped stage"]);
+        assert_eq!(stage, [1, 0]);
         let _ = std::fs::remove_dir_all(&folder);
     });
 }
@@ -436,7 +440,8 @@ fn a_stop_before_a_subject_is_searched_again_leaves_no_trace() {
                     let name = &format!("{from} {options:?} -num_threads {threads}");
                     let search = &search(threads, options);
                     nothing_is_searched_again(name, search, case);
-                    // (every look of one search from each source: the test's time)
+                    // (the stops all over a run for one search from each source only: they are most
+                    // of the test's time)
                     if threads == 2 && options.contains(&"megablast") {
                         stop_everywhere(name, search, case);
                     }

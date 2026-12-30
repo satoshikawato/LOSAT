@@ -899,8 +899,9 @@ fn internal_names_are_one_to_one_and_losats_words() {
 }
 
 // `internal_names_bytes` copies a run of bytes that no rule reads at once: its text is the one of
-// the rules asked at every byte, for each NCBI text of the table, each serial getter and each
-// quoted piece alone, cut short, and between bytes that start a rule and bytes that do not.
+// the rules asked at every byte, for each NCBI text of the table, a serial getter, a byte's post
+// and a gap modifier's warning, whole and cut short, alone and between bytes that start a rule
+// and bytes that do not.
 #[test]
 fn internal_names_are_replaced_as_by_the_rules_at_every_byte() {
     fn at_every_byte(text: &[u8]) -> Vec<u8> {
@@ -926,7 +927,7 @@ fn internal_names_are_replaced_as_by_the_rules_at_every_byte() {
     }
     let getter = "CUser_field::C_Data::GetStr(): Invalid choice selection: \
                   NCBI-General::User-field.data.int";
-    let quoted = "Bad char [0xE9] in string at byte 20 CFastaReader: x";
+    let quoted = "Bad char [0x1] in string at byte 20 \u{1}CFastaReader: x";
     let modifier = "Unknown gap-type: CFastaReader: x";
     assert_ne!(internal_names_text(getter), getter);
     assert_eq!(internal_names_text(quoted), quoted);

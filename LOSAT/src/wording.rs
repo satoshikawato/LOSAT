@@ -848,8 +848,8 @@ pub(crate) fn quoted_ncbi_message(message: &[u8]) -> String {
 
 /// [`internal_names_text`] of bytes.
 pub fn internal_names_bytes(text: &[u8]) -> Cow<'_, [u8]> {
-    // Whether no rule reads the text from `at`: an NCBI text of the table starts with one of its
-    // pairs of bytes, a serial getter with `C`, a quoted piece with `B` or `U`.
+    // Whether the first bytes at `at` rule every rule out: an NCBI text of the table starts with
+    // one of its pairs of bytes, a serial getter with `C`, a quoted piece with `B` or `U`.
     let plain = |at: usize| {
         !matches!(text[at], b'B' | b'C' | b'U')
             && text.get(at + 1).is_none_or(|&second| {

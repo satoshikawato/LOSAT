@@ -227,8 +227,9 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
     /// `diag_offset` are the diagonal table of the subjects searched before it, which the caller
     /// moves on after the subject (`BlastExtendWordExit`); `offset_pairs` is the scan's buffer
     /// (`GetOffsetArraySize` pairs) of the one-hit search and of a scan over `scan_ranges` (those of
-    /// a `-subject` with lower-case letters under `-lcase_masking`; `None`: the whole subject). `Err` where the subject's gapped
-    /// stage meets a start that NCBI's search does not finish (`gapped_score`).
+    /// a `-subject` with lower-case letters under `-lcase_masking`; `None`: the whole subject). `Err`
+    /// where the subject's gapped stage meets a start that NCBI's search does not finish
+    /// (`gapped_score`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn search_subject(
         &self,

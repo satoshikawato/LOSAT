@@ -129,9 +129,11 @@ python3 LOSAT/tests/check_public_api.py update
 
 A line of the listing that changes or goes, and that the version published on crates.io has (the listing
 at its tag, `git show v<version>:LOSAT/tests/public_api.txt`), is a break unless you show that callers
-still compile: keep the published item beside the new one. A break needs the next 0.x version, which the
-maintainer decides. The CI job `semver checks (report)` (cargo-semver-checks) lists the breaks it sees
-against the pull request's base commit, and fails nothing.
+still compile: keep the published item beside the new one. So is a removed Cargo feature, which the
+listing does not show, and a new variant of an enum without `#[non_exhaustive]`, which it shows as an
+added line only. A break needs the next 0.x version, which the maintainer decides. The CI job
+`semver checks (report)` (cargo-semver-checks) lists the breaks it sees against the pull request's base
+commit, and fails nothing.
 
 ---
 

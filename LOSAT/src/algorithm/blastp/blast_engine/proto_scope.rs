@@ -348,6 +348,7 @@ pub(super) fn play(
             Some(HitIn {
                 oid: titles.ordinals()[entry.rank],
                 subject: titles.parsed.get(entry.rank)?.clone()?,
+                light: entry.light,
             })
         };
         let listed: Vec<HitIn> = reports.iter().flatten().filter_map(hit).collect();
@@ -448,6 +449,8 @@ struct Entry {
     rank: usize,
     parsed: bool,
     loads: bool,
+    /// Whether its rows read the subject's length alone, by the index (`ScopeWalk::light`).
+    light: bool,
 }
 
 impl Entry {
@@ -493,12 +496,10 @@ fn entries<'a>(
             let own = lists[place].hsps.iter().enumerate();
             own.map(move |(index, hsp)| (place, index, hsp.num_ident))
         });
-        let mut loads = rank(hit.start).and_then(&subject).is_some_and(|first| {
-            run.loads_rows(
-                first,
-                rows.map(|(place, index, own)| identities(place, index, own)),
-            )
-        });
+        let rows = rows.map(|(place, index, own)| identities(place, index, own));
+        let first = rank(hit.start).and_then(&subject);
+        let mut loads = first.is_some_and(|first| run.loads_rows(first, rows.clone()));
+        let light = first.is_some_and(|first| run.reads_length_alone(first, rows));
         for place in hit {
             let Some(rank) = rank(place) else {
                 continue;
@@ -508,6 +509,7 @@ fn entries<'a>(
                 rank,
                 parsed: subject(rank).is_some(),
                 loads: std::mem::take(&mut loads),
+                light,
             });
         }
     }

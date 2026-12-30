@@ -43,6 +43,8 @@ pub(crate) struct Played {
 pub(crate) struct HitIn {
     pub(crate) oid: u32,
     pub(crate) subject: Arc<ParsedSubject>,
+    /// Whether its report reads its length alone (`GetSequenceLength`), which loads no blob.
+    pub(crate) light: bool,
 }
 
 /// A query batch: its queries, and its reports' hits in their order.
@@ -234,7 +236,13 @@ impl Run {
             // A throw leaves the rows to look their ids up one by one.
             let _ = scopes.prefetch(db, scope, &ids);
         }
-        let hits = ids.iter().map(|id| scopes.resolve(db, scope, id)).collect();
+        let hits = batch.hits.iter().zip(&ids);
+        let hits = hits
+            .map(|(hit, id)| match hit.light {
+                true => scopes.peek_length(db, scope, id),
+                false => scopes.resolve(db, scope, id),
+            })
+            .collect();
         if !self.keeps {
             scopes.reset(scope);
         }

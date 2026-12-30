@@ -10602,6 +10602,23 @@ impl FormatThrow {
         fetch == super::tabular::SubjectFetch::Every || rows.any(|row| fetch.reads(row))
     }
 
+    /// Whether rows of the identities `rows` read the length of `subject` alone, of the sequence
+    /// that the index gives (prototype of line RG-ID; `ScopeWalk::light`'s rule).
+    pub(crate) fn reads_length_alone(
+        self,
+        subject: &ParsedSubject,
+        mut rows: impl Iterator<Item = usize>,
+    ) -> bool {
+        let FormatThrow::Writes(run) = self else {
+            return false;
+        };
+        run.bioseq_rows != super::tabular::SubjectFetch::Every
+            && !rows.any(|row| run.bioseq_rows.reads(row))
+            && subject.lookup_throws().is_none()
+            && !subject.load_throws_by_id()
+            && !subject.empty_handle()
+    }
+
     /// What the format `format` does, with its field list `spec` (`None` for a format without
     /// one, and for the default outfmt 6 and 7, whose `saccver` is a field of the subject block),
     /// in `program`'s reports, with `-html` where `html` (the pairwise reports',

@@ -8,22 +8,29 @@ module makes one: NCBI runs the same search with ids that meet nothing, and the 
 
 - SIDE says whose ids are new: `query` (the query file), `db` (the database's records, or the `-subject` file's) or
   `both`. Every record of a side gets a new id: one each, so that no two records meet; copies of one record (the same
-  definition lines and letters) keep one id, as NCBI's hit of copies is one.
+  definition lines, letters and taxids, both queries or both subjects) keep one id, as NCBI's hit of copies is one.
+  Where ids still meet with the new ids (those of the side that keeps its own, or of a query file that is the
+  `-subject` file too) the row is refused (`still_meeting`).
 - A new id (`new_names`) has the length and the form of the old one (a digit for a digit, a letter for a letter of the
-  same case; an accession changes only its digits; the version and a PDB chain stay), and the new ids have the byte
-  order of the old ones: no column, line break or tie moves. It is no word of the row's inputs.
+  same case; an accession changes only its digits; the version and a PDB chain stay), so that no column or line break
+  moves, and the new ids have the byte order of the old ones, versions left aside (X.1 and X.2 are one text X: their new
+  ids have the order of the records). It is no word of the row's inputs.
 - A database is built again by makeblastdb from its own records (`rebuilt`), in a copy of LOSAT/ made of links
   (`Shadow`) at the path that the row names, so that every path in a report stays. With its own ids the build must give
   the old files byte for byte (`problem_of_build`); with new ids its sequence and header files must be the old ones but
   for the ids (`is_renamed`). The index file (title, date, offsets) is the old one itself.
-- Every row runs twice, with two sets of new ids that differ for every id. The two outputs must be the same bytes once
-  the old ids are back: an id that stays somewhere (cut by a line break, packed in a number), a number that looks like a
-  new id, or an order that hangs on the names shows as a difference, and the row is refused (`Refused`), as is
-  one with a message that names an id.
+- Every row runs three times: as it is, and with two sets of new ids that differ for every id. The two outputs must be
+  the same bytes once the old ids are back: an id that stays somewhere (cut by a line break, packed in a number), a
+  number that looks like a new id, or an order that hangs on the names shows as a difference, and the row is refused
+  (`Refused`), as is one with a message that names an id.
+- NCBI must find each hit by its own new id. Where it does not, it ends with an error, writes a message that the run
+  with the old ids has not, or shows a hit of length 0: such a row is refused too (`problem_of_run`).
 
-What cannot be judged this way is refused with its reason (`own_problems`, `rebuilt`): outfmt 8, 9, 11 and 12 (ids in
-parts), 19 to 21 (not proved), PSSM files with ids, profile databases on the side `db`, a database that makeblastdb
-does not write again, id lists and strategy files.
+Refused by its cells or inputs, with the reason (`own_problems`, `read_inputs`, `rebuilt`): outfmt 8, 9, 11 and 12 (ids
+in parts), 19 to 21 (not proved), PSSM files with ids, profile databases on the side `db`, id lists of the database,
+strategy files, a database whose ids cannot be read (volumes that share one id index, an alias file with a key that is
+not in `ALIAS_KEYS`) or that makeblastdb does not write again, and an accession without a type whose digits say its database.
+Not seen by the judge: new ids can also change which hits NCBI joins, and its statistics.
 
 Room for archives: a row that searches an archive will name two inputs, the archive that LOSAT reads and the FASTA that
 NCBI searches; the words after SIDE are kept for that and refused until it is built.
@@ -39,6 +46,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
@@ -84,9 +92,14 @@ ID_FIELDS = {**{name: TEXT_ID for name in ("gb", "emb", "dbj", "ref", "sp", "tr"
 FIELD_COUNT = {"lcl": 2, "gi": 2, "bbs": 2, "bbm": 2, "gim": 2, "pat": 4, "pgp": 4}
 # An accession's letters say its database and whether it is a protein (NCBI's accguide2.txt): with other letters NCBI
 # could read a protein as a nucleotide sequence and drop letters. Its digits never change protein to nucleotide there. They
-# change the database for the prefixes that databases share (`SHARED_PREFIX`); a word without a type is refused then.
+# change the type of the id (gb, emb, dbj, tpe, ...) for the prefixes that databases share (`SHARED_PREFIX`: those with
+# `special` ranges of another database in that file); a word without a type is refused then.
 ACCESSION = re.compile(rb"[A-Za-z]{1,9}_?[0-9]{5,}|[A-Z][0-9][A-Z0-9]{3}[0-9](?:[A-Z][A-Z0-9]{2}[0-9])?")
-SHARED_PREFIX = re.compile(rb"[LMN][0-9]{5}", re.IGNORECASE)
+SHARED_PREFIX = re.compile(rb"[LMN][0-9]{5}|(?:DAA|[CSV][A-Z]{2})[0-9]{5}|CA[A-J][0-9]{7}"
+                           rb"|(?:FR|HE|HF|HG|L[KMNRT])[0-9]{6}", re.IGNORECASE)
+# NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:225
+# NCBI's own names of sequences without an id, which a report shows as the title's first word: a new id keeps this part.
+OWN_NAME = re.compile(rb"(?:Query|Subject)_")
 VERSION = re.compile(rb"\.[0-9]+$")
 PDB_WORD = re.compile(rb"([0-9][A-Za-z0-9]{3})(?:_[A-Za-z0-9]{1,4})?")
 
@@ -137,22 +150,19 @@ class Core:
     kind: str
 
 
-def record_key(deflines: Iterable[bytes], letters: bytes) -> str:
-    """The key of a record: copies (the same definition lines and letters) have one."""
-    return hashlib.sha256(b"\x01".join(deflines) + b"\n" + letters.upper()).hexdigest()
-
-
 def allowed(core: Core, letters: bool) -> list[bytes]:
     """The bytes that each place of a new text may hold, in byte order: the digits at a digit (no 0 at the first place
     where the old text has none there, and only 0 in a number where it has one), and, where `letters` or no digit is
-    there, the letters of its case at a letter, but in an accession with digits, whose letters say what it is."""
+    there, the letters of its case at a letter, but in an accession with digits, whose letters say what it is, and in
+    the first part of a name like NCBI's own (`OWN_NAME`)."""
     vary = not any(48 <= c < 58 for c in core.old) or (letters and core.kind != "acc")
+    kept = match.end() if (match := OWN_NAME.match(core.old)) else 0
     places = []
     for at, c in enumerate(core.old):
         if 48 <= c < 58:
             first = b"123456789" if c != 48 else b"0" if core.kind == "num" and len(core.old) > 1 else b"0123456789"
             places.append(first if at == 0 else b"0123456789")
-        elif vary and (65 <= c < 91 or 97 <= c < 123):
+        elif vary and at >= kept and (65 <= c < 91 or 97 <= c < 123):
             places.append(bytes(range(65, 91) if c < 91 else range(97, 123)))
         else:
             places.append(bytes([c]))
@@ -278,19 +288,29 @@ def put_back(data: bytes, old: dict[bytes, bytes]) -> bytes:
 
 @dataclass
 class Record:
-    """A sequence: its definition lines (without `>`), its letters."""
+    """A sequence: its definition lines (without `>`), its letters, whether it is a query, and in a database the taxid
+    of each definition line."""
 
     deflines: list[bytes]
     letters: bytes
+    is_query: bool = False
+    taxids: tuple[str, ...] = ()
+
+    @property
+    def key(self) -> str:
+        """Copies have one key: records alike in all of this. A query and its copy in the database are two sequences of
+        the search, and so are two copies with other taxids, which NCBI shows for each other when they have one id."""
+        parts = (b"\x01".join(self.deflines), self.letters.upper(), b"%d" % self.is_query, " ".join(self.taxids).encode())
+        return hashlib.sha256(b"\n".join(parts)).hexdigest()
 
     def cores(self) -> list[Core]:
-        key = record_key(self.deflines, self.letters)
+        key = self.key
         return [Core(key, line[start:end], kind) for line in self.deflines
                 for start, end, kind in id_cores(first_word(line))]
 
     def renamed(self, names: dict[Core, bytes]) -> list[bytes]:
         """The definition lines with their ids' new texts."""
-        key, lines = record_key(self.deflines, self.letters), []
+        key, lines = self.key, []
         for line in self.deflines:
             text = bytearray(line)
             for start, end, kind in id_cores(first_word(line)):
@@ -303,17 +323,17 @@ def first_word(line: bytes) -> bytes:
     return re.match(rb"[^\s\x01]*", line).group()
 
 
-def read_fasta(data: bytes) -> list[Record]:
+def read_fasta(data: bytes, is_query: bool = False) -> list[Record]:
     records = []
     for part in re.split(rb"(?m)^>(?!\?)", data)[1:]:
         line, _, letters = part.partition(b"\n")
-        records.append(Record(line.rstrip(b"\r").split(b"\x01"), b"".join(letters.split())))
+        records.append(Record(line.rstrip(b"\r").split(b"\x01"), b"".join(letters.split()), is_query))
     return records
 
 
-def rename_fasta(data: bytes, names: dict[Core, bytes]) -> bytes:
+def rename_fasta(data: bytes, names: dict[Core, bytes], is_query: bool = False) -> bytes:
     """The FASTA text `data` with new ids; every other byte stays."""
-    records = iter(read_fasta(data))
+    records = iter(read_fasta(data, is_query))
 
     def line(match: re.Match) -> bytes:
         return b">" + b"\x01".join(next(records).renamed(names)) + match.group(1)
@@ -327,13 +347,11 @@ def rename_fasta(data: bytes, names: dict[Core, bytes]) -> bytes:
 @dataclass
 class Database:
     """One database volume of a row: its path relative to LOSAT/ without extension, `p` or `n`, its records (the
-    definition lines of `headers`, the letters), the taxid of each definition line of each record, its files'
-    extensions."""
+    definition lines and taxids of `headers`, the letters), its files' extensions."""
 
     path: str
     kind: str
     records: list[Record]
-    taxids: list[list[str]]
     extensions: set[str]
 
     @property
@@ -534,8 +552,8 @@ def read_database(engine: Path, path: str, kind: str, ncbi_bin: Path, env: dict[
             deflines = [record[0][1]]
         else:
             deflines = [ids + b" " + title if title else ids for ids, title, _ in record]
-        records.append(Record(deflines, sequence))
-    return Database(path, kind, records, [[taxid for _, _, taxid in record] for record in lines], extensions)
+        records.append(Record(deflines, sequence, taxids=tuple(taxid for _, _, taxid in record)))
+    return Database(path, kind, records, extensions)
 
 
 def index_names(data: bytes) -> list[bytes]:
@@ -578,14 +596,14 @@ def built(database: Database, deflines: list[list[bytes]], version: int, ncbi_bi
             command.append("-parse_seqids")
         if f"{kind}hd" in database.extensions:
             command.append("-hash_index")
-        taxids = {taxid for lines in database.taxids for taxid in lines}
+        taxids = {taxid for record in database.records for taxid in record.taxids}
         if taxids - {"0"}:
             if len(taxids) == 1:
                 command += ["-taxid", *taxids]
             elif database.parsed:
                 Path(directory, "taxids").write_bytes(b"".join(
-                    one + b" " + taxid.encode() + b"\n" for lines, numbers in zip(deflines, database.taxids)
-                    for line, taxid in zip(lines, numbers) if taxid != "0" for one in seq_ids(first_word(line))))
+                    one + b" " + taxid.encode() + b"\n" for lines, record in zip(deflines, database.records)
+                    for line, taxid in zip(lines, record.taxids) if taxid != "0" for one in seq_ids(first_word(line))))
                 command += ["-taxid_map", "taxids"]
             else:
                 raise Refused(f"{database.path}: taxids that differ, without -parse_seqids")
@@ -727,7 +745,7 @@ class Inputs:
     """What a row's search reads, by name: the FASTA files of the sides to rename, the databases, and every text in
     which a new id must not occur."""
 
-    fastas: dict[str, bytes] = field(default_factory=dict)
+    fastas: dict[str, tuple[bytes, bool]] = field(default_factory=dict)  # the text, whether it is the query file
     databases: list[Database] = field(default_factory=list)
     queries: list[Record] = field(default_factory=list)
     subjects: list[Record] = field(default_factory=list)
@@ -753,11 +771,11 @@ def read_inputs(row: dict[str, str], side: str, engine: Path, ncbi_bin: Path, en
     path = query_file(row)
     if path is not None and (engine / path).is_file():
         data = (engine / path).read_bytes()
-        inputs.queries = read_fasta(data)
+        inputs.queries = read_fasta(data, True)
         if side != "db":
             if not inputs.queries:
                 raise Refused("the query file has no definition line")
-            inputs.fastas[path] = data
+            inputs.fastas[path] = data, True
     elif side != "db":
         raise Refused("no query file")
     elif path is None and (engine / row["query"].partition(":")[2]).is_file():
@@ -770,7 +788,7 @@ def read_inputs(row: dict[str, str], side: str, engine: Path, ncbi_bin: Path, en
             data = (engine / path).read_bytes()
             inputs.subjects = read_fasta(data)
             if side != "query":
-                inputs.fastas[path] = data
+                inputs.fastas[path] = data, False
         elif side != "query":
             raise Refused("no subject file")
     elif not row["db"].startswith("rps") and row["db"]:
@@ -795,31 +813,90 @@ def read_inputs(row: dict[str, str], side: str, engine: Path, ncbi_bin: Path, en
     return inputs
 
 
-def meeting(row: dict[str, str], inputs: Inputs, arguments: list[str]) -> bool:
+def known_records(inputs: Inputs, arguments: list[str]) -> list[Record]:
+    """The records that NCBI knows by an id of their own in the search: of databases made with -parse_seqids, of profile
+    databases, and with -parse_deflines the queries and subjects."""
+    named = [record for database in inputs.databases if database.parsed for record in database.records]
+    return [*(inputs.queries + inputs.subjects if "-parse_deflines" in arguments else []), *named, *inputs.profiles]
+
+
+def unnamed_records(inputs: Inputs, arguments: list[str]) -> Iterator[tuple[bytes, str]]:
+    """The names `Query_N` and `Subject_N` that NCBI gives the other queries and subjects, each with a key."""
+    for name, records in (("query", inputs.queries), ("subject", inputs.subjects)):
+        for at, record in enumerate(records):
+            if "-parse_deflines" not in arguments or not record.cores():
+                yield b"%s_%d" % (name.encode(), at + 1), name
+
+
+def in_query_text(inputs: Inputs, named: list[Record]) -> bool:
+    """Whether an id is a word of the PSSM or alignment that is the query."""
+    text = inputs.query_text.lower()
+    return any(stands_in(core.old.lower(), text) for record in named for core in record.cores())
+
+
+def meeting(inputs: Inputs, arguments: list[str]) -> bool:
     """Whether two sequences of the search may have ids that match: one id text in two records that are no copies, a
     record with NCBI's name `Query_N` or `Subject_N` of a sequence without a parsed id, or a record whose id is a word
     of the PSSM or alignment that is the query. An upper bound (the types are not looked at)."""
-    parsed = "-parse_deflines" in arguments
-    seen: dict[bytes, str] = {}
-    for name, records in (("query", inputs.queries), ("subject", inputs.subjects)):
-        for at, record in enumerate(records):
-            if not parsed or not record.cores():
-                seen[b"%s_%d" % (name.encode(), at + 1)] = name
-    named = [record for database in inputs.databases if database.parsed for record in database.records]
-    named += inputs.profiles
-    query_text = inputs.query_text.lower()
-    if any(stands_in(core.old.lower(), query_text) for record in named for core in record.cores()):
-        return True
-    if parsed:
-        named = [*inputs.queries, *inputs.subjects, *named]
-    for at, record in enumerate(named):
-        is_query = parsed and at < len(inputs.queries)
-        # A query and its copy in the database are two sequences of the search; copies in databases are one record.
-        key = ("query" if is_query else "") + record_key(record.deflines, record.letters)
-        for core in record.cores():
-            if seen.setdefault(core.old.lower(), key) != key:
-                return True
-    return False
+    named = known_records(inputs, arguments)
+    seen = dict(unnamed_records(inputs, arguments))
+    return in_query_text(inputs, named) or any(
+        seen.setdefault(core.old.lower(), record.key) != record.key for record in named for core in record.cores())
+
+
+def typed_ids(line: bytes) -> Iterator[tuple[bytes | None, bytes, bytes | None]]:
+    """The ids of a definition line in lower case: type (with the database of a `gnl` id or the country of a patent;
+    None for a word without one), text, version."""
+    word = first_word(line).lower()
+    if word.partition(b"|")[0].decode("latin-1") not in ID_FIELDS or b"|" not in word:
+        ids = [(None, word)] if word else []
+    else:
+        ids = []
+        for one in seq_ids(word):
+            name, *parts = one.split(b"|")
+            if name in (b"gnl", b"pat", b"pgp"):
+                name, parts = name + b"|" + parts[0], parts[1:]
+            # An accession, else the name behind it; of a PDB id its chain too.
+            text = b"_".join(filter(None, parts)) if name == b"pdb" else next(filter(None, parts), b"")
+            if name != b"gnl|bl_ord_id":
+                ids.append((name, text))
+    for name, text in ids:
+        versioned = name is None or ID_FIELDS.get(name.decode("latin-1")) == TEXT_ID
+        found = VERSION.search(text) if versioned else None
+        yield (name, text[:found.start()], found.group()) if found else (name, text, None)
+
+
+def still_meeting(inputs: Inputs, arguments: list[str]) -> bytes | None:
+    """An id that two sequences of the search have after the renaming (`inputs`: with the new ids), or None: one text
+    in one type, or in any where a word has no type, with one version, or any where an id has none."""
+    named = known_records(inputs, arguments)
+    if in_query_text(inputs, named):
+        return b"an id of the query's PSSM or alignment"
+    seen: dict[bytes, set[tuple]] = {}
+    for text, key in unnamed_records(inputs, arguments):
+        seen.setdefault(text, set()).add((b"lcl", None, key))
+    for record in named:
+        key = record.key
+        for kind, text, version in (found for line in record.deflines for found in typed_ids(line)):
+            others = seen.setdefault(text, set())
+            for other_kind, other_version, other_key in others:
+                if (key != other_key and (kind == other_kind or None in (kind, other_kind))
+                        and (version == other_version or None in (version, other_version))):
+                    return text
+            others.add((kind, version, key))
+    return None
+
+
+def renamed_inputs(row: dict[str, str], side: str, inputs: Inputs, names: dict[Core, bytes], root: Path) -> Inputs:
+    """`inputs` as NCBI reads them in the copy of LOSAT/ at `root`."""
+    def again(records: list[Record], path: str | None, is_query: bool) -> list[Record]:
+        return read_fasta((root / path).read_bytes(), is_query) if records else []
+
+    databases = inputs.databases if side == "query" else [
+        replace(database, records=[replace(record, deflines=record.renamed(names)) for record in database.records])
+        for database in inputs.databases]
+    return replace(inputs, databases=databases, queries=again(inputs.queries, query_file(row), True),
+                   subjects=again(inputs.subjects, row["db"].removeprefix("subject:"), False))
 
 
 @contextlib.contextmanager
@@ -833,12 +910,15 @@ def twin(row: dict[str, str], side: str, inputs: Inputs, down: bool, engine: Pat
         raise Refused("no record has an id")
     with tempfile.TemporaryDirectory(prefix="ncbi_own_") as directory:
         shadow = Shadow(engine, Path(directory).resolve() / "LOSAT")
-        for path, data in inputs.fastas.items():
-            shadow.write(path, rename_fasta(data, names))
+        for path, (data, is_query) in inputs.fastas.items():
+            shadow.write(path, rename_fasta(data, names, is_query))
         if side != "query":
             for database in inputs.databases:
                 rebuilt(database, names, engine, shadow, ncbi_bin, env)
-        for token in row["extra_args"].split():
+        arguments = row["extra_args"].split()
+        if (text := still_meeting(renamed_inputs(row, side, inputs, names, shadow.root), arguments)) is not None:
+            raise Refused(f"two sequences have one id with new ids on the side {side} too: {text.decode('latin-1')}")
+        for token in arguments:
             if token.startswith("cwd="):
                 shadow.directory(os.path.normpath(token.removeprefix("cwd=")))
         yield shadow.root, {name: core.old for core, name in names.items()}
@@ -847,8 +927,10 @@ def twin(row: dict[str, str], side: str, inputs: Inputs, down: bool, engine: Pat
 def judged_run(row: dict[str, str], side: str, inputs: Inputs, engine: Path, ncbi_bin: Path, env: dict[str, str],
                run_in: Callable[[Path], object]):
     """NCBI's run of `row` with new ids on `side` and the old ids put back (an `NcbiRun` of `run_in`, which runs the
-    row's command in a copy of LOSAT/), the same from two sets of new ids; `Refused` where they differ or a message
-    names an id."""
+    row's command in a copy of LOSAT/), the same from two sets of new ids; `Refused` where they differ, a message
+    names an id or NCBI does not find a hit by its new id."""
+    if inputs.unread:
+        raise Refused("the ids of a database cannot be read: they may meet")
     results = []
     # The words of the report itself are no new ids either ("a", "100").
     plain = run_in(engine)
@@ -858,11 +940,46 @@ def judged_run(row: dict[str, str], side: str, inputs: Inputs, engine: Path, ncb
             got = run_in(root)
         if put_back(got.err, old) != got.err:
             raise Refused("a message names an id")
+        if (problem := problem_of_run(row["outfmt"], plain, got)) is not None:
+            raise Refused(f"NCBI's run with new ids does not show every hit: {problem}")
         results.append(mapped(got, lambda data: put_back(data, old)))
     first, second = results
     if shown(first) != shown(second):
         raise Refused("the two sets of new ids give two outputs: " + difference(shown(first), shown(second)))
     return first
+
+
+STD_COLUMNS = ("qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore").split()
+# A hit whose sequence NCBI did not find, in outfmt 0, 5, 13 to 17, and its message for one that it leaves out.
+EMPTY_HIT = re.compile(rb"^Length=0$|<(?:Hit_)?len>0</|\"len\": 0\b|\tLN:0\b|no longer exists in database", re.MULTILINE)
+
+
+def empty_hits(outfmt: str, got) -> int:
+    """The hits of length 0 in what a run wrote (in a table: the lines whose column `length` or `slen` is 0), and the
+    messages about hits left out."""
+    texts = [part for part in shown(got) if isinstance(part, bytes)]
+    count = sum(len(EMPTY_HIT.findall(text)) for text in texts)
+    number, *words = outfmt.split() or ["0"]
+    if number in ("6", "7", "10"):
+        names = [word for word in words if not word.startswith("delim=")] or ["std"]
+        columns = list(dict.fromkeys(name for word in names for name in (STD_COLUMNS if word == "std" else [word])))
+        mark = next((word[len("delim="):] for word in words if word.startswith("delim=")), "," if number == "10" else "\t")
+        for line in got.out.split(b"\n"):
+            cells = dict(zip(columns, line.split(mark.encode())))
+            count += not line.startswith(b"#") and b"0" in (cells.get("length"), cells.get("slen"))
+    return count
+
+
+def problem_of_run(outfmt: str, plain, got) -> str | None:
+    """What shows that NCBI did not find a sequence by its own new id in the run `got`, against its run `plain` with the
+    old ids; None when nothing does."""
+    if got.run.returncode:
+        return f"exit {got.run.returncode}: {got.err[:150]!r}"
+    if more := Counter(got.err.splitlines()) - Counter(plain.err.splitlines()):
+        return f"a message that it does not write with the old ids: {next(iter(more))[:150]!r}"
+    if empty_hits(outfmt, got) > empty_hits(outfmt, plain):
+        return "a hit of length 0 or left out"
+    return None
 
 
 def mapped(got, change: Callable[[bytes], bytes]):
@@ -877,8 +994,8 @@ def mapped(got, change: Callable[[bytes], bytes]):
 
 
 def shown(got) -> list:
-    """Everything that a run wrote, to compare."""
-    parts = [got.run.returncode, got.err, got.out]
+    """Everything that a run wrote, to compare (its exit status is 0: `problem_of_run`)."""
+    parts = [got.err, got.out]
     if got.written is not None:
         parts += [got.written.master, *got.written.sides]
     if got.pssms is not None:
@@ -887,11 +1004,9 @@ def shown(got) -> list:
 
 
 def difference(first: list, second: list) -> str:
-    if first[0] != second[0] or first[0]:
-        return f"exit {first[0]} {first[1][:150]!r} and {second[0]} {second[1][:150]!r}"
     for one, other in zip(first, second):
         if one != other and isinstance(one, bytes) and isinstance(other, bytes):
             for a, b in zip(one.splitlines(), other.splitlines()):
                 if a != b:
                     return f"{a[:70]!r} and {b[:70]!r}"
-    return "length or exit status"
+    return "length"

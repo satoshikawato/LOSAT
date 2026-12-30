@@ -63,18 +63,26 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   other and LOSAT shows the sequence that was hit (`AGENTS.md` rule 3). The expectation is NCBI's run of the same
   search with ids that meet nothing, the old ids put back in its output (`ncbi_own.py`, whose docstring has the rules).
   SIDE says whose ids are new: `query`, `db` (the database's records or the `-subject` file's) or `both`. `freeze` makes
-  the inputs with new ids (a database again with makeblastdb, from its own records), runs NCBI twice with two sets of
-  new ids, which must give one output, and freezes that as for any `ncbi` row; it stops with the reason where a row
-  cannot be judged this way (outfmt 8, 9, 11, 12 and 19 to 21, a message that names an id, a profile database on the side
-  `db`, a database that makeblastdb does not write again byte for byte from its records). `check` compares as for any
-  `ncbi` row, on every machine, at every thread count with the 1-thread bytes.
+  the inputs with new ids (a database again with makeblastdb, from its own records), runs NCBI three times (as the row
+  is, and with two sets of new ids, which must give one output) and freezes that output as for any `ncbi` row. `check`
+  compares as for any `ncbi` row, on every machine, at every thread count with the 1-thread bytes.
+  `freeze` stops with the reason where a row cannot be judged this way:
+  - by its cells: outfmt 8, 9, 11, 12 and 19 to 21, strategy files, PSSM files with ids, a query that is no FASTA file on
+    the side `query`, and on the side `db` id lists and a profile database;
+  - by its inputs: a database whose ids cannot be read (volumes that share one id index, an alias file with an unknown
+    key), or that makeblastdb does not write again byte for byte from its records; an accession without a type whose
+    digits say its database (`CAD29850.1`); too few free ids of the same form; ids that still meet with the new ids
+    (those of a side that keeps its ids, or a query file that is the `-subject` file too: give one of them as a copy);
+  - by NCBI's runs: a message that names an id, two outputs that differ, and a run with new ids that ends with an error,
+    writes a message that the plain run does not write, or shows a hit of length 0 or leaves one out: NCBI does not find
+    a sequence by its own id there either, so its run is no expectation.
   The judge decides which sequence's id, title, length and letters a hit shows. Where the new ids also change which hits
   NCBI joins, or its statistics (NCBI joins neighbouring hits whose ids match; two queries with one id), the row is no
   `ncbi-own` row until the cause is read in NCBI's source: compare the new freeze with NCBI's plain output first.
   `db_search_fixtures.py own-proof --ncbi-bin DIR --jobs N --out FILE` proves the judge: it runs plain `ncbi` rows this way
   (`--program`, `--only`, `--rows FILE`) and compares with their frozen bytes, which must be the same where no id meets
-  another (`apart`; `meet`: an id text occurs twice, `unread`: a database's ids cannot be read); no CI job runs it, since
-  it needs NCBI BLAST+.
+  another (`apart`; `meet`: an id text occurs twice). It gives new ids to both sides where it can, else to the query or
+  the database alone. No CI job runs it, since it needs NCBI BLAST+.
   `db_search_fixtures.py --rows-dir DIR freeze|check ...` takes the rows from DIR instead (a file for each program as here,
   its frozen bytes in DIR/frozen/): rows that CI must not run yet, because the code that they need is not on the branch.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where

@@ -2036,8 +2036,7 @@ def own_proof_row(row: dict[str, str], ncbi_bin: Path, env: dict[str, str]) -> t
     for side in ("both", "query", "db"):
         try:
             inputs = own_inputs(row, side, ncbi_bin, env)
-            meets = ("unread" if inputs.unread
-                     else "meet" if ncbi_own.meeting(row, inputs, extra_tokens(row)) else "apart")
+            meets = "meet" if ncbi_own.meeting(inputs, extra_tokens(row)) else "apart"
             got = own_run(row, side, inputs, ncbi_bin, env)
         except ncbi_own.Refused as problem:
             reasons.append(f"{side}: {problem}")
@@ -2083,7 +2082,8 @@ def own_proof(args: argparse.Namespace) -> int:
             and mem_gib(row) is None and (names is None or row["row_id"] in names)]
     tasks = [(row, Path(os.path.abspath(args.ncbi_bin))) for row in rows]
     counts: dict[tuple[str, str], int] = {}
-    with multiprocessing.Pool(args.jobs) as pool, open(args.out, "w", encoding="utf-8") as out:
+    # Forked workers (from Python 3.14 not the default) have the paths that `--rows-dir` set.
+    with multiprocessing.get_context("fork").Pool(args.jobs) as pool, open(args.out, "w", encoding="utf-8") as out:
         for line in pool.imap(own_proof_task, tasks, chunksize=4):
             cells = line.split("\t")
             counts[cells[4], cells[5]] = counts.get((cells[4], cells[5]), 0) + 1

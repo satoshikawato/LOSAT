@@ -12,6 +12,7 @@ import contextlib
 import importlib.util
 import io
 import itertools
+import multiprocessing
 import os
 import random
 import resource
@@ -446,8 +447,12 @@ class OwnIdTests(unittest.TestCase):
                             (b"gnl|CDD|12", [b"12"]), (b"AAC12345.1", [b"AAC12345"]), (b"", [])):
             self.assertEqual([word[start:end] for start, end, _ in ncbi_own.id_cores(word)], cores, word)
         self.assertEqual(ncbi_own.id_cores(b"gnl|BL_ORD_ID|3"), [])
-        with self.assertRaises(ncbi_own.Refused):
-            ncbi_own.id_cores(b"N00001.1")
+        # Their digits say whether they are of GenBank, EMBL, DDBJ or a third party.
+        for word in (b"N00001.1", b"CAD29850.1", b"daa00001", b"SAI00001.1", b"CAA0000001.1", b"FR000001", b"LN000001.1"):
+            with self.assertRaisesRegex(ncbi_own.Refused, "digits"):
+                ncbi_own.id_cores(word)
+        for word in (b"AAC00001.1", b"tpe|CAD29850.1|", b"CAK0000001.1", b"AF000001"):
+            self.assertEqual(len(ncbi_own.id_cores(word)), 1, word)
 
     def test_an_accession_keeps_its_letters(self):
         """They say whether it is a protein; with W for V, NCBI reads a nucleotide accession and drops letters."""
@@ -483,8 +488,21 @@ class OwnIdTests(unittest.TestCase):
     def test_copies_keep_one_id_and_other_records_do_not(self):
         copies = self.records(b"lcl|a t", b"lcl|a t")
         self.assertEqual(copies[0].cores(), copies[1].cores())
-        for other in (ncbi_own.Record([b"lcl|a u"], b"ACGT"), ncbi_own.Record([b"lcl|a t"], b"ACGA")):
+        # A query and its copy in the database, or copies with two taxids: NCBI shows one's data for the other.
+        for other in (ncbi_own.Record([b"lcl|a u"], b"ACGT"), ncbi_own.Record([b"lcl|a t"], b"ACGA"),
+                      ncbi_own.Record([b"lcl|a t"], b"ACGT", True), ncbi_own.Record([b"lcl|a t"], b"ACGT", False, ("9606",))):
             self.assertNotEqual(copies[0].cores(), other.cores())
+            names = ncbi_own.new_names(copies[0].cores() + other.cores(), [b"lcl|a t u"])
+            self.assertEqual(len(set(names.values())), 2)
+
+    def test_a_name_like_ncbis_own_keeps_its_first_part(self):
+        """NCBI shows the title's first word for an id `lcl|Subject_...`."""
+        cores = [core for record in self.records(*(b"Subject_%02d" % n for n in range(1, 60)), b"Query_x")
+                 for core in record.cores()]
+        for name in ncbi_own.new_names(cores, [b"Subject_1 Query_x"]).values():
+            self.assertRegex(name, rb"^(Subject_[0-9]{2}|Query_[a-z])$")
+        with self.assertRaises(ncbi_own.Refused):
+            ncbi_own.new_names(cores[:9], [b"Subject_%02d" % n for n in range(9, 100)])
 
     def test_no_names_left_is_refused(self):
         with self.assertRaises(ncbi_own.Refused):
@@ -553,58 +571,259 @@ class OwnIdTests(unittest.TestCase):
         self.assertEqual(ncbi_own.seq_ids(b"pat|US|123|4|gnl|CDD|7"), [b"pat|US|123|4", b"gnl|CDD|7"])
 
     def test_ids_meet_a_generated_name_a_profile_or_a_pssm(self):
-        row, record = {}, ncbi_own.Record([b"gi|5|lcl|Subject_1 later"], b"MAK")
+        record = ncbi_own.Record([b"gi|5|lcl|Subject_1 later"], b"MAK")
         for subject, meets in ((b"", True), (b"s1 title", False)):
             inputs = ncbi_own.Inputs(queries=[record], subjects=[ncbi_own.Record([subject], b"MAC")])
-            self.assertEqual(ncbi_own.meeting(row, inputs, ["-parse_deflines"]), meets)
+            self.assertEqual(ncbi_own.meeting(inputs, ["-parse_deflines"]), meets)
         query, profile = self.records(b"gnl|CDD|101 q", b"gnl|CDD|101 p")
         inputs = ncbi_own.Inputs(queries=[query], profiles=[ncbi_own.Record(profile.deflines, b"0")])
-        self.assertTrue(ncbi_own.meeting(row, inputs, ["-parse_deflines"]))
-        self.assertFalse(ncbi_own.meeting(row, inputs, []))
+        self.assertTrue(ncbi_own.meeting(inputs, ["-parse_deflines"]))
+        self.assertFalse(ncbi_own.meeting(inputs, []))
         inputs = ncbi_own.Inputs(profiles=self.records(b"sp|P69905.2|HBA_HUMAN t"), query_text=b'accession "P69905"')
-        self.assertTrue(ncbi_own.meeting(row, inputs, []))
+        self.assertTrue(ncbi_own.meeting(inputs, []))
 
-    def judged(self, write) -> bytes:
-        """The judge on a row of a query file and a subject file whose ids meet; `write` gives a run's stdout and stderr
-        from the two files' texts, NCBI's part."""
+    def test_ids_that_still_meet(self):
+        """After the renaming; ids of two types or versions do not meet, a word without a type meets each."""
+        def meet(*lines: bytes, **others) -> bool:
+            records = [ncbi_own.Record([line], b"%d" % at) for at, line in enumerate(lines)]
+            database = ncbi_own.Database("d", "p", records, {"pog"})
+            return ncbi_own.still_meeting(ncbi_own.Inputs(databases=[database], **others), []) is not None
+
+        for lines, meets in (((b"ref|NM_1.1| a", b"ref|NM_1.1| b"), True), ((b"ref|NM_1.1| a", b"ref|NM_1| b"), True),
+                             ((b"ref|NM_1.1| a", b"ref|NM_1.2| b"), False), ((b"ref|NM_1.1| a", b"gb|NM_1.1| b"), False),
+                             ((b"bbm|123 a", b"gnl|ti|123 b"), False), ((b"gnl|ti|123 a", b"gnl|CDD|123 b"), False),
+                             ((b"gi|5|gb|A.1| a", b"gi|6|gb|a.1| b"), True), ((b"NM_1.1 a", b"ref|NM_1.1| b"), True),
+                             ((b"pdb|1ABC|A a", b"pdb|1ABC|B b"), False), ((b"pdb|1ABC|A a", b"1ABC_A b"), True),
+                             ((b"gnl|BL_ORD_ID|3 a", b"gnl|BL_ORD_ID|3 b"), False), ((b"lcl|a.1 a", b"lcl|a b"), False)):
+            self.assertEqual(meet(*lines), meets, lines)
+        self.assertFalse(meet(b"lcl|Query_1 a"))
+        self.assertTrue(meet(b"lcl|Query_1 a", queries=self.records(b"q")))
+        self.assertTrue(meet(b"gb|AAA1| a", query_text=b'accession "AAA1"'))
+        self.assertTrue(meet(b"gnl|CDD|7 a", profiles=self.records(b"gnl|CDD|7 b")))
+
+    QUERY, SUBJECTS = b">seq1 query\nACGT\n", b">seq1 one\nACGA\n>seq2 two\nACGC\n"
+
+    def judged(self, write, side: str = "both", outfmt: str = "6", subjects: bytes = SUBJECTS, one_file: bool = False,
+               **change) -> bytes:
+        """The judge on a row of a query file and a subject file whose ids meet; `write` gives a run's stdout, stderr and
+        exit status from the two files' texts and whether its ids are new, NCBI's part."""
         with tempfile.TemporaryDirectory() as directory:
             engine = Path(directory, "LOSAT")
             (engine / "tests").mkdir(parents=True)
-            (engine / "tests/q.fa").write_bytes(b">seq1 query\nACGT\n")
-            (engine / "tests/s.fa").write_bytes(b">seq1 one\nACGA\n>seq2 two\nACGC\n")
-            row = {"row_id": "r", "program": "blastn", "db": "subject:tests/s.fa", "query": "tests/q.fa",
-                   "extra_args": "-parse_deflines", "outfmt": "6", "covers": "x"}
-            inputs = ncbi_own.read_inputs(row, "both", engine, Path("/none"), {})
-            self.assertTrue(ncbi_own.meeting(row, inputs, ["-parse_deflines"]))
-            self.assertFalse(ncbi_own.meeting(row, inputs, []))
+            (engine / "tests/q.fa").write_bytes(self.QUERY)
+            (engine / "tests/s.fa").write_bytes(subjects)
+            row = {"row_id": "r", "program": "blastn", "db": "subject:tests/s.fa", "extra_args": "-parse_deflines",
+                   "query": "tests/s.fa" if one_file else "tests/q.fa", "outfmt": outfmt, "covers": "x"}
+            inputs = ncbi_own.read_inputs(row, side, engine, Path("/none"), {})
+            self.assertTrue(ncbi_own.meeting(inputs, ["-parse_deflines"]))
+            self.assertEqual(ncbi_own.meeting(inputs, []), False)
+            for name, value in change.items():
+                setattr(inputs, name, value)
 
             def run_in(root: Path) -> db_search_fixtures.NcbiRun:
                 texts = [(root / name).read_bytes() for name in ("tests/q.fa", "tests/s.fa")]
-                self.assertEqual(len({line.split()[0] for text in texts for line in text.splitlines()
-                                      if line.startswith(b">")}), 2 if root == engine else 3)
-                out, err = write(*texts)
-                return db_search_fixtures.NcbiRun(SimpleNamespace(returncode=0), out, err)
+                out, err, status = write(*texts, root != engine)
+                return db_search_fixtures.NcbiRun(SimpleNamespace(returncode=status), out, err)
 
-            got = ncbi_own.judged_run(row, "both", inputs, engine, Path("/none"), {}, run_in)
-            self.assertEqual((engine / "tests/q.fa").read_bytes(), b">seq1 query\nACGT\n")
+            got = ncbi_own.judged_run(row, side, inputs, engine, Path("/none"), {}, run_in)
+            self.assertEqual((engine / "tests/q.fa").read_bytes(), self.QUERY)
             return got.out
 
     def test_the_judge_puts_ids_back_and_refuses_what_it_cannot(self):
-        self.assertEqual(self.judged(lambda query, subjects: (query + subjects, b"")),
-                         b">seq1 query\nACGT\n>seq1 one\nACGA\n>seq2 two\nACGC\n")
-        for write, reason in ((lambda query, subjects: (query[1:3] + b"\n" + query[3:], b""), "two outputs"),
-                              (lambda query, subjects: (query, query), "names an id")):
+        def echo(query, subjects, new):
+            return query + subjects, b"", 0
+
+        texts = []
+        self.assertEqual(self.judged(lambda *run: (texts.append(run), echo(*run))[1]), self.QUERY + self.SUBJECTS)
+        ids = [[line.split()[0] for text in run[:2] for line in text.splitlines() if line.startswith(b">")] for run in texts]
+        self.assertEqual([len(set(names)) for names in ids], [2, 3, 3])
+        self.assertFalse(set(ids[1]) & set(ids[2]) or set(ids[0]) & set(ids[1] + ids[2]))
+        for write, reason in ((lambda query, subjects, new: (query[1:3] + b"\n" + query[3:], b"", 0), "two outputs"),
+                              (lambda query, subjects, new: (query, query, 0), "names an id"),
+                              (lambda query, subjects, new: (query, b"", 3 * new), "exit 3"),
+                              (lambda query, subjects, new: (query, b"", 3), "exit 3"),
+                              (lambda query, subjects, new: (query, b"no sequence\n" * (1 + new), 0), "a message that")):
             with self.assertRaisesRegex(ncbi_own.Refused, reason):
                 self.judged(write)
+        with self.assertRaisesRegex(ncbi_own.Refused, "cannot be read"):
+            self.judged(echo, "query", unread=True)
+        # The two subjects have one id, which the side `query` leaves; one file has one id for its two uses.
+        twice = self.SUBJECTS.replace(b"seq2", b"seq1")
+        self.assertEqual(self.judged(echo, "db", subjects=twice), self.QUERY + twice)
+        for change in ({"side": "query", "subjects": twice}, {"one_file": True}, {"side": "query", "one_file": True}):
+            with self.assertRaisesRegex(ncbi_own.Refused, "have one id"):
+                self.judged(echo, **change)
+
+    def test_a_hit_that_ncbi_does_not_find_by_its_new_id(self):
+        for outfmt, found, lost in (("0", b">a\nLength=48\n", b">a\nLength=0\n"), ("5", b"<Hit_len>9</", b"<Hit_len>0</"),
+                                    ("16", b"<len>9</", b"<len>0</"), ("15", b'"len": 10,', b'"len": 0,'),
+                                    ("6", b"q\ts\t9.0\t10\t0\n", b"q\ts\t0.0\t0\t0\n"), ("7 slen std", b"7\tq\n", b"0\tq\n"),
+                                    ("10 mismatch length", b"0,1\n", b"0,0\n"),
+                                    ("6 delim=; std slen", b"q;s;9;5\n", b"q;s;0;0\n"),
+                                    ("0", b"\n", b"id no longer exists in database\n")):
+            self.assertEqual(self.judged(lambda q, s, new: (found, b"", 0), outfmt=outfmt), found)
+            self.assertEqual(self.judged(lambda q, s, new: (lost, b"", 0), outfmt=outfmt), lost)
+            with self.assertRaisesRegex(ncbi_own.Refused, "length 0"):
+                self.judged(lambda q, s, new: (lost if new else found, b"", 0), outfmt=outfmt)
+
+    def test_ids_go_back_in_every_file_of_a_run(self):
+        got = db_search_fixtures.NcbiRun(None, b"1", b"1", SimpleNamespace(master=b"1", sides=[b"1", b"1"]),
+                                         SimpleNamespace(files=[("n", b"1")]))
+        self.assertEqual(ncbi_own.shown(ncbi_own.mapped(got, lambda data: data + b"2")),
+                         [b"1", b"12", b"12", b"12", b"12", "n", b"12"])
 
     def test_rows_that_cannot_be_judged(self):
         row = {"db": "tests/db", "query": "tests/q.fa", "files": ""}
-        self.assertIsNone(ncbi_own.own_problems(row, "both", [], "6"))
-        for change, side, arguments, outfmt in (({}, "both", [], "11"), ({"files": "pssm-asn"}, "query", [], "6"),
-                                                ({}, "db", ["-gilist", "x"], "6"), ({"query": "pssm:x"}, "query", [], "6"),
-                                                ({"db": "rps-gz:x"}, "db", [], "6"),
-                                                ({}, "query", ["-export_search_strategy", "x"], "6")):
-            self.assertIsNotNone(ncbi_own.own_problems({**row, **change}, side, arguments, outfmt))
+        for outfmt in ("0", "7", "10", "18"):
+            self.assertIsNone(ncbi_own.own_problems(row, "both", [], outfmt))
+        for change, side, arguments, outfmt in (
+                *(({}, "query", [], outfmt) for outfmt in ("8", "9", "11", "12", "19", "20", "21")),
+                *(({}, "db", [option, "x"], "6") for option in ncbi_own.ID_FILES),
+                *(({}, "query", [option, "x"], "6") for option in ncbi_own.STRATEGIES),
+                ({"files": "pssm-asn"}, "query", [], "6"), ({"files": "pssm-both"}, "query", [], "6"),
+                ({"query": "pssm:x"}, "query", [], "6"), ({"db": "rps-gz:x"}, "db", [], "6"), ({"db": ""}, "db", [], "6")):
+            self.assertIsNotNone(ncbi_own.own_problems({**row, **change}, side, arguments, outfmt), (change, arguments, outfmt))
+
+    # A program that takes a -subject search as NCBI does (the title that it shows is that of the first sequence with the
+    # hit's id), or shows the hit's own title when its file is named `own`; and makeblastdb, whose files are the texts of its input.
+    PROGRAM = """\
+#!%s -I
+import os, sys
+option = lambda name: sys.argv[sys.argv.index(name) + 1]
+records = lambda name: [line[1:].rstrip().split(" ", 1) for line in open(option(name)) if line[0] == ">"]
+if "-in" in sys.argv:
+    lines = open(option("-in")).read().split("\\n")[:-1]
+    extra = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "title")
+    title = open(extra).read() if os.path.exists(extra) else ""
+    for name, part in (("phr", lines[::2]), ("psq", lines[1::2])):
+        open(option("-out") + "." + name, "w").write("".join(part) + (title if name == "phr" else ""))
+    open(option("-out") + ".pin", "wb").write(bytes.fromhex("0000000400000001") + bytes(8) + b"offsets")
+else:
+    queries, subjects = records("-query"), records("-subject")
+    for query, _ in queries:
+        for one, own in subjects:
+            found = next(title for name, title in queries + subjects if name == one)
+            print(query, one, own if os.path.basename(sys.argv[0]) == "own" else found, sep="\\t")
+"""
+
+    def programs(self, *names: str) -> Path:
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in names:
+            (directory / name).write_text(self.PROGRAM % sys.executable)
+            (directory / name).chmod(0o755)
+        return directory
+
+    def harness(self, directory: Path, *arguments: str) -> tuple[int, str]:
+        """`db_search_fixtures.py --rows-dir directory/rows ARGUMENTS` with directory/LOSAT for LOSAT/."""
+        d, text = db_search_fixtures, io.StringIO()
+        with mock.patch.multiple(d, ENGINE=directory / "LOSAT", MANIFEST=d.MANIFEST, FROZEN=d.FROZEN), \
+                mock.patch.object(d, "no_core_dumps"), contextlib.redirect_stdout(text), \
+                mock.patch.object(sys, "argv", ["x", "--rows-dir", str(directory / "rows"), *arguments]):
+            return d.main(), text.getvalue()
+
+    def rows_dir(self, *rows: dict[str, str], subjects: bytes = SUBJECTS) -> Path:
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (directory / "LOSAT/tests").mkdir(parents=True)
+        (directory / "LOSAT/tests/q.fa").write_bytes(self.QUERY)
+        (directory / "LOSAT/tests/s.fa").write_bytes(subjects)
+        (directory / "rows").mkdir()
+        base = dict.fromkeys(db_search_fixtures.COLUMNS, "") | {
+            "program": "blastp", "kind": "ncbi", "db": "subject:tests/s.fa", "query": "tests/q.fa",
+            "extra_args": "-parse_deflines", "outfmt": "6"}
+        for program in db_search_fixtures.PROGRAMS:
+            (directory / f"rows/{program}.tsv").write_text("\n".join("\t".join(cells) for cells in (
+                db_search_fixtures.COLUMNS, *({**base, **row}.values() for row in rows if program == "blastp"))) + "\n")
+        return directory
+
+    def test_a_frozen_row_shows_each_hit_as_itself_and_check_compares_with_it(self):
+        directory = self.rows_dir({"row_id": "db.a.6", "covers": "x | ncbi-own: both"}, {"row_id": "db.b.6", "covers": "x"})
+        programs = self.programs("blastp", "own")
+        self.assertEqual(self.harness(directory, "freeze", "--ncbi-bin", str(programs))[0], 0)
+        frozen = directory / "rows/frozen"
+        self.assertEqual((frozen / "db.a.6.out").read_bytes(), b"seq1\tseq1\tone\nseq1\tseq2\ttwo\n")
+        self.assertEqual((frozen / "db.b.6.out").read_bytes(), b"seq1\tseq1\tquery\nseq1\tseq2\ttwo\n")
+        for program, statuses in (("own", ["same", "differs"]), ("blastp", ["differs", "same"])):
+            status, text = self.harness(directory, "check", "--losat", str(programs / program))
+            self.assertEqual((status, [line.split("\t")[1] for line in text.splitlines()[:2]]), (1, statuses), text)
+
+    def test_an_own_row_has_no_other_marker_and_no_threads(self):
+        row = {"row_id": "r", "kind": "ncbi", "program": "blastp", "db": "d", "query": "q.fa", "extra_args": "", "outfmt": "6",
+               "covers": "x | ncbi-own: both"}
+        self.assertIn("ncbi-own", db_search_fixtures.threads_contract(row))
+        for change in ({"covers": row["covers"] + " | ncbi-valgrind"}, {"covers": row["covers"] + " | ncbi-near: s"}):
+            with self.assertRaisesRegex(SystemExit, "no other marker"):
+                db_search_fixtures.freeze_own({**row, **change}, Path("/none"), {})
+
+    def test_the_proof_ends_with_1_where_a_row_differs(self):
+        """Its workers take the rows of --rows-dir whatever way Python starts processes."""
+        apart = self.SUBJECTS.replace(b"seq1", b"seq3")
+        directory = self.rows_dir({"row_id": "db.a.6", "covers": "x"}, subjects=apart)
+        programs, out = self.programs("blastp"), directory / "proof.tsv"
+        arguments = ("own-proof", "--ncbi-bin", str(programs), "--jobs", "1", "--out", str(out))
+        self.harness(directory, "freeze", "--ncbi-bin", str(programs))
+        method = multiprocessing.get_start_method()
+        multiprocessing.set_start_method("spawn", force=True)
+        self.addCleanup(multiprocessing.set_start_method, method, force=True)
+        status, text = self.harness(directory, *arguments)
+        self.assertEqual((status, out.read_text().split("\t")[3:6]), (0, ["both", "apart", "same"]), text)
+        manifest = directory / "rows/blastp.tsv"
+        kept = manifest.read_text()
+        manifest.write_text(kept.replace("\t6\t0\t", "\t6\t1\t"))
+        self.assertEqual(self.harness(directory, *arguments)[0], 1)
+        self.assertIn("exit 0, frozen 1", out.read_text())
+        manifest.write_text(kept)
+        (directory / "rows/frozen/db.a.6.out").write_bytes(b"seq1\n")
+        self.assertEqual(self.harness(directory, *arguments)[0], 1)
+
+    def test_a_database_is_judged_only_when_makeblastdb_writes_it_again(self):
+        engine, programs = Path(self.enterContext(tempfile.TemporaryDirectory())), self.programs("makeblastdb")
+        index = bytes.fromhex("0000000400000001") + bytes(8) + b"offsets"
+        files = {"pin": index, "phr": b">lcl|a1 t>lcl|b2 u", "psq": b"MAKMAC"}
+        for ext, data in files.items():
+            (engine / f"d.{ext}").write_bytes(data)
+        records = [ncbi_own.Record([b"lcl|a1 t"], b"MAK", taxids=("0",)), ncbi_own.Record([b"lcl|b2 u"], b"MAC", taxids=("0",))]
+        database = ncbi_own.Database("d", "p", records, set(files))
+        problem = lambda: ncbi_own.problem_of_build(database, engine, programs, {})
+        self.assertIsNone(problem())
+        names = ncbi_own.new_names([core for record in records for core in record.cores()], [])
+
+        def rebuild() -> bytes:
+            with tempfile.TemporaryDirectory() as root:
+                shadow = ncbi_own.Shadow(engine, Path(root, "LOSAT"))
+                ncbi_own.rebuilt(database, names, engine, shadow, programs, {})
+                self.assertEqual((shadow.root / "d.pin").read_bytes(), index)
+                return (shadow.root / "d.phr").read_bytes()
+
+        self.assertEqual(rebuild(), b">" + records[0].renamed(names)[0] + b">" + records[1].renamed(names)[0])
+        for ext, reason in (("phr", ".phr"), ("psq", ".psq"), ("pin", ".pin")):
+            (engine / f"d.{ext}").write_bytes(files[ext] + b"x")
+            self.assertIn(reason, problem())
+            with self.assertRaisesRegex(ncbi_own.Refused, "other headers or sequences"):
+                rebuild()
+            (engine / f"d.{ext}").write_bytes(files[ext])
+        database.extensions.add("pog")
+        self.assertIn("writes no pog", problem())
+
+    def test_a_record_under_the_number_of_another_is_refused(self):
+        def value(tag: int, *parts: bytes) -> bytes:
+            data = b"".join(parts)
+            return bytes([tag, len(data)]) + data
+
+        with tempfile.TemporaryDirectory() as directory:
+            for number, refused in ((0, False), (1, True)):
+                name = value(0xAA, value(0x30, value(0xA0, value(0x1A, b"BL_ORD_ID")),
+                                         value(0xA1, value(0xA0, value(2, bytes([number]))))))
+                header = value(0x30, value(0x30, value(0xA0, value(0x1A, b"t")), value(0xA1, value(0x30, name))))
+                Path(directory, "d.phr").write_bytes(header)
+                Path(directory, "d.psq").write_bytes(b"\0\x0c\0")
+                Path(directory, "d.pin").write_bytes(struct.pack(">iii", 4, 1, 1) + b"T" + struct.pack(">i", 4) + b"date"
+                                                     + struct.pack(">iqi", 1, 1, 1) + struct.pack(">4i", 0, len(header), 1, 3))
+                read = lambda: ncbi_own.read_database(Path(directory), "d", "p", Path("/none"), {})
+                if refused:
+                    with self.assertRaisesRegex(ncbi_own.Refused, "under the number of another"):
+                        read()
+                else:
+                    self.assertEqual(read().records, [ncbi_own.Record([b"t"], b"M", taxids=("0",))])
 
 
 if __name__ == "__main__":

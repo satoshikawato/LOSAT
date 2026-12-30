@@ -590,7 +590,7 @@ fn long_subject_chunk_wordfinder_hsps_match_ncbi() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-552,805-812 (above)
 // The same subject packed, as every `-db` sequence is: with LOSAT_X_TBNUNITXLATE its plan has
-// no residues (its first frame has more than 1 MiB), and each unit translates its chunk and
+// no residues (they do not fit one kept buffer), and each unit translates its chunk and
 // 4,096 residues past it (the first chunk of a frame) or to the end sentinel (the second) when
 // it runs; the initial HSPs are NCBI's either way.
 #[test]
@@ -1351,8 +1351,8 @@ fn x_byte_table_walks_give_the_reference_hits_and_table() {
 
 // EXPERIMENT (LOSAT_X_TBNUNGAP): every word finder takes the byte-table walks while the switch is
 // on, and none with `LOSAT_X_TBNUNGAP=0`. A search's matrix is one of `ScoringMatrix::ALL` (the
-// `-matrix` names `ScoringMatrix::from_str` finds; a name that NCBI reads from a file is refused
-// before the search, `args::check_search_limits`), and each of them builds the walks' table:
+// `-matrix` names `ScoringMatrix::from_str` finds; a batch with a name that NCBI's
+// tables do not have is never searched, `check_unlisted_matrix`), and each of them builds the walks' table:
 // BLOSUM62's own (`build_table`) and every other's (`matrix_table`), so no matrix keeps the
 // reference while the switch is on (no matrix reaches the `expect` of `x_tbn_ungap`).
 #[test]

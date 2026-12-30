@@ -636,6 +636,15 @@ pub(super) fn refused_batch_setup_error(
     subjects: FastaSubjects<'_>,
     records: &[(&FastaRecord, Option<(&[u8], usize)>)],
 ) -> BatchSetUp {
+    // With a `-matrix` that NCBI's tables do not have, a name without a file fails the batch
+    // whatever its letters (`ungapped_setup_failure`); else its letters decide, which `records` lack.
+    if args.unknown_matrix {
+        return if args.named_matrix().is_not_found() {
+            BatchSetUp::Searched
+        } else {
+            BatchSetUp::Unknown
+        };
+    }
     let Ok(sizes) = protein_query_split_sizes(10000) else {
         return BatchSetUp::Unknown;
     };

@@ -1427,10 +1427,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
         database_name: scan_mode_definition_bytes(b""),
         database_num_sequences: num_sequences,
         database_total_letters: total_letters,
-        matrix_name: values
-            .matrix_name
-            .as_deref()
-            .map(|name| String::from_utf8_lossy(name).into_owned()),
+        matrix_name: values.matrix_name.as_deref().map(<[u8]>::to_vec),
         gap_open: values.gap_open,
         gap_extend: values.gap_extend,
         word_threshold: f64::from(values.word_threshold),

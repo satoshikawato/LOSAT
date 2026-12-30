@@ -88,10 +88,10 @@ fn groups_built(stderr: &str) -> usize {
         .unwrap_or_else(|| panic!("no group count: {line}"))
 }
 
-/// `tblastx` of the inputs at `threads` with `env`: the report, the context groups built
-/// (from a second run with `LOSAT_X_STATS`, whose units run with a probe and must give the same
-/// report) and the worker logs, which go with the result: the caller drops them after its assertions, and
-/// they are kept when the test panics. `LOSAT_BLASTX_WORKER_LOG` names a file of its own: a binary built
+/// `tblastx` of the inputs at `threads` with `env`: the report, the context groups built (from a
+/// second run with `LOSAT_X_STATS`, whose units run with a probe and must give the same report) and
+/// the worker logs, which go with the result: the caller drops them after its assertions, and they
+/// are kept when the test panics. `LOSAT_BLASTX_WORKER_LOG` names a file of its own: a binary built
 /// with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file
 /// name as soon as a search has more than one thread, and it selects nothing.
 fn tblastx(

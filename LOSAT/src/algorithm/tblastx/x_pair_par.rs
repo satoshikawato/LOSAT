@@ -333,8 +333,9 @@ fn few_groups() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXFEWGROUPS"))
 }
 
-/// No NCBI counterpart: LOSAT_X_TBXFEWGROUPS asks for this many units per thread of the pool: the
-/// groups serve only parallelism, and each scans every subject frame and has its tables.
+/// No NCBI counterpart: LOSAT_X_TBXFEWGROUPS asks for this many units per thread of the pool, and
+/// for no more groups than that and the batch's letters (`x_groups_for_letters`) need: each group
+/// scans every subject frame and has its tables.
 const X_UNITS_PER_THREAD: usize = 2;
 
 /// No NCBI counterpart: the frames of a subject (`XUnit::f`), which are the units of one group.
@@ -362,13 +363,26 @@ fn x_groups_wanted(
 
 /// No NCBI counterpart: the letters of a batch that one group holds, and the letters after them
 /// that each further group is for (`x_groups_for_letters`). A group more costs one scan of every
-/// subject frame and saves cache misses of the diagonal tables, which are as wide as their group:
-/// the first is the same for every query, the second grows with it. Measured with 1 to 6 groups on
-/// queries of 28-130 kb (workstation, one and eight threads, 2026-12-30): one group is the fastest
-/// up to 35 kb, two at 40-50 kb, three at 60-80 kb, six from 100-120 kb on; every first line of
-/// 70,000-76,000 letters with a step of 25,000-30,000 stays within the noise of the best.
+/// subject frame, the same for every query; it saves cache misses, because a group's diagonal
+/// table is as wide as the group, and that saving grows with the query. Chosen so that no batch
+/// loses against the rule before (the pool's groups up to 2^17 letters, six above): with 1 to 6
+/// groups forced on queries of 28-130 kb (45 rows of three genome pairs, one and eight threads,
+/// workstation, 2026-12-30) no row takes over x1.003 of its cycles. They are not the fastest
+/// number of every row: that differs by genome pair (at 80-120 kb three groups for MelaMJNV, up to
+/// 3 % under this formula, and three to six for MG1655).
 const X_ONE_GROUP_LETTERS: usize = 75_000;
 const X_NEXT_GROUP_LETTERS: usize = 28_000;
+
+// No NCBI counterpart: the limit on the two constants. From `X_UNITMASK_MANY_THREADS` threads a
+// unit takes a masked table only up to `X_UNITMASK_KIB`; a wider group scans on an unmasked one
+// (one group of 66,668 letters among five, MG1655 100 kb at eight threads: x1.034 of the cycles,
+// x1.095 of the instructions). The widest group of a query's six contexts in two to five groups
+// holds two contexts of the longest batch that takes five; 64 letters cover the window (40) and
+// the sentinels.
+const _: () = assert!(
+    (X_ONE_GROUP_LETTERS + (X_MAX_GROUPS - 2) * X_NEXT_GROUP_LETTERS) / 3 + 64
+        <= X_UNITMASK_KIB * 1024 / std::mem::size_of::<DiagStruct>()
+);
 
 /// No NCBI counterpart: the groups that keep the diagonal tables of a batch of `letters` small
 /// enough (scheduling only).
@@ -2252,7 +2266,8 @@ impl<M: TbxScore> XPairPar<M> {
         }
         // The unit path runs for the batch (`Units`), or a gate or a guard leaves it with the
         // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE, LOSAT_X_TBXCTXTABLE and
-        // LOSAT_X_TBXFEWGROUPS act in every batch of the path (class `always`: nothing to record); LOSAT_X_STATS shows them.
+        // LOSAT_X_TBXFEWGROUPS act in every batch of the path (class `always`: nothing to
+        // record); LOSAT_X_STATS shows them.
         let units = decision == XDecision::Units;
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", units);
         if !units {

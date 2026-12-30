@@ -8253,7 +8253,10 @@ Scheduling (each value computed by one thread with the original function; order 
   binary, dev 119fd49167, 7 rounds, medians of the per-round ratios of the cycles, dev against itself
   0.995-1.002, reports identical): 28-130 kb queries, 35 rows at one thread and 10 at eight, x0.957-1.003 with this
   formula (38-90 kb x0.957-1.001; more scans, so x1.017-1.045 of the instructions at 38-60 kb and one thread, and
-  fewer cache misses). A group boundary only decides where the concatenated query is cut, so reports do
+  fewer cache misses). The constants are the ones without a loss, not the fastest of every row (that differs by genome
+  pair, up to 3 % under the formula at 80-120 kb), and they keep a group of two to five below the 65,536 cells up to which
+  `LOSAT_X_TBXUNITMASK` masks a table at 8 threads or more: a group of 66,668 letters took x1.034 of the cycles.
+  A group boundary only decides where the concatenated query is cut, so reports do
   not change. A group build's blocks of 64 KiB or more took the capacity glibc maps (`x_group_capacity`, until pull
   request #2039; since then a batch's group tables are carved from its regions, `utils/x_regions.rs`): batches are
   built on the pool's threads, and those blocks held the arenas' high water.

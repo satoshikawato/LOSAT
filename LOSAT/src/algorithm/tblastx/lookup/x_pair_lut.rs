@@ -69,8 +69,8 @@
 //! Corner cases: threshold 0 (T(s) = \[s\], no neighbours) and a threshold of INT_MIN (every word
 //! is a neighbour) are `x_target_list`'s cases, unchanged; a group without a location (contexts
 //! shorter than a word, or fully masked) has an empty exact backbone and an all-zero table, as the
-//! filter of the full table has; with more than `X_MAX_GROUPS` contexts a group holds several
-//! contexts and item 3 is checked per group, not per context.
+//! filter of the full table has; with more contexts than groups (`group_starts`) a group holds
+//! several contexts and item 3 is checked per group, not per context.
 //!
 //! The unit tests of `x_pair_par.rs` build the full table and `build_groups` as well and stop at
 //! the first difference (`x_assert_same_group`, `x_assert_stub_scalars`,

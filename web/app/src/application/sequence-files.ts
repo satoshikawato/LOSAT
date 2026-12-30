@@ -1,9 +1,9 @@
 // The FASTA files of the letters of hits (design §11.4): NCBI's "FASTA (complete sequence)" and "FASTA (aligned sequences)",
-// and the aligned part with flanks, of the Descriptions' marked subjects and of the subject that the Alignments show. This is their one writer: each file
-// names its HSPs (`HitSource`, from `ResultsBrowser.hitSources`), domain/extraction.ts plans the intervals of their
-// records, and `residues` gives the letters, read by the engine's reader from the run's own input, or for the subjects of a
-// search of a database (`-db`) by blastdbcmd from the database's files. What cannot be written is listed with its reason
-// (`notWritten`), and the rest is written.
+// and the aligned part with flanks, of the Descriptions' marked subjects and of the subject that the Alignments show. This
+// is their one writer: each file names its HSPs (`HitSource`, from `ResultsBrowser.hitSources`), domain/extraction.ts plans
+// the intervals of their records, and `residues` gives the letters, read by the engine's reader from the run's own input, or
+// for the subjects of a search of a database (`-db`) by blastdbcmd from the database's files. What cannot be written is
+// listed with its reason (`notWritten`), and the rest is written.
 //
 // Only a completed run has HSPs to write. A file is written as it is read, through the writer of the exports
 // (design §12.1), so that neither a file nor a long record is held whole; one file at a time. The writing itself

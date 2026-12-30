@@ -98,6 +98,14 @@ export function shorterText({ clipped, sequences }: SequencesSummary): string | 
   return `${formatCount(clipped.length)} of ${formatCounted(sequences, 'sequence')} shorter than asked, as the subject ends there`;
 }
 
+/** What a screen reader is told of a saved file: what the page shows of it, with the HSPs that it does not have as a count. */
+function savedNotice(summary: SequencesSummary): string {
+  const missing = summary.notWritten.reduce((sum, { hsps }) => sum + hsps.length, 0);
+  return [savedText(summary), missing === 0 ? undefined : `${formatCounted(missing, 'HSP')} not written`, shorterText(summary)]
+    .filter((text) => text !== undefined)
+    .join('. ');
+}
+
 export function fastaFiles(files: SequenceFiles, state: Readonly<ShallowRef<SequenceFilesState>>, app: Readonly<ShallowRef<AppState>>): FastaFiles {
   const asked = shallowRef<AskedFile>();
   const flanks = shallowRef<FlankTexts>(FIRST_FLANKS);
@@ -121,7 +129,7 @@ export function fastaFiles(files: SequenceFiles, state: Readonly<ShallowRef<Sequ
     asked.value = { place };
     const result = await files.extract(options);
     asked.value = { place, result };
-    if (result.ok) announce([savedText(result.summary), shorterText(result.summary)].filter((text) => text !== undefined).join('. '));
+    if (result.ok) announce(savedNotice(result.summary));
     else announce(problem(result) ?? 'Cancelled', result.cancelled ? 'status' : 'alert');
   }
   return {

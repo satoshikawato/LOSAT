@@ -111,12 +111,12 @@ describe('savedText', () => {
 });
 
 describe('fastaFiles', () => {
-  it('tells with a saved file how many of its sequences are shorter than asked', async () => {
+  it('tells with a saved file how many HSPs it does not have, and how many of its sequences are shorter than asked', async () => {
     const page = files();
     page.files.extract(LIST, EXTRACT);
     const clipped: ClippedSequence = { name: 'chr1', runNumber: 3, round: 0, hsps: ['1.1'], recordLength: 1000, unit: 'nt', requested: { from: -99, to: 160 }, actual: { from: 1, to: 160 } };
-    page.end({ ok: true, summary: { ...SEQUENCES, clipped: [clipped] } });
-    expect((await toldNow()).status).toMatch(/Saved run-3\.sequences\.fa: 3 sequences, 485 bytes\. 1 of 3 sequences shorter than asked, as the subject ends there$/);
+    page.end({ ok: true, summary: { ...SEQUENCES, clipped: [clipped], notWritten: [{ runNumber: 3, round: 0, hsps: ['1.4', '1.5'], reason: 'No.' }] } });
+    expect((await toldNow()).status).toMatch(/Saved run-3\.sequences\.fa: 3 sequences, 485 bytes\. 2 HSPs not written\. 1 of 3 sequences shorter than asked, as the subject ends there$/);
   });
 
   it('keeps the place that asked, tells what is done, and then the file saved', async () => {

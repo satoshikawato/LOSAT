@@ -23,11 +23,11 @@ const WINDOW: usize = 1 << 20;
 pub const HOST_READ_FAILED: &str = "the host could not read the input";
 
 /// Has the memory of the module grow at once for inputs of these lengths, before they are read: takes a
-/// block of each length and gives them back. The records of an input need about its length or more,
-/// and their buffers else make the memory grow by a few pages at a time: 25,000 steps for 2 GB, each
-/// a wait for the lock of the process that the browser reads the file in (WebKit: 18.5 s for the
-/// check, against 13.8 s; line WPUB-BIGFA, 2026-12-30). Pages that nothing wrote to take no memory
-/// of the machine. Without memory for a block, the reading decides.
+/// block of each length and gives it back, for the buffers of the records. Records that need more make
+/// it grow further. Without this it grew by a few pages at a time, 25,000 times for 2 GB, each a wait
+/// for a lock of the process, in which WebKit reads the file at that time: 18.5 s for the check,
+/// against 13.8 s (line WPUB-BIGFA, 2026-12-30). Pages that nothing wrote to take no memory of the
+/// machine. Without memory for a block, the reading decides.
 pub fn reserve<const N: usize>(lens: [usize; N]) {
     let blocks = lens.map(|len| {
         let mut block = Vec::<u8>::new();

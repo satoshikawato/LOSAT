@@ -66,7 +66,7 @@ class FakeWorker {
 
   /** The verdict on an input of `count` records. */
   accept(count = 1, grown = false): void {
-    this.answer({ type: 'checked', check: { ok: true, records: { count } }, grown });
+    this.answer({ type: 'checked', check: { ok: true, records: { count } }, grown, unread: 0 });
   }
 
   /** An error event, whose default is to be prevented; without a message, that of a script that does not load. */
@@ -173,12 +173,12 @@ describe('WorkerInputChecker', () => {
     await settled();
     expect(worker.posted.slice(1)).toEqual([{ type: 'check', reader: READER, ranges: columns, windowBytes: 4, shared: expect.any(SharedArrayBuffer) }]);
     expect([...locks.waiting.keys()]).toEqual(['life']);
-    worker.answer({ type: 'checked', check: { ok: true, records: { count: 2 }, readerError: 'the reader stopped' }, grown: false });
+    worker.answer({ type: 'checked', check: { ok: true, records: { count: 2 }, readerError: 'the reader stopped' }, grown: false, unread: 0 });
     expect(await check).toEqual({ ok: true, records: { count: 2 }, readerError: 'the reader stopped' });
     const refused = checker.check({ ...READER, role: 'subject' }, source());
     // It is ready: no wait.
     expect(worker.posted[2]).toMatchObject({ type: 'check', reader: { role: 'subject' } });
-    worker.answer({ type: 'checked', check: { ok: false, message: 'subject record 1 is refused' }, grown: false });
+    worker.answer({ type: 'checked', check: { ok: false, message: 'subject record 1 is refused' }, grown: false, unread: 0 });
     expect(await refused).toEqual({ ok: false, message: 'subject record 1 is refused' });
     const last = checker.check(READER, source());
     worker.accept(3);
@@ -187,6 +187,38 @@ describe('WorkerInputChecker', () => {
     expect(created).toHaveLength(1);
     expect(worker.terminated).toBe(0);
     expect([...locks.waiting.keys()]).toEqual(['life']);
+  });
+
+  it("says after a verdict how far this thread read the input: as far as the worker's engine asked", async () => {
+    const { worker, checker } = await begun();
+    worker.accept();
+    for (const unread of [8, 4, 0]) {
+      const input = source();
+      const check = checker.check(READER, input);
+      worker.answer({ type: 'checked', check: { ok: false, message: 'refused' }, grown: false, unread });
+      await check;
+      expect(input.unread).toBe(unread);
+    }
+  });
+
+  it("reads the input ahead by the read of its ranges, not by the Blob's own, and fails with its error", async () => {
+    const { worker, checker } = await begun();
+    worker.accept();
+    const text = '>a\nACGTACGT\n';
+    const changed = new Error('the file was changed');
+    const blob = new Blob([text]);
+    vi.spyOn(blob, 'slice').mockImplementation(() => { throw new Error("the Blob's own read"); });
+    const read = async (start: number, end: number) => {
+      if (start >= 4) throw changed;
+      return new TextEncoder().encode(text.slice(start, end));
+    };
+    const input = new BlobSource(new BlobRanges([{ blob, start: 0, end: text.length, read }], 4));
+    const check = checker.check(READER, input);
+    const { shared } = worker.posted.at(-1) as Extract<CheckCommand, { type: 'check' }>;
+    await vi.waitFor(() => expect([...new Int32Array(shared!, 0, 2)]).toEqual([1, 2]));
+    worker.answer({ type: 'failed', name: 'Error', message: 'the input could not be read', outOfMemory: false, unread: 4, readFailed: true });
+    expect(await rejection(check)).toBe(changed);
+    expect(input).toMatchObject({ unread: 4, failed: true });
   });
 
   it('ends a worker whose engine has grown when no check waits, and has a new one ready', async () => {
@@ -935,7 +967,7 @@ describe('WorkerInputChecker', () => {
     await settled();
     await start();
     expect(created).toHaveLength(MAX_CHECKS + 1);
-    created[0]!.answer({ type: 'checked', check: { ok: false, message: 'refused' }, grown: false });
+    created[0]!.answer({ type: 'checked', check: { ok: false, message: 'refused' }, grown: false, unread: 0 });
     await settled();
     expect(created).toHaveLength(MAX_CHECKS + 1);
     expect(created[0]!.checks).toBe(2);

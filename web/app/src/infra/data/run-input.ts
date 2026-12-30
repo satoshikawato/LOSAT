@@ -12,10 +12,9 @@ const CR_END: BlobRange = { blob: new Blob(['\r']), start: 0, end: 1 };
 
 /**
  * The most bytes of a run's input that one read gives, unless the input is a whole source. Each read of a Blob has a cost of its
- * own, whatever its length: in Chromium, an input of 320 MB read one piece after another took about 1.4 times as long as one
- * read of it in pieces of 8 MiB, and no longer in pieces of 64 MiB (line WPUB-BIGFA, 2026-12-26).
+ * own, whatever its length, which showed in pieces of 8 MiB and no more in those of 32 (Chromium, line WPUB-BIGFA, 2026-12-26).
  */
-const RUN_PIECE_BYTES = 64 * 1024 * 1024;
+const RUN_PIECE_BYTES = 32 * 1024 * 1024;
 
 /** The bytes of `ranges` from `from` on, in reads of at most `most` bytes, each made when it is asked for; InputMemoryError at one that the page has no memory for. */
 export async function* readPieces(ranges: BlobRanges, from = 0, most = ranges.windowBytes): AsyncGenerator<Uint8Array> {
@@ -27,7 +26,10 @@ export async function* readPieces(ranges: BlobRanges, from = 0, most = ranges.wi
   }
 }
 
-/** The bytes of `ranges` in a buffer of their own: that of the read itself for a whole source. */
+/**
+ * The bytes of `ranges` in a buffer of their own: that of the read itself for a whole source. Firefox cuts any other read of a
+ * file that has only grown at the size that it had: its bytes are then those that the record table was read from.
+ */
 export async function readWhole(ranges: BlobRanges): Promise<Uint8Array> {
   if (ranges.size === 0) return new Uint8Array();
   const read = ranges.readAt(0, ranges.size);
@@ -46,7 +48,7 @@ export async function readWhole(ranges: BlobRanges): Promise<Uint8Array> {
  * The line end that a run input puts before each of its parts (`parts`: the ranges of each, none for a part without bytes):
  * after a part that does not end with LF an LF, but none after a CR and a CR after anything else while the parts before held CR
  * and no LF, so that a pure-CR stream stays in CR mode and joining CR files does not switch NCBI's line reader to mixed mode.
- * The last byte of a part decides most cases. The bytes of a part are read only while no LF was seen, up to
+ * The last byte of a part, whose block is read for it, decides most cases. The bytes of a part are read only while no LF was seen, up to
  * the first one, and nothing is read of the last part. `inPieces` makes the reads of a part.
  */
 export async function lineEndsBefore(

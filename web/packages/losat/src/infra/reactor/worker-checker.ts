@@ -43,8 +43,8 @@ export type CheckAnswer =
   | { readonly type: 'read'; readonly slot: number; readonly window: number }
   /** The worker could not read a command (isUnread, or its `messageerror`). */
   | { readonly type: 'unread' }
-  /** `grown`: the engine's memory is larger than at its start. It cannot shrink. */
-  | { readonly type: 'checked'; readonly check: SourceCheck; readonly grown: boolean }
+  /** `grown`: the engine's memory is larger than at its start. It cannot shrink. `unread`: that of the worker's source. */
+  | { readonly type: 'checked'; readonly check: SourceCheck; readonly grown: boolean; readonly unread: number }
   /** The check failed: the error, as much of it as crosses a worker, and `unread` and `failed` of the worker's source. */
   | ({ readonly type: 'failed'; readonly outOfMemory: boolean; readonly unread: number; readonly readFailed: boolean } & FailureText);
 
@@ -290,8 +290,7 @@ class CheckWorker {
           this.grown = answer.grown;
           const { check } = this;
           this.check = undefined;
-          // The engine may have ended before the input did: it had what decides.
-          if (check !== undefined && this.ahead !== undefined) check.source.unread = check.source.size;
+          if (check !== undefined) check.source.unread = answer.unread;
           this.ahead?.end();
           this.ahead = undefined;
           check?.resolve(answer.check);

@@ -1788,6 +1788,7 @@ describe('DataService checkInput: the run input read from its sources, a window 
     ['read ahead', {}],
     ['read by the worker', { checker: READS_ITSELF }],
     ['refused by the engine', { checker: { check: async (_: FastaReader, input: BlobSource) => (await readAhead(input), { ok: false, message: 'no' }) } }],
+    ['refused before its end', { checker: { check: async () => ({ ok: false, message: 'no' }) } }],
     ['refused by an engine that read it itself', { checker: { check: async (_: FastaReader, input: BlobSource) => (readInput(input, 3), { ok: false, message: 'no' }) } }],
     ['that the engine did not read', { checker: { check: () => Promise.reject(new Error('the engine stopped')) } }],
   ] satisfies ReadonlyArray<readonly [string, Partial<DataServiceDeps>]>)('says of an input %s that its file was changed: other bytes of the same length, or fewer', async (_, overrides) => {

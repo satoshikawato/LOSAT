@@ -605,7 +605,8 @@ version it does not know.
 Version 24 (line WPUB-BIGFA, item ENGMEM, 2026-12-29): `register` and `register_inputs` take the length of each input in
 place of its bytes, and ask the host for them through the new import `losat_host.input_read` (§3, §4). The whole text was
 in the module's memory beside the records made of it before, and that memory never shrinks. Before the first read the
-module's memory grows once by as much as the lengths need, and the records then take that place. The answers, the records and the
+module takes a block of each length and gives it back, so that its memory grows at once, not in many small steps; records that
+need more make it grow further. The answers, the records and the
 errors are those of version 23, with one error more, that of a host that could not read. A module of 24 does
 not start in a host of 23, which lacks the import, and a host of 24 refuses a module of 23.
 

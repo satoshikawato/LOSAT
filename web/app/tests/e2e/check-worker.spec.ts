@@ -19,11 +19,8 @@ base.skip(!BUILD_HAS_ENGINE, 'The FakeEngine checks an input on the thread that 
 const SMALL = '>s1\nACGTACGTACGTACGTACGTACGT\n';
 /** A record that takes more than two windows of a check (BLOB_WINDOW_BYTES), so an input that waits for the check of another such one. */
 const LARGE = Buffer.from(`>large\n${`${'ACGTTGCA'.repeat(10)}\n`.repeat(420_000)}`);
-/** What each browser says of a file that is gone, or shorter, in the page's own reads (DataService.checkInput). */
-const UNREADABLE = {
-  gone: { chromium: 'A requested file or directory could not be found', firefox: 'The operation was aborted', webkit: 'The object can not be found here' },
-  'cut short': { chromium: 'The requested file could not be read', firefox: 'the file is shorter than when it was chosen', webkit: 'The object can not be found here' },
-} as const;
+/** What the page says of a file that is gone, or shorter, in each browser (domain/chosen-file.ts). */
+const CHANGED = 'The file large.fna was changed, moved or deleted after it was chosen. Choose it again.';
 /** Reads of more bytes than this are held: those of a check's whole windows alone, not of the records before it. */
 const HELD_BYTES = 8 * 1024 * 1024;
 const HELD = '/held-check';
@@ -175,7 +172,7 @@ for (const isolated of [true, false]) {
   });
 
   for (const [what, change] of [['gone', (file: string) => rmSync(file)], ['cut short', (file: string) => truncateSync(file, 1000)]] as const) {
-    test(`a file that is ${what} during its check is said to be unreadable, and the worker has ended${where}`, async ({ page, site, browserName }) => {
+    test(`a file that is ${what} during its check is said to be so, and the worker has ended${where}`, async ({ page, site }) => {
       const folder = mkdtempSync(join(tmpdir(), 'losat-check-'));
       try {
         const file = join(folder, 'large.fna');
@@ -187,7 +184,7 @@ for (const isolated of [true, false]) {
         release();
         await settled(page, 'subject');
         await expect(check(page, 'subject')).toHaveAttribute('data-check', 'error');
-        await expect(check(page, 'subject')).toContainText(UNREADABLE[what][browserName]);
+        await expect(check(page, 'subject')).toContainText(CHANGED);
         await oneOther(page, [failed]);
         const [ready] = await checkWorkers(page);
         await paste(page, 'query', SMALL);

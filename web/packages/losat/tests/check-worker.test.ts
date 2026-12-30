@@ -114,10 +114,10 @@ describe("a check's worker", () => {
     expect(modules).toEqual([MODULE]);
     expect(read).toEqual([TEXT]);
     const check = { ok: true, records: { count: 2 }, readerError: 'the reader stopped' };
-    expect(answer).toEqual({ type: 'checked', check, grown: false });
+    expect(answer).toEqual({ type: 'checked', check, grown: false, unread: 0 });
     // The next checks are of the same engine; it says once its memory is larger than when it opened.
     memory = 101;
-    expect(await ask(commandOf(blobOf('>c\nAC\n'), 6))).toEqual({ type: 'checked', check, grown: true });
+    expect(await ask(commandOf(blobOf('>c\nAC\n'), 6))).toEqual({ type: 'checked', check, grown: true, unread: 0 });
     expect(modules).toEqual([MODULE]);
     expect(read).toEqual([TEXT, '>c\nAC\n']);
   });
@@ -156,6 +156,7 @@ describe("a check's worker", () => {
       type: 'checked',
       check: { ok: false, message: 'query record 1 is refused' },
       grown: false,
+      unread: 0,
     });
     const full = (abi: typeof import('../src/infra/reactor/abi.ts'), input: { read(offset: number, into: Uint8Array): void }): never => {
       input.read(0, new Uint8Array(3));
@@ -218,6 +219,22 @@ describe("a check's worker", () => {
     expect(new TextDecoder().decode(read)).toBe(TEXT);
     expect(log).toEqual(['begun', 'read 16 into 0', 'read 24 into 1', 'failed']);
     expect(await ask({ ...command, shared: callerOf(16) })).toMatchObject({ type: 'failed', unread: 16, readFailed: true });
+    // A verdict that needs only the beginning says so: the caller has the rest to read.
+    engine.instantiate = async () => {
+      // Of the modules that this start loaded, whose errors the worker knows.
+      const { EngineCallError } = await import('../src/infra/reactor/abi.ts');
+      return {
+        abi: {
+          register: (...args: unknown[]) => {
+            (args[4] as { read(offset: number, into: Uint8Array): void }).read(0, new Uint8Array(3));
+            throw new EngineCallError('refused');
+          },
+          memoryBytes: () => 100,
+        },
+      };
+    };
+    await start();
+    expect(await ask({ ...command, shared: callerOf() })).toEqual({ type: 'checked', check: { ok: false, message: 'refused' }, grown: false, unread: slot });
   });
 
   it('takes ranges that it cannot hold for a read that failed', async () => {
@@ -268,11 +285,11 @@ describe("a check's worker", () => {
       return instance.instantiateSerial(compiled as WebAssembly.Module);
     };
     await start(undefined, module);
-    expect(await ask(commandOf(blobOf(TEXT), TEXT.length))).toEqual({ type: 'checked', check: { ok: true, records: { count: 2 } }, grown: false });
+    expect(await ask(commandOf(blobOf(TEXT), TEXT.length))).toEqual({ type: 'checked', check: { ok: true, records: { count: 2 } }, grown: false, unread: 0 });
     const id = 'NC_000001\n';
     const refused = await ask({ ...commandOf(blobOf(id), id.length), reader: { ...READER, dataLoaders: true } });
-    expect(refused).toEqual({ type: 'checked', check: { ok: false, message: expect.stringMatching(/^the first line of the query \("NC_000001"\) is not a defline/) }, grown: false });
+    expect(refused).toEqual({ type: 'checked', check: { ok: false, message: expect.stringMatching(/^the first line of the query \("NC_000001"\) is not a defline/) }, grown: false, unread: 0 });
     const large = `>c\n${'ACGTTGCA'.repeat(500_000)}\n`;
-    expect(await ask({ ...commandOf(blobOf(large), large.length), windowBytes: 1 << 24 })).toEqual({ type: 'checked', check: { ok: true, records: { count: 1 } }, grown: true });
+    expect(await ask({ ...commandOf(blobOf(large), large.length), windowBytes: 1 << 24 })).toEqual({ type: 'checked', check: { ok: true, records: { count: 1 } }, grown: true, unread: 0 });
   });
 });

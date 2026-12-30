@@ -55,7 +55,7 @@ async function answer({ reader, ranges, windowBytes, shared }: Extract<CheckComm
     const checked = await new ReactorInputChecker(engine).check(reader, source);
     // The records end here: a caller of a check in a worker reads their number.
     const check = checked.ok ? { ...checked, records: { count: checked.records.count } } : checked;
-    scope.postMessage({ type: 'checked', check, grown: (await engine()).memoryBytes() > openedBytes });
+    scope.postMessage({ type: 'checked', check, grown: (await engine()).memoryBytes() > openedBytes, unread: source.unread });
   } catch (error) {
     scope.postMessage({
       type: 'failed',

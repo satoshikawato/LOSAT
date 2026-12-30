@@ -954,6 +954,7 @@ fn a_hit_past_the_end_of_the_query_with_its_seq_id_shows_its_own_rows() {
     );
     for argv in [&database, &subject] {
         assert_rows_show_their_records(argv, &fasta_own_records(&[KCN]), &["lcl|kco1"]);
+        assert_pairwise_title(argv, "\nkco1 kc12c own_lcl subject ");
     }
 }
 
@@ -1251,11 +1252,10 @@ fn a_weak_find_is_shown_as_itself_at_its_own_coordinates() {
             "gb|KCW91004.1|\tkcb3\t14\t70\t19\n",
         )
     );
-    assert_rows_show_their_records(
-        &[&argv[..], &["-subject_loc", "13-300", "-evalue", "1e-10"]].concat(),
-        &fasta_own_records(&[KCN]),
-        &["gb|KCW91004|", "lcl|kcb3"],
-    );
+    let argv = [&argv[..], &["-subject_loc", "13-300", "-evalue", "1e-10"]].concat();
+    let own = fasta_own_records(&[KCN]);
+    assert_rows_show_their_records(&argv, &own, &["gb|KCW91004|", "lcl|kcb3"]);
+    assert_pairwise_title(&argv, " kc12c weak_unver subject ");
 }
 
 // TBLASTX under `-subject_loc 13-300`: the caller's hit records (LOSAT Web's) of the subjects

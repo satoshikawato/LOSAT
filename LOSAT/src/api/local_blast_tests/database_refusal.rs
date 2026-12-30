@@ -235,7 +235,7 @@ impl DisplayIdSearch {
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
 // - of a later batch's query: each format as its command line alone;
 // - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
-//   say so, not those of a query of the batch that reports it;
+//   say so, not those of a query of the batch that reports it (TBLASTX writes it as alone);
 // - of several queries of one earlier batch, whose batches the run's scope does not tell: each
 //   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
 //   do: they ask the scope of the reporting batch, which holds none of them (LOSAT looks the id
@@ -260,6 +260,13 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             &[("lcl|qz earlier", false, true), ("lcl|qh", true, false)],
             PARSE,
             |argv| {
+                // TBLASTX looks no display id up among the queries: the title is the hit's own.
+                if search.program == "tblastx" {
+                    for formats in [["0", "5"], ["5", "0"]] {
+                        assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+                    }
+                    return;
+                }
                 assert_refused_beside_outfmt_5(
                     argv,
                     &["0", "5"],

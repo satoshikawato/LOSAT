@@ -2076,6 +2076,9 @@ pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
 /// of `records`: the id, the title, the length and the letters at `sstart` to `send` are all of that
 /// one record, whatever other record or query has its Seq-id (`report::db_subject::ParsedSubject::
 /// into_own`). The records whose Seq-ids are `reported` have rows.
+///
+/// The `stitle` of every `-subject` row is `N/A`, in NCBI BLAST+ 2.17.0 too (a FASTA subject has no
+/// stored definition lines, row `db.xj.sub.ps.pd.6t`): there outfmt 0 shows the title.
 pub(super) fn assert_rows_show_their_records(
     argv: &[&str],
     records: &[OwnRecord],
@@ -2085,6 +2088,7 @@ pub(super) fn assert_rows_show_their_records(
     let (result, sinks, _) = search_refusing(argv, &[(FIELDS, false)]);
     assert_eq!(result, Ok(()), "{argv:?}");
     let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
+    let fasta_subject = argv.contains(&"-subject");
     let mut shown = Vec::new();
     for row in table.lines() {
         let fields: Vec<&str> = row.split('\t').collect();
@@ -2094,7 +2098,10 @@ pub(super) fn assert_rows_show_their_records(
         let number = |field: &str| field.parse::<usize>().expect("a number");
         let record = records.iter().find(|record| {
             record.has_id(sseqid)
-                && record.has_title(stitle)
+                && match fasta_subject {
+                    true => stitle == "N/A",
+                    false => record.has_title(stitle),
+                }
                 && record.letters.len() == number(slen)
                 && record.translated(number(sstart), number(send)).as_deref() == Some(sseq)
         });

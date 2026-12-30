@@ -52,6 +52,28 @@ fn the_rows_from_the_offset_end_at_the_row_after_the_rows() {
     assert_eq!(read[23], [23; BLASTAA_SIZE]);
 }
 
+// The rows that a traceback reads past the profile's own: from the first letter after the sentinel
+// row's, up to NCBI's row after the rows.
+#[test]
+fn the_rows_past_a_profiles_own_start_after_its_sentinel_row() {
+    let rows = rows();
+    let after = RowAfter::new([Some(7); BLASTAA_SIZE]);
+    let read = |oid: u32, count: usize| {
+        let own = letters(count);
+        TracebackProfile::new(oid, 0, &OFFSETS, &own, true, "RPSBLAST").rows_past_own(&rows, &after)
+    };
+    for (oid, columns) in [(0, 22), (1, 18), (2, 20)] {
+        for count in [1, columns, columns + 1] {
+            assert_eq!(read(oid, count), None, "profile {oid}, {count} letters");
+        }
+    }
+    assert_eq!(read(0, 24).unwrap(), rows[..24]);
+    assert_eq!(read(1, 25).unwrap(), rows[23..48]);
+    let last = read(2, 22).unwrap();
+    assert_eq!(last[..21], rows[42..]);
+    assert_eq!(last[21..], [[7; BLASTAA_SIZE]]);
+}
+
 // composition_adjustment.c:1162-1199 (cited at `composition`): the first letter of 28 or more
 // (read B), the text of LOSAT's refusal, which names the profile's OID in the database (profile 1
 // of a volume whose first OID is 3).

@@ -9364,6 +9364,65 @@ fn a_repeated_query_is_looked_up_by_its_own_best_id() {
     assert!(looked_up(&repeated));
 }
 
+// Line RG-XT item qloc-ownid, review RVJ J2: the `-subject` archive lists a found record in its query's
+// place, whether a report shows the record or not; it writes no query that NCBI's scope holds apart from an
+// earlier one, in whose title and letters LOSAT holds it (NCBI BLAST+ 2.17.0, rows
+// `db.qlo.{bn,bp}.sub.names.unhit*.f11.reject`). The other reports find such a query as any other.
+#[test]
+fn the_archive_writes_no_record_found_as_a_query_kept_apart() {
+    use crate::blastinput::query_batch::{QueryScopeSpan, QueryScopes, RepeatQuery, SubjectFinds};
+    use crate::seqid::id_scope::{IdScope, RecordMark};
+    let mark = |letters: &[u8]| Some(RecordMark::new(b">x", true, letters, std::iter::empty()));
+    let repeat = RepeatQuery {
+        past_end: None,
+        first_input: 0,
+        first_length: 4,
+    };
+    let (table, archive) = (FoundWriter::Table(None), FoundWriter::SubjectArchive);
+    let archived = |writer: FoundWriter<'static>, record: &str, queries: [&str; 2]| {
+        let [first, second] = queries;
+        let mut read = parsed_queries(format!(">{first} x\nACGT\n>{second} y\nCCGT\n").as_bytes());
+        let (sequence, scope) = (subject(record), IdScope::new());
+        scope.add_record(sequence.bioseq_ids(), mark(b"TTTT"), "subject");
+        for query in &read {
+            scope.add_record(&query.believed().unwrap().ids, mark(b"ACGT"), "query");
+        }
+        let scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTN");
+        let mut scopes = scopes.with_subject_ids(Some(&scope));
+        scopes.add_batch(&read, &[false; 2], 0).unwrap();
+        if second != "lcl|r" {
+            let earlier = read[0].clone();
+            repeat.set_up_view(&mut read[1], &earlier, true);
+        }
+        let reads = scopes.read_items(true);
+        let finds = SubjectFinds::resolve(
+            &scope,
+            scopes.of_query(0),
+            reads,
+            [(0, &sequence)],
+            &|h: usize| read.get(h).map(QueryRecordRef::of),
+            &blastn_writers(writer),
+            "BLASTN",
+        );
+        finds
+            .map(|finds| (finds.finds().len(), finds.archived().to_vec()))
+            .map_err(|refused| (refused.query, refused.formats))
+    };
+    let pair = ["gb|KCW91004.1|", "gb|KCW91004.1|NMX"];
+    let refused = Err((Some(1), RefusedFormats::Archive));
+    for (record, queries, wanted) in [
+        ("gb||NMX", pair, refused.clone()),
+        ("gb||NMX", ["gb|KCW91004.1|NMY", pair[1]], refused),
+        // As the first of the two, which LOSAT holds as NCBI does, or as a query of its own.
+        ("gb||NMX", [pair[1], pair[0]], Ok((1, vec![(0, 0)]))),
+        ("gb||NMX", [pair[1], "lcl|r"], Ok((1, vec![(0, 0)]))),
+    ] {
+        assert_eq!(archived(archive, record, queries), wanted, "{queries:?}");
+        let found = archived(table, record, queries);
+        assert_eq!(found.map(|(finds, _)| finds), Ok(1), "{queries:?}");
+    }
+}
+
 // Line RG-XT item qloc-ownid, review RVQP P2: nothing that a report of a found record keeps or reads grows
 // with the batches of the run before it, whatever its display id finds: one query, one and its repeats, one
 // more in each batch, or two of which NCBI's walk ends at either.

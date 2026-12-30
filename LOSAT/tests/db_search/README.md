@@ -4920,6 +4920,11 @@ reported sequence found as a query by its own or weak id shows that query's whol
   random letters), then `gb|AAQ00004.1| second` with bases 101-300 (residues 21-80) of the record, in query batches of one:
   the display ID finds the first of the two alone, and the second's own hit is lost in the first's letters (rows
   `db.qlo.{bn,bp}.sub.names.byname.f6.reject`).
+- `sn_unhit.fa`, `sp_unhit.fa`: the letters of `sn_sevd.fa` and `sp_sevd_one.fa` as `>lcl|w subj reported`, then 160 random
+  ones as `>gb||NMX subj unreported`. `qnn_unhit.fna`, `qpp_unhit.faa`: `rep`, `gb|AAQ00004.1| first` (`KCW91004`) and
+  `gb|AAQ00004.1|NMX second` (random letters): the second alone finds the record that no report shows, and NCBI's archive
+  holds the two apart, each with its own title and letters (rows `db.qlo.{bn,bp}.sub.names.unhit*.f11.reject`; a table shows
+  neither, row `db.qlo.bn.sub.names.unhit.f6`).
 - `sp_lcname.fa`: the letters of `sp_sevd_one.fa` as `>gi|603|gb|KCW91004.1|nmx subj named` and `>lcl|kco subj found`.
   `qpp_lcname.faa`: its residues 11-150 as `>lcl|kco found`, `>gb|KCW91004.1|NMX upper` and `>gb|KCW91004.1|nmx lower`;
   `qpp_lcname_rev.faa`: the last two in the other order. NCBI writes the name in the letters that its process read first

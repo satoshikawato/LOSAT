@@ -1517,7 +1517,8 @@ impl SubjectFinds {
     ///    (`FoundWriter::SubjectArchive`), in which NCBI writes the found query's Bioseq: unless
     ///    the program's archive writes it (`FoundWriters::finds_of`) and the find is of one
     ///    numbered query that NCBI's exact rule surely
-    ///    takes (`query_bioseq::holder_taken`), which `archived` keeps;
+    ///    takes (`query_bioseq::holder_taken`) and that NCBI's scope does not hold apart from an
+    ///    earlier one of its accession and version (`Apart`), which `archived` keeps;
     /// 3. where a pairwise or query-anchored report of the run does not write such a find: a find
     ///    by the Seq-align id that it refuses (`FoundWriters::finds_of`), a find by the display id
     ///    whose title it does not write (`FoundWriters::describes_found`), and either in a program
@@ -1719,7 +1720,8 @@ impl SubjectFinds {
             keep_earliest(&mut late, (first, named.clone(), of));
             late.iter_mut().for_each(|late| late.2 = of);
         };
-        let shown = reads.shown.filter(|shown| shown.takes_records());
+        // (Once a run: not used up while no query is found.)
+        let shown = (reads.shown).filter(|shown| subjects.is_some() && shown.takes_records());
         for (index, subject) in subjects.into_iter().flatten() {
             if let Some(shown) = shown {
                 shown.note_record(subject.bioseq_ids());
@@ -1885,6 +1887,9 @@ impl SubjectFinds {
                 && archive
                 && writes_archive
                 && item.is_some()
+                // LOSAT holds another title and other letters for a query kept apart, which the
+                // archive would list, also where no report shows the record.
+                && query.is_none_or(|query| query.apart == Apart::No)
                 && crate::report::query_bioseq::holder_taken(
                     found.is_some_and(|find| find.found.weak()),
                     subject.alignment_id(),

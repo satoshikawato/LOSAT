@@ -2112,7 +2112,7 @@ Rebuilding less:
   `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
   meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit (sequences in ranges, traced again whole, their bases,
-  the bases of their ranges). Tests: the unit tests of `database.rs` (NCBI's ranges; the decode in ranges against the
+  the bases of their ranges, `held` the bases of the buffers they were decoded into). Tests: the unit tests of `database.rs` (NCBI's ranges; the decode in ranges against the
   whole decode on the `nucl_mv` fixture) and `seqdb/volume.rs` (the runs over ranges against the whole decode with
   shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no

@@ -80,11 +80,7 @@ impl<'a> TracebackCtx<'a> {
     /// of the first (`TracedLetters::around`). `None` where the pieces decoded do not hold them
     /// all: the subject is then marked as at a fence (`x_fenced`), and traced again whole.
     pub(super) fn subject_around(&self, from: usize, to: usize) -> Option<(&'a [u8], usize)> {
-        let held = self.s_seq_blastna.around(from, to);
-        if let (None, Some(fenced)) = (held, self.x_fenced) {
-            fenced.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        held
+        self.s_seq_blastna.around_or_mark(from, to, self.x_fenced)
     }
 }
 

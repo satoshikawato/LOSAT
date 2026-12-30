@@ -2356,7 +2356,8 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
 /// `BasePieces` against a map of the bases its parts hold: random parts in any order, some empty,
 /// touching, inside another or past the end. The pieces are the runs of held bases, in order; a
 /// base's place is the number of held bases before it; `around` gives the whole piece that holds
-/// `[from, to)` and its first base, and nothing where a base between them is not held.
+/// `[from, to)` and its first base, and nothing where a base between them is not held; an empty
+/// range is held where the base before it or after it is.
 #[test]
 fn pieces_hold_the_bases_of_their_parts() {
     let mut rng = Rng(0x0BA5_E91E_CE50_0001);
@@ -2384,10 +2385,15 @@ fn pieces_hold_the_bases_of_their_parts() {
         }
         // Each base's own number as its letter (`length` is below 256).
         let buffer: Vec<u8> = bases.iter().map(|&at| at as u8).collect();
+        // The empty range at the sequence's end.
+        let last = pieces.around(&buffer, length, length);
+        assert_eq!(last.is_some(), held[length - 1], "case {case}: {parts:?}");
+        assert!(last.is_none_or(|(piece, first)| first + piece.len() == length));
         for from in 0..length {
-            for to in from + 1..=length {
+            for to in from..=length {
                 let got = pieces.around(&buffer, from, to);
-                if held[from..to].contains(&false) {
+                let at_a_piece = held[from] || (from > 0 && held[from - 1]);
+                if held[from..to].contains(&false) || !at_a_piece {
                     assert_eq!(got, None, "case {case}: {from}..{to} of {parts:?}");
                     continue;
                 }

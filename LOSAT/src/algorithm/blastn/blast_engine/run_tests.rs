@@ -3396,10 +3396,35 @@ fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4163-4191
+/// Letters asked for outside the pieces are not given and set the fence flag, with which the
+/// subject is traced again whole (`TracedLetters::around_or_mark`).
+#[test]
+fn a_range_that_no_piece_holds_marks_the_subject() {
+    use super::traceback_subject::TracedLetters;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let pieces = crate::seqdb::BasePieces::new(vec![(10, 20), (30, 40)], 40);
+    let buffer = [1u8; 20];
+    let letters = TracedLetters::in_pieces(40, &buffer, &pieces);
+    for (from, to, held) in [
+        (10, 20, true),
+        (40, 40, true),
+        (12, 31, false),
+        (9, 12, false),
+        (35, 41, false),
+        (25, 25, false),
+    ] {
+        let fenced = AtomicBool::new(false);
+        let got = letters.around_or_mark(from, to, Some(&fenced));
+        assert_eq!(got.is_some(), held, "{from}..{to}");
+        assert_eq!(fenced.load(Ordering::Relaxed), !held, "{from}..{to}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4163-4191
 /// The windows of the kept HSPs (`traceback_subject::traceback_windows`) hold the subject range of
 /// `adjust_subject_range` for a traceback that starts at any place of the HSP or at its gapped
-/// start, with the letters between the range and the start, for HSPs in and outside their context
-/// and at the subject's ends; a subject below `MAX_SUBJECT_OFFSET` is one window.
+/// start (which may lie outside the HSP), with the letters between the range and the start, for HSPs
+/// in and outside their context and at the subject's ends; a subject below `MAX_SUBJECT_OFFSET` is one window.
 #[test]
 fn the_windows_of_the_kept_hsps_hold_every_range_of_their_traceback() {
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
@@ -3432,7 +3457,11 @@ fn the_windows_of_the_kept_hsps_hold_every_range_of_their_traceback() {
         let subject_to = (subject_from + span + next(50)).min(length);
         let gapped_start = next(3) > 0;
         let (seed_q, seed_s) = match gapped_start {
-            true => (query_from + next(span), subject_from + next(span)),
+            // Up to 10 letters before or after the HSP, on the subject.
+            true => (
+                (query_from + next(span + 20) - 10).max(0),
+                (subject_from + next(span + 20) - 10).clamp(1, length - 1),
+            ),
             false => (0, 0),
         };
         let hit = PrelimHit {
@@ -3457,9 +3486,22 @@ fn the_windows_of_the_kept_hsps_hold_every_range_of_their_traceback() {
         if length < i64::from(MAX_SUBJECT_OFFSET) {
             assert_eq!((from as i64, to as i64), (0, length));
         }
+        // The corners of the HSP (a start found in it can be its end), places in it, and the gapped
+        // start.
+        let (query_to, subject_length) = (query_from + span, subject_to - subject_from);
+        let mut starts = vec![
+            (query_from, subject_from),
+            (query_from, subject_to),
+            (query_to, subject_from),
+            (query_to, subject_to),
+        ];
         for _ in 0..4 {
-            let q_start = query_from + next(span);
-            let s_start = subject_from + next(subject_to - subject_from);
+            starts.push((query_from + next(span), subject_from + next(subject_length)));
+        }
+        if gapped_start {
+            starts.push((seed_q, seed_s));
+        }
+        for (q_start, s_start) in starts {
             let (mut s_adj, mut s_len) = (s_start as i32, length as i32);
             let shift =
                 adjust_subject_range(&mut s_adj, &mut s_len, q_start as i32, query_length as i32);

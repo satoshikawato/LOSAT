@@ -340,6 +340,87 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3382-3389
+/// A record that ends in a run of N and one base, and a query of the bases that the database stores
+/// there: the traceback starts at the record's end and aligns no letter. The search on the decoded
+/// ranges ends as the one on the whole record does, and still reports the other query.
+#[test]
+fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
+    let dir = temp_dir("empty-end");
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let clean: String = (0..400)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            char::from(b"ACGT"[(state >> 33) as usize % 4])
+        })
+        .collect();
+    let set = dir.join("set.fna");
+    std::fs::write(&set, format!(">s\n{clean}{}A\n", "N".repeat(63))).unwrap();
+    let db = dir.join("set");
+    let output = losat()
+        .args(["makeblastdb", "-dbtype", "nucl", "-in"])
+        .arg(&set)
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    // The packed bases of the record, four per byte from the high bits: the 100 bytes of the clean
+    // letters, then the 16 of the end.
+    let code = |letter: u8| b"ACGT".iter().position(|&base| base == letter).unwrap() as u8;
+    let packed: Vec<u8> = clean
+        .as_bytes()
+        .chunks(4)
+        .map(|four| {
+            four.iter()
+                .fold(0, |byte, &letter| byte << 2 | code(letter))
+        })
+        .collect();
+    let stored = std::fs::read(dir.join("set.nsq")).unwrap();
+    let at = stored
+        .windows(packed.len())
+        .position(|bytes| bytes == packed)
+        .expect("the record's bases in the database file")
+        + packed.len();
+    let end: String = stored[at..at + 16]
+        .iter()
+        .flat_map(|byte| {
+            [6, 4, 2, 0].map(|shift| char::from(b"ACGT"[usize::from(byte >> shift & 3)]))
+        })
+        .collect();
+    let query = dir.join("query.fna");
+    std::fs::write(
+        &query,
+        format!(">end\n{end}\n>clean\n{}\n", &clean[100..200]),
+    )
+    .unwrap();
+    for task in ["blastn", "blastn-short", "dc-megablast", "megablast"] {
+        let search = |vars: &[(&str, &str)]| {
+            let output = losat()
+                .envs(vars.iter().copied())
+                .args([
+                    "blastn", "-task", task, "-dust", "no", "-outfmt", "6", "-query",
+                ])
+                .arg(&query)
+                .arg("-db")
+                .arg(&db)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{task} {vars:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let whole = search(&[("LOSAT_X_BNTBRANGE", "0")]);
+        assert!(
+            whole.lines().any(|row| row.starts_with("clean\t")),
+            "{task}: {whole}"
+        );
+        assert_eq!(search(&[("LOSAT_X_BNTBRANGEMIN", "0")]), whole, "{task}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // blast_args.cpp:2364-2381: `-db` excludes `-subject` and `-subject_loc` (NCBI's argument
 // reader reports it, exit status 1); blast_app_util.hpp:185-203: a database that is not found is NCBI's
 // `LOSAT database error` (NCBI's `BLAST Database error`), exit status 2.

@@ -3338,7 +3338,8 @@ impl BasePieces {
     }
 
     /// The letters of the piece that holds the bases `[from, to)` in `buffer`, and the base of its
-    /// first letter; `None` where no piece holds them all.
+    /// first letter; `None` where no piece holds them all. An empty range is held by the piece
+    /// that it lies in or at an end of (an alignment of no letters at the sequence's end).
     pub fn around<'b>(
         &self,
         buffer: &'b [u8],
@@ -3347,8 +3348,8 @@ impl BasePieces {
     ) -> Option<(&'b [u8], usize)> {
         let &(first, end, at) = self
             .pieces
-            .get(self.pieces.partition_point(|piece| piece.1 <= from))?;
-        (first <= from && to <= end).then(|| (&buffer[at..at + (end - first)], first))
+            .get(self.pieces.partition_point(|piece| piece.1 < to))?;
+        (first <= from).then(|| (&buffer[at..at + (end - first)], first))
     }
 }
 
@@ -3592,7 +3593,7 @@ fn overlay_ambiguity_runs(
 // `end` and the run overlaps the region. One pass over the runs in stored order applies each to
 // the ranges that pass that test (later runs overwrite earlier ones, as in each region's loop).
 /// The ambiguity codes of `runs` (in stored order) over the bases of `ranges` (sorted, disjoint,
-/// non-empty) in `seq` (the whole sequence's bases), with NCBI's region tests: each range is its
+/// non-empty) in `seq` (which holds those bases), with NCBI's region tests: each range is its
 /// own region when `slices` (the slices of NCBI's partial fetch, `GetAmbigPartialSeq`; the chunks
 /// of its formatter's reads), the whole sequence otherwise (NCBI's whole fetch, kept in `ranges`).
 /// When the runs' offsets do not decrease (`na8_runs_descend` false; makeblastdb writes them so),

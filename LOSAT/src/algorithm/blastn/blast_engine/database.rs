@@ -2271,8 +2271,8 @@ where
 /// damaged, `partial` or not, is decoded in the ranges of its kept HSPs only (`spans`: `[from,
 /// to)` on the sequence; `x_partial_ranges`), with fences (without `partial` the ranges hold the
 /// whole fetch's letters), its runs decoded once (`XListedLetters::x_blastna_ranges`) into a buffer
-/// that holds those ranges and `windows` alone (`[from, to)` for the length of the sequence: what
-/// the traceback of its kept HSPs can be given; `BasePieces`); when a
+/// that holds those ranges and the ranges of `windows` alone (`BasePieces`; `windows` gives, for the
+/// sequence's length, every range that the traceback of the kept HSPs can be given); when a
 /// traceback alignment meets a fence, the sequence is decoded whole and traced again from `kept`.
 /// Its slices have the whole sequence's letters, so the alignments that meet no fence are those of
 /// the whole sequence, and the lists traced at once give what they give in turn. A shorter
@@ -3006,7 +3006,7 @@ pub(super) struct ReportedSubjects {
     pub(super) records: Vec<FastaRecord>,
     /// When the reports show letters, the stored data of each rank (`reported_store`): its
     /// 2-bit data and ambiguity runs, from which a report makes the letters of the ranges it
-    /// shows (`TracedLetters`), not the letters of the whole sequence.
+    /// shows (`SubjectLetters`), not the letters of the whole sequence.
     pub(super) stores: Option<Vec<PackedNucleotide>>,
     /// The ranks, ascending, whose record and letters are those of another sequence that the
     /// writers write for them (`shared::ShownHolders`, line DBID hr-2): `stores` holds that

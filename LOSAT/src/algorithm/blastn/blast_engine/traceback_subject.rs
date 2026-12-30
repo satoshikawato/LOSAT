@@ -398,13 +398,28 @@ impl<'a> TracedLetters<'a> {
             Some(pieces) => pieces.around(self.letters, from, to),
         }
     }
+
+    /// `around`; where no piece holds `[from, to)`, the subject's fence flag is set (`fenced`,
+    /// `TracebackCtx::x_fenced`), so that the subject is traced again whole.
+    pub(super) fn around_or_mark(
+        &self,
+        from: usize,
+        to: usize,
+        fenced: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Option<(&'a [u8], usize)> {
+        let held = self.around(from, to);
+        if let (None, Some(fenced)) = (held, fenced) {
+            fenced.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        held
+    }
 }
 
 /// The letters of a subject of `length` letters that the traceback of each HSP of `kept` can be
 /// given: the subject range of `AdjustSubjectRange` (`adjust_subject_range`) for a start anywhere in
 /// the HSP or at its gapped start, with the few letters around the start that
-/// `blast_get_start_for_gapped_alignment_nucl` reads. (An alignment that needs more, which this
-/// leaves no room for, would find no piece and trace the subject whole: `subject_around`.)
+/// `blast_get_start_for_gapped_alignment_nucl` reads. Were a range outside them asked for, no piece
+/// would hold it, and the subject would be traced again whole (`TracedLetters::around_or_mark`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4163-4191
 pub(super) fn traceback_windows(

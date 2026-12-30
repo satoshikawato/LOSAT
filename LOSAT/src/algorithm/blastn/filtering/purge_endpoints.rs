@@ -901,7 +901,9 @@ pub fn blast_hsp_test_identity_and_length(
 /// computes no e-value or bit score here: both come after the final purge, in
 /// `s_HSPListPostTracebackUpdate` (blast_traceback.c:199-253; LOSAT's
 /// `traceback_finish::traceback_final_list`). The subject's letters are given with the offset of the
-/// first of them; they hold the HSP and end where the subject does or at a letter that is no base.
+/// first of them; they hold the HSP. Between the HSP and their end lies the subject's end or a fence
+/// (a letter that is no base), where the extension over identical letters stops, as it does in the
+/// whole subject's letters.
 pub fn reevaluate_hsp_with_ambiguities_gapped(
     hit: &mut BlastnHsp,
     query: ContextQuery<'_>,

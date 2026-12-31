@@ -74,6 +74,63 @@ fn a_score_whose_window_sum_can_leave_32_bits_is_refused() {
     }
 }
 
+/// The sums and the limit against the plain reading of every score, with the score that decides at
+/// each place of the rows, for both alphabets of the format.
+#[test]
+fn the_score_bounds_are_those_of_every_single_score() {
+    for alphabet in [26usize, 28] {
+        let rows_of = |cells: &[i32]| -> Vec<[i32; BLASTAA_SIZE]> {
+            let row = |scores: &[i32]| {
+                let mut row = [0; BLASTAA_SIZE];
+                row[..alphabet].copy_from_slice(scores);
+                row
+            };
+            cells.chunks_exact(alphabet).map(row).collect()
+        };
+        let mut cells: Vec<i32> = (0..3 * alphabet as i32)
+            .map(|cell| cell % 7 * 300 - 900)
+            .collect();
+        cells[5] = -32768;
+        assert_eq!(score_bounds(&rows_of(&cells), alphabet), (3 * 900, -32768));
+        for place in 0..cells.len() {
+            let kept = cells[place];
+            for score in [
+                i32::MIN,
+                LOWEST_SCORE - 1,
+                LOWEST_SCORE,
+                LOWEST_SCORE + 1,
+                i32::MAX,
+            ] {
+                cells[place] = score;
+                let best = |row: &[i32]| i64::from(row.iter().copied().max().unwrap().max(0));
+                let sum: i64 = cells.chunks_exact(alphabet).map(best).sum();
+                let lowest = cells.iter().copied().min().unwrap();
+                let rows = rows_of(&cells);
+                assert_eq!(
+                    score_bounds(&rows, alphabet),
+                    (sum, lowest),
+                    "{place} {score}"
+                );
+                // The limit itself is searched.
+                let refused = score < LOWEST_SCORE || sum > i64::from(MAX);
+                assert_eq!(
+                    check(None, alphabet).rows(0, &rows).is_err(),
+                    refused,
+                    "{place} {score}"
+                );
+            }
+            cells[place] = kept;
+        }
+        let below_0 = rows_of(&vec![-1; alphabet]);
+        assert_eq!(score_bounds(&below_0, alphabet), (0, -1));
+        // Of two such scores the lower one, not the first.
+        (cells[3], cells[40]) = (LOWEST_SCORE - 1, LOWEST_SCORE - 2);
+        let error = check(None, alphabet).rows(0, &rows_of(&cells)).unwrap_err();
+        let lower = format!("with a score of {} (below", LOWEST_SCORE - 2);
+        assert!(error.to_string().contains(&lower), "{error}");
+    }
+}
+
 #[test]
 fn the_columns_past_a_26_column_file_are_not_read() {
     for score in [MAX, i32::MIN] {

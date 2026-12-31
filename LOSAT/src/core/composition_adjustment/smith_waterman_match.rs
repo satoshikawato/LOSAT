@@ -524,7 +524,7 @@ pub(crate) enum SwHeapAnswer {
 /// one before it where the window was not adjusted), the composition p-value and lambda ratio of
 /// the last adjustment, and the alignments of the windows before it. About 3.2 KB (the matrix's
 /// 28 x 28 scores); its holder decides how long it keeps it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct SwMatchResume {
     window: usize,
     end: SwEnd,

@@ -60,7 +60,7 @@ pub(crate) use crate::stats::{lookup_protein_params_ungapped, KarlinParams};
 pub(crate) use crate::utils::genetic_code::GeneticCode;
 pub(crate) use crate::utils::seg::SegMasker;
 
-pub(crate) use super::args::{TblastxArgs, TblastxMatrix};
+pub(crate) use super::args::TblastxArgs;
 pub(crate) use super::chaining::UngappedHit;
 pub(crate) use super::constants::GAP_TRIGGER_BIT_SCORE;
 pub(crate) use super::diagnostics::{
@@ -178,6 +178,18 @@ pub(crate) struct TblastxBatch {
     /// with a UTF8String where a VisibleString is expected (`FetchExcluded::excludes`, in
     /// increasing ordinal): NCBI's warning comes there, before its Seq-aligns' reads.
     pub fetched_utf8: Option<crate::seqdb::SeqLocation>,
+}
+
+impl TblastxBatch {
+    /// The result of a batch of `queries` queries without a valid context: not searched, each query
+    /// reported with the `-1` statistics.
+    fn unsearched(queries: usize) -> Self {
+        Self {
+            searched: false,
+            queries: vec![TblastxQueryStats::default(); queries],
+            ..Self::default()
+        }
+    }
 }
 
 pub(crate) struct WorkerState<S> {

@@ -152,9 +152,11 @@ function looksLikeOption(word: string): boolean {
   return /^-[A-Za-z_]/.test(word);
 }
 
-/** A value of the file as a message shows it: JSON, cut as `cutText` does. */
-function shown(value: unknown): string {
-  return value === undefined ? 'missing' : cutText(JSON.stringify(value) ?? String(value));
+/** A value of a file that the user opens as a message shows it: JSON, cut as `cutText` does. */
+export function shown(value: unknown): string {
+  if (value === undefined) return 'missing';
+  // JSON.parse makes a number too large for a double Infinity, which JSON.stringify would write as null.
+  return cutText(typeof value === 'number' ? String(value) : (JSON.stringify(value) ?? String(value)));
 }
 
 /** A text from a settings file as a message shows it: its first few dozen characters. */

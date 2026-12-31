@@ -2,6 +2,7 @@
 // own beside the writing (line WPUB DECISIONS 58): the Data worker writes a part to the file while the hash worker hashes
 // the part before it, so a download takes the longer of the two, not their sum. The parts' buffers move to the hash
 // worker (rpc.ts), in the order of the calls.
+import { limitStart } from 'losat';
 import type { PartHashing, StartHashing } from '../data/counts-store';
 import { HASH_METHODS, type HashService } from './hash-service';
 import { rpcClient, type RpcEndpoint } from './rpc';
@@ -9,7 +10,7 @@ import { rpcClient, type RpcEndpoint } from './rpc';
 /** The SHA-256 served behind `endpoint` (hash-service.ts) from `state`; `stop` ends the endpoint. */
 export function hashingOver(endpoint: RpcEndpoint, state: string, stop: () => void): PartHashing {
   let close: (error: Error) => void = () => undefined;
-  const service = rpcClient<HashService>(endpoint, HASH_METHODS, { ended: new Promise<Error>((resolve) => (close = resolve)) });
+  const service = rpcClient<HashService>(endpoint, HASH_METHODS, { ended: new Promise<Error>((resolve) => (close = resolve)), limitStart });
   // A state that is refused fails every part after it.
   service.begin(state).catch(() => undefined);
   return {

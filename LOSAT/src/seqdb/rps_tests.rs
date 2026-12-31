@@ -1,4 +1,6 @@
+use super::exercise_tests::profile_bounds;
 use super::*;
+use crate::algorithm::rps_search::score_check::LOWEST_SCORE;
 use crate::ncbi_app::files::LineEnds;
 
 /// A temporary directory of this test (tests of one binary run in parallel).
@@ -535,6 +537,39 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
             "{alphabet} columns: {compared} of 80 profiles had matrix information"
         );
     }
+}
+
+#[test]
+fn the_score_bound_of_a_profile_sums_its_rows_positive_maxima() {
+    let dir = scratch("bounds");
+    let base = write_volume(&dir, 28, AUX);
+    let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    // Row r holds r * 100 + c: the maximum of a row is r * 100 + 27. Profile 0 has rows
+    // 0..=3 (the last is its sentinel row), profile 1 rows 4..=6.
+    assert_eq!(
+        profile_bounds(&files),
+        [(27 + 127 + 227 + 327, 0), (427 + 527 + 627, 0)]
+    );
+}
+
+/// A profile of 8,192 rows, with a score below the limit in the first row of the profile before it
+/// and one in its own last row: each profile's bounds are those of all its rows and of no other's.
+#[test]
+fn the_score_bounds_cover_every_row_of_the_file() {
+    let dir = scratch("bounds-rows");
+    let base = write_volume(&dir, 28, AUX);
+    const ROWS: usize = 8196;
+    let mut scores = vec![1i32; ROWS * 28];
+    scores[0] = LOWEST_SCORE - 2;
+    scores[ROWS * 28 - 1] = LOWEST_SCORE - 1;
+    let header = [RPS_MAGIC_NUM_28, 2, 0, 4, ROWS as i32];
+    let rps = [words(&header), words(&scores)].concat();
+    std::fs::write(base.with_extension("rps"), rps).unwrap();
+    let files = RpsVolumeFiles::open(&base, &[3, ROWS as u32 - 5]).unwrap();
+    assert_eq!(
+        profile_bounds(&files),
+        [(4, LOWEST_SCORE - 2), (ROWS as i64 - 4, LOWEST_SCORE - 1)]
+    );
 }
 
 #[test]

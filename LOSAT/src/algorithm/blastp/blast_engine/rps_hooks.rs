@@ -182,6 +182,7 @@ pub(super) fn take_scoring(args: &mut ResolvedBlastpArgs, database: &database::B
         return;
     };
     if let Some(scoring) = RpsScoring::of_database(database.seqdb(), rps.program()) {
+        args.matrix_bytes = scoring.name.as_bytes().to_vec();
         args.matrix_name = scoring.name;
         args.scoring = scoring.spec;
     }
@@ -323,7 +324,7 @@ fn cbs_mode(args: &ResolvedBlastpArgs) -> u8 {
 /// of a missing, short or unreadable file, or the errors of the score block of the `.aux`'s matrix
 /// and gap costs (`RpsScoring::of`; blastp's of a matrix that it cannot load): each query's, then its
 /// reader's messages (the O warning, `Sequence contains no data`, or the failure of a read past
-/// an earlier record: `unknown_matrix_message`), valid or not.
+/// an earlier record: `score_block_message`), valid or not.
 fn rps_volume_error(
     error: RpsVolumeError,
     records: &[FastaRecord],

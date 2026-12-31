@@ -13,7 +13,7 @@ import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
-import { runInputRecords } from '../domain/run';
+import { inputSize, runInputRecords } from '../domain/run';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
@@ -112,6 +112,10 @@ const inputs = computed(() => {
       <!-- A printed run is a command, not a search (line WQA's D20, 2026-11-23). -->
       <h3>{{ searched ? 'Search' : 'Command' }}</h3>
       <dl class="details-list" data-testid="run-snapshot">
+        <template v-if="run.opened">
+          <dt>Opened from</dt>
+          <dd data-testid="run-opened">{{ run.opened.name }}, saved {{ time(run.opened.savedAt) }}</dd>
+        </template>
         <dt>Run</dt>
         <dd>
           {{ snapshot.number }}<template v-if="snapshot.group">, group run {{ snapshot.group.position }} of {{ snapshot.group.size }}</template>
@@ -131,7 +135,7 @@ const inputs = computed(() => {
           <dt>{{ role }}</dt>
           <dd :data-testid="`run-input-${key}`">
             {{ input.name }}: {{ formatCount(records.count) }} {{ records.count === 1 ? 'record' : 'records' }},
-            {{ formatBytes(input.bytes.length) }}
+            {{ formatBytes(inputSize(input)) }}
             <!-- The file of the command is not the user's as given: what it is made of, and which records it leaves out (line WQA's D22, 2026-11-23). -->
             <template v-if="worthSaying(input.from)"><br /><span :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span></template>
             <!-- Reading an assembled input as one file differed from the per-file tables (line WQA's D17). -->
@@ -146,7 +150,8 @@ const inputs = computed(() => {
               v-if="snapshot.database.taxdb || snapshot.database.sqlite"
             >,
               {{ [snapshot.database.taxdb ? 'taxdb' : '', snapshot.database.sqlite ? 'taxonomy4blast.sqlite3' : ''].filter(Boolean).join(' + ') }}</template
-            ><template v-if="snapshot.database.madeBy !== undefined">, made by run {{ snapshot.database.madeBy }}</template>)
+            ><template v-if="snapshot.database.madeBy !== undefined">, made by run {{ snapshot.database.madeBy }}</template
+            ><template v-if="snapshot.database.notHeld">, not in the session file</template>)
             <template v-if="snapshot.database.filterFiles && snapshot.database.filterFiles.length > 0">
               <br />
               <span class="muted small" data-testid="run-database-filters">
@@ -163,6 +168,7 @@ const inputs = computed(() => {
             {{ snapshot.filteringDb.fileCount === 1 ? 'file' : 'files' }}, {{ formatBytes(snapshot.filteringDb.totalBytes) }}<template
               v-if="snapshot.filteringDb.madeBy !== undefined"
             >, made by run {{ snapshot.filteringDb.madeBy }}</template
+            ><template v-if="snapshot.filteringDb.notHeld">, not in the session file</template
             >)
           </dd>
         </template>
@@ -224,7 +230,7 @@ const inputs = computed(() => {
               {{ record.windowMasker.origin.taxid }}: {{ countsFile }} from {{ countsHost }}<template v-if="countsDate"> ({{ countsDate }})</template>,
             </template>
             <template v-else-if="record.windowMasker.origin?.kind === 'made'">
-              {{ record.windowMasker.origin.taxid }}: {{ countsFile }} made in this browser by run {{ record.windowMasker.origin.made.run }} ({{ countsDate }}),
+              {{ record.windowMasker.origin.taxid }}: {{ countsFile }} made in {{ run.opened ? 'the browser that ran the search' : 'this browser' }} by run {{ record.windowMasker.origin.made.run }} ({{ countsDate }}),
             </template>
             <template v-else>{{ record.windowMasker.name }},</template>
             {{ formatBytes(record.windowMasker.size) }}

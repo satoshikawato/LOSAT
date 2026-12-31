@@ -14,12 +14,35 @@ use anyhow::{bail, Result};
 
 use crate::core::blast_util::BLASTAA_SIZE;
 
-/// The lowest score whose sums stay in 32 bits: the start of a gapped extension adds up 11 scores
-/// before it compares the sum (`HSP_MAX_WINDOW`), and the extension adds one to a cell of half of
-/// `INT4_MIN`.
+/// The lowest score of a profile that is aligned. The start of a gapped extension adds up 11
+/// scores before it compares the sum (`HSP_MAX_WINDOW`), and the extension adds one to a cell of
+/// half of `INT4_MIN`: from this score on no such sum overflows. A margin below it: 11 of them must
+/// meet. makeprofiledb writes such a score only from a scoremat that holds its scores at a scaling
+/// factor of more than 195,225,786 over the size of its lowest score at factor 1 (39 million for the
+/// -5 of unconserved positions, 24 million for -8), and a sum of at most `INT4_MAX` then leaves a
+/// profile of about 11 to 18 rows; from ratios it makes scores up to a scale of about 600.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
-const LOWEST_SCORE: i32 = i32::MIN / 11;
+pub(crate) const LOWEST_SCORE: i32 = i32::MIN / 11;
+
+/// The sum of the best scores above 0 of `rows`, and their lowest score, or 0, in the `alphabet`
+/// columns of the `.rps` file. An alignment uses each row at most once, so none scores more than
+/// the sum.
+///
+/// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h
+/// (`BlastGapAlignStruct::score` is an `Int4`)
+pub(crate) fn score_bounds(rows: &[[i32; BLASTAA_SIZE]], alphabet: usize) -> (i64, i32) {
+    let (mut bound, mut lowest) = (0i64, 0i32);
+    for row in rows {
+        let mut best = 0i32;
+        for &score in &row[..alphabet] {
+            best = best.max(score);
+            lowest = lowest.min(score);
+        }
+        bound += i64::from(best);
+    }
+    (bound, lowest)
+}
 
 /// What the searches of a run have checked of a volume, a bit each: its profiles' scores
 /// (`ScoreCheck`) or its lookup table's cells (`CellCheck`). The volume's set-up keeps them from
@@ -94,23 +117,11 @@ impl ScoreCheck<'_> {
     }
 
     /// The refusal of the profile `profile` whose alignments read `rows`, if their scores can leave
-    /// 32 bits: an alignment uses each row at most once, so none scores more than the sum of the
-    /// rows' best scores above 0.
-    ///
-    /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h
-    /// (`BlastGapAlignStruct::score` is an `Int4`)
+    /// 32 bits (`score_bounds`).
     #[cold]
     #[inline(never)]
     pub(crate) fn rows(&self, profile: usize, rows: &[[i32; BLASTAA_SIZE]]) -> Result<()> {
-        let (mut bound, mut lowest) = (0i64, 0i32);
-        for row in rows {
-            let mut best = 0i32;
-            for &score in &row[..self.alphabet] {
-                best = best.max(score);
-                lowest = lowest.min(score);
-            }
-            bound += i64::from(best);
-        }
+        let (bound, lowest) = score_bounds(rows, self.alphabet);
         if bound > i64::from(i32::MAX) {
             bail!(
                 "a profile database whose profile {profile} can score {bound} (above 2147483647, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {}",

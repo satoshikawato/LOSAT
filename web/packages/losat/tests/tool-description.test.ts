@@ -170,6 +170,7 @@ describe('WasmEngine.describeTool', () => {
     describe: () => Promise.reject(new Error('unused')),
     start: () => Promise.reject(new Error('unused')),
     validate: () => Promise.reject(new Error('unused')),
+    strategyInputs: () => Promise.reject(new Error('unused')),
   };
 
   it('delegates to control.describeTool when provided', async () => {

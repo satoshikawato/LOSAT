@@ -25,6 +25,8 @@ use super::file::mapped_length;
 use super::{SeqDb, SeqDbError, SeqType};
 
 mod cd_data;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 
 pub(crate) use cd_data::CdProfileFiles;
 

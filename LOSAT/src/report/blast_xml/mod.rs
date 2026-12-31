@@ -15,7 +15,7 @@ pub mod writer;
 
 pub use records::{HitTaxonomy, QueryMask, ResultSet, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 pub use subjects::{
-    hit_ranges, try_hit_ranges, FoundHits, MadeNames, SubjectNameCache, XmlSubjects, XmlTitles,
+    hit_ranges, try_hit_ranges, FoundHits, MadeNames, SubjectNameCache, XmlSubjects,
 };
 pub use writer::{written_queries, BlastXmlWriter, BufferSizes, DocumentPosts, StructuredXml};
 

@@ -77,6 +77,28 @@ export interface CountsMadeMeta {
   readonly madeAt: number;
 }
 
+/** Whether `value` says how counts were made, as the saved counts and a session file have it. */
+export function isCountsMadeMeta(value: unknown): value is CountsMadeMeta {
+  if (value === null || typeof value !== 'object') return false;
+  const whole = (one: unknown) => typeof one === 'number' && Number.isSafeInteger(one) && one >= 0;
+  const made = value as Partial<CountsMadeMeta>;
+  return (
+    whole(made.run) &&
+    Array.isArray(made.argv) &&
+    made.argv.every((word) => typeof word === 'string') &&
+    Array.isArray(made.inputs) &&
+    made.inputs.every(
+      (input) =>
+        input !== null &&
+        typeof input === 'object' &&
+        typeof (input as { name?: unknown }).name === 'string' &&
+        whole((input as { size?: unknown }).size),
+    ) &&
+    typeof made.engineBuild === 'string' &&
+    whole(made.madeAt)
+  );
+}
+
 /** Whether a saved copy of counts came from NCBI's site or from this browser's WindowMasker tab. */
 export type SavedCountsOrigin = 'downloaded' | 'made';
 

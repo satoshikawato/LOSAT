@@ -103,11 +103,10 @@ fn resolve_columns_follows_python_terminal_size_precedence() {
 // (LOSAT 0.2.0)` (the Owner 2026-12-10 「Q-VERLINE=A」), run with each `COLUMNS` below.
 #[test]
 fn version_wraps_with_terminal_columns() {
-    assert_eq!(
-        env!("CARGO_PKG_VERSION"),
-        "0.2.0",
-        "the wraps below hold LOSAT 0.2.0's line"
-    );
+    // The texts below are those of LOSAT 0.2.0; a version of as many characters wraps alike.
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(version.len(), "0.2.0".len(), "the wraps below");
+    let of_this_version = |text: &str| text.replace("0.2.0", version);
     let one_line = "cleanup-blastdb-volumes.py 1.0 compatible (LOSAT 0.2.0)\n";
     for (cols, wrapped) in [
         (
@@ -153,13 +152,17 @@ fn version_wraps_with_terminal_columns() {
         (57, one_line),
         (80, one_line),
     ] {
-        assert_eq!(version_text_for_columns(cols), wrapped, "cols={cols}");
+        assert_eq!(
+            version_text_for_columns(cols),
+            of_this_version(wrapped),
+            "cols={cols}"
+        );
     }
     assert_eq!(
         parse_with_columns(&os(&["-version"]), 31),
-        ParseOutcome::Version(
-            "cleanup-blastdb-volumes.py\n1.0 compatible (LOSAT 0.2.0)\n".to_string()
-        )
+        ParseOutcome::Version(of_this_version(
+            "cleanup-blastdb-volumes.py\n1.0 compatible (LOSAT 0.2.0)\n"
+        ))
     );
 }
 

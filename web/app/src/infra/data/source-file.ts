@@ -1,18 +1,11 @@
 // The one reader of a source's file (DataService). The record table, the check and the run read the same file at different
 // times, and a file on the disk can change between them (domain/chosen-file.ts): each block of it is told apart by the mark of
 // its first reading (block-mark.ts), and a later reading that gives other bytes fails with a ChangedFileError.
-import { isInstanceOf } from 'losat';
+import { isInstanceOf, type RangeReader } from 'losat';
 import { ChangedFileError } from '../../domain/chosen-file';
 import { InputMemoryError } from '../../ports/data';
 import { blockMark } from './block-mark';
 import { pageMemory } from './input-memory';
-
-/** One reading of `SourceFile.pieces`. */
-interface BlockReading {
-  readonly first: number;
-  readonly last: number;
-  readonly parts: Array<readonly [number, number]>;
-}
 
 export class SourceFile {
   /** The mark of each block of `blockBytes`, from its first reading; none are kept of a file in memory (`onDisk` false). */
@@ -30,87 +23,62 @@ export class SourceFile {
   }
 
   /**
-   * The bytes of the file in blocks, in order. `onRead` is told, once the reader has taken a block and asks for the next one
-   * (or ends), how many bytes it has taken and the file's size. Ends with the reason of `signal` at the block after it was given.
+   * The bytes of the file in blocks, in order. While the caller works on one block the next one is read, so that it waits less
+   * for the disk. A block whose bytes are not those of its first reading is not given: the ChangedFileError, as any error of a
+   * reading, comes in its place. `onRead` is told, once the reader has taken a block and asks for the next one (or ends), how
+   * many bytes it has taken and the file's size. Ends with the reason of `signal` at the block after it was given.
    */
   async *blocks(onRead?: (read: number, size: number) => void, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
     signal?.throwIfAborted();
+    const begin = (block: number): Promise<Uint8Array> | undefined => {
+      if (block * this.blockBytes >= this.size) return undefined;
+      const bytes = this.read(block, block + 1);
+      // The error of a block that is never asked for is nobody's.
+      bytes.catch(() => undefined);
+      return bytes;
+    };
     let read = 0;
-    for await (const bytes of this.pieces([[0, this.size]], this.blockBytes)) {
+    let next = begin(0);
+    for (let block = 1; next !== undefined; block++) {
+      const bytes = await next;
+      next = begin(block);
       yield bytes;
       onRead?.((read += bytes.length), this.size);
       if (read < this.size) signal?.throwIfAborted();
     }
   }
 
-  /** The bytes of the whole file, read at once. */
-  async whole(): Promise<Uint8Array> {
-    return this.read(0, this.blockCount);
-  }
-
-  /** The bytes of `ranges`, in order and joined, read in pieces (`pieces`). */
-  async ranges(ranges: ReadonlyArray<readonly [number, number]>, pieceBytes: number): Promise<Uint8Array> {
-    const joined = new Uint8Array(ranges.reduce((sum, [start, end]) => sum + end - start, 0));
-    let at = 0;
-    for await (const piece of this.pieces(ranges, pieceBytes)) {
-      joined.set(piece, at);
-      at += piece.length;
-    }
-    return joined;
-  }
-
   /**
-   * The bytes of `ranges`, in order, in pieces of whole blocks, no more than the range needs. While the caller works on one
-   * piece the next one is read, so that it waits less for the disk; the two together hold at most `pieceBytes` (or a block
-   * each). Ranges in the file's order that lie in the blocks read last are given from them. A piece whose bytes are not those
-   * of the first reading is not given: the ChangedFileError, as any error of a reading, comes in its place.
+   * The read of parts of the file for one reading of an input (BlobRange.read), each part in a buffer of its own. It reads whole
+   * blocks, and keeps the last one of a part that ends inside it for the next part: parts in the file's order read each block
+   * once. A part of whole blocks, as of a file read from its start in windows of them, is given as it was read.
    */
-  async *pieces(ranges: ReadonlyArray<readonly [number, number]>, pieceBytes: number): AsyncGenerator<Uint8Array> {
-    const readings = this.readings(ranges, Math.max(1, Math.floor(pieceBytes / 2 / this.blockBytes)));
-    const begin = () => {
-      const { value: reading } = readings.next();
-      if (reading === undefined) return undefined;
-      const bytes = this.read(reading.first, reading.last);
-      // The error of a piece that is never asked for is nobody's.
-      bytes.catch(() => undefined);
-      return { reading, bytes };
+  reader(): RangeReader {
+    const { blockBytes, size } = this;
+    let kept: { readonly block: number; readonly bytes: Uint8Array } | undefined;
+    return async (start, end) => {
+      const first = Math.floor(start / blockBytes);
+      const last = Math.ceil(end / blockBytes);
+      const before = kept?.block === first ? kept.bytes : undefined;
+      kept = undefined;
+      const whole = end === Math.min(size, last * blockBytes);
+      if (whole && start === first * blockBytes) return this.read(first, last);
+      const from = before === undefined ? first : first + 1;
+      const read = from < last ? await this.read(from, last) : new Uint8Array();
+      const part = new Uint8Array(end - start);
+      const given = before?.subarray(start - first * blockBytes, end - first * blockBytes) ?? new Uint8Array();
+      part.set(given);
+      if (from < last) part.set(read.subarray(Math.max(0, start - from * blockBytes), end - from * blockBytes), given.length);
+      if (!whole) kept = { block: last - 1, bytes: from < last ? read.slice((last - 1 - from) * blockBytes) : before! };
+      // The memory of the read goes now, not when the browser next looks for garbage.
+      (read.buffer as { transfer?: (size: number) => ArrayBuffer }).transfer?.(0);
+      return part;
     };
-    for (let next = begin(); next !== undefined; ) {
-      const { reading } = next;
-      const held = await next.bytes;
-      next = begin();
-      const heldFrom = reading.first * this.blockBytes;
-      for (const [from, to] of reading.parts) yield held.subarray(from - heldFrom, to - heldFrom);
-    }
-  }
-
-  /** The readings of `pieces`: the blocks from `first` to before `last`, at most `most`, and the parts of the ranges in them. */
-  private *readings(ranges: ReadonlyArray<readonly [number, number]>, most: number): Generator<BlockReading, undefined> {
-    const { blockBytes } = this;
-    let reading: BlockReading | undefined;
-    for (const [start, end] of ranges) {
-      for (let from = start; from < end; ) {
-        if (reading === undefined || from < reading.first * blockBytes || from >= reading.last * blockBytes) {
-          if (reading !== undefined) yield reading;
-          const first = Math.floor(from / blockBytes);
-          reading = { first, last: Math.min(first + most, Math.ceil(end / blockBytes)), parts: [] };
-        }
-        const to = Math.min(end, reading.last * blockBytes);
-        reading.parts.push([from, to]);
-        from = to;
-      }
-    }
-    if (reading !== undefined) yield reading;
-    return undefined;
   }
 
   /** The first bytes of the file as it is now, at most `length`: for the page to show, not to search. */
   async head(length: number): Promise<Uint8Array> {
     return pageMemory(async () => new Uint8Array(await this.file.slice(0, Math.max(0, length)).arrayBuffer()));
-  }
-
-  private get blockCount(): number {
-    return Math.ceil(this.size / this.blockBytes);
   }
 
   /**

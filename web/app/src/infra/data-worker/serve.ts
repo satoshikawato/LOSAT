@@ -36,7 +36,7 @@ export interface DataWorkerParts {
   readonly counts: Promise<CountsStore>;
   /** The inflation of a downloaded Example set. */
   readonly whole: WholeFileInflater;
-  /** The engine's describe, start and validate (the worker's serial reactor). */
+  /** The engine's describe, start, validate and strategyInputs (the worker's serial reactor). */
   readonly control: EngineControl & ToolControl;
 }
 
@@ -61,6 +61,7 @@ export function serveDataWorker(endpoint: RpcEndpoint, parts: DataWorkerParts): 
     describeTool: (tool) => control.describeTool(tool),
     start: (argv) => control.start(argv),
     validate: (argv, registry, strategy) => control.validate(argv, registry, strategy),
+    strategyInputs: (argv, strategy) => control.strategyInputs(argv, strategy),
     lifeLock: () => lock,
   };
   const ready: Readonly<Record<DataWorkerNeed, Promise<unknown>>> = {

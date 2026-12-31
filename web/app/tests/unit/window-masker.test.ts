@@ -89,7 +89,7 @@ function draftSetup() {
     newToken: () => `token-${++token}`,
   });
   const fake = new FakeEngine();
-  const engine = { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: fake.validate.bind(fake), prepare: () => undefined };
+  const engine = { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: fake.validate.bind(fake), strategyInputs: fake.strategyInputs.bind(fake), prepare: () => undefined };
   let id = 0;
   const coordinator = new Coordinator({
     engine: { ...engine, run: fake.run.bind(fake), cancel: fake.cancel.bind(fake) },
@@ -215,7 +215,7 @@ describe('the gateway and the counts file', () => {
     };
     const engine = new WasmEngine({
       assets,
-      control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
+      control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')), strategyInputs: () => Promise.reject(new Error('unused')) },
       hardwareConcurrency: 8,
       createWorker: () => worker as unknown as Worker,
       loadModule: async (module) => ({ asset: assets[module] }),

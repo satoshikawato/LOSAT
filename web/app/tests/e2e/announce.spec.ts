@@ -132,6 +132,9 @@ test('a cancelled run is told; Cancel leaves the focus on the Results heading, a
   await expect.poll(() => told(page, 'status')).toContainEqual('Run 1 was cancelled. A cancelled run keeps no results.');
   expect((await told(page)).filter((text) => /\d:\d\d/.test(text))).toEqual([]);
   expect(await focused(page)).toBe('results-heading');
+  // In the order of the page: the button on the heading's line (no run can be saved), then the choice of the run.
+  await tabForward(page);
+  expect(await focused(page)).toBe('session-open');
   await tabForward(page);
   expect(await focused(page)).toBe('results-run');
   // The heading can take the focus only while it holds it: once the focus moves on, a click on its text focuses nothing,

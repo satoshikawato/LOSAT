@@ -1810,7 +1810,7 @@ fn blastp_offset_array_size(longest_chain: i32) -> i32 {
     BLASTP_OFFSET_ARRAY_SIZE + longest_chain.max(0)
 }
 
-enum BlastpRuntimeLookup {
+pub(crate) enum BlastpRuntimeLookup {
     Aa(BlastAaLookupTable),
     // EXPERIMENT (LOSAT_X_BPLK16): the exact table of a block whose lookup query is at most 65,535
     // letters, with 16-bit hits and 8-byte cells (lookup/backbone.rs `BackboneCell16`); the same
@@ -12465,7 +12465,7 @@ mod x_block_overlap;
 pub(super) mod x_hand_over;
 
 // `-lcase_masking`: the word scan of a `-subject` with lower-case letters over its scan ranges.
-mod x_soft_subject;
+pub(crate) mod x_soft_subject;
 // BLASTP's sequences for the query-anchored reports (outfmt 1 to 4).
 mod anchored;
 

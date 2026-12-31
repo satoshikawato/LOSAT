@@ -116,6 +116,32 @@ describe('Edit Search of a run with FASTA', () => {
     expect([again!.query.sha256, again!.subject.sha256]).toEqual([run.query.sha256, run.subject.sha256]);
   });
 
+  it('asks for the FASTA that a session file only names, unless the form has it', async () => {
+    const { form, run } = await searched();
+    const named: RunSnapshot = { ...run, query: { ...run.query, bytes: new Uint8Array(), revisionIds: [], notHeld: { size: Q.length } } };
+    const form2 = settingsForm();
+    form2.draft.addFiles('query', [fasta('q.fasta', Q)]);
+    await form2.files.edit(named);
+    // The query is the run's by its SHA-256, and the subject comes from the run.
+    expect(message(form2)).toBeUndefined();
+    await searchesAs(form2, run);
+
+    replace(form, 'query', fasta('other.fasta', TWO));
+    await form.draft.idle();
+    await form.search();
+    await form.files.edit(named);
+    expect(names(form, 'query')).toEqual([]);
+    const waits = { kind: 'partial', text: 'Loaded Run 1. Choose the query q.fasta again.' };
+    expect(message(form)).toMatchObject(waits);
+    // The form searches FASTA for the query, but has none (SearchPanel tells the roles that have their input).
+    form.files.given(['query'], []);
+    expect(message(form)).toMatchObject(waits);
+    replace(form, 'query', fasta('q.fasta', Q));
+    form.files.given(['query'], []);
+    expect(message(form)).toBeUndefined();
+    await searchesAs(form, run);
+  });
+
   it('gives the inputs back to a form that has none', async () => {
     const { form, run } = await searched();
     replace(form, 'query');
@@ -621,6 +647,22 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     await form.draft.idle();
     expect(form.draft.readiness()).toBeUndefined();
     expect((await form.search())[0]!.argv).not.toContain('-filtering_db');
+  });
+
+  it('keeps the counts file of the form that is the one that a run of a session file names', async () => {
+    const { form } = await searched();
+    const counts = new File(['counts'], 'my.obinary', { lastModified: 5 });
+    form.draft.setFile('-window_masker_db', counts);
+    await form.draft.idle();
+    const [run] = await form.search();
+    const { file, ...windowMasker } = run!.windowMasker!;
+    expect(file).toBe(counts);
+    await form.files.edit({ ...run!, windowMasker });
+    expect(message(form)).toBeUndefined();
+    form.draft.setFile('-window_masker_db', undefined);
+    await form.files.edit({ ...run!, windowMasker });
+    expect(message(form)).toMatchObject({ kind: 'partial' });
+    expect(form.draft.state.get().files.blastn['-window_masker_db']).toBeUndefined();
   });
 
   it('waits for the repeats database of a makeblastdb run without naming a folder of the disk', async () => {

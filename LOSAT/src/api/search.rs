@@ -396,10 +396,8 @@ fn leave_to_the_calls(commands: &mut Commands) {
             }
         }
         Commands::Rpsblast(args) => args.html = false,
-        Commands::Deltablast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {
+        Commands::Rpstblastn(args) => args.html = false,
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     }
@@ -436,9 +434,10 @@ fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, 
         (Program::Psiblast, false) => vec![records, alignment],
         _ => vec![records],
     };
-    // rpsblast's parser knows no `-subject`: its error would hide the argv's own.
+    // The parsers of rpsblast and rpstblastn know no `-subject`: its error would hide the argv's
+    // own.
     let subject_flags: &[&str] = match program {
-        Program::Rpsblast => &[DATABASE],
+        Program::Rpsblast | Program::Rpstblastn => &[DATABASE],
         _ => &[SUBJECT, DATABASE],
     };
     let mut first_error = None;

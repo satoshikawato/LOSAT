@@ -845,24 +845,7 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
         assert_eq!(text(&run.stderr), line.repeat(*lines), "{words:?}");
         let log = fs::read_to_string(dir.join("log.txt")).unwrap();
         assert!(!log.contains("valid seqid"), "{words:?}: {log}");
-        if *program == "rpstblastn" {
-            let library = library_in(&dir, &words, &[]);
-            assert_eq!(
-                (
-                    library.status.code(),
-                    text(&library.stdout),
-                    text(&library.stderr)
-                ),
-                (
-                    Some(1),
-                    String::new(),
-                    format!("{program} is not available through the library API\n")
-                ),
-                "{words:?}"
-            );
-        } else {
-            check_library(&dir, &words, &[], &run);
-        }
+        check_library(&dir, &words, &[], &run);
     }
     // blast_formatter's BLAST XML of an archive over such an alias file (review R-O4-1f H2, row
     // `lf_bf5`): NCBI's standard error is that of the run without `-logfile`, its log file empty.

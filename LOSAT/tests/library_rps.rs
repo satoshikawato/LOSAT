@@ -1,8 +1,8 @@
-//! The library's searches of a profile database (`Inputs::database` of `Program::Rpsblast`)
-//! against the `losat` binary of the same build: reports, diagnostics, errors, HSP records,
-//! statistics, batches, threads. The databases are the `.gz` files of `tests/db_search/rps`,
-//! inflated into a directory of each test. NCBI's own bytes of these programs, through the
-//! library, are `tests/db_search_fixtures.py check --library`.
+//! The library's searches of a profile database (`Inputs::database` of `Program::Rpsblast` and
+//! `Program::Rpstblastn`) against the `losat` binary of the same build: reports, diagnostics,
+//! errors, HSP records, statistics, batches, threads. The databases are the `.gz` files of
+//! `tests/db_search/rps`, inflated into a directory of each test. NCBI's own bytes of these
+//! programs, through the library, are `tests/db_search_fixtures.py check --library`.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -112,9 +112,13 @@ struct Case<'a> {
 }
 
 impl<'a> Case<'a> {
+    /// The search of rpstblastn for a nucleotide query (`.fna`), else of rpsblast.
     fn new(query: &'a str, db: String, options: &'a [&'a str]) -> Self {
         Case {
-            program: Program::Rpsblast,
+            program: match query.ends_with(".fna") {
+                true => Program::Rpstblastn,
+                false => Program::Rpsblast,
+            },
             query,
             db,
             options,
@@ -329,28 +333,111 @@ fn every_format_is_the_command_lines() {
             ("mask.faa", &["-evalue", "1e-30", "-comp_based_stats", "2"]),
             // No hits.
             ("w25.faa", &["-evalue", "1e-200"]),
+            ("nq.fna", &["-evalue", "0.01"]),
+            ("nedge.fna", &["-comp_based_stats", "0", "-seg", "yes"]),
+            ("ps15n.fna", &["-evalue", "1e-3", "-comp_based_stats", "2"]),
+            ("nq.fna", &["-evalue", "1e-200"]),
         ] {
             let case = Case::new(query, databases.name(db), options);
             let hits = case.cli("6", &[]).stdout;
-            assert_eq!(hits.is_empty(), query == "w25.faa", "{}", case.context());
+            let none = options == ["-evalue", "1e-200"];
+            assert_eq!(hits.is_empty(), none, "{}", case.context());
             case.check_formats(FORMATS);
         }
     }
-    Case::new(
-        "mask.faa",
-        databases.name("rps_mini"),
-        &["-comp_based_stats", "3", "-num_threads", "4"],
-    )
-    .check_formats(FORMATS);
+    for query in ["mask.faa", "ps15n.fna"] {
+        Case::new(
+            query,
+            databases.name("rps_mini"),
+            &["-comp_based_stats", "3", "-num_threads", "4"],
+        )
+        .check_formats(FORMATS);
+    }
 }
 
-/// A masked query: the search of a custom table, an archive or a Seq-annot does not count the
-/// identities again (`rps_counts_again`), so a mixed call searches twice, and the records count on
-/// the rows whichever search gives them.
+/// `-max_target_seqs` below the subjects of three volumes: the records are the rows of the table,
+/// and those of an archive's or an organism report's search hold the subjects past the cut, which
+/// the two reports hold.
+#[test]
+fn the_records_end_where_the_reports_cut() {
+    let databases = Databases::of(&["rps_mini3v"]);
+    for query in ["q40.faa", "nq.fna"] {
+        let case = Case::new(
+            query,
+            databases.name("rps_mini3v"),
+            &["-evalue", "10", "-max_target_seqs", "1"],
+        );
+        case.check_formats(&["0", "11", "5", "18", "7", "8", "6"]);
+        let table = case.cli(COLUMNS, &[]).stdout;
+        let table_rows = rows(&table);
+        let cut = case.records(&[COLUMNS]);
+        assert_eq!(cut.len(), table_rows.len(), "{}", case.context());
+        for (hsp, row) in cut.iter().zip(table_rows) {
+            check_columns(&case.context(), hsp, &table[row]);
+        }
+        for formats in [&["6"][..], &["0"], &["5"], &["8"], &["6", "11", "18"]] {
+            assert_eq!(case.records(formats), cut, "{} {formats:?}", case.context());
+        }
+        let every = case.records(&["11", "6"]);
+        assert!(every.len() > cut.len(), "{}", case.context());
+        assert_eq!(case.records(&["18"]), every, "{}", case.context());
+    }
+}
+
+/// The lines of an alias file's id lists come once in a call, whatever its formats, with and
+/// without an archive.
+#[test]
+fn the_lines_of_an_id_list_come_once() {
+    for case in id_list_cases() {
+        let stderr = case.cli("6", &[]).stderr;
+        assert!(!stderr.is_empty(), "{}", case.context());
+        case.check_formats(&["6", "7", "0"]);
+        case.check_formats(&["5", "11", "18", "6"]);
+        case.check_formats(&["11", "8"]);
+    }
+}
+
+/// Searches of an alias file with id lists, whose reading writes lines.
+fn id_list_cases() -> [Case<'static>; 2] {
+    let db = tests("db_search/idlist/dt_sqff");
+    [
+        Case::new(
+            "../../db_search/delta/q_serpin.faa",
+            db.clone(),
+            &["-evalue", "1e-10"],
+        ),
+        Case::new("../../db_search/idlist/dtq.fna", db, &[]),
+    ]
+}
+
+/// A masked query: the search of an archive or a Seq-annot, and of rpsblast's custom table, does
+/// not count the identities again (`rps_counts_again`, `ReportFormat::counts_identities_again`),
+/// so a mixed call searches twice, and the records count on the rows whichever search gives them.
 #[test]
 fn a_masked_query_has_the_identities_of_the_rows() {
     let databases = Databases::of(&["rps_mini"]);
-    let case = Case::new("mask.faa", databases.name("rps_mini"), &["-lcase_masking"]);
+    // Each holds an HSP that the two counts differ for: on the rows, and in the Seq-align
+    // (NCBI's `db.rps.mini.lcm.6` and `db.rps.of8.lcm`, `db.rpstbn.of5.lcm` and
+    // `db.rpstbn.of8.lcm`).
+    check_masked(
+        &Case::new("mask.faa", databases.name("rps_mini"), &["-lcase_masking"]),
+        ("tk_lc", "101"),
+        (190, 130),
+    );
+    check_masked(
+        &Case::new(
+            "ps15n.fna",
+            databases.name("rps_mini"),
+            &["-evalue", "1e-3", "-lcase_masking"],
+        ),
+        ("lower", ""),
+        (190, 169),
+    );
+}
+
+/// The records of `case` in every order of its formats; `counts`: the identities on the rows and
+/// in the Seq-align of the first HSP of a query and a subject whose id ends so.
+fn check_masked(case: &Case, (query, subject): (&str, &str), counts: (usize, usize)) {
     let formats = ["0", "6 qseqid sseqid nident mismatch", "8", "11"];
     let expected = case.records(&[COLUMNS]);
     let mut orders: Vec<Vec<&str>> = vec![Vec::new()];
@@ -379,17 +466,16 @@ fn a_masked_query_has_the_identities_of_the_rows() {
     for (hsp, row) in expected.iter().zip(table_rows) {
         check_columns(&case.context(), hsp, &table[row]);
     }
-    // The case holds an HSP that the two counts differ for: 190 on the rows, 130 in the
-    // Seq-align (NCBI's `db.rps.mini.lcm.6` and `db.rps.of8.lcm`).
-    let tk = expected
+    let masked = expected
         .iter()
         .find(|hsp| {
-            hsp.query_id.as_bytes() == b"tk_lc" && hsp.subject_id.as_bytes().ends_with(b"101")
+            hsp.query_id.as_bytes() == query.as_bytes()
+                && hsp.subject_id.as_bytes().ends_with(subject.as_bytes())
         })
-        .expect("the hit of tk_lc in CDD|101");
-    assert_eq!(tk.num_ident, 190);
+        .expect("the hit of the masked query");
+    assert_eq!(masked.num_ident, counts.0);
     let seqalign = String::from_utf8(case.cli("8", &[]).stdout).unwrap();
-    let counts: Vec<usize> = seqalign
+    let in_seqaligns: Vec<usize> = seqalign
         .split("\"num_ident\"")
         .skip(1)
         .map(|rest| {
@@ -398,8 +484,8 @@ fn a_masked_query_has_the_identities_of_the_rows() {
             digits[..end].parse().unwrap()
         })
         .collect();
-    assert_eq!(counts.len(), expected.len());
-    assert_eq!(counts[tk.index], 130);
+    assert_eq!(in_seqaligns.len(), expected.len());
+    assert_eq!(in_seqaligns[masked.index], counts.1);
 }
 
 /// The records are the columns of the table and the statistics those of outfmt 5, with the
@@ -407,17 +493,25 @@ fn a_masked_query_has_the_identities_of_the_rows() {
 #[test]
 fn the_records_and_statistics_are_the_reports() {
     let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
+    let of_both = [
+        &[][..],
+        &["-comp_based_stats", "0"],
+        &["-searchsp", "1000000"],
+        &["-dbsize", "5000000"],
+        &["-parse_deflines"],
+        &["-seg", "yes", "-use_sw_tback"],
+    ];
     for db in ["rps_mini", "rps_mini3v"] {
-        for options in [
-            &[][..],
-            &["-comp_based_stats", "0"],
-            &["-searchsp", "1000000"],
-            &["-dbsize", "5000000"],
-            &["-parse_deflines"],
-            &["-query_loc", "10-90"],
-            &["-seg", "yes", "-use_sw_tback"],
-        ] {
-            let case = Case::new("q40.faa", databases.name(db), options);
+        let mut cases: Vec<(&str, &[&str])> = vec![
+            ("q40.faa", &["-query_loc", "10-90"]),
+            ("nq.fna", &["-query_loc", "10-400"]),
+            ("nq.fna", &["-strand", "minus", "-query_gencode", "4"]),
+        ];
+        for options in of_both {
+            cases.extend([("q40.faa", options), ("nq.fna", options)]);
+        }
+        for (query, options) in cases {
+            let case = Case::new(query, databases.name(db), options);
             let context = case.context();
             let (records, search) = case.read();
             let query = case.query_path();
@@ -466,29 +560,31 @@ fn several_volumes_give_no_query_messages() {
 fn the_threads_change_nothing() {
     let databases = Databases::of(&["rps_mini3v"]);
     let formats = ["6", "5", "11", "0"];
-    let of = |threads: &'static str| {
-        let options = ["-evalue", "1", "-num_threads", threads];
-        let case = Case::new("q40.faa", databases.name("rps_mini3v"), &options);
-        let (records, search) = case.read();
-        run_collect(&search, records.database(&case.db), &formats).unwrap()
-    };
-    let one = of("1");
-    assert!(!one.hsps.is_empty());
-    for threads in ["0", "4", "0"] {
-        let other = of(threads);
-        for (report, expected) in other.reports.iter().zip(&one.reports) {
-            assert!(
-                report.bytes == expected.bytes,
-                "{threads} {}",
-                report.outfmt
-            );
+    for query in ["q40.faa", "nq.fna"] {
+        let of = |threads: &'static str| {
+            let options = ["-evalue", "1", "-num_threads", threads];
+            let case = Case::new(query, databases.name("rps_mini3v"), &options);
+            let (records, search) = case.read();
+            run_collect(&search, records.database(&case.db), &formats).unwrap()
+        };
+        let one = of("1");
+        assert!(!one.hsps.is_empty());
+        for threads in ["0", "4", "0"] {
+            let other = of(threads);
+            for (report, expected) in other.reports.iter().zip(&one.reports) {
+                assert!(
+                    report.bytes == expected.bytes,
+                    "{query} {threads} {}",
+                    report.outfmt
+                );
+            }
+            assert_eq!(other.hsps, one.hsps, "{query} {threads}");
+            assert_eq!(other.query_stats, one.query_stats, "{query} {threads}");
         }
-        assert_eq!(other.hsps, one.hsps, "{threads}");
-        assert_eq!(other.query_stats, one.query_stats, "{threads}");
     }
 }
 
-/// Two calls at the same time, and one after a call that failed, give what each gives alone.
+/// Several calls at the same time, and one after a call that failed, give what each gives alone.
 #[test]
 fn the_calls_share_nothing() {
     let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
@@ -501,12 +597,13 @@ fn the_calls_share_nothing() {
             databases.name("rps_mini3v"),
             &["-lcase_masking"],
         ),
+        Case::new("nq.fna", databases.name("rps_mini3v"), options),
     ];
     let call = |case: &Case| {
         let (records, search) = case.read();
         run_collect(&search, records.database(&case.db), &formats).unwrap()
     };
-    let alone = [call(&cases[0]), call(&cases[1])];
+    let alone = cases.each_ref().map(call);
     let same = |ours: &losat::api::Outcome, expected: &losat::api::Outcome| {
         for (report, expected) in ours.reports.iter().zip(&expected.reports) {
             assert!(report.bytes == expected.bytes, "{}", report.outfmt);
@@ -525,8 +622,10 @@ fn the_calls_share_nothing() {
             });
         }
     });
-    Case::new("mask.faa", databases.name("nosuch"), &[]).check_failure("6");
-    same(&call(&cases[0]), &alone[0]);
+    for (query, after) in [("mask.faa", 0), ("nq.fna", 2)] {
+        Case::new(query, databases.name("nosuch"), &[]).check_failure("6");
+        same(&call(&cases[after]), &alone[after]);
+    }
 }
 
 /// Batches of one query each (`BATCH_SIZE=1`) against the whole search under the same variable,
@@ -562,7 +661,14 @@ fn the_batches_child() {
     for db in ["rps_mini", "rps_mini3v"] {
         for options in [&["-lcase_masking"][..], &["-parse_deflines"]] {
             // xoj.faa has query messages.
-            for query in ["mask.faa", "xoj.faa", "q40.faa"] {
+            for query in [
+                "mask.faa",
+                "xoj.faa",
+                "q40.faa",
+                "nedge.fna",
+                "nq.fna",
+                "ps15n.fna",
+            ] {
                 check_batches(&Case::new(query, databases.name(db), options));
             }
         }
@@ -645,16 +751,22 @@ fn check_batches(case: &Case) {
 #[test]
 fn the_side_files_are_the_command_lines() {
     let databases = Databases::of(&["rps_mini"]);
-    let case = Case::new("mask.faa", databases.name("rps_mini"), &[]);
+    for query in ["mask.faa", "ps15n.fna"] {
+        let case = Case::new(query, databases.name("rps_mini"), &["-evalue", "1e-3"]);
+        check_side_files(&case, &databases.0.join("out"));
+    }
+}
+
+/// The files of `run_to_file` and of the command line's `-out` in the directory `directory`.
+fn check_side_files(case: &Case, directory: &Path) {
     let (records, search) = case.read();
     let query = case.query_path();
     let inputs = records.database(&case.db).named(&query, "ignored");
-    let directory = databases.0.join("out");
     let out = directory.join("report");
     let written = |write: &dyn Fn()| {
-        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::create_dir_all(directory).unwrap();
         write();
-        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&directory)
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(directory)
             .unwrap()
             .map(|entry| entry.unwrap())
             .map(|entry| {
@@ -665,7 +777,7 @@ fn the_side_files_are_the_command_lines() {
             })
             .collect();
         files.sort();
-        std::fs::remove_dir_all(&directory).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
         files
     };
     for outfmt in ["13", "14", "6"] {
@@ -681,9 +793,9 @@ fn the_side_files_are_the_command_lines() {
     }
 }
 
-/// A database without frequency ratios is searched without composition-based statistics, with the
-/// command line's warning, once also where a call searches twice; the cut and missing files are its
-/// errors.
+/// A database without frequency ratios: rpsblast searches it without composition-based statistics,
+/// with the command line's warning, once also where a call searches twice, and rpstblastn fails
+/// where the statistics need them. The cut and missing files are the command line's errors.
 #[test]
 fn an_incomplete_database_is_the_command_lines() {
     let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
@@ -693,17 +805,34 @@ fn an_incomplete_database_is_the_command_lines() {
     assert!(warning.contains("no freq ratios"), "{warning}");
     case.check_formats(&["0", "6 qseqid nident", "8", "5", "6"]);
 
-    let case = Case::new("mask.faa", databases.name("rps_mini3v"), &[]);
+    let case = Case::new("nq.fna", databases.name("rps_mini"), &[]);
+    let refused = case.check_failure("6");
+    assert!(refused.to_string().contains(".freq"), "{refused}");
+    // The failing format leaves what it wrote; so does each of several.
+    case.check_formats(&["0", "5", "11", "7"]);
+    Case::new(
+        "nq.fna",
+        databases.name("rps_mini"),
+        &["-comp_based_stats", "0"],
+    )
+    .check_formats(&["0", "8", "6"]);
+
+    let cases =
+        ["mask.faa", "nq.fna"].map(|query| Case::new(query, databases.name("rps_mini3v"), &[]));
     for file in ["rps_mini3v.01.loo", "rps_mini3v.01.rps"] {
         let path = databases.0.join(file);
         let whole = std::fs::read(&path).unwrap();
         std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
-        case.check_failure("6");
+        for case in &cases {
+            case.check_failure("6");
+        }
         std::fs::write(&path, whole).unwrap();
     }
     databases.remove("rps_mini3v.01.rps");
-    case.check_failure("6");
-    Case::new("mask.faa", databases.name("nosuch"), &[]).check_failure("6");
+    for case in &cases {
+        case.check_failure("6");
+        Case::new(case.query, databases.name("nosuch"), &[]).check_failure("6");
+    }
 }
 
 /// `-logfile` takes the messages and the error of the run, as on the command line; the call's
@@ -757,12 +886,13 @@ fn the_calls_of_a_session_are_one_shot_calls() {
     let masked = &["-lcase_masking"][..];
     let mini = Case::new("mask.faa", databases.name("rps_mini"), masked);
     let volumes = Case::new("mask.faa", databases.name("rps_mini3v"), masked);
-    let listed = Case::new(
-        "../../db_search/delta/q_serpin.faa",
-        tests("db_search/idlist/dt_sqff"),
-        &["-evalue", "1e-10"],
-    );
-    for case in [&mini, &volumes, &listed] {
+    let translated = Case::new("ps15n.fna", databases.name("rps_mini"), masked);
+    let translated_volumes = Case::new("nq.fna", databases.name("rps_mini3v"), masked);
+    let listed = id_list_cases();
+    for case in [&mini, &volumes, &translated, &translated_volumes]
+        .into_iter()
+        .chain(&listed)
+    {
         let mut session = case.session();
         for formats in [
             &["0", COLUMNS, "5", "11"][..],
@@ -778,6 +908,10 @@ fn the_calls_of_a_session_are_one_shot_calls() {
     // The profile files are looked at again by each call.
     let mut session = mini.session();
     mini.check_session(&mut session, &["6", "8"]);
+    // An error leaves the session usable.
+    check_session_without(&volumes, &databases, "rps_mini3v.01.rps");
+    check_session_without(&translated_volumes, &databases, "rps_mini3v.01.rps");
+    check_session_without(&translated, &databases, "rps_mini.freq");
     databases.remove("rps_mini.freq");
     for _ in 0..2 {
         let warning = mini.check_session(&mut session, &["6", "8"]);
@@ -789,14 +923,26 @@ fn the_calls_of_a_session_are_one_shot_calls() {
         assert_eq!(warning.matches("no freq ratios").count(), 1, "{warning}");
     }
 
-    // An error leaves the session usable.
-    let mut session = volumes.session();
-    let file = databases.0.join("rps_mini3v.01.rps");
+    for query in ["mask.faa", "nq.fna"] {
+        let missing = Case::new(query, databases.name("nosuch"), &[]);
+        let search = missing.read().1;
+        let mut diagnostics = Vec::new();
+        let error = open_session(&search, &missing.db, &mut diagnostics).unwrap_err();
+        let alone = missing.check_failure("6");
+        assert_eq!(error.to_string(), alone.to_string());
+    }
+}
+
+/// The calls of a session of `case` while the file `file` of its database is away fail as the
+/// one-shot call does, and the call after its return runs.
+fn check_session_without(case: &Case, databases: &Databases, file: &str) {
+    let mut session = case.session();
+    let file = databases.0.join(file);
     let bytes = std::fs::read(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
     for _ in 0..2 {
-        let (records, search) = volumes.read();
-        let inputs = records.database(&volumes.db);
+        let (records, search) = case.read();
+        let inputs = records.database(&case.db);
         let alone = run_collect_written(&search, inputs, &["6"]).err().unwrap();
         let failed = session.run_collect_written(records.queries(), &["6"]);
         let failed = failed.err().unwrap();
@@ -805,14 +951,7 @@ fn the_calls_of_a_session_are_one_shot_calls() {
         assert!(failed.reports[0].bytes == alone.reports[0].bytes);
     }
     std::fs::write(&file, bytes).unwrap();
-    volumes.check_session(&mut session, &["6"]);
-
-    let missing = Case::new("mask.faa", databases.name("nosuch"), &[]);
-    let search = missing.read().1;
-    let mut diagnostics = Vec::new();
-    let error = open_session(&search, &missing.db, &mut diagnostics).unwrap_err();
-    let alone = missing.check_failure("6");
-    assert_eq!(error.to_string(), alone.to_string());
+    case.check_session(&mut session, &["6"]);
 }
 
 /// What the program does not take fails with the command line's words, or the library's own where
@@ -820,15 +959,23 @@ fn the_calls_of_a_session_are_one_shot_calls() {
 #[test]
 fn the_inputs_and_options_of_other_programs_are_refused() {
     let databases = Databases::of(&["rps_mini"]);
-    let case = Case::new("mask.faa", databases.name("rps_mini"), &[]);
+    for query in ["mask.faa", "ps15n.fna"] {
+        check_refusals(query, &databases.name("rps_mini"));
+    }
+}
+
+/// The refusals of the program of the query `query` against the database `db`.
+fn check_refusals(query: &str, db: &str) {
+    let case = Case::new(query, db.to_string(), &[]);
     let (records, search) = case.read();
-    let query = case.query_path();
+    let query_path = case.query_path();
 
     // Subject records: the program has no `-subject`.
-    let inputs = records.inputs().named(&query, &query);
+    let inputs = records.inputs().named(&query_path, &query_path);
     let error = run_collect(&search, inputs, &["6"]).unwrap_err();
     let cli = command(env!("CARGO_BIN_EXE_losat"))
-        .args([case.program.name(), "-query", &query, "-subject", &query])
+        .args([case.program.name(), "-query", &query_path])
+        .args(["-subject", &query_path])
         .args(["-outfmt", "6"])
         .output()
         .unwrap();
@@ -845,7 +992,7 @@ fn the_inputs_and_options_of_other_programs_are_refused() {
         &["-matrix", "PAM30"],
         &["-in_pssm", "x"],
     ] {
-        let case = Case::new("mask.faa", databases.name("rps_mini"), options);
+        let case = Case::new(query, db.to_string(), options);
         let error = validate(case.program, options).unwrap_err();
         let text = String::from_utf8(case.cli("6", &[]).stderr).unwrap();
         assert_eq!(
@@ -857,7 +1004,7 @@ fn the_inputs_and_options_of_other_programs_are_refused() {
     }
 
     // The library's own refusals.
-    let file = Path::new(&query);
+    let file = Path::new(&query_path);
     for inputs in [
         Inputs::pssm_database(file, &case.db),
         Inputs::msa_database(file, &case.db),
@@ -902,6 +1049,18 @@ fn the_subject_index_is_the_oid() {
     assert_eq!(range, [(2, b"CDD:103".to_vec())]);
     assert!(whole.contains(&range[0]), "{whole:?}");
 
+    // rpstblastn, whose formatter cuts before the range is asked (NCBI's
+    // `db.rpstbn.3v.fo3.mts1.c1.7`).
+    let subjects = |db: &str, options: &[&str]| {
+        let records = Case::new("n103.fna", databases.name(db), options).records(&["6"]);
+        let ids = records.iter();
+        ids.map(|hsp| (hsp.s_idx, hsp.subject_id.as_bytes().to_vec()))
+            .collect::<Vec<_>>()
+    };
+    let range = subjects("fo3rps3v", &["-max_target_seqs", "1"]);
+    assert_eq!(range, [(2, b"CDD:103".to_vec())]);
+    assert!(subjects("rps_mini3v", &[]).contains(&range[0]));
+
     let error = Case::new("q649.faa", databases.name("fo3rps3v"), &["-evalue", "10"])
         .check_failure("6")
         .to_string();
@@ -915,8 +1074,13 @@ fn the_subject_index_is_the_oid() {
 #[test]
 fn the_subject_rows_are_the_description_table() {
     let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
-    for db in ["rps_mini", "rps_mini3v"] {
-        let case = Case::new("q40.faa", databases.name(db), &["-evalue", "0.01"]);
+    for (query, db) in [
+        ("q40.faa", "rps_mini"),
+        ("q40.faa", "rps_mini3v"),
+        ("nq.fna", "rps_mini"),
+        ("nq.fna", "rps_mini3v"),
+    ] {
+        let case = Case::new(query, databases.name(db), &["-evalue", "0.01"]);
         let (records, search) = case.read();
         let inputs = records.database(&case.db).subject_rows(true);
         let outcome = run_collect(&search, inputs, &["6"]).unwrap();

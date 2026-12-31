@@ -58,7 +58,7 @@ fn groups_follow_the_hit_list_sizes() {
 
 // No NCBI counterpart: the command line writes one format per run.
 #[test]
-fn rpsblast_searches_its_two_identity_counts_apart() {
+fn the_rps_programs_search_their_two_identity_counts_apart() {
     let groups = |program, options: &[&str], formats: &[&str]| {
         let command = validate(program, options)
             .unwrap()
@@ -106,6 +106,30 @@ fn rpsblast_searches_its_two_identity_counts_apart() {
         vec![vec![0, 2], vec![1, 3]]
     );
     assert_eq!(groups(Program::Blastp, &[], &mixed), all(&mixed));
+    // rpstblastn's search counts again for a custom table too, and the archive and the organism
+    // report, whose lists the formatter does not cut, have searches of their own.
+    let again = [
+        "0",
+        "5",
+        "6",
+        "6 qseqid",
+        "7 delim=, std",
+        "10",
+        "13",
+        "16",
+        "20",
+    ];
+    assert_eq!(groups(Program::Rpstblastn, &[], &again), all(&again));
+    let kept = ["8", "9", "12"];
+    assert_eq!(groups(Program::Rpstblastn, &[], &kept), all(&kept));
+    assert_eq!(
+        groups(
+            Program::Rpstblastn,
+            &[],
+            &["6 qseqid", "8", "0", "11", "18", "9"]
+        ),
+        vec![vec![0, 2], vec![1, 5], vec![3], vec![4]]
+    );
     // After the split by the hit list sizes, which puts the tables first.
     assert_eq!(
         groups(

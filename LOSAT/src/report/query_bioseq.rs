@@ -1819,9 +1819,9 @@ fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bo
 
 /// Whether `program`'s rows of a reported sequence whose Bioseq the scope finds as a query read
 /// that query's letters (`FoundBioseq::letters`, line RG item X7-2b: BLASTP's, with psiblast's,
-/// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`; BLASTN's,
-/// `blastn::pairwise::found_rows_into` and its SAM's `blastn::sam::add_blastn_sam`), so its
-/// reports write the query's Bioseq ([`FoundWriters::writes_found`]).
+/// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`), so its reports
+/// write the query's Bioseq ([`FoundWriters::writes_found`]). BLASTN's and TBLASTX's reports write
+/// each sequence as itself and ask no find.
 fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
     matches!(
@@ -5903,7 +5903,7 @@ impl ScopeDatabase<'_, '_> {
     ) -> Result<(Served, Option<u32>), crate::seqdb::SeqDbError> {
         let served = self.served(id, loads);
         // LOSAT's own lookups (`other_holder`, `indexed`) read what NCBI's loader does not: their
-        // notes of a UTF8String read are no post of NCBI's (as at `database_may_hold`).
+        // notes of a UTF8String read are no post of NCBI's (a question of LOSAT's own).
         for lookup in [self.lookup, self.indexed].into_iter().flatten() {
             let _ = lookup.take_utf8();
         }

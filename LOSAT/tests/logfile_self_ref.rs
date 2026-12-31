@@ -2627,7 +2627,7 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
     // Repeat filtering (`-filtering_db h4` with `h4.nsd` absent) runs (exit status 0, no
     // `-logfile`): a regression test of an intermediate head of line WQA D41 that stopped here
     // (exit status only). That the repeat search opens no id index of the filter database is the
-    // test `the_repeat_search_reads_titles_without_the_seqid_lookup` of
+    // test `titles_are_read_without_the_seqid_lookup` of
     // `blastn/blast_engine/database_tests.rs`, and its bytes against NCBI's with a half pair named
     // by `-logfile` are the row `n5-filt-halfpair-nsd` of
     // `id_isam_logfile_rows_equal_ncbi_or_are_refused`.

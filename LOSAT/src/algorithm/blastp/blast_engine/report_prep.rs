@@ -2033,7 +2033,7 @@ pub(super) fn prefetch_reported_subjects(
         );
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `db_subject::RunLoads`)
+    // `db_subject::HitLoads::reaches`)
     // A report whose load ends the run ends NCBI's application there: no batch after it is
     // prefetched or read one by one, so a stop of a later batch's prefetch is never reached
     // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at that
@@ -2715,7 +2715,7 @@ fn held_title_end(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-// `db_subject::RunLoads`)
+// `db_subject::HitLoads::reaches`)
 /// LOSAT's held refusal of a read of the batch of the first query `refused_batch`
 /// (`held_title_end`), where the run of a format of the call reaches that batch: before any byte,
 /// as a refusal of the reads of the call's first batch (`CallTitles::titles`). The run of an
@@ -4981,7 +4981,7 @@ fn check_answer_reports(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-// `db_subject::RunLoads`)
+// `db_subject::HitLoads::reaches`)
 /// LOSAT's refusal of the listed titles `titles` that the reports `reported_lists` read as
 /// `title_reads`, as NCBI's run reads each subject (`shared::RunReads` of the answer's walk and
 /// batches, the one form of TBLASTN's, TBLASTX's, BLASTP's and psiblast's checks; line RG-XT item

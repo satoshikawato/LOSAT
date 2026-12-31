@@ -12124,7 +12124,7 @@ impl CallScopes {
 /// of a batch's reports with the batch's range) is one binary search, not a test per report of
 /// the range (line PAUD PRE-FOUNDIN: a self-search, whose batches find their own queries among
 /// the subjects, tested each subject against every report of its batch). The one record of the
-/// found subjects in the loads: made from `CallReads::found` (`HitLoads::after_in`) and renamed
+/// found subjects in the loads: made from `CallReads::found` (`HitLoads::after`) and renamed
 /// with the keys (`HitLoads::renamed`) by [`FoundSubjects::new`] alone. 16 bytes a pair, at most
 /// the pairs of `CallReads::found` (whose hash set holds 17 bytes a pair and its free slots);
 /// empty, with nothing allocated, where no reported subject is found.

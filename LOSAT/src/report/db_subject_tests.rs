@@ -13154,10 +13154,10 @@ fn a_throw_before_the_first_holder_of_a_scope_keeps_no_holder_unwritten() {
 }
 
 /// The reports `reports` (each a batch and its rows' subjects and identities) of A and B
-/// ([`walk_of_a_and_b_in`]) in a table where a row without identities reads its subject's
+/// ([`walk_of_a_and_b`]) in a table where a row without identities reads its subject's
 /// length alone (`slen`, `RunThrow::bioseq_rows`: [`ScopeWalk::light`]): the call's walks
 /// (`HitLoads::walk_call`, with the scopes' records) where `watched` is `None`, else its one
-/// walk that records the own loads of the subjects `watched` (`HitLoads::after_in`).
+/// walk that records the own loads of the subjects `watched` (`HitLoads::after`).
 fn walk_rows_of_a_and_b(
     reports: &[(usize, &[(usize, usize)])],
     watched: Option<&[usize]>,
@@ -13835,7 +13835,7 @@ fn batch_reports(batches: &[Option<usize>], one_by_one: &[bool]) -> Vec<(ReportR
         .collect()
 }
 
-/// Where the walks of `HitLoads::after_in` and `HitLoads::unordered` prefetch (the report, and
+/// Where the walks of `HitLoads::after` and `HitLoads::unordered` prefetch (the report, and
 /// the reports of its prefetch set), the run ended from report `ended` on: with the old rescan
 /// (`same_batch_oracle`, `take_while`) and with `batch_end`.
 fn prefetch_points(

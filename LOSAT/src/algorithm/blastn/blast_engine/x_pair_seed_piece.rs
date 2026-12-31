@@ -29,9 +29,12 @@
 //! many pieces whatever the subject, the query or the density of the seeds (and arenas only for
 //! as many pieces as it had at once: a piece takes
 //! the slot of one every partition has folded before a slot no piece has used, `Sched::take`, as
-//! the strips stage takes a new buffer only when it has none to give back); the strip the
+//! the strips stage takes a new buffer only when it has none to give back). A strip takes a slot
+//! while fewer than `PIECES_PER_THREAD` for each participant in the stage at that time are taken
+//! (`Here`; stages that run beside each other share the pool's threads, and each could take the
+//! pieces of all of them); the strip the
 //! slowest partition is in (the lowest strip a partition has not folded all of) alone may take
-//! the last `RESERVED` slots, so that it can always go on (no wait for a piece
+//! any free slot, the last `RESERVED` ones too, so that it can always go on (no wait for a piece
 //! nobody frees). A participant makes a strip's pieces one after another while the pool has a
 //! slot a piece gave back for the next one, and parks the rest of the strip when it has none, so
 //! that a helper never waits holding a strip half-scanned (it can leave a stalled stage at any
@@ -71,9 +74,9 @@ pub(super) fn seeds() -> Option<usize> {
 pub(super) const PIECE_SEEDS: usize = 16_384;
 /// The seeds of a block of a piece (a partition's seeds of a piece are a chain of blocks).
 const BLOCK: usize = 64;
-/// The pieces of a stage per thread of the stage (the pool of arenas).
+/// The pieces of a stage per participant in it (the pool of arenas has them for every thread).
 pub(super) const PIECES_PER_THREAD: usize = 3;
-/// The slots of the pool only the strip the slowest partition is in may take.
+/// The slots of the pool beyond those: only the strip the slowest partition is in may take them.
 pub(super) const RESERVED: usize = 2;
 /// No block (the end of a chain, or a partition without a block yet).
 const NONE: u16 = u16::MAX;
@@ -666,9 +669,9 @@ struct Sched {
 }
 
 impl Sched {
-    /// The free slots of a pool of `slots_n`.
-    fn avail(&self, slots_n: usize) -> usize {
-        self.free.len() + slots_n - self.fresh as usize
+    /// The slots taken: those of the pieces not every partition has folded.
+    fn taken(&self) -> usize {
+        self.fresh as usize - self.free.len()
     }
 
     /// A free slot: one given back (the last one first), else the next one no piece has used, so
@@ -679,6 +682,22 @@ impl Sched {
             self.fresh += 1;
             self.fresh - 1
         })
+    }
+}
+
+/// No NCBI counterpart (scheduling only): a participant counted in its stage while this lives.
+struct Here<'a>(&'a AtomicUsize);
+
+impl<'a> Here<'a> {
+    fn enter(here: &'a AtomicUsize) -> Self {
+        here.fetch_add(1, Ordering::Relaxed);
+        Here(here)
+    }
+}
+
+impl Drop for Here<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -752,10 +771,10 @@ where
         fresh: 0,
         cursor: 0,
     });
-    // (hints read without the lock: the parked strips, the free slots, the slots given back, the
+    // (hints read without the lock: the parked strips, the slots taken, the slots given back, the
     // next strip)
     let parked_n = AtomicUsize::new(0);
-    let free_n = AtomicUsize::new(slots_n);
+    let taken_n = AtomicUsize::new(0);
     let given_n = AtomicUsize::new(0);
     let cursor_hint = AtomicUsize::new(0);
     let low_parked = AtomicUsize::new(usize::MAX);
@@ -771,6 +790,10 @@ where
     let produced = AtomicU64::new(0);
     let failed = AtomicBool::new(false);
     let left = AtomicUsize::new(0);
+    // the participants in the stage now, and whether a strip may take a slot with `taken` of them
+    // taken (at most `slots_n - RESERVED` are then, since a stage has a seat per thread)
+    let here = AtomicUsize::new(0);
+    let room = |taken: usize| taken < PIECES_PER_THREAD * here.load(Ordering::Relaxed);
     let runs = AtomicU64::new(0);
     let away = AtomicU64::new(0);
     let table: [u16; DIAGHASH_NUM_BUCKETS] = std::array::from_fn(|b| (b % parts) as u16);
@@ -803,7 +826,7 @@ where
                     s.free
                         .extend((from..to).map(|k| piece_slots.at(i, k).load(Ordering::Relaxed)));
                 }
-                free_n.store(s.avail(slots_n), Ordering::Relaxed);
+                taken_n.store(s.taken(), Ordering::Relaxed);
                 given_n.store(s.free.len(), Ordering::Relaxed);
             }
         }
@@ -823,7 +846,7 @@ where
         if given_n.load(Ordering::Relaxed) == 0 {
             slowest();
         }
-        if free_n.load(Ordering::Relaxed) <= RESERVED {
+        if !room(taken_n.load(Ordering::Relaxed)) {
             slowest();
             // (the strip it would take: the lowest parked one, else the next one)
             let next = if parked_n.load(Ordering::Relaxed) > 0 {
@@ -831,9 +854,8 @@ where
             } else {
                 cursor_hint.load(Ordering::Relaxed)
             };
-            if free_n.load(Ordering::Relaxed) <= RESERVED
-                && (next != low || free_n.load(Ordering::Relaxed) == 0)
-            {
+            let taken = taken_n.load(Ordering::Relaxed);
+            if !room(taken) && (next != low || taken >= slots_n) {
                 return false;
             }
         }
@@ -850,13 +872,12 @@ where
                 None if s.cursor < n && s.cursor < low + ahead => (None, s.cursor),
                 None => return false,
             };
-            let avail = s.avail(slots_n);
-            let may = avail > RESERVED || (strip == low && avail > 0);
-            if !may {
+            let taken = s.taken();
+            if !(room(taken) || (strip == low && taken < slots_n)) {
                 return false;
             }
             let slot = s.take();
-            free_n.store(s.avail(slots_n), Ordering::Relaxed);
+            taken_n.store(s.taken(), Ordering::Relaxed);
             given_n.store(s.free.len(), Ordering::Relaxed);
             let (from, k) = match at {
                 Some(at) => {
@@ -897,7 +918,7 @@ where
                 debug_assert!(next.is_none());
                 let mut s = lock(&sched);
                 s.free.push(slot);
-                free_n.store(s.avail(slots_n), Ordering::Relaxed);
+                taken_n.store(s.taken(), Ordering::Relaxed);
                 given_n.store(s.free.len(), Ordering::Relaxed);
                 st.published.load(Ordering::Relaxed)
             } else {
@@ -919,14 +940,13 @@ where
             // test above); a slot no piece has used only at a turn's first piece, so that the
             // stage's arenas grow as they did with one piece per turn; else the strip is parked,
             // so that no participant waits holding it
-            if given_n.load(Ordering::Relaxed) == 0 || free_n.load(Ordering::Relaxed) <= RESERVED {
+            if given_n.load(Ordering::Relaxed) == 0 || !room(taken_n.load(Ordering::Relaxed)) {
                 slowest();
             }
             let mut s = lock(&sched);
-            let avail = s.avail(slots_n);
-            if !s.free.is_empty() && (avail > RESERVED || strip == low) {
+            if !s.free.is_empty() && (room(s.taken()) || strip == low) {
                 slot = s.take();
-                free_n.store(s.avail(slots_n), Ordering::Relaxed);
+                taken_n.store(s.taken(), Ordering::Relaxed);
                 given_n.store(s.free.len(), Ordering::Relaxed);
                 (from, k) = (Some(next), k_end);
                 continue;
@@ -950,6 +970,7 @@ where
             return (0, 0, 0);
         }
         let _in_stage = InStage::enter();
+        let _here = Here::enter(&here);
         let mut failing = Failing {
             failed: &failed,
             done: false,
@@ -1167,6 +1188,20 @@ where
         stats.ungapped_ns += st.out.ungapped_ns;
         stats.ungapped_calls += st.out.ungapped_calls;
     }
+    // (the participant that saw every partition past the last strip gave every piece back)
+    debug_assert_eq!(freed.load(Ordering::Relaxed), pack(n, 0));
+    debug_assert_eq!(lock(&sched).taken(), 0);
+    scratch.arenas = pool
+        .into_iter()
+        .map(|a| a.0 .0.into_inner().links)
+        .collect();
+    // The pieces are read: a scratch of the batch's free list goes back without their seeds
+    // (`StageScratch`), so they go before the merge, which holds the most hits of the stage.
+    if helpers.is_none() {
+        scratch.store = store;
+    } else {
+        drop(store);
+    }
     merge(
         hash,
         hits,
@@ -1179,21 +1214,7 @@ where
     if let Some(t0) = t_merge {
         stats.merge_ns = t0.elapsed().as_nanos() as u64;
     }
-    // (the participant that saw every partition past the last strip gave every piece back)
-    debug_assert_eq!(freed.load(Ordering::Relaxed), pack(n, 0));
-    debug_assert_eq!(
-        sched
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .avail(slots_n),
-        slots_n
-    );
     scratch.parts = states;
-    scratch.arenas = pool
-        .into_iter()
-        .map(|a| a.0 .0.into_inner().links)
-        .collect();
-    scratch.store = store;
     stats
 }
 

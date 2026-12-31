@@ -5801,10 +5801,13 @@ Scheduling (each value computed by one thread with the original function; order 
     keeps those of its largest piece, and a partition's seeds after its first block lie in pages of seeds of its own,
     which the hardware prefetches of the fold do not leave (equal lanes, one per partition, touched a page of every
     lane a partition had a seed in, whatever its seeds: megablast Sakai x MG1655 `-db` at 16 threads, peak 1.3 MiB
-    over the strips'); the arenas are a pool of 3 T + 2 (T threads), the last two
-    for the strip the slowest partition is in alone, and a piece takes the slot of a piece every partition has folded
+    over the strips'); the arenas are a pool of 3 T + 2 (T threads); a strip takes one
+    while fewer than 3 for each participant in the stage at that time are taken (with `LOSAT_X_BNUNITS` several stages run
+    beside each other on the pool's threads, and each held up to 3 T + 2), the strip the slowest partition is in any free one,
+    and a piece takes the slot of a piece every partition has folded
     before a slot no piece has used (as the strips take a new buffer only when none can be given back). The pool's
-    seeds and positions are two buffers kept in the subject scratch, each slot a region of them, each allocated once
+    seeds and positions are two buffers kept in the subject scratch (with `LOSAT_X_BNUNITS` freed when the pieces are
+    folded, before the merge), each slot a region of them, each allocated once
     with a capacity above glibc's ceiling of the mmap threshold (`x_mapped::x_unthresholded_capacity`) and not
     initialized: glibc maps them, their free leaves the threshold as it is, and only the pages of the blocks pieces
     wrote are resident (an arena allocated by itself, 266-328 KiB, was mapped and its free raised the threshold to its

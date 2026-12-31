@@ -30,8 +30,8 @@ mod short_btd_support;
 use crate::support::manifest::{frozen_stderr, frozen_stdout, manifest_row, row_run, ManifestRow};
 use crate::support::temp::{empty_home, expected_losat_bytes, InLosatWords};
 use crate::support::{
-    self, crate_dir, losat, makeblastdb, mejo_database, scratch, unique_dir, LosatCommand, Reach,
-    TempPath,
+    self, crate_dir, losat, makeblastdb, mejo_database, scratch, test_file, unique_dir,
+    LosatCommand, Reach, TempPath,
 };
 use short_btd_support::expected_short_btd;
 
@@ -860,7 +860,7 @@ fn a_database_title_outside_the_printable_range_is_written_in_blocks_as_in_one_s
 fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_blocks_on() {
     let engine = crate_dir();
     let manifest =
-        std::fs::read_to_string(engine.join("tests/db_search_manifest/blastp.tchar.tsv")).unwrap();
+        std::fs::read_to_string(test_file("db_search_manifest/blastp.tchar.tsv")).unwrap();
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -871,7 +871,7 @@ fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_b
         column("extra_args"),
         column("outfmt"),
     );
-    let frozen = engine.join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     let mut rows = 0;
     for line in lines {
         let cells: Vec<&str> = line.split('\t').collect();
@@ -974,8 +974,7 @@ fn a_database_name_outside_us_ascii_is_written_by_the_blocks_as_by_the_search_of
 // must write the bytes that NCBI froze, standard error included, at one and four threads.
 #[test]
 fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
-    let manifest =
-        std::fs::read_to_string(crate_dir().join("tests/db_search_manifest/blastp.tsv")).unwrap();
+    let manifest = std::fs::read_to_string(test_file("db_search_manifest/blastp.tsv")).unwrap();
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -986,7 +985,7 @@ fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
         column("extra_args"),
         column("outfmt"),
     );
-    let frozen = crate_dir().join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     let mut rows = 0;
     for line in lines.filter(|line| line.starts_with("db.sa.bpqb.")) {
         let cells: Vec<&str> = line.split('\t').collect();
@@ -1060,11 +1059,10 @@ fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
 #[test]
 fn the_frozen_rows_of_a_database_length_of_0_are_written_by_blocks() {
     let root = crate_dir();
-    let frozen = root.join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     let mut rows = 0;
     for manifest in ["blastp.tsv", "psiblast.tsv"] {
-        let text =
-            std::fs::read_to_string(root.join("tests/db_search_manifest").join(manifest)).unwrap();
+        let text = std::fs::read_to_string(test_file("db_search_manifest").join(manifest)).unwrap();
         let mut lines = text.lines().filter(|line| !line.starts_with('#'));
         let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
         let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -1257,12 +1255,11 @@ fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others
 // pool.
 #[test]
 fn taxonomy_names_for_outfmt_15_and_16_keep_the_bytes_and_the_refusals() {
-    let manifest_dir = crate_dir();
-    let query = manifest_dir.join("tests/db_search/bpqb_q.faa");
-    let db = manifest_dir.join("tests/db_search/paja_taxid");
+    let query = test_file("db_search/bpqb_q.faa");
+    let db = test_file("db_search/paja_taxid");
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let extra = ["-max_target_seqs", "2", "-max_hsps", "1", "-evalue", "0.1"];
-    let taxdb = |variant: &str| manifest_dir.join("tests/seqdb").join(variant);
+    let taxdb = |variant: &str| test_file("seqdb").join(variant);
     // The same queries without BDT62609.1, the one query that hits BDT63547.1 (taxid 9606), so that
     // no subject with hits carries 9606.
     let dir = scratch("losat-bpqblockxml2-tax");
@@ -1422,8 +1419,7 @@ fn queries_of_an_unsearched_batch_are_written_by_the_block_that_holds_them() {
 // as ASN.1 binary in blocks and out of them.
 #[test]
 fn the_archive_of_two_or_more_batches_is_written_by_blocks_as_by_the_search_of_all_queries() {
-    let engine = crate_dir();
-    let frozen = engine.join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     // Relative to LOSAT/ (the helper runs there): the archive writes the `-db` name as typed.
     let query = PathBuf::from("tests/db_search/bpqb_q.faa");
     let database = PathBuf::from("tests/db_search/paja");
@@ -1582,7 +1578,7 @@ fn test_dir(tag: &str) -> TempPath {
 }
 
 fn paja() -> (PathBuf, PathBuf) {
-    let root = crate_dir().join("tests/db_search");
+    let root = test_file("db_search");
     (root.join("bpqb_q.faa"), root.join("paja"))
 }
 
@@ -1672,9 +1668,8 @@ fn outfmt_13_and_14_with_subject_hold_a_report_across_blocks() {
 // files.
 #[test]
 fn outfmt_13_and_14_with_taxids_and_a_taxonomy_database_keep_the_files_and_messages() {
-    let manifest_dir = crate_dir();
-    let query = manifest_dir.join("tests/db_search/bpqb_q.faa");
-    let db = manifest_dir.join("tests/db_search/paja_taxid");
+    let query = test_file("db_search/bpqb_q.faa");
+    let db = test_file("db_search/paja_taxid");
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let dir = test_dir("taxdb");
     // (taxonomy database variant, whether the search of all queries completes, whether it writes
@@ -1694,7 +1689,7 @@ fn outfmt_13_and_14_with_taxids_and_a_taxonomy_database_keep_the_files_and_messa
                 let completes = completes && !cut;
                 let what = format!("outfmt {spec}, taxdb {variant:?}, threads {threads}");
                 let blastdb = variant
-                    .map(|variant| manifest_dir.join("tests/seqdb").join(variant))
+                    .map(|variant| test_file("seqdb").join(variant))
                     .map(|path| path.to_str().unwrap().to_string());
                 let mut vars: Vec<(&str, &str)> = vec![BLOCK_80];
                 if let Some(path) = &blastdb {
@@ -1910,7 +1905,7 @@ fn a_side_file_that_cannot_be_written_stops_the_blocks_where_it_stops_the_search
 // run writes the files, which are compared with the reference's, in one search.
 #[test]
 fn outfmt_13_and_14_without_hits_and_without_queries_are_unchanged() {
-    let root = crate_dir().join("tests/db_search");
+    let root = test_file("db_search");
     let (_, db) = paja();
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let dir = test_dir("nohit");
@@ -1948,8 +1943,7 @@ fn outfmt_13_and_14_without_hits_and_without_queries_are_unchanged() {
 // are written serially, so the thread count does not reach the files).
 #[test]
 fn the_frozen_ncbi_rows_of_outfmt_13_and_14_are_written_by_two_blocks() {
-    let manifest =
-        std::fs::read_to_string(crate_dir().join("tests/db_search_manifest/blastp.tsv")).unwrap();
+    let manifest = std::fs::read_to_string(test_file("db_search_manifest/blastp.tsv")).unwrap();
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -1960,7 +1954,7 @@ fn the_frozen_ncbi_rows_of_outfmt_13_and_14_are_written_by_two_blocks() {
         column("extra_args"),
         column("outfmt"),
     );
-    let frozen = crate_dir().join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     let dir = test_dir("frozen");
     let mut rows = 0;
     for line in lines.filter(|line| line.starts_with("db.sa.bpqb.")) {
@@ -2715,9 +2709,10 @@ fn a_hit_whose_id_finds_another_record_has_its_line_or_no_row() {
 fn a_block_writes_an_empty_handle_of_a_sequence_that_another_block_wrote_with_its_record() {
     let mut row = manifest_row("blastp.sortjoin.tsv", "db.sortjoin.blastp.e.b1.15");
     row.query = "tests/db_search/ids/psort_qk.faa".to_owned();
-    let ncbi =
-        std::fs::read(crate_dir().join("tests/fixtures/blastp_query_blocks/psort_e.qk.b1.15.out"))
-            .expect("read NCBI's stdout");
+    let ncbi = std::fs::read(test_file(
+        "fixtures/blastp_query_blocks/psort_e.qk.b1.15.out",
+    ))
+    .expect("read NCBI's stdout");
     for threads in THREADS {
         let (rc, stdout, stderr) = row_run(&row, threads as usize, &[("LOSAT_X_BPQBLOCK", "1")]);
         assert_eq!(rc, Some(0), "threads {threads}");

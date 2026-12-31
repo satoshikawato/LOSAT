@@ -1523,8 +1523,7 @@ fn each_hit_of_blast_xml_looks_its_own_subject_up() {
 // alone reads the subject (`SubjectFetch::WithIdentities`), a throwing subject whose rows have
 // no identities reads nothing (its rows print the 0 of `x_ResetFields` and the run goes on);
 // the run ends at the first throwing subject with a row of identities, and nothing after it
-// loads, in that report, a later one, or one that a later call makes apart
-// (`RunLoads::loads`).
+// loads, in that report or a later one.
 #[test]
 fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
     let throws = || {
@@ -1581,44 +1580,16 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
     );
     assert_eq!(every.load(1), HitLoad::Throws);
     assert_eq!(every.load(3), HitLoad::Unread);
-    // The reports made apart, one call each, carry the end of the run.
-    let run = RunLoads::new(nident);
-    let [first, second] = reports();
-    let first = run.loads(
-        (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-        [first],
-        subject,
-        |_, entry| [5, 0, 7][entry],
-    );
-    assert!(!run.ended());
-    assert_eq!(first.load(1), HitLoad::Unread);
-    let second = run.loads(
-        (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-        [second],
-        subject,
-        |_, entry| [2, 4][entry],
-    );
-    assert!(run.ended());
-    assert_eq!(second.load(3), HitLoad::Throws);
-    let later = run.loads(
-        (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-        [(true, vec![Some(0), Some(2)])],
-        subject,
-        |_, _| 9,
-    );
-    assert_eq!(later.load(0), HitLoad::Unread);
-    assert_eq!(later.load(2), HitLoad::Unread);
+    assert!(loads.run_ended() && every.run_ended());
     // A run without a throw's answer loads every subject and never ends.
-    let none = RunLoads::new(None);
-    assert!(none
-        .loads(
-            (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-            reports(),
-            subject,
-            identities
-        )
-        .loaded(3));
-    assert!(!none.ended());
+    let none = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        None,
+        reports(),
+        subject,
+        identities,
+    );
+    assert!(none.loaded(3) && !none.run_ended());
 }
 
 // Review 3 of line DBID pfoff-3, N1 (probe `R/pfoff/p3/fix4`, `probe_n1.py`): a report whose load
@@ -1704,24 +1675,8 @@ fn the_run_reaches_no_report_after_the_one_that_ends_it() {
         none,
     );
     assert!(last.reaches(1) && !last.reaches(2));
-    // The reports made apart, one call each: a call after the end reaches none of its reports.
-    let run = RunLoads::new(every(AfterThrow::EndsRun));
-    let first = run.loads(
-        (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-        [(true, vec![Some(0), Some(1)])],
-        subject,
-        none,
-    );
-    assert!(first.reaches(0) && !first.reaches(1));
-    let later = run.loads(
-        (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-        [(true, vec![Some(2)])],
-        subject,
-        none,
-    );
-    assert!(!later.reaches(0));
     // The keys renamed keep the reports reached.
-    assert!(!later.renamed(Some).reaches(0));
+    assert!(!ended.renamed(Some).reaches(2));
 }
 
 // Line RG-XT item X7-2h-U12 (review RVU12A F1, the form of line RG-XT unit U10's batch reach): the
@@ -4405,9 +4360,9 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             false,
             None,
         );
-        let run = RunLoads::new(Some(RunThrow::every_row(after)));
-        let loads = run.loads(
-            (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
+        let loads = HitLoads::of(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(after)),
             [(true, ReportKeys::Pairwise(reads))],
             |key| parsed.get(key),
             |_, _| 0,
@@ -4422,7 +4377,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
                 .map(|exception| (exception, parsed[s_idx as usize].alignment_id_is_local()))
         })
         .map(|(at, _)| at);
-        assert_eq!(run.ended(), writer_end.is_some());
+        assert_eq!(loads.run_ended(), writer_end.is_some());
         // The report after it runs where the run did not end there.
         assert_eq!(loads.reaches(1), writer_end.is_none());
         for (position, &s_idx) in aligned.iter().enumerate() {
@@ -4737,23 +4692,6 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
         ),
         [L, T, U, U, U, U]
     );
-    // A later call's reports read nothing after the end (`RunLoads`).
-    let calls = RunLoads::new(run(AfterThrow::SkipsAlignment { html: false }));
-    let first = calls.loads(
-        (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-        [report(true, &[3, 4], every, every)],
-        subject,
-        none,
-    );
-    assert_eq!(first.load(3), HitLoad::Throws);
-    assert!(calls.ended());
-    let later = calls.loads(
-        (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-        [report(true, &[5], every, every)],
-        subject,
-        none,
-    );
-    assert_eq!(later.load(5), HitLoad::Unread);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
@@ -5009,16 +4947,17 @@ fn a_pairwise_report_neither_loads_nor_throws_a_found_subject() {
         // The scope finds 0: its hit (with the copy 3) is passed over, 1 loads, 2 throws (and
         // ends the run at its alignment with outfmt 1 to 4; outfmt 0 ends only at a first
         // alignment that throws, which 0's no longer is).
-        let run = RunLoads::new(Some(RunThrow::every_row(after)));
-        let loads = run.loads(
-            (
-                LoadsBefore::none(),
-                [(0, 0)].into_iter().collect(),
-                NO_HOLDER_LINES,
-            ),
+        let call = CallReads {
+            found: [(0, 0)].into_iter().collect(),
+            ..CallReads::default()
+        };
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(after)),
             [(true, report(vec![vec![0, 3], vec![1], vec![2]]))],
             subject,
             |_, _| 0,
+            (&call, NO_HOLDER_LINES),
         );
         assert_ne!(loads.load(0), HitLoad::Throws, "{after:?}");
         assert!(!loads.loaded(0), "{after:?}");
@@ -5026,17 +4965,17 @@ fn a_pairwise_report_neither_loads_nor_throws_a_found_subject() {
         assert_eq!(loads.described_line(0), None, "{after:?}");
         assert!(loads.loaded(1), "{after:?}");
         assert_eq!(loads.load(2), HitLoad::Throws, "{after:?}");
-        assert_eq!(run.ended(), ends, "{after:?}");
+        assert_eq!(loads.run_ended(), ends, "{after:?}");
         // Unfound, 0 throws at its description line and its alignment (outfmt 0 ends there).
-        let run = RunLoads::new(Some(RunThrow::every_row(after)));
-        let loads = run.loads(
-            (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
+        let loads = HitLoads::of(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(after)),
             [(true, report(vec![vec![0, 3], vec![1], vec![2]]))],
             subject,
             |_, _| 0,
         );
         assert_eq!(loads.load(0), HitLoad::Throws, "{after:?}");
-        assert!(run.ended(), "{after:?}");
+        assert!(loads.run_ended(), "{after:?}");
     }
 }
 
@@ -5085,15 +5024,15 @@ fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subje
     let cases: [(usize, &[usize]); 4] = [(1, &[1, 0]), (0, &[1, 0]), (0, &[0]), (1, &[0])];
     for (found, unfound_hits) in cases {
         let unfound = 1 - found;
-        let run = RunLoads::new(Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
-            html: false,
-        })));
-        let loads = run.loads(
-            (
-                LoadsBefore::none(),
-                [(found, 0)].into_iter().collect(),
-                NO_HOLDER_LINES,
-            ),
+        let call = CallReads {
+            found: [(found, 0)].into_iter().collect(),
+            ..CallReads::default()
+        };
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
+                html: false,
+            })),
             (0..2).map(|batch| {
                 let hits = if batch == found {
                     found_hits
@@ -5104,6 +5043,7 @@ fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subje
             }),
             subject,
             |_, _| 0,
+            (&call, NO_HOLDER_LINES),
         );
         let case = format!("found in report {found}, unfound report's hits {unfound_hits:?}");
         // The call's answer keeps the unfound report's throw.
@@ -5125,21 +5065,22 @@ fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subje
             assert!(call || loads.thrown_in(report, key).is_none(), "{case}");
         }
         // The run ends at the unfound report's first alignment where that is subject 0's.
-        assert_eq!(run.ended(), unfound_hits[0] == 0, "{case}");
+        assert_eq!(loads.run_ended(), unfound_hits[0] == 0, "{case}");
     }
     // Where the throw ends the report (`EndsReport`, outfmt 15 and 16): the unfound report's, not
     // the found one's.
-    let run = RunLoads::new(Some(RunThrow::every_row(AfterThrow::EndsReport)));
     let entries = |batch: usize| (read(batch), ReportKeys::Entries(vec![Some(0)]));
-    let loads = run.loads(
-        (
-            LoadsBefore::none(),
-            [(1, 0)].into_iter().collect(),
-            NO_HOLDER_LINES,
-        ),
+    let call = CallReads {
+        found: [(1, 0)].into_iter().collect(),
+        ..CallReads::default()
+    };
+    let loads = HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::EndsReport)),
         [entries(0), entries(1)],
         subject,
         |_, _| 0,
+        (&call, NO_HOLDER_LINES),
     );
     assert!(loads.stops_report(0));
     assert!(loads.stops_report_in(0, 0));
@@ -6112,39 +6053,6 @@ fn a_failed_lookup_is_held_by_the_loader_for_the_run_and_by_the_scope_for_its_ba
                 kept[key]
             ));
         }
-    }
-    // A walk of a run's reports one at a time (`RunLoads`) keeps both places across its calls.
-    for (after, held) in [(AfterThrow::WritesRow, T), (AfterThrow::WritesHit, scope)] {
-        let run = RunLoads::new(FormatThrow::Writes(RunThrow::every_row(after)));
-        let first = run.loads(
-            (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-            [report(0, &[0, 1])],
-            subject,
-            none,
-        );
-        assert!(first.loaded(0) && first.loaded(1));
-        let next = run.loads(
-            (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-            [report(4, &[2, 3])],
-            subject,
-            none,
-        );
-        check(
-            &format!("RunLoads, next call {after:?}"),
-            &[next.load(2), next.load(3)],
-            &[exact, held],
-        );
-        let same = run.loads(
-            (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
-            [report(4, &[1]), report(4, &[3])],
-            subject,
-            none,
-        );
-        check(
-            &format!("RunLoads, same batch {after:?}"),
-            &[same.load(3)],
-            &[scope],
-        );
     }
     let differ = differ.into_inner();
     assert!(differ.is_empty(), "{}", differ.join("\n"));
@@ -11283,8 +11191,7 @@ fn a_note_with_duplicate_subject_handles_answers_each_and_marks_asked() {
 
 // Line RG item X7-2a-2 (with line DBID hr2dl's `HolderLines`): a subject that the scope of its
 // batch finds as a query (`CallReads::found`) is neither loaded nor described from a database
-// holder, so the walk (`HitLoads::of_call` and `RunLoads::loads`) never reads its holder's lines
-// from the database.
+// holder, so the walk (`HitLoads::of_call`) never reads its holder's lines from the database.
 #[test]
 fn a_found_subject_does_not_read_its_holders_lines() {
     let refseq = |accession: &str| {
@@ -11351,24 +11258,22 @@ fn a_found_subject_does_not_read_its_holders_lines() {
             assert!(loads.loaded(2));
         }
     }
-    // `RunLoads::loads`: passes both `found` and `holders`; found skips `holders` in both bulk
-    // prefetch and one-by-one entries.
-    for (one_by_one, answer) in [
-        (false, pairwise),
-        (true, Some(RunThrow::every_row(AfterThrow::WritesRow))),
-    ] {
-        holder_reads.set(0);
-        let run = RunLoads::new(answer);
-        let found: std::collections::HashSet<(usize, usize)> = [(0, 2)].into_iter().collect();
-        let loads = run.loads(
-            (LoadsBefore::none(), found, &lines_of),
-            [(one_by_one, ReportKeys::Entries(vec![Some(2)]))],
-            parsed,
-            |_, _| 0,
-        );
-        assert_eq!(holder_reads.get(), 0, "one_by_one={one_by_one}");
-        assert!(!loads.loaded(2), "one_by_one={one_by_one}");
-    }
+    // Loaded one by one: found skips `holders` too.
+    holder_reads.set(0);
+    let call = CallReads {
+        found: [(0, 2)].into_iter().collect(),
+        ..CallReads::default()
+    };
+    let loads = HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesRow)),
+        [(true, ReportKeys::Entries(vec![Some(2)]))],
+        parsed,
+        |_, _| 0,
+        (&call, &lines_of),
+    );
+    assert_eq!(holder_reads.get(), 0);
+    assert!(!loads.loaded(2));
 }
 
 // Line DBID hr2w2 R3 (F1 memory recovery): a single-round program whose `ResetScopeHistory`
@@ -13294,18 +13199,17 @@ fn walk_rows_of_a_and_b(
             parsed,
             identities,
             (&CallReads::default(), NO_HOLDER_LINES),
-            (false, true),
+            false,
         )
         .0;
     };
-    HitLoads::after_in(
-        &std::cell::Cell::new(false),
+    HitLoads::after(
         &mut ScopeWalk::new(LoadsBefore::none(), Some(false)),
         (run.into(), &CallReads::default(), NO_HOLDER_LINES),
         &reads,
         parsed,
         identities,
-        Some(watched.iter().copied().collect()),
+        watched.iter().copied().collect(),
     )
 }
 
@@ -13406,14 +13310,13 @@ fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
     // Each held report is made at the next report's arrival, in that report's scope.
     let reports: [(usize, &[usize]); 5] =
         [(0, &[1, 0]), (0, &[]), (1, &[0]), (1, &[1, 0]), (1, &[])];
-    let first = HitLoads::after_in(
-        &std::cell::Cell::new(false),
+    let first = HitLoads::after(
         &mut ScopeWalk::new(LoadsBefore::none(), Some(false)),
         (run.into(), &held, NO_HOLDER_LINES),
         &reads(&reports),
         parsed,
         |_, _| 0,
-        Some(Default::default()),
+        Default::default(),
     );
     assert_eq!(first.scoped.unsure.iter().copied().collect::<Vec<_>>(), [0]);
     let (loads, _) = HitLoads::walk_call(
@@ -13423,7 +13326,7 @@ fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
         parsed,
         |_, _| 0,
         (&held, NO_HOLDER_LINES),
-        (false, true),
+        false,
     );
     assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
     let thrown: Vec<_> = loads
@@ -13455,7 +13358,7 @@ fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
         parsed,
         |_, _| 0,
         (&held, NO_HOLDER_LINES),
-        (false, true),
+        false,
     )
     .0;
     assert!(one.scoped.split && one.scoped.unsure.is_empty());
@@ -13570,33 +13473,27 @@ fn a_scopes_answers_differ_from_the_calls_record_where_its_scopes_differ() {
 /// The walk of reports `reports` (one by one, of the query batch and the keys given) of the
 /// subjects A (`gb|AA000001.1|`, sequence 0) and B (`gb|BB000001.1|`, sequence 1, with A's id on
 /// its second line), in a run that keeps one scope where `keeps_scope`.
-/// The walk of the reports `reports` (batch, keys) of A and B, with the scopes' records
-/// (`HitLoads::of_noted`'s), or the call's alone where `call_only` (`RunLoads::loads`' form).
-fn walk_of_a_and_b_in(
-    reports: &[(usize, &[usize])],
-    keeps_scope: bool,
-    call_only: bool,
-) -> HitLoads {
-    walk_of_a_and_b_by(reports, (keeps_scope, call_only), &CallReads::default())
+fn walk_of_a_and_b(reports: &[(usize, &[usize])], keeps_scope: bool) -> HitLoads {
+    walk_of_a_and_b_by(reports, keeps_scope, &CallReads::default())
 }
 
-/// [`walk_of_a_and_b_in`] of the call `call` (a held one: `CallReads::held`).
+/// [`walk_of_a_and_b`] of the call `call` (a held one: `CallReads::held`).
 fn walk_of_a_and_b_by(
     reports: &[(usize, &[usize])],
-    (keeps_scope, call_only): (bool, bool),
+    keeps_scope: bool,
     call: &CallReads,
 ) -> HitLoads {
     let a = sequence(vec![gb("AA000001", 1)], 0);
     let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
         .in_database(DbSequence::of_unrestricted(1));
-    walk_of_subjects(&[a, b], reports, (keeps_scope, call_only), call)
+    walk_of_subjects(&[a, b], reports, keeps_scope, call)
 }
 
 /// [`walk_of_a_and_b_by`] of the subjects `subjects` (the keys of `reports` index them).
 fn walk_of_subjects(
     subjects: &[ParsedSubject],
     reports: &[(usize, &[usize])],
-    (keeps_scope, call_only): (bool, bool),
+    keeps_scope: bool,
     call: &CallReads,
 ) -> HitLoads {
     let parsed = |key: usize| subjects.get(key);
@@ -13620,14 +13517,9 @@ fn walk_of_subjects(
         parsed,
         |_, _| 0,
         (call, NO_HOLDER_LINES),
-        (false, !call_only),
+        false,
     )
     .0
-}
-
-/// [`walk_of_a_and_b_in`] with the scopes' records.
-fn walk_of_a_and_b(reports: &[(usize, &[usize])], keeps_scope: bool) -> HitLoads {
-    walk_of_a_and_b_in(reports, keeps_scope, false)
 }
 
 /// Whether every answer of the scope of each report of `reports` is the call's ([`HitLoads`]'s
@@ -13683,12 +13575,6 @@ fn a_walk_of_two_batches_keeps_a_record_of_each_scope() {
     // B is its own in each scope.
     assert_eq!(loads.load_in(0, 1), HitLoad::Loaded);
     assert_eq!(loads.load_in(1, 1), HitLoad::Loaded);
-    // A walk without the scopes' records (`RunLoads::loads`, review rv1 N2) keeps the call's alone.
-    let call = walk_of_a_and_b_in(&[(0, &[1, 0]), (1, &[0])], false, true);
-    assert!(!call.scoped.split && call.scoped.entries.is_empty());
-    assert_eq!(call.scoped.scopes.capacity(), 0);
-    assert_eq!(call.load(0), loads.load(0));
-    assert!(scopes_answer_as_the_call(&call, 2, &[0, 1]));
 }
 
 // Line DBID hlb step 2d-1 (D-2d-1): a held report (`CallReads::held`, psiblast's XML2 and JSON)
@@ -13712,7 +13598,7 @@ fn held_call(epilog_in_scope: bool) -> CallReads {
 
 /// [`walk_of_a_and_b_by`] of a held call whose epilog makes the last report in a scope of its own.
 fn held_walk_of_a_and_b(reports: &[(usize, &[usize])]) -> HitLoads {
-    walk_of_a_and_b_by(reports, (false, false), &held_call(false))
+    walk_of_a_and_b_by(reports, false, &held_call(false))
 }
 
 /// [`walk_of_subjects`] of H, S and T ([`placed_subjects`]) in a held call whose epilog makes the
@@ -13723,7 +13609,7 @@ fn walk_of_h_s_t(reports: &[(usize, &[usize])], held: bool) -> HitLoads {
     } else {
         CallReads::default()
     };
-    walk_of_subjects(&placed_subjects(), reports, (false, false), &call)
+    walk_of_subjects(&placed_subjects(), reports, false, &call)
 }
 
 /// Whether the answer `load` gives the record of `holder`.
@@ -13823,7 +13709,7 @@ fn a_held_report_is_of_the_scope_of_its_making_q21() {
 #[test]
 fn a_held_call_of_one_batch_splits_only_at_an_epilog_of_its_own_scope() {
     let reports: [(usize, &[usize]); 2] = [(0, &[0, 1]), (0, &[1, 0])];
-    let kept = walk_of_a_and_b_by(&reports, (false, false), &held_call(true));
+    let kept = walk_of_a_and_b_by(&reports, false, &held_call(true));
     assert!(!kept.scoped.split && kept.scoped.entries.is_empty());
     assert_eq!(kept.scoped.scopes.capacity(), 0);
     assert_eq!((kept.scope_of(0), kept.scope_of(1)), (0, 0));

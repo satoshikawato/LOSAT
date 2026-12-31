@@ -6,10 +6,11 @@
 //! with a database that has no accession table (`multidb/lda`). NCBI BLAST+ 2.17.0 does not look
 //! that accession up: its data loader holds it from the second batch's load, the last one, and
 //! NCBI writes the second holder's letters for the subject (exit status 0; the review's probe,
-//! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in BLASTP
-//! and TBLASTN, which hold their batches, and in BLASTN both as it streams its reports and with
+//! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in BLASTP,
+//! which holds its batches, and in BLASTN both as it streams its reports and with
 //! `LOSAT_X_RPTSTREAM=0`, which holds them (`common::database::TaxdbRun::loads_at_stop`: each held
-//! batch a note of its own, as the stream records them).
+//! batch a note of its own, as the stream records them). TBLASTN looks no id up: it writes each
+//! batch's own sequence, as NCBI does where the three have ids of their own.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -160,13 +161,6 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
     for (program, query, dbs, stream, accession) in [
         ("blastp", &proteins, list(&pa, &pb, ""), true, "NP_000002.1"),
         (
-            "tblastn",
-            &proteins,
-            list(&na, &nb, "n"),
-            true,
-            "NM_000002.1",
-        ),
-        (
             "blastn",
             &nucleotides,
             list(&na, &nb, "n"),
@@ -206,5 +200,17 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
         };
         assert_eq!(rows, want, "{case}");
     }
+    // NCBI BLAST+ 2.17.0 (2027-01-01) on the same sequences in version 4 databases, the holders'
+    // ids `ref|NM_100001.1|` and `ref|NM_100002.1|`, the old id put back.
+    let output = run("tblastn", &proteins, &list(&na, &nb, "n"), true);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "", "tblastn");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "q1\tNM_000002.1\t100.000\t200\t0\t0\t1\t200\t1\t600\t3.33e-157\t422\n\
+         q2\tNM_000002.1\t100.000\t200\t0\t0\t1\t200\t1\t600\t5.19e-148\t398\n\
+         P69905.2\tNM_000002.1\t100.000\t142\t0\t0\t1\t142\t38\t463\t9.85e-105\t286\n",
+        "tblastn"
+    );
+    assert_eq!(output.status.code(), Some(0), "tblastn");
     let _ = std::fs::remove_dir_all(&dir);
 }

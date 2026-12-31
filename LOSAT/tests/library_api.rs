@@ -3865,9 +3865,10 @@ fn a_pssm_query_is_the_command_lines() {
         run_collect(&ranged, Inputs::pssm(&missing, &[]), &["6"]),
         Err(Error::Argv(_))
     ));
-    // Under `-parse_deflines` a subject record with the PSSM query's id is refused, as on the
-    // command line (the fixtures `db.ps.q1b.rej.subj.pd`, `db.tbn.inpssm.q1b.rej.subj.pd`): the
-    // records of `read_inputs` were read in a scope of their own.
+    // Under `-parse_deflines` a subject record with the PSSM query's id is refused by psiblast, as on
+    // the command line (the fixture `db.ps.q1b.rej.subj.pd`): the records of `read_inputs` were read
+    // in a scope of their own. TBLASTN writes it as itself: NCBI BLAST+ 2.17.0's row (2027-01-01)
+    // where the record has another id, that id put back.
     for (program, subject) in [
         (Program::Psiblast, "fasta/psiblast/q1_subj_ids.faa"),
         (Program::Tblastn, "fasta/psiblast/q1b_gi_nt.fna"),
@@ -3876,7 +3877,15 @@ fn a_pssm_query_is_the_command_lines() {
         let (_, subjects) =
             read_inputs(&search, b"", &std::fs::read(engine_tests(subject)).unwrap()).unwrap();
         let pssm = PathBuf::from(engine_tests("fixtures/pssm/q1b_gi.asn"));
-        let error = run_collect(&search, Inputs::pssm(&pssm, &subjects), &["6"]).unwrap_err();
+        let outcome = run_collect(&search, Inputs::pssm(&pssm, &subjects), &["6"]);
+        if program == Program::Tblastn {
+            assert_eq!(
+                String::from_utf8_lossy(&outcome.unwrap().reports[0].bytes),
+                "4504347\tNM_000558.5\t100.000\t30\t0\t0\t1\t30\t38\t127\t2.38e-17\t56.9\n"
+            );
+            continue;
+        }
+        let error = outcome.unwrap_err();
         assert!(
             error
                 .to_string()

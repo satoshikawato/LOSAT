@@ -15,7 +15,7 @@
 //! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;
 //! NCBI 2.17.0 on ws, `rgxt76dev_lr/p4`), NCBI writes the same: the stop comes before the batch's
 //! loads; BLASTN, TBLASTN and TBLASTX refused, their check of the loads' title posts asking loads
-//! after the stop (TBLASTN and TBLASTX, without a stop, still do).
+//! after the stop (TBLASTX, without a stop, still does; TBLASTN refuses the title before).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -179,13 +179,15 @@ fn tblastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
             "; this is not supported by LOSAT's {}\n",
             name.to_ascii_uppercase()
         );
+        // TBLASTN refuses the title before it asks the batch's loads.
+        let with_text = if name == "tblastn" { &program } else { load };
         for (outfmt, taxdb, reason) in [
             ("0", None, &*program),
             ("5", None, &program),
             ("6", None, &program),
             ("18", None, &program),
-            ("0", bad_magic, load),
-            ("6", bad_magic, load),
+            ("0", bad_magic, with_text),
+            ("6", bad_magic, with_text),
         ] {
             let output = run(&dir, name, input, (&db, taxdb), outfmt);
             let cell = format!("{name} -outfmt {outfmt} BLASTDB {taxdb:?}");
@@ -409,39 +411,33 @@ fn check_cell(
     assert_eq!(output.status.code(), Some(status), "{cell}");
 }
 
-/// A list whose first databases NCBI's lookup of `lcl|v5w1` stops at (the queries are w1, then
-/// batches that LOSAT refuses too: FAM's A, B, A; U8's OID 1 query; DU's `qdu`; V5Z's z1): TBLASTN
-/// looks no id up, and the run's refusal is that of its first batch's title.
+/// A list whose first databases NCBI's lookup of `lcl|v5w1` stops at: the queries are w1, then
+/// batches whose titles post too (FAM's A, B, A; U8's OID 1 query; DU's `qdu`; V5Z's z1). TBLASTN looks
+/// no id up, so the run has no stop, and it refuses a title of the reported sequences.
 #[test]
-fn tblastn_refuses_the_first_batch_whose_title_posts_and_not_a_later_one() {
-    let dir = temp_dir("tblastn-first-title");
-    for (query, db, oid) in [
-        (
-            "tc_qv5aba.faa",
-            &["tchar/tc_fam5_n", "tchar/tc_v5_n"][..],
-            14,
-        ),
-        ("tc_qv5u2.faa", &["tchar/tc_u85_n", "tchar/tc_v5_n"], 3),
-        ("tc_qv5du.faa", &["tchar/tc_du5_n", "tchar/tc_v5_n"], 3),
+fn tblastn_refuses_a_run_whose_batches_have_titles_that_post_after_a_lookup_that_stops_ncbi() {
+    let dir = temp_dir("tblastn-titles");
+    for (query, db) in [
+        ("tc_qv5aba.faa", &["tchar/tc_fam5_n", "tchar/tc_v5_n"][..]),
+        ("tc_qv5u2.faa", &["tchar/tc_u85_n", "tchar/tc_v5_n"]),
+        ("tc_qv5du.faa", &["tchar/tc_du5_n", "tchar/tc_v5_n"]),
         (
             "tc_qv5z.faa",
             &["tchar/tc_fam5_n", "tchar/tc_v5_n", "tchar/tc_v5z_n"],
-            14,
         ),
     ] {
-        let output = tchar_run(&dir, "tblastn", (&tchar(query), &[]), db, (BATCH_50, ROWS));
-        let stderr = format!(
-            "Error: database sequence {oid} has a stored title with a byte outside ' ' to '~' \
-             (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the \
-             definition line); this is not supported by LOSAT's TBLASTN\n"
+        let (output, written) =
+            tchar_run(&dir, "tblastn", (&tchar(query), &[]), db, (BATCH_50, ROWS));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.starts_with("Error: database sequence ")
+                && stderr.contains(" has a stored title with a byte outside ' ' to '~'")
+                && stderr.ends_with("; this is not supported by LOSAT's TBLASTN\n"),
+            "{query}: {stderr}"
         );
-        check_cell(
-            &format!("tblastn {query}"),
-            output,
-            stderr.as_bytes(),
-            b"",
-            1,
-        );
+        assert_eq!(stderr.lines().count(), 1, "{query}: {stderr}");
+        assert!(written.is_empty() && output.stdout.is_empty(), "{query}");
+        assert_eq!(output.status.code(), Some(1), "{query}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -603,7 +603,7 @@ fn made_sequences(
         .collect()
 }
 
-/// Old-style indexes of several databases (PD-LOSAT-NCBI-DEFECTS.d, the order of an old-style
+/// Old-style indexes of several databases (PD-LOSAT-NCBI-DEFECTS #2679, the order of an old-style
 /// index): the search with the index has the rows of the search without it, however the names are
 /// typed and whatever their volumes are named. NCBI numbers the index's sequences in the order of the
 /// names typed, takes them for the database's, and loses the hits where the two orders differ. Where

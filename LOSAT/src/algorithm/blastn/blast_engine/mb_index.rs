@@ -596,7 +596,7 @@ impl Loader<'_> {
         }
     }
 
-    // No NCBI counterpart: PD-LOSAT-NCBI-DEFECTS.d, the order of an old-style index.
+    // No NCBI counterpart: PD-LOSAT-NCBI-DEFECTS #2679.
     /// The index volumes of `indexes` (the base of each name with its volumes, in NCBI's order) in
     /// the order of the database's sequences. An old-style index holds no names: the search takes
     /// its sequences, one volume after another, for the database's. So where every base is the

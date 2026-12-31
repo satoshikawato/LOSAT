@@ -1187,7 +1187,7 @@ impl BlastnDatabase {
     }
 
     // No NCBI counterpart: `CIndexedDb_Old` never compares its index with the database
-    // (PD-LOSAT-NCBI-DEFECTS.d, the order of an old-style index).
+    // (PD-LOSAT-NCBI-DEFECTS #2679).
     /// The OIDs in this database of the sequences of the database `name`, one range per volume in
     /// that database's order; `None` where `name` opens no database, or one with a volume that is
     /// not in this database.

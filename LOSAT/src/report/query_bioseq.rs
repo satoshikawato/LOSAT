@@ -577,13 +577,26 @@ impl FoundShown {
         Some((Arc::as_ref(found), own))
     }
 
+    /// Whether the notes have a find or a described line for a report to read: where they have
+    /// none, [`FoundShown::numbered_from`] gives the empty view.
+    fn shows_any(&self) -> bool {
+        let any = |notes: &ScopeNotes| !notes.is_empty() || notes.describes_any();
+        any(&self.notes) || self.run_notes.as_deref().is_some_and(any)
+    }
+
+    /// The notes, with the run's searched query `first` of the call's first, as a call keeps them
+    /// from its prefetch to its reports: none where [`FoundShown::numbered_from`] would give the
+    /// empty view.
+    pub fn kept_from(self, first: usize) -> Option<Box<(Self, usize)>> {
+        self.shows_any().then(|| Box::new((self, first)))
+    }
+
     /// The view of a call whose queries are the run's searched queries from `first`: of these
     /// finds, and of the description lines that write a found query's title
     /// ([`FoundFrom::described_query`], which a run with no find may hold alone).
     pub fn numbered_from(&self, first: usize) -> FoundFrom<'_> {
-        let any = |notes: &ScopeNotes| !notes.is_empty() || notes.describes_any();
         FoundFrom {
-            seen: (any(&self.notes) || self.run_notes.as_deref().is_some_and(any)).then_some(self),
+            seen: self.shows_any().then_some(self),
             first,
             end: usize::MAX,
             scope: crate::blastinput::query_batch::QueryScopeSpan::Batch,

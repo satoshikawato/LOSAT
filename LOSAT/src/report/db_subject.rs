@@ -11345,11 +11345,22 @@ impl From<FormatThrow> for FormatAnswer {
 /// alike, has one answer: the one walk of the ordinary path. A call with no format has the answer
 /// of a format that reads nothing ([`FormatThrow::Unread`]), so that every call has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FormatAnswers {
-    /// The distinct answers, in the order of their first format; never empty.
+pub struct FormatAnswers(Answers);
+
+/// What `FormatAnswers` holds: a call of one answer (the ordinary one) holds it in place, with no
+/// heap piece, as the results of a `-subject` set hold one each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Answers {
+    One(FormatAnswer),
+    Many(Box<ManyAnswers>),
+}
+
+/// The answers of a call of two or more (`Answers::Many`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ManyAnswers {
+    /// The distinct answers, in the order of their first format; two or more.
     answers: Vec<FormatAnswer>,
-    /// Each format's answer (an index of `answers`), by its position in the call's format list;
-    /// empty where the call has one answer, which is every format's.
+    /// Each format's answer (an index of `answers`), by its position in the call's format list.
     of_format: Vec<usize>,
 }
 
@@ -11360,10 +11371,7 @@ impl FormatAnswers {
 
     /// The call's one answer `answer`, which every format reads.
     pub fn one(answer: FormatThrow) -> Self {
-        FormatAnswers {
-            answers: vec![answer.into()],
-            of_format: Vec::new(),
-        }
+        FormatAnswers(Answers::One(answer.into()))
     }
 
     /// The answers of a call whose formats answer `formats` (each its own, in the call's order),
@@ -11385,29 +11393,31 @@ impl FormatAnswers {
         match answers.len() {
             0 => Self::one(FormatThrow::Unread),
             1 => Self::one(answers[0].throw),
-            _ => FormatAnswers { answers, of_format },
+            _ => FormatAnswers(Answers::Many(Box::new(ManyAnswers { answers, of_format }))),
         }
     }
 
     /// The distinct answers, in the order of their first format (index = answer).
     pub fn answers(&self) -> &[FormatAnswer] {
-        &self.answers
+        match &self.0 {
+            Answers::One(answer) => std::slice::from_ref(answer),
+            Answers::Many(many) => &many.answers,
+        }
     }
 
     /// The call's answer to a lookup that throws, which its held XML2 and JSON report takes to
     /// the next call (`HeldCarry::run`): the answer of the call's first format ([`Self::FIRST`]),
     /// whose batches are the call's.
     pub fn run_throw(&self) -> FormatThrow {
-        self.answers[Self::FIRST].throw
+        self.answers()[Self::FIRST].throw
     }
 
     /// The answer (an index of [`Self::answers`]) of the format at position `format` of the
     /// call's format list.
     pub fn answer_of(&self, format: usize) -> usize {
-        if self.answers.len() == 1 {
-            Self::FIRST
-        } else {
-            self.of_format[format]
+        match &self.0 {
+            Answers::One(_) => Self::FIRST,
+            Answers::Many(many) => many.of_format[format],
         }
     }
 }
@@ -11774,6 +11784,12 @@ struct PrefetchRecord {
 }
 
 impl PrefetchRecord {
+    /// Whether no answer is noted (`PrefetchRecord::default()`).
+    fn is_empty(&self) -> bool {
+        let PrefetchRecord { one, several } = self;
+        one.is_empty() && several.is_empty()
+    }
+
     /// The record's key of the subject `key`, an ordinal id or its rank among a call's subjects
     /// (`HitLoads::renamed`).
     fn key(key: usize) -> u32 {
@@ -11993,6 +12009,36 @@ struct CallScopes {
 }
 
 impl CallScopes {
+    /// Whether this is `CallScopes::default()`'s state (see [`HitLoads::is_resting`]).
+    fn is_resting(&self) -> bool {
+        let CallScopes {
+            current,
+            by_making,
+            unmade,
+            split,
+            entries,
+            scopes,
+            start,
+            own,
+            watched,
+            unsure,
+            keyed,
+            end,
+        } = self;
+        *current == 0
+            && !by_making
+            && *unmade == 0
+            && !split
+            && entries.is_empty()
+            && scopes.is_empty()
+            && *start == 0
+            && own.is_empty()
+            && watched.is_empty()
+            && unsure.is_empty()
+            && keyed.is_empty()
+            && *end == 0
+    }
+
     /// The scope of the report `report`.
     fn scope_of(&self, report: usize) -> u32 {
         let at = self
@@ -12323,6 +12369,12 @@ struct ReadRun {
 }
 
 impl ReportReads {
+    /// Whether no run is noted (`ReportReads::default()`).
+    fn is_resting(&self) -> bool {
+        let ReportReads { first, more } = self;
+        first.is_none() && more.is_empty()
+    }
+
     /// The reads of the walk's `reports`. A report that reads as the one before it costs one
     /// comparison: a call has a report for each of its queries.
     fn of(reports: &[(ReportRead, ReportKeys)]) -> Self {
@@ -12797,6 +12849,80 @@ fn held_hits<'p>(
 }
 
 impl HitLoads {
+    /// Whether the walk is `HitLoads::default()`'s: it noted nothing (a call whose reports read no
+    /// subject's record, a `-subject` set's). The destructuring has no `..`: a new field must be
+    /// told here, or the walk of a call that has it would be taken for the default one.
+    pub fn is_resting(&self) -> bool {
+        let HitLoads {
+            throws,
+            stops_report,
+            shown,
+            placed,
+            unread,
+            made_found,
+            prefetched_only,
+            refused,
+            mixed,
+            reached,
+            ended_lines,
+            ended_at_arrival,
+            made,
+            carried,
+            held_out,
+            prefetched,
+            read_alone,
+            loader_holds,
+            after_shown,
+            held,
+            batch_pass,
+            written,
+            described,
+            rows,
+            reads,
+            writes_shown,
+            keeps_scope,
+            found,
+            found_only,
+            made_reads,
+            domain,
+            section_throws,
+            scoped,
+        } = self;
+        throws.is_empty()
+            && stops_report.is_empty()
+            && shown.is_empty()
+            && placed.is_empty()
+            && unread.is_empty()
+            && made_found.is_empty()
+            && prefetched_only.is_empty()
+            && refused.is_none()
+            && mixed.is_empty()
+            && reached.is_none()
+            && ended_lines.is_none()
+            && !ended_at_arrival
+            && made.is_empty()
+            && carried.is_empty()
+            && held_out.is_empty()
+            && prefetched.is_empty()
+            && read_alone.is_empty()
+            && loader_holds.is_empty()
+            && after_shown.is_empty()
+            && held.is_empty()
+            && batch_pass.is_empty()
+            && written.is_empty()
+            && described.is_empty()
+            && rows.is_empty()
+            && reads.is_resting()
+            && !writes_shown
+            && !keeps_scope
+            && found.is_empty()
+            && found_only.is_empty()
+            && made_reads.is_empty()
+            && domain.is_empty()
+            && section_throws.is_empty()
+            && scoped.is_resting()
+    }
+
     /// The loads of a report whose subjects `thrown` (by key, with the exception) throw where the
     /// report loads them, every other subject loaded: blast_formatter's subjects whose lookup in
     /// the database throws on the id (`blast_formatter::tabular::SubjectSource::load_throws`),

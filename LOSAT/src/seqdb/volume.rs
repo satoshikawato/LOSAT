@@ -333,7 +333,7 @@ impl Volume {
     pub(super) fn has_seqid_index(&self) -> bool {
         ["og", "os", "si", "ni"]
             .iter()
-            .any(|ext| with_extension(&self.base, self.index.seqtype, ext).is_file())
+            .any(|ext| super::alias::exists(&with_extension(&self.base, self.index.seqtype, ext)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101

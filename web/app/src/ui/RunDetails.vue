@@ -115,7 +115,7 @@ const inputs = computed(() => {
       <dl class="details-list" data-testid="run-snapshot">
         <template v-if="run.opened">
           <dt>Opened from</dt>
-          <dd data-testid="run-opened">{{ run.opened.name }}, saved {{ time(run.opened.savedAt) }}</dd>
+          <dd data-testid="run-opened"><span class="as-typed">{{ run.opened.name }}</span>, saved {{ time(run.opened.savedAt) }}</dd>
         </template>
         <dt>Run</dt>
         <dd>
@@ -129,16 +129,16 @@ const inputs = computed(() => {
           <dt>Query file</dt>
           <!-- The option and the file's name as the command row writes them (quoted where a shell needs it: line WQA's D33, R2 L-d). -->
           <dd data-testid="run-query-file">
-            <code>{{ shellWords([snapshot.queryFile.flag, snapshot.queryFile.name]) }}</code> ({{ formatBytes(snapshot.queryFile.size) }})
+            <code class="as-typed">{{ shellWords([snapshot.queryFile.flag, snapshot.queryFile.name]) }}</code> ({{ formatBytes(snapshot.queryFile.size) }})
           </dd>
         </template>
         <template v-for="{ key, role, input, records, readDiff } in searched ? inputs : []" :key="key">
           <dt>{{ role }}</dt>
           <dd :data-testid="`run-input-${key}`">
-            {{ input.name }}: {{ formatCount(records.count) }} {{ records.count === 1 ? 'record' : 'records' }},
+            <span class="as-typed">{{ input.name }}</span>: {{ formatCount(records.count) }} {{ records.count === 1 ? 'record' : 'records' }},
             {{ formatBytes(inputSize(input)) }}{{ key === 'query' ? rangeText(snapshot.supplied?.queryRange, records.count) : '' }}
             <!-- The file of the command is not the user's as given: what it is made of, and which records it leaves out (line WQA's D22, 2026-11-23). -->
-            <template v-if="worthSaying(input.from)"><br /><span :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span></template>
+            <template v-if="worthSaying(input.from)"><br /><span class="as-typed" :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span></template>
             <!-- Reading an assembled input as one file differed from the per-file tables (line WQA's D17). -->
             <template v-if="readDiff !== undefined"><br /><span :data-testid="`run-input-${key}-read-diff`">{{ readDiff }}</span></template>
           </dd>
@@ -146,7 +146,7 @@ const inputs = computed(() => {
         <template v-if="searched && snapshot.database">
           <dt>Database</dt>
           <dd data-testid="run-database">
-            <code>{{ snapshot.database.name }}</code> ({{ snapshot.database.kind }}, {{ formatCount(snapshot.database.fileCount) }}
+            <code class="as-typed">{{ snapshot.database.name }}</code> ({{ snapshot.database.kind }}, {{ formatCount(snapshot.database.fileCount) }}
             {{ snapshot.database.fileCount === 1 ? 'file' : 'files' }}, {{ formatBytes(snapshot.database.totalBytes) }}<template
               v-if="snapshot.database.taxdb || snapshot.database.sqlite"
             >,
@@ -157,7 +157,7 @@ const inputs = computed(() => {
               <br />
               <span class="muted small" data-testid="run-database-filters">
                 Filter lists:
-                {{ snapshot.database.filterFiles.map((f) => `${shellWords([f.flag, f.name])} (${formatBytes(f.size)})`).join(', ') }}
+                <span class="as-typed">{{ snapshot.database.filterFiles.map((f) => `${shellWords([f.flag, f.name])} (${formatBytes(f.size)})`).join(', ') }}</span>
               </span>
             </template>
           </dd>
@@ -165,7 +165,7 @@ const inputs = computed(() => {
         <template v-if="searched && snapshot.filteringDb">
           <dt>Repeats database</dt>
           <dd data-testid="run-filtering-db">
-            <code>{{ snapshot.filteringDb.name }}</code> ({{ formatCount(snapshot.filteringDb.fileCount) }}
+            <code class="as-typed">{{ snapshot.filteringDb.name }}</code> ({{ formatCount(snapshot.filteringDb.fileCount) }}
             {{ snapshot.filteringDb.fileCount === 1 ? 'file' : 'files' }}, {{ formatBytes(snapshot.filteringDb.totalBytes) }}<template
               v-if="snapshot.filteringDb.madeBy !== undefined"
             >, made by run {{ snapshot.filteringDb.madeBy }}</template
@@ -177,14 +177,14 @@ const inputs = computed(() => {
           <!-- The registry file of -conffile (line RG E1w-3b): the name that the argv gives, and the file read under it. -->
           <dt>-conffile</dt>
           <dd>
-            <span data-testid="run-conffile">{{ snapshot.conffile.name }}: {{ snapshot.conffile.fileName }}, {{ formatBytes(snapshot.conffile.size) }}</span>
+            <span class="as-typed" data-testid="run-conffile">{{ snapshot.conffile.name }}: {{ snapshot.conffile.fileName }}, {{ formatBytes(snapshot.conffile.size) }}</span>
           </dd>
         </template>
         <template v-if="snapshot.strategy">
           <!-- The search strategy file of -import_search_strategy, in the same way: the search's options are the file's. -->
           <dt>-import_search_strategy</dt>
           <dd>
-            <span data-testid="run-strategy">{{ snapshot.strategy.name }}: {{ snapshot.strategy.fileName }}, {{ formatBytes(snapshot.strategy.size) }}</span>
+            <span class="as-typed" data-testid="run-strategy">{{ snapshot.strategy.name }}: {{ snapshot.strategy.fileName }}, {{ formatBytes(snapshot.strategy.size) }}</span>
           </dd>
         </template>
         <template v-if="snapshot.dryRun">
@@ -233,7 +233,7 @@ const inputs = computed(() => {
             <template v-else-if="record.windowMasker.origin?.kind === 'made'">
               {{ record.windowMasker.origin.taxid }}: {{ countsFile }} made in {{ run.opened ? 'the browser that ran the search' : 'this browser' }} by run {{ record.windowMasker.origin.made.run }} ({{ countsDate }}),
             </template>
-            <template v-else>{{ record.windowMasker.name }},</template>
+            <template v-else><span class="as-typed">{{ record.windowMasker.name }}</span>,</template>
             {{ formatBytes(record.windowMasker.size) }}
             <template v-if="record.windowMasker.origin?.kind === 'downloaded'"><br /><span class="muted small" data-testid="run-window-masker-url">{{ record.windowMasker.origin.url }}</span></template>
           </dd>
@@ -253,10 +253,10 @@ const inputs = computed(() => {
       <p v-if="ncbiCommand" class="command-line">
         NCBI BLAST+: <code data-testid="run-command-ncbi"><CommandText :words="ncbiCommand" :takes-value="takesValue" /></code>
       </p>
-      <p v-if="inputsNote" class="muted small" data-testid="run-command-inputs">{{ inputsNote }}</p>
+      <p v-if="inputsNote" class="muted small as-typed" data-testid="run-command-inputs">{{ inputsNote }}</p>
       <p v-if="snapshot.database?.blastdbEnv" class="muted small" data-testid="run-database-blastdb">
         {{ ncbiCommand ? 'Run either command' : 'Run it' }} in the folder that holds
-        <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template
+        <template v-if="snapshot.database.folder !== undefined"><code class="as-typed">{{ snapshot.database.folder }}/</code></template
         ><template v-else>the database's folders</template>.
       </p>
       <p v-if="commandCounts" class="muted small" data-testid="run-command-counts">

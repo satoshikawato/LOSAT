@@ -16,7 +16,7 @@
 //! blastn runs are compared without the CL tag of their `@PG` line, which holds the program's
 //! own command line (NCBI's is removed from the frozen bytes, `F/f2/tools/freeze_b3.py`).
 //! The rows of a strategy with a query range (`I.*.qloc.alone`, `.f5`, `.f11`) hold NCBI's run with
-//! that range as `-query_loc` beside the strategy (the note above those rows says why).
+//! that range as `-query_loc` beside the strategy (a note in the table says why).
 //! A row with `{out}` (`O.*.out*`) writes its report to a file of `-out` and compares that file:
 //! whether an error leaves it, and what it holds. A row with `{log}` (`E.*.log`) writes the run's
 //! messages to a file of `-logfile` and compares that file in place of the standard error, which
@@ -692,7 +692,7 @@ fn a_saved_query_range_is_searched_to_its_last_letter() {
         std::fs::write(strategy, with_query_range(file, start, end)).expect("write the strategy")
     };
     // The queries have 480 and 90 letters (blastn), 140 and 45 (blastp, tblastn). BLASTX and
-    // TBLASTX get the two ranges that hold codons; the others are the same code.
+    // TBLASTX get the first two ranges; the code is the same for all.
     for file in [
         "blastn.sub_qloc.ss",
         "blastp.qloc.ss",

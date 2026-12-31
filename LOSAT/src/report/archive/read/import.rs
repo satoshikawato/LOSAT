@@ -1106,8 +1106,8 @@ impl Start {
     /// `ExtractAlgorithmOptions` sets the range again) or the strategy has none. A range without
     /// a start or an end keeps `kEmptyRange`'s bound, which `record_interval` reads as NCBI's
     /// reader does. A range of one letter or of none is refused (NCBI's error at the first query,
-    /// or, for an end at the first letter, a search from the start on): a run saves one where the
-    /// first query ends at the start of its `-query_loc`, or one letter before it, and the range
+    /// or, for an end at the first or second letter, a search from the start on): a run saves one where
+    /// the first query ends at the start of its `-query_loc`, or one letter before it, and the range
     /// that its other queries were searched in is then not in the file.
     fn query_range(
         &self,
@@ -1128,8 +1128,7 @@ impl Start {
         };
         if range.to_open.saturating_sub(start) < 2 {
             return Err(unported(
-                "a search strategy whose saved query range has fewer than two letters, without \
-                 -query_loc,",
+                "a search strategy whose saved query range has fewer than two letters",
                 program,
             ));
         }

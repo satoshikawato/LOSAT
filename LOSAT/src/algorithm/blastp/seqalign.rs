@@ -46,9 +46,21 @@ type HspKey = (u32, u32, u32);
 /// nothing (`EngineCounts::of_call`).
 #[derive(Clone)]
 pub(crate) struct EngineCounts {
-    saved: Vec<(HspKey, (usize, usize))>,
+    /// `None` in most calls: one box, as deltablast holds a result for each query and subject
+    /// (`psi_round_tests::a_subject_result_holds_no_more_than_what_is_its_own`).
+    recounted: Option<Box<Recounted>>,
     /// Every HSP's engine counts are 0: PHI-BLAST's call (`EngineCounts::of_call`).
     uncounted: bool,
+}
+
+/// What the display recount changed (`EngineCounts`).
+#[derive(Clone, Default)]
+struct Recounted {
+    saved: Vec<(HspKey, (usize, usize))>,
+    /// The pairs of a query of the call and a subject (`BlastpHsp::q_idx` and `s_idx` at the
+    /// recount), ascending, whose HSPs' identities changed when they were counted again on another
+    /// record's letters (`note_other`). Empty where the reports show no holder and no found query.
+    others: Vec<(u32, u32)>,
 }
 
 impl EngineCounts {
@@ -66,12 +78,13 @@ impl EngineCounts {
     /// score and the ends only), so `num_ident` stays the 0 of `Blast_HSPNew`'s `calloc`; the
     /// Seq-align writes it as it is (the program is `eBlastTypePhiBlastp`, also for psiblast
     /// `-phi_pattern`, so the psiblast `0` to `-1` does not apply). The reports read 0
-    /// (`6 qseqid sseqid nident` prints 0, and the tables open no alignment for it, so a query
-    /// found by a subject's id is not read; the sorts by identity read none, `hit_sort`), and
-    /// count the shown letters where they open the rows.
+    /// where NCBI does (a table of `nident` alone opens no alignment for it, so a query found by a
+    /// subject's id is not read; the sorts by identity read none, `hit_sort`). A table's row shows
+    /// the count of its letters instead (`TabularSpec::shows_counts`), and the 0 only where that
+    /// count is another record's (`shows_other`, `TabularSpec::keeps_engine_count`).
     pub(crate) fn of_call(phi: bool) -> Self {
         Self {
-            saved: Vec::new(),
+            recounted: None,
             uncounted: phi,
         }
     }
@@ -83,9 +96,29 @@ impl EngineCounts {
         if self.uncounted {
             return;
         }
-        if let Err(index) = self.saved.binary_search_by(|(saved, _)| saved.cmp(&key)) {
-            self.saved.insert(index, (key, counts));
+        let saved = &mut self.recounted.get_or_insert_default().saved;
+        if let Err(index) = saved.binary_search_by(|(saved, _)| saved.cmp(&key)) {
+            saved.insert(index, (key, counts));
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+    /// Notes that the count of identities of the call's query `q_idx` and the subject `s_idx` is one
+    /// of another record's letters and not the hit's own (`recount_shown_identities` with a holder's
+    /// or a found query's letters, in every call, PHI-BLAST's too).
+    pub(crate) fn note_other(&mut self, q_idx: u32, s_idx: u32) {
+        let others = &mut self.recounted.get_or_insert_default().others;
+        if let Err(index) = others.binary_search(&(q_idx, s_idx)) {
+            others.insert(index, (q_idx, s_idx));
+        }
+    }
+
+    /// Whether the identities that the reports show for the call's query `q_idx` and the subject
+    /// `s_idx` are another record's (`note_other`): `TabularSpec::keeps_engine_count`.
+    pub(crate) fn shows_other(&self, q_idx: u32, s_idx: u32) -> bool {
+        self.recounted
+            .as_ref()
+            .is_some_and(|counts| counts.others.binary_search(&(q_idx, s_idx)).is_ok())
     }
 
     /// The engine's counts of the HSP at `key`, if the recount replaced them or the engine counted
@@ -94,10 +127,11 @@ impl EngineCounts {
         if self.uncounted {
             return Some((0, 0));
         }
-        self.saved
+        let saved = &self.recounted.as_ref()?.saved;
+        saved
             .binary_search_by(|(saved, _)| saved.cmp(&key))
             .ok()
-            .map(|index| self.saved[index].1)
+            .map(|index| saved[index].1)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1203

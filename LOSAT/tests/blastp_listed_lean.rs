@@ -104,12 +104,12 @@ fn lean_reports_are_the_records_reports() {
         // for blocks: a case of `BLOCKS` runs in two blocks, a `[TIMING] blastp_total` line each.
         let timing = blastp(&query, &db, threads, &with(TIMING), outfmt);
         assert!(timing.stdout == off.stdout, "{what}: report by default");
-        let searches = timing.lines("[TIMING] blastp_total:");
+        let searches = timing.searches();
         let expected = if base == BLOCKS { 2 } else { 1 };
         assert_eq!(searches, expected, "{what}: {}", timing.stderr);
         assert_eq!(
             titles_held(&timing),
-            vec!["lean"; expected],
+            vec!["lean"; expected as usize],
             "{what}: {}",
             timing.stderr
         );

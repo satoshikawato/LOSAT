@@ -1148,7 +1148,7 @@ test.describe('FakeEngine build', fakeEngineOnly("the FakeEngine's hits lie at k
     await expect(page.getByTestId('fasta-saved')).toHaveCount(0);
   });
 
-  test("the CSV file of the Descriptions has the marked rows in the table's order, and its result where it was asked", async ({ page }) => {
+  test("the CSV file of the Descriptions has the marked rows in the table's order; a description that is not shown is empty there too, and the result where the file was asked says why", async ({ page }) => {
     await openSearch(page);
     await program(page, 'blastn');
     await paste(page, 'query', record('q1 first query', Q.q1));
@@ -1165,8 +1165,14 @@ test.describe('FakeEngine build', fakeEngineOnly("the FakeEngine's hits lie at k
     await page.getByTestId('subject-sort-order').click();
     await expect.poll(ids).toEqual([...before].reverse());
     const file = await downloaded(page, 'subject-download', 'descriptions');
-    await expect.poll(async () => (await markedCells(page)).map((cells) => cells[0])).toEqual([...before].reverse());
-    expect(csvRecords(file.text)).toEqual([CSV_HEADER, ...(await markedCells(page))]);
+    // The FakeEngine shows s3 in no outfmt 0 and makes no text of it.
+    await madeTextTold(page);
+    const cells = await markedCells(page);
+    expect(cells.map((row) => row[0])).toEqual(['', 's1']);
+    expect(csvRecords(file.text)).toEqual([CSV_HEADER, ...cells]);
+    const why = await page.getByTestId('subject-row-2').locator('[data-field="description"]').getAttribute('title');
+    expect(why).toMatch(/^The description and alignments of this subject are not shown: /);
+    await expect(page.getByTestId('section-descriptions').getByTestId('fasta-not-written')).toHaveText(`Description of s3: ${why}`);
     await expect(page.getByTestId('section-descriptions').getByTestId('fasta-saved')).toContainText(`Saved ${file.name}: 2\u00a0sequences`);
     await expect(page.getByTestId('section-alignments').getByTestId('fasta-saved')).toHaveCount(0);
     await expect(page.getByTestId('subject-download')).toBeFocused();

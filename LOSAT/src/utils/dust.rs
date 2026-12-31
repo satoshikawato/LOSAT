@@ -124,18 +124,6 @@ impl DustMasker {
         Self::new(20, 64, 1)
     }
 
-    #[inline]
-    fn convert_iupac_to_ncbi2na(base: u8, rng: &mut NcbiRandom) -> u8 {
-        // NCBI reference (598d8ae6): c++/include/algo/dustmask/symdust.hpp:75-84
-        match base {
-            b'C' | b'c' => 1,
-            b'G' | b'g' => 2,
-            b'T' | b't' | b'U' | b'u' => 3,
-            b'N' | b'n' => (rng.get_rand() & 0x3) as u8,
-            _ => 0,
-        }
-    }
-
     /// `CSymDustMasker::operator()` of `seq`: the masked intervals of the whole sequence, with a
     /// new masker's random numbers (blastn's `Blast_FindDustFilterLoc` makes one masker per query).
     ///
@@ -153,9 +141,9 @@ impl DustMasker {
     /// sequence between runs of `N`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:214-229
-    /// `mask_range_reference` ports this function. The ring-buffer version (was
-    /// LOSAT_X_DUSTRING) runs the same steps and only needs a window of at most `X_RING` (64,
-    /// the largest NCBI window); a larger window uses the reference.
+    /// The port of this function step by step is `mask_range_reference` in `dust_tests.rs`, which
+    /// the tests compare with both forms here. They need a window of at most `X_RING` (64, the
+    /// largest NCBI window), which `DustParams::new` ensures.
     ///
     /// Inlined into each caller with `x_mask_range`, so blastn's `mask_sequence` gets a copy
     /// with `start` 0, `stop` the last position and its own random state. One shared copy for
@@ -175,14 +163,11 @@ impl DustMasker {
         }
         let stop = stop.min(seq.len() - 1);
         let start = start.min(stop);
-        if self.window <= X_RING {
-            if x_dustreg_on() {
-                self.x_mask_range_regs(seq, start, stop, rng)
-            } else {
-                self.x_mask_range(seq, start, stop, rng)
-            }
+        debug_assert!(self.window <= X_RING);
+        if x_dustreg_on() {
+            self.x_mask_range_regs(seq, start, stop, rng)
         } else {
-            self.mask_range_reference(seq, start, stop, rng)
+            self.x_mask_range(seq, start, stop, rng)
         }
     }
 
@@ -190,7 +175,7 @@ impl DustMasker {
     // This is `CSymDustMasker::operator()` with the window in `XTripletWindow` and the base
     // codes from `X_BASE_CODE`. The bases are converted in the same order, so a random
     // number for an `N` is drawn at the same point. It gives the same intervals.
-    // `mask_range_reference` step for step, with the window in `XTripletWindow` and the
+    // `mask_range_reference` (`dust_tests.rs`) step for step, with the window in `XTripletWindow` and the
     // base codes from a table.
     #[inline(always)]
     fn x_mask_range(
@@ -283,90 +268,6 @@ impl DustMasker {
         result
     }
 
-    fn mask_range_reference(
-        &self,
-        seq: &[u8],
-        start: usize,
-        stop: usize,
-        rng: &mut NcbiRandom,
-    ) -> Vec<MaskedInterval> {
-        let mut result = Vec::new();
-        let mut current_start = start;
-
-        while stop > current_start + 2 {
-            // Initialize perfect intervals list for this window
-            let mut perfect_list: VecDeque<PerfectInterval> = VecDeque::new();
-
-            // Create triplet window tracker
-            let mut window = TripletWindow::new(self.window, self.low_k, &self.thresholds);
-
-            // NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:235-249
-            let mut current_triplet = (Self::convert_iupac_to_ncbi2na(seq[current_start], rng)
-                << 2)
-                + Self::convert_iupac_to_ncbi2na(seq[current_start + 1], rng);
-            let mut pos = current_start + 2;
-            let mut done = false;
-
-            while !done && pos <= stop {
-                // Save masked regions from previous window position
-                self.save_masked_regions(
-                    &mut result,
-                    window.start(),
-                    current_start,
-                    &mut perfect_list,
-                );
-
-                // Shift window by adding new triplet
-                let new_triplet =
-                    ((current_triplet << 2) & 0x3F) + Self::convert_iupac_to_ncbi2na(seq[pos], rng);
-                current_triplet = new_triplet;
-                pos += 1;
-
-                if window.shift_window(new_triplet, &mut perfect_list) {
-                    if window.needs_processing() {
-                        window.find_perfect(&mut perfect_list);
-                    }
-                } else {
-                    // Window contains only one triplet value - fast path
-                    while pos <= stop {
-                        self.save_masked_regions(
-                            &mut result,
-                            window.start(),
-                            current_start,
-                            &mut perfect_list,
-                        );
-
-                        let new_triplet = ((current_triplet << 2) & 0x3F)
-                            + Self::convert_iupac_to_ncbi2na(seq[pos], rng);
-                        current_triplet = new_triplet;
-
-                        if window.shift_window(new_triplet, &mut perfect_list) {
-                            done = true;
-                            break;
-                        }
-                        pos += 1;
-                    }
-                }
-            }
-
-            // Append remaining perfect intervals to result
-            let mut wstart = window.start();
-            while !perfect_list.is_empty() {
-                self.save_masked_regions(&mut result, wstart, current_start, &mut perfect_list);
-                wstart += 1;
-            }
-
-            // Move to next segment
-            if window.start() > 0 {
-                current_start += window.start();
-            } else {
-                break;
-            }
-        }
-
-        result
-    }
-
     /// Save masked regions from perfect intervals
     fn save_masked_regions(
         &self,
@@ -420,7 +321,7 @@ impl DustMasker {
 const X_RING: usize = 64;
 
 /// NCBI reference (598d8ae6): c++/include/algo/dustmask/symdust.hpp:75-84
-/// The same mapping as `convert_iupac_to_ncbi2na` in a 256-entry table (it also lists the
+/// The same mapping as `convert_iupac_to_ncbi2na` (`dust_tests.rs`) in a 256-entry table (it also lists the
 /// lower case letters and `U` that function accepts). Entry 4 means that the caller
 /// draws a random number, as NCBI does for `N`.
 /// `convert_iupac_to_ncbi2na` as a table; 4 = draws a random number.
@@ -443,7 +344,7 @@ static X_BASE_CODE: [u8; 256] = {
 /// The same state as NCBI's `triplets` class. Only the container for `triplet_list_`
 /// differs (a fixed ring instead of a `std::deque`). The perfect list `P` is passed to
 /// each method instead of being held by reference.
-/// `TripletWindow` (was LOSAT_X_DUSTRING) with the triplet deque in a
+/// `TripletWindow` (`dust_tests.rs`; was LOSAT_X_DUSTRING) with the triplet deque in a
 /// fixed ring buffer. Deque index `i` (0 = newest, as after `push_front`) is
 /// `ring[(head + i) % X_RING]`; every method below is the `TripletWindow`
 /// method of the same name with only that substitution.
@@ -535,7 +436,7 @@ impl<'a> XTripletWindow<'a> {
     /// NCBI reference (598d8ae6): c++/include/algo/dustmask/symdust.hpp:251-256
     /// The same test. The three conditions are combined without short-circuit, which is
     /// safe because the table is read at a clamped index and that value is then ignored.
-    /// The three tests of `TripletWindow::needs_processing` as one
+    /// The three tests of `TripletWindow::needs_processing` (`dust_tests.rs`) as one
     /// condition (the table is read at a clamped index when the second test
     /// fails, and that read is then ignored).
     #[inline(always)]
@@ -636,7 +537,7 @@ impl<'a> XTripletWindow<'a> {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:123-141,161-163
-    /// The one-pass merge of `TripletWindow::find_perfect` (see there), reading the
+    /// The one-pass merge of `TripletWindow::find_perfect` (see there, `dust_tests.rs`), reading the
     /// triplets from the ring.
     #[inline(never)]
     fn find_perfect(&mut self, perfect_list: &mut VecDeque<PerfectInterval>) {
@@ -700,234 +601,6 @@ impl<'a> XTripletWindow<'a> {
             perfect_list.extend(merged.drain(..));
         }
         self.x_merged = merged;
-    }
-}
-
-/// Triplet window tracker for DUST algorithm
-/// Uses VecDeque to match NCBI BLAST's deque with push_front/pop_back semantics
-// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:40-45
-struct TripletWindow<'a> {
-    triplet_list: VecDeque<u8>,
-    start: usize,
-    stop: usize,
-    max_size: usize,
-    low_k: u8,
-    l: usize,      // suffix start position (L in NCBI code)
-    c_w: [u8; 64], // triplet counts for whole window
-    c_v: [u8; 64], // triplet counts for suffix
-    r_w: u32,      // running sum for whole window
-    r_v: u32,      // running sum for suffix
-    num_diff: u32,
-    thresholds: &'a [u32],
-}
-
-impl<'a> TripletWindow<'a> {
-    fn new(window: usize, low_k: u8, thresholds: &'a [u32]) -> Self {
-        Self {
-            triplet_list: VecDeque::with_capacity(window),
-            start: 0,
-            stop: 0,
-            max_size: window - 2,
-            low_k,
-            l: 0, // suffix start position
-            c_w: [0; 64],
-            c_v: [0; 64],
-            r_w: 0,
-            r_v: 0,
-            num_diff: 0,
-            thresholds,
-        }
-    }
-
-    fn start(&self) -> usize {
-        self.start
-    }
-
-    #[inline]
-    fn add_triplet(sum: &mut u32, counts: &mut [u8; 64], triplet: u8) {
-        let idx = triplet as usize;
-        *sum += counts[idx] as u32;
-        counts[idx] += 1;
-    }
-
-    #[inline]
-    fn rem_triplet(sum: &mut u32, counts: &mut [u8; 64], triplet: u8) {
-        let idx = triplet as usize;
-        counts[idx] -= 1;
-        *sum -= counts[idx] as u32;
-    }
-
-    fn needs_processing(&self) -> bool {
-        let count = self.stop - self.l;
-        if count >= self.triplet_list.len() {
-            return false;
-        }
-        if count >= self.thresholds.len() {
-            return false;
-        }
-        10 * self.r_w > self.thresholds[count]
-    }
-
-    fn shift_window(&mut self, triplet: u8, perfect_list: &mut VecDeque<PerfectInterval>) -> bool {
-        if self.triplet_list.len() >= self.max_size {
-            if self.num_diff <= 1 {
-                return self.shift_high(triplet, perfect_list);
-            }
-
-            // Remove oldest triplet from back (NCBI: pop_back)
-            let old_triplet = self.triplet_list.pop_back().unwrap();
-            Self::rem_triplet(&mut self.r_w, &mut self.c_w, old_triplet);
-            if self.c_w[old_triplet as usize] == 0 {
-                self.num_diff -= 1;
-            }
-
-            if self.l == self.start {
-                self.l += 1;
-                Self::rem_triplet(&mut self.r_v, &mut self.c_v, old_triplet);
-            }
-
-            self.start += 1;
-        }
-
-        // Add new triplet at front (NCBI: push_front)
-        self.triplet_list.push_front(triplet);
-        if self.c_w[triplet as usize] == 0 {
-            self.num_diff += 1;
-        }
-        Self::add_triplet(&mut self.r_w, &mut self.c_w, triplet);
-        Self::add_triplet(&mut self.r_v, &mut self.c_v, triplet);
-
-        // Update suffix start if triplet count exceeds low_k
-        // Compute the deque offset of suffix start L from `triplet_list_` length and `start_`.
-        // With push_front/pop_back, index 0 is newest, back() is oldest
-        // So off maps position L to deque index near the back
-        if self.c_v[triplet as usize] > self.low_k {
-            let mut off = self.triplet_list.len() - (self.l - self.start) - 1;
-            loop {
-                let t = self.triplet_list[off];
-                Self::rem_triplet(&mut self.r_v, &mut self.c_v, t);
-                self.l += 1;
-                if t == triplet {
-                    break;
-                }
-                if off == 0 {
-                    break;
-                }
-                off -= 1;
-            }
-        }
-
-        self.stop += 1;
-
-        if self.triplet_list.len() >= self.max_size && self.num_diff <= 1 {
-            perfect_list.clear();
-            perfect_list.push_front(PerfectInterval::new(self.start, self.stop + 1, 0, 0));
-            return false;
-        }
-
-        true
-    }
-
-    fn shift_high(&mut self, triplet: u8, perfect_list: &mut VecDeque<PerfectInterval>) -> bool {
-        // Remove oldest triplet from back (NCBI: pop_back)
-        let old_triplet = self.triplet_list.pop_back().unwrap();
-        Self::rem_triplet(&mut self.r_w, &mut self.c_w, old_triplet);
-        if self.c_w[old_triplet as usize] == 0 {
-            self.num_diff -= 1;
-        }
-        self.start += 1;
-
-        // Add new triplet at front (NCBI: push_front)
-        self.triplet_list.push_front(triplet);
-        if self.c_w[triplet as usize] == 0 {
-            self.num_diff += 1;
-        }
-        Self::add_triplet(&mut self.r_w, &mut self.c_w, triplet);
-        self.stop += 1;
-
-        if self.num_diff <= 1 {
-            perfect_list.push_front(PerfectInterval::new(self.start, self.stop + 1, 0, 0));
-            return false;
-        }
-
-        true
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:123-166
-    // Same walk over the triplets with the same tests and the same integer updates. Only
-    // the list update differs: NCBI inserts into a `std::list`; here the old list and the
-    // new elements are merged into a new vector in the order the inserts would give. The
-    // argument is in the comment below. (Was LOSAT_X_DUSTFAST; the literal std::list port
-    // that it replaced was deleted when the merge graduated.)
-    //
-    // NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:137-166
-    // NCBI's P is a std::list, so the insert is O(1); a VecDeque insert moves
-    // every later element. Insert positions never move backwards during one
-    // call, and stepping over an element this call inserted leaves
-    // max_perfect_score/max_len unchanged (it compares the element with
-    // itself), so the result is the old list with the new elements merged in
-    // at the positions where the walk stood.
-    fn find_perfect(&mut self, perfect_list: &mut VecDeque<PerfectInterval>) {
-        let suffix_len = self.stop - self.l;
-        if suffix_len >= self.triplet_list.len() {
-            return;
-        }
-        let mut counts = self.c_v;
-        let mut score = self.r_v;
-        let mut max_perfect_score = 0u32;
-        let mut max_len = 0usize;
-        let mut pos = self.l.saturating_sub(1);
-        let mut count = suffix_len;
-        // `read` walks the list as it was on entry; `merged` is only filled
-        // once something has been inserted.
-        let mut read = 0usize;
-        let mut merged: Vec<PerfectInterval> = Vec::new();
-        let mut inserted = false;
-        let old_len = perfect_list.len();
-        for idx in suffix_len..self.triplet_list.len() {
-            let triplet = self.triplet_list[idx];
-            let cnt = counts[triplet as usize];
-            Self::add_triplet(&mut score, &mut counts, triplet);
-            if cnt > 0 && count < self.thresholds.len() && score * 10 > self.thresholds[count] {
-                while read < old_len && pos <= perfect_list[read].start {
-                    let p = perfect_list[read];
-                    if max_perfect_score == 0
-                        || max_len * p.score as usize > max_perfect_score as usize * p.len
-                    {
-                        max_perfect_score = p.score;
-                        max_len = p.len;
-                    }
-                    if inserted {
-                        merged.push(p);
-                    }
-                    read += 1;
-                }
-                if max_perfect_score == 0
-                    || score as usize * max_len >= max_perfect_score as usize * count
-                {
-                    max_perfect_score = score;
-                    max_len = count;
-                    if !inserted {
-                        inserted = true;
-                        merged.reserve(old_len + 8);
-                        merged.extend(perfect_list.iter().take(read).copied());
-                    }
-                    merged.push(PerfectInterval::new(
-                        pos,
-                        self.stop + 1,
-                        max_perfect_score,
-                        count,
-                    ));
-                }
-            }
-            count += 1;
-            pos = pos.saturating_sub(1);
-        }
-        if inserted {
-            merged.extend(perfect_list.iter().skip(read).copied());
-            perfect_list.clear();
-            perfect_list.extend(merged);
-        }
     }
 }
 

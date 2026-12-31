@@ -543,7 +543,12 @@ cd LOSAT && cargo build --release
 cd LOSAT && cargo test
 cd LOSAT && cargo clippy
 cd LOSAT && cargo fmt
+python3 LOSAT/tests/run_checks.py          # the read-only checks of CI (`rust lint`), side by side
+python3 LOSAT/tests/run_checks.py --tests  # the tests of the Python tools
 ```
+
+A new check is a row of `CHECKS` in `LOSAT/tests/run_checks.py`; a new `test_*.py` file of
+`LOSAT/tests/` or `tests/` needs no row (neither needs a workflow edit).
 
 ## Testing Expectations
 

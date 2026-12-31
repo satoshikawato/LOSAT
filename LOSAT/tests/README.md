@@ -602,14 +602,21 @@ docstring has the rules and the exceptions.
 ## Python tool tests
 
 The `test_*.py` files here test the Python tools beside them (regression drivers, certification
-audits, ratchets, release tooling) with small files and stand-in programs. ci.yml's `rust lint` and the
-other workflows run each file by name. `check_tests_in_ci.py` (tested by
+audits, ratchets, release tooling) with small files and stand-in programs.
+`python3 LOSAT/tests/run_checks.py --tests` (CI: `rust lint`) runs each `LOSAT/tests/test_*.py` and
+`tests/test_*.py` file in a process of its own, side by side; `python3 LOSAT/tests/run_checks.py` runs
+the read-only checks from one table (`CHECKS`: what each protects and needs; `--list`, `--only`, `--base`).
+Tests that need more than `rust lint` has (matplotlib, node, the Wasm artifacts) stand in
+`TESTS_ELSEWHERE` with the workflow that runs them, and check scripts it does not run in
+`CHECKS_ELSEWHERE`; `test_run_checks.py` fails when the tables and the files disagree.
+`check_tests_in_ci.py` (tested by
 `test_check_tests_in_ci.py`) fails `rust lint` when a `test_*.py` or `test_*.js` file of the
-repository is named in the `run:` commands of no workflow that runs on push, pull request or
+repository is neither run by `run_checks.py --tests` nor named in the `run:` commands of a workflow that
+runs on push, pull request or
 schedule (or of a workflow one of them calls); a release workflow that runs only when dispatched
 does not count. `python/tests/`, pylosat's pytest suite, runs as a directory in `python.yml`;
 web/app's vitest and Playwright files (`*.test.ts`, `*.spec.ts`) run as suites in `web.yml` and are
-not read. Add the step that runs a new test file in the same pull request, and delete a test
+not read. A new test file under `LOSAT/tests/` needs no step; delete a test
 together with the tool it tests. `check_github_yaml.py` (tested by `test_check_github_yaml.py`)
 fails `rust lint` when a YAML file under `.github/` does not load with PyYAML's safe loader, uses a
 YAML merge key (`<<`, which GitHub's workflow reader does not expand), gives a key twice in one

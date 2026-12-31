@@ -1,6 +1,7 @@
 // The Descriptions as a CSV file (NCBI's "Descriptions Table (CSV)"): the columns of the table that the page shows, in its
-// words and order, and the lines of the file as RFC 4180 writes them. The values are the engine's texts, never altered: a
-// spreadsheet may read an ID that begins with "=" as a formula.
+// words and order, and the lines of the file as RFC 4180 writes them. The values are the engine's texts as the cells show them,
+// so without the space that NCBI's tables pad a score below 10 with; nothing else is altered: a spreadsheet may read an ID that
+// begins with "=" as a formula.
 import type { SubjectValues } from './subject-values';
 
 /** The values of a subject's row of NCBI's table, in the order of the columns, with the words of their headers. */
@@ -32,4 +33,4 @@ export const DESCRIPTIONS_CSV_HEADER = csvRecord(['Description', ...VALUE_COLUMN
 
 /** The record of a subject, with its description. */
 export const descriptionsCsvRecord = (title: string, { id, length, values }: DescriptionsRow): string =>
-  csvRecord([title, ...VALUE_COLUMNS.map(({ key }) => values?.[key] ?? ''), String(length), id]);
+  csvRecord([title, ...VALUE_COLUMNS.map(({ key }) => values?.[key]?.trimStart() ?? ''), String(length), id]);

@@ -43,6 +43,12 @@ describe('the CSV file of the Descriptions', () => {
     expect(result).toEqual({ ok: true, summary: { fileName: FILE, sequences: 2, bytes: saved[0]!.bytes.length, notWritten: [] } });
   });
 
+  it("writes a score below 10 as its cell shows it, without the space that NCBI's tables pad it with", async () => {
+    const { write, text } = setup();
+    await write([row('s1', { title: 'one' }, { values: { ...VALUES, max_score: ' 5.8', total_score: ' 9.7' } })]);
+    expect(text()).toBe(`${HEADER}one,5.8,9.7,100%,0.0,99.80%,5140,s1\r\n`);
+  });
+
   it('puts a field with a comma, a quote or a line end in quotes, and alters no value', async () => {
     const { write, text } = setup();
     await write([

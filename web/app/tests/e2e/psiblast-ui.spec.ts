@@ -243,14 +243,14 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
       await expect(table(2).getByTestId('fasta-saved')).toContainText('3\u00a0sequences');
       await expect(table(1).getByTestId('fasta-saved')).toHaveCount(0);
       // Its CSV file has its own rows and values, not the other occurrence's of the same subjects. NCBI writes a score below 10
-      // with a space before it (docs/web/abi_v2.md §8), which the file keeps, as outfmt 6 does.
+      // with a space before it (docs/web/abi_v2.md §8), which neither the cells nor the file show.
       await table(2).getByTestId('subject-download').click();
       const savingTable = page.waitForEvent('download');
       await table(2).getByTestId('subject-download-descriptions').click();
       const lines = readFileSync((await (await savingTable).path())!, 'utf8').split('\r\n');
       expect(lines.slice(1).map((line) => /,([^,]+,[^,]+,[^,]+,[^,]+,[^,]+),\d+,([^,]+)$/.exec(line)?.slice(1))).toEqual([
-        [' 5.8,10.3,20%,0.11,0.00%', 'BDT63556.1'],
-        [' 3.9,3.9,5%,0.40,0.00%', 'BDT63550.1'],
+        ['5.8,10.3,20%,0.11,0.00%', 'BDT63556.1'],
+        ['3.9,3.9,5%,0.40,0.00%', 'BDT63550.1'],
         undefined,
       ]);
       await expect(table(2).getByTestId('fasta-saved')).toContainText('2\u00a0sequences');

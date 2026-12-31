@@ -1,6 +1,7 @@
 //! EXPERIMENT (LOSAT_X_BPQBLOCK): blastp searches its queries in blocks of whole query batches,
 //! each block a search of its own (its lookup table, its diagonal table, its hit lists, its
-//! rows), in query order.
+//! rows), in query order. So does rpsblast, whose blocks differ in what the section "rpsblast"
+//! below says.
 //!
 //! The reference path searches every query of the batches that NCBI does not split at once:
 //! one lookup table and one diagonal table for all queries, then the hit lists of all queries
@@ -327,11 +328,40 @@
 //! The plan is made by the search of all queries only (`BlastpReports::x_plan_blocks`), never again
 //! inside a block (whose words would close it on a smaller most).
 //!
+//! rpsblast (always `-db`) takes the block search for the same reports, and what is said above of
+//! the reports, the refusals and the state that the blocks hand on holds for it. What differs:
+//! - A block builds no table of its queries: the scan reads the lookup table of each profile volume
+//!   (`blast_engine.rs` `x_block_table`). So no block closes on its words and none is built ahead.
+//! - Each query is searched against each volume alone (`rps_search::engine`). What a query's report
+//!   takes from other queries, it takes from those of its query batch: the gapped K of the footer
+//!   (`batch_gapped_k`), the effective lengths that the first valid query's search moved
+//!   (`MovedLengths`), the first query's length and the batch's Karlin block. A block holds whole
+//!   batches.
+//! - A block's queries are searched against every volume and their lists merged (`merge_volume`,
+//!   query by query) before the next block's search, as NCBI does it for each batch.
+//! - A batch that fails, or that LOSAT refuses, in its search or in the merge of the volumes ends the
+//!   run after the reports of the batches before (`rps_hooks::batch_report_error`,
+//!   `ErrorAfterBatchReports`), as a batch of blastp's does. A volume's file that cannot be opened
+//!   ends the first block: every block opens the same files.
+//! - From block to block the database keeps what the searches have checked of the volumes
+//!   (`RpsRunState`). Each block opens and maps the volumes' files again and has its own worker
+//!   scratch (`RpsWorkers`).
+//! - A block closes at the first batch end at or past four query batches of letters for each thread
+//!   (`blast_engine.rs` `x_block_letters`), the size of rpstblastn's windows (`rpstblastn::search`).
+//!   The threads share out the queries of a block, not the subjects as in blastp, so they wait for
+//!   the last query at each block's end: with 50,000 letters, five batches, many threads would wait
+//!   often. The memory for hit lists and reports is then that of the block searched and of the block
+//!   before, whose reports are written meanwhile (`blast_engine/x_block_overlap.rs`), whatever the
+//!   number of queries.
+//! - The search of all queries, for the reports and options that the block search does not take, has
+//!   no blocks in rpsblast.
+//!
 //! `LOSAT_X_BPQBLOCK` is a value switch of the strict set (`utils/xswitch.rs`): a positive number
 //! of query letters (the block closes at the first batch end at or past it; also before a batch
-//! whose words would take the block's words past its most, `blast_engine.rs` `x_word_blocks`),
-//! 50,000 when it is not set or is not a positive number. `0` turns both block paths off (the
-//! block search and the preliminary stage in blocks).
+//! whose words would take the block's words past its most, `blast_engine.rs` `x_word_blocks`).
+//! When it is not set or is not a positive number, the block is 50,000 letters in blastp and four
+//! query batches for each thread in rpsblast. `0` turns both block paths off (the block search and
+//! the preliminary stage in blocks).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-295
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1430,2235
@@ -373,8 +403,9 @@ use {
 
 // No NCBI counterpart: reads the LOSAT_X_BPQBLOCK switch once; it does not change any value NCBI
 // computes.
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the number of query letters of a block, or `None` (off). A
-/// strict-set value switch: the positive integer given, else 50,000; `None` for `0`.
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the number of query letters of a block of blastp's, or `None`
+/// (off). A strict-set value switch: the positive integer given, else 50,000; `None` for `0`.
+/// `blast_engine.rs` `x_block_letters` asks for the search's own number.
 pub(crate) fn x_bp_qblock() -> Option<usize> {
     x_qblock_or(50_000)
 }

@@ -1,5 +1,6 @@
 //! The stages of an rpsblast search (series PR, item PS11a) that differ from blastp's, called
-//! once per run from `search_cli` and `run_call` when the search is RPS-BLAST's
+//! once per run from `search_cli` and once per call from `run_call` (the run's queries, or a block
+//! of their batches, `x_query_blocks.rs`) when the search is RPS-BLAST's
 //! (`ResolvedBlastpArgs::rps_search`): the check of the database's frequency ratios, the queries'
 //! contexts, and the whole RPS search (`algorithm::rps_search`) into the final hit lists, whose
 //! subjects are the profiles' consensus sequences of the database. blastp's driver does the rest
@@ -234,7 +235,7 @@ pub(super) struct RpsSearchRun<'a> {
     /// unit's numbers (`RpsSetup`; `exact_search_spaces`, `None` where the length is 0).
     pub(super) search_spaces: &'a [Option<i64>],
     pub(super) prelim_hitlist_size: usize,
-    /// The query batches (searched-query ranges) of the run.
+    /// The query batches (searched-query ranges) of the call.
     pub(super) batches: Vec<std::ops::Range<usize>>,
     /// Whether the engine counts each HSP's identities again for the reports: NCBI's reports
     /// count them on the sequences of their scope (outfmt 0 always, the tabular formats inside
@@ -294,7 +295,7 @@ pub(super) fn volume_count(database: &database::BlastpDatabase) -> usize {
     database.seqdb().volumes().len().max(1)
 }
 
-/// What the RPS search of the run returns besides the hit lists.
+/// What the RPS search of a call returns besides the hit lists.
 pub(super) struct RpsSearched {
     /// The gapped K of each query's outfmt 0 footer.
     pub(super) gapped_k: Vec<f64>,
@@ -375,11 +376,12 @@ pub(super) fn rps_set_up(
     }
 }
 
-/// The RPS search of every query of the run against each volume of the database in turn: the
-/// final hit lists of the volumes merged into `hit_lists` (by query; their subjects named by the
-/// database's ordinal ids, `report_ordinal_ids`; with several volumes longer than
-/// `-max_target_seqs` and not to be sorted or cut by blastp's driver before the formatter's cut),
-/// and the gapped K of each query's outfmt 0 footer (volume 0's).
+/// The RPS search of every query of the call (the run's queries, or a block of whole query batches,
+/// `x_query_blocks.rs`) against each volume of the database in turn: the final hit lists of the
+/// volumes merged into `hit_lists` (by query; their subjects named by the database's ordinal ids,
+/// `report_ordinal_ids`; with several volumes longer than `-max_target_seqs` and not to be sorted
+/// or cut by blastp's driver before the formatter's cut), and the gapped K of each query's outfmt 0
+/// footer (volume 0's).
 ///
 /// Every volume is searched alone, the queries in parallel, and its files are unmapped before
 /// the next volume's are mapped. NCBI searches the volumes in the sorted order of their paths

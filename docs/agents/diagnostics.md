@@ -343,7 +343,7 @@ their variables mean
   and with SSSE3 and SSE4.1 (else the reference function); `BPGAP16` acts only
   in `BPGAP`'s vector alignment, where its costs fit 16 bits; `BPGAP128` only where the AVX2 rows do not run
   (`=2`: in their place) and `BPGAP16` is on; `BPQBLOCK` takes the block path only for one output of outfmt 0, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15 or 16, or a
-  `run_local` call with several outputs, the hit records or an observer, with more than one block, and blastp's search of all queries
+  `run_local` call with several outputs, the hit records or an observer, with more than one block, in blastp, psiblast's search of one round and rpsblast, and blastp's search of all queries
   (the other reports, `-query_loc`) runs its preliminary stage in blocks of the same letters, closed on their words
   before the search (see its entry);
   `BNSTREAM` only in blastn's `-subject` search at 2 or more threads;
@@ -577,7 +577,8 @@ built-in rule, slices of 131,072 letters where a group's span times the threads 
 letters), `LOSAT_X_TBXUNITMASK` (2 to 4,194,304, built-in 256 for `1` or unset: KiB of the largest
 masked unit diagonal table a unit takes for its size alone at eight threads or more),
 `LOSAT_X_BPQBLOCK` (1 or
-more, built-in 50,000: query letters per block; a value that is not a positive number is the
+more, built-in 50,000, in rpsblast four query batches of letters for each thread, so the line above
+is not rpsblast's default: query letters per block; a value that is not a positive number is the
 built-in value; a block also ends before a batch whose lookup-table words would take it past the
 most of a block, NCBI's largest table or for the standard table at least 2^22 words, so a block of
 `-word_size 4` holds one batch or a few; the search of all queries, which writes the reports that
@@ -721,7 +722,8 @@ set, and joined the set on 2026-10-14, after a 49-job full-scale run of 7-specie
 searches with all of them on (the blocks at 50,000 letters): every output equal to NCBI's
 `-db` output (or the known `-subject` / `-db` difference), and the max RSS below NCBI's on
 every job. They change no value and no order of computation. `LOSAT_X_BPQBLOCK` is a value
-switch whose built-in value is 50,000 query letters: a `-outfmt 6` blastp search of more than
+switch whose built-in value is 50,000 query letters (in rpsblast, four query batches for each
+thread, see its entry): a `-outfmt 6` blastp search of more than
 50,000 query letters in more than one query batch now runs in query blocks.
 `LOSAT_X_BPSEED`, `LOSAT_X_BPUNGAP`, `LOSAT_X_BPLUT`, `LOSAT_X_BPPFREE`, `LOSAT_X_BPPCOMPACT` and
 `LOSAT_X_BPREDOFIT` graduated on 2026-10-26 with `LOSAT_X_BPCOMPOREUSE` and `LOSAT_X_BPSCANBF` (see the
@@ -3590,7 +3592,7 @@ Rebuilding less:
   against itself 142 -> 132 at one thread and 242 -> 222 at eight. `groups` 0.011 -> 0.002 s and
   `assemble` 0.010 -> 0.000 s in the first linking call of the pair at one thread.
 - `LOSAT_X_BPQBLOCK=<letters>` (BLASTP, memory and speed; in the strict set since 2026-10-14, a value switch:
-  a positive number of letters, built-in 50,000; `=0` turns it off) the queries are searched in blocks of whole query batches
+  a positive number of letters, built-in 50,000; `=0` turns it off; rpsblast too, see the end of this entry) the queries are searched in blocks of whole query batches
   (`blastp/x_query_blocks.rs`, exactness argument in its header): a block closes at the first batch end where
   its letters reach the value, and each block is a search of its own (its lookup table, its diagonal table,
   its hit lists) whose rows are written before the next block is searched, as NCBI searches and reports one
@@ -3659,6 +3661,15 @@ Rebuilding less:
   compressed table and more than one thread, the contexts' Karlin blocks of each block are computed on the
   pool's threads (`tblastx/lookup/backbone.rs` `x_prepare_blosum62_lookup_query_in_pool`: each context's
   block reads only its own letters, `x_context_karlin`).
+  rpsblast searches its queries in the same blocks since 2027-01-01, for the
+  same reports and with the same checks before the first block; before, it searched the queries of all batches in one call and
+  held the hit lists of every query until its reports. A block builds no table of its queries (the scan reads
+  each profile volume's), so it closes on its letters alone: at the first batch end at or past four query batches
+  for each thread (`BATCH_SIZE`, 10,000 letters by default, x threads x 4: 40,000 letters at one thread, 640,000
+  at 16), the size of rpstblastn's windows, because its threads share out the queries of a block; a number in the
+  variable replaces it. Each block is searched against every volume and the volumes' lists merged; its reports are
+  written while the next block is searched (`blast_engine/x_block_overlap.rs`), and each block opens and maps the volumes' files again. rpsblast's outfmt 10, 18 and 20,
+  `-query_loc` and a negative `-window_size` take the search of all queries, which has no blocks in rpsblast.
 - `LOSAT_X_BPQSLOTS` (two query blocks of `-task blastp-fast` searched at a time on the pool, `blastp/x_query_slots.rs`) was
   removed on 2026-10-28 (Owner): at 16 threads on the workstation it saved 7.0 % of the time and raised the max RSS by
   9.1 % (136 -> 150 MiB), which breaks the rule that the rise in max RSS in percent must not exceed the time saved in

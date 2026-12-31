@@ -172,8 +172,8 @@ pub(crate) struct BlastpDatabase {
     /// the options set where the database opens, `rps_hooks::with_units`; the units built from
     /// the statistics read at the formatter, `read_at_formatter`); `None` for every other search.
     rps_units: Option<RpsUnitsAtFormatter>,
-    /// rpsblast: what the RPS searches of this database keep from search to search (its
-    /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
+    /// rpsblast: what the RPS searches of this database keep from search to search, one for each
+    /// block of query batches (its volumes' set-up; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): the subjects with parsed Seq-ids (by ordinal id) for which
     /// the scope of a reporting query of the block search's calls before finds a query by a

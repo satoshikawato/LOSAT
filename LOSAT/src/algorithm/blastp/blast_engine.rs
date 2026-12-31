@@ -9274,7 +9274,8 @@ fn write_failed_batch(
 // definition line that does not read, `-use_sw_tback`'s failed or endless redo, unified P-values
 // refused for a batch) is the block's, written as the search of all queries
 // writes it (`run_one_block`, `XBlockFailure`). Both lookup tables
-// (`AaLookupTable`, and `CompressedAaLookupTable` of blastp-fast) take it.
+// (`AaLookupTable`, and `CompressedAaLookupTable` of blastp-fast) take it, and so does rpsblast,
+// which builds neither (`x_block_table`; `x_query_blocks.rs`, "rpsblast").
 // No NCBI counterpart: chooses LOSAT's path; it does not change any value NCBI computes.
 #[allow(clippy::too_many_arguments)]
 fn x_query_block_plan(
@@ -9976,11 +9977,12 @@ pub(super) fn x_block_table(args: &ResolvedBlastpArgs) -> Option<BlastpLookupTab
     args.rps_search.is_none().then_some(args.lookup_table_type)
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:205-243
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the query letters of a block, `None` with the switch off. Without
-/// a number in the variable, rpsblast's blocks hold four query batches for each thread, as
-/// rpstblastn's windows do (`rpstblastn::search`): its threads take whole queries, so a block of
-/// blastp's size would leave most of them idle at its end.
+// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:194-196,213-214
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the query letters of a block, `None` with the switch off. NCBI
+/// searches one query batch at a time. Without a number in the variable, rpsblast's blocks hold
+/// four batches for each thread, as rpstblastn's windows do (`rpstblastn::search`): its threads
+/// take whole queries and wait for the last one at a block's end, so with blocks of blastp's size
+/// many threads would wait often.
 fn x_block_letters(args: &ResolvedBlastpArgs, batch_size: u32) -> Option<usize> {
     if x_block_table(args).is_some() {
         return super::x_query_blocks::x_bp_qblock();
@@ -9995,8 +9997,9 @@ fn x_block_letters(args: &ResolvedBlastpArgs, batch_size: u32) -> Option<usize> 
 // No NCBI counterpart: chooses LOSAT's blocks; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the blocks of whole batches of `queries` (the searched queries of
 /// `query_batches`, which are batches of the whole input) closed on their letters
-/// (`x_query_blocks::x_query_blocks` with `x_bp_qblock`), where there is more than one block, or
-/// where there is one block of letters that a table may still have to split:
+/// (`x_query_blocks::x_query_blocks` with `x_block_letters`), where there is more than one block, or
+/// where there is one block of letters that a table may still have to split (never in rpsblast,
+/// which builds no table of its queries, `x_block_table`):
 /// - the standard table, whose words pass the most of a block (`x_aa_one_block_splits`; the
 ///   blocks are then closed on their words on the search's pool, `x_word_blocks`);
 /// - the compressed table, only where `closed_in_build` (the block search, `x_query_block_plan`)

@@ -95,6 +95,9 @@ fn search(
         .arg(subjects.1)
         .args(options)
         .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
+        // One batch for all records (the default's first batch, 5,000 letters for these subjects,
+        // would search the short record alone).
+        .env("BATCH_SIZE", "1000000")
         .envs(vars.iter().copied())
         .output()
         .expect("run LOSAT");

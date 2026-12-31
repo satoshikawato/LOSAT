@@ -1,5 +1,5 @@
 """Writes the inputs of the databases `nia` and `nib` of dbmaskt/ (README.md, `dbmaskt/`): two sequences of the
-id `nid1`, aligned to `ni_q.fna` in reading frame -3, and the mask of one base of each (0-based base 61).
+id `nid1`, aligned to `ni_q.fna` in frames 1/-3, and the mask of one base of each (0-based base 61).
 
 usage: make_dbmaskt_nident.py DIR
 """

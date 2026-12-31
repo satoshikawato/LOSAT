@@ -101,7 +101,7 @@ impl SearchDatabase for BlastxDatabase {
 
     /// `program` is the opening's; no field of its own is made again. `rps_state` stays: it holds
     /// what the volumes' files were when they were checked, and each search checks a changed one
-    /// again (`RpsVolumeSetup::open_in_pool`). What each search sets for itself
+    /// again (`RpsVolumeSetup::open`). What each search sets for itself
     /// (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
     /// `local::open_search_database` sets after the opening. The stream of the sequences
     /// (`x_db_stream::XStreamDb`) and the reported subjects (`ReportedSubjects`) are each search's
@@ -195,22 +195,25 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, refusal)?;
         // rpstblastn's database is an RPS database (`ProgramName::of`).
         let profiles = if program.upper == super::args::ProgramName::RPSTBLASTN.upper {
             crate::seqdb::SearchProfiles::Rps
         } else {
             crate::seqdb::SearchProfiles::None
         };
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            profiles,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles,
+                program: refusal,
+                app: posts,
+            },
+            None,
             diagnostics,
-            refusal,
-            posts,
         )?;
         Ok(Self {
             db,

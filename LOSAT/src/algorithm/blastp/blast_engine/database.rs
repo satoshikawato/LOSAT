@@ -210,8 +210,8 @@ impl SearchDatabase for BlastpDatabase {
 
     /// `program` is the opening's. `rps_units` needs nothing here: each search puts in units of its
     /// own options (`open_search_database`: `rps_hooks::with_units`). `rps_state` stays: it holds
-    /// which profile files the searches before have checked, and what those files were, so that a
-    /// search checks a changed one again (`RpsVolumeSetup::open_in_pool`); each search opens the
+    /// what the searches before have checked of the profile files, and what those files were, so that
+    /// a search checks a changed one again (`RpsVolumeSetup::open`); each search opens the
     /// files itself and gives their errors and warnings. The records of the block search's calls
     /// before are made again (`finds_before`, `shown_before`), which are one search's, also in a
     /// later query batch of the run, as the records of its loads are
@@ -846,16 +846,19 @@ impl BlastpDatabase {
         profiles: crate::seqdb::SearchProfiles,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, program)?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            profiles,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles,
+                program,
+                app: program,
+            },
+            None,
             diagnostics,
-            program,
-            program,
         )?;
         Ok(Self {
             db,

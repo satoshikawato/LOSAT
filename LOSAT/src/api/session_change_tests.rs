@@ -22,7 +22,7 @@ const PROTEINS: [&str; 3] = [
 ];
 
 /// One codon for each amino acid, so that the nucleotide records translate to `PROTEINS`.
-fn codon(residue: char) -> &'static str {
+pub(super) fn codon(residue: char) -> &'static str {
     let codons = "AGCT CTGC DGAC EGAA FTTC GGGC HCAC IATC KAAG LCTG MATG NAAC PCCG QCAG RCGT STCT \
                   TACC VGTG WTGG YTAC";
     let found = codons.split(' ').find(|codon| codon.starts_with(residue));

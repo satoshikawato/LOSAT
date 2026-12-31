@@ -106,13 +106,16 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
             PROGRAM,
         )?;
         let strategy_db_length = requests.then(|| units.strategy_db_length()).flatten();
-        // LOSAT's refusals of the volumes' files come before the first byte, as rpsblast's do;
+        // LOSAT's refusals of what the opening of the volumes' files reads come before the first
+        // byte, as rpsblast's do (those of a profile's scores and of a lookup table's hits come in
+        // the search of the batch that meets them, `rps_search::{score_check, cell_check}`);
         // NCBI's own errors of the files stay where NCBI's search of a batch raises them, as
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
-        // The set-up stays with the database (`RpsRunState`): the run's windows map the volumes
-        // again with it (`search_window`), and a later search of the database (`run_batches`, a
-        // session) checks only the files that have changed.
+        // The set-up stays with the database (`RpsRunState`): the run's windows open the volumes
+        // again with it (`search_window`), and so does a later search of the database
+        // (`run_batches`, a session). It keeps what the searches have checked of a volume until
+        // one of its files changes (`RpsVolumeSetup::open`).
         let scoring = ProteinScoringSpec {
             matrix: options.scoring,
             gap_open: options.gap_open,
@@ -441,7 +444,7 @@ impl TranslatedRpsSearch {
             let (db_length, db_count) = units.eff_lengths(unit);
             // The volume's files: the same for every batch, so their error is the first batch's.
             // With composition-based statistics the volume's frequency ratios (`.freq`) open too.
-            let files = match setup.open_in_pool(volume, cbs > 0, Some(pool), false) {
+            let files = match setup.open(volume, cbs > 0) {
                 Ok(Ok(files)) => files,
                 Ok(Err(RpsVolumeError::Files(text))) => {
                     fail(

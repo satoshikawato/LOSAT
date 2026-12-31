@@ -5,11 +5,14 @@
 //! The switch is in the strict set (on unless it is `0`). It chooses between two LOSAT shapes of
 //! the search with the same result: the subjects (or the chunks of a batch) one at a time, each
 //! with the subject scan in strips (PAIRPAR, `LOSAT_X_PAIRPARDISC`,
-//! `LOSAT_X_PAIRPARDISCARR`), or the subjects (the chunks) as tasks of the pool without strips. So
+//! `LOSAT_X_PAIRPARDISCARR`) on the pool, or the subjects (the chunks) as tasks of the pool, where
+//! dc-megablast runs the strips stage on the task's thread (`LOSAT_X_BNDCONE`) and the other tasks
+//! none. So
 //! the property under test is that the report does not depend on it or on the thread count: the
 //! search with the switch at 2, 3 and 4 threads gives the bytes of the search at one thread and of
-//! the search without it. With `LOSAT_TIMING` the strips report how many chunks they took, which
-//! shows which shape ran: the rule needs the longest unit's letters times the strips' speed-up at
+//! the search without it. With `LOSAT_TIMING` the strips report how many chunks they took and how
+//! many of them were folded in partitions on the pool (`merges=`; `LOSAT_X_REACH` for the diagonal
+//! array, which has no partitions), which shows which shape ran: the rule needs the longest unit's letters times the strips' speed-up at
 //! the thread count to be more than all the letters (two subjects of about 300 kb each: 4 threads
 //! or more; a record of 5.2 Mb, whose second chunk is short: 2 threads or more), with or without
 //! lowercase masks (`-lcase_masking`: the strips cover a masked chunk's scan ranges). That those
@@ -23,6 +26,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod reach_support;
 mod temp_support;
 use temp_support::TempFile;
 
@@ -191,40 +195,45 @@ fn timing_chunks_and_merges(stderr: &str) -> (u64, u64) {
     (chunks, merges)
 }
 
+/// Asserts which shape of `task` the search with `stderr` (`LOSAT_TIMING`) ran, for a query with the
+/// diagonal hash: with `on_pool` the units one at a time, every chunk in strips with a partitioned
+/// fold (LOSAT_X_PAIRPARFOLD, strict set); else the units as tasks of the pool, without a
+/// partitioned fold: dc-megablast's chunks in the stage on the task's thread (LOSAT_X_BNDCONE),
+/// the other tasks' without strips.
+fn assert_shape(stderr: &str, task: &str, on_pool: bool, at: &str) {
+    let (chunks, merges) = timing_chunks_and_merges(stderr);
+    let strips = on_pool || task == "dc-megablast";
+    assert_eq!(chunks > 0, strips, "{at}: strips took {chunks} chunks");
+    let expected = if on_pool { chunks } else { 0 };
+    assert_eq!(merges, expected, "{at}: partitioned folds: {stderr}");
+}
+
 /// For one task and one subject file: the one-thread search; the switch's searches at `threads`
-/// with the chunks the strips took (`expect_strips`: more than zero, else zero); the search
-/// without the switch at the largest count (no strips). Every chunk the strips took went through
-/// a partitioned fold (`merges == chunks`, LOSAT_X_PAIRPARFOLD, strict set), the later ones from
-/// the diagonal hash that the chunks (and subjects) before them filled.
-fn check(subject: &Path, task: &str, threads_and_strips: &[(u32, bool)]) {
+/// with the shape they ran (`on_pool`, `assert_shape`); the search
+/// without the switch at the largest count (tasks of the pool). The later chunks of a search on the
+/// pool fold after the chunks (and subjects) before them, on one scratch.
+fn check(subject: &Path, task: &str, threads_and_shapes: &[(u32, bool)]) {
     let task_args = ["-task", task];
     let (expected, expected_stderr) = blastn(subject, &task_args, 1, &[]);
     assert!(!expected.is_empty(), "{task}: no hits");
     assert_eq!(expected_stderr, "", "{task}");
-    for &(threads, expect_strips) in threads_and_strips {
+    for &(threads, on_pool) in threads_and_shapes {
         let (report, stderr) = blastn(subject, &task_args, threads, &[TIMING]);
+        let at = format!("{task} threads {threads}");
         assert!(
             report == expected,
-            "{task} threads {threads}: the report differs from one thread's"
+            "{at}: the report differs from one thread's"
         );
-        let chunks = strip_chunks(&stderr);
-        assert_eq!(
-            chunks > 0,
-            expect_strips,
-            "{task} threads {threads}: strips took {chunks} chunks"
-        );
-        if expect_strips {
-            let (chunks, merges) = timing_chunks_and_merges(&stderr);
-            assert_eq!(merges, chunks, "{task} threads {threads}: {stderr}");
-        }
+        assert_shape(&stderr, task, on_pool, &at);
     }
-    let most = threads_and_strips.iter().map(|&(t, _)| t).max().unwrap();
+    let most = threads_and_shapes.iter().map(|&(t, _)| t).max().unwrap();
     let (report, stderr) = blastn(subject, &task_args, most, &[OFF, TIMING]);
     assert!(
         report == expected,
         "{task} threads {most}: the report differs with {OFF:?}"
     );
-    assert_eq!(strip_chunks(&stderr), 0, "{task} threads {most} {OFF:?}");
+    let at = format!("{task} threads {most} {OFF:?}");
+    assert_shape(&stderr, task, false, &at);
 }
 
 // Two subjects of about 300 kb each (the longest unit 306,008 of 606,010 letters): the subjects one
@@ -299,12 +308,13 @@ fn lowercase_masking_takes_the_shape_too() {
             "{task}: the report differs at 4 threads"
         );
         assert_eq!(strip_chunks(&stderr), 2, "{task}: {stderr}");
+        assert_shape(&stderr, task, true, task);
         let (report, stderr) = blastn(&subject, &task_args, 4, &[OFF, TIMING]);
         assert!(
             report == expected,
             "{task}: the report differs with {OFF:?}"
         );
-        assert_eq!(strip_chunks(&stderr), 0, "{task}: {stderr}");
+        assert_shape(&stderr, task, false, task);
     }
 }
 
@@ -329,7 +339,9 @@ fn a_masked_subject_of_two_chunks_takes_its_chunks_one_at_a_time() {
 // A query of at most 8000 letters with both strands has the diagonal array, whose strips are
 // LOSAT_X_PAIRPARDISCARR's: dc-megablast of 3,000 letters of LC738874 against the two subjects at 4
 // threads takes the shape too (one chunk per subject), with the one-thread report, and the report
-// without the switch (no strips).
+// without the switch, where each subject's task runs the stage on its thread. The array's fold has
+// no partitions, so `LOSAT_X_BNDCONE`'s side (the stage without a pool of its own) tells the shapes
+// apart.
 #[test]
 fn a_short_query_takes_the_shape_with_the_diagonal_array() {
     let query = subject_file(&[(
@@ -340,16 +352,23 @@ fn a_short_query_takes_the_shape_with_the_diagonal_array() {
     let task_args = ["-task", "dc-megablast"];
     let (expected, _) = blastn_query(&query, &subject, &task_args, 1, &[]);
     assert!(!expected.is_empty());
-    let (report, stderr) = blastn_query(&query, &subject, &task_args, 4, &[TIMING]);
-    assert!(report == expected, "the report differs at 4 threads");
-    let prefix = "[TIMING] x_pairpardiscarr_seed: chunks=2 ";
-    assert!(
-        stderr.lines().any(|line| line.starts_with(prefix)),
-        "{stderr}"
-    );
-    let (report, stderr) = blastn_query(&query, &subject, &task_args, 4, &[OFF, TIMING]);
-    assert!(report == expected, "the report differs with {OFF:?}");
-    assert_eq!(strip_chunks(&stderr), 0, "{stderr}");
+    for (switch, on_tasks) in [(None, false), (Some(OFF), true)] {
+        let reach = reach_support::Reach::new("few-subj-array");
+        let mut vars = vec![TIMING, reach.var()];
+        vars.extend(switch);
+        let (report, stderr) = blastn_query(&query, &subject, &task_args, 4, &vars);
+        assert!(report == expected, "the report differs with {switch:?}");
+        let prefix = "[TIMING] x_pairpardiscarr_seed: chunks=2 ";
+        assert!(
+            stderr.lines().any(|line| line.starts_with(prefix)),
+            "{switch:?}: {stderr}"
+        );
+        assert_eq!(
+            reach.sides("LOSAT_X_BNDCONE").0,
+            on_tasks,
+            "{switch:?}: the stage on a task's thread"
+        );
+    }
 }
 
 // Both shapes in one search: the 5.2 Mb record (two chunks) and LC738869, three units: at 4 threads

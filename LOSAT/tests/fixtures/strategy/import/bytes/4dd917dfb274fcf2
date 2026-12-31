@@ -18,39 +18,39 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-sn1 subject nucleotide alpha                                          117     3e-31
-sn2 subject nucleotide beta reverse                                   91.6    2e-23
+sn1 subject nucleotide alpha                                          119     9e-32
+sn2 subject nucleotide beta reverse                                   93.5    6e-24
 
 
 > sn1 subject nucleotide alpha
 Length=488
 
- Score = 117 bits (63),  Expect = 3e-31
- Identities = 67/69 (97%), Gaps = 0/69 (0%)
+ Score = 119 bits (64),  Expect = 9e-32
+ Identities = 68/70 (97%), Gaps = 0/70 (0%)
  Strand=Plus/Plus
 
 Query  31   ATGTGGATGGAACACTCCGTGCTAAAAGCAAATTTTGCCGTGCTTCGTAAAGTGATGGAC  90
             |||||||||||||||||||||||| |||||| ||||||||||||||||||||||||||||
 Sbjct  46   ATGTGGATGGAACACTCCGTGCTAGAAGCAATTTTTGCCGTGCTTCGTAAAGTGATGGAC  105
 
-Query  91   GACCCGAAA  99
-            |||||||||
-Sbjct  106  GACCCGAAA  114
+Query  91   GACCCGAAAA  100
+            ||||||||||
+Sbjct  106  GACCCGAAAA  115
 
 
 > sn2 subject nucleotide beta reverse
 Length=477
 
- Score = 91.6 bits (49),  Expect = 2e-23
- Identities = 60/65 (92%), Gaps = 1/65 (2%)
+ Score = 93.5 bits (50),  Expect = 6e-24
+ Identities = 60/65 (92%), Gaps = 0/65 (0%)
  Strand=Plus/Minus
 
-Query  36   GATGGAACACTCCGTGCTAAAAGCAAATTTTGCCGTGCTTCGTAAAGTGATGGACGA-CC  94
+Query  36   GATGGAACACTCCGTGCTAAAAGCAAATTTTGCCGTGCTTCGTAAAGTGATGGACGACCC  95
             ||||||||||||||||||||||||||||||||||| |||| || ||||||||||||| ||
 Sbjct  452  GATGGAACACTCCGTGCTAAAAGCAAATTTTGCCGGGCTTAGTGAAGTGATGGACGATCC  393
 
-Query  95   CGAAA  99
-            | |||
+Query  96   GAAAA  100
+             ||||
 Sbjct  392  CAAAA  388
 
 
@@ -62,7 +62,7 @@ Gapped
 Lambda      K        H
     1.28    0.460    0.850 
 
-Effective search space used: 75600
+Effective search space used: 76545
 
 
 Query= lcl|Query_2 qn2 unrelated nucleotide (no hits expected)

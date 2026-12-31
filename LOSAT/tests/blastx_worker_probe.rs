@@ -9,17 +9,11 @@
 //! build without the feature too: it never reads the variable.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
-mod temp_support;
-use temp_support::unique_dir;
+use crate::support::{losat, test_file, unique_dir, LosatCommand, Run};
 
 const LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
 const PROBE: bool = cfg!(feature = "blastx-worker-probe");
-
-fn tests_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
-}
 
 /// One search, its frozen report and the threads of its pool.
 struct Search {
@@ -65,28 +59,19 @@ const SEARCHES: [Search; 3] = [
 
 /// Runs `search` in `dir` with `log` as the only `LOSAT_*` variable, and checks that it succeeds
 /// with its frozen report.
-fn run(search: &Search, dir: &Path, log: Option<&Path>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
-            command.env_remove(name);
-        }
-    }
-    if let Some(log) = log {
-        command.env(LOG, log);
-    }
+fn run(search: &Search, dir: &Path, log: Option<&Path>) -> Run {
+    let mut command = losat();
+    match log {
+        Some(log) => command.env(LOG, log),
+        None => command.env_remove(LOG),
+    };
     let output = command
         .current_dir(dir)
         .args(search.args)
-        .arg("-query")
-        .arg(tests_dir().join(search.query))
-        .arg("-subject")
-        .arg(tests_dir().join(search.subject))
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{:?}: {stderr}", search.args);
-    let report = std::fs::read(tests_dir().join(search.report)).unwrap();
+        .query(test_file(search.query))
+        .subject(test_file(search.subject))
+        .ok();
+    let report = std::fs::read(test_file(search.report)).unwrap();
     assert!(
         output.stdout == report,
         "{:?}: the report is not {}",
@@ -173,7 +158,7 @@ fn a_log_that_cannot_be_written_gives_one_line_on_standard_error() {
         .flat_map(|search| logs.iter().map(move |log| (search, log)))
     {
         let output = run(search, &dir, Some(log));
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = output.stderr.as_str();
         if PROBE {
             assert_eq!(
                 stderr.lines().count(),

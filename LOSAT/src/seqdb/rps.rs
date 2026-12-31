@@ -3,10 +3,8 @@
 //! table (`.loo`) and the concatenated profile scores (`.rps`). The sequence part of the volume
 //! (the consensus sequences and their deflines) is an ordinary protein volume read by
 //! [`super::SeqDb`]. The `.loo` and `.rps` files are mapped (`utils::mapped_file`), never read
-//! into the heap (but the rows of a 26-column `.rps`, which are widened to 28); `.rps` score-bound
-//! checks read through a small buffer, and `.loo` hit checks either walk the mapping (in parallel
-//! when a search pool is given) so the search reuses the faulted pages, or read the overflow array
-//! through a 1 MiB sliding buffer when a search wants only query-touched `.loo` pages resident.
+//! into the heap (but the rows of a 26-column `.rps`, which are widened to 28). The opening reads
+//! the cells of the `.loo`, and a search the hits of the cells that its queries use.
 //!
 //! The files are opened in NCBI's order, with NCBI's errors (`RpsOpenError::Ncbi`, which a
 //! search reports as `BLAST engine error: <text>` with exit status 3); every inconsistency on
@@ -15,6 +13,7 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::istream;
@@ -77,7 +76,7 @@ pub(crate) const RPS_BUCKET_BITS: u32 = 11;
 /// order of the hits that the word finder reads is NCBI's whatever the number. A volume of at most
 /// 64 buckets is one group. The scan needs the hits of every cell in groups in ascending order
 /// (`list_is_grouped`; makeprofiledb writes every list ascending), so this module owns the number:
-/// it regroups the cells of a table that does not (`regroup_cells`) at this granularity (mg5k_100
+/// it regroups the cells of a table that does not (`grouped_table`) at this granularity (mg5k_100
 /// x CDD, 32 threads: groups of 128 buckets hold 472 MB, of 64 361 MB; groups of 32 cost 1 %
 /// more instructions than 64).
 pub(crate) const RPS_GROUP_BUCKETS: usize = 64;
@@ -386,9 +385,8 @@ impl VolumeNamed {
     }
 }
 
-/// A file read at offsets (`.freq`, `.wcounts` and `.obsr`, and the `.loo` file's check): the file
-/// itself where the platform has positioned reads, else (WASI, which refuses rpsblast anyway) its
-/// bytes in the heap.
+/// A file read at offsets (`.freq`, `.wcounts` and `.obsr`): the file itself where the platform has
+/// positioned reads, else (WASI, which refuses rpsblast anyway) its bytes in the heap.
 enum FreqSource {
     #[cfg(any(unix, windows))]
     File(std::fs::File),
@@ -510,7 +508,7 @@ fn rps_empty_file(extension: &str, program: &str) -> String {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:489-497
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5764-5770, 5786-5791
 /// The one reader of the magic number of a volume's RPS files (`.loo`, `.rps`, `.freq`, and the
-/// delta files `.wcounts` and `.obsr`), for the searches' set-up (`open_checking`, `open_freq`,
+/// delta files `.wcounts` and `.obsr`), for the searches' set-up (`open_for`, `open_freq`,
 /// `CdFile::open`) and for blastdbcheck's CDD test (`read_mapped_rps_header`): NCBI reads the
 /// first `Int4` of each file's mapping, in every program through the same `CBlastRPSInfo` file
 /// classes. `head` holds the file's first `min(len, 4)` bytes. An empty (0-byte) file is LOSAT's
@@ -550,132 +548,9 @@ fn cell_hits<'a>(cell: &'a [i32; 4], overflow: &'a [i32]) -> Option<(&'a [i32], 
     Some((&cell[1..2], &overflow[overflow_run(cell, overflow.len())?]))
 }
 
-/// Source of `.loo` overflow entries for the single cell-validation walk (`check_cell_word`):
-/// either the mapped `.loo` slice (`MappedOverflow`) or a 1 MiB sliding file buffer
-/// (`BufferedOverflow`).
-trait OverflowSource {
-    fn len(&self) -> usize;
-    fn read_run(&mut self, range: std::ops::Range<usize>) -> Result<&[i32], String>;
-}
-
-struct MappedOverflow<'a>(&'a [i32]);
-
-impl OverflowSource for MappedOverflow<'_> {
-    #[inline(always)]
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    #[inline(always)]
-    fn read_run(&mut self, range: std::ops::Range<usize>) -> Result<&[i32], String> {
-        Ok(&self.0[range])
-    }
-}
-
-struct BufferedOverflow {
-    source: FreqSource,
-    overflow_start: usize,
-    overflow_len: usize,
-    raw: Vec<u8>,
-    buf: Vec<i32>,
-    win_start: usize,
-    win_end: usize,
-}
-
-impl BufferedOverflow {
-    const WINDOW_WORDS: usize = 256 * 1024;
-
-    fn new(source: FreqSource, overflow_start: usize, overflow_len: usize) -> Self {
-        Self {
-            source,
-            overflow_start,
-            overflow_len,
-            raw: Vec::new(),
-            buf: Vec::new(),
-            win_start: 0,
-            win_end: 0,
-        }
-    }
-}
-
-impl OverflowSource for BufferedOverflow {
-    #[inline(always)]
-    fn len(&self) -> usize {
-        self.overflow_len
-    }
-
-    fn read_run(&mut self, range: std::ops::Range<usize>) -> Result<&[i32], String> {
-        if range.start < self.win_start || range.end > self.win_end {
-            let count = Self::WINDOW_WORDS
-                .max(range.len())
-                .min(self.overflow_len - range.start);
-            let byte_offset = (self.overflow_start + range.start * 4) as u64;
-            self.raw.resize(count * 4, 0);
-            self.source
-                .read_at(&mut self.raw, byte_offset)
-                .map_err(|_| ".loo file cannot be read".to_string())?;
-            self.buf.clear();
-            // Big-endian hosts are refused before opening; match the mapped slice's native read.
-            self.buf.extend(
-                self.raw
-                    .chunks_exact(4)
-                    .map(|w| i32::from_ne_bytes([w[0], w[1], w[2], w[3]])),
-            );
-            self.win_start = range.start;
-            self.win_end = range.start + count;
-        }
-        Ok(&self.buf[range.start - self.win_start..range.end - self.win_start])
-    }
-}
-
-/// Validates one 64-cell word of `.loo` cells against `rows_limit` and group order, reading
-/// overflow runs from `overflow`. Returns `(presence_bits, ungrouped)`.
-#[inline]
-fn check_cell_word(
-    cells: &[[i32; 4]],
-    word: usize,
-    check_hits: bool,
-    rows_limit: u32,
-    overflow: &mut impl OverflowSource,
-) -> Result<(u64, bool), String> {
-    let base = word * 64;
-    let mut bits = 0u64;
-    let mut ungrouped = false;
-    for offset in 0..64 {
-        let index = base + offset;
-        let cell = &cells[index];
-        let num_used = cell[0];
-        if num_used <= 0 {
-            continue;
-        }
-        bits |= 1u64 << offset;
-        if !check_hits {
-            continue;
-        }
-        if num_used > RPS_MAX_SCAN_HITS {
-            return Err(format!(
-                ".loo word {index} has {num_used} hits, more than one scan takes (NCBI BLAST+ does not end)"
-            ));
-        }
-        let ok = if num_used <= RPS_HITS_PER_CELL {
-            let head = &cell[1..=num_used as usize];
-            hits_in_rows_and_groups(head, &[], rows_limit, &mut ungrouped)
-        } else {
-            let Some(range) = overflow_run(cell, overflow.len()) else {
-                return Err(format!(
-                    ".loo word {index} names a position outside the profiles' rows"
-                ));
-            };
-            let run = overflow.read_run(range)?;
-            hits_in_rows_and_groups(&cell[1..2], run, rows_limit, &mut ungrouped)
-        };
-        if !ok {
-            return Err(format!(
-                ".loo word {index} names a position outside the profiles' rows"
-            ));
-        }
-    }
-    Ok((bits, ungrouped))
+/// What LOSAT refuses of a table whose cell `index` names a position that no row has.
+fn outside_the_rows(index: usize) -> String {
+    format!(".loo word {index} names a position outside the profiles' rows")
 }
 
 /// The entries of the overflow array (of `overflow_len` entries) that a cell with more hits than
@@ -687,7 +562,7 @@ fn overflow_run(cell: &[i32; 4], overflow_len: usize) -> Option<std::ops::Range<
     (end <= overflow_len).then_some(start..end)
 }
 
-/// A cell's hits (`cell_hits`) for `check_cells`: whether every entry lies in the rows (`entry - 2
+/// A cell's hits (`cell_hits`) for `check_cell`: whether every entry lies in the rows (`entry - 2
 /// < rows_limit` unsigned), and `ungrouped` set when the hits are not in groups of
 /// `RPS_GROUP_BUCKETS` buckets in order (the answer of `list_is_grouped`, which a test holds this
 /// to). Written without an early exit on a list's values, so that the compiler makes it a vector
@@ -753,10 +628,10 @@ fn regroup_cell(hits: &mut [i32], group_buckets: usize) {
 /// may share it).
 ///
 /// The copy is the whole overflow array (600 MB for a table of CDD's size, per volume, and again
-/// for every window of an rpstblastn run): the file is mapped read-only on every target
-/// (`MappedFile`: a read-only mapping on unix and windows, a heap copy elsewhere), so copy-on-write
-/// pages would need a private writable mapping on each of them; only a table that makeprofiledb
-/// did not write is copied.
+/// for every window of an rpstblastn run whose queries use such a cell): the file is mapped
+/// read-only on every target (`MappedFile`: a read-only mapping on unix and windows, a heap copy
+/// elsewhere), so copy-on-write pages would need a private writable mapping on each of them; only a
+/// table that makeprofiledb did not write is copied.
 pub(crate) fn regroup_cells(
     cells: &[[i32; 4]],
     overflow: &[i32],
@@ -807,7 +682,17 @@ pub(crate) const PROFILE_FILES: usize = 1;
 /// (`PROFILE_FILES`) and stay open for the next batches.
 pub(crate) const DOMAIN_PROFILE_FILES: usize = 2;
 
-/// One volume's `.aux`, `.loo` and `.rps`, checked against the volume's sequences.
+/// A table's cells and its overflow array.
+type OwnedTable = (Vec<[i32; 4]>, Vec<i32>);
+pub(crate) type TableRef<'a> = (&'a [[i32; 4]], &'a [i32]);
+
+/// LOSAT's refusal of a profile database whose `what` it does not search.
+pub(crate) fn refused_database(what: &str, program: &str) -> String {
+    format!("a profile database whose {what} is not supported by LOSAT's {program}")
+}
+
+/// One volume's `.aux`, `.loo` and `.rps`, checked against the volume's sequences. The hits that
+/// the `.loo` lists are checked where a search first uses their cell (`check_cell`).
 pub(crate) struct RpsVolumeFiles {
     pub(crate) aux: RpsAux,
     /// 26 or 28: the alphabet of the `.loo` header, which NCBI's lookup table takes for the row
@@ -825,89 +710,22 @@ pub(crate) struct RpsVolumeFiles {
     narrow: Option<Vec<[i32; 28]>>,
     /// The presence bits of the backbone's cells (`lookup->pv`).
     pv: Vec<u64>,
-    /// The cells and overflow array with each cell's hits grouped by bucket, when the file's
-    /// cells are not (`regroup_cells`; never for a table made by makeprofiledb): `cells` and
-    /// `overflow` read them in place of the mapped file's.
-    regrouped: Option<(Vec<[i32; 4]>, Vec<i32>)>,
+    /// The cells and overflow array with each cell's hits grouped by bucket (`regroup_cells`),
+    /// made when a search first uses a cell whose hits are not (`grouped_table`; never for a table
+    /// made by makeprofiledb). `cells` and `overflow` stay the file's.
+    regrouped: OnceLock<Result<Option<OwnedTable>, String>>,
     /// The `.freq` file (frequency ratios) of a set-up that opens it ([`Self::open_freq`]): read
     /// by `pread`, not mapped, so that its pages never count in the resident set (a CDD volume's
     /// is 81 MB; the redo of a search touches almost all of it), with its length in bytes.
     freq: Option<(FreqSource, u64)>,
 }
 
-/// The lowest score of a `.rps` file that is searched. The start of a gapped extension adds up 11
-/// scores before it compares the sum (`HSP_MAX_WINDOW`), and the extension adds one to a cell of
-/// half of `INT4_MIN`: from this score on no such sum overflows. A margin below it: 11 of them must
-/// meet. makeprofiledb writes such a score only from a scoremat that holds its scores at a scaling
-/// factor of more than 195,225,786 over the size of its lowest score at factor 1 (39 million for the
-/// -5 of unconserved positions, 24 million for -8), and a sum of at most `INT4_MAX` then leaves a
-/// profile of about 11 to 18 rows; from ratios it makes scores up to a scale of about 600.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3405-3416
-pub(crate) const LOWEST_SCORE: i32 = i32::MIN / 11;
-
-/// A little-endian score of the `.rps` file.
-fn score_of(cell: &[u8]) -> i32 {
-    i32::from_le_bytes([cell[0], cell[1], cell[2], cell[3]])
-}
-
-/// The largest score of a row, or 0. `RpsVolumeFiles::profile_score_bounds` spends it on every row of
-/// the volume: for a row of 28 scores four lanes take fewer instructions than one maximum of all.
-fn row_maximum(row: &[u8]) -> i32 {
-    let mut lanes = [0i32; 4];
-    let mut groups = row.chunks_exact(16);
-    for group in &mut groups {
-        for (best, cell) in lanes.iter_mut().zip(group.chunks_exact(4)) {
-            *best = (*best).max(score_of(cell));
-        }
-    }
-    let rest = groups.remainder().chunks_exact(4).map(score_of);
-    lanes.into_iter().chain(rest).fold(0, i32::max)
-}
-
-/// The lowest value, or 0, of each of the 32 places that a 16-bit half can have in a group of 16
-/// scores. Not inlined: the caller reads only the upper halves, and a loop compiled for those alone
-/// takes about five times the instructions.
-#[inline(never)]
-fn lowest_halves(groups: &[[u8; 64]]) -> [i16; 32] {
-    let mut lanes = [0i16; 32];
-    for group in groups {
-        for (low, &half) in lanes.iter_mut().zip(group.as_chunks::<2>().0) {
-            *low = (*low).min(i16::from_le_bytes(half));
-        }
-    }
-    lanes
-}
-
-/// The lowest of `scores` where it lies below `LOWEST_SCORE`. The upper halves of the scores are
-/// looked at first, but for the last fewer than 16 scores: only a half as low as the limit's asks for
-/// all scores themselves.
-fn score_below_limit(scores: &[u8]) -> Option<i32> {
-    let (groups, rest) = scores.as_chunks::<64>();
-    let halves = lowest_halves(groups);
-    let upper = halves.into_iter().skip(1).step_by(2).fold(0, i16::min);
-    let mut rest = rest.chunks_exact(4).map(score_of);
-    if i32::from(upper) > (LOWEST_SCORE - 1) >> 16 && rest.all(|score| score >= LOWEST_SCORE) {
-        return None;
-    }
-    let lowest = scores.chunks_exact(4).map(score_of).fold(0, i32::min);
-    (lowest < LOWEST_SCORE).then_some(lowest)
-}
-
 impl RpsVolumeFiles {
-    /// rpsblast's `open_for_in_pool` with an `.aux` without a matrix name as a refusal (the tests'
+    /// rpsblast's `open_for` with an `.aux` without a matrix name as a refusal (the tests'
     /// files).
     #[cfg(test)]
     pub(crate) fn open(base: &Path, lengths: &[u32]) -> Result<Self, RpsOpenError> {
-        Self::open_for_in_pool(
-            base,
-            VolumeNamed::AsRecorded,
-            lengths,
-            "RPSBLAST",
-            None,
-            None,
-            false,
-        )
+        Self::open_for(base, VolumeNamed::AsRecorded, lengths, "RPSBLAST", None)
             .map_err(|fault| match fault {
                 RpsVolumeFault::Files(error) => error,
                 RpsVolumeFault::NoMatrix => RpsOpenError::Refused(
@@ -917,10 +735,9 @@ impl RpsVolumeFiles {
     }
 
     /// Opens the RPS files of the volume `base` (its path without extension) whose sequence part
-    /// holds the profiles' consensus sequences of `lengths` letters (by local ordinal id), running
-    /// the `.loo` hit check either across `pool` over the mapped overflow array or through a 1 MiB
-    /// sliding file buffer (`buffered_loo_check`) so pages not read by subsequent queries do not
-    /// become resident (DELTA-BLAST's single-query iterations on a large domain volume).
+    /// holds the profiles' consensus sequences of `lengths` letters (by local ordinal id). Of the
+    /// `.loo` it reads the header and the cells (512 KB): the hits that they list, hundreds of
+    /// megabytes in CDD, are read where a search uses them.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-188
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:294-306
@@ -929,58 +746,12 @@ impl RpsVolumeFiles {
     /// `RpsVolumeFault::NoMatrix`, NCBI's engine error of each query (review A of PS12a, N2).
     /// NCBI's errors of the files name the volume as `named` says. With `freq` (composition-based
     /// statistics) the volume's `.freq` file opens too, named in its error as `freq` says.
-    pub(crate) fn open_for_in_pool(
+    pub(crate) fn open_for(
         base: &Path,
         named: VolumeNamed,
         lengths: &[u32],
         program: &str,
         freq: Option<FreqNamed<'_>>,
-        pool: Option<&crate::utils::threading::SearchPool<'_>>,
-        buffered_loo_check: bool,
-    ) -> Result<Self, RpsVolumeFault> {
-        Self::open_checking(
-            base,
-            named,
-            lengths,
-            program,
-            freq,
-            true,
-            false,
-            pool,
-            buffered_loo_check,
-        )
-    }
-
-    /// `open_for` of files that `open_for` has checked in this run (series PR, item PS12s, D6):
-    /// NCBI's own errors of the files (a missing file, a magic number) and LOSAT's refusals of
-    /// their layout come as there, but the table's hits are not read again (`check_cells`):
-    /// only their presence bits are made. `regroup`: `open_for` found the cells not grouped by
-    /// groups of buckets (`is_regrouped`), so they are regrouped again.
-    pub(crate) fn open_checked(
-        base: &Path,
-        named: VolumeNamed,
-        lengths: &[u32],
-        program: &str,
-        freq: Option<FreqNamed<'_>>,
-        regroup: bool,
-    ) -> Result<Self, RpsVolumeFault> {
-        Self::open_checking(
-            base, named, lengths, program, freq, false, regroup, None, false,
-        )
-    }
-
-    /// `open_for`, the table's hits checked (`check_cells`) when `check_hits`; the cells regrouped
-    /// (`regroup_cells`) when the check finds them not grouped, or when `regroup`.
-    fn open_checking(
-        base: &Path,
-        named: VolumeNamed,
-        lengths: &[u32],
-        program: &str,
-        freq: Option<FreqNamed<'_>>,
-        check_hits: bool,
-        regroup: bool,
-        pool: Option<&crate::utils::threading::SearchPool<'_>>,
-        buffered_loo_check: bool,
     ) -> Result<Self, RpsVolumeFault> {
         if cfg!(target_endian = "big") {
             return Err(RpsOpenError::Refused(format!(
@@ -1038,11 +809,7 @@ impl RpsVolumeFiles {
         let freq = freq
             .map(|freq| Self::open_freq(base, freq, program))
             .transpose()?;
-        let refused = |what: &str| {
-            RpsOpenError::Refused(format!(
-                "a profile database whose {what} is not supported by LOSAT's {program}"
-            ))
-        };
+        let refused = |what: &str| RpsOpenError::Refused(refused_database(what, program));
         // An `.aux` without a matrix name: the files open, and the batch's score blocks fail.
         let aux = parse_aux(&aux_text).map_err(|fault| match fault {
             AuxFault::NoMatrix => RpsVolumeFault::NoMatrix,
@@ -1123,25 +890,14 @@ impl RpsVolumeFiles {
             num_profiles,
             backbone_start,
             narrow: None,
-            pv: vec![0u64; RPS_BACKBONE_SIZE / 64],
-            regrouped: None,
+            pv: Vec::new(),
+            regrouped: OnceLock::new(),
             freq: None,
         };
         if files.cells().is_none() || files.overflow().is_none() {
             return Err(refused(".loo file is shorter than its backbone").into());
         }
-        let loo_path = (check_hits && buffered_loo_check).then(|| with(".loo"));
-        let ungrouped = files
-            .check_cells(num_rows, check_hits, pool, loo_path.as_deref())
-            .map_err(|what| refused(&what))?;
-        if ungrouped || regroup {
-            let (cells, overflow) = (
-                files.cells().expect("checked above"),
-                files.overflow().expect("checked above"),
-            );
-            files.regrouped =
-                regroup_cells(cells, overflow, RPS_GROUP_BUCKETS).map_err(|what| refused(&what))?;
-        }
+        files.pv = files.presence_bits().map_err(|what| refused(&what))?;
         if alphabet == 26 {
             files.narrow = Some(files.widen_rows(num_rows));
         }
@@ -1152,7 +908,7 @@ impl RpsVolumeFiles {
     }
 
     /// Opens the volume's `.freq` file (the frequency ratios of the composition-based
-    /// statistics), right after the `.rps` file as NCBI does (`open_checking`), with its length
+    /// statistics), right after the `.rps` file as NCBI does (`open_for`), with its length
     /// (for `take_freq`). A missing or unreadable file, one that is not a regular file
     /// (`FreqSource::open`) or a wrong magic number (`rps_magic`, of a file of 1 to 3 bytes too)
     /// is NCBI's error (the file's own text is replaced by the message below, which names
@@ -1203,45 +959,6 @@ impl RpsVolumeFiles {
         Ok(())
     }
 
-    /// The sum of the positive maxima of the rows of each profile, and the lowest score of all
-    /// where one lies below `LOWEST_SCORE`, read from the `.rps` file through a small buffer (the
-    /// mapping would bring the whole file into the resident set). An alignment uses each row of its
-    /// profile at most once, so no alignment of the profile scores more than the sum; `None` where
-    /// the file cannot be read.
-    ///
-    /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h
-    /// (`BlastGapAlignStruct::score` is an `Int4`, as the extensions' scores are: a sum above
-    /// `INT4_MAX` overflows in C, which is undefined behavior).
-    pub(crate) fn profile_score_bounds(&self, base: &Path) -> Option<(Vec<i64>, Option<i32>)> {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut path = base.as_os_str().to_os_string();
-        path.push(".rps");
-        let mut file = std::fs::File::open(PathBuf::from(path)).ok()?;
-        file.seek(SeekFrom::Start(self.rows_start() as u64)).ok()?;
-        let offsets = self.offsets();
-        let row_bytes = self.alphabet * 4;
-        const ROWS_PER_READ: usize = 8192;
-        let mut buffer = vec![0u8; row_bytes * ROWS_PER_READ];
-        let num_rows = offsets[self.num_profiles] as usize;
-        let mut bounds = vec![0i64; self.num_profiles];
-        let mut too_low: Option<i32> = None;
-        let (mut profile, mut row) = (0usize, 0usize);
-        while row < num_rows {
-            let rows = ROWS_PER_READ.min(num_rows - row);
-            let scores = &mut buffer[..rows * row_bytes];
-            file.read_exact(scores).ok()?;
-            too_low = too_low.into_iter().chain(score_below_limit(scores)).min();
-            for chunk in scores.chunks_exact(row_bytes) {
-                while row >= offsets[profile + 1] as usize {
-                    profile += 1;
-                }
-                bounds[profile] += i64::from(row_maximum(chunk));
-                row += 1;
-            }
-        }
-        Some((bounds, too_low))
-    }
-
     /// The frequency ratios of the rows `start..start + count` (28 per row), read from the bytes
     /// that `bytes` holds of them (`freq_ratio_rows`; none without a `.freq` file): each row takes
     /// `alphabet` integers from the `.freq` file at the `.rps` alphabet's stride, divided by
@@ -1285,95 +1002,77 @@ impl RpsVolumeFiles {
         Ok(Some(freq_ratio_rows(bytes, row_bytes)))
     }
 
-    /// Every hit of the table names a position whose word lies in the concatenated rows
-    /// (`entry - 2` from 0, `entry` before the last row), every overflow run lies in the
-    /// overflow array, no cell holds more hits than a scan can take; the presence bits.
-    ///
-    /// When `buffered_path` is `None`, walks the mapped `.loo` directly (in parallel across `pool`
-    /// when available) so `rpsblast` reuses the faulted pages without extra syscalls or copies.
-    /// When `buffered_path` is `Some`, reads the overflow array through a 1 MiB sliding file
-    /// buffer (`BufferedOverflow`) so unused `.loo` pages are not faulted into the resident set
-    /// (`deltablast`). Both modes share the single per-word validation walk (`check_cell_word`).
-    /// Returns whether some cell lists its hits not in groups of buckets in order
-    /// (`list_is_grouped`; false when `check_hits` is false).
+    /// The presence bits of the table (`lookup->pv`), and what its cells show without their hits:
+    /// no cell holds more hits than a scan can take, and every overflow run lies in the array.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:162-173
-    fn check_cells(
-        &mut self,
-        num_rows: usize,
-        check_hits: bool,
-        pool: Option<&crate::utils::threading::SearchPool<'_>>,
-        buffered_path: Option<&Path>,
-    ) -> Result<bool, String> {
+    fn presence_bits(&self) -> Result<Vec<u64>, String> {
         let cells = self.cells().expect("checked by the caller");
+        let overflow_len = self.overflow().expect("checked by the caller").len();
+        let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
+        for (index, cell) in cells.iter().enumerate().take(RPS_BACKBONE_SIZE) {
+            let num_used = cell[0];
+            if num_used <= 0 {
+                continue;
+            }
+            pv[index / 64] |= 1u64 << (index % 64);
+            if num_used > RPS_MAX_SCAN_HITS {
+                return Err(format!(
+                    ".loo word {index} has {num_used} hits, more than one scan takes (NCBI BLAST+ does not end)"
+                ));
+            }
+            if num_used > RPS_HITS_PER_CELL && overflow_run(cell, overflow_len).is_none() {
+                return Err(outside_the_rows(index));
+            }
+        }
+        Ok(pv)
+    }
+
+    /// The hits of the cell `index` of the file, which has some: `Ok` when each names a position
+    /// whose word lies in the concatenated rows (`entry - 2` from 0, `entry` before the last row),
+    /// `true` when they are in groups of buckets in order (`list_is_grouped`), else what LOSAT
+    /// refuses (`refused_database`). A search asks it of a cell before its first scan of the
+    /// cell's word (`rps_search::cell_check`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:162-173
+    pub(crate) fn check_cell(&self, index: usize) -> Result<bool, String> {
+        let (cells, overflow) = self.file_table();
+        let num_rows = self.offsets()[self.num_profiles] as usize;
         // `entry >= RPS_WORDSIZE - 1 && entry < num_rows` as one unsigned compare of `entry - 2`
         // (a negative entry wraps above any bound under 2^31 - 2).
         let rows_limit = u32::try_from(num_rows.saturating_sub(RPS_WORDSIZE - 1))
             .unwrap_or(u32::MAX)
             .min(i32::MAX as u32 - 1);
-        let words = RPS_BACKBONE_SIZE / 64;
-        if let Some(loo_path) = buffered_path.filter(|_| check_hits) {
-            if let Ok(Some(source)) = FreqSource::open(loo_path) {
-                let overflow_start = self.backbone_start + (RPS_BACKBONE_SIZE + 1) * 16;
-                let overflow_len = self.loo.len().saturating_sub(overflow_start) / 4;
-                let mut reader = BufferedOverflow::new(source, overflow_start, overflow_len);
-                let mut pv = Vec::with_capacity(words);
-                let mut ungrouped = false;
-                for word in 0..words {
-                    let (bits, chunk_ungrouped) =
-                        check_cell_word(cells, word, true, rows_limit, &mut reader)?;
-                    pv.push(bits);
-                    ungrouped |= chunk_ungrouped;
-                }
-                self.pv = pv;
-                return Ok(ungrouped);
-            }
-        }
-        let overflow = self.overflow().expect("checked by the caller");
-        #[cfg(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        ))]
-        if check_hits && pool.is_some_and(|pool| pool.enabled() && pool.threads() > 1) {
-            use rayon::prelude::*;
-            let results: Vec<Result<(u64, bool), String>> =
-                pool.expect("checked above").install(|| {
-                    (0..words)
-                        .into_par_iter()
-                        .map(|word| {
-                            let mut source = MappedOverflow(overflow);
-                            check_cell_word(cells, word, true, rows_limit, &mut source)
-                        })
-                        .collect()
-                });
-            let mut pv = Vec::with_capacity(words);
-            let mut ungrouped = false;
-            for result in results {
-                let (bits, chunk_ungrouped) = result?;
-                pv.push(bits);
-                ungrouped |= chunk_ungrouped;
-            }
-            self.pv = pv;
-            return Ok(ungrouped);
-        }
-        let _ = pool;
-        let mut source = MappedOverflow(overflow);
-        let mut pv = Vec::with_capacity(words);
         let mut ungrouped = false;
-        for word in 0..words {
-            let (bits, chunk_ungrouped) =
-                check_cell_word(cells, word, check_hits, rows_limit, &mut source)?;
-            pv.push(bits);
-            ungrouped |= chunk_ungrouped;
+        match cell_hits(&cells[index], overflow) {
+            Some((head, run)) if hits_in_rows_and_groups(head, run, rows_limit, &mut ungrouped) => {
+                Ok(!ungrouped)
+            }
+            _ => Err(outside_the_rows(index)),
         }
-        self.pv = pv;
-        Ok(ungrouped)
     }
 
-    /// Whether the cells are regrouped (`regroup_cells`): the table lists some cell's hits not in
-    /// groups of buckets in order.
-    pub(crate) fn is_regrouped(&self) -> bool {
-        self.regrouped.is_some()
+    /// The table of the file as it is.
+    pub(crate) fn file_table(&self) -> TableRef<'_> {
+        (
+            self.cells().expect("checked by `open_for`"),
+            self.overflow().expect("checked by `open_for`"),
+        )
+    }
+
+    /// The table with every cell's hits in groups of buckets in order (`regroup_cells`), made once
+    /// from the file's, which does not change: a scan that reads the file's table, whose cells
+    /// are grouped, goes on beside it. The threads that ask while one makes it wait for it.
+    pub(crate) fn grouped_table(&self) -> Result<TableRef<'_>, String> {
+        let regrouped = self.regrouped.get_or_init(|| {
+            let (cells, overflow) = self.file_table();
+            regroup_cells(cells, overflow, RPS_GROUP_BUCKETS)
+        });
+        match regrouped {
+            Ok(Some((cells, overflow))) => Ok((cells, overflow)),
+            Ok(None) => Ok(self.file_table()),
+            Err(what) => Err(what.clone()),
+        }
     }
 
     /// The rows of a 26-column file widened to 28 columns.
@@ -1445,20 +1144,14 @@ impl RpsVolumeFiles {
         }
     }
 
-    /// The `backbone_size + 1` cells of the table.
-    pub(crate) fn cells(&self) -> Option<&[[i32; 4]]> {
-        if let Some((cells, _)) = &self.regrouped {
-            return Some(cells);
-        }
+    /// The `backbone_size + 1` cells of the file.
+    fn cells(&self) -> Option<&[[i32; 4]]> {
         self.loo
             .rows::<4>(self.backbone_start, RPS_BACKBONE_SIZE + 1)
     }
 
     /// The overflow array: the file after the cells.
-    pub(crate) fn overflow(&self) -> Option<&[i32]> {
-        if let Some((_, overflow)) = &self.regrouped {
-            return Some(overflow);
-        }
+    fn overflow(&self) -> Option<&[i32]> {
         let start = self.backbone_start + (RPS_BACKBONE_SIZE + 1) * 16;
         let count = self.loo.len().checked_sub(start)? / 4;
         self.loo.i32s(start, count)
@@ -1880,4 +1573,4 @@ pub(crate) fn read_cdd_freqs_header(
 
 #[cfg(test)]
 #[path = "rps_tests.rs"]
-mod tests;
+pub(crate) mod tests;

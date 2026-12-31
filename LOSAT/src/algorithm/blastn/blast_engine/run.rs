@@ -11455,9 +11455,9 @@ fn run_in_pool(
     // (`lookup::x_mb_lut_keep`), whose table is freed after the last batch's preliminary stage.
     let x_lut_keep = x_mb_lut_keep::Keep::for_loop();
     // No NCBI counterpart (memory placement only; NCBI allocates the buffer of each batch,
-    // `x_query_sentinels`): the query buffer this loop keeps between its batches, freed when the
+    // `x_query_sentinels`): the query buffers this loop keeps between its batches, freed when the
     // loop ends.
-    let mut query_keep: Vec<u8> = Vec::new();
+    let mut query_keep = batch_setup::QueryBuffers::default();
     // Where the report stream acts, each batch's lists and per-query buffers are written and
     // dropped in the loop without accumulating into run-wide vectors.
     let hold_cap = if stream.acting() { 0 } else { lengths.len() };
@@ -12697,7 +12697,7 @@ fn run_in_pool(
     }
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): the loop's kept table is freed with the loop.
     drop(x_lut_keep);
-    // So is its query buffer (the reports below do not read it).
+    // So are its query buffers (the reports below do not read them).
     drop(query_keep);
 
     let reports = |outputs: &mut ReportOutputs<'_>| {
@@ -13931,7 +13931,7 @@ fn refused_batch_setup_error(
     batching: QueryBatching,
     first_batch: bool,
     posts: &mut Posts,
-    query_keep: &mut Vec<u8>,
+    query_keep: &mut batch_setup::QueryBuffers,
 ) -> Option<anyhow::Error> {
     let chosen: Vec<usize> = first_in_scope.collect();
     let records: Vec<FastaRecord> = chosen
@@ -14202,7 +14202,7 @@ fn search_query_batch<const UNGAPPED: bool>(
     stage: BatchStage<'_>,
     posts: &mut Posts,
     x_keep: Option<&Arc<x_mb_lut_keep::Keep>>,
-    query_keep: &mut Vec<u8>,
+    query_keep: &mut batch_setup::QueryBuffers,
     pass: Option<&mut db_pass::BatchPass<'_>>,
 ) -> Result<QueryBatch> {
     search_query_batch_inner::<UNGAPPED>(
@@ -14236,7 +14236,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     stage: BatchStage<'_>,
     posts: &mut Posts,
     x_keep: Option<&Arc<x_mb_lut_keep::Keep>>,
-    query_keep: &mut Vec<u8>,
+    query_keep: &mut batch_setup::QueryBuffers,
     split_steps: Option<(&QueryChunk, &mut SplitBatchSteps<'_>)>,
     pass: Option<&mut db_pass::BatchPass<'_>>,
 ) -> Result<QueryBatch> {
@@ -14321,15 +14321,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     );
 
     let mut query_block = batch_setup::query_block(args, &letters, &seq_data);
-    // The buffer is the one the caller keeps from batch to batch (`x_query_sentinels`).
-    let encoded_query_buffer: &mut Vec<u8> = query_keep;
-    let nomask_buffer = batch_setup::encode_query_block(
-        args,
-        &letters,
-        parallel_pool,
-        &mut query_block,
-        encoded_query_buffer,
-    );
+    // The buffers are those the caller keeps from batch to batch (`x_query_sentinels`).
+    batch_setup::encode_query_block(args, &letters, parallel_pool, &mut query_block, query_keep);
     let batch_setup::QueryBlock {
         query_contexts,
         query_context_masks,
@@ -14340,12 +14333,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         ..
     } = query_block;
     // The block, its contexts and the letters identities are counted on.
-    let encoded = batch_setup::EncodedQueries::of(
-        encoded_query_buffer,
-        nomask_buffer.as_deref(),
-        &query_contexts,
-        query_concat_length,
-    );
+    let encoded = batch_setup::EncodedQueries::of(query_keep, &query_contexts, query_concat_length);
 
     // The Karlin-Altschul blocks, alpha/beta and the gap-cost table check score with the engine
     // pair (`TaskConfig::score_reward`: 1/-3 under matrix-only scoring).
@@ -14590,7 +14578,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         }
     }
     // A batch whose preliminary lists come from a pass over the database, with those of other batches
-    // (`db_pass.rs`): what the pass reads of this batch's letters is taken here, before they go.
+    // (`db_pass.rs`): it is chosen here, before this batch's letters go, which the pass takes over.
     let pass_batch = db_pass::PassBatch {
         args,
         config: &config,
@@ -14601,7 +14589,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         batching,
         x_keep,
     };
-    let pass = pass
+    let mut pass = pass
         .filter(|_| any_valid_context && split_prelim_lists.is_none())
         .and_then(|pass| pass.ready::<UNGAPPED>(&pass_batch, &letters, &seq_data.query_masks));
     // EXPERIMENT (LOSAT_X_BNQPACK): the encoding and the query chunks were the last readers of the
@@ -14613,6 +14601,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         db_len_total,
         db_num_seqs,
     } = seq_data;
+    if let Some(db_pass::Ready::Pass(pass)) = &mut pass {
+        pass.take_letters(&mut query_records);
+    }
     query_records.after_encoding();
     let seq_data = SequenceData {
         queries: query_records.records(),
@@ -14624,13 +14615,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // again. A batch with lists of a pass builds no table, as a split one.
     let (encoded, split_prelim_lists, passed) = match pass {
         Some(pass) => {
-            let passed = pass.lists::<UNGAPPED>(&pass_batch, encoded_query_buffer);
-            let encoded = batch_setup::EncodedQueries::of(
-                encoded_query_buffer,
-                nomask_buffer.as_deref(),
-                &query_contexts,
-                query_concat_length,
-            );
+            let passed = pass.lists::<UNGAPPED>(&pass_batch, query_keep);
+            let encoded =
+                batch_setup::EncodedQueries::of(query_keep, &query_contexts, query_concat_length);
             match passed {
                 Some(passed) => {
                     let counted = (passed.extensions, passed.timing);
@@ -15261,9 +15248,9 @@ fn search_query_chunks(
     .without_resplit_stop();
     let mut merged: PrelimHitLists = Vec::with_capacity(queries.count());
     merged.resize_with(queries.count(), || None);
-    // No NCBI counterpart (memory placement only, `x_query_sentinels`): the chunks' query buffer,
-    // kept from chunk to chunk (the batch's own buffer is in use until its traceback).
-    let mut query_keep: Vec<u8> = Vec::new();
+    // No NCBI counterpart (memory placement only, `x_query_sentinels`): the chunks' query buffers,
+    // kept from chunk to chunk (the batch's own buffers are in use until its traceback).
+    let mut query_keep = batch_setup::QueryBuffers::default();
     for (index, chunk) in chunks.iter().enumerate() {
         let parts: Vec<FastaRecord> = chunk
             .queries

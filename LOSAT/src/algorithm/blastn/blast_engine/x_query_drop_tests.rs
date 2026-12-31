@@ -233,3 +233,27 @@ fn a_held_batch_keeps_the_letters_of_the_positions_kept_alone() {
         .zip(&records)
         .all(|(record, original)| record.sequence == original.sequence));
 }
+
+// A pass over the database takes the letters of a batch that the loop holds alone without a copy; the
+// records at the positions `keep` and those of a shared batch keep theirs.
+#[test]
+fn a_pass_takes_the_letters_that_the_batch_would_drop() {
+    let (records, _) = store();
+    let batch = &records[..3];
+    let mut held = batch.to_vec();
+    let blocks: Vec<_> = held.iter().map(|record| record.sequence.as_ptr()).collect();
+    let taken = BatchQueries::Held(&mut held, &[1]).letters_for_pass();
+    for (at, (record, original)) in taken.iter().zip(batch).enumerate() {
+        assert_eq!(record.sequence, original.sequence, "record {at}");
+        assert_eq!(record.local_id, original.local_id, "record {at}");
+        let moved = on() && at != 1;
+        assert_eq!(record.sequence.as_ptr() == blocks[at], moved, "record {at}");
+        assert_eq!(held[at].sequence.is_empty(), moved, "record {at}");
+    }
+    assert_eq!(taken.len(), batch.len());
+    let shared = BatchQueries::Shared(batch).letters_for_pass();
+    assert!(shared
+        .iter()
+        .zip(&records)
+        .all(|(record, original)| record.sequence == original.sequence));
+}

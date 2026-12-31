@@ -1101,6 +1101,34 @@ impl BatchQueries<'_> {
         RECORDS.fetch_add(dropped, Ordering::Relaxed);
         LETTERS.fetch_add(letters, Ordering::Relaxed);
     }
+
+    /// The batch's records with their letters, for a pass over the database that encodes them again
+    /// (`db_pass.rs`): moved out of the records whose letters `after_encoding` drops, copied from the
+    /// others.
+    pub(super) fn letters_for_pass(&mut self) -> Vec<FastaRecord> {
+        let record = |record: &FastaRecord, sequence| {
+            let mut own = FastaRecord::new(record.local_id.as_str(), &record.title, &[]);
+            own.sequence = sequence;
+            own
+        };
+        match self {
+            BatchQueries::Held(records, keep) if on() => (0..)
+                .zip(records.iter_mut())
+                .map(|(at, held)| {
+                    let letters = match keep.binary_search(&at) {
+                        Ok(_) => held.sequence.clone(),
+                        Err(_) => std::mem::take(&mut held.sequence),
+                    };
+                    record(held, letters)
+                })
+                .collect(),
+            _ => self
+                .records()
+                .iter()
+                .map(|held| record(held, held.sequence.clone()))
+                .collect(),
+        }
+    }
 }
 
 // No NCBI counterpart: the batches, records and letters dropped after their encoding.

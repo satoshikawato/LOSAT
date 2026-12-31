@@ -74,16 +74,16 @@
 //! What a pass holds beyond the search of its first batch alone is what is of the guesses: their letters
 //! until the encoding, then their encoding, their part of the table, a diagonal hash for each batch and
 //! thread, and their hit lists. The first batch waits set up while the pass runs, and nothing of its
-//! letters is held twice: its records' letters go before the pass's table is built, as before its own
-//! (`Held`), and the pass's query block, which starts with the batch's, is made in the batch's buffer
-//! (`Ready::lists`). With `-soft_masking false` the batch's copy of the letters before the masks waits
-//! beside the pass's.
+//! letters is held twice: its records' letters move to the pass (`Held::take_letters`), which drops them
+//! before its table is built, as the batch does before its own, and the pass's query block, which starts
+//! with the batch's, is made in the batch's buffers (`Ready::lists`).
 //!
 //! Where no batch is looked ahead of: a `-subject` search, whose subjects are held already; a search
 //! with a MegaBLAST database index, which has no lookup table; and `-filtering_db`, whose masks come from
 //! a search of their own. After a guess that the loop cut otherwise or a pass gave up, the next guess is
 //! made after a batch of the largest size only (`Ahead::looks`).
 
+use super::batch_setup::QueryBuffers;
 use super::batch_shape::ShapeInputs;
 use super::query_batches::{BatchExtensions, BatchSet, TableBatches};
 use super::x_query_stream::Queries;
@@ -327,12 +327,13 @@ pub(super) enum Ready<'p> {
 }
 
 /// The batches of a pass to be made, the batch searched now and the guesses after it. What the pass
-/// reads of them is here alone: its caller has dropped its letters when the pass runs, and the pass
-/// drops these after its encoding, so no letter is held through the scan.
+/// reads of them is here alone: the batch's letters move here (`take_letters`), and the pass drops
+/// these after its encoding, so no letter is held through the scan.
 pub(super) struct Held<'p> {
     ahead: &'p mut Ahead,
     sizes: &'p LoopBatchSizes,
-    /// The searched records of all batches, cut with `-query_loc`, and their masks.
+    /// The searched records of all batches, cut with `-query_loc` (the first batch's come last to be
+    /// here, `take_letters`), and their masks.
     records: Vec<FastaRecord>,
     masks: Vec<Vec<MaskedInterval>>,
     /// The end of each batch's records.
@@ -416,13 +417,11 @@ impl BatchPass<'_> {
                 break;
             }
             if held.guesses.is_empty() {
-                let own = (0..own.count()).map(|query| own.cut(query, 0, own.length(query)));
-                held.records.extend(own);
                 held.masks.extend_from_slice(own_masks);
             }
             held.records.append(&mut records);
             held.masks.extend_from_slice(&guess.masks);
-            held.query_ends.push(held.records.len());
+            held.query_ends.push(held.masks.len());
             held.guesses.push(guess);
         }
         held
@@ -430,28 +429,33 @@ impl BatchPass<'_> {
 }
 
 impl Ready<'_> {
-    /// The lists of the batch `batch`; `None` when it is searched alone. `query_buffer` is the batch's
-    /// (`encode_query_block`): a pass makes its block in it in place of the batch's, so that the
+    /// The lists of the batch `batch`; `None` when it is searched alone. `buffers` are the batch's
+    /// (`encode_query_block`): a pass makes its block in them in place of the batch's, so that the
     /// batch's letters are held once, and leaves the batch's.
     pub(super) fn lists<const UNGAPPED: bool>(
         self,
         batch: &PassBatch<'_>,
-        query_buffer: &mut Vec<u8>,
+        buffers: &mut QueryBuffers,
     ) -> Option<Passed> {
         let held = match self {
             Self::Found(found) => return Some(found),
             Self::Pass(held) => held,
         };
-        let own = query_buffer.len();
+        let (own, masked) = (buffers.searched.len(), buffers.nomask.is_some());
         #[cfg(debug_assertions)]
-        let block = sum(query_buffer);
-        let searched = held.search::<UNGAPPED>(batch, query_buffer);
+        let block = sum(buffers);
+        let searched = held.search::<UNGAPPED>(batch, buffers);
         // The batch is the first one of the pass, whose block starts with the batch's: the same
         // contexts at the same offsets (`query_block`), with the same masks written into them, and a
-        // sentinel after each. That holds for every end of the pass, since its encoding is whole.
-        query_buffer.truncate(own);
+        // sentinel after each; so does the copy before the masks, which a batch without masks has not.
+        // That holds for every end of the pass, since its encoding is whole.
+        buffers.searched.truncate(own);
+        buffers.nomask = buffers.nomask.take().filter(|_| masked);
+        if let Some(nomask) = &mut buffers.nomask {
+            nomask.truncate(own);
+        }
         #[cfg(debug_assertions)]
-        assert_eq!(sum(query_buffer), block, "a pass's block starts otherwise");
+        assert_eq!(sum(buffers), block, "a pass's block starts otherwise");
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBPASS", searched.is_some());
         searched
     }
@@ -459,12 +463,20 @@ impl Ready<'_> {
 
 /// A sum of the letters of a query block (`Ready::lists` checks them in debug builds).
 #[cfg(debug_assertions)]
-fn sum(letters: &[u8]) -> u64 {
+fn sum(buffers: &QueryBuffers) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-    BuildHasherDefault::<DefaultHasher>::default().hash_one(letters)
+    BuildHasherDefault::<DefaultHasher>::default().hash_one((&buffers.searched, &buffers.nomask))
 }
 
 impl Held<'_> {
+    /// Takes the letters of the first batch, whose encoding is made, out of its records `own`; a pass
+    /// without a guess, which is not made (`search`), reads none.
+    pub(super) fn take_letters(&mut self, own: &mut x_query_drop::BatchQueries<'_>) {
+        if !self.guesses.is_empty() {
+            self.records.splice(0..0, own.letters_for_pass());
+        }
+    }
+
     /// Leaves the last guess out of the pass.
     fn drop_last(&mut self) {
         self.rest.extend(self.guesses.pop());
@@ -477,11 +489,11 @@ impl Held<'_> {
     /// The pass over the database: the lists of its first batch, and those of the guesses for the loop
     /// (`Ahead::found`), with the masks alone of those given up and of those not held. `None` when
     /// nothing is held with the batch, or when the pass ends in an error. Its query block is made in
-    /// `query_buffer`.
+    /// `buffers`.
     fn search<const UNGAPPED: bool>(
         mut self,
         batch: &PassBatch<'_>,
-        query_buffer: &mut Vec<u8>,
+        buffers: &mut QueryBuffers,
     ) -> Option<Passed> {
         let (searched, live) = loop {
             if self.guesses.is_empty() {
@@ -514,7 +526,7 @@ impl Held<'_> {
                 },
                 &mut Posts::new(),
                 batch.x_keep,
-                query_buffer,
+                buffers,
                 None,
                 None,
             );

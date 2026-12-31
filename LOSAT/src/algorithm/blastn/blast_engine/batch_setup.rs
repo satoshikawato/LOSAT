@@ -175,9 +175,19 @@ pub(super) fn query_block(
     }
 }
 
-/// Encodes the batch's queries into BLASTNA in `encoded_query_buffer` (the caller's, kept from
-/// batch to batch), and with `-soft_masking false` writes the masks into the letters of the
-/// contexts: returns the copy before the masks (NCBI's `sequence_nomask`), `None` otherwise.
+/// The buffers of a batch's encoded queries. The batch loop keeps them from batch to batch, and a pass
+/// over the database (`db_pass.rs`) makes its own block in those of the batch that makes the pass.
+#[derive(Default)]
+pub(super) struct QueryBuffers {
+    /// The BLASTNA copy of the query contexts with its sentinels, which the search reads
+    /// (`x_query_sentinels`).
+    pub(super) searched: Vec<u8>,
+    /// The copy before the masks were written into it (NCBI's `sequence_nomask`), where they were.
+    pub(super) nomask: Option<Vec<u8>>,
+}
+
+/// Encodes the batch's queries into BLASTNA in `buffers`, and with `-soft_masking false` writes the
+/// masks into the letters of the contexts and keeps the copy before them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:484-658
 /// (`SetupQueries_OMF`) and c++/src/algo/blast/core/blast_filter.c:1349-1406
@@ -187,8 +197,14 @@ pub(super) fn encode_query_block(
     letters: &x_query_drop::Letters<'_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     block: &mut QueryBlock,
-    encoded_query_buffer: &mut Vec<u8>,
-) -> Option<Vec<u8>> {
+    buffers: &mut QueryBuffers,
+) {
+    let QueryBuffers {
+        searched: encoded_query_buffer,
+        nomask,
+    } = buffers;
+    // (The copy of the batch before goes first: two are never held.)
+    *nomask = None;
     let strand = block.strand;
     let query_concat_length = block.query_concat_length;
     let query_context_offsets = &block.query_context_offsets;
@@ -227,19 +243,17 @@ pub(super) fn encode_query_block(
     // With `-soft_masking true` (the default) the DUST, lower-case and WindowMasker masks only
     // restrict the lookup table through query_context_masks, and there is one copy of the
     // query. `false` searches a copy with the masks written into it.
-    if args.soft_masking() {
-        None
-    } else {
-        mask_query_letters(
+    if !args.soft_masking() {
+        *nomask = mask_query_letters(
             encoded_query_buffer,
             &mut block.query_contexts,
             &block.query_context_masks,
-        )
+        );
     }
 }
 
-/// The encoded query block of a batch as the search reads it: slices of the buffer that
-/// `encode_query_block` made, and of its copy before the masks.
+/// The encoded query block of a batch as the search reads it: slices of the buffers that
+/// `encode_query_block` filled.
 pub(super) struct EncodedQueries<'a> {
     /// The whole buffer.
     pub(super) with_sentinels: &'a [u8],
@@ -257,13 +271,9 @@ pub(super) struct EncodedQueries<'a> {
 }
 
 impl<'a> EncodedQueries<'a> {
-    /// Of the buffer `with_sentinels` and its copy `nomask`, whose block has `length` letters.
-    pub(super) fn of(
-        with_sentinels: &'a [u8],
-        nomask: Option<&'a [u8]>,
-        contexts: &[QueryContext],
-        length: usize,
-    ) -> Self {
+    /// Of `buffers`, whose block has `length` letters.
+    pub(super) fn of(buffers: &'a QueryBuffers, contexts: &[QueryContext], length: usize) -> Self {
+        let with_sentinels = &buffers.searched[..];
         let letters = |block: &'a [u8]| -> Vec<&'a [u8]> {
             contexts
                 .iter()
@@ -279,6 +289,7 @@ impl<'a> EncodedQueries<'a> {
                 .collect()
         };
         let block = &with_sentinels[1..length + 1];
+        let nomask = buffers.nomask.as_deref();
         let block_nomask = nomask.map(|nomask| &nomask[1..length + 1]);
         Self {
             with_sentinels,

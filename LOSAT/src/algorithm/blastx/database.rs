@@ -331,26 +331,6 @@ impl BlastxDatabase {
         shared::prefetch_warning(app)
     }
 
-    /// Whether a later query batch of an XML, XML2 or JSON run could still refuse a taxonomy
-    /// database record (`algorithm::common::database::taxdb_may_refuse`: every sequence's taxid
-    /// looked up once, before the first byte).
-    pub(crate) fn taxdb_may_refuse(&self) -> bool {
-        shared::taxdb_may_refuse(&self.db)
-    }
-
-    /// Whether a later query batch of a run that writes BLAST XML or an XML2 or JSON document
-    /// could still be refused, which only the batch's hits show, so that the run holds what it
-    /// writes until its epilog (the command line's document, `native::run_inner`; every format of
-    /// a library call, `local::report_batches`) and the refusal follows no byte:
-    /// - with `taxdb.bti` on the search path, a taxonomy database record (`taxdb_may_refuse`);
-    /// - with parsed Seq-ids, one of the batch's subjects (`ReportedSubjects::for_batch`).
-    ///
-    /// The taxids of every sequence are looked up here, once (DECISIONS 32); the usual run, in
-    /// which none would be refused, writes batch by batch.
-    pub(crate) fn later_batch_may_refuse(&self) -> bool {
-        self.taxdb_found() && self.taxdb_may_refuse() || self.parsed_seqids()
-    }
-
     /// What the `Database:` lines of outfmt 0 show (title, date, real totals).
     pub(crate) fn pairwise_database(&self) -> PairwiseDatabase {
         shared::pairwise_database(&self.db)

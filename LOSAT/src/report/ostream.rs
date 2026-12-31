@@ -2261,6 +2261,15 @@ impl ReportHandle {
         }
     }
 
+    /// NCBI's run crashes here: what its buffer of the stream holds is never written (LOSAT's
+    /// refusal of a report before the first flush of an XML2 or JSON document, whose start
+    /// `PrintProlog` left there). What the device took stays.
+    pub(crate) fn lose_buffered(&self) {
+        let mut core = lock(&self.0);
+        core.held.clear();
+        core.update_room();
+    }
+
     /// Whether the posts go to the process's standard error, as the run's other messages do
     /// (`CliStderr`): its journal (`written_mark`) has both.
     pub(crate) fn posts_to_process(&self) -> bool {

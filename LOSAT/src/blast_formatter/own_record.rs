@@ -202,27 +202,32 @@ impl<'r> OwnRecords<'r> {
         }
     }
 
+    /// Whether the `-subject` list holds the record `query`.
+    fn lists(&self, query: Bioseq<'r>) -> bool {
+        query.ids().any(|id| {
+            let mut places = self.by_subject.holding(id);
+            places.any(|at| equal(self.subjects[at], query))
+        })
+    }
+
     /// The records with the places of the queries among them, those of the objects before
     /// (`before`) too: what [`OwnRecords::shows_a_loss`] and [`OwnRecords::in_a_like_place`] read.
     fn with_listed_queries(mut self, before: &QueriesBefore) -> Self {
         self.earlier_listed = (0..self.subjects.len())
             .filter(|&at| before.hold(self.subjects[at]))
             .collect();
-        let is_listed = |query: &Bioseq<'r>| {
-            query.ids().any(|id| {
-                let mut places = self.by_subject.holding(id);
-                places.any(|at| equal(self.subjects[at], *query))
-            })
-        };
-        let queries = self.queries.iter().flatten().copied().filter(is_listed);
+        let queries = self.queries.iter().flatten().copied();
+        let queries = queries.filter(|&query| self.lists(query));
+        let mut listed: FxHashMap<u64, Vec<&ParsedSeqId>> = FxHashMap::default();
         let earlier = self.earlier_listed.iter().map(|&at| self.subjects[at]);
         for query in queries.chain(earlier) {
             for id in query.ids() {
                 match_keys_hashed::<FxHasher>(id, |key| {
-                    self.listed_queries.entry(key).or_default().push(id);
+                    listed.entry(key).or_default().push(id);
                 });
             }
         }
+        self.listed_queries = listed;
         self
     }
 
@@ -531,12 +536,13 @@ pub(super) fn prove(
     for (q, set) in sets.iter().enumerate() {
         // The query's id of the row before, and whether the query's record alone has its place.
         let mut named: Option<(&ParsedSeqId, bool)> = None;
-        // A record of the other molecule under the query's id is another sequence too: in a later
-        // batch NCBI's scope can give the `-subject` record of the id for the query.
+        // In a later batch NCBI's scope can give the `-subject` record of a query's id for the query,
+        // also one of the other molecule, with which its search finds nothing.
         if shown && set.is_empty() {
             let query = records.queries.get(q).copied().flatten();
             let other = query.filter(|&query| nucleotide_query == bioseq_aa(query));
-            if let Some(id) = other.and_then(Bioseq::best_id) {
+            let listed = other.filter(|&query| records.lists(query));
+            if let Some(id) = listed.and_then(Bioseq::best_id) {
                 return Err(lost(id));
             }
         }
@@ -551,6 +557,7 @@ pub(super) fn prove(
                 continue;
             };
             let query_id = align.seq_id(0).unwrap_or(id);
+            // A record of the other molecule under the query's id is another sequence.
             if nucleotide_query == bioseq_aa(query) {
                 return Err(lost(query_id));
             }

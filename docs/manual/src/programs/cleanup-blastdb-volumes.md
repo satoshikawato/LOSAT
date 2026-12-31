@@ -1,3 +1,5 @@
+<!-- description: LOSAT cleanup-blastdb-volumes.py deletes orphaned BLAST database volume files omitted from a .pal or .nal alias, with -dry-run and no Python needed. -->
+
 # cleanup-blastdb-volumes.py
 
 `losat cleanup-blastdb-volumes.py` (`cleanup-blastdb-volumes.py` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) deletes orphaned BLAST database volume files omitted from a `.pal` (protein) or `.nal` (nucleotide) alias file. It is a pure-Rust port of NCBI BLAST+ 2.17.0's script and needs no Python runtime.

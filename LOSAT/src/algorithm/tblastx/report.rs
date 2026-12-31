@@ -2269,8 +2269,8 @@ pub(crate) fn culled_hit_order(
         pipe_lists.hsplist_array = kept;
         pipe_lists.sort_by_evalue();
         let mut pipe = CullingWriter::new(i64::from(culling_limit), context_lengths);
-        for list in pipe_lists.hsplist_array {
-            pipe.run(list.hsps, list.oid);
+        for mut list in pipe_lists.hsplist_array {
+            pipe.run(std::mem::take(&mut list.hsps), list.oid);
         }
         let mut final_lists: HitList<TblastxHspList> = HitList::new(hitlist_size);
         for (oid, hsps) in pipe.finalize() {
@@ -2293,7 +2293,7 @@ pub(crate) fn culled_hit_order(
         final_lists.prune_by_size(hitlist_size);
         for mut list in final_lists.hsplist_array {
             HitListEntry::sort_by_evalue(&mut list);
-            ordered.extend(list.hsps);
+            ordered.extend(std::mem::take(&mut list.hsps));
         }
     }
     ordered

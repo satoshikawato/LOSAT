@@ -105,6 +105,30 @@ pub(crate) fn x_mapped_from<T>(items: impl ExactSizeIterator<Item = T>) -> Vec<T
     v
 }
 
+/// No NCBI counterpart: an empty vector with room for `n` elements and no more, for a buffer kept so
+/// long that many may live at a time (the padded capacity of each would add up in the address space):
+/// from `X_MAPPED_FROM` bytes on it is mapped above glibc's ceiling and then cut to its size in place.
+/// `x_free_exact` frees it.
+pub(crate) fn x_exact_room<T>(n: usize) -> Vec<T> {
+    let mut v = Vec::with_capacity(x_mapped_capacity(n, std::mem::size_of::<T>()));
+    v.shrink_to(n);
+    v
+}
+
+/// No NCBI counterpart: drops `v`, a vector of `x_exact_room` (left empty). The free of a mapped block
+/// of 1 to 32 MiB would raise glibc's mmap threshold to its size, and the next buffers up to that size
+/// would come from the heap and stay there; so the block is first grown past the ceiling in place
+/// (`mremap`: address space only, no page is touched).
+pub(crate) fn x_free_exact<T>(v: &mut Vec<T>) {
+    let size = std::mem::size_of::<T>().max(1);
+    let mut v = std::mem::take(v);
+    let bytes = v.capacity().saturating_mul(size);
+    if x_is_mapped(bytes) && bytes < X_MAPPED_BYTES {
+        v.clear();
+        v.reserve_exact(X_MAPPED_BYTES.div_ceil(size));
+    }
+}
+
 /// No NCBI counterpart (LOSAT_X_BPDBKEEP; LOSAT_X_TBNLUTLEAN, TBLASTN's lookup tables): the
 /// capacity, in elements of `size` bytes, of a buffer
 /// of `elements` that glibc maps whatever its size and whose free leaves the mmap threshold as it

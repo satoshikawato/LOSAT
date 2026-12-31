@@ -36,7 +36,7 @@ use std::collections::BTreeMap;
 use crate::algorithm::blastn::hsp::{HitList, HitListEntry};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::blast_hits::trim_by_max_hsps;
-use crate::utils::x_mapped::XPool;
+use crate::utils::x_mapped::{x_exact_room, x_free_exact, XPool};
 use crate::utils::x_order::x_sort_stable_by_order;
 
 use crate::core::hspfilter_besthit::BestHitParams;
@@ -72,6 +72,13 @@ pub(super) struct TblastxHspList {
     pub(super) oid: u32,
     pub(super) hsps: Vec<TblastxHsp>,
     pub(super) best_evalue: f64,
+}
+
+// No NCBI counterpart: how the list's memory is freed.
+impl Drop for TblastxHspList {
+    fn drop(&mut self) {
+        x_free_exact(&mut self.hsps);
+    }
 }
 
 impl HitListEntry for TblastxHspList {
@@ -171,7 +178,7 @@ impl QueryLists {
             }
             for mut list in hit_list.hsplist_array {
                 HitListEntry::sort_by_evalue(&mut list);
-                ordered.extend(list.hsps);
+                ordered.append(&mut list.hsps);
             }
         }
         ordered
@@ -382,7 +389,7 @@ impl HitCollector {
                     // At its exact size, not `x_mapped_capacity`: up to `-max_target_seqs` such
                     // lists per query live until the batch ends, and 32 MiB of address space for
                     // each could pass a process's limit.
-                    let mut list = Vec::with_capacity(count);
+                    let mut list = x_exact_room(count);
                     list.extend(hits.by_ref().take(count));
                     let Some(list) = subject_list(q_idx, list, &filters) else {
                         continue;

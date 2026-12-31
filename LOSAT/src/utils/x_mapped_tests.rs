@@ -159,6 +159,24 @@ fn a_buffer_moved_out_of_is_lent_again() {
     assert_eq!((small.len(), pool.x_idle_count()), (3, 0));
 }
 
+// `x_exact_room` and `x_free_exact`: the room asked for and no more, on either side of `X_MAPPED_FROM`;
+// a vector freed with elements in it drops them, and one of another origin is freed as well.
+#[test]
+fn an_exact_buffer_has_its_size_and_is_freed_with_its_elements() {
+    for n in [0, 3, X_MAPPED_FROM / 8, 5 * X_MAPPED_FROM / 8 + 1] {
+        let mut v: Vec<std::rc::Rc<u8>> = x_exact_room(n);
+        assert_eq!(v.capacity(), n);
+        let one = std::rc::Rc::new(1);
+        v.extend(std::iter::repeat_n(&one, n.min(3)).cloned());
+        assert_eq!(std::rc::Rc::strong_count(&one), 1 + n.min(3));
+        x_free_exact(&mut v);
+        assert_eq!((v.capacity(), std::rc::Rc::strong_count(&one)), (0, 1));
+    }
+    let mut other = vec![7u8; 2 * X_MAPPED_FROM];
+    x_free_exact(&mut other);
+    assert_eq!(other.capacity(), 0);
+}
+
 // `x_with_room` for more elements than any idle buffer holds: the largest one grows in place, so that
 // none stays idle beside the buffer lent, and it is still counted with the bytes it touched.
 #[test]

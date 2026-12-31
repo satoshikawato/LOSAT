@@ -143,7 +143,7 @@ impl BestHitWriter {
             final_list.prune_by_size(hitlist_size);
             for mut list in final_list.hsplist_array {
                 HitListEntry::sort_by_evalue(&mut list);
-                ordered.extend(list.hsps);
+                ordered.extend(std::mem::take(&mut list.hsps));
             }
         }
         ordered
@@ -168,13 +168,13 @@ fn best_hit_pipe(
 ) -> HitList<TblastxHspList> {
     hit_list.sort_by_evalue();
     let mut lists = BestHitLists::pipe(params, hitlist_size);
-    for list in hit_list
+    for mut list in hit_list
         .hsplist_array
         .into_iter()
         .take(hit_list.hsplist_count)
     {
         let oid = list.oid;
-        for hsp in list.hsps {
+        for hsp in std::mem::take(&mut list.hsps) {
             let key = best_hit_key(&hsp, qlen);
             lists.save(0, oid, key, hsp);
         }

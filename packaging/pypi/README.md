@@ -1,6 +1,6 @@
 # LOSAT
 
-Run local NCBI BLAST+ searches, database tools, and `rpsbproc` from one standalone executable—usually in less time and with less memory ([benchmarks and exceptions](https://satoshikawato.github.io/LOSAT/performance.html)). **LOSAT** is an independent Rust reimplementation that matches NCBI BLAST+ output on the release test set apart from [documented differences](https://satoshikawato.github.io/LOSAT/differences.html) such as the version line and `LOSAT` error prefixes.
+**LOSAT** is a fast, independent Rust reimplementation of the local search programs and database tools of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one standalone executable. It writes the same output as NCBI BLAST+ 2.17.0 on the release test set, apart from [documented differences](https://satoshikawato.github.io/LOSAT/differences.html) such as the version line and `LOSAT` error prefixes—usually in less time and with less memory ([benchmarks and exceptions](https://satoshikawato.github.io/LOSAT/performance.html)).
 
 LOSAT is not affiliated with or endorsed by NCBI, and the BLAST+ developers have not reviewed it.
 
@@ -33,7 +33,9 @@ To run existing pipelines without changing their commands, create `blastn`, `bla
 losat --install-shims
 ```
 
-If that folder already holds NCBI's programs (or other non-LOSAT files) under those names, `losat --install-shims` prints the conflicting paths, changes nothing, and exits with status `1`. You can pass a separate folder instead (`losat --install-shims DIR`) and place it ahead of NCBI BLAST+ on `PATH`. Uninstalling the package leaves these names behind; delete them by hand. See [Coming from NCBI BLAST+](https://satoshikawato.github.io/LOSAT/from-ncbi-blast.html#install-ncbi-names-losat---install-shims) for details.
+If you installed the package with `pipx` or `uv tool`, the folder next to `losat` is the tool's own environment and is not on `PATH`; pass a folder that is on your `PATH` instead (`losat --install-shims DIR`). If the target folder already holds NCBI's programs (or other non-LOSAT files) under those names, `losat --install-shims` prints the conflicting paths, changes nothing, and exits with status `1`; you can pass a separate folder (`losat --install-shims DIR`) and place it ahead of NCBI BLAST+ on `PATH`.
+
+On Windows, the names are hard links to `losat.exe` or copies of it, so run `losat --install-shims` again after each upgrade of the package (with the same `DIR` if you used one); on Linux and macOS the names are symbolic links and follow the new version. Uninstalling the package leaves these names behind; delete them by hand. See [Coming from NCBI BLAST+](https://satoshikawato.github.io/LOSAT/from-ncbi-blast.html#install-ncbi-names-losat---install-shims) for details.
 
 ## System requirements
 
@@ -45,7 +47,7 @@ The wheels carry the executables from the GitHub release archives:
 | macOS (`arm64`, `x86_64`) | macOS 11.0 or later (Apple silicon), 10.12 or later (Intel) |
 | Windows (`x64`) | Windows 10 or Windows Server 2016, or later (version 0.2.0 also needs the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe)) |
 
-Wheels work with any Python 3 and a `pip` that knows these platforms (`pip` 20.3 or later). There is no source distribution: elsewhere, use [Bioconda](https://anaconda.org/bioconda/losat) or `cargo install --locked losat` (see [Installation](https://satoshikawato.github.io/LOSAT/installation.html)).
+Wheels work with any Python 3 and a `pip` that knows these platforms (`pip` 20.3 or later). There is no source distribution: on a Linux system that is too old for the wheel, use [Bioconda](https://anaconda.org/bioconda/losat) (glibc 2.17 or later); on other platforms, use `cargo install --locked losat` (see [Installation](https://satoshikawato.github.io/LOSAT/installation.html)).
 
 ## Links
 

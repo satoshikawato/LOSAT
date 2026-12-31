@@ -308,9 +308,8 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
     // bound check per pair; the buffer's length is not a value of the loop.
     let offset_pairs = &offset_pairs[..hitsfound];
     // EXPERIMENT (LOSAT_X_MBHITPF): the pairs from the one `X_HIT_AHEAD` places on, none without
-    // the prefetch: one test per pair, whether its later pair is there. With `FULL_WORD` only a hit
-    // that is extended reads the query, and a two-hit search extends few: none there.
-    let later_pairs = if scan.x_hit_prefetch && !(FULL_WORD && two_hits) {
+    // the prefetch: one test per pair, whether its later pair is there.
+    let later_pairs = if scan.x_hit_prefetch {
         offset_pairs.get(X_HIT_AHEAD..).unwrap_or(&[])
     } else {
         &[]

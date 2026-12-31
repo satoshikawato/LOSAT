@@ -1,4 +1,6 @@
-- rpsblast, rpstblastn and deltablast's domain search start faster: they no longer read a profile
-  database's whole `.rps` file (1.8 GB for CDD) before the search. A profile whose scores can leave
-  32 bits, which only a database made by hand holds, is now refused where a search first aligns it
-  rather than before every search.
+- `rpsblast`, `rpstblastn` and `deltablast`'s domain search start faster. They no longer read a
+  profile database's whole score file (`.rps`, 1.8 GB for CDD) or word table (`.loo`, about
+  700 MB for CDD) before every search. They read only what the queries need. Results are the same.
+  In damaged or hand-made databases, a profile with out-of-range scores is now refused at the first
+  gapped alignment to it, and a word-table hit outside the profiles when a query first has the word
+  that lists it.

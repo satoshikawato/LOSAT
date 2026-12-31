@@ -192,7 +192,7 @@ fn check_listing<H: XQueryOffset, const W: usize>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1182-1222
 // The presence shifts the builders can choose for a table of word size `word` and alphabet size
-// `alphabet` (NCBI's `finalize`; x_clut_block.rs:1671-1674, x_clut_par.rs:2560-2563): 5, and where
+// `alphabet` (NCBI's `finalize`; `x_finish_block_one_wave`, x_clut_par.rs:2560-2563): 5, and where
 // at most 1 % of the `alphabet^word + 1` cells hold hits, 5 plus `ilog2` of the cells over 8 times
 // `X_TARGET_PV_BYTES`: 5 only at word size 5 (15 letters, 759,376 cells), 5 and 7 at word sizes 6
 // (15 letters) and 7 (10 letters).

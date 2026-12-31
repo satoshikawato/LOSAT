@@ -20,7 +20,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use crate::support::{
-    fasta, losat, makeblastdb, record_texts, scratch, LosatCommand, Reach, Run, TempPath,
+    fasta, losat, mejo_database, record_texts, scratch, LosatCommand, Reach, Run, TempPath,
 };
 
 /// The subjects of the fixture's subject proteome (`MejoMJNV.faa`).
@@ -192,14 +192,6 @@ fn a_subject_without_letters_inside_a_run_gives_the_reports_without_the_switch()
     assert_engaged(&reach, "empty record");
 }
 
-/// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
-/// test; returns the directory, which holds the database, and the database name.
-fn subject_database() -> (TempPath, String) {
-    let dir = scratch("losat-bpsubjrun-db");
-    let name = makeblastdb(&subject_file(), "prot", &dir.join("MejoMJNV"), &[]);
-    (dir, name)
-}
-
 // Where the subjects are not searched on the pool (one thread; a database, whose blocks are
 // searched with one table each already), the switch does not act: the run with the switch on
 // takes no new side (`LOSAT_X_REACH`). The one-thread `-subject` loop marks the reference side
@@ -208,7 +200,7 @@ fn subject_database() -> (TempPath, String) {
 fn the_switch_does_not_act_at_one_thread_or_on_a_database() {
     let subject = subject_file();
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
-    let (_dir, database) = subject_database();
+    let (_dir, database) = mejo_database("losat-bpsubjrun-db", &[]);
     let db = [OsStr::new("-db"), OsStr::new(&database)];
     for (subject, threads) in [(&subject, 1), (&db, 4)] {
         let reach = Reach::new("subject_runs_none");

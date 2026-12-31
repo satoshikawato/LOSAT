@@ -16,44 +16,11 @@
 //! the cells, cells of more than 5 offsets among them), the sparse one its first protein (455
 //! residues; 1.66 %); the subjects are the first 150 proteins of the related AP027133.
 
-use std::path::PathBuf;
-
-use crate::support::{
-    fasta, first_records, losat, makeblastdb, scratch, LosatCommand, Reach, Run, TempPath,
-};
+use crate::support::{losat, DenseAndSparse, LosatCommand, Reach, Run};
 
 const SWITCH: &str = "LOSAT_X_BPFFILL";
 const OFF: (&str, &str) = ("LOSAT_X_BPFFILL", "0");
 const REFERENCE_TABLE: (&str, &str) = ("LOSAT_X_BPCLUT", "0");
-
-/// The inputs of the searches, removed when dropped.
-struct Inputs {
-    _dir: TempPath,
-    dense: PathBuf,
-    sparse: PathBuf,
-    subject: PathBuf,
-    db: String,
-}
-
-impl Inputs {
-    fn new() -> Self {
-        let dir = scratch("blastp_fast_fill_buckets_inputs");
-        let dense = dir.join("dense.faa");
-        let sparse = dir.join("sparse.faa");
-        let subject = dir.join("subject.faa");
-        std::fs::write(&dense, first_records(&fasta("AP027131.faa"), 30)).unwrap();
-        std::fs::write(&sparse, first_records(&fasta("AP027131.faa"), 1)).unwrap();
-        std::fs::write(&subject, first_records(&fasta("AP027133.faa"), 150)).unwrap();
-        let db = makeblastdb(&subject, "prot", &dir.join("db"), &[]);
-        Inputs {
-            _dir: dir,
-            dense,
-            sparse,
-            subject,
-            db,
-        }
-    }
-}
 
 /// `blastp` with `env` and `LOSAT_X_REACH` set to a directory of its own: the run, and the reach
 /// files that show the sides of the switch it recorded.
@@ -74,7 +41,7 @@ fn blastp(args: &[&str], env: &[(&str, &str)]) -> (Run, Reach) {
 /// reference table record no side, and `=0` records nothing.
 #[test]
 fn blastp_fast_reports_do_not_depend_on_the_bucket_fill() {
-    let inputs = Inputs::new();
+    let inputs = DenseAndSparse::new("blastp_fast_fill_buckets_inputs", "");
     let subject = inputs.subject.to_str().unwrap();
     let db = inputs.db.as_str();
     for (query, dense) in [(&inputs.dense, true), (&inputs.sparse, false)] {
@@ -124,7 +91,7 @@ fn blastp_fast_reports_do_not_depend_on_the_bucket_fill() {
 /// Exact blastp builds no compressed table: the same report with `=0`, and no side recorded.
 #[test]
 fn exact_blastp_records_no_bucket_fill_side() {
-    let inputs = Inputs::new();
+    let inputs = DenseAndSparse::new("blastp_fast_fill_buckets_inputs", "");
     let args = [
         "-query",
         inputs.sparse.to_str().unwrap(),

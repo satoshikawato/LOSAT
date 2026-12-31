@@ -20,14 +20,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
-use crate::support::{fasta, losat, makeblastdb, scratch, LosatCommand, Run, TempPath};
-
-/// The searches of query sets that ran to their reports (`[TIMING] blastp_total` lines, with
-/// `LOSAT_TIMING`): the blocks of a block search; a query chunk of a split batch ends after its
-/// preliminary stage and prints none.
-fn searches(run: &Run) -> u64 {
-    run.lines("[TIMING] blastp_total:") as u64
-}
+use crate::support::{fasta, losat, mejo_database, LosatCommand, Run};
 
 /// The `recycled_hits` counter: builds whose `hits` are an earlier table's buffer, which happens only
 /// where that buffer has the room; at least one, and at most `recycled`.
@@ -56,14 +49,6 @@ fn blastp_fast(subject: &[&OsStr], threads: u32, vars: &[(&str, &str)], outfmt: 
 
 fn subject_file() -> PathBuf {
     fasta("MejoMJNV.faa")
-}
-
-/// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
-/// test; returns the directory, which holds the database, and the database name.
-fn subject_database() -> (TempPath, String) {
-    let dir = scratch("losat-bplkpflat-db");
-    let name = makeblastdb(&subject_file(), "prot", &dir.join("MejoMJNV"), &[]);
-    (dir, name)
 }
 
 const ON: (&str, &str) = ("LOSAT_X_BPLKPFLAT", "1");
@@ -142,7 +127,7 @@ fn one_block_of_letters_closed_on_its_words_reports_with_the_switch_are_the_repo
         &[("LOSAT_X_BPCLUT", "1"), ("LOSAT_X_BPQBLOCK", "0"), timing],
         "0",
     );
-    assert_eq!(searches(&one_block), 1, "the search of all queries");
+    assert_eq!(one_block.searches(), 1, "the search of all queries");
     for threads in [1u32, 4] {
         let split = blastp_fast(&subject, threads, &[&base[..], &[timing]].concat(), "0");
         assert!(
@@ -150,7 +135,7 @@ fn one_block_of_letters_closed_on_its_words_reports_with_the_switch_are_the_repo
             "threads {threads}: in-build word-split report differs from one-block search"
         );
         assert_eq!(
-            searches(&split),
+            split.searches(),
             2,
             "threads {threads}: the two blocks' searches"
         );
@@ -190,12 +175,12 @@ fn query_chunks_of_split_batches_take_no_spare() {
     ];
     let off = blastp_fast(&subject, 4, &base, "6");
     assert!(!off.stdout.is_empty(), "the fixture pair has rows");
-    let blocks = searches(&off);
+    let blocks = off.searches();
     assert!(blocks > 1, "{blocks} blocks");
     let extra = [ON, STATS];
     let run = blastp_fast(&subject, 4, &[&base[..], &extra].concat(), "6");
     assert!(run.stdout == off.stdout, "{extra:?}: the report differs");
-    assert_eq!(searches(&run), blocks, "{extra:?}");
+    assert_eq!(run.searches(), blocks, "{extra:?}");
     let counts = run.printed("BPLKPFLAT");
     let what = format!("{extra:?}: {blocks} blocks, {counts:?}");
     assert!(counts["tables"] > blocks, "{what}");
@@ -207,7 +192,7 @@ fn query_chunks_of_split_batches_take_no_spare() {
 // the blocks of 20,000 letters (several batches per table) for `-subject`.
 #[test]
 fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
-    let (_dir, db) = subject_database();
+    let (_dir, db) = mejo_database("losat-bplkpflat-db", &[]);
     let subject = [OsStr::new("-db"), OsStr::new(&db)];
     let base = [("LOSAT_X_BPCLUT", "1"), ("LOSAT_X_BPQBLOCK", "20000")];
     let counts = same_reports(&subject, 4, &base, "6").printed("BPLKPFLAT");

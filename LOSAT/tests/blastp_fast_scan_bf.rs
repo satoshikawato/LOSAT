@@ -31,47 +31,14 @@
 //! the cells), the sparse one its first protein (455 residues; 1.66 %, a table that kept the
 //! branch under the old rule); the subjects are the first 150 proteins of the related AP027133.
 
-use std::path::PathBuf;
-
-use crate::support::{
-    counts, fasta, first_records, losat, makeblastdb, scratch, LosatCommand, Run, TempPath,
-};
+use crate::support::{counts, losat, DenseAndSparse, LosatCommand, Run};
 
 const OFF: (&str, &str) = ("LOSAT_X_BPCLUTSCANBF", "0");
 const REFERENCE_TABLE: (&str, &str) = ("LOSAT_X_BPCLUT", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
-/// The inputs of the searches, removed when dropped.
-struct Inputs {
-    _dir: TempPath,
-    dense: PathBuf,
-    sparse: PathBuf,
-    subject: PathBuf,
-    db: String,
-}
-
-impl Inputs {
-    fn new() -> Self {
-        let dir = scratch("blastp_fast_scan_bf_inputs");
-        let dense = dir.join("dense.faa");
-        let sparse = dir.join("sparse.faa");
-        let subject = dir.join("subject.faa");
-        std::fs::write(&dense, first_records(&fasta("AP027131.faa"), 30)).unwrap();
-        std::fs::write(&sparse, first_records(&fasta("AP027131.faa"), 1)).unwrap();
-        // Records of 1, 3 and 4 residues (shorter than a word of 5) follow the proteins.
-        let mut subjects = first_records(&fasta("AP027133.faa"), 150);
-        subjects.push_str(">short1\nM\n>short3\nMKV\n>short4\nMKVL\n");
-        std::fs::write(&subject, subjects).unwrap();
-        let db = makeblastdb(&subject, "prot", &dir.join("db"), &[]);
-        Inputs {
-            _dir: dir,
-            dense,
-            sparse,
-            subject,
-            db,
-        }
-    }
-}
+/// Records of 1, 3 and 4 residues (shorter than a word of 5) after the proteins of the subjects.
+const SHORT_SUBJECTS: &str = ">short1\nM\n>short3\nMKV\n>short4\nMKVL\n";
 
 /// Standard error without the `[X_STATS]` lines.
 fn messages(run: &Run) -> String {
@@ -97,7 +64,7 @@ fn blastp(args: &[&str], env: &[(&str, &str)]) -> Run {
 /// sparse query: the default takes the branch-free list on both tables.
 #[test]
 fn blastp_fast_reports_do_not_depend_on_the_branch_free_list() {
-    let inputs = Inputs::new();
+    let inputs = DenseAndSparse::new("blastp_fast_scan_bf_inputs", SHORT_SUBJECTS);
     let subject = inputs.subject.to_str().unwrap();
     let db = inputs.db.as_str();
     // The `xstats` feature counts the subjects; a build without it prints no BPFLAT line.
@@ -214,7 +181,7 @@ fn blastp_fast_reports_do_not_depend_on_the_branch_free_list() {
 /// Exact blastp builds no compressed table: the same report with `=0`.
 #[test]
 fn exact_blastp_does_not_depend_on_the_switch() {
-    let inputs = Inputs::new();
+    let inputs = DenseAndSparse::new("blastp_fast_scan_bf_inputs", SHORT_SUBJECTS);
     let args = [
         "-query",
         inputs.sparse.to_str().unwrap(),

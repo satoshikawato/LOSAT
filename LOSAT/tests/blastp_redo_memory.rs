@@ -31,18 +31,13 @@
 use std::path::PathBuf;
 
 use crate::support::{
-    expect_counts, fasta, losat, makeblastdb, record_texts, scratch, LosatCommand, Reach, TempPath,
+    expect_counts, fasta, first_records, losat, makeblastdb, scratch, LosatCommand, Reach, TempPath,
 };
 
 const SEG_WIN: &str = "LOSAT_X_BPSEGWIN";
 const LK_DROP: &str = "LOSAT_X_BPLKDROP";
 const LK_REUSE: &str = "LOSAT_X_BPLKREUSE";
 const BLOCKS: (&str, &str) = ("LOSAT_X_BPQBLOCK", "1");
-
-/// Records `from..to` (0-based) of a FASTA file of `tests/fasta`, as text.
-fn records(name: &str, from: usize, to: usize) -> String {
-    record_texts(&fasta(name))[from..to].concat()
-}
 
 /// The inputs of the searches, in a directory of their own.
 struct Inputs {
@@ -60,9 +55,9 @@ impl Inputs {
         let query = dir.join("query.faa");
         let blocks_query = dir.join("blocks_query.faa");
         let subject = dir.join("subject.faa");
-        std::fs::write(&query, records("AP027131.faa", 0, 30)).unwrap();
-        std::fs::write(&blocks_query, records("AP027131.faa", 0, 100)).unwrap();
-        std::fs::write(&subject, records("AP027133.faa", 0, 150)).unwrap();
+        std::fs::write(&query, first_records(&fasta("AP027131.faa"), 30)).unwrap();
+        std::fs::write(&blocks_query, first_records(&fasta("AP027131.faa"), 100)).unwrap();
+        std::fs::write(&subject, first_records(&fasta("AP027133.faa"), 150)).unwrap();
         let db = dir.join("db");
         makeblastdb(&subject, "prot", &db, &[]);
         Inputs {

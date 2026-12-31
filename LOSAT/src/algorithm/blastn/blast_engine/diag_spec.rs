@@ -1728,9 +1728,9 @@ impl DiagHashTable {
                 spec.begin_bucket(bucket, self.cells.cell(bucket, 0), word);
                 spec.at_insert(bucket, diag, s_off, writes, word);
             }
-            // (No cell is writable: the run wrote them all.)
+            // (No cell is writable: the run wrote them all, or the scan stepped back.)
             let b = &mut spec.buckets[bucket];
-            debug_assert_eq!(b.used, b.made);
+            debug_assert!(b.used == b.made || b.reach == u32::MAX);
             b.made += 1;
             b.used = b.made;
         }

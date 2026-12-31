@@ -42,10 +42,11 @@ use super::*;
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[path = "x_clut_scan_blocks.rs"]
-mod blocks;
+pub(crate) mod blocks;
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
 /// The calls of [`XFlatCompressedLookup::x_scan_by_blocks`] (`[0]`, `calls=`) and those of them
@@ -95,7 +96,8 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     ) -> i32 {
         #[cfg(any(
             target_arch = "x86_64",
-            all(target_arch = "aarch64", target_endian = "little")
+            all(target_arch = "aarch64", target_endian = "little"),
+            all(target_arch = "wasm32", target_feature = "simd128")
         ))]
         if blocks::x_block_scan_on() {
             // SAFETY: x_block_scan_on is true only where the CPU has the vector forms.

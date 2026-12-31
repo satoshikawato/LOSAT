@@ -163,7 +163,7 @@ pub(crate) use x_clut_par::{x_take_on_board, XBuildBoard};
 // EXPERIMENT (LOSAT_X_CLUTBLOCK): the scan of tblastn's and blastx's flat tables of word sizes 5
 // to 7 by blocks, `XFlatCompressedLookup::x_scan_by_blocks` (module text), and its line at exit.
 #[path = "x_clut_scan.rs"]
-mod x_clut_scan;
+pub(crate) mod x_clut_scan;
 pub(crate) use x_clut_scan::x_clutblock_print_summary;
 
 // No NCBI counterpart: scheduling only. Without the pool's threads there is no board to post on: the

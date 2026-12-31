@@ -566,7 +566,7 @@ fn hits_in_rows_and_order(
 }
 
 /// Whether the hits of a cell (`cell_hits`) are in ascending order, as the scan of a range of
-/// diagonals needs them (`RpsBuckets::fill` finds a word's hits by binary search). A table made by
+/// diagonals needs them (`RpsWordList::make` finds a word's hits by binary search). A table made by
 /// makeprofiledb lists every cell ascending: its lookup appends the hits of the profiles' rows in
 /// ascending order (`s_AddPSSMNeighboringWords`, `BlastLookupAddWordHit`) and `x_RPS_DbClose`
 /// copies each chain in order.

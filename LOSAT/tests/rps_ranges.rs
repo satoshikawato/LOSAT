@@ -6,10 +6,9 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{empty_home, unique_dir, worker_log_if_unset, TempPath};
+use crate::support::temp::empty_home;
+use crate::support::{losat, unique_dir, LosatCommand, TempPath};
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -41,20 +40,10 @@ fn wide(loo: &str) -> (TempPath, PathBuf) {
 
 /// The report of `losat` with `args` on `threads` threads.
 fn report(args: &[&str], threads: &str) -> Vec<u8> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut command = losat();
     empty_home(&mut command, root());
-    let _log = worker_log_if_unset(&mut command, "rps_ranges");
-    let output = command
-        .current_dir(root())
-        .env_remove("BLASTDB")
-        .env_remove("BATCH_SIZE")
-        .args(args)
-        .args(["-num_threads", threads])
-        .output()
-        .expect("runs losat");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{args:?}: {stderr}");
-    output.stdout
+    command.current_dir(root()).args(args).threads(threads);
+    command.ok().stdout
 }
 
 fn same_at_every_thread_count(args: &[&str]) -> Vec<u8> {

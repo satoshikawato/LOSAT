@@ -880,7 +880,7 @@ impl RpsRun<'_> {
         let cbs_close =
             crate::core::blast_hspstream::adaptive_cbs_close(self.cbs > 0, self.hitlist_size);
         // The concatenated length `Lc` of the volume's unit, NCBI's `query->length` of the
-        // search: the length of the diagonal table (`RpsWordScratch::prepare_for`), the bound of
+        // search: the length of the diagonal table (`wordfinder::RpsScanShape::new`), the bound of
         // the extensions to the right (`RpsRows`, within 0 and the rows) and the end of the
         // interval tree (`RpsPrelim::concat_length`). Where `Lc` is above the rows the extensions
         // read NCBI's row after the rows (`RpsRows::past`, `RpsVolumeFiles::row_after_rows`), and
@@ -1335,7 +1335,7 @@ fn take_results(
 }
 
 /// The scratch of one worker of an RPS search: its preliminary stage's (the word finder's
-/// diagonal table, buckets and cursors, the gapped kernels' memory) and its traceback's.
+/// diagonal table, buckets and list of words, the gapped kernels' memory) and its traceback's.
 struct RpsScratch {
     prelim: RpsPrelimScratch,
     trace: RpsTraceScratch,

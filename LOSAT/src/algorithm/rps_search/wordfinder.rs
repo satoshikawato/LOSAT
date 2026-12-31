@@ -48,6 +48,11 @@ use crate::seqdb::rps::{RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
 /// pages (`vec![0u32; n]`, `calloc`), as NCBI's). `last_hit` is never negative here
 /// (`RpsDiagTable::first_offset`), so an entry without the flag is its `last_hit`.
 ///
+/// Its 31 bits have no sign here: a query offset plus `diag_offset` stays below 2^31 for every
+/// window that is searched (`RpsUnit::check_engine_length`). From 2^30 on NCBI's signed field reads
+/// back negative, and its two-hit finder drops the pair (`-window_size` near 2^30, or near 2^29
+/// from a batch's second query on): a bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS).
+///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
 const FLAG: u32 = 1 << 31;
 
@@ -141,8 +146,10 @@ pub(crate) struct RpsRangeSizes {
 }
 
 impl RpsRangeSizes {
-    /// 65,536 entries: a CDD volume has 5 to 15 ranges for a protein. A range's table takes 256 KB
-    /// and its hits at most 2 MB, a longer list of words (of 100,000 letters or more) 2 MB.
+    /// 65,536 entries: a CDD volume has 5 to 15 ranges for a protein. A worker holds a range's table
+    /// (256 KB), its hits (2 MB, but up to `scan_hits` of them, 16 MB, where diagonals share
+    /// entries; the buckets' blocks add 4 KB for each bucket and segment of 65,536 letters that has
+    /// a hit) and a section's list of words (2 MB, more where many words have few hits).
     pub(crate) const SEARCH: Self = Self {
         entries: 1 << PLACE_BITS,
         pass_hits: 1 << 19,

@@ -1155,8 +1155,8 @@ fn a_cell_that_no_scan_can_read_is_refused_at_the_opening() {
     assert_eq!(files.pv()[0], 1 << 5);
 }
 
-/// A volume of two profiles of 140,000 and 100 letters (140,102 rows: 69 buckets) whose table holds the given cells' hits (word, hits in the cell's
-/// order), the long lists in the overflow array.
+/// A volume of two profiles of 140,000 and 100 letters (140,102 rows: 69 buckets) whose table holds
+/// the given cells' hits (word, hits in the cell's order), the long lists in the overflow array.
 pub(crate) fn write_wide_volume(dir: &Path, cell_hits: &[(usize, &[i32])]) -> PathBuf {
     let base = dir.join("wide");
     let (a, b) = (140_000usize, 100usize);

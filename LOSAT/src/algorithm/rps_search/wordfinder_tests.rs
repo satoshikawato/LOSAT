@@ -338,6 +338,39 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
     assert!(hsps > 10_000, "{hsps}");
 }
 
+// The sizes of the search itself where they matter: a query past 65,536 letters (two segments of
+// `RpsHits::query_offset`), whose diagonals share the entries of two ranges, with more than the
+// 4,000,000 hits of one of NCBI's scans, and lists in any order.
+#[test]
+fn a_query_of_two_segments_and_two_scans_gives_the_hits_of_ncbis_loop() {
+    let mut state = 20_270_101u64;
+    let (num_rows, letters) = (65_600usize, 70_000usize);
+    let file = random_fixture(num_rows, 1_000, true, &mut state);
+    let sorted = ascending(&file);
+    let subject: Vec<u8> = (0..letters)
+        .map(|_| (lcg(&mut state) % 4) as u8 + 1)
+        .collect();
+    let mut scratches: [RpsWordScratch; 2] = Default::default();
+    let (sizes, concat_length) = (RpsRangeSizes::SEARCH, num_rows as i32);
+    for (query, window) in [(1, 40), (2, 0)] {
+        let params = file.params(window);
+        let (ncbi, scans) = ncbi_word_finder(
+            &params,
+            &file.table(),
+            concat_length,
+            sizes.scan_hits,
+            &subject,
+        );
+        assert_eq!(scans, 2);
+        assert!(ncbi.iter().any(|hsp| hsp.s_off > 1 << PLACE_BITS));
+        let shape = RpsScanShape::new(num_rows, concat_length, window, sizes);
+        let plan = RpsScanPlan::new(shape, sorted.table(), file.table(), &subject);
+        assert!(plan.shared && plan.ranges == 2);
+        let found = by_ranges(&params, &plan, query, &mut scratches, &subject, true);
+        assert!(found == ncbi, "{} HSPs, NCBI {}", found.len(), ncbi.len());
+    }
+}
+
 // Diagonals `L` apart share an entry (`(q - s) & mask`) across buckets: NCBI drops the pair of hits
 // on the upper one where a hit of the lower one, read before, lies later in the query. A longer
 // table (an `Lc` above the rows) keeps it. In one range of all entries, and in ranges of 2,048.

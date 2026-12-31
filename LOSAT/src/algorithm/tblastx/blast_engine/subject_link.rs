@@ -311,7 +311,8 @@ pub(super) struct SubjectStageArgs<'a> {
 /// The first linking call's list sorted by score (when it is not; a list that was not linked,
 /// without sum statistics, keeps its order; a list of the one-hit word finder, `window <= 0`, with
 /// its ends read as NCBI's `Int4`), then reaped by the preliminary E-value, with its stage dumps
-/// and the `[DEBUG PRELIM_REAP]` line of LOSAT_DIAGNOSTICS.
+/// and the `[DEBUG PRELIM_REAP]` line of LOSAT_DIAGNOSTICS. Empty once the search's caller asked to
+/// `stop`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1802-1803 (the sort that ends
 /// `BLAST_LinkHsps`) and c++/src/algo/blast/core/blast_engine.c:643-674
@@ -322,6 +323,7 @@ pub(super) fn sort_and_reap_after_first_link(
     stage: &SubjectStageArgs<'_>,
     window: i32,
     x_lap: &mut XLap<'_>,
+    stop: crate::utils::stop::Stop<'_>,
 ) -> Vec<UngappedHit> {
     let &SubjectStageArgs {
         evalue_threshold,
@@ -389,6 +391,10 @@ pub(super) fn sort_and_reap_after_first_link(
             "after_prelim_evalue_reap_before_reevaluate",
             &prelinked_ungapped_hits,
         );
+    }
+    // The part lists of a stopped search go no further (as at the end of the frame loop).
+    if stop.asked() {
+        return Vec::new();
     }
     prelinked_ungapped_hits
 }

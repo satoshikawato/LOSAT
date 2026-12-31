@@ -260,6 +260,7 @@ pub(super) fn query_frames(
         .map(|frames| frames.into_iter().map(QueryFrame::from).collect())
         .collect();
     let t_read_queries = t_phase_read_queries.elapsed();
+    parallel_pool.stop().check()?;
     Ok(QueryFrames {
         query_frames,
         t_read_queries,

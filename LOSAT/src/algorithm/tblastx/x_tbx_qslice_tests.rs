@@ -702,3 +702,89 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
     assert!(marks_left > 0, "no cell that reads as a pending mark");
     assert!(control_differs > 10, "control differs {control_differs}");
 }
+
+// No NCBI counterpart: a scratch outlives a search that its caller stopped (`X_POOL_SCRATCH`). A
+// scan of a long unit stopped at its second look, after pairs that wrote cells, leaves no pending
+// mark of the batched extensions (x_tbx_extbatch.rs), and the same unit then gives the init HSPs
+// and the cells of a fresh scratch, for every hit loop.
+#[test]
+fn a_scan_stopped_after_its_first_pairs_leaves_a_usable_scratch() {
+    let abc = aa("AKLE");
+    let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
+    let serial = crate::utils::threading::SearchPool::x_serial(Stop::NONE);
+    let mut rng = Rng(0x5709_7ab1_e002);
+    let query = residues(&mut rng, 300, &abc, &[]);
+    let s_frames: Vec<OwnedFrame> = vec![frame(1, &residues(&mut rng, 4000, &abc, &query))];
+    let queries = [vec![frame(1, &query)]];
+    let (lookup, contexts) = build_ncbi_lookup(&queries, 11, &params, true);
+    let starts = group_starts(&contexts, X_MAX_GROUPS);
+    let parts = x_partition(&x_group_spans(&contexts, &starts), 50, 0).expect("slices");
+    let q = XPairLutQuery::x_prepare_for(&queries, 11, true, ScoringMatrix::Blosum62, 3)
+        .expect("direct builder");
+    let pp = XPairPar {
+        groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+        stub: false,
+        sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
+        sc: Blosum62Score,
+        sliced: Some(lut_direct_sliced(&q, &starts, &parts, &serial, false).expect("groups")),
+        mask_rule: None,
+        extents: x_group_extents(&contexts, X_MAX_GROUPS),
+        ctx_of: x_ctx_table(&lookup, true),
+    };
+    let window = 40;
+    let inp = XSubject {
+        s_frames_preliminary: &s_frames,
+        s_frames: &s_frames,
+        contexts: &contexts,
+        cutoff_scores: &vec![10; contexts.len()],
+        x_dropoff_per_context: &vec![16; contexts.len()],
+        window,
+        wordsize: 3,
+        s_idx: 0,
+        s_len: 12_002,
+        failure: &XReadFailure::new(),
+        passed: None,
+        subject_besthit: false,
+    };
+    let length = s_frames[0].aa_len;
+    let chunk = SubjectChunk {
+        offset: 0,
+        length,
+        overlap: 0,
+        ncbi_length: length as i32,
+        overlap_past_list: false,
+    };
+    let g = (0..pp.groups.len())
+        .find(|&g| pp.groups[g].lookup.longest_chain > 0)
+        .expect("a group with words");
+    let unit = pp.x_unit(&inp, 0, 0, chunk, g);
+    let mut kept = XScratch::new(false);
+    for form in 0..LOOPS {
+        let signal = Some(StopSignal::at_look(2));
+        let failure = XReadFailure::named("TBLASTX", Stop::of(&signal));
+        let stopped = XSubject {
+            failure: &failure,
+            ..inp
+        };
+        let cut = scan_by(&pp, form, &unit, &stopped, &mut kept);
+        let mut fresh = XScratch::new(false);
+        let want = scan_by(&pp, form, &unit, &inp, &mut fresh);
+        assert!(
+            !cut.is_empty() && cut.len() < want.len(),
+            "form {form}: {} of {} init HSPs before the stop",
+            cut.len(),
+            want.len()
+        );
+        assert!(
+            (kept.diag.iter()).all(|cell| cell.flag() == 0 || cell.last_hit() >= BATCH as i32),
+            "form {form}: a pending mark is left"
+        );
+        let got = scan_by(&pp, form, &unit, &inp, &mut kept);
+        assert_eq!(got, want, "form {form}: records");
+        assert_eq!(
+            kept.x_left(length, window),
+            fresh.x_left(length, window),
+            "form {form}: table"
+        );
+    }
+}

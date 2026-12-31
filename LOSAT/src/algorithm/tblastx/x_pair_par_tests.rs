@@ -3270,17 +3270,23 @@ fn units_equal_the_masked_reference(
             }
         }
         // The same three subjects on one worker's kept lists, their units as jobs of the pool and on
-        // the search's board, and the case's own subject once more in the lists it left.
+        // the search's board, and the case's own subject once more in the lists it left. Before each,
+        // a search of it that its caller stops at one of the first looks: that one ends without a hit
+        // of the subject before, and what it leaves in the kept lists and in the threads' scratches
+        // (`X_POOL_SCRATCH`, without the board) changes nothing.
         for (threads, on_board) in [(4usize, false), (4, true), (8, false), (8, true)] {
             crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
                 let board = XBoard::default();
                 let mut kept = XTaker::default();
-                for (of_case, s_frames) in [
+                for (step, (of_case, s_frames)) in [
                     (false, &before),
                     (true, &s_frames),
                     (true, &s_frames),
                     (false, &after),
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     // A batch of one subject each time.
                     let batch = board.batch(1, threads);
                     let _entered = on_board.then(|| enter(&board, &batch));
@@ -3289,10 +3295,24 @@ fn units_equal_the_masked_reference(
                         s_frames,
                         ..inp
                     };
+                    let run = format!("case {case_no} threads {threads} board {on_board}");
+                    let signal = Some(crate::utils::stop::StopSignal::at_look(
+                        1 + (case_no + step) % 4,
+                    ));
+                    let failure = crate::algorithm::tblastx::subjects::XReadFailure::named(
+                        "TBLASTX",
+                        crate::utils::stop::Stop::of(&signal),
+                    );
+                    let stopped = XSubject {
+                        failure: &failure,
+                        ..inp
+                    };
+                    let x_units = pp.run_subject_units(&stopped, pool, &mut kept);
+                    let cut = XPairPar::<MatrixScore>::merge_subject(x_units, &stopped, &mut kept);
+                    assert!(of_case || cut.is_empty(), "{run}: hits of another subject");
                     let x_units = pp.run_subject_units(&inp, pool, &mut kept);
                     let got = XPairPar::<MatrixScore>::merge_subject(x_units, &inp, &mut kept);
                     let want: &[UngappedHit] = if of_case { &expect } else { &[] };
-                    let run = format!("case {case_no} threads {threads} board {on_board}");
                     assert_eq!(got.len(), want.len(), "{run}");
                     for (k, (a, b)) in got.iter().zip(want).enumerate() {
                         assert!(x_same_hit(a, b), "{run} hit {k}");

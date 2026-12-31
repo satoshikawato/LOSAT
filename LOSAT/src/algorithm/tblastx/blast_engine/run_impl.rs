@@ -8,7 +8,9 @@ use crate::algorithm::common::translated_chunks::{translated_chunk_scan_ranges, 
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::algorithm::tblastx::database::DatabaseTitles;
 use crate::algorithm::tblastx::hit_collector::HitCollector;
-use crate::algorithm::tblastx::subjects::{SubjectSetNumbers, Subjects, SubjectsUnreadable};
+use crate::algorithm::tblastx::subjects::{
+    SubjectSetNumbers, Subjects, SubjectsUnreadable, XReadFailure,
+};
 use crate::blastinput::report_counts::ReportCounts;
 use crate::report::diag_log::Posts;
 use crate::report::subject_titles::SubjectTitles;
@@ -836,7 +838,7 @@ fn adjust_tblastx_chunk_subject_offsets(hits: &mut [UngappedHit], offset: usize)
 /// (`frame_chunks::ChunkSums::one_hit`).
 #[derive(Clone, Copy)]
 struct OneHitChunkMerge<'a> {
-    failure: &'a crate::algorithm::tblastx::subjects::XReadFailure<'a>,
+    failure: &'a XReadFailure<'a>,
     s_idx: usize,
     window: i32,
 }
@@ -6989,7 +6991,6 @@ fn search_query_batch<S: TbxScore>(
         query_frames,
         t_read_queries,
     } = batch_setup::query_frames(args, queries_raw, &query_code, parallel_pool)?;
-    parallel_pool.stop().check()?;
     #[cfg(test)]
     if x_seed_end.is_some() {
         parallel_pool.stop().note("pipe");
@@ -7228,10 +7229,7 @@ fn search_query_batch<S: TbxScore>(
     // changed or damaged after the check, an error of the file system): the batch fails with it
     // once every subject before it is searched (`XReadFailure`, whose refusals name the running
     // application).
-    let x_read_failure = crate::algorithm::tblastx::subjects::XReadFailure::named(
-        args.app().name(),
-        parallel_pool.stop(),
-    );
+    let x_read_failure = XReadFailure::named(args.app().name(), parallel_pool.stop());
     // The average subject length check, then the cutoffs, length adjustments and search spaces of
     // every context, the queries' report statistics and the smallest-Lambda block of the linking
     // cutoffs (`context_cutoffs::context_cutoffs`).
@@ -7636,11 +7634,6 @@ fn search_query_batch<S: TbxScore>(
             sc,
         );
         x_lap.lap(XStage::FrameLoop);
-        // The part lists of a stopped search go no further; the batch ends at the check after the
-        // subject loop.
-        if parallel_pool.stop().asked() {
-            combined_ungapped_hits = Vec::new();
-        }
 
         // Dispatch point 5 of the seed release, the batch pipe's seed-stage end and the helped
         // mode of the linking calls (`subject_link::end_subject_seed_stage`). The guard
@@ -7671,15 +7664,9 @@ fn search_query_batch<S: TbxScore>(
         // NCBI-style subject frame base offsets for sum-statistics linking
         // (`subject_link::subject_frame_bases`).
         let subject_frame_bases = subject_link::subject_frame_bases(s_frames_listed);
-        // Nothing after this reads the preliminary frames (the seed stage has ended): those of a
-        // subject with HSPs are freed before the first linking call, where the heap peaks, others
-        // are kept for the worker's next subject.
+        // Nothing after this reads the preliminary frames (the seed stage has ended).
         if let Some(frames) = s_frames_preliminary_owned {
-            if combined_ungapped_hits.is_empty() {
-                x_keep_frames(&mut st.x_frames, frames);
-            } else {
-                x_free_frames(frames);
-            }
+            x_end_preliminary_frames(&mut st.x_frames, frames, !combined_ungapped_hits.is_empty());
         }
 
         // What the two linking calls and the stages between and after them read
@@ -7728,10 +7715,8 @@ fn search_query_batch<S: TbxScore>(
             &stage_args,
             window,
             &mut x_lap,
+            parallel_pool.stop(),
         );
-        if parallel_pool.stop().asked() {
-            prelinked_ungapped_hits = Vec::new();
-        }
         // The re-evaluation's fetch of a subject with HSPs, which the negative seqid list may
         // exclude before its letters are read (`subject_loop::SubjectEmit::reevaluation_fetch_keeps`).
         if !prelinked_ungapped_hits.is_empty() && !subject_emit.reevaluation_fetch_keeps(s_idx) {

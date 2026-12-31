@@ -721,6 +721,21 @@ pub(crate) fn x_keep_frames(kept: &mut Vec<OwnedFrame>, mut frames: Vec<OwnedFra
     }
 }
 
+/// Ends the use of a subject's preliminary `frames`: those of a subject with HSPs (`has_hits`) are
+/// freed before its first linking call, where the heap peaks, others are kept for the worker's next
+/// subject (`x_keep_frames`).
+pub(crate) fn x_end_preliminary_frames(
+    kept: &mut Vec<OwnedFrame>,
+    frames: Vec<OwnedFrame>,
+    has_hits: bool,
+) {
+    if has_hits {
+        x_free_frames(frames);
+    } else {
+        x_keep_frames(kept, frames);
+    }
+}
+
 /// Frees `frames`, of which the pool of mapped buffers may have lent some.
 pub(crate) fn x_free_frames(frames: Vec<OwnedFrame>) {
     for frame in &frames {

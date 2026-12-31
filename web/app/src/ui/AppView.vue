@@ -31,6 +31,7 @@ import type { MaskingDraft } from '../application/masking-draft';
 import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
 import type { SearchSettingsFiles } from '../application/search-settings';
+import type { SessionFile } from '../application/session-file';
 import type { SelfTest } from '../application/self-test';
 import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
@@ -52,6 +53,7 @@ import ResumeNotice from './ResumeNotice.vue';
 import SearchPanel from './SearchPanel.vue';
 import PageFooter from './PageFooter.vue';
 import { useRunAnnouncements } from './run-announcements';
+import { announceSessionFile } from './session-file-announcements';
 import StorageStatus, { hasStorageNotice } from './StorageStatus.vue';
 import { tabNavigation, type MainTab } from './tab-history';
 import TabList from './TabList.vue';
@@ -61,6 +63,7 @@ const props = defineProps<{
   coordinator: Coordinator;
   draft: SearchDraft;
   searchSettings: SearchSettingsFiles;
+  sessionFile: SessionFile;
   toolDraft: ToolDraft;
   maskingDraft: MaskingDraft;
   blastFormatterDraft: BlastFormatterDraft;
@@ -311,6 +314,7 @@ watch(selfTestOpen, (open) => {
 const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 useRunAnnouncements(state, useStore(props.results.state));
+announceSessionFile(useStore(props.sessionFile.state));
 /** The results tab's view, kept while the search tab is shown and when another run opens. */
 const resultsView = ref<ResultsView>('hits');
 
@@ -320,6 +324,8 @@ const resultsView = ref<ResultsView>('hits');
  * completes, then its results. The results panel comes into view with the focus on its heading.
  */
 async function openResults(runId: string): Promise<void> {
+  // What it says is of the runs before this one.
+  props.sessionFile.dismiss();
   tab.value = 'results';
   void props.results.open(runId);
   const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsLazy.failed);
@@ -605,6 +611,7 @@ onUnmounted(() => {
         v-model:marks="marks"
         :coordinator="coordinator"
         :results="results"
+        :session="sessionFile"
         :files="files"
         :runs="state.runs"
         :counts="counts"

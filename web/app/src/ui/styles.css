@@ -2032,8 +2032,31 @@ pre.output {
 
 /* A new run scrolls to this heading (ResultsPanel.vue, showHeading). It stops below the window's edge, within the heading's own
    margin: Chromium and WebKit round the scroll to a whole pixel, which cut a heading at a part of a pixel at the edge itself. */
-.results > h2 {
+.results-head > h2 {
+  margin: 0;
   scroll-margin-top: 8px;
+}
+
+/* "Results" with "Save session" and "Open session…" at the end of its line; under it what they say (SessionFileActions). */
+.results-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 12px 0 8px;
+}
+
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-left: auto;
+}
+
+.session-progress,
+.results-head > .settings-message {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 /* The results' groups: the header block, Filter Results, the sections of Hits and the other views. */

@@ -1,30 +1,70 @@
-// PROTOTYPE (line WEBREAD): the run's kept bytes as a page cache. See webread-20261231/DESIGN.md.
+// The bytes that a run's reads took from the user's files (their Blobs), kept for its next reads as an OS keeps them in its
+// page cache. One store for the run, which `open` of its directory makes (run-directory.ts) and every thread of the run
+// reads: a SharedArrayBuffer of the threaded instance, an ArrayBuffer of the serial one, with the same code for both.
+//
+// The run's files are numbered in pages of PAGE_BYTES. Each page has a word (an Int32): never kept, being read, the frame
+// that keeps it, or when it went. Each frame has PAGE_BYTES of memory and its own words. A page is read from its Blob once
+// for all threads, and no lock is taken: a thread that finds a page kept counts itself among the frame's readers (PINS),
+// looks at the page's word again, copies the bytes and counts itself off; a thread that takes a frame for another page
+// first sets PINS from 0 to -1, which it can only while nobody copies. So no copy sees a frame change, and threads wait
+// only for bytes that another thread is reading from the Blob at that time.
+//
+// The thread that finds a page not kept claims it (`claim`: its word becomes FILLING), reads it, and tells the threads
+// that wait for it. It never waits while it holds a claim, so the waits end; when its read fails, it gives the pages up
+// and each thread that needs them reads them itself, and reports its own error. Waits are in slices of WAIT_SLICE_MS:
+// WebKit ends a worker only once its wait returns (thread-host.ts).
+//
+// Reads in order are read ahead, as an OS does: a page that follows a kept one, or a file's first, is read with twice the
+// pages that the read before took, at most `ahead`. A page elsewhere is read alone. The threads of a search take a
+// database's blocks in turn, so the read-ahead belongs to the place in the file (AHEAD of the page before), not to a
+// thread. A thread that would wait for a page being read reads the pages after it meanwhile (`readOn`): the more
+// threads wait, the more reads of the Blobs run side by side, which is what makes them fast (Chromium: one worker reads
+// 0.3 GB/s in pieces of 1 MiB, 16 workers 2.2 GB/s in pieces of 8 MiB).
+//
+// Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
+// lately (`frame`, the clock algorithm). A page that is read again after it went shows that more memory would have
+// saved the read, if the store had room for all that went since (as Linux decides from its refault distance,
+// mm/workingset.c): the store then keeps a frame more, up to STORE_BYTES. So a search that reads a database once keeps
+// what it kept at its start, and one that reads it for each batch of its queries keeps it all where it fits. A frame's
+// memory is taken when it is first written.
+//
+// The module uses only syntax that Node can run by stripping its types (tests/support/kept-store-worker.ts).
 
-/** The bytes of a page of a file, and of a frame that keeps one. */
+/** The bytes of a page: a read of a Blob costs the same up to 64 KiB (1.1-1.4 ms in Chromium, 0.67 ms in Firefox). */
 export const PAGE_BYTES = 64 * 1024;
-/** The memory that a run keeps from its start on, for each of its threads. */
+/** What a run may keep from its start on, for each of its threads. */
 export const KEEP_BYTES = 8 * 1024 * 1024;
-/** The most that a run keeps, once it reads again what it let go. */
+/** The most that a run keeps, reached only by one that reads again what went. */
 export const STORE_BYTES = 1024 * 1024 * 1024;
-/** The most bytes that one read of a Blob takes ahead. */
+/** The most that a read takes ahead, in a run of 8 threads or more; 1 MiB for each thread in one of fewer. */
 export const AHEAD_BYTES = 8 * 1024 * 1024;
+/** The longest wait before a thread looks again (thread-host.ts). */
 export const WAIT_SLICE_MS = 100;
 
-// The Int32 words of the store: its own first.
-const THREADS = 0;
-const FILES = 1;
-const PAGES = 2;
-const FRAMES = 3;
-const HIGH = 4;
+// The store's own words.
+const FILES = 0;
+const PAGES = 1;
+const FRAMES = 2;
+/** The most pages that a read takes ahead. */
+const MOST_AHEAD = 3;
+/** The frames used so far, and how many may be used now (at most FRAMES). */
+const USED = 4;
 const LIMIT = 5;
+/** What LIMIT began as. */
+const START = 9;
+/** The frame that the clock looks at next. */
 const HAND = 6;
-const EVICTED = 7;
+/** The pages that went, counted modulo COUNT + 1. */
+const GONE = 7;
 const WAITING = 8;
-const HEAD_INTS = 16;
-// A page's word: 0 (never kept), FILLING, a frame plus 1 (kept there), or -2 less the store's count of evictions when it went.
+const HEAD_INTS = 10;
+// Then the first page of each file and the number of pages, then the pages' words, then the frames' words, then the bytes.
+
+/** A page's word: 0 never kept; this while a thread reads it; the frame plus 1; or -2 less GONE when it went. */
 const FILLING = -1;
 const COUNT = 0x3fffffff;
-// A frame's words: its page, the readers that copy from it (-1: a thread has it for itself), its uses, the read-ahead that read it (pages).
+
+/** A frame's words: where its page's word is; the threads that copy from it, or -1 while one takes it; its uses; the pages of its read. */
 const PAGE = 0;
 const PINS = 1;
 const USES = 2;
@@ -32,165 +72,192 @@ const AHEAD = 3;
 const FRAME_INTS = 4;
 const MOST_USES = 3;
 
+/** Reads the bytes `start` to `end` of a file from its Blob, into an array of its own. */
 export type PieceRead = (start: number, end: number) => Uint8Array;
+/** Takes bytes of a read, in the order of the file: `bytes`, which it copies before it returns, are the read's from `at` on. */
 export type PiecePut = (bytes: Uint8Array, at: number) => void;
+
+const pagesOf = (size: number) => Math.ceil(size / PAGE_BYTES);
 
 function layoutOf(files: number, pages: number, frames: number) {
   const pagesAt = HEAD_INTS + files + 1;
   const framesAt = pagesAt + pages;
   const ints = framesAt + frames * FRAME_INTS;
-  const bytesAt = Math.ceil((4 * ints) / PAGE_BYTES) * PAGE_BYTES;
+  const bytesAt = pagesOf(4 * ints) * PAGE_BYTES;
   return { pagesAt, framesAt, ints, bytesAt, bytes: bytesAt + frames * PAGE_BYTES };
 }
 
-const pagesOf = (size: number) => Math.ceil(size / PAGE_BYTES);
+/** The largest store of at most `frames` frames that the browser has memory for, at least KEEP_BYTES of them. */
+function allocate(files: number, pages: number, frames: number, shared: boolean): { buffer: ArrayBuffer | SharedArrayBuffer; frames: number } {
+  for (let count = frames; ; count = Math.ceil(count / 2)) {
+    const { bytes } = layoutOf(files, pages, count);
+    try {
+      return { buffer: shared ? new SharedArrayBuffer(bytes) : new ArrayBuffer(bytes), frames: count };
+    } catch (error) {
+      if (count <= KEEP_BYTES / PAGE_BYTES) throw error;
+    }
+  }
+}
 
+/**
+ * The store of a run of `threads` threads for its files, of these sizes, in the order of the run's list; `most`: the most
+ * bytes that it may keep.
+ */
 export function makeStore(sizes: readonly number[], threads: number, shared: boolean, most = STORE_BYTES): ArrayBuffer | SharedArrayBuffer {
   if (!Number.isInteger(threads) || threads < 1) throw new Error(`a run has 1 thread or more, not ${threads}`);
   const pages = sizes.reduce((sum, size) => sum + pagesOf(size), 0);
-  let frames = Math.min(pages, Math.max(most, threads * KEEP_BYTES) / PAGE_BYTES);
-  let buffer: ArrayBuffer | SharedArrayBuffer;
-  for (;;) {
-    const { bytes } = layoutOf(sizes.length, pages, frames);
-    try {
-      buffer = shared ? new SharedArrayBuffer(bytes) : new ArrayBuffer(bytes);
-      break;
-    } catch (error) {
-      if (frames <= KEEP_BYTES / PAGE_BYTES) throw error;
-      frames = Math.ceil(frames / 2);
-    }
-  }
+  const start = (threads * KEEP_BYTES) / PAGE_BYTES;
+  const { buffer, frames } = allocate(sizes.length, pages, Math.min(pages, Math.max(start, most / PAGE_BYTES)), shared);
   const ints = new Int32Array(buffer, 0, HEAD_INTS + sizes.length + 1);
-  ints[THREADS] = threads;
   ints[FILES] = sizes.length;
   ints[PAGES] = pages;
   ints[FRAMES] = frames;
-  ints[LIMIT] = Math.min(frames, (threads * KEEP_BYTES) / PAGE_BYTES);
-  let page = 0;
+  ints[LIMIT] = ints[START] = Math.min(frames, start);
+  // Eight places of the files are read in order at once at most (LOSAT/src/seqdb/file.rs `IN_ORDER_WINDOWS`).
+  ints[MOST_AHEAD] = Math.min(AHEAD_BYTES, (threads * KEEP_BYTES) / 8) / PAGE_BYTES;
+  let first = 0;
   sizes.forEach((size, file) => {
-    ints[HEAD_INTS + file] = page;
-    page += pagesOf(size);
+    ints[HEAD_INTS + file] = first;
+    first += pagesOf(size);
   });
-  ints[HEAD_INTS + sizes.length] = page;
+  ints[HEAD_INTS + sizes.length] = first;
   return buffer;
 }
 
+/** A run's store (`makeStore`) as one of its threads reads it. */
 export class KeptStore {
   private readonly ints: Int32Array;
   private readonly bytes: Uint8Array;
+  /** Whether other threads read the store: only then may this one wait. */
   private readonly shared: boolean;
   private readonly frames: number;
+  private readonly mostAhead: number;
   private readonly pagesAt: number;
   private readonly framesAt: number;
-  private readonly mostAhead: number;
-  /** The page of each file that this thread's last read of it ended in: its use counts once. */
-  private readonly last = new Map<number, number>();
+  /** The page of each file where this thread's last read ended: the next read's use of it is the same use. */
+  private readonly lastPages = new Map<number, number>();
 
   constructor(buffer: ArrayBuffer | SharedArrayBuffer) {
     const head = new Int32Array(buffer, 0, HEAD_INTS);
     this.frames = head[FRAMES]!;
-    const layout = layoutOf(head[FILES]!, head[PAGES]!, this.frames);
-    if (buffer.byteLength !== layout.bytes) throw new Error("a run's store is made by makeStore for its files and threads");
-    this.ints = new Int32Array(buffer, 0, layout.ints);
-    this.bytes = new Uint8Array(buffer, layout.bytesAt);
-    this.pagesAt = layout.pagesAt;
-    this.framesAt = layout.framesAt;
+    this.mostAhead = head[MOST_AHEAD]!;
+    const { pagesAt, framesAt, ints, bytesAt, bytes } = layoutOf(head[FILES]!, head[PAGES]!, this.frames);
+    if (buffer.byteLength !== bytes) throw new Error("a run's store is made by makeStore for its files and threads");
+    this.ints = new Int32Array(buffer, 0, ints);
+    this.bytes = new Uint8Array(buffer, bytesAt);
+    this.pagesAt = pagesAt;
+    this.framesAt = framesAt;
     this.shared = typeof SharedArrayBuffer === 'function' && buffer instanceof SharedArrayBuffer;
-    this.mostAhead = Math.min(AHEAD_BYTES, (head[THREADS]! * KEEP_BYTES) / 8) / PAGE_BYTES;
   }
 
+  /** The bytes of the frames that the run used so far. */
   get keptBytes(): number {
-    return Math.min(this.frames, Atomics.load(this.ints, HIGH)) * PAGE_BYTES;
+    return Atomics.load(this.ints, USED) * PAGE_BYTES;
   }
 
+  /** The threads that wait for bytes that another one reads. */
   get waiting(): number {
     return Atomics.load(this.ints, WAITING);
   }
 
-  leave(): void {}
-
-  forget(_file: number): void {}
-
+  /** Puts the bytes `start` to `end` of the file `file`, of `size` bytes, with `put`; `read` reads those that are not kept. */
   read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
+    if (end <= start) return;
     const { ints } = this;
     const first = this.pagesAt + ints[HEAD_INTS + file]!;
-    const lastPage = this.last.get(file) ?? -1;
+    const lastPage = this.lastPages.get(file);
     for (let at = start; at < end; ) {
       const page = Math.floor(at / PAGE_BYTES);
+      const from = at - page * PAGE_BYTES;
       const word = Atomics.load(ints, first + page);
       if (word > 0) {
-        const until = Math.min(end, (page + 1) * PAGE_BYTES);
-        if (this.take(first + page, word, at - page * PAGE_BYTES, until - at, put, at - start, page !== lastPage)) at = until;
-        continue;
+        const length = Math.min(end - at, PAGE_BYTES - from);
+        if (this.copy(first + page, word, from, length, page !== lastPage, put, at - start)) at += length;
+      } else if (word === FILLING) {
+        if (!this.readOn(first, page + 1, size, read)) this.wait(first + page);
+      } else if (this.claim(first + page)) {
+        const ahead = this.aheadOf(first, page);
+        const stop = this.claimTo(first, page + 1, Math.max(pagesOf(end), Math.min(pagesOf(size), page + ahead)));
+        const data = this.fill(first, page, stop, ahead, size, read);
+        const length = Math.min(end - at, data.length - from);
+        put(data.subarray(from, from + length), at - start);
+        release(data);
+        at += length;
       }
-      if (word === FILLING) {
-        if (!this.fillAfter(first, page, size, read)) this.wait(first + page);
-        continue;
-      }
-      if (Atomics.compareExchange(ints, first + page, word, FILLING) !== word) continue;
-      this.missed(word);
-      const ahead = this.aheadOf(first, page);
-      const stop = this.claim(first, page + 1, Math.max(pagesOf(end), ahead > 0 ? page + ahead : 0), size);
-      const data = this.fill(first, page, stop, ahead, size, read);
-      const until = Math.min(end, page * PAGE_BYTES + data.length);
-      put(data.subarray(at - page * PAGE_BYTES, until - page * PAGE_BYTES), at - start);
-      release(data);
-      at = until;
     }
-    if (end > start) this.last.set(file, Math.floor((end - 1) / PAGE_BYTES));
+    this.lastPages.set(file, Math.floor((end - 1) / PAGE_BYTES));
   }
 
-  /** The pages that a read from `page`, which is not kept, takes: 0 for a read elsewhere, else twice what read the page before. */
-  private aheadOf(first: number, page: number): number {
-    if (page === 0) return 1;
-    const before = Atomics.load(this.ints, first + page - 1);
-    if (before === FILLING) return this.mostAhead;
-    if (before <= 0) return 0;
-    const ahead = this.ints[this.framesAt + (before - 1) * FRAME_INTS + AHEAD]!;
-    return Math.min(this.mostAhead, Math.max(1, 2 * ahead));
-  }
-
-  /** Claims the pages from `from` on that no thread keeps or reads, up to `until`; returns the end of the claim. */
-  private claim(first: number, from: number, until: number, size: number): number {
+  /** Copies from the page at `pageAt`, kept as `word` says, with `put`; false where that is no longer so: look again. */
+  private copy(pageAt: number, word: number, from: number, length: number, used: boolean, put: PiecePut, at: number): boolean {
     const { ints } = this;
-    const stop = Math.min(until, pagesOf(size));
-    let page = from;
-    for (; page < stop; page++) {
-      const word = Atomics.load(ints, first + page);
-      if (word > 0 || word === FILLING || Atomics.compareExchange(ints, first + page, word, FILLING) !== word) break;
-      this.missed(word);
+    const frame = this.framesAt + (word - 1) * FRAME_INTS;
+    const pins = Atomics.load(ints, frame + PINS);
+    if (pins < 0) {
+      // Another thread puts the page in or takes it out, a few steps' work.
+      if (this.shared) Atomics.wait(ints, frame + PINS, pins, 1);
+      return false;
     }
-    return page;
-  }
-
-  /** A page that the store kept before is read again: it keeps a frame more, if it would have kept the page with all of its frames. */
-  private missed(word: number): void {
-    if (word === 0) return;
-    const { ints } = this;
-    const since = (Atomics.load(ints, EVICTED) - (-2 - word)) & COUNT;
-    const limit = Atomics.load(ints, LIMIT);
-    if (limit < this.frames && limit + since <= this.frames) Atomics.compareExchange(ints, LIMIT, limit, limit + 1);
-  }
-
-  /** A thread that would wait for `page` reads the next pages of the stream instead; false where they are all kept, being read or too far. */
-  private fillAfter(first: number, page: number, size: number, read: PieceRead): boolean {
-    const { ints } = this;
-    const most = Math.min(pagesOf(size), page + 4 * this.mostAhead);
-    if (this.mostAhead <= 1) return false;
-    let from = page + 1;
-    while (from < most) {
-      const word = Atomics.load(ints, first + from);
-      if (word <= 0 && word !== FILLING) break;
-      from++;
+    if (Atomics.compareExchange(ints, frame + PINS, pins, pins + 1) !== pins) return false;
+    try {
+      // The frame may have got another page before it was pinned.
+      if (Atomics.load(ints, pageAt) !== word) return false;
+      const uses = Atomics.load(ints, frame + USES);
+      if (used && uses < MOST_USES) Atomics.compareExchange(ints, frame + USES, uses, uses + 1);
+      const start = (word - 1) * PAGE_BYTES + from;
+      put(this.bytes.subarray(start, start + length), at);
+      return true;
+    } finally {
+      Atomics.sub(ints, frame + PINS, 1);
     }
-    if (from >= most) return false;
-    const stop = this.claim(first, from, from + this.mostAhead, size);
-    if (stop === from) return false;
-    release(this.fill(first, from, stop, this.mostAhead, size, read));
+  }
+
+  /** Takes the page at `pageAt` for this thread to read, unless it is kept or another thread reads it. */
+  private claim(pageAt: number): boolean {
+    const { ints } = this;
+    const word = Atomics.load(ints, pageAt);
+    if (word > 0 || word === FILLING || Atomics.compareExchange(ints, pageAt, word, FILLING) !== word) return false;
+    if (word !== 0) {
+      // The page was kept: would it still be, with all of the store's frames?
+      const since = (Atomics.load(ints, GONE) - (-2 - word)) & COUNT;
+      const limit = Atomics.load(ints, LIMIT);
+      if (limit < this.frames && since <= this.frames - ints[START]!) Atomics.compareExchange(ints, LIMIT, limit, limit + 1);
+    }
     return true;
   }
 
-  /** Reads the claimed pages `from` to `stop` from the Blob and keeps them where a frame is free. */
+  /** Claims the file's pages from `from` on, up to `until` or to the first that it cannot claim, and returns where it ended. */
+  private claimTo(first: number, from: number, until: number): number {
+    let page = from;
+    while (page < until && this.claim(first + page)) page++;
+    return page;
+  }
+
+  /** The pages that a read from `page` on takes in all: 1 for a read elsewhere. */
+  private aheadOf(first: number, page: number): number {
+    if (page === 0) return 1;
+    const before = Atomics.load(this.ints, first + page - 1);
+    // Being read by another thread: the threads read the file in turn.
+    if (before === FILLING) return this.mostAhead;
+    if (before <= 0) return 1;
+    return Math.min(this.mostAhead, 2 * Atomics.load(this.ints, this.framesAt + (before - 1) * FRAME_INTS + AHEAD));
+  }
+
+  /**
+   * In place of a wait: reads the next pages of the file from `from` on that are neither kept nor being read, where they
+   * begin within two reads ahead; false where there are none.
+   */
+  private readOn(first: number, from: number, size: number, read: PieceRead): boolean {
+    const pages = pagesOf(size);
+    const until = Math.min(pages, from + 2 * this.mostAhead);
+    let page = from;
+    while (page < until && !this.claim(first + page)) page++;
+    if (page >= until) return false;
+    release(this.fill(first, page, this.claimTo(first, page + 1, Math.min(pages, page + this.mostAhead)), this.mostAhead, size, read));
+    return true;
+  }
+
+  /** Reads the claimed pages `from` to `stop` and keeps them; a page that finds no frame is given up. Returns their bytes. */
   private fill(first: number, from: number, stop: number, ahead: number, size: number, read: PieceRead): Uint8Array {
     const { ints } = this;
     let page = from;
@@ -200,16 +267,17 @@ export class KeptStore {
       const data = read(start, end);
       if (data.length !== end - start) throw new Error(`a read of ${end - start} bytes of a file gave ${data.length}`);
       for (; page < stop; page++) {
-        const frame = this.frame();
-        if (frame < 0) break;
-        this.bytes.set(data.subarray((page - from) * PAGE_BYTES, Math.min(data.length, (page - from + 1) * PAGE_BYTES)), frame * PAGE_BYTES);
-        const f = this.framesAt + frame * FRAME_INTS;
-        ints[f + PAGE] = first + page;
-        ints[f + USES] = 1;
-        ints[f + AHEAD] = ahead;
-        // The page's word before the frame's: no thread may take the frame for another page while its page is not told.
-        Atomics.store(ints, first + page, frame + 1);
-        Atomics.store(ints, f + PINS, 0);
+        const index = this.frame();
+        if (index < 0) break;
+        const at = (page - from) * PAGE_BYTES;
+        this.bytes.set(data.subarray(at, at + PAGE_BYTES), index * PAGE_BYTES);
+        const frame = this.framesAt + index * FRAME_INTS;
+        Atomics.store(ints, frame + PAGE, first + page);
+        Atomics.store(ints, frame + USES, 1);
+        Atomics.store(ints, frame + AHEAD, ahead);
+        // The page's word first: a frame that others may take has its page's word to change.
+        Atomics.store(ints, first + page, index + 1);
+        Atomics.store(ints, frame + PINS, 0);
         this.wake(first + page);
       }
       return data;
@@ -221,55 +289,42 @@ export class KeptStore {
     }
   }
 
-  /** A frame for this thread alone (PINS -1): one never used, else one whose page goes; -1 where threads copy from them all. */
+  /** Takes a frame for this thread alone (PINS -1): one not used yet, else one whose page goes; -1 where none is free. */
   private frame(): number {
     const { ints, framesAt } = this;
-    for (let high = Atomics.load(ints, HIGH); high < Atomics.load(ints, LIMIT); high = Atomics.load(ints, HIGH)) {
-      if (Atomics.compareExchange(ints, HIGH, high, high + 1) !== high) continue;
-      Atomics.store(ints, framesAt + high * FRAME_INTS + PINS, -1);
-      return high;
+    let used = Atomics.load(ints, USED);
+    while (used < Atomics.load(ints, LIMIT)) {
+      const seen = Atomics.compareExchange(ints, USED, used, used + 1);
+      if (seen === used) {
+        Atomics.store(ints, framesAt + used * FRAME_INTS + PINS, -1);
+        return used;
+      }
+      used = seen;
     }
-    const high = Atomics.load(ints, HIGH);
-    for (let step = (MOST_USES + 2) * high; step > 0; step--) {
-      const frame = (Atomics.add(ints, HAND, 1) >>> 0) % high;
-      const f = framesAt + frame * FRAME_INTS;
-      if (Atomics.load(ints, f + PINS) !== 0) continue;
-      const uses = Atomics.load(ints, f + USES);
+    // The clock: each look takes a use off a frame, and the first without one goes.
+    for (let looks = (MOST_USES + 2) * used; looks > 0; looks--) {
+      const index = (Atomics.add(ints, HAND, 1) >>> 0) % used;
+      const frame = framesAt + index * FRAME_INTS;
+      const uses = Atomics.load(ints, frame + USES);
       if (uses > 0) {
-        Atomics.compareExchange(ints, f + USES, uses, uses - 1);
+        Atomics.compareExchange(ints, frame + USES, uses, uses - 1);
         continue;
       }
-      if (ints[f + PAGE] === 0 || Atomics.compareExchange(ints, f + PINS, 0, -1) !== 0) continue;
-      Atomics.store(ints, ints[f + PAGE]!, -2 - (Atomics.add(ints, EVICTED, 1) & COUNT));
-      return frame;
+      if (Atomics.load(ints, frame + PAGE) === 0 || Atomics.compareExchange(ints, frame + PINS, 0, -1) !== 0) continue;
+      Atomics.store(ints, Atomics.load(ints, frame + PAGE), -2 - (Atomics.add(ints, GONE, 1) & COUNT));
+      return index;
     }
     return -1;
-  }
-
-  private take(pageAt: number, word: number, from: number, length: number, put: PiecePut, at: number, counts: boolean): boolean {
-    const { ints } = this;
-    const f = this.framesAt + (word - 1) * FRAME_INTS;
-    const pins = Atomics.load(ints, f + PINS);
-    if (pins < 0 || Atomics.compareExchange(ints, f + PINS, pins, pins + 1) !== pins) return false;
-    try {
-      if (Atomics.load(ints, pageAt) !== word) return false;
-      if (counts) {
-        const uses = Atomics.load(ints, f + USES);
-        if (uses < MOST_USES) Atomics.compareExchange(ints, f + USES, uses, uses + 1);
-      }
-      const start = (word - 1) * PAGE_BYTES + from;
-      put(this.bytes.subarray(start, start + length), at);
-      return true;
-    } finally {
-      Atomics.sub(ints, f + PINS, 1);
-    }
   }
 
   private wait(pageAt: number): void {
     if (!this.shared) throw new Error("a read waits for bytes that another thread reads: this store is no other thread's");
     Atomics.add(this.ints, WAITING, 1);
-    Atomics.wait(this.ints, pageAt, FILLING, WAIT_SLICE_MS);
-    Atomics.sub(this.ints, WAITING, 1);
+    try {
+      Atomics.wait(this.ints, pageAt, FILLING, WAIT_SLICE_MS);
+    } finally {
+      Atomics.sub(this.ints, WAITING, 1);
+    }
   }
 
   private wake(pageAt: number): void {
@@ -277,7 +332,7 @@ export class KeptStore {
   }
 }
 
-/** Frees the bytes of a Blob's read now, not when the browser next looks for garbage. */
+/** Gives the memory of a Blob's read back now, not when the browser next looks for garbage. */
 function release(data: Uint8Array): void {
   (data.buffer as { transfer?: (size: number) => ArrayBuffer }).transfer?.(0);
 }

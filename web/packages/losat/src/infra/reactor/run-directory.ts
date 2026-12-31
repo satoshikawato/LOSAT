@@ -482,8 +482,6 @@ export class RunDirectory {
     this.files = files;
     this.fileNodes = fileNodes;
     this.dirNodes = dirNodes;
-    this.store?.leave();
-    this.store = undefined;
     this.storeBuffer = kept;
     this.store = kept === undefined ? undefined : new KeptStore(kept);
     this.nextIno = BigInt(files.length + 1 + dirNodes.length);
@@ -646,11 +644,6 @@ export class RunDirectory {
     const blob = node.base!;
     const fromBlob: PieceRead = (at, stop) => read(blob, at, stop);
     this.store.read(node.id, node.baseSize, start, end, fromBlob, put);
-  }
-
-  /** `node`'s kept bytes go (a file that the run removed and that no descriptor has open). */
-  private forget(node: FileNode): void {
-    this.store?.forget(node.id);
   }
 
   /**
@@ -920,10 +913,8 @@ export class RunDirectory {
     const letGo = (node: FileNode) => {
       if (node.parent !== undefined && node.sent === undefined) return;
       for (let slot = 0; slot < OPEN_FILES; slot++) if (Atomics.load(this.slots, slot) === node.id + 1) return;
-      if (node.parent === undefined) {
-        node.chunks.clear();
-        this.forget(node);
-      } else if (this.give !== undefined) this.flush(node.sent!, this.give);
+      if (node.parent === undefined) node.chunks.clear();
+      else if (this.give !== undefined) this.flush(node.sent!, this.give);
     };
     /** Takes `node` out of its folder (the folder changes; a file stays readable through its open descriptors). */
     const unlink = (node: DirectoryNode) => {

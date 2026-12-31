@@ -3293,15 +3293,17 @@ impl UngappedHit {
 // No NCBI counterpart: only where LOSAT keeps its buffers (no value changes).
 /// EXPERIMENT (LOSAT_X_BNMAPPED, a switch of the strict set, `utils/xswitch.rs`: on unless it is
 /// `0`): the large per-subject buffers of BLASTN (the
-/// blocks and sequences read from a database and their BLASTNA letters, `database.rs`; the
-/// ungapped hits of a subject as the seed stages push them, `x_push_ungapped`, and as the merge of
-/// the folded strips puts them together, `x_pair_seed_part.rs`; the scratch of their stable sort by
-/// score (LOSAT_X_BNSORTINPLACE at `0`), but not in the per-query groups of `LOSAT_X_QGROUPPAR`; and
-/// the destinations of their grouping by query, `x_qgroup_par::group_in_place`) are kept in buffers
-/// that glibc maps from 1 MiB on, so that they are returned when they are dropped instead of
-/// staying in the arena of the worker thread that freed them; the database's buffers and the sort's scratch go
-/// to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so that the next
-/// thread that needs one takes it with its pages resident. A worker of the preliminary stage
+/// blocks and sequences read from a database and their BLASTNA letters, `database.rs`; megablast's
+/// one-byte copy of a chunk on its first fenced greedy call, `alignment/x_greedy_prelim.rs`
+/// `XPrelimChunkCopy`, made in `prelim_subject.rs`; the ungapped hits of a subject as the seed stages
+/// push them, `x_push_ungapped`, and as the merge of the folded strips puts them together,
+/// `x_pair_seed_part.rs`; the scratch of their stable sort by score (LOSAT_X_BNSORTINPLACE at `0`),
+/// but not in the per-query groups of `LOSAT_X_QGROUPPAR`; and the destinations of their grouping by
+/// query, `x_qgroup_par::group_in_place`) are kept in buffers that glibc maps from 1 MiB on, so that
+/// they are returned when they are dropped instead of staying in the arena of the worker thread that
+/// freed them; the database's buffers and the chunk copies (when the chunk's gapped stage ends) and
+/// the sort's scratch go to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so
+/// that the next thread that needs one takes it with its pages resident. A worker of the preliminary stage
 /// reads its blocks below 1 MiB into one buffer that it keeps from one block to the next, only its
 /// bytes past those of the last block zeroed (`database.rs` `x_read_block`; a block of 1 MiB or
 /// more, one long sequence, and one job's bytes of a longer one, `StageWindow`, take a buffer of

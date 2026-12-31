@@ -898,6 +898,21 @@ describe('a FASTA file that changes on the disk after it was chosen', () => {
       expectIdle(changed);
     });
 
+    it('is not read for marks that nobody can use: a query, and a file that is no FASTA', async () => {
+      for (const [role, text] of [
+        ['query', PROTEIN],
+        ['subject', `@r1\n${'ACGT'.repeat(50)}\n+\n${'IIII'.repeat(50)}\n`],
+      ] as const) {
+        const ctx = setup(new FakeEngine(), PROTEIN.length - 1);
+        const file = new DiskFile(text, 's.fa');
+        ctx.draft.addFiles(role, [file]);
+        await ctx.draft.idle();
+        await settle();
+        expect(ctx.draft.state.get()[role].sources[0]).toMatchObject({ status: 'failed', tooLarge: true });
+        expect(file.streams).toBe(0);
+      }
+    });
+
     it('is read again at the press when the reading at the choice failed, however it failed', async () => {
       for (const fail of ['a busy disk', 'a lost message'] as const) {
         const ctx = setup(new FakeEngine(), PROTEIN.length - 1);

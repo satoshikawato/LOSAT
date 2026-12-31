@@ -6,7 +6,7 @@
 
 use super::support::{
     assert_formats_as_alone, assert_owned_formats_as_alone, assert_rows_show_their_records,
-    fasta_own_records, read_records, search_refusing, TempFasta,
+    fasta_own_records, read_records, search_refusing, shows_own_records, TempFasta,
 };
 use crate::lib_child_support::in_child;
 
@@ -128,9 +128,9 @@ fn a_tblastn_format_after_one_without_reads_reads_its_own_loads() {
 /// its scope after each query batch, on the split record with batches of one query and the prefetch
 /// off (the caller's child process): the two scopes may give a subject different records, so the
 /// shared search refuses the call (`FormatThrow::over_batches`; it wrote the run's scope's record
-/// in the table before) and the library writes each format's run alone. The same rule in TBLASTN:
-/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`. TBLASTX shows each
-/// hit's own record in every format, whatever the scope: its shared search writes both.
+/// in the table before) and the library writes each format's run alone. TBLASTX shows each
+/// hit's own record in every format, whatever the scope: its shared search writes both (TBLASTN's too,
+/// `tblastn::two_sequences_whose_ids_match_are_themselves_in_every_batch`).
 fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
     for queries in ["12", "21", "11"] {
         let file = split_queries(queries);
@@ -203,7 +203,7 @@ fn multidb(names: &[&str]) -> String {
 /// The calls whose first format, outfmt 8, reads no sequence, and whose later table stops at its
 /// own prefetch of a sequence whose lookup NCBI ends with an error: the call's one search ends
 /// there (`common::database::later_stop_refusal`), the library writes outfmt 8 by its run alone,
-/// and the table ends with the error of its own. TBLASTX's table looks no sequence up and is
+/// and the table ends with the error of its own. TBLASTN's and TBLASTX's look no sequence up and are
 /// written ([`assert_mix2_rows`]).
 #[test]
 fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
@@ -219,27 +219,30 @@ fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
         let argv = [
             "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
         ];
-        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", program != "tblastx")]);
-        if program == "tblastx" {
+        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", !shows_own_records(program))]);
+        if shows_own_records(program) {
             assert_mix2_rows(&argv);
         }
     }
 }
 
-/// The rows of TBLASTX's search `argv` of `mix2_q.fna` in `multidb`'s `na` and `nnp` (a database
+/// The rows of the search `argv` (TBLASTX's of `mix2_q.fna`, TBLASTN's of `mix2_qt.faa`) in `multidb`'s `na` and `nnp` (a database
 /// without an accession table, which ends NCBI's lookup of `na`'s ids) are the hits' own records.
 fn assert_mix2_rows(argv: &[&str]) {
     let own = fasta_own_records(&[
         "tests/db_search/multidb/na.fa",
         "tests/db_search/multidb/nnp.fa",
     ]);
-    let reported = ["ENST00000320868.9", "ENSTTEST0001.1", "FBtr0083245"];
-    assert_rows_show_their_records(argv, &own, &reported);
+    let reported: &[&str] = match argv[1] {
+        "tblastn" => &["ENST00000320868.9", "FBtr0083245"],
+        _ => &["ENST00000320868.9", "ENSTTEST0001.1", "FBtr0083245"],
+    };
+    assert_rows_show_their_records(argv, &own, reported);
 }
 
 /// At `PRE_FETCH_SEQS_LIMIT=2147483647` NCBI's prefetch runs for outfmt 8 too, not for the
-/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in TBLASTX, which
-/// looks no sequence up.
+/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in TBLASTN and
+/// TBLASTX, which look no sequence up.
 #[test]
 fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
     let test = "outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit";
@@ -262,8 +265,8 @@ fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
         let argv = [
             "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
         ];
-        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", program != "tblastx")]);
-        if program == "tblastx" {
+        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", !shows_own_records(program))]);
+        if shows_own_records(program) {
             assert_mix2_rows(&argv);
         }
     }

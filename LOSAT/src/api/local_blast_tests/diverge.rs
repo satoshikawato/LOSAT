@@ -546,35 +546,42 @@ fn formats_that_all_fail_alone_write_their_alone_bytes_k3() {
 }
 
 /// Two database sequences whose Seq-align ids match (`gb|AF000040|` and `gb|AF000040.1|`) are two
-/// hits of TBLASTX, each with its own record, in every format (NCBI BLAST+ 2.17.0's outfmt 0 and 5
+/// hits of TBLASTN and TBLASTX, each with its own record, in every format (NCBI BLAST+ 2.17.0's outfmt 0 and 5
 /// show them as one).
 #[test]
-fn tblastx_writes_two_sequences_whose_ids_match_as_two_hits() {
-    let argv = [
-        "losat",
-        "tblastx",
-        "-db",
-        "tests/db_search/ids/njoined",
-        "-query",
-        "tests/seqid/fasta/qnucl.fa",
-        "-max_hsps",
-        "1",
-        "-evalue",
-        "1e-10",
-    ];
-    for outfmts in [["5", "0"], ["0", "5"], ["6", "16"]] {
-        assert_owned_as_alone(&argv, &outfmts);
-    }
-    let own = super::support::fasta_own_records(&[
-        "tests/db_search/ids/njoined_a.fna",
-        "tests/db_search/ids/njoined_b.fna",
-    ]);
-    let reported = ["gb|AF000040|", "gb|AF000040.1|"];
-    super::support::assert_rows_show_their_records(&argv, &own, &reported);
-    for (outfmt, hit) in [("5", "<Hit_num>"), ("0", "\n>")] {
-        let report = alone(&argv, &[outfmt]).remove(0).0.expect("the report");
-        let report = String::from_utf8_lossy(&report);
-        assert_eq!(report.matches(hit).count(), 2, "outfmt {outfmt}: {report}");
+fn two_sequences_whose_ids_match_are_two_hits_of_tblastn_and_tblastx() {
+    for (program, query) in [("tblastn", "qprot.fa"), ("tblastx", "qnucl.fa")] {
+        let query = format!("tests/seqid/fasta/{query}");
+        let argv = [
+            "losat",
+            program,
+            "-db",
+            "tests/db_search/ids/njoined",
+            "-query",
+            &query,
+            "-max_hsps",
+            "1",
+            "-evalue",
+            "1e-10",
+        ];
+        for outfmts in [["5", "0"], ["0", "5"], ["6", "16"]] {
+            assert_owned_as_alone(&argv, &outfmts);
+        }
+        let own = super::support::fasta_own_records(&[
+            "tests/db_search/ids/njoined_a.fna",
+            "tests/db_search/ids/njoined_b.fna",
+        ]);
+        let reported = ["gb|AF000040|", "gb|AF000040.1|"];
+        super::support::assert_rows_show_their_records(&argv, &own, &reported);
+        for (outfmt, hit) in [("5", "<Hit_num>"), ("0", "\n>")] {
+            let report = alone(&argv, &[outfmt]).remove(0).0.expect("the report");
+            let report = String::from_utf8_lossy(&report);
+            assert_eq!(
+                report.matches(hit).count(),
+                2,
+                "{program} outfmt {outfmt}: {report}"
+            );
+        }
     }
 }
 
@@ -1375,10 +1382,10 @@ fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
 /// which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
 /// inputs of the tests below: outfmt 6 with `qseqid evalue bitscore` writes "Error pre-fetching
 /// sequence data" and its rows; 6 and 7 write that line and stop with a null pointer (exit status
-/// 255; LOSAT refuses them); 8 and 11 write no such line. TBLASTX, which shows each hit's own record
-/// and looks no sequence up, has no such line in any format and refuses none.
+/// 255; LOSAT refuses them); 8 and 11 write no such line. TBLASTN and TBLASTX, which show each
+/// hit's own record and look no sequence up, have no such line in any format and refuse none.
 fn assert_archive_without_prefetch_lines(argv: &[&str]) {
-    let throws = argv[1] != "tblastx";
+    let throws = !super::support::shows_own_records(argv[1]);
     let served = "6 qseqid evalue bitscore";
     let outfmts = [served, "8", "11"];
     for (outfmt, (result, posts)) in outfmts.iter().zip(alone(argv, &outfmts)) {
@@ -1408,7 +1415,7 @@ fn assert_archive_without_prefetch_lines(argv: &[&str]) {
 }
 
 /// [`assert_archive_without_prefetch_lines`] of TBLASTN (the query and database of row
-/// `db.x73.tbn.thr.b1.f0.reject`: the prefetch throws at a subject's id).
+/// `db.x73.tbn.thr.b1.f0`: the prefetch of NCBI's throws at a subject's id).
 #[test]
 fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastn() {
     let test = "an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastn";
@@ -1483,7 +1490,7 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastx() {
     ]);
 }
 
-/// The rows of TBLASTX's search `argv` of `ndo5_same nds5 npig1` are the hits' own records: hd0 of
+/// The rows of TBLASTN's or TBLASTX's search `argv` of `ndo5_same nds5 npig1` are the hits' own records: hd0 of
 /// `make_t5.py` as `gb|DUP00005.1|` and hd1 as `gnl|PIG|x001`, whose lookup NCBI's loader throws on.
 fn assert_dup5_rows(argv: &[&str]) {
     let own = [
@@ -1816,8 +1823,10 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
         argv.push("-parse_deflines");
         // The counts of NCBI BLAST+ 2.17.0: its outfmt 6 ends in the second query's batch, the
-        // others read the four queries, as TBLASTX's outfmt 6 does, which looks no sequence up.
-        let read = if program == "tblastx" { 4 } else { 2 };
+        // others read the four queries, as TBLASTN's and TBLASTX's outfmt 6 do, which look no
+        // sequence up.
+        let own = super::support::shows_own_records(program);
+        let read = if own { 4 } else { 2 };
         for (outfmt, count) in [("5", 4), ("6", read), ("8", 4)] {
             let posts = alone(&argv, &[outfmt]).remove(0).1;
             assert_eq!(
@@ -1835,7 +1844,7 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         ] {
             ended_alone(&argv, &formats, web);
         }
-        if program == "tblastx" {
+        if own {
             assert_dup5_rows(&argv);
         }
     }

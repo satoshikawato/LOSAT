@@ -4,9 +4,9 @@
 
 use super::support::{
     assert_formats_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
-    assert_receivers_as_alone, assert_rows_show_their_records, assert_tabular_ranges,
-    database_own_records, db_search_volumes, fasta_own_records, fixture_letters, fixture_sequence,
-    reader_records, run_formats, OwnRecord, Run, TempFasta,
+    assert_pairwise_title, assert_receivers_as_alone, assert_rows_show_their_records,
+    assert_tabular_ranges, database_own_records, db_search_volumes, fasta_own_records,
+    fixture_letters, fixture_sequence, reader_records, run_formats, OwnRecord, Run, TempFasta, KCN,
 };
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
@@ -714,9 +714,6 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
     }
 }
 
-/// The records of the database `kb12c/kcn`, and of the `-subject` file `x76/kcn.fa`.
-const KCN: &str = "tests/db_search/x76/kcn.fa";
-
 // A database sequence whose Seq-id is an earlier batch's query's under `-parse_deflines`: lcl|kco1,
 // padded past TBLASTX's query batch of 10002 nucleotides, fills the first batch alone and has no hit
 // (its letters are lcl|qa's reversed), and lcl|qa of the second batch hits the database sequence
@@ -901,14 +898,6 @@ fn a_hit_with_a_querys_seq_id_is_itself_in_the_pairwise_reports() {
     assert_formats_as_alone(&skipped, &["6", "0", "7"].map(|outfmt| (outfmt, false)));
     assert_rows_show_their_records(&skipped, &fasta_own_records(&[KCN]), &["gi|91008|lcl|kcd8"]);
     assert_pairwise_title(&skipped, "\nkcd8 kc12c disp subject ");
-}
-
-/// The description lines of outfmt 0 of the search `argv` hold `line`.
-fn assert_pairwise_title(argv: &[&str], line: &str) {
-    let (result, sinks, _) = super::support::search_refusing(argv, &[("0", false)]);
-    assert_eq!(result, Ok(()), "{argv:?}");
-    let report = String::from_utf8_lossy(&sinks[0]);
-    assert!(report.contains(line), "{argv:?}: {line:?}: {report}");
 }
 
 // A plus-strand HSP of a sequence that has a query's Seq-id, which straddles that query's end with a

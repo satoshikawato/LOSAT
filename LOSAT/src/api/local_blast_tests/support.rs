@@ -2111,3 +2111,20 @@ pub(super) fn assert_rows_show_their_records(
         assert!(shown.contains(ids), "{argv:?}: no row of {ids}: {table}");
     }
 }
+
+/// The records of the database `kb12c/kcn`, and of the `-subject` file `x76/kcn.fa`.
+pub(super) const KCN: &str = "tests/db_search/x76/kcn.fa";
+
+/// The description lines of outfmt 0 of the search `argv` hold `line`.
+pub(super) fn assert_pairwise_title(argv: &[&str], line: &str) {
+    let (result, sinks, _) = search_refusing(argv, &[("0", false)]);
+    assert_eq!(result, Ok(()), "{argv:?}");
+    let report = String::from_utf8_lossy(&sinks[0]);
+    assert!(report.contains(line), "{argv:?}: {line:?}: {report}");
+}
+
+/// Whether `program` writes each hit as the record that it is aligned to and looks none up by its
+/// Seq-id: no lookup ends its run or gives another record.
+pub(super) fn shows_own_records(program: &str) -> bool {
+    matches!(program, "tblastn" | "tblastx")
+}

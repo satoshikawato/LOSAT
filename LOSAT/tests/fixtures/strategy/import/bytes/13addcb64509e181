@@ -27,29 +27,29 @@ Length=140
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-sp1 subject protein alpha                                             168     3e-60
-sp2 subject protein beta, distant                                     131     9e-46
+sp1 subject protein alpha                                             171     2e-61
+sp2 subject protein beta, distant                                     130     2e-45
 
 
 >sp1 subject protein alpha
 Length=137
 
- Score = 168 bits (425),  Expect = 3e-60, Method: Compositional matrix adjust.
- Identities = 81/90 (90%), Positives = 82/90 (91%), Gaps = 3/90 (3%)
+ Score = 171 bits (433),  Expect = 2e-61, Method: Compositional matrix adjust.
+ Identities = 82/91 (90%), Positives = 83/91 (91%), Gaps = 3/91 (3%)
 
 Query  10  ANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIP  69
            A FAV RKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP   WICWIP
 Sbjct  10  AVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP---WICWIP  66
 
-Query  70  KEMATPGWWNTDTLHMSEMGLWMHKYPKCM  99
-           KE  TPGWW TDTLHM+EMGLWMHKYPKCM
-Sbjct  67  KEQQTPGWWKTDTLHMAEMGLWMHKYPKCM  96
+Query  70  KEMATPGWWNTDTLHMSEMGLWMHKYPKCMC  100
+           KE  TPGWW TDTLHM+EMGLWMHKYPKCMC
+Sbjct  67  KEQQTPGWWKTDTLHMAEMGLWMHKYPKCMC  97
 
 
 >sp2 subject protein beta, distant
 Length=142
 
- Score = 131 bits (330),  Expect = 9e-46, Method: Compositional matrix adjust.
+ Score = 130 bits (328),  Expect = 2e-45, Method: Compositional matrix adjust.
  Identities = 67/93 (72%), Positives = 71/93 (76%), Gaps = 4/93 (4%)
 
 Query  10   ANFAVLRKVMDDPKIRDGPMAVMKGWENYCWP----ANMSWKVLMKYEFSSDIHPCNLWI  65
@@ -63,13 +63,13 @@ Sbjct  70   CWIPKYMAVPGWCPTDTLHVSEMGLWMHCEPMC  102
 
 
 Lambda      K        H        a         alpha
-   0.324    0.136    0.524    0.792     4.96 
+   0.325    0.137    0.532    0.792     4.96 
 
 Gapped
 Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
-Effective search space used: 18278
+Effective search space used: 18130
 
 
 Query= lcl|Query_2 qp2 unrelated protein (no hits expected)

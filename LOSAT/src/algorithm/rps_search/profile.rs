@@ -243,6 +243,25 @@ impl<'a> TracebackProfile<'a> {
         }
     }
 
+    /// The rows that a traceback on the `.rps` rows (without composition-based statistics) reads
+    /// where they go past the profile's own (`L_pin` above `L_rps` and its sentinel row): the next
+    /// profiles' rows, whose scores no gapped alignment of this profile has asked before
+    /// (`ScoreCheck::rows`), and NCBI's row after the rows.
+    pub(crate) fn rows_past_own(
+        &self,
+        rows: &[[i32; BLASTAA_SIZE]],
+        row_after: &RowAfter,
+    ) -> Option<Vec<[i32; BLASTAA_SIZE]>> {
+        (self.length() > self.columns + 1).then(|| {
+            let end = self.start + self.length();
+            let mut read = rows[self.start..end.min(rows.len())].to_vec();
+            if end > rows.len() {
+                read.push(row_after.values);
+            }
+            read
+        })
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:985-1006
     /// The `L_pin` frequency-ratio rows from the profile's offset that the redo reads
     /// (`s_RPSFillFreqRatiosInPsiMatrix`, read A), read from their bytes in `bytes`
@@ -387,6 +406,8 @@ impl MappedRows<'_> {
 }
 
 impl PssmRows for MappedRows<'_> {
+    const ANY_SCORE: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         match self.rows.get(pos) {

@@ -7,7 +7,7 @@
   <BlastOutput_db>tests/db_search/arch_tbx_snucl</BlastOutput_db>
   <BlastOutput_query-ID>Query_1</BlastOutput_query-ID>
   <BlastOutput_query-def>lcl|Query_1 qx1 plus strand gene</BlastOutput_query-def>
-  <BlastOutput_query-len>119</BlastOutput_query-len>
+  <BlastOutput_query-len>120</BlastOutput_query-len>
   <BlastOutput_param>
     <Parameters>
       <Parameters_matrix>BLOSUM62</Parameters_matrix>
@@ -22,7 +22,7 @@
   <Iteration_iter-num>1</Iteration_iter-num>
   <Iteration_query-ID>Query_1</Iteration_query-ID>
   <Iteration_query-def>lcl|Query_1 qx1 plus strand gene</Iteration_query-def>
-  <Iteration_query-len>119</Iteration_query-len>
+  <Iteration_query-len>120</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
@@ -295,7 +295,7 @@
       <Statistics_db-num>3</Statistics_db-num>
       <Statistics_db-len>576</Statistics_db-len>
       <Statistics_hsp-len>12</Statistics_hsp-len>
-      <Statistics_eff-space>4212</Statistics_eff-space>
+      <Statistics_eff-space>4368</Statistics_eff-space>
       <Statistics_kappa>0.133956144488482</Statistics_kappa>
       <Statistics_lambda>0.317605957635731</Statistics_lambda>
       <Statistics_entropy>0.401214524497119</Statistics_entropy>
@@ -306,7 +306,7 @@
   <Iteration_iter-num>2</Iteration_iter-num>
   <Iteration_query-ID>Query_2</Iteration_query-ID>
   <Iteration_query-def>lcl|Query_2 qx2 minus strand gene</Iteration_query-def>
-  <Iteration_query-len>119</Iteration_query-len>
+  <Iteration_query-len>120</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
@@ -319,7 +319,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>92.2508</Hsp_bit-score>
       <Hsp_score>195</Hsp_score>
-      <Hsp_evalue>1.42972e-24</Hsp_evalue>
+      <Hsp_evalue>1.48267e-24</Hsp_evalue>
       <Hsp_query-from>13</Hsp_query-from>
       <Hsp_query-to>120</Hsp_query-to>
       <Hsp_hit-from>68</Hsp_hit-from>
@@ -366,7 +366,7 @@
       <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>48.721</Hsp_bit-score>
       <Hsp_score>100</Hsp_score>
-      <Hsp_evalue>2.31642e-13</Hsp_evalue>
+      <Hsp_evalue>2.48587e-13</Hsp_evalue>
       <Hsp_query-from>61</Hsp_query-from>
       <Hsp_query-to>120</Hsp_query-to>
       <Hsp_hit-from>79</Hsp_hit-from>
@@ -385,7 +385,7 @@
       <Hsp_num>2</Hsp_num>
       <Hsp_bit-score>21.2285</Hsp_bit-score>
       <Hsp_score>40</Hsp_score>
-      <Hsp_evalue>2.31642e-13</Hsp_evalue>
+      <Hsp_evalue>2.48587e-13</Hsp_evalue>
       <Hsp_query-from>13</Hsp_query-from>
       <Hsp_query-to>45</Hsp_query-to>
       <Hsp_hit-from>142</Hsp_hit-from>
@@ -427,7 +427,7 @@
       <Statistics_db-num>3</Statistics_db-num>
       <Statistics_db-len>576</Statistics_db-len>
       <Statistics_hsp-len>12</Statistics_hsp-len>
-      <Statistics_eff-space>4212</Statistics_eff-space>
+      <Statistics_eff-space>4368</Statistics_eff-space>
       <Statistics_kappa>0.133956144488482</Statistics_kappa>
       <Statistics_lambda>0.317605957635731</Statistics_lambda>
       <Statistics_entropy>0.401214524497119</Statistics_entropy>

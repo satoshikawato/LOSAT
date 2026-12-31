@@ -79,7 +79,7 @@ Blast4-archive ::= {
         },
         {
           name "EffectiveSearchSpace",
-          value big-integer 75600
+          value big-integer 76545
         }
       },
       program-options {
@@ -89,7 +89,7 @@ Blast4-archive ::= {
         },
         {
           name "RequiredEnd",
-          value integer 98
+          value integer 99
         }
       }
     }
@@ -102,27 +102,27 @@ Blast4-archive ::= {
         score {
           {
             id str "score",
-            value int 63
+            value int 64
           },
           {
             id str "blast_score",
-            value int 63
+            value int 64
           },
           {
             id str "e_value",
-            value real { 330957788969195, 10, -45 }
+            value real { 931688428365646, 10, -46 }
           },
           {
             id str "bit_score",
-            value real { 117459222331004, 10, -12 }
+            value real { 119305871983342, 10, -12 }
           },
           {
             id str "num_ident",
-            value int 67
+            value int 68
           },
           {
             id str "hsp_percent_coverage",
-            value real { 771666666666667, 10, -13 }
+            value real { 774230769230769, 10, -13 }
           }
         },
         segs denseg {
@@ -140,7 +140,7 @@ Blast4-archive ::= {
             45
           },
           lens {
-            69
+            70
           },
           strands {
             plus,
@@ -154,19 +154,19 @@ Blast4-archive ::= {
         score {
           {
             id str "score",
-            value int 49
+            value int 50
           },
           {
             id str "blast_score",
-            value int 49
+            value int 50
           },
           {
             id str "e_value",
-            value real { 200599442732356, 10, -37 }
+            value real { 564713041238409, 10, -38 }
           },
           {
             id str "bit_score",
-            value real { 916061271982735, 10, -13 }
+            value real { 934527768506114, 10, -13 }
           },
           {
             id str "num_ident",
@@ -174,12 +174,12 @@ Blast4-archive ::= {
           },
           {
             id str "hsp_percent_coverage",
-            value real { 716111111111111, 10, -13 }
+            value real { 719285714285714, 10, -13 }
           }
         },
         segs denseg {
           dim 2,
-          numseg 3,
+          numseg 1,
           ids {
             local str "Query_1",
             general {
@@ -188,23 +188,13 @@ Blast4-archive ::= {
             }
           },
           starts {
-            92,
-            387,
-            -1,
-            394,
             35,
-            395
+            387
           },
           lens {
-            7,
-            1,
-            57
+            65
           },
           strands {
-            minus,
-            plus,
-            minus,
-            plus,
             minus,
             plus
           }
@@ -228,8 +218,8 @@ Blast4-archive ::= {
       }
     },
     search-stats {
-      "Effective search space: 75600",
-      "Effective search space used: 75600",
+      "Effective search space: 76545",
+      "Effective search space used: 76545",
       "Length adjustment: 10"
     }
   },

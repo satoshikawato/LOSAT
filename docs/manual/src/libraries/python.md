@@ -103,7 +103,7 @@ written = search.run_to_file(query, subject, outfmt="14", path="report.xml")
 print(written.diagnostics)
 ```
 
-`search.batches(query, subject)` runs one NCBI query batch at a time, holding one batch in memory while yielding the full search's rows and stats. With a `Database`, one call opens it once for all its batches, and each further `Search` call (`search.run` included) opens it again, even while a session is open; the calls of a session share one opening ([Searching one database many times](#searching-one-database-many-times)). The call closes the database after its last batch, or when the iterator is deleted before that. Leaving the loop stops the search:
+`search.batches(query, subject)` runs one NCBI query batch at a time, holding one batch in memory while yielding the full search's rows and stats. With a `Database`, one call opens it once for all its batches, and each further `Search` call (`search.run` included) opens it again, even while a session is open; the calls of a session share one opening ([Searching one database many times](#searching-one-database-many-times)). A `search.batches` call closes the database after its last batch, or when the iterator is deleted before that. Leaving the loop stops the search:
 
 ```python
 batches = search.batches(query, subject)

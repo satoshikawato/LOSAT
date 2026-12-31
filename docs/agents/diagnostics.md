@@ -9913,11 +9913,6 @@ Scheduling (each value computed by one thread with the original function; order 
   warm-up round + 8 rounds, on one booked workstation core; the direct loop, as there is no AVX2): AP027131 x
   AP027133 x0.987 (5.63 -> 5.56 s, 8 of 8 rounds below 1), 50 fly cDNAs x the yeast proteome (`-subject`)
   x0.974 (4.28 -> 4.17 s, 8 of 8), the same output bytes.
-- `LOSAT_X_BXUNGAPSENTSHADOW=1` shadow of `LOSAT_X_BXUNGAPSENT` (turns the path on): every extension of the
-  path also runs `extend_two_hit_blosum62` (another matrix: `extend_two_hit` with it) and the results (score, offsets, length, `right_extend`,
-  `s_last_off`, and the early return) must be equal; any difference panics with the inputs. One line at exit,
-  after a subject took the path: `[X_SHADOW] BXUNGAPSENT subjects= compared=` (`subjects=`: the pairs of a
-  query batch and a subject made ready for the path).
 - `LOSAT_X_BXKAONCE=1` (BLASTX, speed; in the strict set from the pull request that added it, 2026-10-26; `=0`
   turns it off): the Karlin blocks of a query batch that is not split are computed once, not twice, and the
   BLOSUM62 ideal block once per process. `search_core` takes the batch's blocks from `score_block` (in the query

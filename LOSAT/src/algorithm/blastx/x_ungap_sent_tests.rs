@@ -117,9 +117,9 @@ fn two_hit_is_the_reference_with<const W: usize>(matrix: ScoringMatrix) {
         let query = query_buffer(&mut rng, &subject);
         // The walks of BLOSUM62's type, or of another matrix's.
         let blosum62 = (matrix == ScoringMatrix::Blosum62)
-            .then(|| XSent::for_test(super::super::Blosum62Bx, &query, &subject, false));
+            .then(|| XSent::for_test(super::super::Blosum62Bx, &query, &subject));
         let other = (matrix != ScoringMatrix::Blosum62)
-            .then(|| XSent::for_test(super::super::MatrixBx::of(matrix), &query, &subject, false));
+            .then(|| XSent::for_test(super::super::MatrixBx::of(matrix), &query, &subject));
         let (q_ref, s_ref) = (&query[1..], &subject[1..]);
         for _ in 0..200 {
             let q = rng.below(q_ref.len() as u64 + 2) as usize;
@@ -128,8 +128,8 @@ fn two_hit_is_the_reference_with<const W: usize>(matrix: ScoringMatrix) {
             let dropoff = [1, 7, 16, 40, 127, 128, 300][rng.below(7) as usize];
             let want = extend_two_hit(matrix, q_ref, s_ref, s_left, s, q, dropoff, W);
             let got = match (&blosum62, &other) {
-                (Some(sent), _) => sent.two_hit::<false, W>(s_left, s, q, dropoff),
-                (_, Some(sent)) => sent.two_hit::<false, W>(s_left, s, q, dropoff),
+                (Some(sent), _) => sent.two_hit::<W>(s_left, s, q, dropoff),
+                (_, Some(sent)) => sent.two_hit::<W>(s_left, s, q, dropoff),
                 _ => unreachable!(),
             };
             assert_eq!(

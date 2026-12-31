@@ -534,14 +534,9 @@ fn the_records_and_statistics_are_the_reports() {
                 check_columns(&context, hsp, &table[row]);
             }
             let xml = String::from_utf8_lossy(&outcome.reports[1].bytes);
-            let searched: Vec<usize> = outcome
-                .query_stats
-                .iter()
-                .enumerate()
-                .filter(|(_, stats)| stats.is_some())
-                .map(|(query, _)| query)
-                .collect();
-            check_statistics(&context, &outcome, &xml, &searched);
+            // The report names every query, also one that `-seg` masks whole (kappa -1).
+            let queries: Vec<usize> = (0..outcome.query_stats.len()).collect();
+            check_statistics(&context, &outcome, &xml, &queries);
         }
     }
 }

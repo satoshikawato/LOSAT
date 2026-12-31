@@ -17,7 +17,7 @@
 //      scripts) and at most a week, and nothing else longer than a week: the host gives a missing file the headers
 //      of its path, so a browser keeps "not found" as long. It lets them keep no file whose name carries no digest
 //      of its content, nor a file that index.html names, whose script imports no other file statically: the page
-//      would stay empty.
+//      would stay empty. It has Cloudflare send the page as it was built (`no-transform`).
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm (the decompressed engine
 //      modules), or manifest files.
 //   6. `release.json` lists exactly the files of dist (but `_headers`, `sw.js`, itself and the files that only

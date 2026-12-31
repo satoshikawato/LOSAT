@@ -97,8 +97,8 @@ pub(super) struct BlastpTabular<'a> {
     /// The names of the taxonomy database that the rows look up (`None`: every lookup fails).
     pub names: Option<&'a TabularNames>,
     /// The Seq-aligns' `num_ident` of the HSPs whose counts the reports' recount replaced
-    /// (`recount_shown_identities`): NCBI's formatter opens its alignment block, and reads the
-    /// subject for `nident`, on the Seq-align's count (`TabularSpec::opens_counts`).
+    /// (`recount_shown_identities`): NCBI's formatter reads the subject for `nident` alone on the
+    /// Seq-align's count (`TabularSpec::opens_counts`).
     pub engine_counts: &'a super::seqalign::EngineCounts,
     /// The query's molecule is `other` (`PsiSearch::query_other_coding`): the first row that reads
     /// the query's letters ends the run (`report::tabular::query_sequence_end`).
@@ -976,10 +976,10 @@ pub(super) fn parsed_tabular_ids(
 /// Whether `app`'s tabular report of `spec` reads the alignment rows (`TabularHsp::rows`): the
 /// fields that show them (`TabularNeeds::rows`), and rpsblast's `nident`, `pident` and `mismatch`.
 /// NCBI's formatter counts those on the aligned sequences of its scope, inside its alignment block
-/// (`TabularSpec::opens_counts`), while the RPS engine's count, the Seq-align's `num_ident` that
-/// opens the block for `nident`, is on the masked query (`core/blast_traceback.c:589-594`, the
+/// (`TabularSpec::shows_counts`), while the RPS engine's count, the Seq-align's `num_ident`,
+/// is on the masked query (`core/blast_traceback.c:589-594`, the
 /// core's subject is the user query as searched): rpsblast's rows of such a report are rendered
-/// and handed to the HSPs whose block opens. The other programs count on the letters as read in
+/// and handed to the HSPs. The other programs count on the letters as read in
 /// their engines, so the rows and the engine agree.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-980
@@ -1680,19 +1680,11 @@ fn write_tabular_rows<const RPS: bool>(
                     }
                 }
                 let rows = match query_rows {
-                    // rpsblast's identities: the rows inside NCBI's alignment block only (`nident`
-                    // alone opens it on the engine's count, `needs_rows`).
-                    Some(_) if RPS && !spec.opens_counts(&seqalign_num_ident) => None,
                     Some(rows) => Some(hsp_rows(rows, row_index, hsp)?),
                     None => None,
                 };
                 row_index += 1;
-                let mut row = tabular_hsp(hsp, qcovhsp, rows);
-                // Outside NCBI's alignment block `nident` is the 0 of `x_ResetFields`: with
-                // `nident` the block stays closed only on a Seq-align count of 0, which is that 0.
-                if !spec.opens_counts(&seqalign_num_ident) {
-                    row.num_ident = seqalign_num_ident;
-                }
+                let row = tabular_hsp(hsp, seqalign_num_ident, qcovhsp, rows);
                 // One printed row is one HSP; the probe marks it without changing it.
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;
@@ -1780,6 +1772,7 @@ fn hsp_rows<'r>(
 /// protein HSP runs forward on both sequences: the frames are 1.
 fn tabular_hsp<'r>(
     hsp: &'r BlastpHsp,
+    engine_ident: usize,
     coverage: QueryCoveragePerHsp,
     rows: Option<(&'r [u8], &'r [u8])>,
 ) -> TabularHsp<'r> {
@@ -1802,6 +1795,7 @@ fn tabular_hsp<'r>(
         gap_opens,
         gaps,
         num_ident: hsp.num_ident,
+        engine_ident,
         q_frame: 1,
         s_frame: 1,
         rows,

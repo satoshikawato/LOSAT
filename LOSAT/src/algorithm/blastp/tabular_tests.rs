@@ -424,12 +424,12 @@ fn a_row_prints_its_seqalign_ends_and_its_own_coverage() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-910
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:739-818
-// PHI-BLAST's Seq-aligns count no identities (`EngineCounts::of_call`), so `nident` alone, which
-// opens the alignment's rows only on a count above 0, prints 0 (NCBI 2.17.0, psiblast
-// `-phi_pattern` `-outfmt "6 qseqid sseqid nident"`, line DBID phirc probe f6n:
-// `qp1 NP_100001.1 0`, with or without a holder); another search's prints its count.
+// PHI-BLAST's Seq-aligns count no identities (`EngineCounts::of_call`), and NCBI 2.17.0 prints that
+// 0 for `nident` alone (psiblast `-phi_pattern` `-outfmt "6 qseqid sseqid nident"`, line DBID phirc
+// probe f6n: `qp1 NP_100001.1 0`). LOSAT prints the count that `pident` in the same table shows,
+// as another search's (`TabularSpec::shows_counts`).
 #[test]
-fn phi_blasts_nident_alone_is_its_seqaligns_zero() {
+fn phi_blasts_nident_alone_is_its_count() {
     let lists = [
         Some(hit_list(vec![vec![hit((1, 40), (1, 40), 0)]], 1)),
         None,
@@ -437,7 +437,7 @@ fn phi_blasts_nident_alone_is_its_seqaligns_zero() {
     let fields = "qseqid sseqid nident";
     let phi = crate::algorithm::blastp::seqalign::EngineCounts::of_call(true);
     let (out, _) = report_with(6, fields, BlastpApp::Psiblast, &lists, &phi);
-    assert_eq!(out, "q1\ts1\t0\n");
+    assert_eq!(out, "q1\ts1\t38\n");
     let (out, _) = report(6, fields, BlastpApp::Psiblast, &lists);
     assert_eq!(out, "q1\ts1\t38\n");
 }

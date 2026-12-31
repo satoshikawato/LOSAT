@@ -223,11 +223,19 @@ impl RowLookups<'_> {
                 look(id, Read::Length(row));
             }
         }
-        // Only `nident` alone asks the count of identities. (A throw at the scores ends the object
-        // where the row is made.)
-        let counts = || row_scores(align, spec).is_ok_and(|row| row.identities() > 0);
-        if !(spec.opens_counts(&0) || spec.opens_counts(&1) && counts()) {
-            return true;
+        // Only `nident` alone asks the count of identities, and only it opens the block where NCBI
+        // leaves it closed (`counted_again`). (A throw at the scores ends the object where the row
+        // is made.)
+        let mut counted_again = false;
+        if !spec.opens_counts(&0) {
+            let opens = spec.shows_counts()
+                && row_scores(align, spec).is_ok_and(|row| {
+                    counted_again = row.identities() == 0;
+                    row.opens_block(align, spec, self.blastn)
+                });
+            if !opens {
+                return true;
+            }
         }
         let letters = reads_letters(spec, self.blastn);
         let frame =
@@ -243,9 +251,10 @@ impl RowLookups<'_> {
                 let Ok(id) = align.seq_id(row) else {
                     return false;
                 };
-                // `CAlnVec::GetBioseqHandle` throws where it finds no Bioseq.
+                // `CAlnVec::GetBioseqHandle` throws where it finds no Bioseq; a row that NCBI does
+                // not read keeps the Seq-align's count (`tabular_seqalign::row_plan`).
                 if !look(id, Read::Handle) && at < 2 {
-                    return false;
+                    return counted_again;
                 }
             }
         }

@@ -399,7 +399,7 @@ pub(super) fn write_tblastx_tabular(
                 let hsp = &hits[hsp_index];
                 let hit = &hsp.hit;
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:762-768,771-772
-                // `num_ident` decides whether `nident` alone enters the block above: the
+                // `num_ident` decides whether NCBI reads the subject for `nident` alone: the
                 // Seq-align's (the engine's identities, `hsp_engine_counts`), counted only then.
                 let engine_ident = if spec.has(TabularField::NumIdentical) && !counts_block {
                     run.subject_letters.engine_identities(
@@ -413,8 +413,7 @@ pub(super) fn write_tblastx_tabular(
                     0
                 };
                 // A row whose subject's load throws prints none of its letters.
-                let rows_read =
-                    reads_rows && !subject.throws() && (counts_block || engine_ident > 0);
+                let rows_read = reads_rows && !subject.throws();
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
                 // A row that reads the subject (`TabularSpec::subject_fetch`, by the engine's
                 // identities for `nident` alone) loads it first where the query's batch did not
@@ -456,8 +455,10 @@ pub(super) fn write_tblastx_tabular(
                     }
                 }
                 // The rows of a sequence whose Bioseq the scope finds as a query read that query's
-                // letters (line RG item X7-2b, `TabularSubjects::seen_at`).
-                let found = subjects.seen_at(q_idx, hit.s_idx as usize);
+                // letters (line RG item X7-2b, `TabularSubjects::seen_at`), where NCBI reads them.
+                let found = subjects
+                    .seen_at(q_idx, hit.s_idx as usize)
+                    .filter(|_| spec.opens_counts(&engine_ident));
                 if rows_read {
                     match found {
                         Some(found) => super::report::found_rows_into(
@@ -522,6 +523,7 @@ pub(super) fn write_tblastx_tabular(
                     gaps: 0,
                     // Counted again from the rows when they are read (the writer).
                     num_ident: engine_ident,
+                    engine_ident,
                     q_frame,
                     s_frame,
                     rows: rows_read.then_some((qrow.as_slice(), srow.as_slice())),

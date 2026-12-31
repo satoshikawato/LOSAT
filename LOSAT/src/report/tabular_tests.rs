@@ -463,6 +463,7 @@ fn taxonomy_names_get_ncbis_fillers() {
             gap_opens: 0,
             gaps: 0,
             num_ident: 10,
+            engine_ident: 10,
             q_frame: 1,
             s_frame: 1,
             rows: None,
@@ -662,6 +663,7 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
             gap_opens: 0,
             gaps: 0,
             num_ident,
+            engine_ident: num_ident,
             q_frame: 1,
             s_frame: 1,
             rows,
@@ -683,7 +685,9 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
     let frames = spec(ReportFormat::Tabular, "qseqid frames sframe");
     assert_eq!(row(&frames, 3, None), "q\t0/0\t0\n");
     let counted = spec(ReportFormat::Tabular, "nident frames sframe");
-    assert_eq!(row(&counted, 0, None), "0\t0/0\t0\n");
+    // `nident` alone shows the count and the frames also of an HSP without identities, where
+    // NCBI 2.17.0's block stays closed (`TabularSpec::shows_counts`).
+    assert_eq!(row(&counted, 0, None), "0\t1/1\t1\n");
     assert_eq!(row(&counted, 3, None), "3\t1/1\t1\n");
     let positives = spec(ReportFormat::Tabular, "nident positive mismatch sstrand");
     assert_eq!(
@@ -760,6 +764,7 @@ fn id_columns_are_the_subject_s_own() {
         gap_opens: 0,
         gaps: 0,
         num_ident: 6,
+        engine_ident: 6,
         q_frame: 1,
         s_frame: 1,
         rows: None,
@@ -824,6 +829,7 @@ fn query_and_subject_bytes_are_their_fields_bytes_in_a_row() {
         gap_opens: 0,
         gaps: 0,
         num_ident: 6,
+        engine_ident: 6,
         q_frame: 1,
         s_frame: 1,
         rows: None,
@@ -901,6 +907,7 @@ fn failed_rows(fields: &str, subjects: &[TabularSubject<'_>]) -> String {
         gap_opens: 0,
         gaps: 0,
         num_ident: 450,
+        engine_ident: 450,
         q_frame: 1,
         s_frame: 1,
         rows: None,
@@ -1718,6 +1725,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
         gap_opens: 0,
         gaps: 0,
         num_ident: 10,
+        engine_ident: 10,
         q_frame: 0,
         s_frame: 0,
         rows: None,
@@ -2027,6 +2035,7 @@ fn table_counts_leave_out_the_query_rows_end_gaps() {
             gap_opens,
             gaps,
             num_ident: 190,
+            engine_ident: 190,
             q_frame: 0,
             s_frame: 0,
             rows: None,
@@ -2225,6 +2234,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         gap_opens: 0,
         gaps: 0,
         num_ident: 10,
+        engine_ident: 10,
         q_frame: 0,
         s_frame: 1,
         rows: None,
@@ -2606,6 +2616,7 @@ fn subject_columns_past_int4_are_their_values() {
                     gap_opens: 0,
                     gaps: 0,
                     num_ident: 6,
+                    engine_ident: 6,
                     q_frame: 1,
                     s_frame,
                     rows: None,

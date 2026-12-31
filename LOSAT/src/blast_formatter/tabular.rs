@@ -7217,7 +7217,8 @@ impl<'p> PrePass<'p, '_, '_> {
             && spec.has_any(&[TabularField::QueryFrame, TabularField::Frames]);
         !caught
             && (frame || reads_letters(spec, self.blastn))
-            && row_scores(align, spec).is_ok_and(|scores| spec.opens_counts(&scores.identities()))
+            && row_scores(align, spec)
+                .is_ok_and(|scores| scores.opens_block(align, spec, self.blastn))
     }
 
     /// Whether the row `row` of `align` loads its subject's Bioseq: the rule of the rows as they

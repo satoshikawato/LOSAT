@@ -840,7 +840,8 @@ pub(super) fn write_blastx_tabular(
                                 gap_opens: 0,
                                 gaps: 0,
                                 num_ident: 0,
-                                q_frame: mapped.q_frame,
+                                engine_ident: 0,
+                                q_frame: if counts_by_fields { mapped.q_frame } else { 0 },
                                 s_frame: 0,
                                 rows: Some(mapped.rows()).filter(|_| counts_by_fields),
                                 // The mapped row's `-` past the query's end is the gap character
@@ -867,6 +868,7 @@ pub(super) fn write_blastx_tabular(
                                 gap_opens: 0,
                                 gaps: 0,
                                 num_ident: 0,
+                                engine_ident: 0,
                                 q_frame: 0,
                                 s_frame: 0,
                                 rows: None,
@@ -895,11 +897,11 @@ pub(super) fn write_blastx_tabular(
                             // The writer counts the rows' identities and positives
                             // (`TabularWriter::row`); `alignment` makes no counts.
                             a = alignment(hsp, subject, query, query_place, &code)?;
-                            // NCBI reads the alignment's rows when a field reads its counts
-                            // (`COUNTS_FIELDS`, or `nident` with the engine's identities above 0;
-                            // BLASTX fetches the sequences, so `nident`, `mismatch` and `pident`
-                            // count the rows' identities); otherwise `nident` is the engine's count.
-                            let rows = (counts_by_fields || hsp.identity > 0)
+                            // The counts are those of the alignment's rows (BLASTX fetches the
+                            // sequences: `nident`, `mismatch` and `pident` count the rows'
+                            // identities), where a field reads them (`COUNTS_FIELDS`, `nident`).
+                            let rows = spec
+                                .shows_counts()
                                 .then_some((a.qseq.as_bytes(), a.sseq.as_bytes()));
                             let row = TabularHsp {
                                 q_start: i64::from(a.qstart),
@@ -915,7 +917,15 @@ pub(super) fn write_blastx_tabular(
                                 gap_opens: a.gap_opens,
                                 gaps: a.gaps,
                                 num_ident: hsp.identity,
-                                q_frame: i32::from(a.frame),
+                                engine_ident: hsp.identity,
+                                // `nident` alone of an HSP of length 0, which has no identity:
+                                // NCBI's alignment block stays closed (`tabular_empty_row`), its
+                                // frame 0.
+                                q_frame: if empty && !counts_by_fields {
+                                    0
+                                } else {
+                                    i32::from(a.frame)
+                                },
                                 s_frame: 0,
                                 rows,
                                 ops: &hsp.edit_script,

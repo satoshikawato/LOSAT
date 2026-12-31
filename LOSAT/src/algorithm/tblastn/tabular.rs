@@ -65,17 +65,10 @@ pub(super) fn program_version(pssm: bool) -> &'static str {
     }
 }
 
-/// Whether `nident` is the only field of the counts' block of `spec`, which reads the rows of some
-/// HSPs (`write_tblastn_tabular`).
-fn nident_alone(spec: &TabularSpec) -> bool {
-    spec.has(TabularField::NumIdentical)
-        && !spec.fields.iter().any(|field| COUNTS_BLOCK.contains(field))
-}
-
-/// Whether a report of `spec` can read the rows of an HSP (`write_tblastn_tabular`: the letters of
-/// its subject): its fields read them, or `nident_alone`.
+/// Whether a report of `spec` reads the rows of an HSP (`write_tblastn_tabular`: the letters of
+/// its subject). `nident` is a count of the traceback's (`KappaHspPayload::report_num_ident`).
 pub(super) fn reads_rows(spec: &TabularSpec) -> bool {
-    spec.needs().rows || nident_alone(spec)
+    spec.needs().rows
 }
 
 /// What the custom tabular reports of a run need beyond `render`'s other inputs, made by the
@@ -256,7 +249,6 @@ pub(super) fn write_tblastn_tabular(
     // Which rows read their subject (`TabularSpec::subject_fetch`).
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Tblastn);
     let needs = spec.needs();
-    let nident_alone = nident_alone(spec);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // `slen` is the length of the subject's Bioseq: the whole record with `-subject_loc` (the
     // XML's `Hit_len`), a database sequence's stored length.
@@ -595,12 +587,9 @@ pub(super) fn write_tblastn_tabular(
                 )?;
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
                 // `num_ident` there is the Seq-align's `num_ident` score (the engine's identities,
-                // `payload.num_ident`), which can differ from the report's identities. With
-                // `nident` and no other field of the block, NCBI counts the identities only
-                // when the engine's are positive and prints 0 otherwise. The shared writer
-                // decides with `TabularHsp::num_ident` and counts again from the rows when
-                // they are given: where the engine's identities are positive and the report's
-                // are 0, the rows are read and `num_ident` is the engine's.
+                // `payload.num_ident`), which can differ from the report's identities: with
+                // `nident` and no other field of the block NCBI reads the rows only where the
+                // engine's are positive. The row prints the report's count either way.
                 // A row whose subject's load throws prints none of its letters.
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-986,1045-1068
                 // NULLB-start alignments throw inside `CreateDensegFromStdseg`
@@ -647,14 +636,12 @@ pub(super) fn write_tblastn_tabular(
                         }
                     }
                 }
-                let rows_read = !subject.throws()
-                    && !payload.nullb.is_some_and(|n| {
-                        n.subject_row_empty
-                            || n.std_seg_lengths_inaccurate
-                            || n.translate_na_failure
-                    })
-                    && (needs.rows
-                        || (nident_alone && engine_ident > 0 && payload.report_num_ident == 0));
+                // Rows that NCBI cannot make (above): `nident` alone on an engine's count of 0
+                // comes here with them, and stays that 0.
+                let no_rows = payload.nullb.is_some_and(|n| {
+                    n.subject_row_empty || n.std_seg_lengths_inaccurate || n.translate_na_failure
+                });
+                let rows_read = !subject.throws() && !no_rows && needs.rows;
                 if rows_read {
                     let subject_nt = *subject_letters
                         .get_or_insert_with(|| held_letters(held, tab.letters, oid));
@@ -682,7 +669,7 @@ pub(super) fn write_tblastn_tabular(
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1244
                 // The protein query has no strand (frame 0); the subject's frame is read in its
                 // whole record, as the XML's `Hit_frame` (`translation_frame`).
-                let s_frame = match seen_bioseq {
+                let s_frame = match seen_bioseq.filter(|_| spec.opens_counts(&engine_ident)) {
                     Some(bioseq) => {
                         crate::report::query_bioseq::ncbi_frame(frame > 0, s_start, bioseq.length())
                     }
@@ -705,11 +692,12 @@ pub(super) fn write_tblastn_tabular(
                     length: payload.align_length,
                     gap_opens: payload.gap_opens,
                     gaps: payload.gap_letters,
-                    num_ident: if rows_read || (nident_alone && engine_ident == 0) {
+                    num_ident: if no_rows {
                         engine_ident
                     } else {
                         payload.report_num_ident
                     },
+                    engine_ident,
                     q_frame: 0,
                     s_frame,
                     rows: rows_read.then_some((qrow.as_bytes(), srow.as_bytes())),

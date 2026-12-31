@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import builtins
 import functools
+import io
 import numbers
 import operator
 import os
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, overload
+from typing import TYPE_CHECKING, Literal, Protocol, overload
 
 from . import _pylosat
 from ._pylosat import HspTable, TableRow
@@ -228,6 +229,29 @@ def _subject(subject: Sequences | Database) -> tuple[bytes | str | None, str]:
     if isinstance(subject, Database):
         return None, subject.name
     return _input(subject, "subject")
+
+
+class ByteSink(Protocol):
+    """What `Search.run_into` writes to: a file object opened in binary mode, or any object whose
+    `write` takes bytes and returns how many it took, or `None`."""
+
+    def write(self, data: bytes, /) -> int | None: ...
+
+
+def _check_output(output: object) -> None:
+    """Refuses, before the search, an object that cannot take the bytes of a report."""
+    if not callable(getattr(output, "write", None)):
+        raise TypeError(
+            "run_into writes to a file-like object opened in binary mode, "
+            f"not to {output!r}; run_to_file writes to a path"
+        )
+    # Every text object of the standard library has it, the wrappers of tempfile and codecs
+    # included, and no binary one.
+    if hasattr(output, "encoding"):
+        raise TypeError("run_into writes bytes: open the output in binary mode")
+    writable = getattr(output, "writable", None)
+    if callable(writable) and not writable():
+        raise io.UnsupportedOperation("the output of run_into is not writable")
 
 
 @dataclass(frozen=True)
@@ -488,7 +512,8 @@ class Outcome:
 
 @dataclass(frozen=True)
 class FileOutcome:
-    """What `Search.run_to_file` returned; the report is in its file."""
+    """What `Search.run_to_file` or `Search.run_into` returned; the report is in its file, or in the
+    caller's object."""
 
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
@@ -578,7 +603,7 @@ class Search:
     `msa_master_idx` and `ignore_msa_master` choose), and psiblast's `-phi_pattern` is the `phi_pattern`
     argument of a search; psiblast's PSSM files (`out_pssm`, `out_ascii_pssm`) are written where the
     command line writes them. The search itself
-    is `run`, `batches` or `run_to_file`. `-logfile`, `-conffile` and
+    is `run`, `batches`, `run_to_file` or `run_into`. `-logfile`, `-conffile` and
     `-dryrun` work as on the command line (`from_argv`): each search opens the file of `-logfile`
     and loads the file of `-conffile`, and `dry_run` tells a search that searches nothing.
     """
@@ -641,8 +666,8 @@ class Search:
     def dry_run(self) -> bool:
         """Whether the words have `-dryrun`: a search then runs NCBI's application start (the file
         of `-logfile`, the file of `-conffile`) and checks the settings, and searches nothing.
-        `run` gives an empty report per format, `run_to_file` makes no file and `batches` one
-        batch of no query; the query and subject are not read."""
+        `run` gives an empty report per format, `run_to_file` makes no file, `run_into` writes
+        nothing and `batches` gives one batch of no query; the query and subject are not read."""
         return _pylosat.dry_run(self._program, list(self._argv))
 
     def __eq__(self, other: object) -> bool:
@@ -726,6 +751,57 @@ class Search:
                 _subject(subject),
                 outfmt,
                 os.fspath(path),
+                _pattern(phi_pattern),
+            )
+        )
+
+    def run_into(
+        self,
+        query: Sequences | Pssm | Alignment,
+        subject: Sequences | Database,
+        *,
+        outfmt: str,
+        output: ByteSink,
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+    ) -> FileOutcome:
+        """Runs the search and writes the report of `outfmt` to `output`, a file-like object opened
+        in binary mode, as the search makes it: the bytes of `-out`, in chunks of up to 1 MiB, so a
+        large report is never whole in memory here. A gzip file, a socket's file, a pipe or an object
+        of your own with a `write` method serves as well as a file; `io.BytesIO()` keeps the report
+        in memory.
+
+        `output.write(data)` gets a `bytes` object and returns how many bytes it took, from 1 to
+        `len(data)`; the rest is written again. `None` means that it took them all, except from an
+        `io.RawIOBase`, where it means none, which raises `BlockingIOError`. A search that ends, well
+        or not, flushes `output` where it has a `flush`; it is never closed. Every call of `output`
+        comes from the calling thread, while the search runs on a thread of its own and waits for a
+        slow `output`; `output` may call pylosat itself.
+
+        Returns what the command line writes to its standard error (`FileOutcome`). `phi_pattern` as
+        `run`'s. Outfmt 13 and 14 write side files and need `run_to_file`.
+
+        An exception of `output` stops the search and comes back as it is, with the attribute
+        `bytes_written`: how many bytes `output` had taken by the calls that returned (a class that
+        refuses the attribute goes without). Nothing is written or flushed after it. Where the search
+        had already failed by itself, that `LosatError` is its `__context__`. A failure of the search
+        raises `LosatError` as `run_to_file` does, with `bytes_written` too: `output` then has the
+        report up to the failure, and `error.reports` is `[]`. An `output` that is a text file, is
+        not writable or has no `write` is refused before any input is read.
+
+        The GIL is released but for the calls of `output`. Ctrl-C does not stop the search: its
+        `KeyboardInterrupt` comes in a call of `output` that lets Python's signal handlers run (a
+        `write` written in Python), and is then an exception of `output`, or else when the search
+        has ended.
+        """
+        _check_output(output)
+        return FileOutcome(
+            _pylosat.run_into(
+                self._program,
+                list(self._argv),
+                _query(query),
+                _subject(subject),
+                outfmt,
+                output,
                 _pattern(phi_pattern),
             )
         )

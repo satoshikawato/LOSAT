@@ -17,7 +17,7 @@ use self_cell::self_cell;
 
 use crate::table::{of_records, HspTable, SubjectRow};
 use crate::table_row::TableRow;
-use crate::{exception, message_list, Failure, Written};
+use crate::{exception, message_list, sink, Failure, Written};
 
 /// A FASTA input: its bytes, or the name of a file.
 #[derive(FromPyObject)]
@@ -344,6 +344,44 @@ pub fn run_to_file<'py>(
         return Err(exception(Failure { error, written }));
     }
     Ok(PyBytes::new(py, &diagnostics))
+}
+
+/// The report of `outfmt` written to `output`, a Python object with a `write` method, as the search
+/// makes it (`sink`); returns the bytes that the command line writes to its standard error.
+/// `phi_pattern` as `run`'s. An error of the search carries the diagnostics written before it and
+/// the count of the bytes that `output` took; an error of `output` comes back as it is, with that
+/// count.
+#[pyfunction]
+#[pyo3(signature = (program, argv, query, subject, outfmt, output, phi_pattern=None))]
+#[allow(clippy::too_many_arguments)]
+pub fn run_into<'py>(
+    program: &str,
+    argv: Vec<String>,
+    query: NamedQuery,
+    subject: NamedSubject,
+    outfmt: &str,
+    output: &Bound<'py, PyAny>,
+    phi_pattern: Option<PyBackedBytes>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let phi_pattern = phi_pattern.map(|bytes| bytes.to_vec());
+    sink::run_into(output, |report| {
+        let mut diagnostics = Vec::new();
+        let ran = Loaded::read(program, &argv, query, subject, phi_pattern).and_then(|loaded| {
+            let reports: &mut [(&str, &mut (dyn Write + Send))] = &mut [(outfmt, report)];
+            let inputs = loaded.inputs(false);
+            api::run(&loaded.search, inputs, reports, &mut diagnostics)
+        });
+        match ran {
+            Ok(()) => Ok(diagnostics),
+            Err(error) => {
+                let written = Written {
+                    diagnostics,
+                    ..Written::default()
+                };
+                Err(Failure { error, written })
+            }
+        }
+    })
 }
 
 /// A tool of the library API (`api::run_makeblastdb` and the others).

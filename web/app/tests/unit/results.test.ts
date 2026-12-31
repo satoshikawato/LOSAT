@@ -2976,6 +2976,15 @@ describe('ResultsBrowser: the rows of the CSV file of the Descriptions', () => {
     expect(cell).toMatchObject({ missing: subjectOf(results, 2).noHeading });
   });
 
+  it("are empty where outfmt 0 holds an empty heading, which is not taken for another query's of the subject", async () => {
+    const empty = SPECS.map((spec) => (spec.q === 0 && spec.s === 0 ? { ...spec, out0: { ...spec.out0, heading: '' } } : spec));
+    const { results } = setup({ specs: empty.concat({ q: 1, s: 0, bits: 50, e: 1e-10, coords: [1, 10, 1, 10] }) });
+    await results.open('r1');
+    expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: '' });
+    results.selectQuery(1);
+    expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: 's0 subject number 0' });
+  });
+
   it('are read from the occurrence that outfmt 0 shows, where it was cut from the one before', async () => {
     const cut = PHI.map((spec) => (spec.s === 0 || (spec.s === 2 && spec.occurrence![0] === 1) ? { ...spec, shown: false } : spec));
     const { results, madeAsked } = setup({ specs: cut, argv: PHI_ARGV, result: PHI_RESULT });

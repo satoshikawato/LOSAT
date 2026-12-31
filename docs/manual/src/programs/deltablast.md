@@ -1,3 +1,5 @@
+<!-- description: Find distant protein homologs with LOSAT deltablast (DELTA-BLAST) using cdd_delta (-rpsdb) domain PSSMs, -num_iterations rounds, and -show_domain_hits. -->
+
 # deltablast
 
 `losat deltablast` searches a conserved-domain database with a protein query, builds a round-1 PSSM from matching domains, and searches a protein database or FASTA file with that PSSM. Later rounds run as in [psiblast](psiblast.md).

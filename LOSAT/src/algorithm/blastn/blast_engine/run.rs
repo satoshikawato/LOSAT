@@ -13841,7 +13841,7 @@ mod tests;
 /// (`db_mask_search::DbRowMasks`), from its Seq-ids' (`db_mask_search::subject_id_keys`: its first
 /// Seq-id's, `None` where that is the Seq-align's, and its Seq-align id's): with the rank added
 /// they are its alone, so its rows show no other sequence's masks (`PD-LOSAT-NCBI-DEFECTS`).
-pub(super) fn own_mask_keys(
+fn own_mask_keys(
     rank: u32,
     (mut first, mut alignment): (Option<Vec<u8>>, Vec<u8>),
 ) -> (Option<Vec<u8>>, Vec<u8>) {

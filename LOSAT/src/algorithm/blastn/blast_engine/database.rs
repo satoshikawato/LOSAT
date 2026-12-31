@@ -852,12 +852,9 @@ impl BlastnDatabase {
     /// `report::tabular::TabularTaxonomy::of_deflines`) of the reported sequences `ordinals`, by
     /// rank: from the definition lines of a sequence with parsed Seq-ids (`parsed[rank]`), else
     /// from its stored ones (`SeqDb::defline_set`, which keeps whether a line has a `taxid`), for
-    /// the ranks that `hit_lists` name and that a report loads (`loads`); the others are left
-    /// empty: NCBI reads no definition line of a subject whose load throws (its rows keep the
-    /// taxonomy of the rows before) nor of one that no report reaches, and looks none of their
-    /// taxids up (review 1 of line DBID pfoff-2, H1 and M1), nor of one that the scope of each
-    /// report finds as a query, whose rows are the query's (`HitLoads::loaded`). A header that does not decode is
-    /// refused before the report.
+    /// the ranks that `hit_lists` name; the others are left empty: NCBI reads no definition line of
+    /// a subject that no report reaches, and looks none of its taxids up. A header that does not
+    /// decode is refused before the report.
     pub(super) fn tabular_taxonomy(
         &self,
         ordinals: &[u32],

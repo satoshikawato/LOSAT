@@ -78,8 +78,9 @@
 //! exception, with which each of its pieces ends before any row (the calling thread writes only
 //! the first piece's end: the run ends there). Before the report, `SubjectRows::of` reads on the
 //! pool the values of each distinct subject of the report's lists once: whether every lookup of
-//! their rows finds what it asks (`SubjectValues::finds_every_lookup`), and the bytes of the subject's fields in a
-//! row with the posts of the row's lookups (the pieces' estimates, `RowFields`).
+//! their rows finds what it asks (`SubjectValues::finds_every_lookup`), and the bytes of the
+//! subject's fields in a row with the posts of the row's lookups (the pieces' estimates,
+//! `RowFields`).
 //!
 //! Why the bytes are those of the serial writer: the parts of a query in the pieces, in order,
 //! are the parts of the one part `WHOLE` that the serial writer writes for it (the header and

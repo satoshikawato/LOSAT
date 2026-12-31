@@ -361,9 +361,9 @@ their variables mean
   tuning variables are not part of the set: they are off unless set to any value, and a shadow
   switch turns its switch on whatever its variable says. A
   shadow compares the kernel the default selects.
-- The names are provisional (`x_` prefixes, `EXPERIMENT` comments). A switch graduates once it has
-  been on `dev` for 7 days and in two full-set platform-checks runs (push to `main`, weekly or
-  dispatch) with equal outputs (on every platform, at 1 and 4 threads) and no failed test (2026-10-22, replacing "a few releases"): its
+- The names are provisional (`x_` prefixes, `EXPERIMENT` comments). A switch graduates after it has
+  reached `main`, at the first graduation round for which it is due (`AGENTS.md`, "Speed-up switches",
+  "Lifetime", has the rule; `scripts/graduation_round.py` lists the switches that are due): its
   variable and its `...SHADOW` mode go, an always-on switch loses its previous code, and a
   conditional or platform switch keeps its rule and its fallback path and moves to `GRADUATED` in
   `xswitch.rs` (its `x_reach!` marks and its row of `switch_reach_expected.tsv` stay).

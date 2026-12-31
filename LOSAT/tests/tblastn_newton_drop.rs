@@ -19,47 +19,21 @@
 //! The queries are the 115 proteins of `tests/fasta/PemoMJNVA.faa`; the subject is
 //! `tests/fasta/MelaMJNV.fasta` (63 of the 2,999 results computed ahead are not taken).
 
-use std::path::Path;
-use std::process::Command;
+use crate::support::{fasta, losat, LosatCommand};
 
 /// One TBLASTN run (`-outfmt 6` on standard output) at `threads` with `variables` and
-/// `LOSAT_X_STATS` as its only `LOSAT_*` variables, except `LOSAT_BLASTX_WORKER_LOG`: a build with
-/// the worker probe (`--all-features`) writes to that file as soon as a pool starts, so the
-/// caller's value is kept, or a file of the tests is named. Returns the report and the standard
-/// error.
+/// `LOSAT_X_STATS`. Returns the report and the standard error.
 fn tblastn(threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
-    let fasta = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os(WORKER_LOG).is_none() {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tblastn_newton_drop");
-        std::fs::create_dir_all(&dir).expect("work directory");
-        command.env(
-            WORKER_LOG,
-            dir.join(format!("worker.{}.log", std::process::id())),
-        );
-    }
-    let output = command
+    let run = losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(fasta.join("PemoMJNVA.faa"))
-        .arg("-subject")
-        .arg(fasta.join("MelaMJNV.fasta"))
+        .query(fasta("PemoMJNVA.faa"))
+        .subject(fasta("MelaMJNV.fasta"))
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .env("LOSAT_X_STATS", "1")
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{variables:?}: {stderr}");
-    (output.stdout, stderr)
+        .vars(variables)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The values of `fields` on the one line of `stderr` that starts with `head`.

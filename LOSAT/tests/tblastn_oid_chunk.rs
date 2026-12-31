@@ -21,8 +21,8 @@
 //! `tests/fasta/PemoMJNVA.faa`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
+
+use crate::support::{fasta, losat, records, scratch, write_fasta, LosatCommand, TempPath};
 
 const SUBJECTS: usize = 240;
 const SUBJECT_LENGTH: usize = 1_000;
@@ -33,54 +33,38 @@ const THREADS: usize = 4;
 const SHORT_SUBJECTS: usize = 200;
 const LONG_SUBJECT: usize = 48_000;
 
-/// The records of a FASTA file as (title line, letters).
-fn records(path: &Path) -> Vec<(String, String)> {
-    let text = std::fs::read_to_string(path).expect("fixture");
-    let mut out: Vec<(String, String)> = Vec::new();
-    for line in text.lines() {
-        match line.strip_prefix('>') {
-            Some(title) => out.push((title.to_string(), String::new())),
-            None => out
-                .last_mut()
-                .expect("title line first")
-                .1
-                .push_str(line.trim()),
-        }
-    }
-    out
+/// The query and subject files of the tests, in a directory of the test's own.
+struct Files {
+    dir: TempPath,
+    query: PathBuf,
+    subjects: PathBuf,
 }
 
-/// The query and subject files of the tests, written once: the first `QUERIES` proteins, and
-/// the genome cut into `SUBJECTS` pieces of `SUBJECT_LENGTH` bases.
-fn inputs() -> &'static (PathBuf, PathBuf) {
-    static FILES: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
-    FILES.get_or_init(|| {
-        let fasta = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta");
-        // One directory per process: nextest runs each test in a process of its own, and a
-        // process that wrote these files again while another one's search read them cut its input.
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join("tblastn_oid_chunk")
-            .join(std::process::id().to_string());
-        std::fs::create_dir_all(&dir).expect("work directory");
-        let mut query = String::new();
-        for (title, letters) in records(&fasta.join("PemoMJNVA.faa")).iter().take(QUERIES) {
-            query.push_str(&format!(">{title}\n{letters}\n"));
-        }
-        let genome = &records(&fasta.join("MelaMJNV.fasta"))[0].1;
-        assert!(
-            genome.len() >= SUBJECTS * SUBJECT_LENGTH,
-            "genome too short"
-        );
-        let mut subjects = String::new();
-        for index in 0..SUBJECTS {
-            let piece = &genome[index * SUBJECT_LENGTH..(index + 1) * SUBJECT_LENGTH];
-            subjects.push_str(&format!(">piece{index}\n{piece}\n"));
-        }
-        let files = (dir.join("query.faa"), dir.join("subjects.fna"));
-        std::fs::write(&files.0, query).expect("query file");
-        std::fs::write(&files.1, subjects).expect("subject file");
-        files
-    })
+/// The first `QUERIES` proteins, and the genome cut into `SUBJECTS` pieces of `SUBJECT_LENGTH`
+/// bases.
+fn inputs() -> Files {
+    let dir = scratch("tblastn_oid_chunk");
+    let mut proteins = records(&fasta("PemoMJNVA.faa"));
+    proteins.truncate(QUERIES);
+    let width = proteins.iter().map(|(_, letters)| letters.len()).max();
+    let query = write_fasta(dir.join("query.faa"), &proteins, width.expect("a query"));
+    let genome = &records(&fasta("MelaMJNV.fasta"))[0].1;
+    assert!(
+        genome.len() >= SUBJECTS * SUBJECT_LENGTH,
+        "genome too short"
+    );
+    let pieces: Vec<(String, &[u8])> = genome
+        .chunks(SUBJECT_LENGTH)
+        .take(SUBJECTS)
+        .enumerate()
+        .map(|(index, piece)| (format!("piece{index}"), piece))
+        .collect();
+    let subjects = write_fasta(dir.join("subjects.fna"), &pieces, SUBJECT_LENGTH);
+    Files {
+        dir,
+        query,
+        subjects,
+    }
 }
 
 /// Where the long subject stands in its set.
@@ -91,92 +75,50 @@ enum Long {
     Last,
 }
 
-/// The subject file with one long subject (`LONG_SUBJECT` bases, the start of the genome) and
-/// `SHORT_SUBJECTS` pieces of `SUBJECT_LENGTH` bases after it in the genome; the long subject is
-/// first, after half of the pieces, or last. The three files are written once for the whole test
-/// binary (`cargo test`) or process (nextest), in the directory of `inputs`: the tests run side by
-/// side, and a test that wrote a file again while another one's search read it gave that search an
-/// empty subject file.
-fn long_subject_set(position: Long) -> PathBuf {
-    static FILES: OnceLock<Vec<PathBuf>> = OnceLock::new();
-    FILES.get_or_init(|| {
-        [Long::First, Long::Middle, Long::Last]
-            .into_iter()
-            .map(write_long_subject_set)
-            .collect()
-    })[position as usize]
-        .clone()
-}
-
-/// Writes the subject file of `long_subject_set`.
-fn write_long_subject_set(position: Long) -> PathBuf {
-    let fasta = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta");
-    let genome = &records(&fasta.join("MelaMJNV.fasta"))[0].1;
+/// The subject file in `dir` with one long subject (`LONG_SUBJECT` bases, the start of the genome)
+/// and `SHORT_SUBJECTS` pieces of `SUBJECT_LENGTH` bases after it in the genome; the long subject
+/// is first, after half of the pieces, or last.
+fn long_subject_set(dir: &Path, position: Long) -> PathBuf {
+    let genome = &records(&fasta("MelaMJNV.fasta"))[0].1;
     assert!(
         genome.len() >= LONG_SUBJECT + SHORT_SUBJECTS * SUBJECT_LENGTH,
         "genome too short"
     );
-    let long = format!(">long\n{}\n", &genome[..LONG_SUBJECT]);
+    let long = ("long".to_owned(), &genome[..LONG_SUBJECT]);
     let at = match position {
         Long::First => 0,
         Long::Middle => SHORT_SUBJECTS / 2,
         Long::Last => SHORT_SUBJECTS,
     };
-    let mut subjects = String::new();
-    for index in 0..SHORT_SUBJECTS {
-        if index == at {
-            subjects.push_str(&long);
-        }
-        let start = LONG_SUBJECT + index * SUBJECT_LENGTH;
-        let piece = &genome[start..start + SUBJECT_LENGTH];
-        subjects.push_str(&format!(">piece{index}\n{piece}\n"));
-    }
-    if at == SHORT_SUBJECTS {
-        subjects.push_str(&long);
-    }
-    let path = inputs()
-        .1
-        .with_file_name(format!("long_{position:?}.fna").to_lowercase());
-    std::fs::write(&path, subjects).expect("subject file");
-    path
+    let mut subjects: Vec<(String, &[u8])> = genome[LONG_SUBJECT..]
+        .chunks(SUBJECT_LENGTH)
+        .take(SHORT_SUBJECTS)
+        .enumerate()
+        .map(|(index, piece)| (format!("piece{index}"), piece))
+        .collect();
+    subjects.insert(at, long);
+    let name = format!("long_{position:?}.fna").to_lowercase();
+    // `LONG_SUBJECT` letters per line: every sequence is on one line.
+    write_fasta(dir.join(name), &subjects, LONG_SUBJECT)
 }
 
-/// One TBLASTN run of the queries against `subjects` (`-outfmt 6` on standard output) with the
-/// given variables as its only `LOSAT_*` variables, except `LOSAT_BLASTX_WORKER_LOG`: a build
-/// with the worker probe (`--all-features`) writes to that file as soon as a pool starts, so the
-/// caller's value is kept, or a file of the tests is named. Returns the report and the standard
-/// error.
-fn tblastn_on(subjects: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
-    let query = &inputs().0;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os(WORKER_LOG).is_none() {
-        command.env(WORKER_LOG, query.with_file_name("worker.log"));
-    }
-    let output = command
+/// One TBLASTN run of the queries `query` against `subjects` (`-outfmt 6` on standard output)
+/// with the given variables. Returns the report and the standard error.
+fn tblastn_on(
+    query: &Path,
+    subjects: &Path,
+    threads: usize,
+    variables: &[(&str, &str)],
+) -> (Vec<u8>, String) {
+    let run = losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subjects)
-        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{variables:?}: {stderr}");
-    (output.stdout, stderr)
-}
-
-/// `tblastn_on` with the `SUBJECTS` pieces.
-fn tblastn(threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    tblastn_on(&inputs().1, threads, variables)
+        .query(query)
+        .subject(subjects)
+        .args(["-outfmt", "6"])
+        .threads(threads)
+        .vars(variables)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The subjects whose (frame, chunk) units ran on the pool: the `[losat-thread-stage]` lines of
@@ -196,7 +138,9 @@ fn units_on_the_pool(stderr: &str) -> usize {
 // its report.
 #[test]
 fn the_report_is_the_one_thread_report() {
-    let (expected, _) = tblastn(1, &[]);
+    let files = inputs();
+    let tblastn = |threads| tblastn_on(&files.query, &files.subjects, threads, &[]);
+    let (expected, _) = tblastn(1);
     let rows = expected
         .split(|&byte| byte == b'\n')
         .filter(|row| !row.is_empty());
@@ -212,7 +156,7 @@ fn the_report_is_the_one_thread_report() {
         hit_subjects.len() > 1,
         "the search must hit several subjects"
     );
-    let (report, _) = tblastn(THREADS, &[]);
+    let (report, _) = tblastn(THREADS);
     assert!(
         report == expected,
         "{THREADS} threads differ from one thread"
@@ -236,9 +180,10 @@ fn the_report_is_the_one_thread_report() {
 #[test]
 fn a_long_subject_first_in_the_middle_or_last_gives_the_one_thread_report() {
     let debug = ("LOSAT_WASI_THREADS_DEBUG", "1");
+    let files = inputs();
     for (position, chunks_at_two) in [(Long::First, 30), (Long::Middle, 31), (Long::Last, 30)] {
-        let subjects = long_subject_set(position);
-        let (expected, _) = tblastn_on(&subjects, 1, &[]);
+        let subjects = long_subject_set(&files.dir, position);
+        let (expected, _) = tblastn_on(&files.query, &subjects, 1, &[]);
         assert!(
             expected
                 .split(|&byte| byte == b'\n')
@@ -246,7 +191,7 @@ fn a_long_subject_first_in_the_middle_or_last_gives_the_one_thread_report() {
             "{position:?}: the search must hit the long subject"
         );
         for threads in [2, 3, 8] {
-            let (report, stderr) = tblastn_on(&subjects, threads, &[debug]);
+            let (report, stderr) = tblastn_on(&files.query, &subjects, threads, &[debug]);
             assert!(
                 report == expected,
                 "{position:?}: {threads} threads differ from one thread"
@@ -266,7 +211,7 @@ fn a_long_subject_first_in_the_middle_or_last_gives_the_one_thread_report() {
             // (the default) or sleep on the flow's condition (`=0`); the report is the same.
             if matches!(position, Long::First) && threads != 3 {
                 let off = ("LOSAT_X_TBNFLOWHELP", "0");
-                let (report, _) = tblastn_on(&subjects, threads, &[off]);
+                let (report, _) = tblastn_on(&files.query, &subjects, threads, &[off]);
                 assert!(
                     report == expected,
                     "{position:?}: {threads} threads with {off:?} differ from one thread"

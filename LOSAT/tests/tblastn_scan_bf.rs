@@ -16,52 +16,41 @@
 //! tblastn's table in place of the loop tested here.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-/// The two query files: the first protein of `PemoMJNVA.faa` (written once per test process),
-/// and the whole file.
-fn queries() -> &'static [PathBuf; 2] {
-    static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
-    FILES.get_or_init(|| {
-        let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/PemoMJNVA.faa");
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tblastn_scan_bf");
-        std::fs::create_dir_all(&dir).expect("work directory");
-        let one = dir.join(format!("one.{}.faa", std::process::id()));
-        let text = std::fs::read_to_string(&all).expect("query file");
-        let second = text[1..].find('>').map_or(text.len(), |at| at + 1);
-        std::fs::write(&one, &text[..second]).expect("query file");
-        [one, all]
-    })
+use crate::support::{fasta, first_records, losat, scratch, LosatCommand, TempPath};
+
+/// The two query files (the first protein of `PemoMJNVA.faa`, and the whole file) in a directory
+/// that lives as long as this value.
+struct Queries {
+    files: [PathBuf; 2],
+    _dir: TempPath,
+}
+
+fn queries() -> Queries {
+    let all = fasta("PemoMJNVA.faa");
+    let dir = scratch("tblastn-scan-bf");
+    let one = dir.join("one.faa");
+    std::fs::write(&one, first_records(&all, 1)).expect("query file");
+    Queries {
+        files: [one, all],
+        _dir: dir,
+    }
 }
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables`,
-/// `LOSAT_X_STATS` and `LOSAT_X_TBNSCANBYTE=0` as its only `LOSAT_*` variables, except the
-/// caller's `LOSAT_BLASTX_WORKER_LOG`, which names the log of a build with the worker probe
-/// (`--all-features`). Returns the report and the standard error.
+/// `LOSAT_X_STATS` and `LOSAT_X_TBNSCANBYTE=0`. Returns the report and the standard error.
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/MelaMJNV.fasta"))
-        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
+        .query(query)
+        .subject(fasta("MelaMJNV.fasta"))
+        .args(["-outfmt", "6"])
+        .threads(threads)
         .env("LOSAT_X_STATS", "1")
         .env("LOSAT_X_TBNSCANBYTE", "0")
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{variables:?}: {stderr}");
-    (output.stdout, stderr)
+        .vars(variables)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The scan units and calls of the one `[X_STATS] TBNSCANBF` line: `[units, calls]`; `None`
@@ -87,7 +76,7 @@ fn scans(stderr: &str) -> Option<[u64; 2]> {
 // of all proteins took more calls than units: the offset array filled.
 #[test]
 fn the_loop_scans_and_the_report_is_the_same_at_every_thread_count() {
-    for (query, many) in queries().iter().zip([false, true]) {
+    for (query, many) in queries().files.iter().zip([false, true]) {
         let (expected, stderr) = tblastn(query, 1, &[]);
         assert!(
             !expected.is_empty(),

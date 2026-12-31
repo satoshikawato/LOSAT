@@ -625,19 +625,19 @@ impl<T: Copy> XPool<T> {
         x_reserve_mapped(v, additional);
     }
 
-    /// Forgets the buffer at `v`, lent by `take` and kept by its
-    /// user (a TBLASTN store made of a read buffer, freed and never given back) or about to be moved
-    /// by it (a joint build's targets, `x_pair_lut_wide.rs`), so that a
-    /// buffer mapped later at the same address does not inherit its touched bytes.
+    /// Forgets the buffer at `v`, lent by `take` and freed by its user, never given back
+    /// (a TBLASTN store made of a read buffer, TBLASTX frames before the linking), or about to be
+    /// moved by it (a joint build's targets, `x_pair_lut_wide.rs`), so that a buffer mapped later at
+    /// the same address does not inherit its touched bytes.
     pub(crate) fn x_disown(&self, v: &[T]) {
         let addr = v.as_ptr() as usize;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.lent.retain(|&(a, _)| a != addr);
     }
 
-    /// Frees every idle buffer (the last TBLASTN `-db` stream of
-    /// the process is closed, and its frames would stay resident until the next search; a joint
-    /// build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
+    /// Frees every idle buffer (the last TBLASTN `-db` stream of the process is closed, or the
+    /// subject loop of a TBLASTX batch has ended, and their frames would stay resident until the
+    /// next search; a joint build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
     pub(crate) fn x_clear_idle(&self) {
         let freed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());

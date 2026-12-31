@@ -25,6 +25,7 @@ use super::{
     SubjectCtx, SubjectHits, SubjectScratch,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
+use crate::algorithm::blastn::alignment::x_fence;
 use crate::algorithm::blastn::x_subject_store::{TraceLetters, XRangeLetters};
 use crate::algorithm::common::database::x_partial_ranges;
 use crate::utils::threading::SearchPool;
@@ -352,6 +353,10 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
                 .traceback_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+    // A trace dropped for a fence is made again, and that one counts.
+    if x_fence::x_fenced(x_fenced) {
+        return;
     }
     if let Some(bar) = progress_bar.as_ref() {
         bar.inc(1);

@@ -3981,7 +3981,8 @@ pub(super) struct GreedyGappedCore {
 // `subject` holds one base per byte: NCBI's form with `compressed_subject` false, which LOSAT always
 // runs (the packed form is not ported). `max_dist_len` is the `subject_length` that sizes
 // `max_dist` (blast_gapalign.c:323-330): the chunk's length for the preliminary call, also on a
-// window, which reads fewer bases, and the whole subject's for the traceback.
+// window, which reads fewer bases, and for the traceback the whole subject's, or the HSP's range's
+// for a `-subject` record decoded in ranges (LOSAT_X_BNTBRANGE).
 //
 // `query` is NCBI's `query` and `query_length` (the context's pointer into the concatenated
 // query, `ContextQuery`), and `q_off` NCBI's `Int4` seed, which lies outside the context for a hit
@@ -4401,7 +4402,8 @@ pub fn greedy_gapped_alignment_with_traceback(
     x_drop: i32,
     scratch: &mut GreedyAlignScratch,
 ) -> Option<(i32, i32, i32, i32, i32, usize, Vec<GapEditOp>)> {
-    // `max_dist` is sized by the whole subject, not by the range of this call (NCBI sizes it by the
+    // `max_dist` is sized by the subject's letters at hand (the whole subject, or the HSP's range of a
+    // `-subject` record: LOSAT_X_BNTBRANGE), not by the range of this call (NCBI sizes it by the
     // longest subject of the search, `max_subject_length`, blast_setup.c:991 and
     // blast_gapalign.c:323-330; it only bounds the work: a run that does not converge doubles it
     // and runs again, so the result does not depend on it).

@@ -100,10 +100,12 @@ fn search(
 fn a_record_in_ranges_gives_the_report_of_the_whole_record() {
     let genome = letters("AvCLPV.fasta");
     let query = queries(&genome, "every_task", 8, 45_000, 900);
-    let searches: [&[&str]; 5] = [
+    let searches: [&[&str]; 7] = [
         &["-task", "megablast"],
         &["-task", "blastn"],
         &["-task", "dc-megablast"],
+        &["-task", "blastn-short"],
+        &["-task", "rmblastn"],
         &["-task", "blastn", "-ungapped"],
         &["-task", "blastn", "-subject_loc", "20000-300000"],
     ];

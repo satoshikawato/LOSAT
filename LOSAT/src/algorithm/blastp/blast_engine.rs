@@ -6424,13 +6424,10 @@ fn search_database(
         &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let searched =
-        search_opened_database(args, resolved, &database, query_records, query_end, outputs);
-    // The call's later searches read the database (`api::held`), after an error too: what the
-    // search changed in it is given back before the next, but for a later query batch
-    // (`HeldDatabase::open`).
-    held.give_back(database);
-    searched
+    // The call's later searches read the database (`api::held`).
+    held.search_opened(database, |database| {
+        search_opened_database(args, resolved, database, query_records, query_end, outputs)
+    })
 }
 
 /// `search_database` from the opened database `database` on.

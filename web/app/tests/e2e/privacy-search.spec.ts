@@ -260,8 +260,9 @@ test('a search strategy: written by a search, chosen for another one, and "Edit 
   await chooseRun(page, 2);
   await page.getByTestId('results-edit-search').click();
   await expect(extra).toHaveValue(`-import_search_strategy ${file}`);
-  await expect(page.getByTestId('settings-message')).toContainText(file);
-  await expect(page.getByTestId('param-strategy-missing')).toContainText(file);
+  // The page has a copy of the file, which comes back.
+  await expect(page.getByTestId('param-strategy-name')).toContainText(`${MARKER.word}.asn`);
+  await expect(page.getByTestId('param-strategy-missing')).toHaveCount(0);
   expect(net.take()).toEqual([]);
 });
 

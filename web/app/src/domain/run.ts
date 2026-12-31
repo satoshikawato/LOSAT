@@ -1,6 +1,6 @@
 // Run records (plan §5.2). A RunSnapshot is fixed when a job is queued and never
 // changes; what actually happened is appended to the RunRecord.
-import { recordKeyAt, type CountsFile, type CountsUse, type FastaReader, type MessagePlace, type PrintedKind, type ProgramId, type RecordKey, type RecordKeys, type RunFile, type SequenceKind, type ShownIds } from 'losat/domain';
+import { recordKeyAt, type CountsFile, type CountsUse, type FastaReader, type InputRole, type MessagePlace, type PrintedKind, type ProgramId, type RecordKey, type RecordKeys, type RunFile, type SequenceKind, type ShownIds } from 'losat/domain';
 import type { CountsOrigin } from './counts';
 import type { DatabaseFileMark, FileMark } from './run-file';
 import type { ToolId, ToolStage } from './tools';
@@ -159,6 +159,24 @@ export interface QueryFileSnapshot extends FileMark {
   readonly flag: '-in_pssm' | '-in_msa';
 }
 
+/**
+ * What the search strategy file of a search supplies (`EngineGateway.strategyInputs`): its program, which searches and reads the
+ * inputs in place of the run's (a BLASTX file in a TBLASTX form), and the inputs of `query`, `subject` or `database` that the argv
+ * does not name.
+ */
+export interface SuppliedInputs {
+  /** None where the form gave both. */
+  readonly roles: readonly InputRole[];
+  readonly program: ProgramId;
+  /** The letters of each query that are searched, where the file stores a range and supplies the query. */
+  readonly queryRange?: { readonly from: number; readonly to: number | undefined };
+}
+
+/** Whether the search strategy file of a run supplied its input of `role`. */
+export function isSupplied({ supplied }: Pick<RunSnapshot, 'supplied'>, role: InputRole): boolean {
+  return supplied?.roles.includes(role) === true;
+}
+
 export interface RunSnapshot {
   readonly kind?: 'search';
   readonly runId: string;
@@ -194,6 +212,8 @@ export interface RunSnapshot {
   readonly conffile?: NamedFileSnapshot;
   /** The search strategy file of the argv's `-import_search_strategy`, when one was chosen: the search's options, and its task, are the file's. */
   readonly strategy?: NamedFileSnapshot;
+  /** What this file supplied; absent in a run whose file the page had not read (of a session file of an earlier version). */
+  readonly supplied?: SuppliedInputs;
   /** The argv has `-dryrun` (the engine's start says so): the run reads the arguments and the settings and searches nothing. */
   readonly dryRun?: true;
   /**

@@ -22,6 +22,7 @@ import {
   type DirectoryFile,
   type FastaReader,
   type FileBlocks,
+  type InputRole,
   type PrintedKind,
   type ProgramId,
   runFileOption,
@@ -83,6 +84,7 @@ import {
   type RunRecord,
   type RunSnapshot,
   type RunStatus,
+  type SuppliedInputs,
   type ToolFileOrigin,
   type ToolOutputEntry,
   type ToolRunRecord,
@@ -194,6 +196,8 @@ export interface SearchRequest {
   readonly conffile?: File;
   /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
   readonly strategy?: File;
+  /** What `strategy` supplies of `query`, `subject` or `database`, and the program that searches and reads them. */
+  readonly supplied?: SuppliedInputs;
 }
 
 export interface ToolDirectoryFile {
@@ -832,6 +836,7 @@ export class Coordinator {
             ? { queryFile: { flag: request.queryFile.flag, name: request.queryFile.name } }
             : { queryName: 'query.fa' }),
           ...(request.database !== undefined ? { databaseName: request.database.name } : { subjectName: 'subject.fa' }),
+          ...(request.supplied === undefined ? {} : { supplied: request.supplied.roles }),
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
@@ -857,6 +862,7 @@ export class Coordinator {
             ? { queryFile: { flag: request.queryFile.flag, name: request.queryFile.name } }
             : { queryName }),
           ...(request.database !== undefined ? { databaseName: request.database.name } : { subjectName }),
+          ...(request.supplied === undefined ? {} : { supplied: request.supplied.roles }),
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
@@ -941,7 +947,12 @@ export class Coordinator {
       const ofRun: InputCheck[] = [];
       checks.push(ofRun);
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
-      const reader = (role: 'query' | 'subject'): FastaReader => ({ program: request.program, role, dataLoaders, parseDeflines });
+      const reader = (role: InputRole): FastaReader => ({
+        program: request.supplied?.program ?? request.program,
+        role,
+        dataLoaders,
+        parseDeflines,
+      });
       try {
         // A run that prints the command line's help or version reads no input (line WQA's D14, 2026-11-20).
         // A PSSM/MSA query (`-in_pssm`/`-in_msa`) has no FASTA query input: its file is mounted read-only in `runDirectories`.
@@ -978,6 +989,7 @@ export class Coordinator {
           ...(windowMasker === undefined ? {} : { windowMasker }),
           ...(conffile === undefined ? {} : { conffile: conffile.snapshot }),
           ...(strategy === undefined ? {} : { strategy: strategy.snapshot }),
+          ...(request.supplied === undefined || prints !== null ? {} : { supplied: request.supplied }),
           ...(dryRun ? { dryRun: true as const } : {}),
           ...(prints === null ? {} : { prints }),
           queuedAt,

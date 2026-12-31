@@ -492,7 +492,7 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(form.remembered.subject).toBeUndefined();
   });
 
-  it('keeps the search strategy file of the run, and asks for it where the form has another', async () => {
+  it('keeps the search strategy file of the run, and puts it back where the form has another', async () => {
     // The engine's words of a file that it is not given (run-start.spec.ts).
     const missing = 'Argument "import_search_strategy". File is not accessible:  `s.asn\'';
     const { form } = await searched({
@@ -510,14 +510,12 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     const [again] = await form.search();
     expect(again!.argv).toEqual(run!.argv);
     expect(again!.strategy).toEqual(run!.strategy);
+    // Another one, which no search has used, goes only after a question.
     form.draft.setStrategy(new File(['another strategy'], 'chosen.asn'));
     await form.draft.idle();
-    await form.files.edit(run!);
-    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-import_search_strategy s.asn (choose the file)'] });
-    expect(form.draft.state.get().extra.blastn).toBe('-import_search_strategy s.asn');
-    expect(form.draft.state.get().strategies.blastn).toBeUndefined();
-    expect(await refused(form)).toBe(missing);
-    form.draft.setStrategy(new File(['Blast4-request'], 'chosen.asn'));
+    expect(await editAndReplace(form, run!)).toBe('The search strategy file (chosen.asn) in the form has not been searched. This cannot be undone.');
+    expect(message(form)).toBeUndefined();
+    expect(form.draft.state.get().strategies.blastn?.name).toBe('chosen.asn');
     await searchesAs(form, run!);
   });
 
@@ -547,7 +545,7 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     form.draft.setConffile(new File(['[NCBI]\nx=1\n'], 'chosen.ini'));
     await form.draft.idle();
     await form.files.edit(run!);
-    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ini (choose the file)'] });
+    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ini (choose the file chosen.ini)'] });
     expect(form.draft.state.get().extra.blastn).toBe('-conffile my.ini');
     expect(form.draft.state.get().conffiles.blastn).toBeUndefined();
     expect(await refused(form)).toBe(missing);
@@ -1126,7 +1124,7 @@ describe('the question of Edit Search', () => {
     form.draft.setPaste('query', PASTED);
     form.files.answer(true);
     expect(await editing).toBe(false);
-    expect(message(form)!.text).toBe('Run 1 was not loaded: the query or the subject in the form changed meanwhile');
+    expect(message(form)!.text).toBe('Run 1 was not loaded: the query, the subject or the search strategy file in the form changed meanwhile');
     await form.draft.idle();
     expect(names(form, 'query')).toEqual(['query.fa', 'two.fa']);
     expect(form.draft.state.get().values.blastn['-evalue']).toBe('3');

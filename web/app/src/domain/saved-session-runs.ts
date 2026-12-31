@@ -59,6 +59,7 @@ export const SNAPSHOT_FIELDS = {
   windowMasker: 'another form', // COUNTS_FIELDS
   conffile: 'another form', // with its bytes, which the formats made of the run read
   strategy: 'as it is',
+  supplied: 'as it is',
   dryRun: 'as it is',
   prints: 'as it is',
   queuedAt: 'as it is',
@@ -450,6 +451,7 @@ export function notInFile(
 ): readonly NotInFile[] {
   const { database, filteringDb, conffile, windowMasker, queryFile, optionFiles = [], strategy, madeOutputs } = run;
   const madeBy = (made: DatabaseSnapshot | undefined) => (made?.madeBy === undefined ? {} : { madeBy: made.madeBy });
+  // Each by the name that the user's file had, which can be another than the command's (`NamedFileSnapshot`).
   const files = [
     ...(queryFile === undefined ? [] : [queryFile]),
     ...optionFiles,
@@ -457,8 +459,8 @@ export function notInFile(
     ...(windowMasker === undefined
       ? []
       : [windowMasker.origin === undefined ? { flag: WINDOW_MASKER_FLAG, name: windowMasker.name } : { flag: WINDOW_MASKER_TAXID_FLAG, name: `${windowMasker.origin.taxid}` }]),
-    ...(strategy === undefined ? [] : [{ flag: '-import_search_strategy', name: strategy.name }]),
-    ...(conffile === undefined || conffile.held ? [] : [{ flag: '-conffile', name: conffile.name }]),
+    ...(strategy === undefined ? [] : [{ flag: '-import_search_strategy', name: strategy.fileName }]),
+    ...(conffile === undefined || conffile.held ? [] : [{ flag: '-conffile', name: conffile.fileName }]),
   ].map(({ flag, name }) => ({ flag, name }));
   return [
     ...(['query', 'subject'] as const).flatMap((role): NotInFile[] => {

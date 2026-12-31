@@ -221,9 +221,9 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
     }
 
     /// `ToTheEnd`: a record's `letters`, `SEQ_DATA_KEPT` or more with the `more` bytes that come behind
-    /// them, go on in a block for those and for all that the input still has. It is no longer than a record's letters can be (`FastaReader::check_length`),
-    /// which is what a block of a 32-bit memory can hold; where that is not to be had, `letters` grow as
-    /// a `Vec` does.
+    /// them, go on in a block for those and for all that the input still has. It is no longer than a
+    /// record's letters can be (`FastaReader::check_length`), which is what a block of a 32-bit memory can
+    /// hold; where that is not to be had, `letters` grow as a `Vec` does.
     ///
     /// The block is a 1,024th longer than that, so that each next one is shorter than the room which the
     /// one before gave back, by a 1,024th of its record (1 KiB or more): there the allocator's own bytes
@@ -304,6 +304,10 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
             long: true,
             letters: before,
         };
+        #[cfg(test)]
+        {
+            state.long_lines += 1;
+        }
         before
     }
 
@@ -851,6 +855,12 @@ impl<R: Read, G: Growth> LineReader<R, G> {
     #[cfg(test)]
     pub(super) fn looked_at(&self) -> usize {
         self.stream.growth.state().looked_at
+    }
+
+    /// `ToTheEnd::long_lines`.
+    #[cfg(test)]
+    pub(super) fn long_lines(&self) -> usize {
+        self.stream.growth.state().long_lines
     }
 
     /// `ToTheEnd`: whether the letters of the record are in a block that the reader does not keep.

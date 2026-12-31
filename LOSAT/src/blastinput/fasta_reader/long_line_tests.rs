@@ -80,7 +80,9 @@ impl Bytes {
     }
 }
 
-fn same(text: &[u8], case: &str) {
+/// Both readings of `text` are the same. Returns how many lines were long ones.
+fn same(text: &[u8], case: &str) -> usize {
+    let mut long_lines = 0;
     for (protein, data_loaders, deflines) in [
         (false, true, false),
         (false, false, true),
@@ -89,7 +91,9 @@ fn same(text: &[u8], case: &str) {
         let config =
             ReaderConfig::subject("BLASTN", protein, data_loaders).with_parse_deflines(deflines);
         let doubled = readings(&mut FastaInputSource::from_bytes(text, config));
-        let to_the_end = readings(&mut FastaInputSource::from_reader(Hosted(text), config));
+        let mut hosted = FastaInputSource::from_reader(Hosted(text), config);
+        let to_the_end = readings(&mut hosted);
+        long_lines += hosted.reader.lines.long_lines();
         assert!(doubled.iter().any(|given| !given.is_empty()), "{case}");
         // The letters are too many for a message of `assert_eq`.
         let differs = doubled.iter().zip(&to_the_end).position(|(a, b)| a != b);
@@ -99,16 +103,19 @@ fn same(text: &[u8], case: &str) {
             "{case}: protein {protein}, deflines {deflines}"
         );
     }
+    long_lines
 }
 
 #[test]
 fn a_long_line_in_its_records_block_reads_as_in_its_own_buffer() {
-    let long = reader::SEQ_DATA_KEPT;
+    // A line is long once it outgrows a buffer of `SEQ_DATA_KEPT` or more, which doubling makes nearly
+    // twice as long.
+    let long = 2 * reader::SEQ_DATA_KEPT;
     let mut bytes = Bytes(7);
     let clean = bytes.line(long + 112_345, true);
     let mixed = bytes.line(long + 77_777, false);
     let short = bytes.line(70, true);
-    let half = bytes.line(long - 100, false);
+    let half = bytes.line(reader::SEQ_DATA_KEPT - 100, false);
     let comment = [&mixed[..long + 70_000], b";", &clean[..100_000]].concat();
     let spaces = [vec![b' '; 100], clean.clone(), vec![b'\t'; 100]].concat();
     let blank = vec![b' '; long + 9_000];
@@ -154,7 +161,8 @@ fn a_long_line_in_its_records_block_reads_as_in_its_own_buffer() {
     for (case, lines) in &cases {
         for end in ["\n", "\r\n", "\r"] {
             let mut text = lines.join(end.as_bytes());
-            same(&text, &format!("{case}, {end:?}"));
+            let long_lines = same(&text, &format!("{case}, {end:?}"));
+            assert_eq!(long_lines > 0, *case != "half lines", "{case}, {end:?}");
             text.extend_from_slice(end.as_bytes());
             same(&text, &format!("{case}, {end:?} at the end"));
         }

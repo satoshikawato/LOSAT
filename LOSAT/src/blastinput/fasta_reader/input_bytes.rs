@@ -71,6 +71,9 @@ pub struct ToTheEnd {
     /// The bytes that `FastaStream::move_long_line` has looked at.
     #[cfg(test)]
     pub(super) looked_at: usize,
+    /// The lines that were long ones.
+    #[cfg(test)]
+    pub(super) long_lines: usize,
 }
 
 /// The current line, if it is a long one: a line of data in its record's block.

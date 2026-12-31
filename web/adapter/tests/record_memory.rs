@@ -33,7 +33,7 @@ struct Counted;
 fn taken(size: usize) {
     PEAK.fetch_max(HELD.fetch_add(size, Relaxed) + size, Relaxed);
     LONGEST.fetch_max(size, Relaxed);
-    if size < 256 || size >= MIB {
+    if !(256..MIB).contains(&size) {
         let used = USED.fetch_add(size + 16, Relaxed) + size + 16;
         if size >= MIB && used > ROOM.load(Relaxed) {
             MISSED.fetch_add(1, Relaxed);
@@ -216,7 +216,8 @@ fn a_record_takes_one_block_that_its_input_bounds() {
         .repeat(12);
     let long = lines(3_000_000, ONE, "\n", false);
     let blank = [b"ACGT", &vec![b' '; 3_000_000][..], b"\n"].concat();
-    let gap = [&lines(3_000_000, 80, "\n", false)[..], b">?100\nACGT\n"].concat();
+    // Letters enough that a second block beside one for the whole input is over the bound.
+    let gap = [&lines(9_000_000, 80, "\n", false)[..], b">?100\nACGT\n"].concat();
     for (shape, parts) in [
         ("short first line", [&b">a\nACGT\n"[..], &long]),
         ("few letters", [b">a\n", &blank]),

@@ -292,9 +292,9 @@ use x_list_avx2 as x_list;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:859-909
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
-/// [`x_list_avx2`]'s listing with NEON: the same arguments, starts and entries; sixteen starts a
+/// `x_list_avx2`'s listing with NEON: the same arguments, starts and entries; sixteen starts a
 /// step.
-/// First the letters' digits (two-register `tbl`; `0xFF` or a code from 32 marks a letter outside
+/// First the letters' digits (two-register `tbx`; `0xFF` or a code from 32 marks a letter outside
 /// the alphabet), clamped to `A - 1`, and those marks go to two arrays, with a step of marks past
 /// the letters: a step's loads need no tail case, and a start past `n` has a marked letter. A step
 /// loads both arrays at each place of a word: the OR of the marks is the starts to skip, and a

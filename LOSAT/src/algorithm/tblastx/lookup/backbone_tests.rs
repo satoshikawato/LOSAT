@@ -2,6 +2,7 @@ use super::*;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::matrix::{blosum62_score, ncbistdaa, BLASTAA_SIZE};
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1032-1114: the complement of the masks of one context, without the
 // empty intervals at the ends.
@@ -142,13 +143,8 @@ fn make_query_frame(seq: Vec<u8>, seg_masks: Vec<(usize, usize)>) -> QueryFrame 
 ))]
 #[test]
 fn contexts_in_pool_equal_the_one_thread_contexts() {
-    let mut seed = 0x5eed_u64;
-    let mut residue = || {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        1 + ((seed >> 33) % 22) as u8
-    };
+    let mut random = Random::lcg(0x5eed);
+    let mut residue = || 1 + (random.next() % 22) as u8;
     let mut queries: Vec<Vec<QueryFrame>> = (0..37)
         .map(|i| {
             let seq: Vec<u8> = (0..(5 + i * 13)).map(|_| residue()).collect();

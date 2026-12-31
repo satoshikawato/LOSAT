@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 use std::fs::File;
 
 /// Fixture databases (made by NCBI makeblastdb 2.17.0, see `tests/seqdb/README.md`).
@@ -505,18 +506,6 @@ fn open_errors() {
     assert!(Env::open(&b"hello world, this is not an LMDB file at all ".repeat(10)).is_err());
 }
 
-/// Cheap deterministic generator for the corruption tests.
-struct Lcg(u64);
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-}
-
 /// Open, list and look up in a possibly corrupt file; any outcome but a panic or a hang is fine.
 fn exercise(bytes: &[u8]) {
     let Ok(env) = Env::open(bytes) else { return };
@@ -554,7 +543,7 @@ fn corrupt_files_give_errors_not_panics() {
         "mvbig.pdb",
     ] {
         let orig = std::fs::read(format!("{FX}/{name}")).unwrap();
-        let mut rng = Lcg(0x1234_5678 ^ orig.len() as u64);
+        let mut rng = Random::lcg(0x1234_5678 ^ orig.len() as u64);
         for round in 0..400 {
             let mut b = orig.clone();
             for _ in 0..1 + round % 4 {

@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::pssm_search::rows::QueryPssm;
+use crate::utils::random_tests::Random;
 
 fn pssm(rows: Vec<[i32; BLASTAA_SIZE]>) -> QueryPssm {
     QueryPssm::new(rows)
@@ -231,27 +232,9 @@ fn assert_same_table(a: &BlastAaLookupTable<BackboneCell>, b: &BlastAaLookupTabl
     );
 }
 
-/// A pseudo-random generator for the tests below (an LCG; its high bits).
-struct Lcg(u64);
-
-impl Lcg {
-    fn next(&mut self) -> u32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) as u32
-    }
-
-    /// A value in `lo..=hi`.
-    fn range(&mut self, lo: i32, hi: i32) -> i32 {
-        lo + (self.next() % (hi - lo + 1) as u32) as i32
-    }
-}
-
 /// A PSSM of `len` rows of scores in `lo..=hi`, some letters scoring `hi` at every row (words of
 /// them reach any threshold, so their cells take long chains).
-fn random_pssm(rng: &mut Lcg, len: usize, lo: i32, hi: i32) -> QueryPssm {
+fn random_pssm(rng: &mut Random, len: usize, lo: i32, hi: i32) -> QueryPssm {
     let rows = (0..len)
         .map(|_| {
             let mut row = [0i32; BLASTAA_SIZE];
@@ -259,7 +242,7 @@ fn random_pssm(rng: &mut Lcg, len: usize, lo: i32, hi: i32) -> QueryPssm {
                 *score = if letter == 1 || letter == 11 {
                     hi
                 } else {
-                    rng.range(lo, hi)
+                    rng.between(lo, hi)
                 };
             }
             row
@@ -313,9 +296,9 @@ fn pssm_cell_build_preserves_every_cell_and_cursor() {
             append([27; 3], i);
             append([0; 3], i + 1);
         }
-        let mut rng = Lcg(seed);
+        let mut rng = Random::lcg(seed);
         for _ in 0..n {
-            let state = rng.next();
+            let state = rng.next() as u32;
             let [a, b, c, _] = state.to_le_bytes();
             let word = [
                 (u32::from(a) % moduli[0]) as u8,
@@ -440,7 +423,7 @@ fn pssm_cell_links_hold_both_halves() {
 // one), PSSMs of 0 to 300 rows; and the empty table of PHI-BLAST (`phi_hooks`).
 #[test]
 fn pssm_cells_and_chains_give_equal_tables() {
-    let mut rng = Lcg(2026_1225);
+    let mut rng = Random::lcg(2026_1225);
     for word_length in [2usize, 3, 4] {
         for len in [0usize, 1, 2, 3, 4, 17, 120, 300] {
             if word_length == 4 && len > 120 {
@@ -490,10 +473,10 @@ fn pssm_cells_and_chains_give_equal_tables() {
 // tables.
 #[test]
 fn pssm_cells_and_chains_give_equal_makeprofiledb_tables() {
-    let mut rng = Lcg(5);
+    let mut rng = Random::lcg(5);
     let profiles: Vec<QueryPssm> = (0..30)
         .map(|i| {
-            let len = 40 + rng.range(0, 80) as usize;
+            let len = 40 + rng.between(0, 80) as usize;
             random_pssm(&mut rng, len, -4 - (i % 3), 6 + (i % 5))
         })
         .collect();
@@ -519,7 +502,7 @@ fn pssm_cells_and_chains_give_equal_makeprofiledb_tables() {
 // (`LOSAT_X_PSSMCELL`) and the chains (`=0`).
 #[test]
 fn pssm_word_indexes_equal_those_of_every_word_scored() {
-    let mut rng = Lcg(2026_1226);
+    let mut rng = Random::lcg(2026_1226);
     for (word_length, len, thresholds) in [
         (2usize, 60usize, [16i32, 8, -100]),
         (3, 24, [25, 14, -100]),

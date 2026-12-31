@@ -4,6 +4,7 @@ use crate::config::{ProteinScoringSpec, ScoringMatrix};
 #[cfg(unix)]
 use crate::seqdb::SeqDbError;
 use crate::stats::lookup_protein_params;
+use crate::utils::random_tests::Random;
 
 /// Every subject loaded by the run (`ListedTitles::check_reported_titles`; `shared::RunReads`
 /// answers so where no subject may be read by no load).
@@ -39,20 +40,14 @@ fn holds_non_residue_byte_by_byte(bytes: &[u8]) -> bool {
 // (27), the first byte that is none (28) and 255: the flag is that of the byte-by-byte test.
 #[test]
 fn holds_non_residue_byte_gives_the_value_of_the_byte_by_byte_test() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut flagged = 0usize;
     for length in [0usize, 1, 2, 223, 224, 225, 447, 448, 449, 1_000, 4_096] {
         for gap_every in [0u64, 1, 2, 7, 300] {
             for wrong in [None, Some(27u8), Some(28), Some(255)] {
                 let bytes: Vec<u8> = (0..length)
                     .map(|_| {
-                        let r = next();
+                        let r = random.next();
                         if gap_every != 0 && r % gap_every == 0 {
                             NCBISTDAA_GAP
                         } else if r % 11 == 0 {
@@ -1062,17 +1057,12 @@ mod x_db_cut_blocks {
     /// The letters of the generated database: 300 sequences of 1 to 1,500 letters from a fixed
     /// generator, with sequences of 40,000 and 70,000 letters at ordinal ids 100 and 250.
     fn generated_lengths() -> Vec<usize> {
-        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut random = Random::lcg(0x2545_f491_4f6c_dd1d);
         (0..300)
             .map(|ordinal| match ordinal {
                 100 => 40_000,
                 250 => 70_000,
-                _ => {
-                    state = state
-                        .wrapping_mul(6_364_136_223_846_793_005)
-                        .wrapping_add(1_442_695_040_888_963_407);
-                    1 + (state >> 33) as usize % 1_500
-                }
+                _ => 1 + random.next() as usize % 1_500,
             })
             .collect()
     }
@@ -1083,14 +1073,11 @@ mod x_db_cut_blocks {
     fn generated_database(label: &str, max_file_sz: &str) -> (PathBuf, String) {
         const LETTERS: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
         let mut fasta = Vec::new();
-        let mut state = 7u64;
+        let mut random = Random::lcg(7);
         for (ordinal, length) in generated_lengths().into_iter().enumerate() {
             fasta.extend_from_slice(format!(">s{ordinal} generated\n").as_bytes());
             for i in 0..length {
-                state = state
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                fasta.push(LETTERS[(state >> 33) as usize % LETTERS.len()]);
+                fasta.push(random.pick(LETTERS));
                 if i % 80 == 79 || i + 1 == length {
                     fasta.push(b'\n');
                 }
@@ -3051,13 +3038,8 @@ fn loader_answers_records_answer_as_every_batch_ask() {
     .into_iter()
     .map(test_id)
     .collect();
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = |n: u64| random.below(n);
     let (mut joined, mut asked) = (0, 0);
     let last_reports = [LastReport::InBatch, LastReport::NextBatch, LastReport::Both];
     let rules = [false, true]

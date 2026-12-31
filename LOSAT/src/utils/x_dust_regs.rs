@@ -43,7 +43,7 @@
 //! threshold is `u32::MAX`, which the score never exceeds (at most 1,891), and otherwise it is the
 //! C threshold divided by ten; the third test is always true. `pos` of iteration `i` is the start value lowered `i` times with
 //! `saturating_sub(1)`, which is `saturating_sub(i)`; `count` rises by one per iteration. The loop in `x_mask_range_regs` is `DustMasker::x_mask_range` statement by
-//! statement. The unit tests compare it with `mask_range_reference` and with `x_mask_range` on
+//! statement. The unit tests compare it with `mask_range_reference` (`dust_tests.rs`) and with `x_mask_range` on
 //! random sequences of every kind the masker distinguishes.
 
 use super::{DustMasker, MaskedInterval, PerfectInterval, X_BASE_CODE, X_RING};
@@ -400,7 +400,7 @@ fn x_merge_at(
 }
 
 /// NCBI reference (598d8ae6): c++/include/algo/dustmask/symdust.hpp:75-84
-/// The 2-bit code of `base` (`convert_iupac_to_ncbi2na`), drawing from `rng` where the table says 4.
+/// The 2-bit code of `base` (`convert_iupac_to_ncbi2na` in `dust_tests.rs`), drawing from `rng` where the table says 4.
 #[inline(always)]
 fn x_code(base: u8, rng: &mut NcbiRandom) -> u8 {
     let c = X_BASE_CODE[base as usize];

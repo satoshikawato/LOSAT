@@ -2322,18 +2322,17 @@ pub(super) fn finish_ungapped_prelim(
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
     let mut x_subject_vec: Vec<u8>;
-    let s_blastna: Option<&[u8]> = match (subject.blastna, subject.store, subject.letters) {
-        (Some(blastna), _, _) => Some(blastna),
-        (None, Some(store), _) => {
+    let s_blastna: Option<&[u8]> = match (subject.store, subject.letters) {
+        (Some(store), _) => {
             x_subject_vec = Vec::new();
             x_blastna_into(store, &mut x_subject_vec);
             Some(x_subject_vec.as_slice())
         }
-        (None, None, Some(letters)) => {
+        (None, Some(letters)) => {
             x_subject_vec = encode_iupac_to_blastna(letters);
             Some(x_subject_vec.as_slice())
         }
-        (None, None, None) => None,
+        (None, None) => None,
     };
     if let Some(s_blastna) = s_blastna {
         // (`percent_identity` and the cutoffs are the values the traceback

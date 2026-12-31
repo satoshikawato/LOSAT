@@ -1,3 +1,5 @@
+<!-- description: Count genome units and mask repeats in FASTA or BLAST databases with LOSAT windowmasker (-mk_counts, -convert, -ustat) for blastn and makeblastdb. -->
+
 # windowmasker
 
 `losat windowmasker` (`windowmasker` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) makes a genome's unit-counts file (`-mk_counts`), converts it between `ascii`, `binary`, `oascii` and `obinary` (`-convert`), and masks the repeats of nucleotide FASTA files or BLAST databases with a counts file (`-ustat`), its own or one NCBI publishes for many genomes (the files `blastn -window_masker_taxid` reads). Counts go to [`blastn -window_masker_db`](blastn.md), masks to [`makeblastdb -mask_data`](makeblastdb.md). It matches NCBI `windowmasker` 1.0.0 byte for byte in all four counts formats and eight mask output formats.

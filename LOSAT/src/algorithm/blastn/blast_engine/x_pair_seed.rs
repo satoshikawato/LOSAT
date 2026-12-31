@@ -52,7 +52,7 @@ use super::{
     scan_subject_kmers_range_mb_9_1, scan_subject_kmers_range_mb_9_2,
     scan_subject_kmers_range_mb_any, scan_subject_kmers_with_offsets, select_mb_scan_kind,
     type_of_word, BlastnTiming, DiagHashTable, MbScanSubjectKind, QueryContext, QueryContextIndex,
-    UngappedHit, COMPRESSION_RATIO,
+    UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
 use crate::utils::stop::Stop;
@@ -146,8 +146,8 @@ pub(super) struct DiagArray<'a> {
 
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:135-149
 /// A pair after the word extension of `s_BlastNaExtend` (`q_offset` and `s_offset` each moved left
-/// by `ext_left`), with its context (0 from `x_pair_seed_na.rs`, whose fold looks it up) and the
-/// `s_range` of its scan range.
+/// by `ext_left`), with its context (0 from `x_pair_seed_na.rs` and from the block scan of a
+/// discontiguous table, `x_dc_emit.rs`, whose folds look it up) and the `s_range` of its scan range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Seed {
     context: u32,
@@ -156,11 +156,22 @@ struct Seed {
     s_range: u32,
 }
 
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) a run of seeds (`SeedOut::x_push_all`).
+trait SeedRun {
+    fn each(self, push: &mut impl FnMut(Seed));
+}
+
 /// No NCBI counterpart (scheduling only): where `seed_of_pair` puts a strip's seeds, in scan
 /// order: a list (`Vec<Seed>`), or EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS) the
 /// lists of the strip's partitions (`part::PartSink`).
 trait SeedOut {
     fn push(&mut self, seed: Seed);
+
+    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): every seed of `run`, in order, each through `push`.
+    #[inline(always)]
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        run.each(&mut |seed| self.push(seed));
+    }
 
     /// EXPERIMENT (LOSAT_X_SEEDPIECE): how many more seeds `push` takes (a seed piece's room,
     /// `x_pair_seed_piece.rs`); unbounded for a strip's list.
@@ -173,19 +184,6 @@ trait SeedOut {
     /// words the scan still hands out go to `Cut::run_cold`, which leaves at once).
     #[inline(always)]
     fn close(&mut self) {}
-
-    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): the seeds `seed` gives for the pairs of one word's run, in
-    /// the run's order (at most one per pair; the caller has room for the whole run): each through
-    /// `push`. A strip's list (`Vec<Seed>`) writes into spare capacity when room fits the run,
-    /// falling back to `push` on growth so capacity matches `Vec::push`.
-    #[inline(always)]
-    fn x_push_run(&mut self, run: &[u32], mut seed: impl FnMut(u32) -> Option<Seed>) {
-        for &q_off_1 in run {
-            if let Some(s) = seed(q_off_1) {
-                self.push(s);
-            }
-        }
-    }
 }
 
 /// EXPERIMENT (LOSAT_X_SEEDPIECE): where the scan of a strip goes on after a seed piece: the
@@ -333,51 +331,102 @@ impl Cut {
     }
 }
 
-/// Cold fallback for `Vec<Seed>::x_push_run` when the remaining spare capacity is smaller than
-/// `run.len()`: appends through `Vec::push` so capacity growth matches `Vec::push` exactly
-/// (runs with dropped pairs never trigger an unnecessary doubling).
-#[cold]
-#[inline(never)]
-fn push_run_grow(out: &mut Vec<Seed>, run: &[u32], seed: &mut dyn FnMut(u32) -> Option<Seed>) {
-    for &q_off_1 in run {
-        if let Some(s) = seed(q_off_1) {
-            out.push(s);
-        }
-    }
-}
-
 impl SeedOut for Vec<Seed> {
     #[inline(always)]
     fn push(&mut self, seed: Seed) {
         Vec::push(self, seed);
     }
 
-    /// The run's seeds appended in order, as `Vec::push` appends them one by one. When the list
-    /// already has room for the whole run (nearly every run), writes directly into the spare
-    /// capacity and writes the length once after the run so the loop keeps the count in a
-    /// register; otherwise appends through `Vec::push` (`push_run_grow`) so the allocation
-    /// sequence and peak capacity stay identical to `Vec::push`.
+    /// As `Vec::push` appends them one by one (the same growth), with the list's end in registers.
     #[inline(always)]
-    fn x_push_run(&mut self, run: &[u32], mut seed: impl FnMut(u32) -> Option<Seed>) {
-        let len = self.len();
-        let spare = self.spare_capacity_mut();
-        if run.len() <= spare.len() {
-            let mut k = 0usize;
-            for &q_off_1 in run {
-                if let Some(s) = seed(q_off_1) {
-                    debug_assert!(k < spare.len());
-                    // SAFETY: `k` counts the seeds written, at most one per pair of the run before
-                    // this one, so `k < run.len() <= spare.len()` (checked above).
-                    unsafe { spare.get_unchecked_mut(k) }.write(s);
-                    k += 1;
-                }
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        let (mut at, mut len, mut cap) = (self.as_mut_ptr(), self.len(), self.capacity());
+        run.each(&mut |seed| {
+            if len == cap {
+                // SAFETY: the first `len` slots were written (below, or before the call).
+                unsafe { self.set_len(len) };
+                self.reserve(1);
+                (at, cap) = (self.as_mut_ptr(), self.capacity());
             }
-            // SAFETY: the `k` slots after the first `len` were written above (in order, from the
-            // first spare slot), and `len + k <= len + run.len() <=` the capacity.
-            unsafe { self.set_len(len + k) };
-        } else {
-            push_run_grow(self, run, &mut seed);
+            // SAFETY: `len < cap`, so slot `len` is in the allocation `at` points to.
+            unsafe { at.add(len).write(seed) };
+            len += 1;
+        });
+        // SAFETY: as above.
+        unsafe { self.set_len(len) };
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The seed list of a stage without helpers (`run_ranges_alone`): `fold` takes the seeds in the
+/// middle of the scan whenever `OFFSET_ARRAY_SIZE` of them wait, as NCBI extends the pairs of each
+/// full offset array before it scans on. So the list never holds more, whatever the subject (a
+/// chunk of a tandem array has millions of seeds). The fold sees the same seeds in the same order
+/// as from a list of the whole range, cut in other places, and it keeps nothing between two calls
+/// but the table and the hits, so the cuts do not change any value NCBI computes.
+struct FoldedList<'f> {
+    list: Vec<Seed>,
+    fold: &'f mut dyn FnMut(&[Seed]),
+    /// LOSAT_TIMING: the time of the folds.
+    fold_ns: Option<u64>,
+}
+
+impl FoldedList<'_> {
+    /// Hands the seeds to the fold and empties the list.
+    fn hand_over(&mut self) {
+        let t0 = self.fold_ns.is_some().then(std::time::Instant::now);
+        (self.fold)(&self.list);
+        self.list.clear();
+        if let (Some(ns), Some(t0)) = (&mut self.fold_ns, t0) {
+            *ns += t0.elapsed().as_nanos() as u64;
         }
+    }
+
+    /// Room for a seed in a list without any: folds the seeds once the list has its full size, and
+    /// doubles the list before that (most chunks have few seeds).
+    #[cold]
+    #[inline(never)]
+    fn make_room(&mut self) {
+        let len = self.list.len();
+        if len >= OFFSET_ARRAY_SIZE {
+            self.hand_over();
+        } else {
+            let size = (2 * len).clamp(64, OFFSET_ARRAY_SIZE);
+            self.list.reserve_exact(size - len);
+        }
+    }
+}
+
+impl SeedOut for FoldedList<'_> {
+    #[inline(always)]
+    fn push(&mut self, seed: Seed) {
+        if self.list.len() == self.list.capacity() {
+            self.make_room();
+        }
+        self.list.push(seed);
+    }
+
+    /// As `push` takes them one by one (the same folds), with the list's end in registers.
+    #[inline(always)]
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        let list = &mut self.list;
+        let (mut at, mut len, mut cap) = (list.as_mut_ptr(), list.len(), list.capacity());
+        run.each(&mut |seed| {
+            if len == cap {
+                // SAFETY: the first `len` slots were written (below, or before the call).
+                unsafe { self.list.set_len(len) };
+                self.make_room();
+                let list = &mut self.list;
+                (at, len, cap) = (list.as_mut_ptr(), list.len(), list.capacity());
+                debug_assert!(len < cap);
+            }
+            // SAFETY: `len < cap` (`make_room` empties a full list or makes it longer), so slot
+            // `len` is in the allocation `at` points to.
+            unsafe { at.add(len).write(seed) };
+            len += 1;
+        });
+        // SAFETY: as above.
+        unsafe { self.list.set_len(len) };
     }
 }
 
@@ -407,6 +456,15 @@ fn pool_threads() -> Option<usize> {
 ))]
 fn pool_threads() -> Option<usize> {
     None
+}
+
+/// No NCBI counterpart: whether LOSAT_TIMING is set (read once). The dc-megablast stages time
+/// themselves and count when it is; a chunk of a search on one thread or of a task of the pool, one
+/// of many (LOSAT_X_BNDCONE), does not read the environment again and writes no shared counter
+/// (but when its map gets its first buckets or doubles them, `x_dc_latest.rs`).
+fn timing_env() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOSAT_TIMING").is_some())
 }
 
 /// No NCBI counterpart (scheduling only): the part of the scope of `run` (`disc`: of
@@ -497,8 +555,9 @@ pub(super) fn wants(
 /// a discontiguous table, or for a discontiguous
 /// table with the diagonal array the scope of `disc::in_scope_array` with LOSAT_X_PAIRPARDISCARR
 /// on. LOSAT_X_BNFEWSUBJ (`x_few_subj.rs`) reads it before it gives a search the shape of a
-/// one-subject search. (A chunk without a pool is not asked here: for a discontiguous table
-/// LOSAT_X_BNDCONE decides in `disc::run` and `disc::run_array`.)
+/// one-subject search. (A chunk without a pool of its own, on one thread or a task of the pool, is not
+/// asked here: for a discontiguous table LOSAT_X_BNDCONE decides in `disc::run` and
+/// `disc::run_array`.)
 pub(super) fn takes_owner_chunks(
     two_stage: Option<&TwoStageLookup>,
     use_array_indexing: bool,
@@ -531,8 +590,33 @@ pub(super) fn takes_owner_chunks(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
-/// The scan ranges `scan_subject_kmers_with_ranges` visits (from `first_scan_range`: the whole
-/// subject when it is unmasked, else its `seq_ranges` one by one), each cut into strips of at
+/// Hands `f` the start and the end of each scan range `scan_subject_kmers_with_ranges` visits, in
+/// order (from `first_scan_range`: the whole subject when it is unmasked, else its `seq_ranges` one
+/// by one). A range without a word is passed over.
+#[inline(always)]
+fn scan_ranges(
+    seq_ranges: &[(i32, i32)],
+    s_len: usize,
+    word_length: usize,
+    lut_word_length: usize,
+    subject_masked: bool,
+    f: impl FnMut(usize, usize),
+) {
+    if seq_ranges.is_empty() {
+        return;
+    }
+    let first = first_scan_range(
+        seq_ranges,
+        s_len,
+        word_length,
+        lut_word_length,
+        subject_masked,
+    );
+    scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, f);
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The scan ranges of `scan_ranges`, each cut into strips of at
 /// most `per` grid points; the last strip of a range ends at the range's end. `s_range` is the
 /// range's `scan_range[2] + lut_word_length`.
 fn plan_strips(
@@ -547,18 +631,16 @@ fn plan_strips(
     if seq_ranges.is_empty() || scan_step == 0 {
         return Vec::new();
     }
-    let first = first_scan_range(
-        seq_ranges,
-        s_len,
-        word_length,
-        lut_word_length,
-        subject_masked,
-    );
     // the reference's loop over the ranges, walked again for each pass (no list of them)
     let ranges = |f: &mut dyn FnMut(usize, usize)| {
-        scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, |s, e| {
-            f(s, e)
-        })
+        scan_ranges(
+            seq_ranges,
+            s_len,
+            word_length,
+            lut_word_length,
+            subject_masked,
+            f,
+        )
     };
     let grid_points = |start: usize, end: usize| {
         if start > end {
@@ -1212,7 +1294,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
 /// claims a strip only while fewer than `ahead` strips past `taken` are claimed (a bound on
 /// the results waiting for the owner, up to one strip per helper over it), and the buffers
 /// the owner has consumed go back to `spare` for the next strips. Only a pool's stage has
-/// them: on one thread `run_strips` scans and consumes each strip in turn into one buffer.
+/// them: a stage on one thread has one bounded list (`run_ranges_alone`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1426,8 +1508,8 @@ impl<T> Strips<T> {
 /// and `helpers` other threads of its pool, and `consume` on this thread for strips
 /// `0, 1, ..., n - 1` in that order, each as soon as its result is there. `ahead` (0: no
 /// bound) bounds how far the helpers scan past the strip being consumed. Without helpers (or
-/// outside a pool) this thread scans and consumes the strips in turn through one buffer, with
-/// no per-strip slots: a masked subject's chunk has a strip for every scan range.
+/// outside a pool), which only the unit tests ask for (a stage on one thread runs
+/// `run_ranges_alone`), this thread scans and consumes the strips in turn through one buffer.
 #[allow(clippy::too_many_arguments)]
 fn run_strips<T: Send>(
     n: usize,
@@ -1470,6 +1552,52 @@ fn run_strips<T: Send>(
         }
         consume(i, &out);
     }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The strips of a stage on this thread alone, for a discontiguous table (`template_length`): each
+/// scan range is one strip, which `scan` scans as the walk over the ranges comes to it. There is no
+/// list of strips, for nobody else takes one; the seeds go into one list, which `fold` takes
+/// whenever it is full (`FoldedList`), as NCBI extends its full offset array, and once at the end.
+/// Returns the number of strips.
+fn run_ranges_alone(
+    x: &Inputs<'_>,
+    template_length: usize,
+    scan: impl Fn(&StripJob, &mut FoldedList<'_>),
+    fold: &mut dyn FnMut(&[Seed]),
+    scan_ns: &mut u64,
+    timed: bool,
+) -> usize {
+    let mut out = FoldedList {
+        list: Vec::new(),
+        fold,
+        fold_ns: timed.then_some(0),
+    };
+    let t0 = timed.then(std::time::Instant::now);
+    let mut strips = 0;
+    scan_ranges(
+        x.subject_seq_ranges,
+        x.s_len,
+        template_length,
+        template_length,
+        x.subject_masked,
+        |start, end| {
+            let job = StripJob {
+                start,
+                end,
+                s_range: end.saturating_add(template_length),
+            };
+            scan(&job, &mut out);
+            strips += 1;
+        },
+    );
+    if !out.list.is_empty() {
+        out.hand_over();
+    }
+    if let (Some(t0), Some(fold_ns)) = (t0, out.fold_ns) {
+        *scan_ns += (t0.elapsed().as_nanos() as u64).saturating_sub(fold_ns);
+    }
+    strips
 }
 
 /// No NCBI counterpart: what one seed stage did (LOSAT_TIMING summary).

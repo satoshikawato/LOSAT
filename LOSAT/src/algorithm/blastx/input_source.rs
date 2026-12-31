@@ -106,9 +106,6 @@ pub(crate) struct CutSettings<'r> {
     pub(crate) hold_skipped: bool,
     pub(crate) batch_size: usize,
     pub(crate) count: Option<BatchCount>,
-    /// Whether an input of no record (blank lines alone) gives one empty batch (NCBI's query
-    /// factory refuses it, `Empty CBlastQueryVector`; every caller but ABI v1's).
-    pub(crate) blank_batch: bool,
 }
 
 type Deliver<'d> = &'d mut dyn FnMut(&[FastaRecord]) -> Result<()>;
@@ -215,7 +212,7 @@ impl<'r> BatchCutter<'r> {
     /// (blank lines alone) gives one empty batch; the caller does not call this for an input that
     /// has nothing at all.
     pub(crate) fn finish(&mut self, deliver: Deliver<'_>) -> Result<()> {
-        if self.read > 0 || (self.settings.blank_batch && !self.delivered) {
+        if self.read > 0 || !self.delivered {
             self.deliver_batch(deliver)?;
         }
         Ok(())
@@ -386,17 +383,8 @@ impl<R: Read> QueryStream<R> {
             hold_skipped: self.hold_skipped,
             batch_size,
             count: self.batch_count.take(),
-            blank_batch: true,
         };
-        read_source_batches(
-            &mut self.source,
-            lowercase,
-            settings,
-            deliver,
-            warn,
-            wait,
-            ReadError::into_app_error,
-        )
+        read_source_batches(&mut self.source, lowercase, settings, deliver, warn, wait)
     }
 }
 
@@ -404,14 +392,13 @@ impl<R: Read> QueryStream<R> {
 // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:100-104
 /// The records of `source`, read one at a time and cut into reader batches (`BatchCutter`), given
 /// to `deliver`; an input without a line gives no batch. A reader error is turned into the run's
-/// error by `error` (the command line's: `ReadError::into_app_error`; ABI v1's: the reader's
-/// message as it is). The run waits (`wait`) where NCBI's loop reads the input next: before the
-/// first read, and after each batch delivered while the input has not ended (the end of its
-/// stream was not seen, NCBI's `eofbit`: its next read is the first of the next batch). Once the
-/// end was seen, with the last batch's last record, NCBI's loop reads no more: its test of the
-/// end answers from the stream's state. Where the wait finds the input unreadable (`cin` bad),
-/// the input ends there: the records read so far stay (the next record's defline, read with the
-/// batch's last record, has no letters). A batch size of 0 reads no record: after the wait, an
+/// error (`ReadError::into_app_error`). The run waits (`wait`) where NCBI's loop reads the input
+/// next: before the first read, and after each batch delivered while the input has not ended (the
+/// end of its stream was not seen, NCBI's `eofbit`: its next read is the first of the next batch).
+/// Once the end was seen, with the last batch's last record, NCBI's loop reads no more: its test
+/// of the end answers from the stream's state. Where the wait finds the input unreadable (`cin`
+/// bad), the input ends there: the records read so far stay (the next record's defline, read with
+/// the batch's last record, has no letters). A batch size of 0 reads no record: after the wait, an
 /// input that has not ended gives one batch without a query (NCBI's query factory refuses it,
 /// `Empty CBlastQueryVector`).
 pub(crate) fn read_source_batches<R: Read>(
@@ -421,7 +408,6 @@ pub(crate) fn read_source_batches<R: Read>(
     deliver: Deliver<'_>,
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
     wait: Wait<'_>,
-    error: fn(ReadError) -> anyhow::Error,
 ) -> Result<()> {
     if !wait()? {
         source.end_input();
@@ -443,7 +429,7 @@ pub(crate) fn read_source_batches<R: Read>(
             }
             Ok(None) => break,
             Err(Failure::Write(written)) => return Err(written),
-            Err(Failure::Reader(failure)) => return Err(error(failure)),
+            Err(Failure::Reader(failure)) => return Err(failure.into_app_error()),
         }
     }
     cutter.finish(deliver)
@@ -481,63 +467,6 @@ fn next_record<R: Read>(
         }) => Ok(None),
         Err(error) => Err(Failure::Reader(error)),
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:302-314
-/// The records of LOSAT Web's ABI v1 input `data` (a subject), as the readers of the other programs
-/// read bytes in memory (`FastaInputSource::from_bytes`), without the data loaders. A reader error
-/// is the reader's message as it is (ABI v1 is frozen).
-#[cfg(any(losat_web_abi_v1, test))]
-pub(crate) fn read_web_subjects(
-    data: &[u8],
-    lowercase: bool,
-    warn: &mut dyn FnMut(&[u8]) -> Result<()>,
-) -> Result<Vec<FastaRecord>> {
-    let mut source =
-        FastaInputSource::from_bytes(data, ReaderConfig::subject("BLASTX", true, false));
-    let mut records = Vec::new();
-    while !source.end() {
-        match next_record(&mut source, lowercase, warn) {
-            Ok(Some(record)) => records.push(record),
-            Ok(None) => break,
-            Err(Failure::Write(written)) => return Err(written),
-            Err(Failure::Reader(failure)) => return Err(failure.into()),
-        }
-    }
-    Ok(records)
-}
-
-/// The query batches of LOSAT Web's ABI v1 input `data` (`read_source_batches`): no data loaders, the
-/// reader's message as it is for an error, and blank lines alone give no batch (ABI v1 is frozen).
-#[cfg(any(losat_web_abi_v1, test))]
-pub(crate) fn read_web_queries(
-    data: &[u8],
-    lowercase: bool,
-    batch_size: usize,
-    deliver: Deliver<'_>,
-    warn: &mut dyn FnMut(&[u8]) -> Result<()>,
-) -> Result<()> {
-    let mut source =
-        FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));
-    let settings = CutSettings {
-        range: None,
-        keep_whole: false,
-        around: 0,
-        keep_skipped: false,
-        hold_skipped: false,
-        batch_size,
-        count: None,
-        blank_batch: false,
-    };
-    read_source_batches(
-        &mut source,
-        lowercase,
-        settings,
-        deliver,
-        warn,
-        &mut no_wait,
-        anyhow::Error::from,
-    )
 }
 
 #[cfg(test)]

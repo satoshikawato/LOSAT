@@ -20,9 +20,9 @@
 //!   drops with its Python object).
 //! - A thread that locks both locks the steps of a `Batches` first and the slot second
 //!   (`search::Batches::step`); `Shared::close` lets the slot go before it locks the steps.
-//! - Python code that runs inside a call, a signal handler or a finalizer, runs in the call's own
-//!   thread: its call of the same session is refused (`Refusal::Nested`) and does not wait for
-//!   itself.
+//! - Python code that runs inside a call (a signal handler, a finalizer, the object that
+//!   `run_into` writes to) runs in the call's own thread: its call of the same session is refused
+//!   (`Refusal::Nested`) and does not wait for itself.
 
 use std::mem;
 use std::path::PathBuf;
@@ -46,7 +46,8 @@ pub enum Refusal {
     Closed,
     /// A `Batches` of the session has not ended.
     BatchesOpen,
-    /// The caller runs inside a call of the session: a signal handler or a finalizer.
+    /// The caller runs inside a call of the session: a signal handler, a finalizer or the object
+    /// that `run_into` writes to.
     Nested,
 }
 
@@ -264,6 +265,19 @@ impl Session {
     ) -> PyResult<Bound<'py, PyBytes>> {
         let turn = self.take(py)?;
         search::report_file(py, || turn.call(query, phi_pattern), outfmt, path)
+    }
+
+    /// The turn stays that of this thread, which calls `output`, while the search runs on its own.
+    #[pyo3(signature = (query, outfmt, output, phi_pattern=None))]
+    fn run_into<'py>(
+        &self,
+        query: NamedQuery,
+        outfmt: &str,
+        output: &Bound<'py, PyAny>,
+        phi_pattern: Option<PyBackedBytes>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let turn = self.take(output.py())?;
+        search::report_into(|| turn.call(query, phi_pattern), outfmt, output)
     }
 
     /// The batches keep the session until they end or drop, also after this object is gone.

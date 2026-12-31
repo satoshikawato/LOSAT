@@ -172,16 +172,19 @@ impl TblastnDatabase {
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, PROGRAM)?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            crate::seqdb::SearchProfiles::None,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles: crate::seqdb::SearchProfiles::None,
+                program: PROGRAM,
+                app: PROGRAM,
+            },
+            None,
             diagnostics,
-            PROGRAM,
-            PROGRAM,
         )?;
         Ok(Self {
             db,

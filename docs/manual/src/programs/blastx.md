@@ -1,3 +1,5 @@
+<!-- description: Translate nucleotide transcripts or contigs in six frames against protein databases with LOSAT blastx and blastx-fast, genetic codes, and strand options. -->
+
 # blastx
 
 `blastx` translates nucleotide queries in all six reading frames and compares them against protein subjects to find encoded proteins in transcripts, contigs, or reads.

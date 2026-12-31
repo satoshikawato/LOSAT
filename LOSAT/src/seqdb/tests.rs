@@ -1608,6 +1608,39 @@ fn copy_database(name: &str, exts: &[&str], dir: &Path) {
     }
 }
 
+// The lengths of a whole volume from one read of the offsets are those of one read for each
+// sequence, and offsets that are not in order give the same error.
+#[test]
+fn the_lengths_of_a_volume_are_those_of_each_protein() {
+    let dir = temp_dir("lengths");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let pin = dir.join("prot_v4.pin");
+    let whole = std::fs::read(&pin).unwrap();
+    let ends_at = |oid: usize| whole.len() - 4 * (11 - oid);
+    let compare = || {
+        let db = SeqDb::open(dir.join("prot_v4").to_str().unwrap(), SeqType::Protein).unwrap();
+        let volume = &db.volumes()[0];
+        let each: Result<Vec<u32>, String> = (0..volume.num_oids())
+            .map(|oid| {
+                volume
+                    .protein_length(oid)
+                    .map_err(|error| error.to_string())
+            })
+            .collect();
+        let lengths = volume.protein_lengths().map_err(|error| error.to_string());
+        assert_eq!(lengths, each);
+        lengths
+    };
+    let lengths = compare().unwrap();
+    assert_eq!((lengths.len(), lengths.iter().sum::<u32>()), (10, 801));
+    for oid in [1, 4, 10] {
+        let mut bytes = whole.clone();
+        bytes[ends_at(oid)..ends_at(oid) + 4].copy_from_slice(&0u32.to_be_bytes());
+        std::fs::write(&pin, bytes).unwrap();
+        compare().unwrap_err();
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:369-374
 /// `makeprofiledb -index true` deletes its `.pog`, so a version 5 database of parsed Seq-ids keeps
 /// `.pos` alone, which counts as an index of Seq-ids (`SeqDb::has_seqid_index`); a database without

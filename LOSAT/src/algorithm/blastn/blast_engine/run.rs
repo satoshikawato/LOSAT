@@ -283,6 +283,7 @@ mod traceback_finish;
 // ungapped search (a child module, so that it uses the private types of this file).
 #[path = "traceback_subject.rs"]
 mod traceback_subject;
+use traceback_subject::TracedLetters;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427 (the loop of
 // `BLAST_PreliminarySearchEngine` on the subjects) and c++/src/algo/blast/core/blast_traceback.c:1521
@@ -3400,8 +3401,7 @@ pub(super) fn x_bn_tb_range() -> bool {
 }
 
 /// No NCBI counterpart: the shortest sequence that LOSAT_X_BNTBRANGE decodes in ranges, 1 Mi
-/// bases (below it the whole BLASTNA is small, and an allocation below glibc's mmap threshold
-/// may come from an arena that writes it); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
+/// bases (below it the whole BLASTNA is small); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
 /// sequence, for the tests: the fixtures' sequences are short).
 pub(super) fn x_tb_range_min() -> usize {
     static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -4646,24 +4646,6 @@ impl QueryContextIndex {
             }
         }
         self.x_context_for_offset_ref(n)
-    }
-
-    /// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) the constant-time form as a value
-    /// (`x_ctx_o1::CtxO1::x_view`), `None` without one; for `x_context_with`.
-    fn x_view(&self) -> Option<x_ctx_o1::XView<'_>> {
-        self.x_o1.as_ref().map(x_ctx_o1::CtxO1::x_view)
-    }
-
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219
-    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): `context_for_offset` with the constant-time form `form`
-    /// made once (`x_view`, or `x_ctx_o1::XNone` without one): the form's answer, else the
-    /// out-of-line forms, as `context_for_offset` asks them. The same answer for every `n`.
-    #[inline(always)]
-    fn x_context_with<G: x_ctx_o1::XCtxGet>(&self, form: &G, n: usize) -> usize {
-        match form.get(n) {
-            Some(context) => context,
-            None => self.x_context_for_offset_ref(n),
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-243 (BSearchContextInfo)
@@ -9663,7 +9645,7 @@ struct BlastnSubjectRef<'a> {
     letters: Option<&'a [u8]>,
     /// The BLASTNA letters of a database sequence in the traceback
     /// (`database::traceback_listed`), without sentinel bytes; `None` otherwise.
-    blastna: Option<&'a [u8]>,
+    blastna: Option<TracedLetters<'a>>,
     /// EXPERIMENT (LOSAT_X_BNSTORE): the packed subject of a subject set's record that keeps
     /// no letters: its lowercase masks and the traceback's BLASTNA letters come from it.
     store: Option<&'a PackedNucleotide>,

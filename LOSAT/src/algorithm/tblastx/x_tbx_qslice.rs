@@ -114,7 +114,7 @@ struct XSliceRule {
 fn slice_rule() -> Option<XSliceRule> {
     static RULE: OnceLock<Option<XSliceRule>> = OnceLock::new();
     *RULE.get_or_init(|| {
-        if !cfg!(target_arch = "x86_64") {
+        if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             return None;
         }
         match crate::utils::xswitch::value("LOSAT_X_TBXQSLICE", 2..=X_QSLICE_MAX_LETTERS, 0)? {

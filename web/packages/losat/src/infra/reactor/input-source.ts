@@ -24,18 +24,31 @@ export function fileReaderSync(): BlobReader | undefined {
   return (blob, start, end) => new Uint8Array(reader.readAsArrayBuffer(blob.slice(start, end)));
 }
 
+/** The bytes given back that no array counts for yet (`giveBack`), and those that one array counts for. */
+let uncounted = 0;
+export const COUNTED_BYTES = 8 * 1024 * 1024;
+
 /**
- * Frees the memory of an array that `fileReaderSync` made, now, and gives one of the same length in its place, which the
- * caller holds until the next. A browser collects a worker's garbage by the bytes of its arrays, and the slices of the
- * Blobs and the store of an ended run (kept-store.ts) go only then: the new array counts as `data` did, and takes no memory,
- * as nobody writes it. Without it Chromium kept the store of every run before.
+ * Frees the memory of an array that `fileReaderSync` made, now. A browser collects a worker's garbage by the bytes of its
+ * arrays, and the slices of the Blobs and the store of an ended run (kept-store.ts) go only then: for every COUNTED_BYTES
+ * given back this gives an array of as many bytes, for nobody to hold, which counts in their place and takes no memory, as
+ * nobody writes it (Firefox writes the zeros of a small one). Without it Chromium kept the store of every run before.
  */
 export function giveBack(data: Uint8Array): ArrayBuffer | undefined {
   const buffer = data.buffer as ArrayBuffer;
   const { byteLength } = buffer;
   if (typeof buffer.transfer !== 'function') return undefined;
   buffer.transfer(0);
-  return new ArrayBuffer(byteLength);
+  uncounted += byteLength;
+  if (uncounted < COUNTED_BYTES) return undefined;
+  const count = uncounted;
+  uncounted = 0;
+  try {
+    return new ArrayBuffer(count);
+  } catch {
+    // No memory for it: the read has its bytes all the same.
+    return undefined;
+  }
 }
 
 /** Where each of parts of these lengths ends, when they follow each other. */

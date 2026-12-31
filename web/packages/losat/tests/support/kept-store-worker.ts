@@ -1,10 +1,10 @@
 // A worker thread for tests/kept-store.test.ts: a thread of a run that reads a file's bytes through the run's kept store
 // (src/infra/reactor/kept-store.ts) on the buffer that the threads share, as a thread worker's directory does. Its read of
 // the "Blob" makes the file's bytes from their position, and can hold until the test lets it go (`hold`: the thread then
-// stays inside its read, on pages being filled) and fail (`fail`). It reports each read's bytes, its own reads of the
-// file, the timeout of each wait of the store (`waits`: every wait waits in slices) and how each ended (`ended`) and how many of its arrays it gave back (`given`), or, for a
-// `race`, how many of its reads here and there gave a wrong byte. Run by Node itself (type
-// stripping), so it uses no syntax that needs a transform.
+// stays inside its read, on pages being filled) and fail (`fail`). It reports whether each read's bytes are right, its own
+// reads of the file, the timeout of each wait of the store (`waits`: every wait waits in slices), how each ended (`ended`)
+// and how many of its arrays it gave back (`given`), or, for a `race`, how many of its reads here and there gave a wrong
+// byte. Run by Node itself (type stripping), so it uses no syntax that needs a transform.
 import { parentPort, workerData } from 'node:worker_threads';
 import { KeptStore } from '../../src/infra/reactor/kept-store.ts';
 

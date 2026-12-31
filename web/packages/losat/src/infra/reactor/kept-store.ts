@@ -154,12 +154,11 @@ export class KeptStore {
   /** The page of each file where this thread's last read ended: the next read's use of it is the same use. */
   private readonly lastPages = new Map<number, number>();
 
-  /** Takes the array of each read once its bytes are copied, and gives what this worker holds in its place. */
-  private readonly giveBack: ((data: Uint8Array) => ArrayBuffer | undefined) | undefined;
-  private inPlace: ArrayBuffer | undefined;
+  /** Takes the array of each read once its bytes are copied. */
+  private readonly giveBack: ((data: Uint8Array) => unknown) | undefined;
 
   /** `giveBack`: for reads whose arrays nobody else has (input-source.ts `giveBack`); the others are left to the collector. */
-  constructor(buffer: ArrayBuffer | SharedArrayBuffer, giveBack?: (data: Uint8Array) => ArrayBuffer | undefined) {
+  constructor(buffer: ArrayBuffer | SharedArrayBuffer, giveBack?: (data: Uint8Array) => unknown) {
     this.giveBack = giveBack;
     const head = new Int32Array(buffer, 0, HEAD_INTS);
     this.frames = head[FRAMES]!;
@@ -207,7 +206,7 @@ export class KeptStore {
         const data = this.fill(first, page, stop, pagesOf(end), ahead, size, read);
         const length = Math.min(end - at, data.length - from);
         put(data.subarray(from, from + length), at - start);
-        this.inPlace = this.giveBack?.(data);
+        this.giveBack?.(data);
         at += length;
       }
     }
@@ -283,7 +282,7 @@ export class KeptStore {
     const stop = this.claimTo(first, page + 1, Math.min(pages, page + this.mostAhead));
     try {
       const data = this.fill(first, page, stop, page, this.mostAhead, size, read);
-      this.inPlace = this.giveBack?.(data);
+      this.giveBack?.(data);
     } catch {
       return false;
     }

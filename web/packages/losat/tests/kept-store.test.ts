@@ -3,7 +3,7 @@
 // inside its read of the Blob while another reads.
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { giveBack } from '../src/infra/reactor/input-source.ts';
+import { COUNTED_BYTES, giveBack } from '../src/infra/reactor/input-source.ts';
 import { AHEAD_BYTES, KEEP_BYTES, KeptStore, makeStore, PAGE_BYTES, STORE_BYTES, WAIT_SLICE_MS } from '../src/infra/reactor/kept-store.ts';
 
 const P = PAGE_BYTES;
@@ -351,20 +351,46 @@ describe('a thread that another one overtakes', () => {
 });
 
 describe('the arrays of the reads', () => {
-  it('go back once each, and an array of their length counts in their place', () => {
+  it('go back once each', () => {
     const sizes = [200 * P + 5];
     const t = threadOf(makeStore(sizes, 1, true), sizes);
     t.get(0, 0, sizes[0]!);
     t.get(0, 0, sizes[0]!);
     expect(t.reads.length).toBeGreaterThan(0);
     expect(t.given()).toBe(t.reads.length);
-    const data = new Uint8Array(3 * P);
-    expect(giveBack(data)!.byteLength).toBe(3 * P);
-    expect(data.buffer.byteLength).toBe(0);
-    const old = new Uint8Array(P);
+  });
+
+  it('are freed at once, and an array of COUNTED_BYTES or more counts for them, where the browser can make it', () => {
+    const back = (bytes: number) => {
+      const data = new Uint8Array(bytes);
+      const counts = giveBack(data)?.byteLength;
+      expect(data.buffer.byteLength).toBe(0);
+      return counts;
+    };
+    // What the reads before left uncounted.
+    while (back(P) === undefined);
+    for (let given = P; given < COUNTED_BYTES; given += P) expect(back(P)).toBeUndefined();
+    expect(back(P)).toBe(COUNTED_BYTES);
+    expect(back(COUNTED_BYTES + 1)).toBe(COUNTED_BYTES + 1);
+    const old = new Uint8Array(COUNTED_BYTES);
     Object.defineProperty(old.buffer, 'transfer', { value: undefined });
     expect(giveBack(old)).toBeUndefined();
-    expect(old.byteLength).toBe(P);
+    expect(old.byteLength).toBe(COUNTED_BYTES);
+    // No memory for the array: the read has its bytes all the same.
+    const last = new Uint8Array(COUNTED_BYTES);
+    const made = globalThis.ArrayBuffer;
+    globalThis.ArrayBuffer = class {
+      constructor() {
+        throw new RangeError('Array buffer allocation failed');
+      }
+    } as unknown as ArrayBufferConstructor;
+    try {
+      expect(giveBack(last)).toBeUndefined();
+    } finally {
+      globalThis.ArrayBuffer = made;
+    }
+    expect(last.byteLength).toBe(0);
+    expect(back(P)).toBeUndefined();
   });
 });
 

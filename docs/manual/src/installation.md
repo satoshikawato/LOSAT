@@ -30,7 +30,7 @@ Requirements of the v0.3.0 downloads (for the WASI modules, see [Platforms and W
 | `losat` wheels | Same OS and library requirements as the three archive rows above; any Python 3 with `pip` 20.3 or later; no source distribution |
 | `pylosat` wheels | CPython 3.10 or later (not free-threaded); Linux (`x86_64`, `aarch64`): glibc 2.17 or later; macOS: 10.12 or later (`x86_64`), 11.0 or later (`arm64`); Windows 10 or Windows Server 2016, or later (`x64`; Python brings `VCRUNTIME140.dll`, so no separate redistributable is needed) |
 
-LOSAT's `x86_64` downloads run on every x86-64 CPU; faster code is chosen at run time where the CPU has it. If `losat` does not start or `pip install` fails, see [`losat` does not start](troubleshooting.md#losat-does-not-start), [`pip install losat` finds no matching version](troubleshooting.md#pip-install-losat-finds-no-matching-version), and [`pip install pylosat` fails](troubleshooting.md#pip-install-pylosat-fails).
+LOSAT's `x86_64` downloads run on every x86-64 CPU; faster code is chosen at run time where the CPU has it. If `losat` does not start or `pip install` fails, see [`losat` does not start](troubleshooting.md#losat-does-not-start), [`pip install losat` fails](troubleshooting.md#pip-install-losat-fails), and [`pip install pylosat` fails](troubleshooting.md#pip-install-pylosat-fails).
 
 ## Bioconda
 
@@ -54,12 +54,12 @@ losat --version
 
 ```bash
 pip install losat
-# or in an environment of its own on PATH:
+# or with pipx or uv tool:
 pipx install losat
 uv tool install losat
 ```
 
-Installs the `losat` command (`losat.exe` on Windows) on Linux (`x86_64`, `aarch64`), macOS (Intel, Apple silicon), and Windows (`x64`) without unpacking an archive or installing Rust; Bioconda has no Windows package. Each wheel puts the GitHub Releases executable, byte for byte, in the environment's `bin` (`Scripts` on Windows) folder and provides no Python module; for the Python library, install [`pylosat`](libraries/python.md) side by side.
+Installs the `losat` command (`losat.exe` on Windows) on Linux (`x86_64`, `aarch64`), macOS (Intel, Apple silicon), and Windows (`x64`) without unpacking an archive or installing Rust; Bioconda has no Windows package. Each wheel puts the GitHub Releases executable, byte for byte, in the environment's `bin` (`Scripts` on Windows) folder and provides no Python module; for the Python library, install [`pylosat`](libraries/python.md) side by side. `pipx` and `uv tool` keep `losat` in an environment of its own and put the command into a folder for commands (on `PATH` as `pipx` and `uv` set it up).
 
 For NCBI's program names, run `losat --install-shims` in the environment (with `pipx` or `uv tool`, pass a folder on `PATH`: `losat --install-shims DIR`); after an upgrade on Windows, run it again ([Install NCBI names](from-ncbi-blast.md#install-ncbi-names-losat---install-shims)). Check your version with `losat --version`.
 

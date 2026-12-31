@@ -26,7 +26,7 @@ Every search program accepts `-db` and `-query -`; all except `rpsblast` and `rp
 
 ## Where to get it
 
-Install `losat` from [Bioconda](https://anaconda.org/bioconda/losat) (Linux, macOS), [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux, macOS, Windows, WASI), or [crates.io](https://crates.io/crates/losat) via `cargo install --locked losat` ([Installation](installation.md)). The engine also ships as the [`losat` Rust crate](libraries/rust.md), [`pylosat`](https://pypi.org/project/pylosat/) on PyPI ([Python](libraries/python.md)), the repository-built [`losat` npm package](libraries/webassembly.md), and the [LOSAT Web](web.md) browser preview ([Using LOSAT as a library](library.md)).
+Install `losat` from [Bioconda](https://anaconda.org/bioconda/losat) (Linux, macOS), [PyPI](https://pypi.org/project/losat/) via `pip install losat` (Linux, macOS, Windows), [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux, macOS, Windows, WASI), or [crates.io](https://crates.io/crates/losat) via `cargo install --locked losat` ([Installation](installation.md)). The engine also ships as the [`losat` Rust crate](libraries/rust.md), [`pylosat`](https://pypi.org/project/pylosat/) on PyPI ([Python](libraries/python.md)), the repository-built [`losat` npm package](libraries/webassembly.md), and the [LOSAT Web](web.md) browser preview ([Using LOSAT as a library](library.md)).
 
 ## What is not in v0.2.0
 

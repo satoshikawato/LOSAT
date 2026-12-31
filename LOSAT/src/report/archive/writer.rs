@@ -278,7 +278,8 @@ pub(crate) trait RequestSource {
     fn queries(&self) -> QueryList;
     /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list). A value
     /// that nests to any depth (one read from a file) is written by the writer that calls
-    /// `hand_on`, the request's `flush`, inside it (`asn_types::write::ValueWriter::write`).
+    /// `hand_on`, the request's `flush`, inside it (`asn_types::write::ValueWriter::write`), and
+    /// so is a long `Seq-data` (`encoder::write_octets`).
     fn write_query<E: Encoder>(
         &self,
         enc: &mut E,
@@ -696,8 +697,9 @@ impl RequestSource for BatchRequest<'_> {
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
 /// A value of a file as read (a query or subject Bioseq, a Seq-loc, the PSSM), written by the
 /// one writer of blast_formatter's Seq-aligns too, which calls `hand_on` (the request's `flush`)
-/// before a step once the encoder holds `FLUSH_BYTES`: a value nested to any depth is handed on
-/// while it is written, not held whole.
+/// before a step, and between the parts of an OCTET STRING, once the encoder holds `FLUSH_BYTES`:
+/// a value nested to any depth or with a long `Seq-data` is handed on while it is written, not
+/// held whole.
 pub(crate) fn write_read<E: Encoder>(enc: &mut E, value: V<'_>, hand_on: &mut dyn FnMut(&mut E)) {
     ValueWriter::new().write(enc, value.ty, value.value, FLUSH_BYTES, hand_on);
 }

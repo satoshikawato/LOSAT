@@ -86,7 +86,8 @@ impl<'a> ValueWriter<'a> {
     /// last `hand_on`, and at least twice what it kept (the caller hands the encoder's final bytes
     /// on: `Encoder::flush_to`). Each element of a list is a step, a number or a text too, and so is
     /// each step of the value of a delayed member that is read before it is written
-    /// (`update_member`). Where the encoder has an error at such a step (`Encoder::error`: the
+    /// (`update_member`); the same test is made between the parts of an OCTET STRING
+    /// (`write_leaf`). Where the encoder has an error at such a step (`Encoder::error`: the
     /// document is not written past it), the steps stop there and the value is left unfinished:
     /// false (else true), and a caller writing more values stops too.
     ///

@@ -363,16 +363,17 @@ pub(crate) fn x_frame_par() -> bool {
 /// The frames `generate_frames` makes of the `len` letters that `fill` writes (`fill(from, out)`
 /// writes the letters `[from, from + out.len())`, for any range, on any thread, in any order):
 /// EXPERIMENT (LOSAT_X_TBXFRAMEPAR, on unless it is `0`) made window by window on the threads of
-/// `pool`, the run's search pool (`x_frames_on_pool`); with the switch at `0`, in the one pass of
-/// `x_generate_frames_in_windows` on this thread.
+/// `pool`, the run's search pool (`x_frames_on_pool`, in the memory of `kept`); with the switch at
+/// `0`, in the one pass of `x_generate_frames_in_windows` on this thread.
 pub(crate) fn x_subject_frames(
     len: usize,
     fill: &(dyn Fn(usize, &mut [u8]) + Sync),
     table: &GeneticCode,
     pool: &SearchPool<'_>,
+    kept: &mut Vec<OwnedFrame>,
 ) -> Vec<OwnedFrame> {
     if x_frame_par() {
-        x_frames_on_pool(len, X_FRAME_WINDOW, fill, table, pool)
+        x_frames_on_pool(len, X_FRAME_WINDOW, fill, table, pool, kept)
     } else {
         x_generate_frames_in_windows(len, &mut |from, out| fill(from, out), table)
     }
@@ -413,18 +414,20 @@ impl XWindowLetters for XStoredBases<'_> {
 // NCBI translates the 2-bit subject of the preliminary stage from its compressed bytes.
 /// The frames `generate_frames` makes of the bases of `view` (`PackedRef::bases_into`):
 /// `x_subject_frames` of a subject held as 2-bit codes. EXPERIMENT (LOSAT_X_TBXPACKXLATE, on unless
-/// it is `0`): the windows are translated from its bytes, without their letters.
+/// it is `0`): the windows are translated from its bytes, without their letters. `kept` is as for
+/// `x_frames_on_pool`.
 pub(crate) fn x_stored_frames(
     view: PackedRef<'_>,
     table: &GeneticCode,
     pool: &SearchPool<'_>,
+    kept: &mut Vec<OwnedFrame>,
 ) -> Vec<OwnedFrame> {
     if x_frame_par() {
         let bases = XStoredBases {
             view,
             direct: x_pack_xlate(),
         };
-        x_frames_on_pool(view.len(), X_FRAME_WINDOW, &bases, table, pool)
+        x_frames_on_pool(view.len(), X_FRAME_WINDOW, &bases, table, pool, kept)
     } else {
         x_generate_frames_in_windows(
             view.len(),
@@ -575,34 +578,53 @@ impl<F: Fn(usize, &mut [u8]) + Sync + ?Sized> XWindowLetters for F {
 /// is then a multiple of 12, so that each starts at the first base of a byte and at class 0). The
 /// frames are those of `x_generate_frames_in_windows` (the same residues at the same
 /// indices, the same lengths and sentinels), whichever thread translates which window and in which
-/// order: one form for every subject, at every thread count.
+/// order: one form for every subject, at every thread count. The frames are made in the memory of
+/// `kept`, frames that a thread keeps from an earlier subject (`x_keep_frames`; none at first).
 pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
     len: usize,
     window: usize,
     window_letters: &L,
     table: &GeneticCode,
     pool: &SearchPool<'_>,
+    kept: &mut Vec<OwnedFrame>,
 ) -> Vec<OwnedFrame> {
     assert!(window > 0, "a window holds codon starts");
-    let frame_of = |frame: i8, i: usize| {
+    // The frames of one strand: 3, or one per codon start of a subject shorter than 5 bases.
+    let strand = len.saturating_sub(2).min(3);
+    let mut frames = std::mem::take(kept);
+    frames.resize_with(2 * strand, || OwnedFrame {
+        frame: 0,
+        aa_seq: Vec::new(),
+        aa_seq_nomask: None,
+        aa_len: 0,
+        orig_len: 0,
+        seg_masks: Vec::new(),
+    });
+    for (at, frame) in frames.iter_mut().enumerate() {
+        let i = at % strand;
+        let number = i as i8 + 1;
         let aa_len = (len - i) / 3;
-        OwnedFrame {
-            frame,
-            aa_seq: vec![SENTINEL_BYTE; aa_len + 2],
+        let mut aa_seq = std::mem::take(&mut frame.aa_seq);
+        if aa_seq.capacity() < aa_len + 2 {
+            // A frame of 1 MiB or more is mapped, and lent by the pool of mapped buffers: the
+            // subjects of a genome differ in length, so the room that the frames of one left in
+            // glibc's heap was too short for the next one's and stayed resident beside them.
+            aa_seq = crate::utils::x_mapped::X_BYTES.x_zeros_or_lent(aa_len + 2);
+        }
+        // What an earlier subject left in the memory stays: the windows write every residue.
+        aa_seq.resize(aa_len + 2, SENTINEL_BYTE);
+        aa_seq[0] = SENTINEL_BYTE;
+        aa_seq[aa_len + 1] = SENTINEL_BYTE;
+        *frame = OwnedFrame {
+            frame: if at < strand { number } else { -number },
+            aa_seq,
             aa_seq_nomask: None,
             aa_len,
             orig_len: len,
             seg_masks: Vec::new(),
-        }
-    };
-    let mut forward: Vec<OwnedFrame> = (0..3)
-        .filter(|i| i + 3 <= len)
-        .map(|i| frame_of(i as i8 + 1, i))
-        .collect();
-    let mut reverse: Vec<OwnedFrame> = (0..3)
-        .filter(|i| i + 3 <= len)
-        .map(|i| frame_of(-(i as i8 + 1), i))
-        .collect();
+        };
+    }
+    let (forward, reverse) = frames.split_at_mut(strand);
     // The codon starts are 0..starts; the windows split them. A record allocates nothing for it.
     let starts = len.saturating_sub(2);
     {
@@ -682,8 +704,30 @@ pub(crate) fn x_frames_on_pool<L: XWindowLetters + ?Sized>(
         }
         x_each_on_pool(pool, starts.div_ceil(window), &run);
     }
-    forward.append(&mut reverse);
-    forward
+    frames
+}
+
+/// Leaves the memory of `frames`, which nothing reads any more, in `kept` for the thread's next
+/// subject (`x_frames_on_pool`). Of frames that together have 1 MiB or more, each one of that size
+/// goes to the pool of mapped buffers (64-bit glibc), and the others are freed.
+pub(crate) fn x_keep_frames(kept: &mut Vec<OwnedFrame>, mut frames: Vec<OwnedFrame>) {
+    let bytes: usize = frames.iter().map(|frame| frame.aa_seq.capacity()).sum();
+    if bytes > 0 && bytes < crate::utils::x_mapped::X_MAPPED_FROM {
+        *kept = frames;
+        return;
+    }
+    for frame in &mut frames {
+        crate::utils::x_mapped::X_BYTES.give(&mut frame.aa_seq);
+    }
+}
+
+/// Frees `frames`, of which the pool of mapped buffers may have lent some.
+pub(crate) fn x_free_frames(frames: Vec<OwnedFrame>) {
+    for frame in &frames {
+        if crate::utils::x_mapped::x_is_mapped(frame.aa_seq.capacity()) {
+            crate::utils::x_mapped::X_BYTES.x_disown(&frame.aa_seq);
+        }
+    }
 }
 
 // No NCBI counterpart for the attribute: on wasm32 (LOSAT Web) the codons of one class in one

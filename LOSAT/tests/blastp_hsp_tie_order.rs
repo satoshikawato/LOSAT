@@ -13,8 +13,9 @@
 //! score" -evalue 0.001 -query q.fa -subject s.fa`).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
+
+use crate::support::{losat, LosatCommand};
 
 const OUTFMT: &str = "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore score";
 
@@ -90,38 +91,17 @@ fn inputs() -> &'static (PathBuf, PathBuf) {
     })
 }
 
-/// One BLASTP run of the inputs with no `LOSAT_*` variables except `LOSAT_BLASTX_WORKER_LOG`:
-/// a build with the worker probe (`--all-features`) writes to that file as soon as a pool
-/// starts, so the caller's value is kept, or a file of the tests is named.
+/// One BLASTP run of the inputs.
 fn blastp(threads: usize) -> String {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
     let (query, subject) = inputs();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os(WORKER_LOG).is_none() {
-        command.env(WORKER_LOG, query.with_file_name("worker.log"));
-    }
-    let output = command
+    let run = losat()
         .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(["-outfmt", OUTFMT, "-evalue", "0.001"])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("UTF-8 report")
+        .threads(threads)
+        .ok();
+    String::from_utf8(run.stdout).expect("UTF-8 report")
 }
 
 #[test]

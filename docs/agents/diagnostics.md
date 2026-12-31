@@ -817,11 +817,14 @@ What runs per target:
   the full backbone, which keep NCBI's loop as on wasm32 (`LOSAT_X_TBXSCANBYTE`);
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
+  long query groups of tblastx are scanned in slices, as on x86_64 but by a bound of its own (`LOSAT_X_TBXQSLICE`; never on
+  wasm32);
   everything else as on wasm32.
 - Any other target: no vector X-drop DP is compiled (the scalar port runs), the codons of packed subjects come eight at a
   time from one word, the Newton lanes stay four wide, and the scan on presence bytes runs its plain loops, for sparse
   tables only (big-endian aarch64 too); there is no cache hint, and the megablast lookup fill runs in batches as on
-  wasm32 (neither holds for big-endian aarch64, which has both as aarch64 does); otherwise as on aarch64.
+  wasm32 (neither holds for big-endian aarch64, which has both as aarch64 does); no slices of long tblastx queries
+  (again but for big-endian aarch64); otherwise as on aarch64.
 - One thread (`-num_threads 1`, a build without the `parallel` feature, wasm32 without
   `wasm-threads`): the scheduling switches (`AHEAD`, `GREEDYSPEC`, `PAIRPAR` for
   blastn/megablast, `BXPAR`,
@@ -8346,7 +8349,7 @@ Scheduling (each value computed by one thread with the original function; order 
   seven), and, in a batch whose first guard fails
   (`LOSAT_X_TBXBAND`), wherever the subject chunk is longer than the reference table has cells, so
   that `LOSAT_X_TBXBAND`'s memory rule (`x_band_fits`) no longer keeps such batches on the reference
-  frame loop. Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
+  frame loop (until 2026-12-31 one whose groups `LOSAT_X_TBXQSLICE` cut still went there; such a batch is no longer cut). Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
   module doc): two raw diagonals that share a masked cell lie at least P minus the group's extent,
   at least the window, apart along the subject, so the first hit of the later one leaves the cell as
   it leaves a fresh cell. A batch whose groups `LOSAT_X_TBXQSLICE`'s rule cuts keeps unmasked tables
@@ -8633,7 +8636,8 @@ Scheduling (each value computed by one thread with the original function; order 
   every case (branch `exp/a5-lanes-kernel`; v4-A DESIGN_A5 §4.2).
   Linux arm64 runners (2026-12-31, one core, wall against dev 0c0bd23bd4, with the hint of `LOSAT_X_TBXPREFETCH`; in
   brackets the same with this switch at `0`): 0.9 Mb of Sakai x AP027133 x0.74-0.76 (x0.81-0.82) on Neoverse N2 and
-  x0.93-0.94 (x0.98) on V3; 3.6 Mb of Sakai x 40 kb of AP027133 x0.83-0.85 (x0.89-0.93) on N2.
+  x0.93-0.94 (x0.98) on V3; 3.6 Mb of Sakai x 40 kb of AP027133 x0.83-0.85 (x0.89-0.93) on N2, measured before
+  `LOSAT_X_TBXQSLICE` cut that query's groups on aarch64.
 - `LOSAT_X_TBXQSLICE=1` (TBLASTX, speed; a value switch, in the strict set from the pull request that
   added it, 2026-10-19; x86-64, and aarch64 with a bound of its own; `=0` turns it off) the unit scan of the unit path
   (`tblastx/x_tbx_qslice.rs`, rule and exactness argument in its header) cuts a long query group into
@@ -8649,8 +8653,11 @@ Scheduling (each value computed by one thread with the original function; order 
   span is longer and its span times the search's threads reaches 6 Mi letters (24 MiB of tables at
   once; for one query, a frame of 1.5 Mi letters at 4 threads, 768 Ki at 8, 384 Ki at 16); below that
   the whole group's scan (with `LOSAT_X_TBXPREFETCH` where the table is large) is as fast or faster.
-  On aarch64 a group is cut into the same slices where its span reaches 640 Ki letters (one query of about
-  2 Mb), whatever the threads; on other targets never.
+  On aarch64 (2026-12-31) a group is cut into the same slices where its span reaches 640 Ki letters (one query of about
+  2 Mb), whatever the threads; on other targets never. On both, since 2026-12-31, a batch whose units need masked
+  tables (`LOSAT_X_TBXUNITMASK`: `LOSAT_X_TBXBAND`'s batches with a subject chunk longer than the reference table, such as
+  a 2 Mb query against one sequence of more than 12.6 Mb) is not cut: the slices cannot use such tables, and a cut
+  batch went to the reference frame loop, one thread a subject.
   `=N` (2 to 2^30) cuts every group of more than N letters into slices of at most N, whatever the
   threads (tuning and tests); at most 64 slices a group. A batch with no cut group runs `scan_unit`,
   whose machine code is the one before the switch (the binary before it, the default and `=0` run the
@@ -8673,6 +8680,11 @@ Scheduling (each value computed by one thread with the original function; order 
   a node with other runs). Max RSS of Sakai x MG1655 at 8 threads: +51 MB on one node, +262 MB on the
   other (2.0 -> 2.26 GB), equal with `MALLOC_ARENA_MAX=1` (1956 vs 1948 MB): glibc's per-thread arenas
   keep what the units free, and the peak lies in the stage after the scan.
+  On Linux arm64 runners (2026-12-31, wall against dev 658aeb42f8, one and four threads, every report identical): Sakai
+  x 300 kb of EDL933 x0.80-0.86 and x0.73-0.81 on Neoverse N2, x0.78 and x0.80 on V3; its first 2.1 Mb x0.87-0.91 on N2
+  and x0.92-0.94 on V3; max RSS +4-5 %. Below the bound the slices are not worth it: 0.9 Mb x0.92-0.99 on N2 but
+  x1.02-1.04 on V3. Slices of 64 Ki letters are faster on N2 (Sakai x0.67-0.79), but on V3 they lose 3-12 % at 0.7 and
+  0.9 Mb, with max RSS +7-13 %; slices of 32 Ki are slower on V3 throughout.
 - PAIRLUT (graduated 2026-10-22; no variable, no `LOSAT_X_PAIRLUTSHADOW`; class conditional, the name
   stays in `GRADUATED` for the reach table; it was in the strict set) TBLASTX: the lookup tables of
   the unit path, one per context group, built directly from the query instead of being filtered out

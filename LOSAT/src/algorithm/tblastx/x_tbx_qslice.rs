@@ -66,6 +66,11 @@
 //!   suits one core; frames of 0.3 M letters gained on N2 and lost 2-4 % on V3.
 //! - other targets (WebAssembly): not measured, never cut.
 //!
+//! No batch is cut whose units may need a masked table (LOSAT_X_TBXUNITMASK), which the slices cannot
+//! use: a batch that the first guard rejects with a subject chunk longer than the reference table
+//! (`x_unmasked_fits`; a 2 Mb query against one sequence of more than 12.6 Mb) keeps its groups and
+//! their masked tables.
+//!
 //! `=N` (2 to `X_QSLICE_MAX_LETTERS`) cuts, on x86-64 and aarch64, every group of more
 //! than N letters into slices of at most N, whatever the threads (tuning and tests; with at most
 //! `X_QSLICE_MAX_SLICES` slices a group, wider where N is small). A group is cut into the fewest
@@ -194,7 +199,8 @@ pub(super) const fn x_slices_fit(word_length: usize) -> bool {
 
 // No NCBI counterpart: the rule of the switch for one batch (module doc). The groups are those of
 // `group_starts`; group g holds the query offsets from its first context's `frame_base` to the
-// next group's (the last group: to the end of its last context). `threads` are the search pool's.
+// next group's (the last group: to the end of its last context). `threads` are the search pool's;
+// `unmasked`: the units may keep unmasked tables (`x_unmasked_fits`), else nothing is cut.
 /// For each group, the first query offset of each of its slices (the group's own first offset
 /// first), or None when no group is cut: the switch is off, a probe runs, or no group passes the
 /// rule.
@@ -202,13 +208,13 @@ pub(super) fn partition(
     contexts: &[QueryContext],
     starts: &[usize],
     threads: usize,
+    unmasked: bool,
 ) -> Option<Vec<Vec<i32>>> {
     let rule = slice_rule()?;
     if x_unit_probe::mode() != 0 {
         return None;
     }
-    let min_len = rule.min_len(threads);
-    let parts = x_partition(&x_group_spans(contexts, starts), rule.letters, min_len);
+    let parts = x_cuts(rule, contexts, starts, threads, unmasked);
     crate::utils::xreach::x_reach!("LOSAT_X_TBXQSLICE", parts.is_some());
     parts
 }
@@ -218,12 +224,29 @@ pub(super) fn partition(
 // (x_pair_par.rs module doc), whose choices must not change with them.
 /// Whether the switch's rule cuts a group of `contexts` (first contexts `starts`) at `threads`
 /// threads, whatever the diagnostics switches say.
-pub(super) fn rule_cuts(contexts: &[QueryContext], starts: &[usize], threads: usize) -> bool {
-    let Some(rule) = slice_rule() else {
-        return false;
-    };
-    let min_len = rule.min_len(threads);
-    x_partition(&x_group_spans(contexts, starts), rule.letters, min_len).is_some()
+pub(super) fn rule_cuts(
+    contexts: &[QueryContext],
+    starts: &[usize],
+    threads: usize,
+    unmasked: bool,
+) -> bool {
+    slice_rule().is_some_and(|rule| x_cuts(rule, contexts, starts, threads, unmasked).is_some())
+}
+
+// No NCBI counterpart: the rule for one batch (module doc), the one statement of `partition` and
+// `rule_cuts`.
+/// The slices `rule` cuts a batch's groups into, or None when it cuts no group.
+fn x_cuts(
+    rule: XSliceRule,
+    contexts: &[QueryContext],
+    starts: &[usize],
+    threads: usize,
+    unmasked: bool,
+) -> Option<Vec<Vec<i32>>> {
+    let spans = x_group_spans(contexts, starts);
+    unmasked
+        .then(|| x_partition(&spans, rule.letters, rule.min_len(threads)))
+        .flatten()
 }
 
 // No NCBI counterpart: the rule's input (module doc).

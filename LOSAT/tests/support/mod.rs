@@ -5,7 +5,8 @@
 //! it tests and nothing else. The temporary directories (`temp`), the reach files (`reach`) and
 //! the `run_local` harness (`run_local`) are the older shared modules under one name;
 //! `manifest` holds the rows of `tests/db_search_manifest/`, `nucl` the nucleotide inputs that
-//! several files search, `dbcmd` the runs of `blastdbcmd`, `rps` the profile databases.
+//! several files search, `dbcmd` the runs of `blastdbcmd`, `dbfiles` the tables and the files of the
+//! database tools, `rps` the profile databases.
 #![allow(
     dead_code,
     unused_imports,
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 pub mod dbcmd;
+pub mod dbfiles;
 pub mod manifest;
 pub mod nucl;
 #[path = "../reach_support/mod.rs"]
@@ -27,6 +29,8 @@ pub mod rps;
 pub mod run_local;
 #[path = "../temp_support/mod.rs"]
 pub mod temp;
+#[cfg(unix)]
+pub mod unreadable;
 
 pub use reach::Reach;
 pub use temp::{scratch, unique_dir, TempFile, TempPath};

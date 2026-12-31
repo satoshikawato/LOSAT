@@ -20,11 +20,11 @@
 #![cfg(unix)]
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::temp::empty_home;
+use crate::support::{fixture, scratch, test_file};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -39,7 +39,7 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/unit/ncbi_syntax_cases.tsv.gz");
+    let path = test_file("unit/ncbi_syntax_cases.tsv.gz");
     let mut text = String::new();
     flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
         .read_to_string(&mut text)
@@ -86,18 +86,8 @@ fn frozen(program: &str, extension: &str) -> Vec<u8> {
 
 /// NCBI's frozen text of `program` (`<program>.<extension>`), as NCBI's program wrote it.
 fn frozen_ncbi(program: &str, extension: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/syntax_logfile")
-        .join(format!("{program}.{extension}"));
+    let path = fixture("syntax_logfile").join(format!("{program}.{extension}"));
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-}
-
-/// A folder of the case `name` alone, empty.
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("losat-syntax-cli-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 /// `losat <program> <words>` in `dir`, in an environment of NCBI's probes (`env -i PATH HOME`).
@@ -133,7 +123,7 @@ fn an_argument_error_with_a_logfile_is_ncbis_on_the_standard_error_and_in_the_fi
     assert_eq!(logged.len(), 98);
     let mut failures = Vec::new();
     for case in logged {
-        let dir = folder(&case.name);
+        let dir = scratch(&format!("losat-syntax-cli-{}", case.name));
         let output = run_in(&dir, case);
         let log = std::fs::read(dir.join("log")).unwrap_or_default();
         let want_log = losat::wording::losat_text(&posts(&case.posts)).into_owned();
@@ -165,7 +155,6 @@ fn an_argument_error_with_a_logfile_is_ncbis_on_the_standard_error_and_in_the_fi
                 shown(&log),
             ));
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -177,7 +166,7 @@ fn a_version_word_prints_ncbis_version_text_in_losats_words() {
     assert_eq!(versions.len(), 138);
     let mut failures = Vec::new();
     for case in versions {
-        let dir = folder(&case.name);
+        let dir = scratch(&format!("losat-syntax-cli-{}", case.name));
         let output = run_in(&dir, case);
         let text = shown(&output.stdout);
         let ncbi = shown(&frozen(&case.program, "version"));
@@ -217,7 +206,6 @@ fn a_version_word_prints_ncbis_version_text_in_losats_words() {
                 shown(&output.stderr),
             ));
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

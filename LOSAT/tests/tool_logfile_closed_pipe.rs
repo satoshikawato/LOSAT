@@ -35,13 +35,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::closed_pipe::closed_pipe;
 use crate::lmdb_pages::{is_lmdb, lmdb_pages_check};
 
-mod temp_support;
-use temp_support::{empty_home, unique_dir, SYSTEM_WIDE_REGISTRY};
+use crate::support::dbfiles::fnv1a64;
+use crate::support::temp::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::{crate_dir, losat, scratch};
 
 /// Which stream `-logfile` names, the one that is the closed pipe.
 #[derive(Clone, Copy, Debug)]
@@ -907,15 +908,8 @@ const CASES: &[Case] = &[
     },
 ];
 
-/// FNV-1a 64 of `bytes`.
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(EMPTY, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
-
 fn tests_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
+    crate_dir().join("tests")
 }
 
 /// Copies the directory `from` to `to`, symbolic links as links.
@@ -977,7 +971,7 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
             }
         );
         let (status, kept_want, files) = dropped.unwrap_or((case.status, &case.kept, case.files));
-        let home = unique_dir(&format!("losat_logpipe_{index}"));
+        let home = scratch(&format!("losat_logpipe_{index}"));
         let mut run_dir = home.to_path_buf();
         let dir = match case.place {
             Place::Fixtures(name) => tests.join(name),
@@ -1001,7 +995,7 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
             }
         };
         let before = left(&dir);
-        let mut run = Command::new(env!("CARGO_BIN_EXE_losat"));
+        let mut run = losat();
         run.current_dir(&dir);
         empty_home(&mut run, home.path());
         run.arg(case.program)
@@ -1014,9 +1008,7 @@ fn a_text_on_a_closed_log_or_standard_error_ends_the_tool_where_ncbis_ends() {
             .env("NCBI_CONFIG_PATH", home.path())
             .env("LC_ALL", "C")
             .env("TZ", "UTC")
-            .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
-            .env_remove("BLASTDB")
-            .env_remove("BLAST_USAGE_REPORT")
+            .env_remove("LOSAT_BLASTX_WORKER_LOG")
             .stdin(Stdio::null());
         for (variable, value) in case.variables {
             run.env(variable, value);

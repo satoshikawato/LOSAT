@@ -25,10 +25,12 @@ use crate::ncbi_windows_paths::{
     alias_list_path_on_windows, mapped_file_paths_on_platform, ncbi_paths_on_windows,
     text_file_as_on_linux_or_marked,
 };
+use crate::support::dbfiles::{digest_row, files_below, fnv1a64, in_dir, table_lines};
+use crate::support::{clean, copy_tree, losat, scratch, test_file, TestDir};
 
 /// `tests/makembindex`.
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/makembindex")
+    test_file("makembindex")
 }
 
 /// One row of the table.
@@ -46,13 +48,9 @@ struct Case {
 
 /// The rows of the table.
 fn cases() -> Vec<Case> {
-    let table = fs::read_to_string(fixtures().join("cases.tsv")).unwrap();
     let mut cases = Vec::new();
-    for line in table.lines() {
-        if line.starts_with('#') || line.is_empty() {
-            continue;
-        }
-        let (name, arguments) = line.split_once('\t').unwrap_or((line, ""));
+    for line in table_lines(&fixtures().join("cases.tsv")) {
+        let (name, arguments) = line.split_once('\t').unwrap_or((&line, ""));
         let (mut words, stdin) = shell_words(arguments);
         let variables = take_variables(&mut words);
         cases.push(Case {
@@ -154,24 +152,9 @@ fn spill() -> &'static Path {
     })
 }
 
-/// FNV-1a 64 of `bytes` (also the digest of `gi_mask_read`'s `.files`).
-pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
-
-/// A command of `binary` with no LOSAT, NCBI or BLAST variable, run in `dir`.
-fn command(binary: &Path, dir: &Path) -> Command {
-    let mut command = Command::new(binary);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
-    command.env("NCBI_CONFIG_PATH", dir).current_dir(dir);
-    command
+/// `losat` run in `dir` ([`in_dir`]).
+fn command(dir: &Path) -> Command {
+    in_dir(losat(), dir)
 }
 
 /// The directory that holds `gen/`, made once: the FASTA files, then LOSAT's databases of them
@@ -186,7 +169,6 @@ fn generated() -> &'static Path {
         let (big, many) = generated_fasta();
         fs::write(root.join("gen/big.fa"), big).unwrap();
         fs::write(root.join("gen/many.fa"), many).unwrap();
-        let losat = Path::new(env!("CARGO_BIN_EXE_losat"));
         for words in [
             &[
                 "makeblastdb",
@@ -233,7 +215,7 @@ fn generated() -> &'static Path {
                 "gen/mbigdb/big",
             ],
         ] {
-            let output = command(losat, &root)
+            let output = command(&root)
                 .args(words)
                 .stdin(Stdio::null())
                 .output()
@@ -244,55 +226,13 @@ fn generated() -> &'static Path {
     })
 }
 
-/// Copies the files of `from` into `to`, directories too.
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-/// The files below `dir`, as `/`-separated paths relative to it.
-fn files_below(dir: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(at) = stack.pop() {
-        for entry in fs::read_dir(&at).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else {
-                let relative = path.strip_prefix(dir).unwrap();
-                let parts: Vec<String> = relative
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                    .collect();
-                found.push(parts.join("/"));
-            }
-        }
-    }
-    found.sort();
-    found
-}
-
 /// What a run gave: stdout, stderr, exit status, and the files it made (`path\tsize\tdigest`).
 type Run = (Vec<u8>, Vec<u8>, i32, String);
 
 /// The run of `binary makembindex` for `case` in a fresh copy of the inputs (`tag` names the
-/// copy); the directory, removed after the run unless `keep`.
-fn run(binary: &Path, case: &Case, tag: &str) -> (Run, PathBuf) {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "makembindex-{tag}-{}-{}",
-        case.name,
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+/// copy); the directory, removed when it is dropped.
+fn run(binary: &Path, case: &Case, tag: &str) -> (Run, TestDir) {
+    let dir = TestDir::new(&format!("makembindex-{tag}-{}", case.name));
     copy_tree(&fixtures().join("in"), &dir);
     if case.generated {
         copy_tree(&generated().join("gen"), &dir.join("gen"));
@@ -305,7 +245,9 @@ fn run(binary: &Path, case: &Case, tag: &str) -> (Run, PathBuf) {
         Some(file) => Stdio::from(fs::File::open(dir.join(file)).unwrap()),
         None => Stdio::null(),
     };
-    let output = command(binary, &dir)
+    let mut program = Command::new(binary);
+    clean(&mut program);
+    let output = in_dir(program, &dir)
         .envs(case.variables.iter().map(|(name, value)| (name, value)))
         .arg("makembindex")
         .args(&case.words)
@@ -318,11 +260,7 @@ fn run(binary: &Path, case: &Case, tag: &str) -> (Run, PathBuf) {
             continue;
         }
         let bytes = as_on_linux(&path, fs::read(dir.join(&path)).unwrap(), case);
-        files.push_str(&format!(
-            "{path}\t{}\t{:016x}\n",
-            bytes.len(),
-            fnv1a64(&bytes)
-        ));
+        files.push_str(&digest_row(&path, &bytes));
     }
     let run = (
         output.stdout,
@@ -437,8 +375,8 @@ fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
                 want.3,
             );
             differ.push(case.name.clone());
-        } else {
-            let _ = fs::remove_dir_all(&dir);
+            // The directory of a row that differs stays to be looked at.
+            std::mem::forget(dir);
         }
     }
     differ
@@ -465,19 +403,15 @@ fn makembindex_through_the_library_gives_the_command_line_s_bytes() {
 /// -nmer 8` on `GAP_MODIFIER_FASTA`, local oracle, 2026-12-05: `idx.00.idx` of 262,327 bytes).
 #[test]
 fn makembindex_keeps_the_gap_modifier_a_warning_quotes() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("makembindex-gap-modifiers-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("makembindex-gap-modifiers");
     fs::write(dir.join("g.fa"), GAP_MODIFIER_FASTA).unwrap();
-    let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+    let output = command(&dir)
         .args(["makembindex", "-iformat", "fasta", "-input", "g.fa"])
         .args(["-old_style_index", "true", "-output", "idx", "-nmer", "8"])
         .stdin(Stdio::null())
         .output()
         .unwrap();
     let index = fs::read(dir.join("idx.00.idx")).unwrap();
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stdout.is_empty());
     let ncbi = format!(
@@ -522,9 +456,7 @@ fn the_generated_inputs_are_the_freeze_s() {
 // application prefix. The index is made.
 #[test]
 fn a_damaged_taxonomy_databases_text_is_a_post() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("makembindex-damaged-taxdb-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = scratch("makembindex-damaged-taxdb");
     copy_tree(&fixtures().join("in"), &dir);
     let index = dir.join("taxt5/taxdb.bti");
     let sound = fs::read(&index).unwrap();
@@ -547,7 +479,7 @@ fn a_damaged_taxonomy_databases_text_is_a_post() {
         ),
     ] {
         fs::write(&index, bytes).unwrap();
-        let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+        let output = command(&dir)
             .env("BLASTDB", "taxt5")
             .args(["makembindex", "-input", "ttdb/tt", "-idmap", "true"])
             .args(["-nmer", "8"])
@@ -566,5 +498,4 @@ fn a_damaged_taxonomy_databases_text_is_a_post() {
             "{stderr}"
         );
     }
-    fs::remove_dir_all(&dir).unwrap();
 }

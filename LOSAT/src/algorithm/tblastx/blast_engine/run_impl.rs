@@ -4113,7 +4113,7 @@ fn run_in_pool(
     // The loop's result of the batch of queries `start..end`: the search above, or with
     // LOSAT_X_TBXPIPE the pipe's (`XPipe::take`).
     let batch_loop = |take: &mut dyn FnMut(std::ops::Range<usize>) -> Result<TblastxBatch>| {
-        let result = run_batch_loop(
+        run_batch_loop(
             &args,
             query_runs,
             reading,
@@ -4125,10 +4125,7 @@ fn run_in_pool(
             stream,
             take,
             &search_records,
-        );
-        // No NCBI counterpart: the lists of final HSPs that the batches lent each other.
-        X_HIT_LISTS.x_clear_idle();
-        result
+        )
     };
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     if let Some(plan) = x_plan {
@@ -4139,13 +4136,18 @@ fn run_in_pool(
                 let _closer = pipe.closer();
                 batch_loop(&mut |range| pipe.take(scope, range))
             });
+            // No NCBI counterpart: the lists of final HSPs that the batches lent each other (here
+            // once the scope has ended the batches that the pipe started early).
+            X_HIT_LISTS.x_clear_idle();
             for line in pipe.lines() {
                 crate::report::ostream::diag_line!("{line}");
             }
             return result;
         }
     }
-    batch_loop(&mut |range| search(range, None))
+    let result = batch_loop(&mut |range| search(range, None));
+    X_HIT_LISTS.x_clear_idle();
+    result
 }
 
 // EXPERIMENT (LOSAT_X_TBXPIPE): whether the pipe may run in this search (tblastx/x_batch_pipe.rs,

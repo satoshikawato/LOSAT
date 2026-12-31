@@ -155,7 +155,10 @@ where
         x_link_sort::sort_indices(&mut indices, original, compare, site);
     }
     apply_permutation_in_place(hits, &mut indices);
-    X_INDICES.give(&mut indices);
+    // No NCBI counterpart: the sort's arrays go back to the system (it lends them its scratch).
+    if X_INDICES.give(&mut indices) {
+        X_INDICES.x_clear_idle();
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1080-1082
@@ -497,12 +500,9 @@ where
     sort_in_place(&mut hits, compare, x_link_sort::Site::First(allow_parallel));
     lap.lap(LinkStage::Sort);
     // No NCBI counterpart: the arrays that the calling thread's steps lend each other go back to the
-    // system after the sort, the groups and the replay. A list whose arrays are all below
-    // `X_MAPPED_FROM` (a group's block takes under 256 bytes per HSP) asks nothing.
+    // system after the sort (`sort_in_place`), the groups and the replay. A list whose arrays are all
+    // below `X_MAPPED_FROM` (a group's block takes under 256 bytes per HSP) asks nothing.
     let mapped = x_is_mapped(hits.len().saturating_mul(256));
-    if mapped {
-        X_INDICES.x_clear_idle();
-    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:522-531
     // The groups linked as disjoint sub-slices of the one sorted list, with no cut and no second

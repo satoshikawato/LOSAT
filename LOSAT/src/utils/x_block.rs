@@ -3,11 +3,11 @@
 //! No NCBI counterpart: it chooses only where LOSAT's arrays lie and when their memory is freed; no
 //! value NCBI computes changes.
 
-use super::x_mapped::{x_link_idle_bytes, XPool};
+use super::x_mapped::{x_pool_idle_bytes, XPool};
 
 /// No NCBI counterpart: the mapped blocks that are done, for the next block of any thread
 /// (`x_free_idle_blocks` frees them).
-static X_BLOCKS: XPool<u128> = XPool::new(x_link_idle_bytes);
+static X_BLOCKS: XPool<u128> = XPool::new(x_pool_idle_bytes);
 
 /// No NCBI counterpart: gives the idle blocks back to the system, when the work whose pieces take
 /// blocks one after another is done.

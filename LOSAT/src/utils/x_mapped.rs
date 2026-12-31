@@ -33,8 +33,9 @@
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound), the
 //! arrays of TBLASTX's linking (`x_block.rs`, a group's; `tblastx/x_link_sort.rs` `X_INDICES`; each
-//! freed when the step of the linking call that lends them is done) and its lists of final HSPs
-//! (`tblastx/hit_collector.rs` `X_HIT_LISTS`, freed after the last batch), and the
+//! freed when the sort or the step of the linking call that lends them is done) and its lists of
+//! final HSPs (`tblastx/hit_collector.rs` `X_HIT_LISTS`, its own bound, freed after the last
+//! batch), and the
 //! arenas of BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
 //! its own pool with the bound of `X_BYTES`), and the lists of the joint builder of 4-letter
 //! lookup tables, done after each range of a build's step 2 and freed when its lists are made
@@ -324,21 +325,6 @@ const X_POOL_IDLE_MIB: usize = 64;
 pub(crate) fn x_pool_idle_bytes() -> usize {
     static IDLE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *IDLE.get_or_init(|| x_idle_bytes("LOSAT_X_POOLIDLE", X_POOL_IDLE_MIB))
-}
-
-/// No NCBI counterpart: the built-in bound of `x_link_idle_bytes`, in MiB. TBLASTX's lists of final
-/// HSPs stay idle while the next batch searches, so what they hold adds to that batch's peak
-/// (`-subject`, one thread, max RSS of two queries' batches with a list of 47 MiB: 163 MiB with 0,
-/// 16 or 32, 210 with 64; two files of 1.9 Mb of bacterial genomes, minor faults: 559,000 with 0,
-/// 506,000 with 16, 404,000 with 32, 408,000 with 64).
-const X_LINK_IDLE_MIB: usize = 32;
-
-/// No NCBI counterpart: the bound of each pool of TBLASTX's linking and its lists of final HSPs
-/// (`x_block.rs`; `X_INDICES`, `X_HIT_LISTS`), as `x_pool_idle_bytes` is that of `X_BYTES`; the same
-/// tuning variable.
-pub(crate) fn x_link_idle_bytes() -> usize {
-    static IDLE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *IDLE.get_or_init(|| x_idle_bytes("LOSAT_X_POOLIDLE", X_LINK_IDLE_MIB))
 }
 
 /// No NCBI counterpart: the idle bound of a pool in bytes from the tuning variable `var`, in MiB
@@ -684,11 +670,16 @@ impl<T> XPool<T> {
     }
 
     /// No NCBI counterpart: an empty buffer with room for `n` elements: from `X_MAPPED_FROM` bytes on
-    /// an idle buffer of the pool (`take`), or a new mapped one (`x_mapped_capacity`).
+    /// an idle buffer of the pool (`take`); where none has the room, the largest one grown in place
+    /// (`x_take_largest`), which would otherwise stay resident beside the new one; else a new mapped
+    /// one (`x_mapped_capacity`).
     pub(crate) fn x_with_room(&self, n: usize) -> Vec<T> {
         let size = std::mem::size_of::<T>();
         x_is_mapped(n.saturating_mul(size))
-            .then(|| self.take(n))
+            .then(|| {
+                self.take(n)
+                    .or_else(|| self.x_take_largest(x_mapped_capacity(n, size)))
+            })
             .flatten()
             .unwrap_or_else(|| Vec::with_capacity(x_mapped_capacity(n, size)))
     }
@@ -702,8 +693,9 @@ impl<T> XPool<T> {
     }
 
     /// Puts `v` into the pool when its capacity is at least `X_MAPPED_FROM` bytes (`v` becomes a
-    /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements (`Copy`
-    /// values, so nothing is dropped), which `x_filled` does not write again; `take` empties it.
+    /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements,
+    /// which `x_filled` does not write again; `take` empties it (elements that are not `Copy` are
+    /// dropped there or with the buffer; the callers that hold such elements move them out first).
     /// Idle buffers beyond the pool's bound of touched bytes are freed, the oldest first; a buffer
     /// that alone touched more is freed at once. Returns whether the pool kept `v`: `false` where
     /// `v` stays as it is (a smaller one, or any elsewhere than glibc) or is freed at once.

@@ -36,7 +36,7 @@ use std::collections::BTreeMap;
 use crate::algorithm::blastn::hsp::{HitList, HitListEntry};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::blast_hits::trim_by_max_hsps;
-use crate::utils::x_mapped::{x_link_idle_bytes, XPool};
+use crate::utils::x_mapped::XPool;
 use crate::utils::x_order::x_sort_stable_by_order;
 
 use crate::core::hspfilter_besthit::BestHitParams;
@@ -47,10 +47,17 @@ use super::blast_engine::TblastxHsp;
 use super::report::{self, HitFilters};
 
 // No NCBI counterpart: chooses only where the lists lie.
-/// The mapped lists of final HSPs that are done (a subject's, once the collector has taken it; a
-/// batch's, once its reports are written), for the next subject or batch: a search of many short
-/// queries makes both for every batch. `run_impl` frees them after the last batch.
-pub(super) static X_HIT_LISTS: XPool<TblastxHsp> = XPool::new(x_link_idle_bytes);
+/// The lists of final HSPs of `X_MAPPED_FROM` bytes or more that are done (a subject's, once the
+/// collector has taken it; a batch's, once its reports are written), for the next subject or batch: a
+/// search of many short queries makes both for every batch. `run_impl` frees them after the last
+/// batch.
+pub(super) static X_HIT_LISTS: XPool<TblastxHsp> = XPool::new(|| X_LISTS_IDLE_BYTES);
+
+/// The bound of `X_HIT_LISTS`. An idle list stays through the search of the next batch and adds to
+/// its peak, so only small ones are kept: they are the ones that a search makes hundreds of times
+/// (20,000 queries of 300 bases: about 600 batches with lists of 1.3 MiB), while a long list is
+/// faulted anew once in a batch that takes seconds.
+const X_LISTS_IDLE_BYTES: usize = 4 << 20;
 
 /// Frees `hits`: a mapped list goes to `X_HIT_LISTS`.
 pub(super) fn x_free_hits(mut hits: Vec<TblastxHsp>) {

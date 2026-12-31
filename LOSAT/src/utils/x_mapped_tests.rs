@@ -159,6 +159,26 @@ fn a_buffer_moved_out_of_is_lent_again() {
     assert_eq!((small.len(), pool.x_idle_count()), (3, 0));
 }
 
+// `x_with_room` for more elements than any idle buffer holds: the largest one grows in place, so that
+// none stays idle beside the buffer lent, and it is still counted with the bytes it touched.
+#[test]
+fn an_idle_buffer_too_small_grows_for_the_next_one() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let mut v = pool.x_with_room(2 * X_MAPPED_FROM);
+    let small = v.capacity();
+    v.resize(2 * X_MAPPED_FROM, 7);
+    assert_eq!(pool.give(&mut v), X_MAPPED_ALLOCATOR);
+    let mut larger = pool.x_with_room(small + 1);
+    assert!(larger.is_empty() && larger.capacity() > small);
+    assert_eq!(pool.x_idle_count(), 0);
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(pool.x_lent_count(), 1);
+        larger.push(1);
+        pool.give(&mut larger);
+        assert_eq!(pool.x_idle()[0].2, 2 * X_MAPPED_FROM);
+    }
+}
+
 // `x_filled` (the database's block reads, C4-2 I): a buffer of the pool keeps the bytes its
 // last user left and only the bytes past them are filled; `take` still lends an empty buffer; a
 // buffer below `X_MAPPED_FROM` is a new one, filled.

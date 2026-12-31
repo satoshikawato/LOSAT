@@ -843,16 +843,19 @@ impl BlastpDatabase {
         profiles: crate::seqdb::SearchProfiles,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, program)?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            profiles,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles,
+                program,
+                app: program,
+            },
+            None,
             diagnostics,
-            program,
-            program,
         )?;
         Ok(Self {
             db,

@@ -879,7 +879,8 @@ BLAST+.
    pylosat), the Web engine and the other programs draw no bar: only the command line's
    `blastn::run` sets `BlastnArgs::progress_bar` (`LOSAT/src/algorithm/blastn/args.rs:798`,
    `blast_engine/run.rs:8018`); the library and the Web engine search through `run_local` and
-   `run_local_database`, which leave it off, and ABI v1 sets it off (`LOSAT/src/web_api.rs:364`).
+   `run_local_database`, which leave it off, and ABI v1 starts from the command line's defaults,
+   where it is off.
    The bar is made by `batch_progress_bar` (`blast_engine/subject_env.rs:49-57`: the standard error
    as its target, `ProgressFinish::AndClear` as its end, which also clears a bar dropped
    unfinished), moves on by one for each subject traced
@@ -1252,8 +1253,8 @@ BLAST+.
   does and prints NCBI's XML without the arguments refused by name (`ncbiapp.cpp:685-690`,
   `ncbiargs.cpp:3870-3950`), and the library API and the Web engine refuse it, in every program
   (line RG item E2x). The library API
-  answers `-help-full` as `-help` (the help text in its error), and the Web app and ABI v1's BLASTX
-  and TBLASTN refuse it with their other help words. Since version 1.19 the full versions are no
+  answers `-help-full` as `-help` (the help text in its error), and the Web app and ABI v1's
+  TBLASTN refuse it with their other help words. Since version 1.19 the full versions are no
   longer refused: every program prints `-version-full`, `-version-full-xml` and
   `-version-full-json` where NCBI's application reads them (`ncbiapp.cpp:980-997`, before `--`, in
   an option's value too, before the configuration and the arguments), in NCBI's forms

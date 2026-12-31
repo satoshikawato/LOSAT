@@ -1,3 +1,5 @@
+<!-- description: Build version 4 or 5 BLAST databases with LOSAT makeblastdb from FASTA, ASN.1, or existing databases, covering -parse_seqids, -taxid_map, and -mask_data. -->
+
 # makeblastdb
 
 `losat makeblastdb` (`makeblastdb` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) builds BLAST databases from FASTA files, ASN.1 text or binary `Seq-entry`/`Bioseq-set` files (`-input_type asn1_txt` or `asn1_bin`), or existing BLAST databases (`-input_type blastdb`), writing NCBI `makeblastdb` 2.17.0 files (version `5` by default, `4` with `-blastdb_version 4`) readable by LOSAT and NCBI BLAST+.

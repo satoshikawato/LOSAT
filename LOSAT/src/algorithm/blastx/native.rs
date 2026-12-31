@@ -4416,7 +4416,7 @@ fn x_flow(
 
 /// The formatting handler's warnings of a BLASTX run with output format `outfmt`
 /// (`ReportCounts::warnings`).
-pub(crate) fn warnings_of(args: &BlastxArgs, outfmt: i32) -> Vec<u8> {
+fn warnings_of(args: &BlastxArgs, outfmt: i32) -> Vec<u8> {
     crate::blastinput::report_counts::report_counts_from(
         args.formatting.hitlist_start_count(),
         outfmt,

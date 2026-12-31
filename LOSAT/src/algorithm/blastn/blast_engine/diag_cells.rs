@@ -214,13 +214,23 @@ impl DiagCells {
     /// A new cell of `bucket`.
     #[inline(always)]
     pub(super) fn push(&mut self, bucket: usize, cell: DiagHashCell) {
+        if !self.push_in_room(bucket, cell) {
+            self.give_room(bucket, self.len(bucket) + 1);
+            self.push_in_room(bucket, cell);
+        }
+    }
+
+    /// `push` where the bucket has room for the cell; else `false`, with nothing done.
+    #[inline(always)]
+    pub(super) fn push_in_room(&mut self, bucket: usize, cell: DiagHashCell) -> bool {
         let Bucket { len, room, .. } = self.buckets[bucket];
         if len == room {
-            self.give_room(bucket, len as usize + 1);
+            return false;
         }
         self.any = true;
         self.buckets[bucket].len = len + 1;
         self.set(bucket, len as usize, cell);
+        true
     }
 
     /// `bucket` has `n` cells, all of them `cell`.

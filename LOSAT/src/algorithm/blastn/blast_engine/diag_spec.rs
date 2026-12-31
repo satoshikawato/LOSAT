@@ -151,6 +151,8 @@
 //! one-thread chain's length at its start the one-thread decisions, and that chain `max(length,
 //! used)` cells after it. So a run without a question, whose `r` is at most `sure`, needs no notes,
 //! only its `used`. The largest `used` of the runs without notes is in the next `RUN` (`before`).
+//! (A run that wrote one cell, as most do, changes neither `before` nor `sure`: every chain has a
+//! cell by then, item 3.)
 //! `sure` grows
 //! - to the `used` of each run without notes, and
 //! - to the `used` of a run that needs its notes, at its question.
@@ -435,9 +437,14 @@ impl SpecBucket {
     fn end_run(&mut self, level: i32) {
         // (The level written is at least the insert's `s_off_pos`: module doc, the one-hit decisions.)
         debug_assert!(level >= self.max_level);
-        self.end_notes();
-        self.run_made = self.made;
-        self.used = 1;
+        // A run that wrote one cell, as most do, leaves the rest as it is: it asked nothing and made no
+        // cell, and `before` and `sure` need no 1 (a chain has a cell once its bucket has one).
+        if self.used != 1 {
+            self.end_notes();
+            self.run_made = self.made;
+            self.used = 1;
+        }
+        debug_assert!(!self.needs_notes && self.run_made == self.made);
         self.closed_level = self.max_level;
         self.max_level = level;
     }
@@ -1655,9 +1662,9 @@ impl DiagHashTable {
     }
 
     /// The insert on a table searched without the history that writes the first cell of its bucket for
-    /// sure, as most do: the bucket has no cell, or one that is writable (nothing is to be kept for the
-    /// check then, `SpecBucket`), or the insert ends a run. `false`, with nothing done, for any other
-    /// insert, which `insert_spec` makes.
+    /// sure, as most do: the bucket has no cell (but room for one), or one that is writable (nothing is
+    /// to be kept for the check then, `SpecBucket`), or the insert ends a run. `false`, with nothing
+    /// done, for any other insert, which `insert_spec` makes: this one calls nothing.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(super) fn insert_first(
@@ -1677,7 +1684,7 @@ impl DiagHashTable {
             hit_saved,
         };
         match self.cells.len(bucket) {
-            0 => self.cells.push(bucket, cell),
+            0 => return self.cells.push_in_room(bucket, cell),
             1 => {
                 let one = self.cells.cell(bucket, 0);
                 if one.diag != diag && s_off - one.level <= window_size {
@@ -1699,16 +1706,14 @@ impl DiagHashTable {
         true
     }
 
-    /// An insert that `insert_first` does not make, into a bucket with a cell, on a table searched
-    /// without the history: `insert_inl`'s statements. The same cell is written
-    /// (the first writable one), a cell is made at the chain's tail instead of its head, and the
-    /// bucket's reach, cells made and notes are kept (module doc). `s_off` is the inserting hit's
-    /// `s_off_pos`, the one its decision was made with (na_ungapped.c:839, 939-941).
-    #[allow(clippy::too_many_arguments)]
+    /// An insert that `insert_first` does not make, on a table searched without the history:
+    /// `insert_inl`'s statements. The same cell is written (the first writable one), a cell is made at
+    /// the chain's tail instead of its head, and the bucket's reach, cells made and notes are kept
+    /// (module doc). `s_off` is the inserting hit's `s_off_pos`, the one its decision was made with
+    /// (na_ungapped.c:839, 939-941). Its arguments are `insert_plain`'s, which so ends in a jump to it.
     #[inline(never)]
     pub(super) fn insert_spec(
         &mut self,
-        bucket: usize,
         diag: i32,
         level: i32,
         hit_len: i32,
@@ -1720,19 +1725,23 @@ impl DiagHashTable {
             .spec
             .as_deref_mut()
             .expect("insert_spec on a table that is not searched without the history");
+        let bucket = bucket_of(diag);
         let cell = DiagHashCell {
             diag,
             level,
             hit_len,
             hit_saved,
         };
-        if self.cells.len(bucket) == 1 {
-            spec.begin_bucket(bucket, self.cells.cell(bucket, 0).level, level);
+        let len = self.cells.len(bucket);
+        if len < 2 {
+            if len == 1 {
+                spec.begin_bucket(bucket, self.cells.cell(bucket, 0).level, level);
+            }
             self.cells.push(bucket, cell);
             return true;
         }
         let b = &mut spec.buckets[bucket];
-        debug_assert!(self.cells.len(bucket) == b.made as usize);
+        debug_assert!(len == b.made as usize);
         if s_off < b.closed_level {
             b.reach = u32::MAX;
         }

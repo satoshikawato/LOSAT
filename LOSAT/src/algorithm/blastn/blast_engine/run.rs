@@ -1062,8 +1062,9 @@ impl DiagHashTable {
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
-    /// `insert_history` on any table: a seed loop or a one-hit strips fold calls it on one searched
-    /// without the one-thread history (`diag_spec.rs`).
+    /// The insert on any table: a seed loop or a one-hit strips fold calls it on one searched without
+    /// the one-thread history (`diag_spec.rs`). Each of the two calls that it may make is its last act
+    /// and takes its own arguments: the inserts that need neither, most of them, keep nothing for them.
     #[inline(never)]
     pub(super) fn insert_plain(
         &mut self,
@@ -1074,6 +1075,9 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
+        if self.spec.is_none() {
+            return self.insert_history(diag, level, hit_len, hit_saved, s_off, window_size);
+        }
         self.insert_inl::<false, false>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
@@ -1121,8 +1125,8 @@ impl DiagHashTable {
     /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
     /// (`x_pair_seed_disc.rs` `fold_two_hit`), and the reference fold of the tables that are not
     /// two-stage always (`na_scan::word_hits`).
-    /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
-    /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
+    /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: whether
+    /// the table has the one-thread history (`is_spec` is false).
     #[inline(always)]
     pub(super) fn insert_inl<const MEMO: bool, const HISTORY: bool>(
         &mut self,
@@ -1165,12 +1169,11 @@ impl DiagHashTable {
             }
         }
         // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at
-        // the chains' tails (`diag_spec.rs`); with `spec` off this is one test (none with
-        // `HISTORY`).
-        debug_assert!(!HISTORY || self.spec.is_none());
-        if !HISTORY && self.spec.is_some() {
+        // the chains' tails (`diag_spec.rs`).
+        debug_assert_eq!(HISTORY, self.spec.is_none());
+        if !HISTORY {
             return self.insert_first(bucket, diag, level, hit_len, hit_saved, s_off, window_size)
-                || self.insert_spec(bucket, diag, level, hit_len, hit_saved, s_off, window_size);
+                || self.insert_spec(diag, level, hit_len, hit_saved, s_off, window_size);
         }
         let cell = DiagHashCell {
             diag,

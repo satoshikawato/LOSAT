@@ -368,6 +368,12 @@ fn a_run_without_a_question_keeps_no_notes() {
     let (record, settled) = against_old_cells(7, &more);
     assert_eq!(record, (5, 2));
     assert_eq!(settled[2..], [Settled::Passed; 3]);
+    // A run that writes one cell leaves nothing: every chain has a cell by then.
+    let single: Vec<Hit> = at(0).chain([hit(7 + 512 * 10, 2000, 2100)]).collect();
+    assert_eq!(notes_of(&single), one);
+    let (record, settled) = against_old_cells(7, &single);
+    assert_eq!(record, (2, 2));
+    assert_eq!(settled[2..], [Settled::Passed; 3]);
 }
 
 /// A run ends past the levels of all its cells, the first one's too, which was written before the

@@ -150,8 +150,9 @@ pub(crate) struct PhiSetup<'a> {
 
 /// The occurrences of `pattern` in the query's letters `query` within its lookup segments
 /// `segments` (`Blast_SetPHIPatternInfo`), or NCBI's error of a query without one or covered by
-/// one (`first_length`: `query_occurrences`), or LOSAT's refusal of the scan. `setup` starts with it; a search whose matrix and gap
-/// costs have no entry in NCBI's table calls it alone, for its errors (`blastp`'s `phi_start`).
+/// one (`first_length`: `query_occurrences`), or LOSAT's refusal of the scan. `setup` starts with
+/// it; a search whose matrix and gap costs have no entry in NCBI's table calls it alone, for its
+/// errors (`blastp`'s `phi_start`).
 pub(crate) fn occurrences(
     pattern: &PhiPattern,
     query: &[u8],

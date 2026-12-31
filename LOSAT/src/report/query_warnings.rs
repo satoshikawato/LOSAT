@@ -2278,11 +2278,12 @@ pub(crate) const NOT_IN_PHI_BLAST: &str = " in PHI-BLAST";
 
 /// The messages of a query in the order of its warning: sorted without repeats (see
 /// `query_warning`), the message of PHI-BLAST's table first (`NOT_IN_PHI_BLAST`: it has no query,
-/// and NCBI does not search its batch, as `IdentityReset::Skipped`), `EMPTY_DATABASE_MESSAGE` last. The messages of a query read past its earlier
-/// record's end stay as they are: their producers (`messages_of`; BLASTN's writers, which have this
-/// message and `EMPTY_DATABASE_MESSAGE` only) give them in NCBI's order, which is no order of the
-/// texts and can hold the read's message twice (`IdentityReset`; a translated query of a batch that
-/// NCBI did not search: `INVALID_QUERY_MESSAGE`, whose message has no query, then the read's).
+/// and NCBI does not search its batch, as `IdentityReset::Skipped`), `EMPTY_DATABASE_MESSAGE` last.
+/// The messages of a query read past its earlier record's end stay as they are: their producers
+/// (`messages_of`; BLASTN's writers, which have this message and `EMPTY_DATABASE_MESSAGE` only)
+/// give them in NCBI's order, which is no order of the texts and can hold the read's message twice
+/// (`IdentityReset`; a translated query of a batch that NCBI did not search:
+/// `INVALID_QUERY_MESSAGE`, whose message has no query, then the read's).
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1043-1054
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:295-304
 pub fn sorted_query_messages(messages: &[String]) -> Vec<&String> {
@@ -2673,8 +2674,8 @@ pub(crate) fn each_query_text(messages: &[&[u8]], queries: usize) -> Vec<u8> {
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:180-186
 /// Appends to `text` one message of NCBI's `TSearchMessages::ToString`, the text of the set-up
 /// error of a query batch: the message's severity (`CSearchMessage::GetMessage` puts it first), its
-/// text `message`, and a space after it. The one producer of that item (`each_query_text`, the set-up errors of BLASTN's Karlin-Altschul blocks and of a matrix the
-/// score block cannot load).
+/// text `message`, and a space after it. The one producer of that item (`each_query_text`, the
+/// set-up errors of BLASTN's Karlin-Altschul blocks and of a matrix the score block cannot load).
 pub(crate) fn push_search_message(
     text: &mut Vec<u8>,
     severity: crate::ncbi_exception::Severity,

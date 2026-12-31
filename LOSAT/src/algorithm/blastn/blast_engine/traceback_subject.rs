@@ -443,7 +443,8 @@ impl<'a> TracedLetters<'a> {
 }
 
 /// The subject's letters in blastna for its traceback: a database sequence's own, a record's
-/// in the ranges of its HSPs (`trace_record`), or the letters made into `s_seq_blastna_vec`, which the caller keeps while it reads them.
+/// in the ranges of its HSPs (`trace_record`), or the letters made into `s_seq_blastna_vec`, which
+/// the caller keeps while it reads them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1528, 1567-1573
 /// The traceback fetches the uncompressed (blastna) subject of each subject with

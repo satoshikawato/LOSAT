@@ -9238,16 +9238,15 @@ enum Subjects<'a> {
 
 /// The steps of NCBI's preliminary stage that finish the HSP list of one subject of an ungapped
 /// (`-ungapped`) search (`Blast_HSPListReevaluateUngapped`, the e-values, the reap by the
-/// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
-/// codes of the subject (`s_letters`, without sentinel bytes: whole, or pieces that hold every
-/// HSP), the ones below the
-/// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
-/// score again, and the ones above the e-value are deleted. The e-value is `evalue_of` the HSP,
-/// which depends on its context and score only: an HSP that comes out of the re-evaluation with
-/// the score it had keeps the one that the reap before this finish gave it
-/// (`prelim_subject::reap_prelim`), where NCBI computes every one again. The reap by the
-/// query coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the
-/// collector (`ungapped_reap_query_coverage`).
+/// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity codes
+/// of the subject (`s_letters`, without sentinel bytes: whole, or pieces that hold every HSP),
+/// the ones below the word cutoff of their context or the `-perc_identity` are deleted, the list
+/// is sorted by score again, and the ones above the e-value are deleted. The e-value is
+/// `evalue_of` the HSP, which depends on its context and score only: an HSP that comes out of the
+/// re-evaluation with the score it had keeps the one that the reap before this finish gave it
+/// (`prelim_subject::reap_prelim`), where NCBI computes every one again. The reap by the query
+/// coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the collector
+/// (`ungapped_reap_query_coverage`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2609-2737
 ///

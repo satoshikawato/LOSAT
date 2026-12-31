@@ -179,7 +179,7 @@ Both take `-db` only; `-subject` prints usage and `Unknown argument: "subject"` 
 
 ## `blastn -use_index true` stops with an error
 
-On damaged or mismatched `makembindex` volumes, `losat blastn -use_index true` stops with NCBI's error—`LOSAT indexed database error: Database index: could not load index<path>: ...` (exit status 2) for a later old-style volume that cannot be opened or has a damaged or wrong-endian header, or any old-style volume of an index version other than 5 and 6, and `LOSAT engine error:` (exit status 3) for a wrong-version new-style volume, one after the first with a bad header, or a short old-style index across multiple query batches or chunks—while other damaged or mismatched volumes are refused with exit status 1 ([What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search unindexed.
+On damaged or mismatched `makembindex` volumes, `losat blastn -use_index true` stops with NCBI's error—`LOSAT indexed database error: Database index: could not load index<path>: ...` (exit status 2) for a later old-style volume that cannot be opened or has a damaged or wrong-endian header, or any old-style volume of an index version other than 5 and 6, and `LOSAT engine error:` (exit status 3) for a wrong-version new-style volume, one after the first with a bad header, or a short old-style index not named for a searched database across multiple query batches or chunks—while other damaged or mismatched volumes are refused with exit status 1 ([What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search unindexed.
 
 ## `deltablast`, `rpsblast`, or `rpstblastn` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 

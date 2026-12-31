@@ -168,7 +168,8 @@ fn every_search_call_starts_at_its_beginning() {
     std::fs::write(&conffile, "[BLAST]\n").unwrap();
     let search = validate(Program::Blastp, &["-conffile", path_text(&conffile)]).unwrap();
     let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
-    // Only tblastx's run messages follow `-logfile` (`run_messages_follow_log`).
+    // Of the programs of a library call, only tblastx's and rpsblast's run messages follow
+    // `-logfile` (`run_messages_follow_log`), so blastp's stay in the call's diagnostics.
     assert!(call.log.is_none());
     assert!(diagnostics.is_empty());
     let log = dir.join("log.txt");

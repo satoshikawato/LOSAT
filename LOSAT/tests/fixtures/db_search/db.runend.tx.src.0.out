@@ -21,7 +21,6 @@ Length=660
 Sequences producing significant alignments:                          (Bits)  Value   N
 
 EEN00006.1 Homo sapiens                                               604     1e-176  1
-EEN00006.1                                                            604     1e-176  1
 
 
 >EEN00006.1 Homo sapiens
@@ -185,9 +184,6 @@ Query  375  PRHPMTIKNNRFINIKISNGL  313
             PRHPMTIKNNRFINIKISNGL
 Sbjct  375  PRHPMTIKNNRFINIKISNGL  313
 
-
->EEN00006.1 
-Length=660
 
  Score = 604 bits (1313),  Expect = 1e-176
  Identities = 220/220 (100%), Positives = 220/220 (100%), Gaps = 0/220 (0%)
@@ -363,7 +359,6 @@ Length=600
 Sequences producing significant alignments:                          (Bits)  Value   N
 
 EEN00096.1 Homo sapiens                                               533     2e-155  1
-EEN00096.1                                                            533     2e-155  1
 
 
 >EEN00096.1 Homo sapiens
@@ -504,9 +499,6 @@ Query  3   DS*W*TCF  26
            DS*W*TCF
 Sbjct  3   DS*W*TCF  26
 
-
->EEN00096.1 
-Length=600
 
  Score = 533 bits (1159),  Expect = 2e-155
  Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)

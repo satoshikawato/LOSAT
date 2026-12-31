@@ -1015,6 +1015,8 @@ fn write_run(
         let batch_finds = batch_take.subject_finds(queries_before);
         // Every format and the hit list read the lists in the order of the reports.
         report::sort_lists(results, SubjectLoc::of_run(database.is_some()));
+        // A stop leaves some of them unsorted.
+        crate::utils::stop::check()?;
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:283-288 (cited at
         // `native::run_inner`'s batches)
         // A database: the titles of the batch's reported sequences, read in NCBI's traceback

@@ -169,7 +169,8 @@ fn a_stopped_blastx_report_is_a_prefix_of_the_whole_one() {
     );
 }
 
-/// `stop_blastn.rs`'s test of the same name: the lists put into the reports' order.
+/// As `stop_blastn.rs`'s `a_stop_at_the_hit_list_of_a_query_leaves_the_others`: the lists put into
+/// the reports' order.
 #[test]
 fn a_stop_at_the_hit_lists_of_a_blastx_query_leaves_the_others() {
     watched("blastx a_stop_at_the_hit_lists_of_a_query", || {

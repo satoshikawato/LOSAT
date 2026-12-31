@@ -398,28 +398,28 @@ impl<'a> TracedLetters<'a> {
     /// The number of the piece that holds `[from, to)`; `None` where no piece does: that counts as a
     /// fence that this thread met (`alignment::x_fence`), and where the result is needed the caller
     /// marks the sequence as for one. The whole subject is one piece.
-    pub(super) fn find(&self, from: usize, to: usize) -> Option<usize> {
+    pub(super) fn piece_with(&self, from: usize, to: usize) -> Option<usize> {
         let Some(pieces) = self.pieces else {
             return Some(0);
         };
-        let held = pieces.find(from, to);
+        let held = pieces.piece_with(from, to);
         if held.is_none() {
             x_fence::x_fence_met();
         }
         held
     }
 
-    /// As `find`, for a range that `piece` most likely holds (it meets one that `piece` holds): no
+    /// As `piece_with`, for a range that `piece` most likely holds (it meets one that `piece` holds): no
     /// search then.
     #[inline]
-    pub(super) fn find_from(&self, piece: usize, from: usize, to: usize) -> Option<usize> {
+    pub(super) fn piece_with_from(&self, piece: usize, from: usize, to: usize) -> Option<usize> {
         match self.pieces {
-            Some(pieces) if !pieces.holds(piece, from, to) => self.find(from, to),
+            Some(pieces) if !pieces.holds(piece, from, to) => self.piece_with(from, to),
             _ => Some(piece),
         }
     }
 
-    /// The letters of the piece `piece` (`find`) and the subject offset of the first of them.
+    /// The letters of the piece `piece` (`piece_with`) and the subject offset of the first of them.
     #[inline]
     pub(super) fn piece(&self, piece: usize) -> (&'a [u8], usize) {
         match self.pieces {
@@ -429,9 +429,9 @@ impl<'a> TracedLetters<'a> {
     }
 
     /// The letters of the piece that holds `[from, to)` and the subject offset of the first of them
-    /// (`find`, `piece`).
+    /// (`piece_with`, `piece`).
     pub(super) fn around(&self, from: usize, to: usize) -> Option<(&'a [u8], usize)> {
-        self.find(from, to).map(|piece| self.piece(piece))
+        self.piece_with(from, to).map(|piece| self.piece(piece))
     }
 }
 

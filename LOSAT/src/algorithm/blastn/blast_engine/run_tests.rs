@@ -3448,7 +3448,7 @@ fn letters_that_no_piece_holds_count_as_a_fence() {
         // From a piece found before, the right one or another, the same piece and the same count.
         for piece in 0..2 {
             let before = x_fence::x_fence_count();
-            let found = letters.find_from(piece, from, to);
+            let found = letters.piece_with_from(piece, from, to);
             assert_eq!(
                 found.map(|at| letters.piece(at)),
                 got,

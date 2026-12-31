@@ -2258,7 +2258,7 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
                     let in_pieces = read(&listed, &pieces);
                     assert!(in_pieces == read(&whole, &pieces), "{length}: {ranges:?}");
                     let held: Vec<u8> = (0..length)
-                        .filter(|&at| pieces.find(at, at + 1).is_some())
+                        .filter(|&at| pieces.piece_with(at, at + 1).is_some())
                         .map(|at| letters[at])
                         .collect();
                     assert!(in_pieces == held, "{length}: {ranges:?}, {more}");
@@ -2387,7 +2387,7 @@ fn pieces_hold_the_bases_of_their_parts() {
         let buffer: Vec<u8> = bases.iter().map(|&at| at as u8).collect();
         // The empty range at the sequence's end.
         let around = |from: usize, to: usize| {
-            let piece = pieces.find(from, to)?;
+            let piece = pieces.piece_with(from, to)?;
             assert!(pieces.holds(piece, from, to), "case {case}: {from}..{to}");
             Some(pieces.letters(&buffer, piece))
         };

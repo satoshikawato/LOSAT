@@ -52,7 +52,7 @@ use {
 /// in the range, and one more than 3000 letters before its context a start below 0 in the range
 /// and a shift that can pass the subject's end, with a length below 0 then
 /// (blast_gapalign.c:4163-4191). `piece` is the piece of the subject's letters that holds what the
-/// traceback reads (`TracedLetters::find`): one search for it serves the HSP's start and its
+/// traceback reads (`TracedLetters::piece_with`): one search for it serves the HSP's start and its
 /// traceback.
 pub(super) type TraceStart = (i32, usize, i32, i32, i32, usize);
 
@@ -120,7 +120,7 @@ pub(super) fn prepare_traceback(
             prelim.prelim_se.max(trace_s_start),
         ),
     };
-    let piece = s_seq_blastna.find(hsp_from, hsp_to)?;
+    let piece = s_seq_blastna.piece_with(hsp_from, hsp_to)?;
     let (s_seq, s_first) = s_seq_blastna.piece(piece);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-460
@@ -164,7 +164,7 @@ pub(super) fn prepare_traceback(
     // The letters that the traceback reads: from the start of the subject range to the start of the
     // traceback and from there to the range's end (`SeqPointer::left_of`, `right_of`).
     let range_end = (i64::from(start_shift) + i64::from(adjusted_s_len)).max(0) as usize;
-    let piece = s_seq_blastna.find_from(
+    let piece = s_seq_blastna.piece_with_from(
         piece,
         trace_s_start.min(start_shift as usize),
         trace_s_start.max(range_end),

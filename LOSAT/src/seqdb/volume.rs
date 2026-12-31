@@ -3340,7 +3340,7 @@ impl BasePieces {
     /// The number of the piece that holds the bases `[from, to)`; `None` where no piece holds them
     /// all. An empty range is held by the piece that it lies in or at an end of (an alignment of no
     /// letters at the sequence's end).
-    pub fn find(&self, from: usize, to: usize) -> Option<usize> {
+    pub fn piece_with(&self, from: usize, to: usize) -> Option<usize> {
         let piece = self.pieces.partition_point(|piece| piece.1 < to);
         (self.pieces.get(piece)?.0 <= from).then_some(piece)
     }

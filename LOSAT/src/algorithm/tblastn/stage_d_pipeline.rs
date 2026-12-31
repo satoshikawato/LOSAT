@@ -5180,6 +5180,7 @@ fn redo_query_infos(
                 eff_search_space: length.eff_searchsp as f64,
                 words: Some(build_query_word_hashes(seq.data())),
                 seq,
+                without_selenocysteine: std::sync::OnceLock::new(),
             }
         })
         .collect()

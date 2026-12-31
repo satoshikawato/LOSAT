@@ -20,8 +20,8 @@ use crate::core::composition_adjustment::redo_alignment::{
     blast_compo_alignment_new, blast_redo_one_match_with_workspace_queries_and_matrix,
     redo_calc_lambda, translated_subject_get_range, BlastCompoAdjustMode, BlastCompoAlignment,
     BlastCompoAlignmentContext, BlastCompoMatchingSequence, BlastCompoQueryInfo,
-    BlastCompoSequenceData, BlastCompoSequenceRange, BlastRedoAlignCallbacks, BlastRedoAlignParams,
-    BlastRedoOneMatchResult, EMatrixAdjustRule,
+    BlastCompoQueryRange, BlastCompoSequenceData, BlastCompoSequenceRange, BlastRedoAlignCallbacks,
+    BlastRedoAlignParams, BlastRedoOneMatchResult, EMatrixAdjustRule,
 };
 
 mod x_reap_index;
@@ -31,7 +31,7 @@ mod x_reap_index;
 pub(super) fn redo_one_alignment_from_local_starts(
     q_start: usize,
     s_start: usize,
-    query_data: &BlastCompoSequenceData,
+    query_data: &BlastCompoQueryRange<'_>,
     query_range: &BlastCompoSequenceRange,
     subject_data: &BlastCompoSequenceData,
     subject_range: &BlastCompoSequenceRange,
@@ -436,7 +436,7 @@ fn tblastn_redo_one_alignment_callback(
     incoming_align: &BlastCompoAlignment,
     rule: EMatrixAdjustRule,
     adjusted: Option<&AdjustedProteinMatrix>,
-    query_data: &BlastCompoSequenceData,
+    query_data: &BlastCompoQueryRange<'_>,
     query_range: &BlastCompoSequenceRange,
     _ccat_query_length: i32,
     subject_data: &BlastCompoSequenceData,

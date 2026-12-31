@@ -97,13 +97,12 @@
 //! Where `other` is below the seed's bound, the retrieve returns the latest insert's values for its
 //! diagonal and no cell for any other diagonal. Only the strips folds of LOSAT_X_PAIRPARDISC keep
 //! and read the memo, which lives with the table from stage to stage. The reference fold
-//! (`extend_offset_pairs`: a chunk without a pool with LOSAT_X_BNDCONE `0`, and on a pool a chunk
-//! that finds no idle thread and the part of a chunk before a split, LOSAT_X_BNUNITS; with `=0`
-//! every subject or chunk task of the pool) runs the code before the switch and does not keep it:
-//! it leaves a mark (`DiagHashTable::x_memo_left`, one store per discontiguous chunk), and the next
-//! stage then makes the memo again from the bounds (`x_lv2_begin`, `x_lv2_reset`: no latest insert,
-//! `other` the bucket's bound). Without the mark nothing is made again: remaking the 512 entries
-//! for every chunk costs time that shows on subjects of a few hundred letters.
+//! (`extend_offset_pairs`: with LOSAT_X_BNDCONE `0` a chunk that no thread helps, or its part before a
+//! split, LOSAT_X_BNUNITS) runs the code before the switch and does not keep it: it leaves a mark
+//! (`DiagHashTable::x_memo_left`, one store per discontiguous chunk), and the next stage then makes
+//! the memo again from the bounds (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
+//! bucket's bound). Without the mark nothing is made again: remaking the 512 entries for every chunk
+//! costs time that shows on subjects of a few hundred letters.
 //!
 //! Why the output is the same:
 //! - (iv) The latest insert's cell is the first cell of its diagonal in the bucket's chain, with

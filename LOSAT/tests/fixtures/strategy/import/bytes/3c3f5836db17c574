@@ -19,40 +19,40 @@ Length=366
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-sp1 subject protein alpha                                             173     3e-62
-sp2 subject protein beta, distant                                     110     3e-37
+sp1 subject protein alpha                                             176     3e-63
+sp2 subject protein beta, distant                                     113     2e-38
 
 
 >sp1 subject protein alpha
 Length=137
 
- Score = 173 bits (439),  Expect = 3e-62, Method: Compositional matrix adjust.
- Identities = 82/87 (94%), Positives = 85/87 (98%), Gaps = 0/87 (0%)
+ Score = 176 bits (445),  Expect = 3e-63, Method: Compositional matrix adjust.
+ Identities = 83/88 (94%), Positives = 86/88 (98%), Gaps = 0/88 (0%)
  Frame = +1
 
 Query  37   MWMEHSVLRAVFAVRRKVMDFPKIRDGPIAVMKGWENHCWPANMSWKVLMKYEFSSDIHP  216
             MWMEHSVL+AVFAVRRKVMD PKIRDGP+AVMKGWEN+CWPANMSWKVLMKYEFSSDIHP
 Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  60
 
-Query  217  WICWIPKEQQQPGWWKTDTLHMAEMGL  297
-            WICWIPKEQQ PGWWKTDTLHMAEMGL
-Sbjct  61   WICWIPKEQQTPGWWKTDTLHMAEMGL  87
+Query  217  WICWIPKEQQQPGWWKTDTLHMAEMGLW  300
+            WICWIPKEQQ PGWWKTDTLHMAEMGLW
+Sbjct  61   WICWIPKEQQTPGWWKTDTLHMAEMGLW  88
 
 
 >sp2 subject protein beta, distant
 Length=142
 
- Score = 110 bits (275),  Expect = 3e-37, Method: Compositional matrix adjust.
- Identities = 60/93 (65%), Positives = 67/93 (72%), Gaps = 7/93 (8%)
+ Score = 113 bits (282),  Expect = 2e-38, Method: Compositional matrix adjust.
+ Identities = 61/94 (65%), Positives = 68/94 (72%), Gaps = 7/94 (7%)
  Frame = +1
 
 Query  40   WMEHSVLRAVFAVRRKVMDFPKIRDGPIAVMKGWENHCW----PANMSWKVLMKYEFSSD  207
             WMEHSVL+A     RKVMD PKIRDGP+AVMK WE++C+     ANMS  VLMKYEF S 
 Sbjct  2    WMEHSVLKADQLQLRKVMDDPKIRDGPMAVMKVWESYCFILHSIANMSAHVLMKYEFQSG  61
 
-Query  208  IHP---WICWIPKEQQQPGWWKTDTLHMAEMGL  297
-            IHP   W CWIPK    PGW  TDTLH++EMGL
-Sbjct  62   IHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGL  94
+Query  208  IHP---WICWIPKEQQQPGWWKTDTLHMAEMGLW  300
+            IHP   W CWIPK    PGW  TDTLH++EMGLW
+Sbjct  62   IHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGLW  95
 
 
 
@@ -63,7 +63,7 @@ Gapped
 Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
-Effective search space used: 19355
+Effective search space used: 19600
 
 
 Query= lcl|Query_2 qn2 minus strand gene
@@ -92,7 +92,7 @@ Query  118  SEMGLWMHCEPMCHMVRETTHALRHWKINEI  26
 Sbjct  90   SEMGLWMHCEPMCHMVRETTHALRHWKINEI  120
 
 
- Score = 11.9 bits (19),  Expect = 5.8, Method: Compositional matrix adjust.
+ Score = 11.9 bits (19),  Expect = 5.9, Method: Compositional matrix adjust.
  Identities = 4/6 (67%), Positives = 4/6 (67%), Gaps = 0/6 (0%)
  Frame = +1
 
@@ -117,7 +117,7 @@ Query  118  SEMGLWMHCEP--MCHMVRETTHALRHWKIN  32
 Sbjct  83   AEMGLWMHKYPKCMCVMVRYTDQSLRHWEIN  113
 
 
- Score = 14.6 bits (26),  Expect = 0.82, Method: Compositional matrix adjust.
+ Score = 14.6 bits (26),  Expect = 0.83, Method: Compositional matrix adjust.
  Identities = 6/21 (29%), Positives = 12/21 (57%), Gaps = 0/21 (0%)
  Frame = -1
 
@@ -134,7 +134,7 @@ Gapped
 Lambda      K        H        a         alpha    sigma
    0.267   0.0410    0.140     1.90     42.6     43.6 
 
-Effective search space used: 19355
+Effective search space used: 19600
 
 
 Query= lcl|Query_3 qn3 no hits

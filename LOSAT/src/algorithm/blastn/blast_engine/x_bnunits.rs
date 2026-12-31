@@ -29,8 +29,11 @@
 //! `plan_strips` cuts only the walk from
 //! the point (`ScanPoint::clip` again, ranges by ordinal), with the strips on the grid of their
 //! ranges, and the stages fold those strips on the table and after the hits the reference prefix
-//! left (the partitioned folds copy the table and append after the hits there; on the maps of
-//! LOSAT_X_DCLATEST a disc stage takes over the table's live cells, `x_dc_latest.rs` (viii)). So
+//! left (the partitioned folds copy the table and append after the hits there). A discontiguous
+//! table's chunk without an idle thread does not take the reference scan but its stage on one thread
+//! (LOSAT_X_BNDCONE, `x_pair_seed::run_ranges_alone`), whose walk has the same hook, and goes on
+//! inside `disc::run` from where that stops, on the table or the array it left, or on the maps of
+//! LOSAT_X_DCLATEST, whose live entries the partitions' maps take over (`x_dc_latest.rs` (viii)). So
 //! the reference walk stopped at a point, then a stage from it, leaves the table and hits of the
 //! stage from `START`, which is the reference's (the strips' exactness). (On a one-hit table searched
 //! without the one-thread history: the hits and what the chunk hands over, `diag_spec.rs`.)
@@ -41,10 +44,11 @@
 //! subjects and chunks stay tasks of the pool. With `=0`, and at one thread with either setting,
 //! the stages take only a chunk that one subject's owner searches by itself, with every other
 //! thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
-//! (`x_few_subj.rs`): the scans and stages before the switch. The switch's own side is a chunk in
+//! (`x_few_subj.rs`): the scans and stages before the switch (any other dc-megablast chunk its
+//! stage on one thread, LOSAT_X_BNDCONE). The switch's own side is a chunk in
 //! the scope of a strips or partitioned stage on a pool, where `count_chunk` counts where its
-//! stage ran (`[X_STATS] BNUNITS`): from its start, or after a reference scan whose stage asked
-//! for idle threads (`XHelpers::wanted`); its reference side a dc-megablast chunk in the scope of
+//! stage ran (`[X_STATS] BNUNITS`): from its start, or after a scan on the chunk's thread alone
+//! whose stage asked for idle threads (`XHelpers::wanted`); its reference side a dc-megablast chunk in the scope of
 //! PAIRPARDISC / PAIRPARDISCARR without a pool (LOSAT_X_BNDCONE's one-thread stage, `disc::run`
 //! and `disc::run_array`).
 //!
@@ -135,10 +139,11 @@ pub(super) fn on() -> bool {
 pub(super) enum ChunkStage {
     /// From the chunk's start (`ScanPoint::START`): idle threads were there.
     Start,
-    /// From the point where the reference scan with the split hook stopped (`Split`).
+    /// From the point where the scan on the chunk's thread alone stopped (`Split`).
     Split,
-    /// Nowhere: the reference ran to the chunk's end.
-    Reference,
+    /// On the chunk's thread alone to its end, no thread came: the reference scan, or for a
+    /// discontiguous table the stage on one thread (LOSAT_X_BNDCONE).
+    Alone,
 }
 
 /// The chunks counted by `count_chunk`, by `ChunkStage` (with LOSAT_X_STATS).
@@ -485,20 +490,15 @@ pub(super) fn test_split(s_id: &str) -> Option<TestSplit> {
         .and_then(|(_, record)| record.split)
 }
 
-/// Records a chunk of subject `s_id` that a test follows: the kernel that scanned it, where its
+/// Records a chunk of subject `s_id` that a test follows: the kernel that scanned it, whether its
 /// scan stopped and its initial hits after the chunk's scan.
 #[cfg(test)]
-pub(super) fn test_record(
-    s_id: &str,
-    kind: &'static str,
-    stop: Option<ScanPoint>,
-    hits: &[super::UngappedHit],
-) {
+pub(super) fn test_record(s_id: &str, kind: &'static str, stop: bool, hits: &[super::UngappedHit]) {
     if let Some((_, record)) = test_splits()
         .iter_mut()
         .find(|(id, _)| s_id.contains(id.as_str()))
     {
-        record.stops += usize::from(stop.is_some());
+        record.stops += usize::from(stop);
         record.kinds.push(kind);
         record.hits.push(
             hits.iter()

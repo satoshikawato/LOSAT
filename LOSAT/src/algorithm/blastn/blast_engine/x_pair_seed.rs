@@ -44,7 +44,7 @@
 //! 8, `-task blastn-short`) goes to the child module `na` (`x_pair_seed_na.rs`,
 //! LOSAT_X_PAIRPARNA, called by `run.rs` as `run_na`).
 
-use super::x_bnunits::ScanPoint;
+use super::x_bnunits::{x_scan_segments, ChunkStage, ScanPoint, Split};
 use super::DiagStruct;
 use super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, first_scan_range,
@@ -55,7 +55,7 @@ use super::{
     scan_subject_kmers_range_mb_9_1, scan_subject_kmers_range_mb_9_2,
     scan_subject_kmers_range_mb_any, scan_subject_kmers_with_offsets, select_mb_scan_kind,
     type_of_word, BlastnTiming, DiagHashTable, MbScanSubjectKind, QueryContext, QueryContextIndex,
-    UngappedHit, COMPRESSION_RATIO,
+    UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
 #[cfg(all(
@@ -88,6 +88,7 @@ pub(super) use na::{run as run_na, wants as wants_na, NaInputs};
 // `SubjectScratch` (`FoldScratch`).
 #[path = "x_pair_seed_part.rs"]
 mod part;
+pub(super) use latest::DiagLatest;
 pub(super) use part::{FoldScratch, PartPool, PartScratch};
 
 // No NCBI counterpart: counters of LOSAT_TIMING (scheduling only).
@@ -101,6 +102,7 @@ static X_WAIT_NS: AtomicU64 = AtomicU64::new(0);
 
 /// The inputs of the seed stage of one subject chunk, borrowed from
 /// `prelim_subject::prelim_chunk_hits` (the same names as there).
+#[derive(Clone, Copy)]
 pub(super) struct Inputs<'a> {
     pub(super) two_stage: &'a TwoStageLookup,
     pub(super) search_seq_packed: &'a [u8],
@@ -133,6 +135,12 @@ pub(super) struct Inputs<'a> {
     /// without a pool, LOSAT_X_BNUNITS=0's chunk of one subject's owner, the tests' stages): every
     /// other thread of the pool helps.
     pub(super) helpers: Option<&'a crate::utils::threading::XHelpers<'a>>,
+    /// The chunk is one that the subject's owner searches by itself (not a task of the pool, one of
+    /// many): without `helpers` the threads of a pool take only such a chunk (`disc`; a contiguous
+    /// table asks before, `prelim_subject::x_stage_wanted`).
+    pub(super) one_subject_owner: bool,
+    /// The subject's id, for the tests' splits (`Split::new`).
+    pub(super) s_id: &'a str,
     /// `ScanBatch::ranges_can_step_back` (LOSAT_X_DCLATEST's maps need ranges that ascend).
     pub(super) ranges_can_step_back: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
@@ -182,8 +190,8 @@ pub(super) struct DiagArray<'a> {
 
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:135-149
 /// A pair after the word extension of `s_BlastNaExtend` (`q_offset` and `s_offset` each moved left
-/// by `ext_left`), with its context (0 from `x_pair_seed_na.rs`, whose fold looks it up) and the
-/// `s_range` of its scan range.
+/// by `ext_left`), with its context (0 from `x_pair_seed_na.rs` and from the block scan of a
+/// discontiguous table, `x_dc_emit.rs`, whose folds look it up) and the `s_range` of its scan range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Seed {
     context: u32,
@@ -192,11 +200,22 @@ struct Seed {
     s_range: u32,
 }
 
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) a run of seeds (`SeedOut::x_push_all`).
+trait SeedRun {
+    fn each(self, push: &mut impl FnMut(Seed));
+}
+
 /// No NCBI counterpart (scheduling only): where `seed_of_pair` puts a strip's seeds, in scan
 /// order: a list (`Vec<Seed>`), or EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS) the
 /// lists of the strip's partitions (`part::PartSink`).
 trait SeedOut {
     fn push(&mut self, seed: Seed);
+
+    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): every seed of `run`, in order, each through `push`.
+    #[inline(always)]
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        run.each(&mut |seed| self.push(seed));
+    }
 
     /// EXPERIMENT (LOSAT_X_SEEDPIECE): how many more seeds `push` takes (a seed piece's room,
     /// `x_pair_seed_piece.rs`); unbounded for a strip's list.
@@ -209,19 +228,6 @@ trait SeedOut {
     /// words the scan still hands out go to `Cut::run_cold`, which leaves at once).
     #[inline(always)]
     fn close(&mut self) {}
-
-    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): the seeds `seed` gives for the pairs of one word's run, in
-    /// the run's order (at most one per pair; the caller has room for the whole run): each through
-    /// `push`. A strip's list (`Vec<Seed>`) writes into spare capacity when room fits the run,
-    /// falling back to `push` on growth so capacity matches `Vec::push`.
-    #[inline(always)]
-    fn x_push_run(&mut self, run: &[u32], mut seed: impl FnMut(u32) -> Option<Seed>) {
-        for &q_off_1 in run {
-            if let Some(s) = seed(q_off_1) {
-                self.push(s);
-            }
-        }
-    }
 }
 
 /// EXPERIMENT (LOSAT_X_SEEDPIECE): where the scan of a strip goes on after a seed piece: the
@@ -369,51 +375,102 @@ impl Cut {
     }
 }
 
-/// Cold fallback for `Vec<Seed>::x_push_run` when the remaining spare capacity is smaller than
-/// `run.len()`: appends through `Vec::push` so capacity growth matches `Vec::push` exactly
-/// (runs with dropped pairs never trigger an unnecessary doubling).
-#[cold]
-#[inline(never)]
-fn push_run_grow(out: &mut Vec<Seed>, run: &[u32], seed: &mut dyn FnMut(u32) -> Option<Seed>) {
-    for &q_off_1 in run {
-        if let Some(s) = seed(q_off_1) {
-            out.push(s);
-        }
-    }
-}
-
 impl SeedOut for Vec<Seed> {
     #[inline(always)]
     fn push(&mut self, seed: Seed) {
         Vec::push(self, seed);
     }
 
-    /// The run's seeds appended in order, as `Vec::push` appends them one by one. When the list
-    /// already has room for the whole run (nearly every run), writes directly into the spare
-    /// capacity and writes the length once after the run so the loop keeps the count in a
-    /// register; otherwise appends through `Vec::push` (`push_run_grow`) so the allocation
-    /// sequence and peak capacity stay identical to `Vec::push`.
+    /// As `Vec::push` appends them one by one (the same growth), with the list's end in registers.
     #[inline(always)]
-    fn x_push_run(&mut self, run: &[u32], mut seed: impl FnMut(u32) -> Option<Seed>) {
-        let len = self.len();
-        let spare = self.spare_capacity_mut();
-        if run.len() <= spare.len() {
-            let mut k = 0usize;
-            for &q_off_1 in run {
-                if let Some(s) = seed(q_off_1) {
-                    debug_assert!(k < spare.len());
-                    // SAFETY: `k` counts the seeds written, at most one per pair of the run before
-                    // this one, so `k < run.len() <= spare.len()` (checked above).
-                    unsafe { spare.get_unchecked_mut(k) }.write(s);
-                    k += 1;
-                }
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        let (mut at, mut len, mut cap) = (self.as_mut_ptr(), self.len(), self.capacity());
+        run.each(&mut |seed| {
+            if len == cap {
+                // SAFETY: the first `len` slots were written (below, or before the call).
+                unsafe { self.set_len(len) };
+                self.reserve(1);
+                (at, cap) = (self.as_mut_ptr(), self.capacity());
             }
-            // SAFETY: the `k` slots after the first `len` were written above (in order, from the
-            // first spare slot), and `len + k <= len + run.len() <=` the capacity.
-            unsafe { self.set_len(len + k) };
-        } else {
-            push_run_grow(self, run, &mut seed);
+            // SAFETY: `len < cap`, so slot `len` is in the allocation `at` points to.
+            unsafe { at.add(len).write(seed) };
+            len += 1;
+        });
+        // SAFETY: as above.
+        unsafe { self.set_len(len) };
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The seed list of a stage without helpers (`run_ranges_alone`): `fold` takes the seeds in the
+/// middle of the scan whenever `OFFSET_ARRAY_SIZE` of them wait, as NCBI extends the pairs of each
+/// full offset array before it scans on. So the list never holds more, whatever the subject (a
+/// chunk of a tandem array has millions of seeds). The fold sees the same seeds in the same order
+/// as from a list of the whole range, cut in other places, and it keeps nothing between two calls
+/// but the table and the hits, so the cuts do not change any value NCBI computes.
+struct FoldedList<'f> {
+    list: Vec<Seed>,
+    fold: &'f mut dyn FnMut(&[Seed]),
+    /// LOSAT_TIMING: the time of the folds.
+    fold_ns: Option<u64>,
+}
+
+impl FoldedList<'_> {
+    /// Hands the seeds to the fold and empties the list.
+    fn hand_over(&mut self) {
+        let t0 = self.fold_ns.is_some().then(std::time::Instant::now);
+        (self.fold)(&self.list);
+        self.list.clear();
+        if let (Some(ns), Some(t0)) = (&mut self.fold_ns, t0) {
+            *ns += t0.elapsed().as_nanos() as u64;
         }
+    }
+
+    /// Room for a seed in a list without any: folds the seeds once the list has its full size, and
+    /// doubles the list before that (most chunks have few seeds).
+    #[cold]
+    #[inline(never)]
+    fn make_room(&mut self) {
+        let len = self.list.len();
+        if len >= OFFSET_ARRAY_SIZE {
+            self.hand_over();
+        } else {
+            let size = (2 * len).clamp(64, OFFSET_ARRAY_SIZE);
+            self.list.reserve_exact(size - len);
+        }
+    }
+}
+
+impl SeedOut for FoldedList<'_> {
+    #[inline(always)]
+    fn push(&mut self, seed: Seed) {
+        if self.list.len() == self.list.capacity() {
+            self.make_room();
+        }
+        self.list.push(seed);
+    }
+
+    /// As `push` takes them one by one (the same folds), with the list's end in registers.
+    #[inline(always)]
+    fn x_push_all(&mut self, run: impl SeedRun) {
+        let list = &mut self.list;
+        let (mut at, mut len, mut cap) = (list.as_mut_ptr(), list.len(), list.capacity());
+        run.each(&mut |seed| {
+            if len == cap {
+                // SAFETY: the first `len` slots were written (below, or before the call).
+                unsafe { self.list.set_len(len) };
+                self.make_room();
+                let list = &mut self.list;
+                (at, len, cap) = (list.as_mut_ptr(), list.len(), list.capacity());
+                debug_assert!(len < cap);
+            }
+            // SAFETY: `len < cap` (`make_room` empties a full list or makes it longer), so slot
+            // `len` is in the allocation `at` points to.
+            unsafe { at.add(len).write(seed) };
+            len += 1;
+        });
+        // SAFETY: as above.
+        unsafe { self.list.set_len(len) };
     }
 }
 
@@ -445,6 +502,15 @@ fn pool_threads() -> Option<usize> {
     None
 }
 
+/// No NCBI counterpart: whether LOSAT_TIMING is set (read once). The dc-megablast stages time
+/// themselves and count when it is; a chunk of a search on one thread or of a task of the pool, one
+/// of many (LOSAT_X_BNDCONE), does not read the environment again and writes no shared counter
+/// (but when its map gets its first buckets or doubles them, `x_dc_latest.rs`).
+fn timing_env() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOSAT_TIMING").is_some())
+}
+
 /// No NCBI counterpart (scheduling only): the part of the scope of `run` (`disc`: of
 /// `disc::in_scope`) that does not depend on the chunk: the diagonal hash, one hit for a
 /// contiguous table and two hits for a discontiguous one, `scan_range == 0`, no small-query word
@@ -471,8 +537,9 @@ fn chunk_free_scope(
 /// of `threads` threads has its helpers: without a count (`helpers` `None`) every other thread of
 /// the pool; else up to `threads - 1` claimants of the chunk's subject that offered themselves or
 /// idle threads (`XHelpers::top_up`). Without one the stage sends its chunk back and is `wanted`:
-/// the reference scan takes the chunk with the split hook (`x_bnunits::Split`), and the stage the
-/// rest from where a thread came.
+/// the reference scan (a discontiguous table's: the stage on this thread alone, `disc::run`) takes
+/// the chunk with the split hook (`x_bnunits::Split`), and the stage the rest from where a thread
+/// came.
 ///
 /// The rest (`scan_left` from `from`: the scan's ranges and grid points) is a stage of `strips`
 /// strips or more, `threads` of them at most counted here: a stage takes at most as many helpers
@@ -562,18 +629,16 @@ impl ScanLeft {
 }
 
 /// No NCBI counterpart (scheduling only): whether `prelim_subject::prelim_chunk_hits` calls `run`
-/// for a chunk with these inputs (the names of `Inputs`; `disc`: the table is discontiguous),
-/// asked before it builds `Inputs`: always for a discontiguous table (`disc::run` decides with
-/// its own switches), else `run`'s tests for a contiguous table before its helpers
+/// for a chunk of a contiguous table with these inputs (the names of `Inputs`; for a discontiguous
+/// table it always does, and `disc::run` decides with its own switches),
+/// asked before it builds `Inputs`: `run`'s tests for a contiguous table before its helpers
 /// (`chunk_free_scope` and a pool of two threads or more), so a chunk that `run` would send back
 /// at once (every chunk of a search on one thread, which has no pool, or of a query block of at
 /// most 8000 letters, which has the diagonal array) costs neither the inputs nor the call. Such
 /// a chunk records the reference side of LOSAT_X_PAIRPAR here, as `run` recorded it, when the run
 /// records (`ScanBatch::x_reach_recording`: a test, no call).
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(super) fn wants(
-    disc: bool,
     use_array_indexing: bool,
     window_size: usize,
     scan_range: usize,
@@ -581,9 +646,6 @@ pub(super) fn wants(
     diagnostics: bool,
     x_reach_recording: bool,
 ) -> bool {
-    if disc {
-        return true;
-    }
     let wanted = chunk_free_scope(
         false,
         use_array_indexing,
@@ -605,8 +667,9 @@ pub(super) fn wants(
 /// a discontiguous table, or for a discontiguous
 /// table with the diagonal array the scope of `disc::in_scope_array` with LOSAT_X_PAIRPARDISCARR
 /// on. LOSAT_X_BNFEWSUBJ (`x_few_subj.rs`) reads it before it gives a search the shape of a
-/// one-subject search. (A chunk without a pool is not asked here: for a discontiguous table
-/// LOSAT_X_BNDCONE decides in `disc::run` and `disc::run_array`.)
+/// one-subject search. (A chunk that no thread helps is not
+/// asked here: for a discontiguous table LOSAT_X_BNDCONE decides in `disc::run` and
+/// `disc::run_array`.)
 pub(super) fn takes_owner_chunks(
     two_stage: Option<&TwoStageLookup>,
     use_array_indexing: bool,
@@ -639,8 +702,33 @@ pub(super) fn takes_owner_chunks(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
-/// The scan ranges `scan_subject_kmers_with_ranges` visits (from `first_scan_range`: the whole
-/// subject when it is unmasked, else its `seq_ranges` one by one), each cut into strips of at
+/// Hands `f` the start and the end of each scan range `scan_subject_kmers_with_ranges` visits, in
+/// order (from `first_scan_range`: the whole subject when it is unmasked, else its `seq_ranges` one
+/// by one). A range without a word is passed over.
+#[inline(always)]
+fn scan_ranges(
+    seq_ranges: &[(i32, i32)],
+    s_len: usize,
+    word_length: usize,
+    lut_word_length: usize,
+    subject_masked: bool,
+    f: impl FnMut(usize, usize),
+) {
+    if seq_ranges.is_empty() {
+        return;
+    }
+    let first = first_scan_range(
+        seq_ranges,
+        s_len,
+        word_length,
+        lut_word_length,
+        subject_masked,
+    );
+    scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, f);
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The scan ranges of `scan_ranges`, each cut into strips of at
 /// most `per` grid points; the last strip of a range ends at the range's end. `s_range` is the
 /// range's `scan_range[2] + lut_word_length`.
 ///
@@ -665,24 +753,24 @@ fn plan_strips(
     if seq_ranges.is_empty() || scan_step == 0 {
         return Vec::new();
     }
-    let first = first_scan_range(
-        seq_ranges,
-        s_len,
-        word_length,
-        lut_word_length,
-        subject_masked,
-    );
     // the reference's loop over the ranges, walked again for each pass (no list of them), from
     // `from`: a range is identified by its ordinal in the walk, not by its offsets
     let ranges = |f: &mut dyn FnMut(usize, usize)| {
         let mut ordinal = 0usize;
-        scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, |s, e| {
-            let range = ordinal;
-            ordinal += 1;
-            if let Some(s) = from.clip(range, s, e) {
-                f(s, e)
-            }
-        })
+        scan_ranges(
+            seq_ranges,
+            s_len,
+            word_length,
+            lut_word_length,
+            subject_masked,
+            |s, e| {
+                let range = ordinal;
+                ordinal += 1;
+                if let Some(s) = from.clip(range, s, e) {
+                    f(s, e)
+                }
+            },
+        )
     };
     let grid_points = |start: usize, end: usize| {
         if start > end {
@@ -1463,7 +1551,7 @@ fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
 /// claims a strip only while fewer than `ahead` strips past `taken` are claimed (a bound on
 /// the results waiting for the owner, up to one strip per helper over it), and the buffers
 /// the owner has consumed go back to `spare` for the next strips. Only a pool's stage has
-/// them: on one thread `run_strips` scans and consumes each strip in turn into one buffer.
+/// them: a stage on one thread has one bounded list (`run_ranges_alone`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1687,11 +1775,11 @@ impl<T> Strips<T> {
 /// and `helpers` other threads of its pool, and `consume` on this thread for strips
 /// `0, 1, ..., n - 1` in that order, each as soon as its result is there. `ahead` (0: no
 /// bound) bounds how far the helpers scan past the strip being consumed. Without helpers (or
-/// outside a pool) this thread scans and consumes the strips in turn through one buffer, with
-/// no per-strip slots: a masked subject's chunk has a strip for every scan range. EXPERIMENT
-/// (LOSAT_X_BNUNITS): with `tokens` the helper jobs are those of the stage's helpers, at its start
-/// and while strips are not handed out (`part::Late`), at most `helpers`, each counting its thread
-/// helping.
+/// outside a pool), which only the unit tests ask for (a stage on one thread runs
+/// `run_ranges_alone`), this thread scans and consumes the strips in turn through one buffer.
+/// EXPERIMENT (LOSAT_X_BNUNITS): with `tokens` the helper jobs are those of the stage's helpers, at
+/// its start and while strips are not handed out (`part::Late`), at most `helpers`, each counting its
+/// thread helping.
 #[allow(clippy::too_many_arguments)]
 fn run_strips<T: Send>(
     n: usize,
@@ -1751,6 +1839,65 @@ fn run_strips<T: Send>(
     }
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+/// The scan of a stage on this thread alone, for a discontiguous table (`template_length`), from the
+/// chunk's start: each scan range is one strip, which `scan` scans as the walk over the ranges comes
+/// to it. There is no list of strips, for nobody else takes one; the seeds go into one list, which
+/// `fold` takes whenever it is full (`FoldedList`), as NCBI extends its full offset array, and once
+/// at the end. EXPERIMENT (LOSAT_X_BNUNITS): with `split` each range is walked in segments
+/// (`x_bnunits::x_scan_segments`), a strip each with its range's `s_range`, and where a thread comes
+/// to help the scan stops before the next one. Returns the number of strips and that point; the
+/// seeds before it are folded.
+fn run_ranges_alone(
+    x: &Inputs<'_>,
+    template_length: usize,
+    split: Option<Split<'_, '_>>,
+    scan: impl Fn(&StripJob, &mut FoldedList<'_>),
+    fold: &mut dyn FnMut(&[Seed]),
+    scan_ns: &mut u64,
+    timed: bool,
+) -> (usize, Option<ScanPoint>) {
+    debug_assert_eq!(x.from, ScanPoint::START);
+    if x.subject_seq_ranges.is_empty() {
+        return (0, None);
+    }
+    let mut out = FoldedList {
+        list: Vec::new(),
+        fold,
+        fold_ns: timed.then_some(0),
+    };
+    let t0 = timed.then(std::time::Instant::now);
+    let mut strips = 0;
+    let first = first_scan_range(
+        x.subject_seq_ranges,
+        x.s_len,
+        template_length,
+        template_length,
+        x.subject_masked,
+    );
+    let strip = |start: usize, end: usize, range_end: usize| {
+        let job = StripJob {
+            start,
+            end,
+            s_range: range_end.saturating_add(template_length),
+        };
+        scan(&job, &mut out);
+        strips += 1;
+    };
+    let (ranges, t) = (x.subject_seq_ranges, template_length);
+    let stop = match split {
+        Some(mut split) => x_scan_segments(ranges, t, t, first, 1, &mut split, strip),
+        None => x_scan_segments(ranges, t, t, first, 1, &mut (), strip),
+    };
+    if !out.list.is_empty() {
+        out.hand_over();
+    }
+    if let (Some(t0), Some(fold_ns)) = (t0, out.fold_ns) {
+        *scan_ns += (t0.elapsed().as_nanos() as u64).saturating_sub(fold_ns);
+    }
+    (strips, stop)
+}
+
 /// No NCBI counterpart: what one seed stage did (LOSAT_TIMING summary).
 #[derive(Default)]
 struct StageStats {
@@ -1760,6 +1907,9 @@ struct StageStats {
     fold_ns: u64,
     owner_scan_ns: u64,
     wait_ns: u64,
+    /// EXPERIMENT (LOSAT_X_BNUNITS): where the scan of a stage on one thread stopped because a
+    /// thread came to help (`run_ranges_alone`).
+    stop: Option<ScanPoint>,
 }
 
 impl StageStats {
@@ -1781,6 +1931,7 @@ impl StageStats {
             fold_ns: r.fold_ns,
             owner_scan_ns: r.owner_scan_ns,
             wait_ns: r.wait_ns,
+            stop: None,
         }
     }
 }
@@ -2041,21 +2192,23 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 /// Dispatch of `prelim_subject::prelim_chunk_hits`: the seed stage of this chunk (the loop above
 /// with its one-hit extension) when the chunk is in scope (`chunk_free_scope`, a pool of two
-/// threads or more) and has its helpers (`has_helpers`); `true` means it has run and the
-/// reference scan is skipped. `fold_scratch` gives the allocations of
+/// threads or more) and has its helpers (`has_helpers`), and where the stage ran; `None`: the
+/// reference scan takes the chunk. `fold_scratch` gives the allocations of
 /// LOSAT_X_PAIRPARFOLD's partition tables and buffers (`x_pair_seed_part.rs`; every
-/// partitioned stage copies `diag_hash` into them).
+/// partitioned stage copies `diag_hash` into them), `map` is this thread's map of LOSAT_X_DCLATEST
+/// (a discontiguous table's stages).
 pub(super) fn run(
     x: &Inputs<'_>,
     diag_hash: &mut DiagHashTable,
     diag_array: DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
     fold_scratch: FoldScratch<'_>,
-) -> bool {
+    map: &mut DiagLatest,
+) -> Option<ChunkStage> {
     // A discontiguous megablast table: LOSAT_X_PAIRPARDISC (the diagonal hash) or
     // LOSAT_X_PAIRPARDISCARR (the diagonal array) decide.
     if x.two_stage.disc().is_some() {
-        return disc::run(x, diag_hash, diag_array, ungapped_hits, fold_scratch);
+        return disc::run(x, diag_hash, diag_array, ungapped_hits, fold_scratch, map);
     }
     if !chunk_free_scope(
         false,
@@ -2066,13 +2219,13 @@ pub(super) fn run(
         x.diagnostics,
     ) {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
-        return false;
+        return None;
     }
     let Some(threads) =
         pool_threads().filter(|&threads| has_helpers(x.helpers, threads, || x.scan_left()))
     else {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
-        return false;
+        return None;
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", true);
     // No NCBI counterpart: the second scan of a sequence asks for no stage (`diag_spec.rs`).
@@ -2117,7 +2270,7 @@ pub(super) fn run(
     X_FOLD_NS.fetch_add(stats.fold_ns, Ordering::Relaxed);
     X_OWNER_SCAN_NS.fetch_add(stats.owner_scan_ns, Ordering::Relaxed);
     X_WAIT_NS.fetch_add(stats.wait_ns, Ordering::Relaxed);
-    true
+    Some(ChunkStage::Start)
 }
 
 /// No NCBI counterpart: with LOSAT_TIMING the counters of PAIRPAR, on stderr at the end of the

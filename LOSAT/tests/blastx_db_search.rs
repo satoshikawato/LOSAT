@@ -10,78 +10,19 @@
 //! NCBI BLAST+ `blastx -db` is the business of the campaign's comparison runs.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing.
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// A temporary directory of this test.
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-blastx-db-search-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// The protein database of `fasta_file` made by `losat makeblastdb` in `dir` under `name`.
-fn makedb(dir: &Path, fasta_file: &Path, name: &str) -> String {
-    let db = dir.join(name).to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fasta_file)
-        .args(["-dbtype", "prot", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    db
-}
+use crate::support::{fasta, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand};
 
 /// One search of `query` on standard output; returns the report.
 fn blastx(query: &Path, subjects: &[&str], outfmt: &str, threads: u32) -> Vec<u8> {
-    let output = losat()
+    losat()
         .arg("blastx")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(subjects)
         .args(["-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{subjects:?} {outfmt} threads {threads}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        output.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
+        .threads(threads)
+        .silent()
+        .stdout
 }
 
 fn rows(report: &[u8]) -> usize {
@@ -90,21 +31,14 @@ fn rows(report: &[u8]) -> usize {
 
 /// The first `bases` bases of the MelaMJNV genome as one query.
 fn genome_slice(dir: &Path, bases: usize) -> PathBuf {
-    let genome = std::fs::read_to_string(fasta("MelaMJNV.fasta")).unwrap();
-    let letters: String = genome
-        .lines()
-        .skip(1)
-        .flat_map(str::chars)
-        .take(bases)
-        .collect();
-    let query = dir.join("slice.fna");
-    std::fs::write(&query, format!(">slice MelaMJNV slice\n{letters}\n")).unwrap();
-    query
+    let genome = letters(&fasta("MelaMJNV.fasta"));
+    let record = ("slice MelaMJNV slice", &genome[..bases]);
+    write_fasta(dir.join("slice.fna"), &[record], bases)
 }
 
 #[test]
 fn a_database_search_gives_the_same_report_at_every_thread_count() {
-    let dir = temp_dir("threads");
+    let dir = scratch("blastx-db-search-threads");
     // A 30,000-base slice of the MelaMJNV genome (three query batches' worth of chunks)
     // against the PemoMJNVA proteins and a record of 10 letters, so that the set's shortest
     // record is a database's.
@@ -113,7 +47,7 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
     let mut bytes = std::fs::read(fasta("PemoMJNVA.faa")).unwrap();
     bytes.extend_from_slice(b">ten ten residues\nMKVLAAGIVW\n");
     std::fs::write(&set, bytes).unwrap();
-    let db = makedb(&dir, &set, "set");
+    let db = makeblastdb(&set, "prot", &dir.join("set"), &[]);
     for outfmt in ["6", "0", "7"] {
         let one = blastx(&query, &["-db", &db], outfmt, 1);
         assert!(!one.is_empty(), "outfmt {outfmt}");
@@ -143,7 +77,6 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
         "{pairwise}"
     );
     assert!(pairwise.contains("\n>"), "{pairwise}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // blast_setup.c:968-975 with seqdbimpl.cpp:131-136: a database answers 10 for its shortest
@@ -152,8 +85,8 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
 // and 226 with `-subject` (dbsearch-20261012 DESIGN.md section 1.2).
 #[test]
 fn a_database_keeps_the_weak_hits_of_its_shortest_length() {
-    let dir = temp_dir("d1");
-    let db = makedb(&dir, &fasta("PemoMJNVA.faa"), "pemo");
+    let dir = scratch("blastx-db-search-d1");
+    let db = makeblastdb(&fasta("PemoMJNVA.faa"), "prot", &dir.join("pemo"), &[]);
     let query = fasta("MelaMJNV.fasta");
     let database = blastx(&query, &["-db", &db], "6", 1);
     let subject = blastx(
@@ -163,7 +96,6 @@ fn a_database_keeps_the_weak_hits_of_its_shortest_length() {
         1,
     );
     assert_eq!((rows(&database), rows(&subject)), (229, 226));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // seqdbimpl.cpp `x_ScanTotals` (DI-8b): with a list NCBI scans the shortest sequence, so the
@@ -171,21 +103,9 @@ fn a_database_keeps_the_weak_hits_of_its_shortest_length() {
 // sequence listed: NCBI BLAST+ 2.17.0 keeps 226 rows (229 without the list).
 #[test]
 fn a_listed_database_reads_its_scanned_shortest_length() {
-    let dir = temp_dir("d1list");
+    let dir = scratch("blastx-db-search-d1list");
     let faa = fasta("PemoMJNVA.faa");
-    let db = dir.join("pemo").to_str().unwrap().to_string();
-    let made = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&faa)
-        .args(["-dbtype", "prot", "-parse_seqids", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        made.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+    let db = makeblastdb(&faa, "prot", &dir.join("pemo"), &["-parse_seqids"]);
     let ids: String = std::fs::read_to_string(&faa)
         .unwrap()
         .lines()
@@ -198,19 +118,12 @@ fn a_listed_database_reads_its_scanned_shortest_length() {
     // Not `blastx()`: a text list has NCBI's warning on stderr.
     let listed = losat()
         .arg("blastx")
-        .arg("-query")
-        .arg(&query)
+        .query(&query)
         .args(["-db", &db, "-seqidlist", list.to_str().unwrap()])
-        .args(["-outfmt", "6", "-num_threads", "1"])
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        listed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&listed.stderr)
-    );
+        .args(["-outfmt", "6"])
+        .threads(1)
+        .ok();
     assert_eq!(rows(&listed.stdout), 226);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // local_blast.cpp:177-224 (`CheckInternalData`): NCBI does not search a query batch without a
@@ -220,50 +133,32 @@ fn a_listed_database_reads_its_scanned_shortest_length() {
 // fails the second batch with `LOSAT engine error: Database memory map file error`.
 #[test]
 fn the_sequence_file_is_read_by_the_first_batch_with_a_valid_context() {
-    let dir = temp_dir("psq");
-    let db = makedb(&dir, &fasta("PemoMJNVA.faa"), "pemo");
+    let dir = scratch("blastx-db-search-psq");
+    let db = makeblastdb(&fasta("PemoMJNVA.faa"), "prot", &dir.join("pemo"), &[]);
     std::fs::remove_file(format!("{db}.psq")).unwrap();
     let all_n = format!(">nn all N\n{}\n", "N".repeat(10_005));
     let query = dir.join("nn.fna");
     std::fs::write(&query, &all_n).unwrap();
-    let output = losat()
-        .arg("blastx")
-        .arg("-query")
-        .arg(&query)
-        .args(["-db", &db])
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let report = String::from_utf8_lossy(&output.stdout);
+    let output = losat().arg("blastx").query(&query).args(["-db", &db]).run();
+    assert_eq!(output.code, Some(0), "{}", output.stderr);
+    let report = output.text();
     assert!(report.contains("Query= nn all N"), "{report}");
     let slice = genome_slice(&dir, 3_000);
     let mut both = all_n.into_bytes();
     both.extend_from_slice(&std::fs::read(&slice).unwrap());
     std::fs::write(&query, both).unwrap();
-    let output = losat()
-        .arg("blastx")
-        .arg("-query")
-        .arg(&query)
-        .args(["-db", &db])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(3));
-    let report = String::from_utf8_lossy(&output.stdout);
+    let output = losat().arg("blastx").query(&query).args(["-db", &db]).run();
+    assert_eq!(output.code, Some(3));
+    let report = output.text();
     assert!(
         report.contains("Query= nn all N") && report.matches("Query= ").count() == 1,
         "{report}"
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = output.stderr.as_str();
     assert!(
         stderr.ends_with("LOSAT engine error: Database memory map file error\n"),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // No NCBI counterpart: LOSAT's refusals of database sequences that it cannot search as NCBI does
@@ -274,8 +169,8 @@ fn the_sequence_file_is_read_by_the_first_batch_with_a_valid_context() {
 // database before the search did; the longest length is the index's, read before the search.
 #[test]
 fn a_refused_database_sequence_is_named_in_ordinal_order_at_every_thread_count() {
-    let dir = temp_dir("refused");
-    let db = makedb(&dir, &fasta("PemoMJNVA.faa"), "pemo");
+    let dir = scratch("blastx-db-search-refused");
+    let db = makeblastdb(&fasta("PemoMJNVA.faa"), "prot", &dir.join("pemo"), &[]);
     let psq = format!("{db}.psq");
     let mut bytes = std::fs::read(&psq).unwrap();
     // The residues of sequence i follow the (i + 1)-th NUL byte of the sequence file.
@@ -293,13 +188,11 @@ fn a_refused_database_sequence_is_named_in_ordinal_order_at_every_thread_count()
     for threads in ["1", "4", "8", "16"] {
         let output = losat()
             .arg("blastx")
-            .arg("-query")
-            .arg(&query)
+            .query(&query)
             .args(["-db", &db, "-outfmt", "6", "-num_threads", threads])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{threads}: {stderr}");
+            .run();
+        let stderr = output.stderr.as_str();
+        assert_eq!(output.code, Some(1), "{threads}: {stderr}");
         assert!(output.stdout.is_empty(), "{threads}");
         assert!(
             stderr.ends_with(
@@ -315,14 +208,12 @@ fn a_refused_database_sequence_is_named_in_ordinal_order_at_every_thread_count()
     for threads in ["1", "4", "8", "16"] {
         let output = losat()
             .arg("blastx")
-            .arg("-query")
-            .arg(&query)
+            .query(&query)
             .args(["-db", &db, "-dbsize", "4000000000000000000"])
             .args(["-outfmt", "6", "-num_threads", threads])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{threads}: {stderr}");
+            .run();
+        let stderr = output.stderr.as_str();
+        assert_eq!(output.code, Some(1), "{threads}: {stderr}");
         assert!(
             stderr.contains("database sequence 40 holds a byte"),
             "{threads}: {stderr}"
@@ -330,13 +221,7 @@ fn a_refused_database_sequence_is_named_in_ordinal_order_at_every_thread_count()
     }
     // The same with a reader batch of two units (`BATCH_SIZE` above a unit's 10,002 letters):
     // the batch's cutoff minima, taken before its units are searched, raise no refusal first.
-    let genome: String = std::fs::read_to_string(fasta("MelaMJNV.fasta"))
-        .unwrap()
-        .lines()
-        .skip(1)
-        .flat_map(str::chars)
-        .take(30_000)
-        .collect();
+    let genome = &letters(&fasta("MelaMJNV.fasta"))[..30_000];
     let two = dir.join("two.fna");
     std::fs::write(
         &two,
@@ -347,14 +232,12 @@ fn a_refused_database_sequence_is_named_in_ordinal_order_at_every_thread_count()
         let output = losat()
             .env("BATCH_SIZE", "40000")
             .arg("blastx")
-            .arg("-query")
-            .arg(&two)
+            .query(&two)
             .args(["-db", &db, "-dbsize", "4000000000000000000"])
             .args(["-outfmt", "6", "-num_threads", threads])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{threads}: {stderr}");
+            .run();
+        let stderr = output.stderr.as_str();
+        assert_eq!(output.code, Some(1), "{threads}: {stderr}");
         assert!(
             stderr.contains("database sequence 40 holds a byte"),
             "{threads}: {stderr}"
@@ -369,14 +252,12 @@ fn a_refused_database_sequence_is_named_in_ordinal_order_at_every_thread_count()
     for threads in ["1", "4", "8", "16"] {
         let output = losat()
             .arg("blastx")
-            .arg("-query")
-            .arg(&all_n)
+            .query(&all_n)
             .args(["-db", &db, "-num_threads", threads])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{threads}: {stderr}");
-        let report = String::from_utf8_lossy(&output.stdout);
+            .run();
+        let stderr = output.stderr.as_str();
+        assert_eq!(output.code, Some(1), "{threads}: {stderr}");
+        let report = output.text();
         assert!(
             report.contains("Query= nn all N") && report.matches("Query= ").count() == 1,
             "{threads}: {report}"
@@ -395,17 +276,15 @@ fn a_refused_database_sequence_is_named_in_ordinal_order_at_every_thread_count()
         ),
     )
     .unwrap();
-    let db = makedb(&dir, &long, "long");
+    let db = makeblastdb(&long, "prot", &dir.join("long"), &[]);
     let refused = |db: &str| {
         let output = losat()
             .arg("blastx")
-            .arg("-query")
-            .arg(&query)
+            .query(&query)
             .args(["-db", db, "-outfmt", "6"])
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert_eq!(output.status.code(), Some(1), "{stderr}");
+            .run();
+        let stderr = output.stderr.as_str();
+        assert_eq!(output.code, Some(1), "{stderr}");
         assert!(
             stderr.ends_with(
                 "database sequence 1 has 5000001 residues; a subject longer than 5000000 \
@@ -428,7 +307,6 @@ fn a_refused_database_sequence_is_named_in_ordinal_order_at_every_thread_count()
     index[at[0]..at[0] + 4].copy_from_slice(&1_000u32.to_be_bytes());
     std::fs::write(&pin, index).unwrap();
     refused(&db);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // blast_args.cpp:2364-2381: `-db` excludes `-subject` (NCBI's argument reader reports it, exit status 1);
@@ -439,42 +317,27 @@ fn database_arguments_are_checked_as_ncbi_checks_them() {
     let query = fasta("MelaMJNV.fasta");
     let output = losat()
         .arg("blastx")
-        .arg("-query")
-        .arg(&query)
+        .query(&query)
         .args(["-db", "x", "-subject"])
         .arg(fasta("PemoMJNVA.faa"))
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let output = losat()
-        .arg("blastx")
-        .arg("-query")
-        .arg(&query)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+        .run();
+    assert_eq!(output.code, Some(1));
+    let output = losat().arg("blastx").query(&query).run();
+    assert_eq!(output.code, Some(1));
+    let stderr = output.stderr.as_str();
     assert!(
         stderr.contains("Either a BLAST database or subject sequence(s) must be specified"),
         "{stderr}"
     );
-    let dir = temp_dir("missing");
+    let dir = scratch("blastx-db-search-missing");
     let missing = dir.join("no_such_db");
-    let output = losat()
-        .arg("blastx")
-        .arg("-query")
-        .arg(&query)
-        .arg("-db")
-        .arg(&missing)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let output = losat().arg("blastx").query(&query).db(&missing).run();
+    assert_eq!(output.code, Some(2));
+    let stderr = output.stderr.as_str();
     assert!(
         stderr.starts_with(
             "LOSAT database error: No alias or index file found for protein database ["
         ),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -19,12 +19,10 @@
 //! hits per cell, so the direct loop runs by default; an arm forces the fused loop
 //! (`LOSAT_X_BXDIAG=1 LOSAT_X_BXDIAGMIN=0`), and `LOSAT_X_REACH` shows which side each run took.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-mod temp_support;
-use temp_support::TempPath;
+use crate::support::{
+    argument, fasta, first_records, losat, makeblastdb, records, scratch, write_fasta,
+    LosatCommand, Reach, Run, TempPath,
+};
 
 const OFF: (&str, &str) = ("LOSAT_X_BXUNGAPSENT", "0");
 const SHADOW: (&str, &str) = ("LOSAT_X_BXUNGAPSENTSHADOW", "1");
@@ -33,200 +31,52 @@ const NO_HITBF: (&str, &str) = ("LOSAT_X_BXHITBF", "0");
 /// The fused loop on every CPU and every table (the per-hit cell test without AVX2).
 const FUSED: [(&str, &str); 2] = [("LOSAT_X_BXDIAG", "1"), ("LOSAT_X_BXDIAGMIN", "0")];
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastx_ungap_sent_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// The first `n` records of a FASTA file, as text.
-fn head(name: &str, n: usize) -> String {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut out = String::new();
-    let mut records = 0;
-    for line in text.lines() {
-        if line.starts_with('>') {
-            records += 1;
-            if records > n {
-                break;
-            }
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    assert_eq!(records, n + 1, "{name} has more than {n} records");
-    out
-}
-
-/// The first `n` bases of the one record of a FASTA file, as FASTA text.
-fn bases(name: &str, n: usize) -> String {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut lines = text.lines();
-    let header = lines.next().expect("a header");
-    let sequence: String = lines.flat_map(str::chars).take(n).collect();
-    assert_eq!(sequence.len(), n, "{name} is shorter than {n} bases");
-    format!("{header}\n{sequence}\n")
-}
-
 /// The inputs of the searches, removed when dropped.
 struct Inputs {
-    dir: PathBuf,
-    query: PathBuf,
-    subject: PathBuf,
-    db: PathBuf,
+    _dir: TempPath,
+    query: String,
+    subject: String,
+    db: String,
 }
 
 impl Inputs {
     fn new() -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
-        let query = dir.join("query.fa");
+        let dir = scratch("blastx-ungap-sent");
+        let (title, genome) = records(&fasta("AP027131.fasta")).swap_remove(0);
+        let query = write_fasta(dir.join("query.fa"), &[(title, &genome[..30_000])], 30_000);
         let subject = dir.join("subject.faa");
-        std::fs::write(&query, bases("AP027131.fasta", 30_000)).unwrap();
-        std::fs::write(&subject, head("AP027133.faa", 150)).unwrap();
-        let db = dir.join("db");
-        let (mut command, _log) = losat(&[]);
-        let made = command
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&subject)
-            .args(["-dbtype", "prot", "-out"])
-            .arg(&db)
-            .output()
-            .expect("run LOSAT makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
+        std::fs::write(&subject, first_records(&fasta("AP027133.faa"), 150)).unwrap();
+        let db = makeblastdb(&subject, "prot", &dir.join("db"), &[]);
         Inputs {
-            dir,
-            query,
-            subject,
+            query: argument(&query),
+            subject: argument(&subject),
             db,
+            _dir: dir,
         }
     }
 }
 
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+/// The number after `name=` in the `[X_SHADOW] BXUNGAPSENT` line, or `None` without that line.
+fn shadow(run: &Run, name: &str) -> Option<u64> {
+    let start = "[X_SHADOW] BXUNGAPSENT ";
+    run.stderr
+        .lines()
+        .any(|line| line.starts_with(start))
+        .then(|| run.number(start, name))
 }
 
-/// The binary with `env` as its only variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// names a file of its own: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one thread,
-/// and it selects nothing.
-fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = TempPath::keep_on_failure(temp_path("worker.log"));
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied());
-    (command, log)
-}
-
-struct Run {
-    /// The worker log of the search: kept when the test panics, removed with the run otherwise.
-    _log: TempPath,
-    stdout: Vec<u8>,
-    stderr: String,
-    code: Option<i32>,
-}
-
-impl Run {
-    /// Standard error without the diagnostic lines (`[TIMING]`, `[X_SHADOW]`).
-    fn messages(&self) -> String {
-        self.stderr
-            .lines()
-            .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_SHADOW]"))
-            .map(|line| format!("{line}\n"))
-            .collect()
-    }
-
-    /// The number after `name=` in the `[X_SHADOW] BXUNGAPSENT` line, or `None` without that line.
-    fn shadow(&self, name: &str) -> Option<u64> {
-        let line = self
-            .stderr
-            .lines()
-            .find(|line| line.starts_with("[X_SHADOW] BXUNGAPSENT "))?;
-        let key = format!(" {name}=");
-        let at = line
-            .find(&key)
-            .unwrap_or_else(|| panic!("no {name} in {line}"))
-            + key.len();
-        Some(
-            line[at..]
-                .split(|c: char| !c.is_ascii_digit())
-                .next()
-                .unwrap()
-                .parse()
-                .unwrap(),
-        )
-    }
-}
-
+/// One run with `env` as its only variables that choose a code path.
 fn blastx(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let (mut command, log) = losat(env);
-    let output = command
-        .arg("blastx")
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    Run {
-        _log: log,
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+    losat().arg("blastx").args(args).vars(env).run()
 }
 
-/// The sides of `switch` that a run with `LOSAT_X_REACH=dir` recorded: (new, ref).
-fn reached(dir: &Path, switch: &str) -> (bool, bool) {
-    let (mut new, mut reference) = (false, false);
-    for file in std::fs::read_dir(dir).expect("the reach directory") {
-        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
-        for row in text.lines().skip(1) {
-            let f: Vec<&str> = row.split('\t').collect();
-            if f[0] == switch {
-                new |= f[1] == "1";
-                reference |= f[2] == "1";
-            }
-        }
-    }
-    (new, reference)
-}
-
-/// `blastx` with `env` and `LOSAT_X_REACH` set to a directory of its own: the run and its reach
-/// directory (removed by the caller).
-fn blastx_reach(args: &[&str], env: &[(&str, &str)]) -> (Run, PathBuf) {
-    let dir = temp_path("reach");
-    std::fs::create_dir_all(&dir).unwrap();
+/// `blastx` with `env` and `LOSAT_X_REACH` set to a directory of its own: the run and what it
+/// recorded there.
+fn blastx_reach(args: &[&str], env: &[(&str, &str)]) -> (Run, Reach) {
+    let reach = Reach::new("blastx-ungap-sent");
     let mut env = env.to_vec();
-    env.push(("LOSAT_X_REACH", dir.to_str().unwrap()));
-    (blastx(args, &env), dir)
+    env.push(reach.var());
+    (blastx(args, &env), reach)
 }
 
 /// Default, `=0`, the shadow (by default, in the fused loop, in the direct loop with and without
@@ -235,9 +85,9 @@ fn blastx_reach(args: &[&str], env: &[(&str, &str)]) -> (Run, PathBuf) {
 #[test]
 fn reports_do_not_depend_on_the_sentinel_extension() {
     let inputs = Inputs::new();
-    let query = inputs.query.to_str().unwrap();
-    let subject = inputs.subject.to_str().unwrap();
-    let db = inputs.db.to_str().unwrap();
+    let query = inputs.query.as_str();
+    let subject = inputs.subject.as_str();
+    let db = inputs.db.as_str();
     let fused_shadow = [SHADOW, FUSED[0], FUSED[1]];
     for (source, target) in [("-subject", subject), ("-db", db)] {
         for threads in ["1", "2"] {
@@ -274,25 +124,24 @@ fn reports_do_not_depend_on_the_sentinel_extension() {
                 assert!(run.stdout == on.stdout, "{run_name}: report differs");
                 assert_eq!(run.messages(), on.messages(), "{run_name}");
                 if label.starts_with("shadow") {
-                    let compared = run.shadow("compared").expect("shadow line");
+                    let compared = shadow(&run, "compared").expect("shadow line");
                     assert!(compared > 0, "{run_name}: nothing compared");
-                    assert!(run.shadow("subjects").unwrap() > 0);
+                    assert!(shadow(&run, "subjects").unwrap() > 0);
                     assert_eq!(
-                        reached(&reach, "LOSAT_X_BXUNGAPSENT"),
+                        reach.sides("LOSAT_X_BXUNGAPSENT"),
                         (true, false),
                         "{run_name}"
                     );
                     if label == "shadow fused" {
-                        assert!(reached(&reach, "LOSAT_X_BXDIAG").0, "{run_name}");
+                        assert!(reach.sides("LOSAT_X_BXDIAG").0, "{run_name}");
                     }
                 } else {
                     assert_eq!(
-                        run.shadow("compared"),
+                        shadow(&run, "compared"),
                         None,
                         "{run_name} printed a shadow line"
                     );
                 }
-                let _ = std::fs::remove_dir_all(&reach);
             }
         }
     }
@@ -304,8 +153,8 @@ fn reports_do_not_depend_on_the_sentinel_extension() {
 #[test]
 fn word_sizes_2_and_4_take_the_path() {
     let inputs = Inputs::new();
-    let query = inputs.query.to_str().unwrap();
-    let subject = inputs.subject.to_str().unwrap();
+    let query = inputs.query.as_str();
+    let subject = inputs.subject.as_str();
     let fused_shadow = [SHADOW, FUSED[0], FUSED[1]];
     for word in ["2", "4"] {
         for extra in [
@@ -347,17 +196,16 @@ fn word_sizes_2_and_4_take_the_path() {
                 );
                 assert_eq!(run.messages(), off.messages(), "{run_name}");
                 assert_eq!(
-                    reached(&reach, "LOSAT_X_BXUNGAPSENT"),
+                    reach.sides("LOSAT_X_BXUNGAPSENT"),
                     (true, false),
                     "{run_name}"
                 );
                 if label != "default" {
                     assert!(
-                        run.shadow("compared").expect("shadow line") > 0,
+                        shadow(&run, "compared").expect("shadow line") > 0,
                         "{run_name}"
                     );
                 }
-                let _ = std::fs::remove_dir_all(&reach);
             }
         }
     }
@@ -368,8 +216,8 @@ fn word_sizes_2_and_4_take_the_path() {
 #[test]
 fn word_size_5_and_one_hit_stay_off_the_path() {
     let inputs = Inputs::new();
-    let query = inputs.query.to_str().unwrap();
-    let subject = inputs.subject.to_str().unwrap();
+    let query = inputs.query.as_str();
+    let subject = inputs.subject.as_str();
     for extra in [&["-word_size", "5"][..], &["-window_size", "0"][..]] {
         let mut args = vec![
             "-query",
@@ -384,19 +232,18 @@ fn word_size_5_and_one_hit_stay_off_the_path() {
         args.extend_from_slice(extra);
         let on = blastx(&args, &[]);
         assert_eq!(on.code, Some(0), "{extra:?}: {}", on.stderr);
-        let (shadow, reach) = blastx_reach(&args, &[SHADOW]);
-        assert_eq!(shadow.code, Some(0), "{extra:?}: {}", shadow.stderr);
-        assert!(shadow.stdout == on.stdout, "{extra:?}: report differs");
+        let (shadow_run, reach) = blastx_reach(&args, &[SHADOW]);
+        assert_eq!(shadow_run.code, Some(0), "{extra:?}: {}", shadow_run.stderr);
+        assert!(shadow_run.stdout == on.stdout, "{extra:?}: report differs");
         assert_eq!(
-            shadow.shadow("compared"),
+            shadow(&shadow_run, "compared"),
             None,
             "{extra:?}: shadow line off the path"
         );
         assert_eq!(
-            reached(&reach, "LOSAT_X_BXUNGAPSENT"),
+            reach.sides("LOSAT_X_BXUNGAPSENT"),
             (false, true),
             "{extra:?}"
         );
-        let _ = std::fs::remove_dir_all(&reach);
     }
 }

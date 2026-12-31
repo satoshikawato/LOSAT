@@ -661,7 +661,7 @@ fn splits_give_the_reference(
     );
     assert_eq!(
         base.stages,
-        vec![ChunkStage::Reference; base.kinds.len()],
+        vec![ChunkStage::Alone; base.kinds.len()],
         "{key}: the stages of a split that never stops"
     );
     let check = |seg: usize, at: usize| {
@@ -1002,7 +1002,7 @@ fn a_chunk_of_one_strip_runs_no_stage() {
                 && record
                     .stages
                     .iter()
-                    .all(|&stage| stage == ChunkStage::Reference),
+                    .all(|&stage| stage == ChunkStage::Alone),
             "{key}: the stages {:?}",
             record.stages
         );

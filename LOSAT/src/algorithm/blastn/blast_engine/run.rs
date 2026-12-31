@@ -4390,10 +4390,14 @@ struct SubjectScratch {
     // tables and buffers of the partitioned fold of the strips paths. A partitioned stage on the
     // chains copies `diag_hash` into the partition tables, so no table content carries over from
     // one stage to the next; with LOSAT_X_DCLATEST the stages on the maps copy no table, and the
-    // maps (each partition's and the owner's, `PartState::latest`, `PartScratch::latest`) carry
-    // their entries from stage to stage, dead at the next stage's start (`DiagLatest::begin`).
+    // partitions' maps (`PartState::latest`) carry their entries from stage to stage, dead at the
+    // next stage's start (`DiagLatest::begin`).
     // Empty with the switch off or a batch's `x_pair_seed::PartPool`. No NCBI counterpart.
     x_pair_fold: x_pair_seed::PartScratch,
+    // EXPERIMENT (LOSAT_X_DCLATEST, `x_dc_latest.rs`): this thread's map of the latest inserts, for
+    // the stages it folds alone; its entries are carried as the partitions' maps carry theirs.
+    // No NCBI counterpart.
+    x_dc_latest: x_pair_seed::DiagLatest,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     diag_table_offset: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157
@@ -4435,6 +4439,7 @@ impl SubjectScratch {
             diag_hash: DiagHashTable::new(window_size as i32),
             // No NCBI counterpart: empty until a partitioned stage runs (LOSAT_X_PAIRPARFOLD).
             x_pair_fold: x_pair_seed::PartScratch::default(),
+            x_dc_latest: x_pair_seed::DiagLatest::default(),
             diag_table_offset: window_size as i32,
             neg: None,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
@@ -4652,24 +4657,6 @@ impl QueryContextIndex {
             }
         }
         self.x_context_for_offset_ref(n)
-    }
-
-    /// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) the constant-time form as a value
-    /// (`x_ctx_o1::CtxO1::x_view`), `None` without one; for `x_context_with`.
-    fn x_view(&self) -> Option<x_ctx_o1::XView<'_>> {
-        self.x_o1.as_ref().map(x_ctx_o1::CtxO1::x_view)
-    }
-
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219
-    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): `context_for_offset` with the constant-time form `form`
-    /// made once (`x_view`, or `x_ctx_o1::XNone` without one): the form's answer, else the
-    /// out-of-line forms, as `context_for_offset` asks them. The same answer for every `n`.
-    #[inline(always)]
-    fn x_context_with<G: x_ctx_o1::XCtxGet>(&self, form: &G, n: usize) -> usize {
-        match form.get(n) {
-            Some(context) => context,
-            None => self.x_context_for_offset_ref(n),
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-243 (BSearchContextInfo)

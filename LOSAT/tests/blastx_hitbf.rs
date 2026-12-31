@@ -15,184 +15,36 @@
 //! The queries are 6 pieces of AP027131 of 1,500 to 3,900 letters each; the subjects are the first
 //! 150 proteins of AP027131, so there are extensions, flag-1 cells and HSPs.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-mod temp_support;
-use temp_support::TempPath;
+use crate::support::{fasta, losat, records, Inputs, LosatCommand, Record, Run};
 
 /// The direct loop on every subject (`LOSAT_X_BXDIAG`'s fused loop off).
 const DIRECT: (&str, &str) = ("LOSAT_X_BXDIAG", "0");
 const OFF: (&str, &str) = ("LOSAT_X_BXHITBF", "0");
 const ON: (&str, &str) = ("LOSAT_X_BXHITBF", "1");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
+/// The inputs of the searches: six pieces of the AP027131 genome and its first 150 proteins.
+fn inputs() -> Inputs {
+    let genome = &records(&fasta("AP027131.fasta"))[0].1;
+    let queries: Vec<Record> = (0..6)
+        .map(|index| {
+            let start = index * 80_000;
+            let length = 1_500 + (index * 479) % 2_400;
+            let title = format!("q{index} piece {start}");
+            (title, genome[start..start + length].to_vec())
+        })
+        .collect();
+    let proteins = &records(&fasta("AP027131.faa"))[..150];
+    Inputs::new("blastx-hitbf", &queries, proteins, "prot")
 }
 
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastx_hitbf_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// The records of a FASTA file as (title, letters).
-fn records(name: &str) -> Vec<(String, Vec<u8>)> {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(title) = line.strip_prefix('>') {
-            records.push((title.to_string(), Vec::new()));
-        } else if let Some(record) = records.last_mut() {
-            record.1.extend_from_slice(line.trim().as_bytes());
-        }
-    }
-    records
-}
-
-fn write_fasta(path: &Path, records: &[(String, Vec<u8>)]) {
-    let mut text = Vec::new();
-    for (title, letters) in records {
-        text.extend_from_slice(format!(">{title}\n").as_bytes());
-        for line in letters.chunks(70) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(path, text).expect("write FASTA");
-}
-
-/// The inputs of the searches, removed when dropped.
-struct Inputs {
-    dir: PathBuf,
-    query: PathBuf,
-    subject: PathBuf,
-    db: PathBuf,
-}
-
-impl Inputs {
-    fn new() -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
-        let genome = &records("AP027131.fasta")[0].1;
-        let queries: Vec<(String, Vec<u8>)> = (0..6)
-            .map(|index| {
-                let start = index * 80_000;
-                let length = 1_500 + (index * 479) % 2_400;
-                (
-                    format!("q{index} piece {start}"),
-                    genome[start..start + length].to_vec(),
-                )
-            })
-            .collect();
-        let mut proteins = records("AP027131.faa");
-        proteins.truncate(150);
-        let query = dir.join("query.fna");
-        let subject = dir.join("subject.faa");
-        write_fasta(&query, &queries);
-        write_fasta(&subject, &proteins);
-        let db = dir.join("db");
-        let (mut command, _log) = losat(&[]);
-        let made = command
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&subject)
-            .args(["-dbtype", "prot", "-out"])
-            .arg(&db)
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        Inputs {
-            dir,
-            query,
-            subject,
-            db,
-        }
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The binary with `env` as its only variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// names a file of its own: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one thread,
-/// and it selects nothing.
-fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = TempPath::keep_on_failure(temp_path("worker.log"));
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied());
-    (command, log)
-}
-
-struct Run {
-    /// The worker log of the search: kept when the test panics, removed with the run otherwise.
-    _log: TempPath,
-    stdout: Vec<u8>,
-    stderr: String,
-    code: Option<i32>,
-}
-
-impl Run {
-    /// Standard error without the diagnostic lines (`[TIMING]`, `[X_SHADOW]`).
-    fn messages(&self) -> String {
-        self.stderr
-            .lines()
-            .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_SHADOW]"))
-            .map(|line| format!("{line}\n"))
-            .collect()
-    }
-}
-
+/// One run with `env` as its only variables that choose a code path.
 fn blastx(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let (mut command, log) = losat(env);
-    let output = command
-        .arg("blastx")
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    Run {
-        _log: log,
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+    losat().arg("blastx").args(args).vars(env).run()
 }
 
 /// The arguments of one search: `-subject` or `-db`, outfmt, threads, window.
 fn search(inputs: &Inputs, db: bool, outfmt: &str, threads: &str, window: &str) -> Vec<String> {
-    let target = if db {
-        ["-db", inputs.db.to_str().unwrap()]
-    } else {
-        ["-subject", inputs.subject.to_str().unwrap()]
-    };
+    let target = inputs.target(db);
     [
         "-query",
         inputs.query.to_str().unwrap(),
@@ -211,7 +63,7 @@ fn search(inputs: &Inputs, db: bool, outfmt: &str, threads: &str, window: &str) 
 
 #[test]
 fn the_branch_free_test_gives_the_reports_of_the_loop_without_it() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     for db in [false, true] {
         for (outfmt, threads, window) in [("6", "1", "40"), ("7", "3", "40"), ("6", "1", "200")] {
             let args = search(&inputs, db, outfmt, threads, window);
@@ -237,7 +89,7 @@ fn the_branch_free_test_gives_the_reports_of_the_loop_without_it() {
 
 #[test]
 fn the_reports_do_not_depend_on_the_switch_where_the_loop_keeps_its_statements() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     // A window equal to the word size (3) and the one-hit window: the branch-free test does not act.
     for window in ["3", "0"] {
         let args = search(&inputs, false, "6", "1", window);

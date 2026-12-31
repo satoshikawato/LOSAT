@@ -23,6 +23,22 @@ LOSAT Web runs local sequence searches in your browser on LOSAT's WebAssembly en
 - **Repeats filtering in BLASTN:** `-filtering_db`, `-window_masker_db`, and downloaded or browser-built `-window_masker_taxid` counts (`-subject` and `-db`); with `-no_taxid_expansion` on `-db`, guides WindowMasker to `-window_masker_db` and flags the NCBI incompatibility when `-window_masker_taxid` is also set.
 - **Not available in LOSAT Web:** `-remote`, `-entrez_query`, `blast_formatter -rid`; `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `blastdbcmd`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `cleanup-blastdb-volumes.py`.
 
+## Keeping searches and sessions
+
+Runs stay in the browser only while the tab stays open; reloading or closing the tab clears them. Four controls let you reuse parameters, adjust a run, save a session across tabs or computers, or run a search strategy shared with the command line and NCBI BLAST+:
+
+| Control | What it is for | What the file holds | What it does not hold |
+| :--- | :--- | :--- | :--- |
+| **Save settings** / **Load settings…** (under **Algorithm parameters**, beside **Restore default search parameters**) | Reuse a search setup on new sequences or in another browser | Program, task, options, and threads (one small file) | Sequences, FASTA file names, **Job Title**, results, or the contents of databases and option files |
+| **Edit Search** (in **Results**) | Change options or inputs and run a search again | *(No file; fills the form from the run)* | Databases, lists, PSSMs, alignments, and other files the form no longer holds (named to choose again) |
+| **Save session** / **Open session…** (on the **Results** heading line) | Keep or share completed searches and inspect results later without searching again | Completed searches: FASTA inputs, commands, run details, and stored outputs byte for byte | Databases, files named by options, outputs made later by `blast_formatter`, tool runs, and searches that did not complete |
+| **`-import_search_strategy`** (in **Additional options**) | Run a saved text ASN.1 strategy from `-export_search_strategy` (LOSAT or NCBI BLAST+) | Program, options, query, and subject or database name | Results or database files (a named database must be opened locally) |
+
+- **Save settings** and **Load settings…** keep FASTA sequences in the form and apply the file's options for that program; anything the form cannot apply (such as a file or database not currently open, or more threads than the browser offers) is listed under **Not applied**.
+- **Edit Search** returns a search run's program, task, options, threads, **Job Title**, and FASTA sequences to the form (leaving any input box empty that a search strategy file supplied) and asks before replacing unsearched inputs or an unsearched search strategy file in the form. Databases, ID or taxonomy lists, PSSMs, alignments, PHI patterns, WindowMasker counts, `-conffile`, and search strategy files that the form no longer holds are named to be chosen again.
+- **Save session** writes completed searches into one file (tool runs and incomplete searches are not saved); **Open session…** adds them to the runs already on the page, on any computer, without searching again, and brings back the stored outputs byte for byte. **Edit Search** works on opened runs too. Because databases are not in the file, an opened `-db` run keeps its stored outputs but cannot make other output formats or download subject sequences; keep the database's files (and download any database made on the page with **makeblastdb**). Files named by options (PSSM, alignment, PHI pattern, ID and taxonomy lists, search strategy, WindowMasker counts) are also left out and must be chosen again to run the search again.
+- In `blastn`, `blastp`, `blastx`, `tblastn`, and `tblastx` (not `psiblast`; see [What LOSAT refuses](refusals.md#all-five-search-programs)), entering `-import_search_strategy <name>` in **Additional options** lets you choose a text ASN.1 file from `-export_search_strategy` (LOSAT or NCBI BLAST+). The search runs as it is, taking the file's program, options, query, and subject (or named database); any sequence or database chosen in the form is searched instead of the file's, and where the file names a database, open a database of exactly that name in the form to search it (using the file's lists and masks unless you set filters in the form).
+
 ## Threads in the browser
 
 Uses `losat-web-threads.wasm` under cross-origin isolation (`SharedArrayBuffer` enabled):

@@ -76,16 +76,6 @@ class PlatformCertificationTests(unittest.TestCase):
         cls.authority = platform_cert.load_native_authority(
             cls.repo_root, cls.candidate_sha, cls.authority_path
         )
-        cls.authority_document = copy.deepcopy(cls.authority.document)
-
-    def assert_authority_rejected(self, mutate) -> None:
-        document = copy.deepcopy(self.authority_document)
-        mutate(document)
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "authority.json"
-            path.write_text(json.dumps(document), encoding="utf-8")
-            with self.assertRaises(platform_cert.CertificationFailure):
-                platform_cert._load_native_authority_bytes(path.read_bytes(), path)
 
     def commit_files(self, root: Path, files: dict[str, bytes]) -> str:
         subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
@@ -522,7 +512,8 @@ class PlatformCertificationTests(unittest.TestCase):
             ],
             [
                 (
-                    *platform_cert.ADDED_PLATFORM_CHARACTERIZATIONS["linux-aarch64"],
+                    38563517687,
+                    "d81f0209a5d91af9a820832d8ef56e7a1cbe621e",
                     ["linux-aarch64"],
                 )
             ],
@@ -582,65 +573,90 @@ class PlatformCertificationTests(unittest.TestCase):
         self.assertEqual(added["platform_runs"], [record["platform_run"]])
         self.assertEqual(added["execution_counts"], record["execution_counts"])
 
-    def test_strict_authority_binds_one_characterization_source_per_platform(
-        self,
-    ) -> None:
-        def added(document):
-            return document["added_platform_characterizations"][0]
-
-        def v010_platform_in_added(document) -> None:
-            run = copy.deepcopy(
-                document["characterization_provenance"]["platform_runs"][0]
-            )
-            added(document)["platform_runs"].append(run)
-
-        def added_platform_in_rich_group(document) -> None:
-            group = document["characterization_provenance"]["rich_groups"][0]
-            multiset = copy.deepcopy(group["platform_representation_multisets"][0])
-            multiset["platform_id"] = "linux-aarch64"
-            group["platform_representation_multisets"].append(multiset)
-
-        def added_platform_in_v010_runs(document) -> None:
-            document["characterization_provenance"]["platform_runs"].append(
-                copy.deepcopy(added(document)["platform_runs"][0])
-            )
-
-        mutations = {
-            "run id": lambda d: added(d).update(
-                {"characterization_run_id": 33582928402}
-            ),
-            "candidate": lambda d: added(d).update({"candidate_sha": "0" * 40}),
-            "normative": lambda d: added(d).update({"runtime_enforced": True}),
-            "counts": lambda d: added(d)["execution_counts"].update({"losat": 1}),
-            "runner label": lambda d: added(d)["platform_runs"][0].update(
-                {"runner_label": "ubuntu-24.04"}
-            ),
-            "unknown field": lambda d: added(d).update({"unexpected": True}),
-            "v0.1.0 platform claimed twice": v010_platform_in_added,
-            "added platform in rich groups": added_platform_in_rich_group,
-            "added platform in v0.1.0 runs": added_platform_in_v010_runs,
-            "two added entries": lambda d: d["added_platform_characterizations"].append(
-                copy.deepcopy(added(d))
-            ),
-        }
-        for label, mutate in mutations.items():
-            with self.subTest(label=label):
-                self.assert_authority_rejected(mutate)
-
-    def test_strict_json_rejects_duplicate_keys(self) -> None:
-        raw = self.authority_path.read_text(encoding="utf-8")
-        duplicate = raw.replace(
-            '  "schema_version": 2',
-            '  "schema_version": 2,\n  "schema_version": 2',
-            1,
+    def test_a_changed_authority_is_refused(self) -> None:
+        relative = platform_cert.NATIVE_AUTHORITY_REPO_RELATIVE.as_posix()
+        raw = platform_cert.read_git_blob_bytes(
+            self.repo_root, self.candidate_sha, relative
         )
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "duplicate.json"
-            path.write_text(duplicate, encoding="utf-8")
-            with self.assertRaisesRegex(
-                platform_cert.CertificationFailure, "duplicate authority JSON key"
-            ):
-                platform_cert._load_native_authority_bytes(path.read_bytes(), path)
+        version = b'  "schema_version": 2'
+        self.assertEqual(raw.count(version), 1)
+        changed = {
+            "value": raw.replace(version, b'  "schema_version": 1'),
+            "duplicate key": raw.replace(version, version + b",\n" + version),
+            "same document, other bytes": json.dumps(self.authority.document).encode(),
+            "line ends": raw.replace(b"\n", b"\r\n"),
+            "not JSON": raw[:-3],
+        }
+        for label, payload in changed.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                candidate_sha = self.commit_files(root, {relative: payload})
+                with self.assertRaisesRegex(
+                    platform_cert.CertificationFailure, "native authority changed"
+                ):
+                    platform_cert.load_native_authority(
+                        root, candidate_sha, root / relative
+                    )
+
+    def test_the_authority_has_the_scripts_constants(self) -> None:
+        normative = self.authority.document["normative_acceptance"]
+        self.assertEqual(
+            [(row["program"], row["case_id"]) for row in normative["representatives"]],
+            [(program, case) for program, case, _ in platform_cert.REPRESENTATIVES],
+        )
+        self.assertEqual(
+            {row["lexical_fixture_root"] for row in normative["representatives"]},
+            {platform_cert.HISTORICAL_LEXICAL_ROOT},
+        )
+        for row in normative["platforms"]:
+            spec = platform_cert.PLATFORMS[row["platform_id"]]
+            with self.subTest(platform=spec.platform_id):
+                self.assertEqual(
+                    (
+                        row["platform_system"],
+                        row["normalized_machine"],
+                        row["architecture"],
+                        row["archive"],
+                    ),
+                    (
+                        spec.os_name,
+                        spec.machine,
+                        spec.binary_arch,
+                        {
+                            "release": "2.17.0",
+                            "filename": spec.archive_name,
+                            "checksum": {"algorithm": "md5", "value": spec.archive_md5},
+                            "retrieval_url": spec.archive_url,
+                        },
+                    ),
+                )
+                self.assertEqual(
+                    {item["architecture"] for item in row["executables"]},
+                    {spec.binary_arch},
+                )
+        runs = [
+            run
+            for source in (
+                self.authority.document["characterization_provenance"],
+                *self.authority.document["added_platform_characterizations"],
+            )
+            for run in source["platform_runs"]
+        ]
+        self.assertEqual(
+            {run["platform_id"]: run["runner_label"] for run in runs},
+            {name: spec.runner_label for name, spec in platform_cert.PLATFORMS.items()},
+        )
+        self.assertEqual(len(runs), len(platform_cert.PLATFORMS))
+        lineage = self.authority.document["characterization_provenance"][
+            "retained_linux_lineage"
+        ]
+        self.assertEqual(
+            lineage,
+            {
+                "runtime_cert_sha": platform_cert.RUNTIME_CERT_SHA,
+                "evidence_manifest_sha256": platform_cert.PR5_EVIDENCE_MANIFEST_SHA256,
+            },
+        )
 
     def test_runtime_authority_hash_uses_git_blob_when_worktree_is_crlf(self) -> None:
         raw = platform_cert.read_git_blob_bytes(
@@ -662,28 +678,6 @@ class PlatformCertificationTests(unittest.TestCase):
             "4f01d4adfa59fd912574098a17a4783fd25ffc6705c5045cf8e99685d004184a",
         )
         self.assertEqual(authority.document, self.authority.document)
-
-    def test_git_blob_authority_retains_strict_duplicate_key_validation(self) -> None:
-        raw = platform_cert.read_git_blob_bytes(
-            self.repo_root,
-            self.candidate_sha,
-            platform_cert.NATIVE_AUTHORITY_REPO_RELATIVE,
-        )
-        duplicate = raw.replace(
-            b'  "schema_version": 2',
-            b'  "schema_version": 2,\n  "schema_version": 2',
-            1,
-        )
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            relative = platform_cert.NATIVE_AUTHORITY_REPO_RELATIVE.as_posix()
-            candidate_sha = self.commit_files(root, {relative: duplicate})
-            with self.assertRaisesRegex(
-                platform_cert.CertificationFailure, "duplicate authority JSON key"
-            ):
-                platform_cert.load_native_authority(
-                    root, candidate_sha, root / relative
-                )
 
     def test_git_blob_reader_and_candidate_identity_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -822,156 +816,6 @@ class PlatformCertificationTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(platform_cert.CertificationFailure, message):
                     platform_cert.derive_canonical_v011_rows(altered)
-
-    def test_strict_authority_rejects_unknown_fields_versions_and_platforms(
-        self,
-    ) -> None:
-        mutations = {
-            "unknown field": lambda d: d.update({"unexpected": True}),
-            "authority version": lambda d: d.update({"authority_version": "v-next"}),
-            "schema version": lambda d: d.update({"schema_version": 1}),
-            "v0.1.0 version": lambda d: d.update(
-                {"authority_version": "ncbi-platform-variance-v0.1.0"}
-            ),
-            "unknown platform": lambda d: d["normative_acceptance"]["platforms"][
-                0
-            ].update({"platform_id": "linux-nearest"}),
-        }
-        for label, mutate in mutations.items():
-            with self.subTest(label=label):
-                self.assert_authority_rejected(mutate)
-
-    def test_strict_authority_rejects_cardinality_duplicates_and_missing_tuples(
-        self,
-    ) -> None:
-        def duplicate_output(document) -> None:
-            outputs = document["normative_acceptance"]["platforms"][0][
-                "expected_outputs"
-            ]
-            outputs.append(copy.deepcopy(outputs[0]))
-
-        mutations = {
-            "five representatives": lambda d: d["normative_acceptance"][
-                "representatives"
-            ].pop(),
-            "two platforms": lambda d: d["normative_acceptance"]["platforms"].pop(),
-            "missing output": lambda d: d["normative_acceptance"]["platforms"][0][
-                "expected_outputs"
-            ].pop(),
-            "duplicate output": duplicate_output,
-            "missing diagnostic": lambda d: d["diagnostic_metadata"].pop(),
-            "ten rich groups": lambda d: d["characterization_provenance"][
-                "rich_groups"
-            ].pop(),
-            "no added characterization": lambda d: d[
-                "added_platform_characterizations"
-            ].clear(),
-        }
-        for label, mutate in mutations.items():
-            with self.subTest(label=label):
-                self.assert_authority_rejected(mutate)
-
-    def test_strict_authority_rejects_normative_identity_mutations(self) -> None:
-        def mutate_nested(path, value):
-            def apply(document) -> None:
-                target = document
-                for item in path[:-1]:
-                    target = target[item]
-                target[path[-1]] = value
-
-            return apply
-
-        mutations = {
-            "archive filename": mutate_nested(
-                ("normative_acceptance", "platforms", 0, "archive", "filename"),
-                "other.tar.gz",
-            ),
-            "checksum algorithm": mutate_nested(
-                (
-                    "normative_acceptance",
-                    "platforms",
-                    0,
-                    "archive",
-                    "checksum",
-                    "algorithm",
-                ),
-                "sha1",
-            ),
-            "checksum value": mutate_nested(
-                (
-                    "normative_acceptance",
-                    "platforms",
-                    0,
-                    "archive",
-                    "checksum",
-                    "value",
-                ),
-                "0" * 32,
-            ),
-            "query length": mutate_nested(
-                (
-                    "normative_acceptance",
-                    "representatives",
-                    0,
-                    "query",
-                    "byte_length",
-                ),
-                0,
-            ),
-            "query newline": mutate_nested(
-                (
-                    "normative_acceptance",
-                    "representatives",
-                    0,
-                    "query",
-                    "newline_profile",
-                    "bare_cr_count",
-                ),
-                1,
-            ),
-            "subject length": mutate_nested(
-                (
-                    "normative_acceptance",
-                    "representatives",
-                    0,
-                    "subject",
-                    "byte_length",
-                ),
-                0,
-            ),
-            "subject newline": mutate_nested(
-                (
-                    "normative_acceptance",
-                    "representatives",
-                    0,
-                    "subject",
-                    "newline_profile",
-                    "bare_cr_count",
-                ),
-                1,
-            ),
-            "outfmt": mutate_nested(
-                (
-                    "normative_acceptance",
-                    "representatives",
-                    0,
-                    "authoritative_outfmt",
-                ),
-                "6",
-            ),
-            "environment": mutate_nested(
-                (
-                    "normative_acceptance",
-                    "representatives",
-                    0,
-                    "environment_overrides",
-                ),
-                {"RAYON_NUM_THREADS": "1"},
-            ),
-        }
-        for label, mutate in mutations.items():
-            with self.subTest(label=label):
-                self.assert_authority_rejected(mutate)
 
     def test_platform_sanity_is_exact_after_narrow_machine_normalization(self) -> None:
         self.assertEqual(

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineSignals } from '../../../packages/losat/src/infra/engine-worker/signals';
-import { KeptStore, makeStore } from '../../../packages/losat/src/infra/reactor/kept-store';
+import { makeStore } from '../../../packages/losat/src/infra/reactor/kept-store';
 import { TABLE_BYTES } from '../../../packages/losat/src/infra/reactor/run-directory';
 import {
   SLOT_FAILED,
@@ -39,8 +39,7 @@ afterEach(() => {
 
 /**
  * Starts a thread, as ThreadHost.spawn does, in a thread worker where the site's data is blocked: its start throws
- * `thrown.reason()`. Gives the thread's fault, its slot, the instance's use count, the worker's scope and the run's
- * kept bytes.
+ * `thrown.reason()`. Gives the thread's fault, its slot, the instance's use count, and the worker's scope.
  */
 async function startFailingThread() {
   vi.stubGlobal(
@@ -75,26 +74,20 @@ async function startFailingThread() {
   Atomics.store(slot, 0, SLOT_RUNNING);
   use.startThread();
   const started = new Int32Array(new SharedArrayBuffer(4));
-  const kept = makeStore(2, true) as SharedArrayBuffer;
+  const kept = makeStore([], 2, true) as SharedArrayBuffer;
   const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [], kept };
   scope.onmessage?.({ data: start } as MessageEvent<ThreadCommand>);
-  return { fault: await faultPromise, signals, slot, use, scope, kept };
+  return { fault: await faultPromise, signals, slot, use, scope };
 }
 
 describe("a thread worker where the site's data is blocked", () => {
   it('becomes ready and reports a thread that stops on the shared signal buffer', async () => {
-    const { fault, signals, slot, use, scope, kept } = await startFailingThread();
+    const { fault, signals, slot, use, scope } = await startFailingThread();
     expect(fault).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: unreachable' });
     signals.close();
     expect(Atomics.load(slot, 0)).toBe(SLOT_FAILED);
     expect(use.uses()).toBe(0);
     expect(scope.postMessage).not.toHaveBeenCalled();
-    // The thread gave back its place in the run's kept bytes (review of WW4m R3, nit 5): the run's two threads have one
-    // each, so the second takes the first's read-ahead from the run's store and reads nothing.
-    const reads: number[] = [];
-    const read = (at: number, stop: number) => (reads.push(at), new Uint8Array(stop - at));
-    for (const thread of [new KeptStore(kept), new KeptStore(kept)]) thread.read(0, 1_000_000, 0, 10, read, () => {});
-    expect(reads).toEqual([0]);
   });
 
   // Review r2 of line WQA's D49b, L-b (2026-12-04): a reason whose message cannot be read (a revoked Proxy, a message

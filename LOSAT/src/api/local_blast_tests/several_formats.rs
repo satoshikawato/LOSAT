@@ -307,8 +307,15 @@ fn a_description_line_shows_the_hits_own_title_where_its_id_gives_another_sequen
     for formats in [["8", "0"], ["11", "0"], ["8", "1"], ["6", "0"], ["0", "6"]] {
         assert_owned_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
     }
-    let mut own = database_own_records("tests/db_search/multidb/zhApP");
-    own.extend(database_own_records("tests/db_search/multidb/zhBpP"));
+    let own = [
+        ("zhApP", "gi|5301|ref|NP_100001.1| atitle holder A"),
+        ("zhBpP", "gi|5302|ref|NP_100001.1| btitle holder B"),
+    ]
+    .map(|(name, defline)| {
+        let database = format!("tests/db_search/multidb/{name}");
+        let letters = super::support::database_fields(&database, "%s");
+        super::support::OwnRecord::new(defline, letters.trim_end().as_bytes())
+    });
     let reported = ["gi|5301|ref|NP_100001.1|", "gi|5302|ref|NP_100001.1|"];
     assert_rows_show_their_records(&argv, &own, &reported);
     for title in [

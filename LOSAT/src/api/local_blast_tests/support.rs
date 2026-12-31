@@ -2069,15 +2069,20 @@ pub(super) fn fasta_own_records(paths: &[&str]) -> Vec<OwnRecord> {
     records
 }
 
-/// The records of the database `database` (a path under `tests/`) by their ordinal ids, for one
-/// whose input file is no fixture: `blastdbcmd -entry all`, which looks no Seq-id up.
-pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
-    let words = ["-db", database, "-entry", "all", "-outfmt", "%i\t%t\t%s"];
+/// The fields `fields` of each record of the database `database` (a path under `tests/`), a line a
+/// record, by their ordinal ids: `blastdbcmd -entry all`, which looks no Seq-id up.
+pub(super) fn database_fields(database: &str, fields: &str) -> String {
+    let words = ["-db", database, "-entry", "all", "-outfmt", fields];
     let mut output = Vec::new();
     crate::api::run_blastdbcmd(&words, &mut io::empty(), &mut output, &mut Vec::new())
         .unwrap_or_else(|error| panic!("blastdbcmd {database}: {error}"));
-    String::from_utf8(output)
-        .expect("ASCII records")
+    String::from_utf8(output).expect("ASCII records")
+}
+
+/// The records of the database `database` by their ordinal ids, for one whose input file is no
+/// fixture. Their Seq-ids are `blastdbcmd`'s `%i`, which leaves a GI out.
+pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
+    database_fields(database, "%i\t%t\t%s")
         .lines()
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();

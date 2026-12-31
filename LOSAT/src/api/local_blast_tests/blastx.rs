@@ -1361,6 +1361,78 @@ fn copies_of_a_record_apart_from_each_other_have_their_query_anchored_rows_toget
     }
 }
 
+// BLASTX: two databases hold one record without a title, of the same letters, and one of them gives it a
+// taxid. The joined hit has the names of the copy with the lowest ordinal id in the description line
+// and in the alignment heading: the title that is made of the organism is there where the first
+// database has the taxid, and only there. The headings are NCBI BLAST+ 2.17.0's of two such databases,
+// in both orders (2027-01-01).
+#[test]
+fn joined_copies_without_a_title_have_the_organism_of_the_first_copy_in_their_heading() {
+    let test = "joined_copies_without_a_title_have_the_organism_of_the_first_copy_in_their_heading";
+    let taxdb = crate_dir().join("tests/seqdb/taxdb/good");
+    let vars = [("BLASTDB", taxdb.to_str().expect("a UTF-8 path"))];
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let folder = temp_path("untitled_copies");
+    std::fs::create_dir_all(&folder).expect("database folder");
+    let path = |name: &str| folder.join(name).display().to_string();
+    let letters = fixture_letters("tests/db_search/ids/pdupe.faa");
+    let letters = String::from_utf8(letters).expect("ASCII letters");
+    let fasta = path("record.faa");
+    std::fs::write(&fasta, format!(">gb|AAA70001.1|\n{letters}\n")).expect("the record");
+    let made = |name: &str, taxid: &[&str]| {
+        let database = path(name);
+        let mut argv = vec!["-in", &fasta, "-dbtype", "prot", "-parse_seqids"];
+        argv.extend(["-title", name, "-out", &database]);
+        argv.extend(taxid);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        crate::api::run_makeblastdb(&argv, &mut std::io::empty(), &mut out, &mut err)
+            .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+        database
+    };
+    let human = made("human", &["-taxid", "9606"]);
+    let none = made("none", &[]);
+    for (database, name) in [
+        (
+            format!("{human} {none}"),
+            "AAA70001.1 unnamed protein product [Homo sapiens]",
+        ),
+        (
+            format!("{none} {human}"),
+            "AAA70001.1 unnamed protein product",
+        ),
+    ] {
+        let argv = [
+            "losat",
+            "blastx",
+            "-query",
+            "tests/db_search/ids/ndup_q.fna",
+            "-db",
+            &database,
+            "-evalue",
+            "1e-10",
+        ];
+        let report = search_refusing(&argv, &[("0", false)]).1.remove(0);
+        let report = String::from_utf8(report).expect("UTF-8 report");
+        let headings: Vec<&str> = report
+            .lines()
+            .filter_map(|line| line.strip_prefix('>'))
+            .map(str::trim_end)
+            .collect();
+        assert_eq!(headings, [name], "{report}");
+        // The description line: the name, then the score.
+        let described: Vec<&str> = report
+            .lines()
+            .filter(|line| line.starts_with("AAA70001.1 "))
+            .collect();
+        assert_eq!(described.len(), 1, "{report}");
+        let rest = described[0].strip_prefix(name).expect("the name");
+        assert!(!rest.contains('['), "{report}");
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 // q0 (`t5/hd_q0.fna`) hits `gb|DUP00001.1|`, which `pdo_same` (of a UTF8String title) and `pds` both
 // hold. NCBI BLAST+ 2.17.0 looks a hit of `pds` up by its Seq-id and reads `pdo_same`'s copy, with
 // the warning of its title. BLASTX looks no hit up, so no format has a line of its own.

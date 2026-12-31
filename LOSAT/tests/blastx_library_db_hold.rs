@@ -1,8 +1,6 @@
-//! BLASTX through the library API with `-db`: a run in which a later query batch can still refuse
-//! a subject of a database with parsed Seq-ids holds every format of the call until its epilog, as
-//! the command line holds its BLAST XML, XML2 or JSON document, so that the refusal follows no byte
-//! (line NP, series SM; the command line's hold: `tests/outfmt16_blastx.rs`, DECISIONS 21 and 32 of
-//! line OF). The side files of outfmt 13 and 14 are part of what is held. A taxonomy name with a
+//! BLASTX through the library API with `-db`: a run that a later query batch stops (a refusal of
+//! LOSAT's, or an error of NCBI's) leaves what the command line leaves, the reports and side files of
+//! the batches before (line NP, series SM; line OWN-BX, OBX-1). A taxonomy name with a
 //! byte >= 0x80 is no refusal (NCBI's JSON stream copies it and its XML stream stops at it): the
 //! library writes what the command line writes.
 //!
@@ -334,7 +332,7 @@ fn a_library_run_with_an_unreported_taxonomy_name_writes_ncbis_bytes() {
             "outfmt {outfmt}"
         );
     }
-    // Outfmt 13 and 14: the held side files and the master file are the command line's.
+    // Outfmt 13 and 14: the side files and the master file are the command line's.
     let db = "tests/fixtures/outfmt16/db/sprot_mixtax";
     let query = fixtures.join("qnx_late.fna");
     for outfmt in ["13", "14"] {
@@ -366,12 +364,11 @@ fn a_parsed_seqid_refusal_of_a_later_batch_follows_no_byte_of_the_library() {
     }
 }
 
-/// A held run that one of NCBI's own errors stops writes what NCBI wrote before it: the reports
+/// A run that one of NCBI's own errors stops writes what NCBI wrote before it: the reports
 /// of the batches before (a last batch without letters fails NCBI's set-up), and with
-/// `BATCH_SIZE=0` the prolog's bytes before `Empty CBlastQueryVector`. The database has
-/// parsed Seq-ids (`ids/prot_v5`), so every such run is held.
+/// `BATCH_SIZE=0` the prolog's bytes before `Empty CBlastQueryVector`.
 #[test]
-fn a_held_library_run_that_ncbis_error_stops_writes_the_batches_before() {
+fn a_library_run_that_ncbis_error_stops_writes_the_batches_before() {
     let dir = TempDir::new("ncbi-error");
     let db = "tests/db_search/ids/prot_v5";
     let query = after_no_hit(

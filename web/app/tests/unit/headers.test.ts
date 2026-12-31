@@ -3,7 +3,7 @@ import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { headerRuleErrors, HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
-import { CONTENT_NAMED_FOLDERS } from '../../src/domain/release';
+import { ENTRY_FOLDER, IMMUTABLE_FOLDERS, isNamedByContent } from '../../src/domain/release';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 
@@ -38,11 +38,10 @@ describe('_headers', () => {
     );
   });
 
-  it('lets browsers keep the engine modules and what Vite writes, whose names carry their digest, and nothing else', () => {
+  it('lets browsers keep the engine modules and what Vite writes into assets/, whose names carry their digest, and nothing else', () => {
     for (const path of [
       '/engine/losat-web-threads-0123456789abcdef.wasm.gzip',
-      '/assets/index-01234567.js',
-      '/assets/index-01234567.css',
+      '/assets/ResultsPanel-01234567.js',
       '/assets/inter-latin-400-normal-01234567.woff2',
     ]) {
       const headers = pathHeaders(path);
@@ -51,19 +50,20 @@ describe('_headers', () => {
     }
 
     // /release.json and /sw.js show a new release: a browser must ask again for them at every use, as Cloudflare says
-    // of a file that no rule names.
-    for (const path of ['/', '/index.html', '/manifest.webmanifest', '/THIRD_PARTY_LICENSES_FONTS.txt', '/release.json', '/sw.js']) {
+    // of a file that no rule names. So must it for the script and the style sheet of index.html (ENTRY_FOLDER says why).
+    for (const path of ['/', `${ENTRY_FOLDER}index-01234567.js`, `${ENTRY_FOLDER}index-01234567.css`, '/index.html', '/manifest.webmanifest', '/THIRD_PARTY_LICENSES_FONTS.txt', '/release.json', '/sw.js']) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBeUndefined();
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
   });
 
-  it('marks immutable exactly the folders whose files the page takes as named by their content (a kept release)', () => {
+  it('marks immutable exactly the folders whose files the page takes as named by their content (a kept release), but that of the files that index.html names', () => {
     const immutable = [...parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))]
       .filter(([, values]) => values['Cache-Control']?.includes('immutable'))
       .map(([pattern]) => pattern);
-    expect(immutable).toEqual(CONTENT_NAMED_FOLDERS.map((folder) => `${folder}*`));
+    expect(immutable).toEqual(IMMUTABLE_FOLDERS.map((folder) => `${folder}*`));
+    expect([ENTRY_FOLDER, ...IMMUTABLE_FOLDERS].map((folder) => isNamedByContent(`${folder}a-01234567.js`))).toEqual([true, true, true]);
   });
 
   // Record DW-58 (docs/losat_web_gui_plan.md): an engine file is gzip data that the loader decompresses (instance.ts,
@@ -78,7 +78,7 @@ describe('_headers', () => {
   // type; this rule is the one owner of their type, in every server that reads it (vite.config.ts, the E2E harness).
   it('types the engine files as gzip data, and nothing else', () => {
     expect(pathHeaders('/engine/losat-web-serial-0123456789abcdef.wasm.gzip')['Content-Type']).toBe('application/gzip');
-    for (const path of ['/', '/index.html', '/assets/index-01234567.js', '/LICENSE.txt']) {
+    for (const path of ['/', '/index.html', '/entry/index-01234567.js', '/LICENSE.txt']) {
       expect(pathHeaders(path)['Content-Type'], path).toBeUndefined();
     }
   });

@@ -13,7 +13,9 @@
 //      is on the file as stored and served: an engine file is the compressed module.
 //   4. `dist/_headers` matches `web/app/public/_headers` byte for byte and stays within
 //      Cloudflare's `_headers` rule and line-length limits; it lets browsers keep `/assets/*` and
-//      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content.
+//      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content, nor a
+//      file that index.html names, whose script imports no other file statically: the host gives a missing
+//      file the headers of its path, so a browser could keep "not found" for it, and the page would stay empty.
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm (the decompressed engine
 //      modules), or manifest files.
 //   6. `release.json` lists exactly the files of dist (but `_headers`, `sw.js` and itself), each with its
@@ -34,6 +36,7 @@ import { gunzipSync } from 'node:zlib';
 import { analyticsTagError } from '../app/build/analytics.ts';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
 import { filesUnder, OUTSIDE_THE_LIST, releaseErrors } from '../app/build/release-list.ts';
+import { ENTRY_FOLDER } from '../app/src/domain/release.ts';
 
 export { parseHeadersFile, pathHeaders };
 
@@ -99,6 +102,9 @@ function namesFile(text, rel) {
   const name = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![A-Za-z0-9_.-])${name}(?![A-Za-z0-9_-])`).test(text);
 }
+
+/** A static import, or a re-export, at the start of a statement of a built script: it loads with the script. `import(` loads later. */
+const STATIC_IMPORT_RE = /(?:^|[;}\n])\s*(?:import\s*(?:[\w$*{][^"'();]*?\bfrom\s*)?|export\s*[*{][^"'();]*?\bfrom\s*)["']([^"'\n]+)["']/g;
 
 function normalizeForbidPaths(paths) {
   const out = [];
@@ -221,16 +227,16 @@ export function checkWebDist(distDir, options = {}) {
   }
 
   // Confirm built JS references both emitted Wasm filenames (not ENGINE_ASSETS = null).
-  const jsFiles = files.filter((f) => f.rel.startsWith('assets/') && (f.rel.endsWith('.js') || f.rel.endsWith('.mjs')));
+  const jsFiles = files.filter((f) => /\.m?js$/.test(f.rel) && !OUTSIDE_THE_LIST.includes(f.rel));
   if (jsFiles.length === 0) {
-    errors.push('no JavaScript bundles found under dist/assets/');
+    errors.push('no JavaScript bundles found in dist');
   } else if (serialFile && threadsFile) {
     const combinedJs = jsFiles.map((f) => readFileSync(f.abs, 'utf8')).join('\n');
     if (!combinedJs.includes(serialFile)) {
-      errors.push(`built JS under dist/assets/ does not reference ${serialFile} (FakeEngine build?)`);
+      errors.push(`built JS in dist does not reference ${serialFile} (FakeEngine build?)`);
     }
     if (!combinedJs.includes(threadsFile)) {
-      errors.push(`built JS under dist/assets/ does not reference ${threadsFile} (FakeEngine build?)`);
+      errors.push(`built JS in dist does not reference ${threadsFile} (FakeEngine build?)`);
     }
   }
 
@@ -295,7 +301,7 @@ export function checkWebDist(distDir, options = {}) {
       if (!engineHeaders['Cache-Control'] || !engineHeaders['Cache-Control'].includes('immutable')) {
         errors.push('dist/_headers must set an immutable Cache-Control rule on /engine/*');
       }
-      const assetsHeaders = pathHeaders('/assets/index-00000000.js', rules);
+      const assetsHeaders = pathHeaders('/assets/chunk-00000000.js', rules);
       if (!assetsHeaders['Cache-Control'] || !assetsHeaders['Cache-Control'].includes('immutable')) {
         errors.push('dist/_headers must set an immutable Cache-Control rule on /assets/*');
       }
@@ -309,6 +315,19 @@ export function checkWebDist(distDir, options = {}) {
         if (!pathHeaders(`/${file.rel}`, rules)['Cache-Control']?.includes('immutable')) continue;
         if (!carriesDigest(file.rel)) {
           errors.push(`dist/_headers marks ${file.rel} immutable, but its name carries no digest of its content`);
+        }
+      }
+      // What loads before LOSAT's code runs, which could ask past a "not found" that the browser keeps.
+      const page = files.find((file) => file.rel === 'index.html');
+      const html = page === undefined ? '' : withoutNamedLinks(readFileSync(page.abs, 'utf8'));
+      for (const file of files) {
+        if (!namesFile(html, file.rel)) continue;
+        if (pathHeaders(`/${file.rel}`, rules)['Cache-Control']?.includes('immutable')) {
+          errors.push(`index.html loads ${file.rel}, which dist/_headers marks immutable: a browser would keep a "not found" of it, and the page would stay empty (it belongs into ${ENTRY_FOLDER})`);
+        }
+        if (!/\.m?js$/.test(file.rel)) continue;
+        for (const [, imported] of readFileSync(file.abs, 'utf8').matchAll(STATIC_IMPORT_RE)) {
+          errors.push(`${file.rel}, a script of index.html, imports ${imported} statically: without that file the page would stay empty (import it with import(), or keep it in the script)`);
         }
       }
     } catch (error) {

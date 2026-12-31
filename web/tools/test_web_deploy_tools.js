@@ -1,7 +1,6 @@
 'use strict';
 // Unit tests for LOSAT Web Cloudflare Workers Static Assets deployment tooling:
-//   - web/deploy/cloudflare.config.ts, output.mjs and missing-file.mjs (with the `cf` and the local Workers runtime that
-//     `npm ci` in web/deploy installs; without them this test is skipped, but not in CI)
+//   - web/deploy/cloudflare.config.ts
 //   - web/tools/check_web_dist.mjs
 //   - web/tools/check_deploy_headers.mjs
 //   - the job `deploy-tools` of .github/workflows/web.yml, and what it checks in web.yml and the workflows that web.yml
@@ -12,9 +11,8 @@
 const assert = require('node:assert/strict');
 const { execFile, spawnSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
-const { appendFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
+const { appendFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
-const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
 const { extname, join, resolve } = require('node:path');
 const test = require('node:test');
@@ -27,7 +25,10 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
-const BUNDLE = 'assets/index-B2QqZQDy.js';
+const BUNDLE = 'entry/index-B2QqZQDy.js';
+const STYLES = 'entry/index-D3kXw_9a.css';
+/** A script that the bundle loads later. */
+const CHUNK = 'assets/ResultsPanel-Zx81_aBc.js';
 /** The engine version that the test dist's release.json names. */
 const ENGINE_VERSION = '0.0.0';
 /** The release of the page that a host serves before it has the new one. */
@@ -85,7 +86,7 @@ function engineFixture(kind, module) {
 }
 
 /**
- * The HTML of a page of `release` that loads `script`, with the icons and the manifest that the site links. The build
+ * The HTML of a page of `release` that loads `script` and the style sheet, with the icons and the manifest that the site links. The build
  * puts the id in; a page of no release has none ('').
  */
 function indexHtml(release = '', script = BUNDLE) {
@@ -95,6 +96,7 @@ function indexHtml(release = '', script = BUNDLE) {
     '<link rel="icon" href="/favicon.svg" type="image/svg+xml" />',
     '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
     '<link rel="manifest" href="/manifest.webmanifest" />',
+    `<link rel="stylesheet" crossorigin href="/${STYLES}">`,
     `</head><body><div id="app"></div><script type="module" src="/${script}"></script></body></html>\n`,
   ].join('');
 }
@@ -108,7 +110,7 @@ function listRelease(distDir) {
 function writeBundle(distDir, serialName, threadsName, prefix = '') {
   writeFileSync(
     join(distDir, BUNDLE),
-    `${prefix}export const ENGINE_ASSETS = { serial: { url: "/engine/${serialName}" }, threads: { url: "/engine/${threadsName}" } };\n`,
+    `${prefix}export const ENGINE_ASSETS = { serial: { url: "/engine/${serialName}" }, threads: { url: "/engine/${threadsName}" } }; import("../${CHUNK}");\n`,
   );
   listRelease(distDir);
 }
@@ -132,7 +134,7 @@ function replaceEngine(distDir, kind, name, file) {
 
 function makeValidDist(baseDir, requiredFiles) {
   const distDir = join(baseDir, 'dist');
-  mkdirSync(join(distDir, 'assets'), { recursive: true });
+  for (const folder of ['assets', 'entry']) mkdirSync(join(distDir, folder), { recursive: true });
   mkdirSync(join(distDir, 'engine'), { recursive: true });
 
   const headersBytes = readFileSync(SOURCE_HEADERS);
@@ -148,6 +150,8 @@ function makeValidDist(baseDir, requiredFiles) {
     }
   }
 
+  writeFileSync(join(distDir, STYLES), 'body{margin:0}\n');
+  writeFileSync(join(distDir, CHUNK), 'import{a}from"../entry/index-B2QqZQDy.js";export{a as b};\n');
   writeFileSync(join(distDir, 'engine', SERIAL_GZ), ENGINES.serial.file);
   writeFileSync(join(distDir, 'engine', THREADS_GZ), ENGINES.threads.file);
   writeBundle(distDir, SERIAL_GZ, THREADS_GZ);
@@ -320,7 +324,7 @@ test('checkWebDist catches _headers drift and leaked build-machine paths in JS a
     });
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('dist/_headers differs')));
-    assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into assets/index-B2QqZQDy.js')));
+    assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into entry/index-B2QqZQDy.js')));
     assert.ok(result.errors.includes(`build-machine path leaked into engine/${threads.name}: ${leakedPath}`));
   });
 });
@@ -331,7 +335,7 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     const refseqSentence = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
     writeFileSync(
-      join(distDir, 'assets', 'index-B2QqZQDy.js'),
+      join(distDir, BUNDLE),
       `export const note = ${JSON.stringify(refseqSentence)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_GZ}", threads: "/engine/${THREADS_GZ}" };\n`,
     );
     listRelease(distDir);
@@ -346,13 +350,13 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
       'C:\\Users\\alice\\repo\\',
     ]) {
       writeFileSync(
-        join(distDir, 'assets', 'index-B2QqZQDy.js'),
+        join(distDir, BUNDLE),
         `export const leaked = ${JSON.stringify(leakedPath)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_GZ}", threads: "/engine/${THREADS_GZ}" };\n`,
       );
       const leaked = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
       assert.equal(leaked.ok, false, `expected leak detection for ${leakedPath}`);
       assert.ok(
-        leaked.errors.some((e) => e.includes('host path pattern leaked into assets/index-B2QqZQDy.js')),
+        leaked.errors.some((e) => e.includes('host path pattern leaked into entry/index-B2QqZQDy.js')),
         `missing leak error for ${leakedPath}: ${leaked.errors.join('\n')}`,
       );
     }
@@ -384,7 +388,7 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     const ok = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
     assert.equal(ok.ok, true, ok.errors.join('\n'));
 
-    // Without the /assets/* rule a return visit asks again for every bundle.
+    // Without the /assets/* rule a return visit asks again for every script that the page's loads.
     const withoutAssets = source.replace(/^\/assets\/\*\n {2}Cache-Control: [^\n]*\n/m, '');
     assert.notEqual(withoutAssets, source);
     writeFileSync(join(distDir, '_headers'), withoutAssets);
@@ -423,7 +427,44 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.equal(everything.ok, false);
     assert.ok(everything.errors.includes('dist/_headers must not mark / immutable'));
     assert.ok(everything.errors.some((e) => e.includes('marks index.html immutable')));
-    assert.ok(!everything.errors.some((e) => e.includes('marks engine/') || e.includes('marks assets/index-')));
+    assert.ok(!everything.errors.some((e) => e.includes('marks engine/') || e.includes('marks entry/')));
+  });
+});
+
+test('checkWebDist wants what index.html loads to be asked for at every visit, and to need no other file', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const page = readFileSync(join(distDir, 'index.html'), 'utf8');
+    const bundle = readFileSync(join(distDir, BUNDLE), 'utf8');
+    const kept = (rel) =>
+      `index.html loads ${rel}, which dist/_headers marks immutable: a browser would keep a "not found" of it, and the page would stay empty (it belongs into /entry/)`;
+    const imports = (path) =>
+      `${BUNDLE}, a script of index.html, imports ${path} statically: without that file the page would stay empty (import it with import(), or keep it in the script)`;
+    const errorsOf = (html, script) => {
+      writeFileSync(join(distDir, 'index.html'), html);
+      writeFileSync(join(distDir, BUNDLE), script);
+      listRelease(distDir);
+      return checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors;
+    };
+    assert.deepEqual(errorsOf(page, bundle), []);
+
+    // The script, the style sheet or a preload of index.html in the folder that browsers keep.
+    const styles = 'assets/index-D3kXw_9a.css';
+    writeFileSync(join(distDir, styles), 'body{margin:0}');
+    assert.deepEqual(errorsOf(page.replace(STYLES, styles), bundle), [kept(styles)]);
+    assert.deepEqual(errorsOf(page.replace('</head>', `<link rel="modulepreload" crossorigin href="/${CHUNK}"></head>`), bundle), [
+      kept(CHUNK),
+      imports('../entry/index-B2QqZQDy.js').replace(BUNDLE, CHUNK),
+    ]);
+
+    // A static import of the script, in the forms that a bundler writes. Its import() of the same file is none.
+    const chunk = '../assets/ResultsPanel-Zx81_aBc.js';
+    for (const statement of [`import{a as b,$ as c}from"${chunk}";`, `import"${chunk}";`, `import * as a from '${chunk}';`, `export*from"${chunk}";`, `export{a as b}from"${chunk}";`]) {
+      assert.deepEqual(errorsOf(page, statement + bundle), [imports(chunk)], statement);
+      assert.deepEqual(errorsOf(page, `var x=1;${statement}${bundle}`), [imports(chunk)], statement);
+    }
+    assert.deepEqual(errorsOf(page, `const f=()=>import("${chunk}");const importer="from";export{f as "g"};${bundle}`), []);
   });
 });
 
@@ -455,7 +496,7 @@ test('checkWebDist judges a file of public/ by where it comes from, even when it
       ],
     );
     // What Vite wrote next to them is not public/'s, and its name carries its digest.
-    assert.ok(!result.errors.some((e) => e.includes('marks assets/index-')));
+    assert.ok(!result.errors.some((e) => e.includes('marks entry/')));
 
     // Nor may the page load such a file under its own name.
     appendFileSync(join(distDir, BUNDLE), 'new Image().src = "/assets/logo-portrait.png";\n');
@@ -546,7 +587,7 @@ test('checkWebDist wants sw.js to be one classic script', async () => {
 
 test('checkWebDist wants a digest in the name of a file that the site loads by itself', async () => {
   const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
-  const css = 'assets/index-AbCdEf12.css';
+  const css = 'assets/ResultsPanel-AbCdEf12.css';
   const font = 'fonts/inter/inter-latin-400-normal.woff2';
   withTempDir((dir) => {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
@@ -688,7 +729,7 @@ async function withMockSite(options, fn) {
   // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
   // `options.plainStatuses` the same for the requests without `If-None-Match`.
   const site = { rootRequests: 0, requests: [], conditionalRequests: {}, plainRequests: {} };
-  const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
+  const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'entry/index-0ldBu1ld.js') };
 
   const server = createServer((req, res) => {
     const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -718,11 +759,8 @@ async function withMockSite(options, fn) {
     }
     if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
     if (!entry) {
-      // The code of the site's Worker (web/deploy/missing-file.mjs) answers. `options.withoutCode`: for how many requests of a
-      // path the previous version does, which had none, so that the 404 has the Cache-Control of `_headers`.
-      const headers = { ...pathHeaders(reqPath, rules), 'Content-Type': 'text/plain' };
-      if (nth > (options.withoutCode ?? 0)) headers['Cache-Control'] = 'no-store';
-      res.writeHead(options.missingStatus ?? 404, headers);
+      // As Cloudflare does: the headers of the path, and no Cache-Control of its own.
+      res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain', ...pathHeaders(reqPath, rules), ...options.missingHeaders });
       res.end('Not found');
       return;
     }
@@ -740,7 +778,6 @@ async function withMockSite(options, fn) {
     if (options.engineType && reqPath.startsWith('/engine/')) headers['Content-Type'] = options.engineType;
     // A host that marks the file compressed for the transfer (as it would a `.wasm` that it compressed itself).
     if (options.engineContentEncoding && reqPath.startsWith('/engine/')) headers['Content-Encoding'] = options.engineContentEncoding;
-    if (options.dropAssetsImmutable && reqPath.startsWith('/assets/')) delete headers['Cache-Control'];
 
     if (headers.ETag !== undefined && req.headers['if-none-match'] === headers.ETag) {
       const h304 = { ...headers };
@@ -940,7 +977,7 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
       const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
       assert.deepEqual(result.errors.slice(0, 2), [
         `/release.json: is of release "${release}", but / is of release ${OLDER_RELEASE}`,
-        '/assets/index-0ldBu1ld.js: expected HTTP 200, got 404',
+        '/entry/index-0ldBu1ld.js: expected HTTP 200, got 404',
       ]);
     });
 
@@ -1108,8 +1145,9 @@ test('checkDeployedSite keeps the errors found before a request that fails after
     '/: header Referrer-Policy expected "no-referrer", got "origin"',
     `GET ${enginePath}: fetch failed (read ECONNRESET)`,
   ]);
-  assert.deepEqual(result.checkedPaths, ['/', '/release.json', '/sw.js', `/${BUNDLE}`, enginePath]);
-  assert.deepEqual(requests, ['/', '/', '/release.json', '/sw.js', `/${BUNDLE}`, `/${BUNDLE}`, enginePath]);
+  const files = [STYLES, BUNDLE, CHUNK].map((rel) => `/${rel}`);
+  assert.deepEqual(result.checkedPaths, ['/', '/release.json', '/sw.js', ...files, enginePath]);
+  assert.deepEqual(requests, ['/', '/', '/release.json', '/sw.js', ...files.flatMap((path) => [path, path]), enginePath]);
 
   // The CLI prints every error, those found before and that of the request (with undici's cause), and exits 1.
   await withMockSite({ resetEngine: true, testContext: t }, async (url) => {
@@ -1133,7 +1171,7 @@ test('checkDeployedSite keeps the errors found before a request that fails after
 
 test('checkDeployedSite catches missing COEP on 304, missing noindex, missing immutable, and non-404 fallback', async () => {
   const { checkDeployedSite } = await deployToolPromise;
-  const mock = { sendNoindex: false, dropCoepOn304: true, dropEngineImmutable: true, dropAssetsImmutable: true, missingStatus: 200 };
+  const mock = { sendNoindex: false, dropCoepOn304: true, dropEngineImmutable: true, changed: { [`/${CHUNK}`]: { headers: { 'Cache-Control': undefined } } }, missingStatus: 200 };
   await withMockSite(mock, async (url) => {
     const result = await checkDeployedSite(url, {
       headersPath: SOURCE_HEADERS,
@@ -1144,11 +1182,44 @@ test('checkDeployedSite catches missing COEP on 304, missing noindex, missing im
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('(304)') && e.includes('Cross-Origin-Embedder-Policy')));
     assert.ok(result.errors.some((e) => e.includes('X-Robots-Tag')));
-    for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_GZ}`, `/engine/${THREADS_GZ}`]) {
+    for (const path of [`/${CHUNK}`, `/engine/${SERIAL_GZ}`, `/engine/${THREADS_GZ}`]) {
       assert.ok(result.errors.includes(`${path}: missing header Cache-Control`), `${path}: ${result.errors.join('\n')}`);
     }
     assert.ok(result.errors.some((e) => e.includes('expected HTTP 404')));
   });
+});
+
+test('checkDeployedSite wants the files that the page names asked for again at every use, and their 404 not kept', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
+  const forGood = 'public, max-age=31536000, immutable';
+  const probe = '/entry/__losat_missing_probe__.js';
+  for (const path of [`/${BUNDLE}`, `/${STYLES}`]) {
+    for (const caching of [forGood, 'public, max-age=60', undefined]) {
+      await withMockSite({ changed: { [path]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
+        const { errors } = await check(url);
+        assert.deepEqual(errors, [`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching ?? '')}`]);
+      });
+    }
+    await withMockSite({ changed: { [path]: { headers: { ETag: undefined } } } }, async (url) => {
+      assert.deepEqual((await check(url)).errors, [`${path}: missing ETag header on 200 response (cannot test 304 revalidation)`]);
+    });
+  }
+  // The host says nothing of how long its 404 holds (Cloudflare), or that it holds for no time.
+  for (const [caching, errors] of [
+    [undefined, []],
+    ['public, max-age=0, must-revalidate', []],
+    ['no-store', []],
+    [forGood, [`${probe}: a browser would keep this 404: Cache-Control is ${JSON.stringify(forGood)}`]],
+    ['max-age=60', [`${probe}: a browser would keep this 404: Cache-Control is "max-age=60"`]],
+  ]) {
+    await withMockSite({ missingHeaders: caching === undefined ? {} : { 'Cache-Control': caching } }, async (url, site) => {
+      const result = await check(url);
+      assert.deepEqual(result.errors, errors);
+      assert.ok(result.checkedPaths.includes(probe));
+      assert.equal(site.plainRequests[probe], 1);
+    });
+  }
 });
 
 test('checkDeployedSite asks again for a 304 that got 404, and only for 404', async () => {
@@ -1199,8 +1270,8 @@ test('checkDeployedSite checks the headers of a 304 that came after a 404', asyn
 test('checkDeployedSite asks again for a file of the release that got 404, and only for 404', async () => {
   const { checkDeployedSite } = await deployToolPromise;
   const check = (url, retries = 3) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries, retryDelayMs: 1 });
-  // The bundle, an engine file and a public file, each asked for without If-None-Match.
-  for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_GZ}`, '/favicon.svg']) {
+  // A file of the page, one that it loads later, an engine file and a public file, each asked for without If-None-Match.
+  for (const path of [`/${BUNDLE}`, `/${CHUNK}`, `/engine/${SERIAL_GZ}`, '/favicon.svg']) {
     // 404, then the file: passes.
     await withMockSite({ plainStatuses: { [path]: [404] } }, async (url, site) => {
       const result = await check(url);
@@ -1231,88 +1302,11 @@ test('checkDeployedSite asks again for a file of the release that got 404, and o
     assert.deepEqual(result.errors, ['/favicon.svg: expected HTTP 200, got 404']);
     assert.equal(site.plainRequests['/favicon.svg'], 1);
   });
-  // An unknown path that must return 404 is asked for once.
+  // The unknown path that must return 404 is asked for once.
   await withMockSite({}, async (url, site) => {
     assert.equal((await check(url)).ok, true);
-    for (const path of MISSING_PROBES) assert.equal(site.plainRequests[path], 1);
+    assert.equal(site.plainRequests['/__losat_missing_probe__'], 1);
   });
-});
-
-/** The paths that no release has and that checkDeployedSite asks for. */
-const MISSING_PROBES = ['/__losat_missing_probe__', '/assets/__losat_missing_probe__.js', '/engine/__losat_missing_probe__'];
-
-test('checkDeployedSite refuses a 404 that a browser may keep', async () => {
-  const { checkDeployedSite } = await deployToolPromise;
-  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
-  await withMockSite({ withoutCode: Infinity }, async (url) => {
-    const { errors } = await check(url);
-    assert.equal(errors.length, 3, errors.join('\n'));
-    for (const [at, given] of ['none', 'public, max-age=31536000, immutable', 'public, max-age=31536000, immutable'].entries()) {
-      assert.ok(errors[at].startsWith(`${MISSING_PROBES[at]}: expected the 404 with Cache-Control no-store, got ${given}`), errors[at]);
-    }
-  });
-  // For a moment after a deploy the version before it may answer.
-  await withMockSite({ withoutCode: 1 }, async (url, site) => {
-    const result = await check(url);
-    assert.equal(result.ok, true, result.errors.join('\n'));
-    for (const path of MISSING_PROBES) assert.equal(site.plainRequests[path], 2);
-  });
-});
-
-const CF = join(REPO_ROOT, 'web/deploy/node_modules/.bin/cf');
-
-test('Cloudflare takes what output.mjs writes, serves the files as before, and gives no 404 that a browser may keep', {
-  skip: process.env.CI || existsSync(CF) ? false : 'no `npm ci` in web/deploy',
-}, async (t) => {
-  const { writeOutput } = await import('../deploy/output.mjs');
-  const { REQUIRED_DIST_FILES } = await distToolPromise;
-  const { checkDeployedSite } = await deployToolPromise;
-  const root = mkdtempSync(join(tmpdir(), 'losat-web-output-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, 'built'));
-  const dist = makeValidDist(join(root, 'built'), REQUIRED_DIST_FILES);
-  const worker = join(root, '.cloudflare/output/v1/workers/default');
-  const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
-  const cf = (cwd, ...args) => {
-    const env = { ...process.env, CF_SEND_TELEMETRY: 'false', CLOUDFLARE_DEPENDENCIES_INSTRUMENTATION: 'false' };
-    const { status, stdout, stderr } = spawnSync(process.execPath, [CF, ...args], { cwd, encoding: 'utf8', env });
-    assert.equal(status, 0, stdout + stderr);
-    return stdout + stderr;
-  };
-
-  // The pinned cf reads the output, with its code. A dry run sends nothing.
-  writeOutput({ root, dist, isPreview: false });
-  assert.match(cf(root, 'deploy', '--prebuilt', '--dry-run'), /env\.ASSETS/);
-  const { env, manifest, ...rest } = read(join(worker, 'worker.config.json'));
-
-  // The site is served by Cloudflare's own router and file server.
-  const { Miniflare } = createRequire(realpathSync(CF))('miniflare');
-  const [code] = Object.keys(manifest.modules);
-  const host = new Miniflare({
-    port: 0,
-    cf: false,
-    telemetry: { enabled: false },
-    workers: [{
-      config: {
-        ...rest,
-        env,
-        assets: { ...rest.assets, directory: join(worker, 'assets'), hasUserWorker: true },
-        manifest: { mainModule: manifest.mainModule, modules: { [code]: { type: 'esm', contents: readFileSync(join(worker, 'bundle', code), 'utf8') } } },
-      },
-    }],
-  });
-  t.after(() => host.dispose());
-  const url = (await host.ready).origin;
-  const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, distDir: dist, retries: 1 });
-  assert.deepEqual(result.errors, []);
-  // The other headers of the site stay on the 404.
-  const missing = await fetch(`${url}/assets/missing.js`);
-  assert.deepEqual([missing.status, missing.headers.get('Cross-Origin-Embedder-Policy')], [404, 'require-corp']);
-
-  // A preview is of its own kind, without the domain.
-  writeOutput({ root, dist, isPreview: true });
-  assert.equal(read(join(root, '.cloudflare/output/v1/config.json')).buildContext.isPreview, true);
-  assert.equal(read(join(worker, 'worker.config.json')).domains, undefined);
 });
 
 test('checkDeployedSite waits for the 404s of the whole check within one bound', async () => {

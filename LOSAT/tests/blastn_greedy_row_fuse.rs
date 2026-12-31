@@ -115,9 +115,9 @@ fn check_line(stderr: &str, off: bool, what: &str) {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
-/// NZ_CP006932 against itself: the default's report (the fused build, and with `LOSAT_X_STATS` the
-/// build that counts its distances) and `=0`'s are the frozen NCBI report, and the line says which
-/// build ran.
+/// NZ_CP006932 against itself: the default's report (the two passes, and with `LOSAT_X_STATS` the
+/// two passes with their distances counted) and `=0`'s are the frozen NCBI report, and the line
+/// says which form ran.
 #[test]
 fn megablast_with_fused_rows_gives_the_ncbi_report() {
     let ncbi: &[u8] = include_bytes!("fixtures/megablast_automatic_xdrop.outfmt6");
@@ -141,8 +141,8 @@ fn megablast_with_fused_rows_gives_the_ncbi_report() {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
-/// Sakai against MG1655 with the alignments (`-outfmt 0`): the default's report (the fused build at
-/// one thread, the counting build at four) is `=0`'s, and no `[X_STATS]` line without
+/// Sakai against MG1655 with the alignments (`-outfmt 0`): the default's report (the two passes at
+/// one thread, counted at four) is `=0`'s, and no `[X_STATS]` line without
 /// `LOSAT_X_STATS`.
 #[test]
 fn megablast_with_fused_rows_gives_the_report_without_them() {

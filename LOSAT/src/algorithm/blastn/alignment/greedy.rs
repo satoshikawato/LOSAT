@@ -2879,8 +2879,8 @@ fn x_greedy_row_kernel() -> XGreedyRowKernel {
     })
 }
 
-/// The summary line `main` prints at exit with LOSAT_X_STATS once a greedy row ran: the build
-/// of the row code the process ran and the calls of the fused build.
+/// The summary line `main` prints at exit with LOSAT_X_STATS once a greedy row ran: the form
+/// of the row code the process ran and the calls of the two passes.
 // No NCBI counterpart: prints a choice of machine code and a counter; it changes no value NCBI
 // computes.
 pub fn x_greedy_row_print_summary() {

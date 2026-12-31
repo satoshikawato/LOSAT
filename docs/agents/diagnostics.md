@@ -5100,27 +5100,28 @@ Scheduling (each value computed by one thread with the original function; order 
   run a build of their own, and only they ran the two passes until 2026-12-31)
   (`blastn/alignment/x_greedy_row_fuse.rs`, argument in its header). Pass 1 also keeps each diagonal's eight-byte load
   offsets and whether either lies outside its sequence; the eight-byte slide test, which pass 2 ran as a vector loop
-  over the block whose lanes went back and forth between vector and general registers (line F s5, probe P6), runs as
-  scalar code inside the pass over the diagonals, for the surviving diagonals only. The same cells, state and
-  `x_greedy_cell_slow` calls in the same order; the unit tests compare the two forms, in the plain builds and in the
-  AVX2 ones, on random single distances and on whole traceback alignments. With `LOSAT_X_STATS`, once a greedy row
-  ran, `[X_STATS] GREEDYROWFUSE kernel=fused|avx2|plain fused_rows=N` gives the form every row of the process took
-  (`avx2`, `plain`: the three passes) and the rows of the two passes (counted only with the variable). Measured
-  2026-10-24 on the workstation against `dev` 375afb0a (outputs and max RSS identical in every arm; `perf stat` counts
-  `:u`): at one thread (node 0, one pinned core, HT sibling idle, warmed 3 s; 3 rounds, the arm order reversed every
-  other round; Sakai x MG1655 also 16 rounds on node 1) megablast of Sakai against MG1655 cycles x0.900-0.908 (pairs
-  0.894-0.913), instructions x0.964, wall 0.623 -> 0.567 s; of Sakai with every 100th letter N x0.908 (instructions
-  x0.966); of 100 16S rRNAs against the 28,036 of `16s_all` (`-db`) x0.988 (instructions x0.995); of 31,168 D.
-  melanogaster cDNAs against dmel_dna_3M equal to `=0` (instructions x0.998; greedy rows are a small part of that
-  search). At 8 threads (node 1, 16 rounds) Sakai against MG1655 cycles x0.915 (0.909-0.918), wall 0.282 -> 0.274 s;
-  at 16 threads cycles x0.920 (0.907-0.941), wall 0.259 -> 0.252 s. `=0` read x1.000-1.009 of `dev` (cycles;
-  instructions x1.001-1.002: the dispatcher). Kernel (P6 on 7e73ec9c): 17.5 -> 12.3 cycles per cell of the band.
-  Measured 2026-12-31 on GitHub's arm64 Linux runners against `dev` 191f0dc702 (one core, 20 rounds, outputs
+  over the block (in the AVX2 build its lanes went back and forth between vector and general registers: line F s5,
+  probe P6), runs as scalar code inside the pass over the diagonals, for the surviving diagonals only. The same cells,
+  state and `x_greedy_cell_slow` calls in the same order; the unit tests compare the two forms, in the plain builds
+  and in the AVX2 ones, on random single distances and on whole traceback alignments. With `LOSAT_X_STATS`, once a
+  greedy row ran, `[X_STATS] GREEDYROWFUSE kernel=fused|avx2|plain fused_rows=N` gives the form every row of the
+  process took (`avx2`, `plain`: the three passes) and the rows of the two passes (counted only with the variable).
+  Measured 2026-10-24 on the workstation against `dev` 375afb0a (outputs and max RSS identical in every arm; `perf
+  stat` counts `:u`): at one thread (node 0, one pinned core, HT sibling idle, warmed 3 s; 3 rounds, the arm order
+  reversed every other round; Sakai x MG1655 also 16 rounds on node 1) megablast of Sakai against MG1655 cycles
+  x0.900-0.908 (pairs 0.894-0.913), instructions x0.964, wall 0.623 -> 0.567 s; of Sakai with every 100th letter N
+  x0.908 (instructions x0.966); of 100 16S rRNAs against the 28,036 of `16s_all` (`-db`) x0.988 (instructions x0.995);
+  of 31,168 D. melanogaster cDNAs against dmel_dna_3M equal to `=0` (instructions x0.998; greedy rows are a small part
+  of that search). At 8 threads (node 1, 16 rounds) Sakai against MG1655 cycles x0.915 (0.909-0.918), wall 0.282 ->
+  0.274 s; at 16 threads cycles x0.920 (0.907-0.941), wall 0.259 -> 0.252 s. `=0` read x1.000-1.009 of `dev` (cycles;
+  instructions x1.001-1.002: the dispatcher). Kernel, AVX2 build (P6 on 7e73ec9c): 17.5 -> 12.3 cycles per cell of the
+  band. Measured 2026-12-31 on GitHub's arm64 Linux runners against `dev` 191f0dc702 (one core, 20 rounds, outputs
   identical, max RSS x0.98-1.00): megablast of Sakai against EDL933 cycles x0.923-0.936 on Neoverse-N2 and x0.958 on
-  V3 (wall x0.937-0.950, x0.969), with `-outfmt 0` x0.942-0.950 and x0.961; AP027131 against AP027133 x0.982-0.989; a
-  50 kb query against the fly genome, which runs no greedy row, x0.997-1.004; `=0` x0.991-1.008. Wall against `=0`,
-  Sakai against MG1655 and against EDL933 with `-outfmt 0`: WebAssembly in Node 24 x0.941-0.945 and x0.945-0.953, an
-  x86-64 build that takes no AVX2 path x0.913-0.914 and x0.933-0.956.
+  V3 (wall x0.937-0.950, x0.969; instructions x0.929), with `-outfmt 0` x0.942-0.950 and x0.961; AP027131 against
+  AP027133 x0.982-0.989; a 50 kb query against the fly genome, which runs no greedy row, x0.997-1.004; `=0`
+  x0.991-1.008. Wall against `=0`, Sakai against MG1655 and against EDL933 with `-outfmt 0`: WebAssembly in Node 24
+  x0.941-0.945 and x0.945-0.953, an x86-64 build whose greedy rows take no AVX2 path (its other kernels do)
+  x0.913-0.914 and x0.933-0.956.
 - `LOSAT_X_DISCLUTPAR=1` (BLASTN `-task dc-megablast`, and megablast given `-template_type`,
   `-template_length` and `-word_size` 11 or 12; `-subject` and `-db`; in the strict set since 2026-10-17,
   default ON: `LOSAT_X_DISCLUTPAR=0` turns it off; evidence below, "Default ON") the

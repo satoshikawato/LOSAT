@@ -9,9 +9,10 @@
 //! stores it in an array that pass 3 reads in the order of the diagonals. Here pass 1 also stores
 //! the two load offsets of each diagonal and whether they lie inside both sequences, and the
 //! eight-byte comparison runs as scalar code inside the pass 3 loop, for the surviving diagonals
-//! only. The vector form spent most of its time moving lanes between vector and general registers
-//! (line F s5, probe P6: kernel 17.5 -> 12.3 cycles per cell of the band; the measurements are in
-//! the `LOSAT_X_GREEDYROWFUSE` entry of `docs/agents/diagnostics.md`).
+//! only. In the AVX2 build the vector form spent most of its time moving lanes between vector and
+//! general registers (line F s5, probe P6: kernel 17.5 -> 12.3 cycles per cell of the band); for
+//! the other builds only whole searches were timed. The measurements are in the
+//! `LOSAT_X_GREEDYROWFUSE` entry of `docs/agents/diagnostics.md`.
 //!
 //! Why the result is the same. Pass 3 is the pass 3 of `x_greedy_row_impl` statement by
 //! statement: the same cells written with the same values in increasing `k`, the same

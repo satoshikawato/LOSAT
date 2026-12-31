@@ -592,3 +592,16 @@ fn past_seq1_end_branch_equals_x_greedy_cell_slow() {
         "inline {inline}, fenced {fenced}"
     );
 }
+
+/// No NCBI counterpart: the build the switch gives on this CPU. The reports cannot show it, and
+/// with `LOSAT_X_STATS` the counting arm picks its build by itself.
+#[test]
+fn x_greedy_row_build_is_the_cpus() {
+    let mut expected = (XGreedyRowKernel::Fused, XGreedyRowKernel::Plain);
+    #[cfg(target_arch = "x86_64")]
+    if x_greedy_row_cpu() {
+        expected = (XGreedyRowKernel::FusedAvx2, XGreedyRowKernel::Avx2);
+    }
+    let build = super::super::x_greedy_row_build;
+    assert_eq!((build(true), build(false)), expected);
+}

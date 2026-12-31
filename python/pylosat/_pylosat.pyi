@@ -53,9 +53,7 @@ class LosatError(Exception):
     that file is not in it, as it is not on its standard error). Of `Search.run` without reports,
     the whole call's, those of the batches before included; of a step of a `Batches`, what
     its own batch wrote, the batches before having given theirs: the whole call's is
-    `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, the error
-    of a taxonomy database's last entry (`Offset error at end of taxdb file.`) comes with every
-    batch that looks that entry up, so it can come more often than from the command line, and an
+    `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, an
     error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`)
     comes without the run's warnings that the command line writes before it. A search's error is
     not in it: the command line writes the error after it,

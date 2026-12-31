@@ -1210,10 +1210,11 @@ Same values, faster computation:
   (Node, serial reactor, 8 rounds in one process, the same reactor with `=0`): the whole search x0.984 and x0.967
   of the cycles, the report stage x0.63 and x0.46. TBLASTN was not timed.
 - DUSTFAST, DUSTRING (graduated 2026-10-22; no variables, no `LOSAT_X_DUSTSHADOW`) DUST perfect-interval
-  list built in one merge, window kept in a ring buffer. Always run: `TripletWindow::find_perfect` is the
-  merge (the literal `std::list` port was deleted), and `DustMasker::mask_subsequence` uses the ring buffer
-  for a window of at most 64; `mask_subsequence_reference`, the port of `CSymDustMasker::operator()`, runs
-  for a larger window. The unit test compares the ring buffer with that port on random sequences.
+  list built in one merge, window kept in a ring buffer. Always run: `find_perfect` is the
+  merge (the literal `std::list` port was deleted), and `DustMasker::mask_range` uses the ring buffer (the
+  window is at most 64, `DustParams::new`). `DustMasker::mask_range_reference`, the port of
+  `CSymDustMasker::operator()`, is test code (`utils/dust_tests.rs`): the unit test compares the ring buffer
+  with it on random sequences.
 - `LOSAT_X_DUSTREG=1` (DUST: BLASTN's query masking in every task, `dustmasker`, and the sdust step of
   `windowmasker`; speed; in the strict set from the pull request that added it, 2026-11-23: on unless it is `0`)
   the symdust loop in `utils/x_dust_regs.rs` (`DustMasker::x_mask_range_regs`). `XTripletWindow` kept the
@@ -1999,8 +2000,8 @@ Rebuilding less:
   mapped (D. melanogaster blastn at 16 threads 2.5 -> 3.3 s, inside the same wall).
 - `LOSAT_X_POOLIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
   first takes a buffer back) the bound of the bytes that the idle buffers of `X_BYTES` (BLASTN's database blocks of
-  1 MiB or more, sequences and BLASTNA letters, BLASTP's database blocks of 1 MiB or more, TBLASTN's reads and frames)
-  may have touched, 0 to 65,536; and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
+  1 MiB or more, sequences and BLASTNA letters, BLASTP's database blocks of 1 MiB or more, TBLASTN's and TBLASTX's
+  `-db` reads and frames of 1 MiB or more) may have touched, 0 to 65,536; and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
   which arenas return their pages during the fill (`x_bx_pay`). The oldest idle buffers beyond it are freed, and a
   buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn
@@ -3525,8 +3526,8 @@ Rebuilding less:
   Memory: the groups of one linking call are linked at once (as the pool path already did), so the
   kernels' per-HSP arrays (about 203 bytes per HSP, `link_group`) of a self pair's four large groups are
   live together instead of one at a time; and the next batch's tables are built while the batch
-  before's last units run, so two batches' tables are held for that time. A frame merge's chunk init
-  list and converted list get glibc's mapped capacity from 1 MiB on (`x_kmerge.rs` `x_frame_capacity`):
+  before's last units run, so two batches' tables are held for that time. A frame's
+  converted list gets glibc's mapped capacity from 1 MiB on (`x_kmerge.rs` `x_frame_capacity`):
   any of the search's threads now merges a frame, and a 1-32 MiB list freed in a thread's arena stayed
   resident there (without it the three genomes below peaked at +161 MiB over dev at 16 threads). The
   capacity is on every path, also at one thread and with `=0`: the three genomes at one thread take the

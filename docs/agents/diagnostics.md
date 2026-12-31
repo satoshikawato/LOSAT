@@ -6947,6 +6947,13 @@ Scheduling (each value computed by one thread with the original function; order 
   the plain loops for sparse tables), reports equal (Neoverse-N2; V3 in brackets where it ran): one yeast protein x the fly
   genome `-db` x0.81-0.82, 4 proteins x0.85, 16 proteins x0.86-0.87 (x0.82), one E. coli protein x EDL933
   x0.91-0.94. With `LOSAT_X_COPYHOLD=0` x0.82-0.83, x0.86, x0.87 (x0.83) and x0.93-0.94 in the same order.
+  The vector forms on WebAssembly (2026-12-31): the threaded WASI command under Node 26 with one search thread, one
+  booked core of the workstation, wall against the tree before them (0cd87804a5: the plain loops for sparse tables), a
+  warm-up and 5 rounds, medians of the per-round ratios, reports equal: 20 proteins x 69 Mb of the fly genome in 30
+  sequences `-db` x0.857, 100 E. coli proteins x E. coli x0.874, one human protein (a sparse table) x the same fly
+  sequences x0.971 and x zebrafish cDNAs x0.986. With `LOSAT_X_LISTSTEP=0` x0.857, x0.874, x0.986 and x0.997, with
+  `LOSAT_X_COPYHOLD=0` x0.867, x0.880, x0.981 and x0.998 in the same order, with `=3` (the plain loops for sparse
+  tables) x0.998-1.001.
   Probe: line F P3 (V2) and P3b (arm 7, `exp/f2-tbn-scan`).
 - TBNHITBF (graduated 2026-10-26, in the set since the pull request that added it, 2026-10-19; no
   variable; always on) tblastn (speed) the two-hit loop of the unit path (`XTwoHit::pairs`, every offset array

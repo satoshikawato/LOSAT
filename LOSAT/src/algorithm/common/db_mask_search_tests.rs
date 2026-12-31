@@ -216,6 +216,7 @@ fn row(
         q_idx,
         s_idx,
         raw_score: 100,
+        sort_query_offset: 0,
         sort_query_end: s_end + 1 - s_start,
         sort_subject_offset: s_start - 1,
         sort_subject_end: s_end,

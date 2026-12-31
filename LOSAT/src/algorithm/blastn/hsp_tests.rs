@@ -12,7 +12,9 @@ fn make_hsp(e_value: f64, raw_score: i32, s_idx: u32) -> BlastnHsp {
         query_length: 1,
         s_idx,
         raw_score,
+        internal_q_offset_0: 0,
         internal_q_end_0: 1,
+        internal_s_offset_0: 0,
         internal_s_end_0: 1,
         ..BlastnHsp::blank()
     }

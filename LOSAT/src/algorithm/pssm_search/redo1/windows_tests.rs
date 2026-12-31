@@ -121,7 +121,9 @@ fn matches_of(plans: &[Plan]) -> Vec<Match> {
         .enumerate()
         .map(|(oid, plan)| {
             let hsp = BlastpPreliminaryHsp {
+                query_start: 0,
                 query_end: 1,
+                subject_start: 0,
                 subject_end: 1,
                 raw_score: 1,
                 query_length: 1,

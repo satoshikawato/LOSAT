@@ -152,6 +152,7 @@ fn split_hit_list_by_occurrence_keeps_indices_past_u16_max_and_reordered_ties_se
         BlastpHsp {
             identity: 100.0,
             length: 40,
+            mismatch: 0,
             q_start,
             q_end: q_start + 39,
             s_start: 1,
@@ -400,6 +401,7 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
             raw_score: 40,
             sort_query_offset: 1,
             sort_query_end: 4,
+            sort_subject_offset: 0,
             sort_subject_end: 3,
             has_sort_offsets: true,
             num_positives: 3,
@@ -465,7 +467,9 @@ fn phi_final_hsp_reads_gap_residues_past_the_end() {
     let query = [M, K, V, L, A];
     let subject = [M, K, V, L, A, W, A];
     let preliminary = BlastpPreliminaryHsp {
+        query_start: 0,
         query_end: 5,
+        subject_start: 0,
         subject_end: 6,
         raw_score: 30,
         query_length: 5,

@@ -76,6 +76,7 @@ fn non_empty_record_query_range_handles_wrapping() {
         raw_score: 400,
         internal_q_offset_0: -702,
         internal_q_end_0: -502,
+        internal_s_offset_0: 0,
         internal_s_end_0: 200,
         ..BlastnHsp::blank()
     };

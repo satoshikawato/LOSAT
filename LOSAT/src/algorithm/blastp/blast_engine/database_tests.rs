@@ -687,7 +687,9 @@ fn test_prelim_hsp(s_idx: u32, raw_score: i32) -> XPrelimHsp {
     use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
     XPrelimHsp {
         hsp: BlastpPreliminaryHsp {
+            query_start: 0,
             query_end: 10,
+            subject_start: 0,
             subject_end: 10,
             gapped_query_start: 1,
             gapped_subject_start: 1,
@@ -2713,16 +2715,19 @@ fn compact_lists_are_listed_and_renamed_with_the_others() {
         query_index: 1,
         hsps: vec![XPrelimHsp {
             hsp: BlastpPreliminaryHsp {
+                query_start: 0,
                 query_end: 10,
+                subject_start: 0,
                 subject_end: 10,
                 gapped_query_start: 1,
                 gapped_subject_start: 1,
                 raw_score: 60,
                 query_context: 1,
+                query_frame: 0,
+                subject_frame: 0,
                 query_length: 20,
                 q_idx: 1,
                 s_idx: oid,
-                ..BlastpPreliminaryHsp::blank()
             },
             e_value: 1e-5,
         }],

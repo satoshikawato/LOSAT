@@ -2,7 +2,9 @@ use super::*;
 
 fn prelim_list(oid: u32, score: i32) -> BlastpHspList<XPrelimHsp> {
     let hsp = crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp {
+        query_start: 0,
         query_end: 10,
+        subject_start: 0,
         subject_end: 10,
         raw_score: score,
         query_length: 100,

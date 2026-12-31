@@ -12,6 +12,7 @@ use crate::utils::matrix::{aa_char_to_ncbistdaa, ncbistdaa};
 
 pub(super) fn hsp(frame: i32, s: (i32, i32), score: i32) -> BlastpPreliminaryHsp {
     BlastpPreliminaryHsp {
+        query_start: 0,
         query_end: s.1 - s.0,
         subject_start: s.0,
         subject_end: s.1,

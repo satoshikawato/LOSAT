@@ -17,9 +17,7 @@ fn test_build_alignment_view_ungapped() {
         num_ident: 3,
         query_length: 4,
         raw_score: 20,
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
-        // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
-        sort_query_offset: 0,
+        gap_info: None,
         num_positives: 4,
         ..Hit::blank()
     };
@@ -48,9 +46,6 @@ fn test_build_alignment_view_gapped() {
         num_ident: 3,
         query_length: 3,
         raw_score: 20,
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
-        // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
-        sort_query_offset: 0,
         gap_info: Some(vec![
             GapEditOp::Sub(2),
             GapEditOp::Del(1),
@@ -77,9 +72,11 @@ fn test_build_alignment_view_gapped() {
 #[test]
 fn test_build_alignment_view_of_length_zero() {
     let hit = Hit {
+        length: 0,
         q_start: 3,
         q_end: 2,
         s_start: 1,
+        s_end: 0,
         e_value: 1.0,
         bit_score: 10.0,
         query_length: 4,

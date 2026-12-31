@@ -22,9 +22,6 @@ fn make_hit(score: i32, q_start: usize, q_end: usize, s_start: usize, s_end: usi
         s_end,
         e_value: 0.0,
         raw_score: score,
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
-        // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
-        sort_query_offset: 0,
         ..Hit::blank()
     }
 }
@@ -757,6 +754,7 @@ fn phi_occurrence_round_trips_past_u16_max_and_clears_subject_frame() {
         e_value: 1e-5,
         bit_score: 40.0,
         num_ident: 10,
+        subject_frame: 0,
         query_length: 100,
         raw_score: 50,
         num_positives: 10,

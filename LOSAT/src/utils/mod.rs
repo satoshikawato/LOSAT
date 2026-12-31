@@ -49,10 +49,6 @@ pub(crate) mod std_shuffle;
 // it on the platform (`test_dir::ncbi_platform_path`, cited there).
 #[cfg(any(test, losat_fuzz))]
 pub(crate) mod test_dir;
-// No NCBI counterpart: test plumbing; the blank values of the hit and HSP structs that the unit
-// tests build (`..Hit::blank()`).
-#[cfg(test)]
-pub(crate) mod blank_tests;
 // No NCBI counterpart: test plumbing; the generators of the pseudorandom numbers that the tests
 // make their inputs with (`random_tests::Random`).
 #[cfg(test)]

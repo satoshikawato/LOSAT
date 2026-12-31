@@ -86,7 +86,9 @@ fn hsp(
         e_value: 0.0,
         query_frame: if minus { -1 } else { 1 },
         query_length: 1000,
+        internal_q_offset_0: 0,
         internal_q_end_0: (q.1 - q.0 + 1) as i32,
+        internal_s_offset_0: 0,
         internal_s_end_0: s.0.max(s.1) - s.0.min(s.1) + 1,
         gap_info: ops,
         ..BlastnHsp::blank()

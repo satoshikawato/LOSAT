@@ -1,8 +1,8 @@
-//! Blank values of the structs that many unit tests build: every number 0, every flag false, every
-//! option `None`. A test writes the fields it is about and takes the others from here
-//! (`..Hit::blank()`), so a new field of the struct is written here and not in every test.
+//! Blank values of the structs that many unit tests build: numbers 0, flags false, options `None`.
+//! A test writes the fields it is about and takes the others from here (`..Hit::blank()`), so that a
+//! new field of a struct is written here and not in every test.
 //!
-//! No NCBI counterpart: test plumbing. Product code names every field.
+//! No NCBI counterpart: test plumbing. Product code does not use it.
 
 use crate::algorithm::blastn::hsp::BlastnHsp;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
@@ -60,7 +60,7 @@ impl BlastpPreliminaryHsp {
 }
 
 impl BlastpHsp {
-    /// One alignment (`num` is 1) without a place or a score.
+    /// An HSP of no linked set: its `num` is 1.
     pub(crate) fn blank() -> Self {
         Self {
             identity: 0.0,

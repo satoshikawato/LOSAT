@@ -165,12 +165,26 @@ pub(crate) fn open_search_database(
     seqtype: SeqType,
     settings: &ApplicationSettings,
 ) -> Result<SeqDb, SeqDbError> {
+    open_search_database_naming(name, seqtype, settings, None)
+}
+
+/// [`open_search_database`], which gives `paths`, where there is one, the volumes and the alias
+/// files that the opening found (`SeqDb::open_search_naming`): `api::resolve_database`'s.
+pub(crate) fn open_search_database_naming(
+    name: &[u8],
+    seqtype: SeqType,
+    settings: &ApplicationSettings,
+    paths: Option<&mut crate::seqdb::VolumePaths>,
+) -> Result<SeqDb, SeqDbError> {
     #[cfg(test)]
     SEARCH_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = SearchPath::from_environment(settings.blastdb.as_deref());
     // The errors of the alias files' counts depend on the list, and those of the headers come
     // after them (`restrict_database`).
-    let mut db = SeqDb::open_search_in(name, seqtype, &path)?;
+    let mut db = match paths {
+        Some(paths) => SeqDb::open_search_naming(name, seqtype, &path, paths)?,
+        None => SeqDb::open_search_in(name, seqtype, &path)?,
+    };
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-82
     // A search builds the OID bitset on its first chunk request even when the signed OID count
     // is negative, where allocating the bitset either runs out of memory or crashes.
@@ -330,6 +344,60 @@ pub(crate) fn restrict_database(
         db.reserve_on_demand_files(mask.map(|mask| mask.algorithm.choice()), profiles);
     }
     Ok(())
+}
+
+/// How a search program opens the database of its `-db` ([`open_restricted`]).
+pub(crate) struct SearchOpening<'a> {
+    /// The `-db` value as NCBI keeps it (`seqdb::db_argument_name`).
+    pub(crate) name: &'a [u8],
+    pub(crate) seqtype: SeqType,
+    pub(crate) settings: &'a ApplicationSettings,
+    /// The taxid or seqid list of the command line (`DbFilterArgs::resolve`).
+    pub(crate) list: Option<&'a crate::seqdb::DbList>,
+    /// `-db_soft_mask` or `-db_hard_mask`.
+    pub(crate) mask: Option<&'a crate::blastinput::db_mask::DbMaskOption>,
+    /// What else the search opens (`SeqDb::on_demand_files`).
+    pub(crate) profiles: crate::seqdb::SearchProfiles,
+    /// The program that LOSAT's refusals name (`BLASTN`).
+    pub(crate) program: &'a str,
+    /// The running application, the prefix of NCBI's posts (in any case).
+    pub(crate) app: &'a str,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:242-298
+/// Opens a search's database as `opening` says: the one opening of every search program
+/// (`BlastnDatabase::open_restricted` and its siblings) and of `api::resolve_database`, which
+/// opens as they do and does not search. `opened` is the database's opening made before
+/// (`open_database_or`). The list and the mask come after it (`restrict_database`, which owns the
+/// order of the errors and writes to `diagnostics`).
+pub(crate) fn open_restricted(
+    opening: &SearchOpening<'_>,
+    opened: Option<OpenedDatabase>,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+) -> Result<SeqDb> {
+    let &SearchOpening {
+        name,
+        seqtype,
+        settings,
+        list,
+        mask,
+        profiles,
+        program,
+        app,
+    } = opening;
+    let mut db = open_database_or(opened, name, seqtype, settings, program)?;
+    restrict_database(
+        &mut db,
+        name,
+        list,
+        mask,
+        profiles,
+        diagnostics,
+        program,
+        app,
+    )?;
+    Ok(db)
 }
 
 /// The room that `restrict_database` makes for the files of the search, on Linux, each test in a

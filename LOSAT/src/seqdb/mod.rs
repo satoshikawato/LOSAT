@@ -76,13 +76,15 @@ pub(crate) mod damaged_files_tests;
 #[cfg(any(test, losat_fuzz))]
 pub(crate) mod exercise_tests;
 #[cfg(test)]
+mod gi_mask_damaged_tests;
+#[cfg(test)]
 mod mask_tests;
 // The count of the files that a search opens whatever its hits against those that the reads of a
 // database open, on Linux, in a child process of its own.
 #[cfg(all(test, target_os = "linux"))]
 mod on_demand_files_tests;
 #[cfg(test)]
-mod seqid_taxid_damaged_tests;
+pub(crate) mod seqid_taxid_damaged_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -2309,7 +2311,7 @@ fn check_lmdb_names(volumes: &[(PathBuf, Option<&[u8]>)]) -> Result<(), SeqDbErr
         let lmdb_name = name.unwrap_or_default();
         let base = crate::utils::os_bytes::path_bytes(base);
         let lmdb_path = path_from_bytes(alias::lmdb_path(&base, lmdb_name));
-        if !std::fs::metadata(&lmdb_path).is_ok_and(|meta| meta.is_file()) {
+        if !alias::exists(&lmdb_path) {
             return Err(missing_lmdb_file(&lmdb_path));
         }
     }

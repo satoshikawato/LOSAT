@@ -88,7 +88,7 @@ function setup(
       }, hold.start === true);
     },
     validate: async () => ({ ok: true, dataLoaders: true, parseDeflines: false }) as const,
-    prepare: () => undefined,
+    strategyInputs: () => Promise.reject(new Error('no strategy file')), prepare: () => undefined,
   };
   const draft = new SearchDraft({
     engine,
@@ -459,6 +459,30 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
         expect(probe.requested()).toEqual([SIXTEEN_S.url]);
       });
     }
+
+    it('refuses no search for an input that comes at any step until the press has ended', async () => {
+      const refused: string[] = [];
+      let ended = false;
+      for (let steps = 0; !ended; steps++) {
+        const gate = newGate();
+        const { draft } = setup({}, gate);
+        gate.on = true;
+        draft.setPaste('query', '>q\nACGT\n');
+        draft.setPaste('subject', '>s\nACGT\n');
+        const run = draft.submit();
+        void run.then(() => (ended = true));
+        await until(() => gate.held.length === 2);
+        gate.release();
+        for (let step = 0; step < steps; step++) await Promise.resolve();
+        const late: boolean = ended;
+        draft.setPaste('query', '>other\nACGT\n');
+        const answer = await run;
+        ended = late;
+        if (!answer.ok) refused.push(`${steps}: ${answer.message}`);
+        await draft.idle();
+      }
+      expect(refused).toEqual([]);
+    });
 
     it('waits for the options that a validation asked again', async () => {
       const fail = { describe: true };

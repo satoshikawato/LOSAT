@@ -11,6 +11,7 @@ use crate::algorithm::tblastx::hit_collector::HitCollector;
 use crate::algorithm::tblastx::subjects::{SubjectSetNumbers, Subjects, SubjectsUnreadable};
 use crate::blastinput::report_counts::ReportCounts;
 use crate::report::diag_log::Posts;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::tabular::SubjectFetch;
 use std::sync::Arc;
 
@@ -877,8 +878,8 @@ pub fn run(
         .parse_deflines
         .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     // NCBI's score block looks for the file of a `-matrix` that its tables do not have when it
-    // sets up a batch (`TblastxArgs::find_matrix_file`); the run refuses it there, as the name
-    // that NCBI aborts on (`batch_matrix_error`).
+    // sets up a batch (`TblastxArgs::find_matrix_file`), where the run reads it
+    // (`batch_matrix_error`).
     args.find_matrix_file(&settings.matrix_search)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:106-111
     // NCBI's option handlers read the subjects first, then open the query and the output,
@@ -1850,16 +1851,16 @@ fn search_database(
     args.html_links = html_links;
     let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, &mut *held)?
         .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let searched = search(
-        args,
-        query_records,
-        query_end.reading(),
-        query_range,
-        SubjectSource::Database(&database),
-        outputs,
-    );
-    held.give_back(database);
-    searched
+    held.search_opened(database, |database| {
+        search(
+            args,
+            query_records,
+            query_end.reading(),
+            query_range,
+            SubjectSource::Database(database),
+            outputs,
+        )
+    })
 }
 
 /// Each requested format as NCBI parses `-outfmt` before its option handlers run, and LOSAT's
@@ -2876,13 +2877,14 @@ fn write_tblastx_outputs(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1220
     // The Seq-aligns (outfmt 8, 12) show the engine's identities and positives
     // (`report::engine_counts`), read before the display counts replace the identities.
-    // The positives of the reports are the search matrix's (a name without a table stops the
-    // search before any report has a hit, `run_batch_loop`); BLOSUM62's counts keep their
-    // constant matrix (`Blosum62Score`).
-    let matrix = match run.args.scoring_matrix() {
-        TblastxMatrix::Table(matrix) => matrix,
-        TblastxMatrix::Unknown | TblastxMatrix::Aborts => ScoringMatrix::Blosum62,
-    };
+    // The positives of the reports are the search matrix's; BLOSUM62's counts keep their constant
+    // matrix (`Blosum62Score`). A name without a table has no hit (`batch_matrix_error`), so its
+    // reports have no row that reads a matrix.
+    let matrix = run
+        .args
+        .scoring_matrix()
+        .table()
+        .unwrap_or(ScoringMatrix::Blosum62);
     let (engine_counts, seqalign_identities, pairwise, pairwise_masks) =
         if matrix == ScoringMatrix::Blosum62 {
             report_counts(
@@ -2961,15 +2963,7 @@ fn write_tblastx_outputs(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
     // The outfmt 0 descriptions and headings are made from the subjects' title bytes
     // (`report::defline::generate_defline`), by subject index, as BLASTN's.
-    let subject_titles: Vec<Arc<[u8]>> = if output_formats.iter().any(|format| format.is_pairwise())
-    {
-        run.subjects
-            .iter()
-            .map(|subject| Arc::from(subject.title.as_slice()))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let subject_titles = SubjectTitles::Records(run.subjects);
     // The pairwise formats (outfmt 0 to 4): their refusals before any format of the call is
     // written (`anchored::refuse_pairwise_reports`: the description lines', and the query-anchored
     // formats' of line RG T3c), each such format's (`FormatRefusal`,
@@ -3095,7 +3089,7 @@ fn write_tblastx_outputs(
                 },
                 (
                     &rows,
-                    &subject_titles,
+                    subject_titles,
                     &database.reported.parsed,
                     Some(loads),
                 ),
@@ -3279,7 +3273,7 @@ fn write_tblastx_outputs(
                                 .map(|s_idx| run.subject_letters.length(s_idx) as i64)
                                 .sum(),
                         },
-                        matrix_name: Some(args.matrix_name().to_string()),
+                        matrix_name: Some(args.matrix_name_bytes().into_owned()),
                         word_threshold: args.word_threshold(),
                         // The window as given, signed: an imported strategy can carry a
                         // negative one, which the footer prints (`Window for multiple hits: -1`).
@@ -3342,7 +3336,7 @@ fn write_tblastx_outputs(
                             &config,
                             &queries,
                             range,
-                            &subject_titles,
+                            subject_titles,
                             found,
                             &pairwise_report,
                             run.database.map(|database| database.pairwise),
@@ -4025,16 +4019,16 @@ fn run_in_pool(
     let search_subjects = subjects.subjects;
     let numbers = &subjects.numbers;
     // The search's matrix, chosen once (`scoring.rs`): BLOSUM62's instance of the search, or
-    // the other matrices' with the table of `-matrix` (a name without a table stops the first
-    // batch with letters before its search, `batch_matrix_error`).
+    // the other matrices' with the table of `-matrix`.
     // A word length other than 3 (`-word_size` 2 or 4) takes the other instance, BLOSUM62 too
     // (`TbxScore::word`).
+    // A name without a table has nothing to search with: a batch with a valid context stops the
+    // run (`batch_matrix_error`), and NCBI does not search one without (`TblastxBatch::unsearched`).
     let word = args.word_size() as usize;
-    let matrix_scores = match args.scoring_matrix() {
-        TblastxMatrix::Unknown | TblastxMatrix::Aborts => None,
-        TblastxMatrix::Table(ScoringMatrix::Blosum62) if word == 3 => None,
-        TblastxMatrix::Table(matrix) => Some(MatrixScore::with_word(matrix, word)),
-    };
+    let table = args.scoring_matrix().table();
+    let matrix_scores = table
+        .filter(|&matrix| matrix != ScoringMatrix::Blosum62 || word != 3)
+        .map(|matrix| MatrixScore::with_word(matrix, word));
     // EXPERIMENT (LOSAT_X_TBXBOARD): one board for the search's batches (tblastx/x_work_board.rs).
     // Only when the batches use it (`search_query_batch`, `x_board_batch`): with the serial chunk
     // scan, or several subjects without TBXNEXT's loop, the batches and the pipe run as before.
@@ -4045,6 +4039,7 @@ fn run_in_pool(
         && (search_subjects.count() == 1 || x_subject_next::on()))
     .then(crate::algorithm::tblastx::x_work_board::XBoard::default);
     let search: &x_batch_pipe::XSearch<'_, TblastxBatch> = &|range, seed_end| match &matrix_scores {
+        None if table.is_none() => Ok(TblastxBatch::unsearched(range.len())),
         None => search_query_batch(
             Blosum62Score,
             &args,
@@ -4073,6 +4068,7 @@ fn run_in_pool(
     // round 5, 2026-11-20); else a batch of NCBI's view of the run's queries, from the first batch
     // with a query that NCBI reads past its earlier record (`BatchReports::note_repeats`).
     let search_records = |records: &[FastaRecord], setup_only: bool| match &matrix_scores {
+        None if table.is_none() => Ok(TblastxBatch::unsearched(records.len())),
         None => search_query_batch(
             Blosum62Score,
             &args,
@@ -4831,7 +4827,7 @@ fn tblastx_query_scopes(
 /// (`check_query_split_environment`), and the first batch meets an error there; then, for a batch
 /// that LOSAT refuses (`scope_refusal`), `SetupQueries_OMF`'s failure with `CSeqVector_CI` /
 /// `Sequence contains no data` (`ScopeRefusal::setup_queries_error`), which comes before
-/// `BLAST_MainSetUp` checks the matrix name (`TblastxMatrix::Unknown`, line RG-KB item 7b).
+/// `BLAST_MainSetUp` checks the matrix name (`UngappedMatrix::Unknown`, line RG-KB item 7b).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-652
 fn batch_error_before_setup(
@@ -4849,25 +4845,17 @@ fn batch_error_before_setup(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (the score block of
-// the batch: a name that the matrix loader does not know fails with -1,
-// blast_stat.c:1679-1680, posted for all queries, blast_setup.c:498-501)
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:246 (the text of -1)
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105, 3136 (the length
-// adjustment's tables of a name that the matrix loader read as IDENTITY,
-// raw_scoremat.c:157-161)
-/// The error of the query batch `batch` of `query_records` for its `-matrix`, `None` for a matrix
-/// that LOSAT searches with. NCBI loads the matrix when it makes the batch's score block: after its
-/// checks that the batch has a query (`Empty CBlastQueryVector`) and that a batch without a valid
-/// context has no query without letters (`Sequence contains no data`, blast_setup_cxx.cpp:650-652),
-/// and after the batch's search strategy request, so the first batch that passes them stops the run,
-/// and a run without such a batch reads no matrix. LOSAT's refusals are a name that the loader reads
-/// as IDENTITY without IDENTITY's statistics table (NCBI 2.17.0 crashes at the length adjustment of
-/// the batch's first valid context; a batch without one, such as queries of `N` only, it searches
-/// and reports with a warning, which LOSAT refuses too: row D35-E1-IDMX) and a file that NCBI reads
-/// for a name that its tables do not have (`ApplicationSettings::matrix_file`); any other name
-/// without a table is NCBI's error.
+// the batch: its error is posted for all queries, blast_setup.c:498-501)
+/// The error of the query batch `batch` of `query_records` for its `-matrix`
+/// (`unknown_matrix::batch_error`, the rule of the four programs): `None` for a matrix of the
+/// tables, and for another one where none of the batch's frames is a valid context. NCBI loads the
+/// matrix when it makes the batch's score block: after its checks that the batch has a query
+/// (`Empty CBlastQueryVector`) and that a batch without a valid context has no query without letters
+/// (`Sequence contains no data`, blast_setup_cxx.cpp:650-652), and after the batch's search strategy
+/// request, so the first batch that passes them may stop the run, and a run without such a batch
+/// reads no matrix.
 ///
-/// That error has one message per query of the batch (`TSearchMessages::ToString`, after
+/// NCBI's error has one message per query of the batch (`TSearchMessages::ToString`, after
 /// `RemoveDuplicates` in each query's list), `Error: ` first (`GetMessage`). A query keeps the
 /// messages of its set-up (`Sequence contains no data`, or the failure of a read past its earlier
 /// record, `scopes`; blast_setup_cxx.cpp:615-640, id is the query's index) after the error (context
@@ -4879,36 +4867,36 @@ fn batch_matrix_error(
     batch: std::ops::Range<usize>,
     scopes: Option<&QueryScopes>,
 ) -> Option<anyhow::Error> {
-    let matrix = args.scoring_matrix();
-    if matrix == TblastxMatrix::Aborts {
-        return Some(
-            crate::algorithm::tblastx::args::identity_named_matrix_refusal(
-                args.matrix_name().as_bytes(),
-                args.app().name(),
-            ),
-        );
-    }
-    if let Some(file) = args.matrix_file.as_deref() {
-        return Some(anyhow::anyhow!(
-            "{}",
-            crate::blastinput::ncbi_environment::matrix_file_refusal(
-                &args.matrix_name(),
-                file,
-                args.app().name()
-            )
-        ));
-    }
-    if matrix != TblastxMatrix::Unknown {
-        return None;
-    }
-    let text =
-        crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(batch.map(|query| {
+    use crate::algorithm::common::unknown_matrix::{batch_error, NamedMatrix};
+    batch_error(
+        NamedMatrix {
+            name: &args.matrix_name_bytes(),
+            file: args.matrix_file.as_deref(),
+            // TBLASTX's word sizes are 2 to 4.
+            compressed_word: None,
+            program: args.app().name(),
+        },
+        // The frames as the batch's search has them (`search_query_batch`).
+        |scores| {
+            let frames = batch_setup::query_frames(
+                args,
+                &query_records[batch.clone()],
+                &GeneticCode::from_id(args.query_gencode),
+                &crate::utils::threading::SearchPool::x_serial(),
+            )?
+            .query_frames;
+            Ok(frames
+                .iter()
+                .flatten()
+                .any(|frame| scores.is_valid_context(&frame.aa_seq, frame.aa_len)))
+        },
+        batch.clone().map(|query| {
             super::super::blast_xml::setup_messages(
                 &query_records[query],
                 QueryScopes::repeat(scopes, query),
             )
-        }));
-    Some(crate::blastinput::app::engine_error(&text))
+        }),
+    )
 }
 
 /// `-db`: the definition lines of the batch's reported sequences (`batch`, of the queries from
@@ -5529,14 +5517,9 @@ fn run_batch_loop(
                         Ok(batch) if batch.searched => BatchSetUp::Searched,
                         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
                         // None of the given records has a valid context (review 2 B1/B2): whether
-                        // the subjects pass the checks of a batch with one (`subject_setup_checks`).
+                        // the subjects pass the checks of a batch with one (`subjects_pass_setup`).
                         Ok(_) => BatchSetUp::NoValidContext {
-                            subjects_pass: subject_setup_checks(
-                                subjects.subjects,
-                                &subjects.numbers,
-                                args.app().name(),
-                            )
-                            .is_ok(),
+                            subjects_pass: subjects_pass_setup(args, subjects),
                         },
                         Err(error) if error.is::<SubjectsUnreadable>() => stores_error
                             .take()
@@ -6917,6 +6900,15 @@ fn subject_setup_checks(
     Ok(())
 }
 
+/// Whether a batch with a valid context would pass its set-up up to the subjects
+/// (`subject_setup_checks`): not with a `-matrix` without a table, on which NCBI crashes there
+/// (`batch_matrix_error`).
+fn subjects_pass_setup(args: &TblastxArgs, subjects: &RunSubjects<'_>) -> bool {
+    let program = args.app().name();
+    args.scoring_matrix().table().is_some()
+        && subject_setup_checks(subjects.subjects, &subjects.numbers, program).is_ok()
+}
+
 /// Searches one query batch against the subjects and returns its hits and query statistics: the
 /// set-up of the batch (the flags, the queries' frames, the lookup table: `batch_setup.rs`; the
 /// diagonal table, the offset arrays and the seed release: `seed_tables.rs`; the cutoffs, length
@@ -7212,14 +7204,7 @@ fn search_query_batch<S: TbxScore>(
     // A batch without a valid context is not searched; each of its queries is reported
     // with the `-1` statistics.
     if !contexts_ref.iter().any(|ctx| ctx.is_valid) {
-        return Ok(TblastxBatch {
-            hits: Vec::new(),
-            searched: false,
-            queries: vec![TblastxQueryStats::default(); queries_raw.len()],
-            x_timing: Vec::new(),
-            good_init_extends: 0,
-            fetched_utf8: None,
-        });
+        return Ok(TblastxBatch::unsearched(queries_raw.len()));
     }
     subject_setup_checks(subjects, numbers, args.app().name())?;
     // `-db`: the read of the database that failed in this batch's search, if one does (a database

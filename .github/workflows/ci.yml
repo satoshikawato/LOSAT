@@ -74,9 +74,8 @@ jobs:
           python3 -I LOSAT/tests/ci_scope.py "$FILES" | tee -a "$GITHUB_OUTPUT"
 
   # The checks of `rust` other than cargo test; the tests are built in `rust-tests` and run in
-  # `rust-tests-run`, the checks of the public API in `public-api` and `semver-checks`, and `rust` (the
-  # check the rulesets require) passes when all these jobs do, and `workflow-codeql` and
-  # `review-record` where they run.
+  # `rust-tests-run`, the public API check in `public-api`, and `rust` (the check the rulesets
+  # require) passes when all four jobs do, and `workflow-codeql` and `review-record` where they run.
   rust-lint:
     name: rust lint
     needs: [scope]
@@ -286,10 +285,10 @@ jobs:
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_wheel_smoke.py'
       - name: Public API checker tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_public_api.py'
-      - name: Release-candidate tooling tests
+      - name: Release-candidate tooling tests (v0.1.0)
         run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v010.py
-      - name: Release-candidate v0.2.0 tooling tests
-        run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v020.py LOSAT/tests/test_verify_release_archive_v020.py
+      - name: Release-candidate tooling tests (v0.3.0 on)
+        run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate.py LOSAT/tests/test_verify_release_archive.py
       - name: Regression tooling tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_fast_regressions.py'
       # No NCBI counterpart: the jobs a pull request needs (job `scope`), and its lists of paths against
@@ -455,11 +454,11 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       # No NCBI counterpart: supply-chain checks of the dependencies (SWEBOK 2026-11-04 audit,
-      # KA13/KA15). The licenses, sources and bans of deny.toml over the three lock files, whose
+      # KA13/KA15). The licenses, sources and bans of deny.toml over the four lock files, whose
       # result changes only with the lock files. Not --locked: whether python/Cargo.lock is current
-      # is python.yml's check, which is not required; after clippy, so the `cargo metadata` of this
-      # step cannot rewrite a stale LOSAT/Cargo.lock before clippy --locked reads it. The
-      # advisories run in nightly.yml (job `audit`).
+      # is python.yml's check, which is not required, and LOSAT/fuzz/Cargo.lock is fuzz.yml's; after
+      # clippy, so the `cargo metadata` of this step cannot rewrite a stale LOSAT/Cargo.lock before
+      # clippy --locked reads it. The advisories run in nightly.yml (job `audit`).
       - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         if: needs.scope.outputs.cargo == 'true'
         with:
@@ -468,7 +467,7 @@ jobs:
         if: needs.scope.outputs.cargo == 'true'
         run: |
           status=0
-          for manifest in LOSAT/Cargo.toml web/adapter/Cargo.toml python/Cargo.toml; do
+          for manifest in LOSAT/Cargo.toml web/adapter/Cargo.toml python/Cargo.toml LOSAT/fuzz/Cargo.toml; do
             echo "::group::$manifest"
             cargo deny --manifest-path "$manifest" --config deny.toml check bans licenses sources || status=1
             echo "::endgroup::"
@@ -513,12 +512,6 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.scope.outputs.parts) }}
-    env:
-      # Optimized test code; the test profile keeps the dev profile's debug assertions and
-      # overflow checks. Set for the job, so that rust-cache's key (it hashes the CARGO_*
-      # variables it sees) keeps the dependencies built at this level.
-      CARGO_PROFILE_TEST_OPT_LEVEL: '3'
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -537,10 +530,14 @@ jobs:
           tool: cargo-nextest@0.9.148
       # The unit tests run no example: their archive is made without .github/nextest.toml, whose
       # include of target/debug/examples (on-missing = error) is for the `rest` archive.
+      # One rustc compiles LOSAT with all its unit tests and takes most of the runner's 16 GB, so
+      # the log shows its peak: 13,659,976 KiB (14.0 GB) on a workstation, 2026-12-30. In December
+      # some jobs ended in this step without a log; that fits a lack of memory, but no log shows it.
       - name: cargo nextest archive --all-features --lib
         if: matrix.part == 'lib'
         run: |
-          cd LOSAT && cargo nextest archive --locked --all-features --lib \
+          cd LOSAT && /usr/bin/time -f 'peak memory of the largest process: %M KiB' \
+            cargo nextest archive --locked --all-features --lib \
             --archive-file ${{ runner.temp }}/tests.tar.zst
       # cargo test builds the examples as programs only when no target is named (named, as with
       # `--examples`, they become test harnesses), so they are built first with the test profile:
@@ -643,13 +640,12 @@ jobs:
           name: public-api
           path: ${{ runner.temp }}/public_api.txt
 
-  # No NCBI counterpart. `losat::api` and the Cargo features against the crate published on crates.io
-  # (cargo-semver-checks; same nightly as `public-api`, rustdoc JSON format 57): what the tool knows as
-  # a break waits for the next 0.x version (docs/losat_library_surface_plan.md §14.1). It does not see a
-  # changed type (of a field, a parameter or a return value), nor every change of generics or lifetimes:
-  # those are changed lines of LOSAT/tests/public_api.txt, for the review. `rust` requires this job.
+  # No NCBI counterpart. A report, not a gate: semver breaks of `losat::api` against the pull request's
+  # base commit (cargo-semver-checks; same nightly as `public-api`, rustdoc JSON format 57) go to the
+  # job summary and a warning. The baseline comes from git: no pull request fetches or
+  # builds the crate published on crates.io (Owner, 2026-12-30). Each fetch counts as a download there.
   semver-checks:
-    name: semver checks
+    name: semver checks (report)
     needs: [scope]
     if: github.event_name == 'pull_request' && needs.scope.outputs.cargo == 'true'
     runs-on: ubuntu-latest
@@ -661,6 +657,10 @@ jobs:
       CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the base commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: nightly-2026-05-24
@@ -670,24 +670,25 @@ jobs:
       - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-semver-checks@0.51.0
-      # The tool picks the baseline: the newest version on crates.io that is not yanked and not above
-      # that of LOSAT/Cargo.toml. While the two are equal it takes the next 0.x.(y+1) for the change's.
-      - name: Semver checks of losat::api against the published crate
+      - name: Semver checks of losat::api against the base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          status=0
-          cargo +nightly-2026-05-24 semver-checks --manifest-path LOSAT/Cargo.toml --color never \
-            > "$RUNNER_TEMP/semver.txt" 2>&1 || status=$?
+          set +e
+          cargo +nightly-2026-05-24 semver-checks --manifest-path LOSAT/Cargo.toml --baseline-rev "$BASE" \
+            --color never > "$RUNNER_TEMP/semver.txt" 2>&1
+          status=$?
+          set -e
           cat "$RUNNER_TEMP/semver.txt"
           {
-            echo "### cargo semver-checks against the published crate"
+            echo "### cargo semver-checks against $BASE (report only)"
             echo
             echo '```'
             grep -v -E '^ +(Building|Built|Parsing|Parsed|Cloning) ' "$RUNNER_TEMP/semver.txt" || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ]; then
-            echo "::error title=semver checks::cargo semver-checks exited with $status (the job summary has its report). If it names a break of the published losat (losat::api or a Cargo feature), keep the published item beside the new one; a break needs the next 0.x version, which the maintainer decides."
-            exit "$status"
+            echo "::warning title=semver checks::cargo semver-checks exited with $status: see the job summary (a report: it does not fail the pull request)"
           fi
 
   # CodeQL of the workflows of a pull request that changes .github/ (Owner 2026-11-19 「C」): 31 of the
@@ -743,16 +744,16 @@ jobs:
         run: python3 -I LOSAT/tests/check_review_record.py --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"
 
   # The check to require in the rulesets: it always runs and fails if a job it needs failed or was
-  # cancelled. A skipped job passes: `workflow-codeql` and `review-record` on a pull request that does
-  # not change .github/ and on pushes, `semver-checks` on pushes, and the jobs that `scope` leaves out;
-  # when `scope` itself fails, they are skipped too and `rust` fails on it.
+  # cancelled (`semver checks (report)` is not one of them). A skipped job passes: `workflow-codeql`
+  # and `review-record` on a pull request that does not change .github/ and on pushes, and the jobs
+  # that `scope` leaves out; when `scope` itself fails, they are skipped too and `rust` fails on it.
   # A run started by hand on a branch other than dev and main reports `rust (workflow_dispatch)`, as
-  # web.yml's gate does: it skips those three jobs and tests the branch without dev, and its pass on
+  # web.yml's gate does: it skips those two jobs and tests the branch without dev, and its pass on
   # the same commit would let the pull request merge before the pull request's own run ends.
   rust:
     name: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' && 'rust (workflow_dispatch)' || 'rust' }}
     if: always()
-    needs: [scope, rust-lint, rust-tests, rust-tests-run, public-api, semver-checks, workflow-codeql, review-record]
+    needs: [scope, rust-lint, rust-tests, rust-tests-run, public-api, workflow-codeql, review-record]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

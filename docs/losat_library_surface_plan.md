@@ -535,7 +535,7 @@ binding は API が持つものを Python の形にするだけで、engine の�
 |---|---|
 | 一覧 | `LOSAT/tests/public_api.txt`：cargo-public-api 0.52.0 の `--simplified`（blanket impl を除く。auto trait と derive の impl は残す：無くなると呼び出し側が壊れる）。`LOSAT/tests/check_public_api.py check` が一致を見る。意図した変更は `update` で書き直し、同じ PR で commit する |
 | CI | `ci.yml` の `public api`。必須の `rust` が待つ job に入れた。失敗すると新しい一覧を artifact `public-api` に置き、差分を job summary に書く |
-| semver | `semver checks`：crates.io にある最新の版と cargo-semver-checks 0.51.0 で比べ、結果を job summary に書く。必須の `rust` が待つ job で、公開した版の API か Cargo の feature を壊すと道具が判定した PR は merge できない（呼び出し側を壊さない追加は通る）。壊す変更は次の 0.x の版でだけ出せる。型の変更（field・引数・戻り値）と、generics・lifetime の変更の一部は道具には見えないので、`public_api.txt` の変わった行を review で見る。基準の版は道具が選ぶ（`LOSAT/Cargo.toml` の版以下で、yank されていない最新の版）。2026-12-22 の最初の公開までは、PR の base の commit と比べる報告だけだった |
+| semver | `semver checks (report)`：PR の base の commit と cargo-semver-checks 0.51.0 で比べ、結果を job summary と warning に書く。報告だけで、PR は止めない。PR ごとに crates.io の版を取得して build することはしない（Owner 2026-12-30。同じ日の #2511 で入れた、公開した版を基準にした必須の job をやめた）。取得は crates.io の download 数にも入る。公開した版の API を壊す変更は次の 0.x の版でだけ出せる。`public_api.txt` の変わった行と消えた行を review で見る（公開した版の一覧は `git show v<版>:LOSAT/tests/public_api.txt`）。公開した版の Cargo の feature を消すこと（一覧に出ない）と、`#[non_exhaustive]` の無い enum に variant を足すこと（足した行にだけ出る）も壊す変更 |
 | toolchain | 両方 `nightly-2026-05-24`。cargo-public-api は stable を `nightly` に切り替え、rustdoc JSON の形式 57 だけを読む（形式 57 を書くのは 2025-11-22〜2026-06-23 の nightly）。cargo-semver-checks 0.51 は形式 57、60、61 を読み、1.92.0 の形式 56 は読めない。版の組は script と `ci.yml` の 2 か所にあり、`test_check_public_api.py` が一致を見る。script は何も入れない（無ければ入れ方を示して終わる） |
 
 見つかったこと：`api` が再公開する `FastaRecord` は、定義が `#[doc(hidden)]` の `blastinput` にあるため、rustdoc（HTML と JSON）から型ごと消える（`#[doc(inline)]` を付けても戻らない、2026-11-06 に確認）。一覧には `pub use LOSAT::api::FastaRecord` の 1 行だけで、`read_fasta` と `read_inputs` の型には `crate::blastinput::fasta_reader::FastaRecord` が出る。docs.rs では入力の型の説明が出ず、2 つの検査もその型の変更を見ない。P-D1（PR `fix/lib-fastarecord-docs`）で直した：定義（struct と `new`、`seq`、`title`）を crate 直下の private module `record` に移し、`api` と `blastinput::fasta_reader` の両方から再公開する。rustdoc は private module の項目の再公開を inline するので、`api::FastaRecord` の頁と一覧の行（4 つの field、3 つの method、derive と auto trait の impl）ができ、`read_fasta` と `read_inputs` の型は `LOSAT::api::FastaRecord` になる。engine の method（`#[doc(hidden)]` の impl）と `RecordSource` は隠しモジュールの `fasta_reader` に残る。`api` に定義して `blastinput` が import する形は、下位の module が `api` に依存するので取らなかった。
@@ -708,7 +708,15 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 
 > search.open_session(db)でDBとスレッドプールを確保し、候補が決まるたびにsession.run(queries)で結果を受け取る。繰り返しの最後に解放する。既知の答えを再利用するキャッシュは、引き続きアプリ側で管理する。
 
-最終的な名前と、開く時に固定する物は、B（§19.6）で決めて、その時にこの節に記録する（`search.open_session(db)` と `session.run(queries)` は文書の案で、確定ではない）。
+最終的な名前と、開く時に固定する物（B で決めた。2026-12-30、委任による判断）：
+
+- Rust：`losat::api::open_session(&Search, database, diagnostics)` が `Session` を返す。`Session` の `run`、`run_collect`、`run_to_file`、`batches`（と、失敗の前に書いた物も返す `run_collect_written`、`batches_written`）は、同じ名前の関数と同じ結果を返す。query は `Queries`（`new`、`packed`、`pssm`、`msa`、または `InputRecords::queries`）で渡すので、呼び出しが別の DB を名指すことはできない。`Session` を落とすと DB を閉じる。
+- Python：`Search.open_session(Database(...))` が `Session` を返す。`run`、`run_to_file`、`batches` は `Search` の同じ名前の method から subject を除いた引数を取る。`close` か `with` で閉じる。1 つのセッションの呼び出しは 1 つずつ走り、別の thread の呼び出しは待つ。終わっていない `Batches` がある間の呼び出しは `RuntimeError`。
+- 開く時に固定する物：`Search`（program と全部の option）、DB の名前、設定ファイル、`BLASTDB` と作業 directory。検索が必要な時に読む環境変数（`BATCH_SIZE` など）は、これまでどおり呼び出しごとに読む。
+- 開く時の検査は、どの呼び出しも拒む物だけを拒む。query や format で決まる検査は呼び出しがする。
+- 設定ファイルについてのメッセージは、開く時に 1 度だけ出る。option と DB についてのメッセージは、`run` と同じく呼び出しごとに出る。
+- DB の更新：呼び出しの始めに、読んだファイルと探した場所を 1 つずつ見直す（装置、inode、大きさ、変更時刻）。違いがあれば DB を開き直す。検索の途中の書き換えと、これらが全部同じままの書き換えは分からない。NCBI の process は DB を見直さないので、対応物は無い。
+- 失敗：検索の失敗は次の呼び出しに影響しない。panic の後と、DB のファイルが開けないか読めなかった後は、次の呼び出しが DB を開き直す。
 
 ### 19.3 受け入れ条件
 
@@ -753,3 +761,5 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 作業線は LIB-SESSION。順は S1（今のコードの事実）→ S4（設計）→ S5（実装。PR は下の A と B）で、測定は並行して行う。実装の PR は `dev` への 2 本：A（branch `lib-session-proto`：1 回の呼び出しの中で DB を 1 度だけ開き、スレッドプールを 1 度だけ作り、既にある入口をその上に置く）、その後に B（branch `lib-session-open`：公開のセッション（Rust と pylosat））。
 
 2026-12-27 注: A は、`run_batches` の batch をまたいでプールを保つ形を取りやめた（委任による判断、`docs/decisions/OWNER_DECISIONS.d/2431.md`）。DB とプールの両方を保つ版を ws の 8 スレッドで dev（6eced5f69d）と比べると、blastp の query 1 件の呼び出しが 15.4 → 19.6 ms、`-seqidlist`（1,000 配列）で query 1 件ずつの 40 batch が 1062 → 1342 ms と遅くなった。はっきり速くなった 1 行（core_nt にリストを使う blastn）は、プールの無い 1 スレッドでも速い。1 件の分は検索を別のスレッドへ移す費用とみられる（dev も新しいスレッドから呼ぶと 19.0 ms）。40 batch の分の原因は分かっていない。A に残るのは、呼び出しの中で DB を 1 度だけ開くこと。セッション（B）が DB とスレッドプールを保つことは変わらず、保つプールの速さは B で測る。
+
+2026-12-30 注: B の `Session` は DB と設定を保つ。スレッドプールは、`run` と同じく呼び出しごとに作る。保つプールは A の測定で遅くなる場合があったので、呼び出しごとの待ち時間を 1、2、8 スレッドで測った（c129727c78、blastp、query 1 件ずつ 1,000 回、ws）。検索そのものがほとんど無い DB（80 文字の配列 1 本）でも、8 スレッドの呼び出しは 1 スレッドより 0.71 ms 長いだけで、保つプールで減らせるのは多くてもこの分になる（10 MB の DB の 5.5 ms の呼び出しの 13 %、2 スレッドでは 2 %）。A で試した形は、検索を別のスレッドへ移すだけで 1 件に約 4 ms を足した。そこで B はプールを保たない。文書の文「DBとスレッドプールを保持する」のうちプールの分は、保守者がこの数字を見て、保たずに今の形で完成とすると決めた（2026-12-31、`docs/decisions/OWNER_DECISIONS.d/2561.md`）。

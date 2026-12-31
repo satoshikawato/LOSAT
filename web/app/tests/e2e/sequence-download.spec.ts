@@ -18,7 +18,8 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { fakeEngineOnly } from './support/fake-engine';
 import { REPOSITORY } from './support/harness-server';
-import { focused, forget, listen, told } from './support/live';
+import { tabBack, tabForward } from './support/keyboard';
+import { focused, forget, listen, madeTextTold, told } from './support/live';
 import { holdReads, reads } from './support/read-gate';
 import {
   checked,
@@ -852,14 +853,14 @@ test.describe('engine build', () => {
       await expect(button).toHaveAttribute('aria-expanded', 'true');
       await expect(menu).toBeVisible();
       await expect(button).toHaveAttribute('aria-controls', (await menu.getAttribute('id'))!);
-      await page.keyboard.press('Tab');
+      await tabForward(page);
       expect(await focused(page), place).toBe(`${place}-complete`);
-      await page.keyboard.press('Tab');
+      await tabForward(page);
       expect(await focused(page), place).toBe(`${place}-aligned`);
-      await page.keyboard.press('Shift+Tab');
+      await tabBack(page);
       expect(await focused(page), place).toBe(`${place}-complete`);
       for (const next of ['aligned', 'flanking', 'flank-left', 'flank-right']) {
-        await page.keyboard.press('Tab');
+        await tabForward(page);
         expect(await focused(page), place).toBe(`${place}-${next}`);
       }
       await page.keyboard.press('Escape');
@@ -869,7 +870,7 @@ test.describe('engine build', () => {
       // Space opens it too, and Enter on an item saves its file; the focus is on the button again.
       await page.keyboard.press(' ');
       await expect(menu).toBeVisible();
-      await page.keyboard.press('Tab');
+      await tabForward(page);
       expect(await focused(page), place).toBe(`${place}-complete`);
       let download = page.waitForEvent('download');
       await page.keyboard.press('Enter');
@@ -880,7 +881,7 @@ test.describe('engine build', () => {
       await expect(button).not.toHaveAttribute('aria-disabled');
       await page.keyboard.press('Enter');
       await expect(menu).toBeVisible();
-      for (let tab = 0; tab < 4; tab++) await page.keyboard.press('Tab');
+      for (let tab = 0; tab < 4; tab++) await tabForward(page);
       expect(await focused(page), place).toBe(`${place}-flank-left`);
       await page.keyboard.press('ControlOrMeta+a');
       await page.keyboard.type('7');
@@ -1023,6 +1024,8 @@ test.describe('FakeEngine build', fakeEngineOnly("the FakeEngine's hits lie at k
 
     const descriptions = page.getByTestId('section-descriptions');
     const button = page.getByTestId('subject-download');
+    // The third subject's text, made from the run's archive, is told before the download starts, not in its midst.
+    await madeTextTold(page);
     await reads(page, 'hold');
     await forget(page);
     await button.click();

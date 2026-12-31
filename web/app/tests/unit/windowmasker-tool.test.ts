@@ -67,6 +67,7 @@ function stubEngine(base: FakeEngine, overrides: Partial<EngineGateway & ToolEng
     describeTool: (t) => base.describeTool(t),
     start: (a) => base.start(a),
     validate: (a) => base.validate(a),
+    strategyInputs: () => base.strategyInputs(),
     validateTool: async () => ({ ok: true }),
     cancel: (id) => base.cancel(id),
     run: (req, out, onPhase) => base.run(req, out, onPhase),

@@ -2175,7 +2175,9 @@ pub(super) fn records(
             // The RPS programs' hits may keep the identities of the searched letters, which are
             // fewer where the query is masked (rpsblast's in the searches that do not count them
             // again, `counts_identities_again`), and have the positives of outfmt 0: the record
-            // counts both on the rows, as the tables do, whose positives are the identities.
+            // counts both on the rows, as the tables do, whose positives are the identities. The
+            // query's row shows its masked letters in lower case (`blastx::report::lower_row_masks`);
+            // the tables count them as the letters they are.
             let on_rows = match program {
                 Program::Rpsblast | Program::Rpstblastn => record
                     .query_seq
@@ -2183,7 +2185,7 @@ pub(super) fn records(
                     .zip(record.subject_seq.as_ref())
                     .map(|(query, subject)| {
                         crate::report::tabular::row_counts(
-                            query.as_bytes(),
+                            query.to_ascii_uppercase().as_bytes(),
                             subject.as_bytes(),
                             hit.gap_info.as_deref().unwrap_or_default(),
                             crate::report::tabular::RPS_FORMATTER_MATRIX,

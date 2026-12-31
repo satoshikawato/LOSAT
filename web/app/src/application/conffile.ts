@@ -29,9 +29,14 @@ export function strategyName(words: readonly string[]): string | undefined {
 }
 
 /** The same name in the text of "Additional options"; undefined also where its words cannot be read (an unclosed quote). */
-export function strategyNameOf(extra: string): string | undefined {
+export const strategyNameOf = (extra: string): string | undefined => nameIn(extra, strategyName);
+
+/** The name that the text of "Additional options" gives the file of `-conffile`, before the engine's start has read it (`registryName`). */
+export const conffileNameOf = (extra: string): string | undefined => nameIn(extra, (words) => optionValue(words, CONFFILE_FLAG));
+
+function nameIn(extra: string, of: (words: readonly string[]) => string | undefined): string | undefined {
   try {
-    return strategyName(splitOptions(extra));
+    return of(splitOptions(extra));
   } catch {
     return undefined;
   }

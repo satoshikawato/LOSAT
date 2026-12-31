@@ -3,6 +3,7 @@
 // its first reading (block-mark.ts), and a later reading that gives other bytes fails with a ChangedFileError.
 import { isInstanceOf, type RangeReader } from 'losat';
 import { ChangedFileError } from '../../domain/chosen-file';
+import { untilAborted } from '../../domain/until-aborted';
 import { InputMemoryError } from '../../ports/data';
 import { blockMark } from './block-mark';
 import { pageMemory } from './input-memory';
@@ -26,7 +27,8 @@ export class SourceFile {
    * The bytes of the file in blocks, in order. While the caller works on one block the next one is read, so that it waits less
    * for the disk. A block whose bytes are not those of its first reading is not given: the ChangedFileError, as any error of a
    * reading, comes in its place. `onRead` is told, once the reader has taken a block and asks for the next one (or ends), how
-   * many bytes it has taken and the file's size. Ends with the reason of `signal` at the block after it was given.
+   * many bytes it has taken and the file's size. Ends with the reason of `signal` before the next block, also where the disk does
+   * not answer: whoever reads the blocks holds a place that others wait for (a scan).
    */
   async *blocks(onRead?: (read: number, size: number) => void, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
     signal?.throwIfAborted();
@@ -40,7 +42,7 @@ export class SourceFile {
     let read = 0;
     let next = begin(0);
     for (let block = 1; next !== undefined; block++) {
-      const bytes = await next;
+      const bytes = await untilAborted(next, signal);
       next = begin(block);
       yield bytes;
       onRead?.((read += bytes.length), this.size);

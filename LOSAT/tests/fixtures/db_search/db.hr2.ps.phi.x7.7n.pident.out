@@ -1,0 +1,9 @@
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: qp1 protein query one
+# Database: tests/db_search/hr2/phQ1
+# Fields: query id, subject id, identical, % identity
+# 2 hits found
+qp1	other1	300	100.000
+qp1	Query_1	299	100.000
+# BLAST processed 0 queries

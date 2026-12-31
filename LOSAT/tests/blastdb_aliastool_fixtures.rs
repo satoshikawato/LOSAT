@@ -10,12 +10,15 @@
 //! its code writes them there: the paths of its messages (`ncbi_windows_paths`), the titles it takes
 //! from a path given with `/` (`as_on_linux`); on Windows and macOS, the rows whose input it reads
 //! otherwise there (`READ_ON_WINDOWS_AND_MACOS_AS`).
+//! Every row runs through the library API too (`losat::api::run_blastdb_aliastool`, by
+//! `examples/library_command_line`).
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::library_examples::example_binary;
 use crate::ncbi_windows_paths::{
     canonical, mapped_file_paths_on_platform, ncbi_paths_on_windows,
     text_file_as_on_linux_or_marked, NOT_NCBIS_WINDOWS_LINE_ENDS,
@@ -174,13 +177,14 @@ fn with_run(bytes: &[u8], dir: &Path) -> Vec<u8> {
     out
 }
 
-/// The run of `losat blastdb_aliastool words` in a fresh copy of `in/`, in the directory `dir`.
-fn run(dir: &Path, words: &[String]) -> Run {
+/// The run of `binary` (`losat`, or the library's example) with `blastdb_aliastool words` in a
+/// fresh copy of `in/`, in the directory `dir`.
+fn run(binary: &Path, dir: &Path, words: &[String]) -> Run {
     let _ = fs::remove_dir_all(dir);
     copy_tree(&fixtures().join("in"), &dir.join("in"));
     let dir = canonical(dir);
     let before = listing(&dir);
-    let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+    let output = command(binary, &dir)
         .arg("blastdb_aliastool")
         .args(words)
         .stdin(Stdio::null())
@@ -415,13 +419,18 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).chars().take(800).collect()
 }
 
-#[test]
-fn blastdb_aliastool_gives_ncbis_bytes() {
+/// The rows whose run by `binary` differs from NCBI's (`library`: the example, which ends every
+/// failure with exit status 1).
+fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
+    let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
     for (name, words) in cases() {
-        let dir = scratch(&name);
-        let got = run(&dir, &words);
-        let want = failed_write_end(&dir, &words, paths_on_platform(expected(ncbi_row(&name))));
+        let dir = scratch(&format!("{tag}-{name}"));
+        let got = run(binary, &dir, &words);
+        let mut want = failed_write_end(&dir, &words, paths_on_platform(expected(ncbi_row(&name))));
+        if library {
+            want.2 = i32::from(want.2 != 0);
+        }
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\
@@ -440,7 +449,22 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
             let _ = fs::remove_dir_all(&dir);
         }
     }
+    differ
+}
+
+#[test]
+fn blastdb_aliastool_gives_ncbis_bytes() {
+    let differ = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
+}
+
+#[test]
+fn blastdb_aliastool_through_the_library_gives_the_command_line_s_bytes() {
+    let differ = rows_that_differ(&example_binary("library_command_line"), true);
+    assert!(
+        differ.is_empty(),
+        "rows that differ through the library: {differ:?}"
+    );
 }
 
 /// Each pair of `READ_ON_WINDOWS_AND_MACOS_AS`: the second row is the first with its input file replaced by

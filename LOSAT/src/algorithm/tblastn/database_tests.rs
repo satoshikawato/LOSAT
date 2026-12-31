@@ -409,9 +409,9 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     // A sequence whose HSPs have no Seq-align is not fetched: the taxonomy database is not
     // opened.
     assert_eq!(text(&database, &[&[(0, 0)]]), "");
-    let offset = "Error: [tblastn] Error: Offset error at end of taxdb file.\n";
-    assert_eq!(text(&database, &[&[(0, 0)], &[(1, 50)]]), offset);
-    // The same volume and taxid in a later batch.
+    let warned = crate::seqdb::taxdb::tests::short_btd_fixture("tblastn");
+    assert_eq!(text(&database, &[&[(0, 0)], &[(1, 50)]]), warned);
+    // Once a run: nothing in a later batch.
     assert_eq!(text(&database, &[&[(0, 50), (1, 50)]]), "");
     let database = open_with_taxdb("x16_ntaxid", Some("bad_magic"), &cwd);
     assert_eq!(

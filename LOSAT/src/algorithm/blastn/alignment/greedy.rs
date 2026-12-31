@@ -268,8 +268,9 @@ pub struct GreedyOffset {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_util.h:358-364 (FENCE_SENTRY)
-// Visible to `x_greedy_prelim`, which writes it around a window.
-pub(super) const FENCE_SENTRY: u8 = 201;
+// Visible to `x_greedy_prelim`, which writes it around a window, and to the re-evaluation
+// (`filtering::purge_endpoints`), whose extension can stop at one.
+pub(crate) const FENCE_SENTRY: u8 = 201;
 
 /// Greedy seed descriptor for locating the best start point.
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/greedy_align.h:102-106 (SGreedySeed)
@@ -4048,9 +4049,9 @@ pub(super) fn greedy_gapped_alignment_internal(
     // same distance or score 0, extents 0 and seed). The extensions get that length here
     // (`SeqPointer::right_of`, `left_of`), each slice holding the letters it may read, and the
     // other extension still runs. (The only other effect of the loop, a fence test where a slide
-    // stops, concerns LOSAT's own fences, whose call is made again on the whole subject, and
-    // NCBI's partial fetch, whose traceback is redone on the whole sequence: neither changes a
-    // result.)
+    // stops, concerns LOSAT's own fences, whose call is made again on more of the subject's
+    // letters, and NCBI's partial fetch, whose traceback is redone on the whole sequence: neither
+    // changes a result.)
     let (query_right, q_len_right) = query.right_of(q_off);
     let (query_left, q_len_left) = query.left_of(q_off);
     let (subject_right, s_len_right) = subject.right_of(s_off);

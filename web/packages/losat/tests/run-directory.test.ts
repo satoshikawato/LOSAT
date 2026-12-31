@@ -1734,6 +1734,22 @@ describe("a user's file that comes with the marks of its blocks", () => {
     expect(directory.refused).toBeUndefined();
   });
 
+  it('gives the reads within the block that it read last from there: the store gets no copy of them', () => {
+    const bytes = letters(600_000);
+    const { directory, disk, g } = oneFile(bytes, bytes, 300_000);
+    const { fd } = g.open('db/a.fa');
+    let text = '';
+    while (text.length < 300_000) {
+      text += g.read(fd, 20_000).bytes;
+      // The block, and the piece of the read that it was read for (FIRST_AHEAD_BYTES).
+      expect(directory.keptBytes).toBe(300_000 + 65_536);
+    }
+    expect(text === textOf(bytes.subarray(0, 300_000))).toBe(true);
+    // A read over its end takes the next one.
+    expect(g.pread(fd, 20, 299_990n).bytes).toBe(textOf(bytes.subarray(299_990, 300_010)));
+    expect(disk.reads.map(([start]) => start)).toContain(300_000);
+  });
+
   it('reads the whole blocks that a read elsewhere lies in, keeps the last one, and counts it in what the reads keep', () => {
     const bytes = letters(5 * BLOCK + 100);
     const { directory, disk } = oneFile(bytes);

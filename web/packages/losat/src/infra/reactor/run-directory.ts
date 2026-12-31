@@ -686,15 +686,22 @@ export class RunDirectory {
    * caller's destination. A file's number in the store is its number in the run's list, the same on every thread. The
    * kept bytes are the Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`),
    * and a cut file reads none of them past its size. This is the one place that reads a user's file: of one that has marks
-   * it reads whole blocks (`readBlocks`), and the store keeps bytes of blocks that were compared.
+   * it reads whole blocks (`readBlocks`), and the store keeps bytes of blocks that were compared; a read within the block that
+   * this thread read last takes its bytes from there, with no copy for the store.
    */
   private readBase(node: FileNode, start: number, end: number, put: PiecePut): void {
     const read = this.read;
     if (read === undefined) throw new Error('this thread cannot read a file synchronously');
     if (this.store === undefined) throw new Error("this thread has the run's files without the run's store");
+    // A user's file has the same number here and in the run's list.
+    const { block } = this;
+    if (block?.file === node.id) {
+      const from = start - block.index * this.files[node.id]!.blocks!.blockBytes;
+      const to = from + end - start;
+      if (from >= 0 && to <= block.bytes.length) return put(block.bytes.subarray(from, to), 0);
+    }
     const blob = node.base!;
     const asItIs: PieceRead = (at, stop) => read(blob, at, stop);
-    // A user's file has the same number here and in the run's list.
     const { blocks } = this.files[node.id]!;
     const fromBlob: PieceRead = blocks === undefined ? asItIs : (at, stop) => this.readBlocks(node.id, blocks, asItIs, at, stop);
     this.store.read(node.id, node.baseSize, start, end, fromBlob, put);

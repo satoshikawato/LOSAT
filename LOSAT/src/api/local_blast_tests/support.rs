@@ -2074,7 +2074,7 @@ pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
 /// Each row of the search `argv` of a translated nucleotide database or `-subject` shows one record
 /// of `records`: the id, the title, the length and the letters at `sstart` to `send` are all of that
 /// one record, whatever other record or query has its Seq-id (`report::db_subject::ParsedSubject::
-/// into_own`). The records whose Seq-ids are `reported` have rows.
+/// into_own`); the gaps of `sseq` are no letters. The records whose Seq-ids are `reported` have rows.
 ///
 /// The `stitle` of every `-subject` row is `N/A`, in NCBI BLAST+ 2.17.0 too (a FASTA subject has no
 /// stored definition lines, row `db.xj.sub.ps.pd.6t`): there outfmt 0 shows the title.
@@ -2102,7 +2102,7 @@ pub(super) fn assert_rows_show_their_records(
                     false => record.has_title(stitle),
                 }
                 && record.letters.len() == number(slen)
-                && record.translated(number(sstart), number(send)).as_deref() == Some(sseq)
+                && record.translated(number(sstart), number(send)) == Some(sseq.replace('-', ""))
         });
         let record = record.unwrap_or_else(|| panic!("{argv:?}: no record is that of {row}"));
         shown.push(record.ids.as_str());

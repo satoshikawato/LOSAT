@@ -61,6 +61,7 @@ from __future__ import annotations
 import atexit
 import gzip
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -302,18 +303,24 @@ def pssm_files(directory: Path, row_id: str) -> tuple[list[tuple[str, bytes]], l
     found: list[tuple[int, int, str]] = []
     stray = []
     numbered = (r"\.([1-9][0-9]*)", r"\.([1-9][0-9]*)", r"_([1-9][0-9]*)\.(?:json|xml)")
-    for path in directory.iterdir():
-        for group, extension in enumerate(("asn", "pssm", "report")):
-            base = f"{row_id}.{extension}"
-            match = re.match(re.escape(base) + numbered[group] + "$", path.name)
-            if path.name == base:
-                found.append((group, 0, path.name))
-                break
-            if match:
-                found.append((group, int(match.group(1)), path.name))
-                break
+    # Every name of the directory is looked at once per call (a frozen directory holds thousands, and
+    # this runs once per row): the names alone, and the cheap prefix test before any pattern.
+    patterns = [(group, f"{row_id}.{extension}", re.compile(re.escape(f"{row_id}.{extension}") + numbered[group] + "$"))
+                for group, extension in enumerate(("asn", "pssm", "report"))]
+    for name in os.listdir(directory):
+        if name.startswith(row_id):
+            for group, base, pattern in patterns:
+                match = pattern.match(name)
+                if name == base:
+                    found.append((group, 0, name))
+                    break
+                if match:
+                    found.append((group, int(match.group(1)), name))
+                    break
+            else:
+                stray.append(name)
         else:
-            stray.append(path.name)
+            stray.append(name)
     return [(name, (directory / name).read_bytes()) for _, _, name in sorted(found)], sorted(stray)
 
 

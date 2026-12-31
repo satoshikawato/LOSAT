@@ -29,17 +29,21 @@
 //! traceback and the reports' reads again; `X_BYTES` too; BLASTP's reports keep a subject's
 //! letters in an idle buffer that has touched their bytes already until they are done,
 //! `XPool::x_take_resident`, `XShownEncoded`) and the range of such a sequence in the redo of a
-//! PSSM search (`pssm_search/redo1.rs`, `X_BYTES` too), TBLASTN's `-db` reads
-//! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
+//! PSSM search (`pssm_search/redo1.rs`, `X_BYTES` too), TBLASTN's and TBLASTX's `-db` reads
+//! and, while a `-db` stream is open, TBLASTN's large frames (`X_BYTES` too,
+//! `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound), the
 //! arrays of TBLASTX's linking (`x_block.rs`, a group's; `tblastx/x_link_sort.rs` `X_INDICES`; each
 //! freed when the sort or the step of the linking call that lends them is done) and its lists of
 //! final HSPs (`tblastx/hit_collector.rs` `X_HIT_LISTS`, its own bound, freed after the last
-//! batch), and the
-//! arenas of BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
+//! batch), and the arenas of
+//! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
 //! its own pool with the bound of `X_BYTES`), and the lists of the joint builder of 4-letter
 //! lookup tables, done after each range of a build's step 2 and freed when its lists are made
-//! (`tblastx/lookup/x_pair_lut_wide.rs` `X_WIDE_LISTS`, that bound; `LOSAT_X_WIDEPOOL`); a
+//! (`tblastx/lookup/x_pair_lut_wide.rs` `X_WIDE_LISTS`, that bound; `LOSAT_X_WIDEPOOL`),
+//! TBLASTX's frames of that size (`X_BYTES` too, `tblastx/translation.rs` `x_keep_frames`; each is
+//! lent at its length, `x_zeros_or_lent`, and the idle ones are freed when the subject loop of a
+//! query batch ends); a
 //! buffer that its thread keeps from one subject to the next (the ungapped hits) is mapped but
 //! not pooled, since idle copies of it would only add to those in use. A worker that keeps its
 //! own buffer below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and
@@ -126,6 +130,28 @@ pub(crate) fn x_free_exact<T>(v: &mut Vec<T>) {
     if x_is_mapped(bytes) && bytes < X_MAPPED_BYTES {
         v.clear();
         v.reserve_exact(X_MAPPED_BYTES.div_ceil(size));
+    }
+}
+
+/// No NCBI counterpart: `length` zeros, from `X_MAPPED_FROM` bytes on in a block of the mapped
+/// capacity (`x_mapped_capacity`). The allocator gives the zeros of a mapped block as pages that
+/// nobody has touched, so the threads that write them fault them (`x_fill_new` faults them all on
+/// this thread); the pages beyond `length` stay untouched, and are kept off the huge page that would
+/// hold the last bytes. Where glibc has a free piece of the whole capacity in its heap it takes that
+/// one and clears all of it.
+pub(crate) fn x_mapped_zeros(length: usize) -> Vec<u8> {
+    let mut zeros = vec![0; x_mapped_capacity(length, 1)];
+    zeros.truncate(length);
+    let beyond = zeros.spare_capacity_mut();
+    x_advise_no_huge_pages(beyond.as_ptr().cast(), beyond.len());
+    zeros
+}
+
+/// No NCBI counterpart: a buffer that its thread keeps for its next subject: freed here when it
+/// has `below` bytes or more, on every allocator, so that a thread keeps little.
+pub(crate) fn x_keep_small<T>(v: &mut Vec<T>, below: usize) {
+    if v.capacity() * std::mem::size_of::<T>() >= below {
+        *v = Vec::new();
     }
 }
 
@@ -667,19 +693,19 @@ impl<T> XPool<T> {
         x_reserve_mapped(v, additional);
     }
 
-    /// Forgets the buffer at `v`, lent by `take` and kept by its
-    /// user (a TBLASTN store made of a read buffer, freed and never given back) or about to be moved
-    /// by it (a joint build's targets, `x_pair_lut_wide.rs`), so that a
-    /// buffer mapped later at the same address does not inherit its touched bytes.
+    /// Forgets the buffer at `v`, lent by `take` and freed by its user, never given back
+    /// (a TBLASTN store made of a read buffer, TBLASTX frames before the linking), or about to be
+    /// moved by it (a joint build's targets, `x_pair_lut_wide.rs`), so that a buffer mapped later at
+    /// the same address does not inherit its touched bytes.
     pub(crate) fn x_disown(&self, v: &[T]) {
         let addr = v.as_ptr() as usize;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.lent.retain(|&(a, _)| a != addr);
     }
 
-    /// Frees every idle buffer (the last TBLASTN `-db` stream of
-    /// the process is closed, and its frames would stay resident until the next search; a joint
-    /// build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
+    /// Frees every idle buffer (the last `-db` stream of TBLASTN or TBLASTX in the process is
+    /// closed, or the subject loop of a TBLASTX batch has ended, and their buffers would stay
+    /// resident until the next search; a joint build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
     pub(crate) fn x_clear_idle(&self) {
         let freed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -811,12 +837,35 @@ impl<T> XPool<T> {
     }
 }
 
+impl XPool<u8> {
+    /// `len` bytes that the caller overwrites (TBLASTX's frames): from `X_MAPPED_FROM` bytes on an
+    /// idle buffer of the pool, if there is one, with the bytes its last user left in it and zeros
+    /// past those, else `x_mapped_zeros`, whose pages the threads that write them fault (`x_filled`
+    /// writes a new buffer on this thread). The pages that a longer user touched past `len` are
+    /// returned: the buffers of a search would else all grow to its longest subject and hold that
+    /// beside the lists of every other one.
+    pub(crate) fn x_zeros_or_lent(&self, len: usize) -> Vec<u8> {
+        if len >= X_MAPPED_FROM {
+            if let Some(mut lent) = self.take_touched::<false>(len, len, usize::MAX) {
+                lent.resize(len, 0);
+                let beyond = lent.spare_capacity_mut();
+                x_return_pages(beyond.as_ptr().cast(), beyond.len());
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.lend(&lent, len);
+                return lent;
+            }
+        }
+        x_mapped_zeros(len)
+    }
+}
+
 /// No NCBI counterpart: the pool of byte buffers: BLASTN's database reads and BLASTNA letters
 /// (LOSAT_X_BNMAPPED; the preliminary stage's blocks from `X_MAPPED_FROM` bytes on), BLASTP's
 /// database blocks from `X_MAPPED_FROM` bytes on (LOSAT_X_BPDBKEEP, a protein of a million
 /// residues or more; the pool keeps its idle buffers to the end of the process, as BLASTN's), the
 /// reads of one such sequence after the preliminary stage (`SeqDb::x_read_sequence_pooled`) and its
-/// range in the redo of a PSSM search, TBLASTN's `-db` reads and large frames.
+/// range in the redo of a PSSM search, TBLASTN's and TBLASTX's `-db` reads and large frames
+/// (TBLASTX's idle ones are freed when the subject loop of a query batch ends).
 pub(crate) static X_BYTES: XPool<u8> = XPool::new(x_pool_idle_bytes);
 
 /// No NCBI counterpart: the elements sorted at a time with `sort_by` before they are merged in

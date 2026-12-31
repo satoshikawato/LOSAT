@@ -201,7 +201,7 @@ pub fn get_ungapped_hsp_list_into(
 // with `INT4_ENDS` false (the two-hit word finder) every statement is the conversion's.
 /// The HSPs of `init_hsps` in their order, pushed onto `ungapped_hits`, which must be empty.
 pub(crate) fn convert_init_hsps_unsorted<const INT4_ENDS: bool>(
-    init_hsps: Vec<InitHSP>,
+    init_hsps: impl IntoIterator<Item = InitHSP>,
     contexts: &[QueryContext],
     s_frames: &[OwnedFrame],
     mut ungapped_hits: Vec<UngappedHit>,

@@ -21,7 +21,8 @@
 //! output buffer had passed on).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+
+use crate::support::{fixture, scratch, test_file, write_fasta, LosatCommand, Run};
 
 /// The X-short refusal's message on standard error.
 const X_SHORT: &str = "TBLASTN: the traceback of an alignment on a subject (or its \
@@ -55,35 +56,10 @@ const QA: &str = "MKELLRSAFQDIYEKCMRQLAEFSKDIYRLC";
 /// query's report.
 const EPILOG: &str = "\n\n  Database: User specified sequence set";
 
-/// A temporary directory of this test, removed when it is dropped (also when an assertion fails).
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-tblastn-batch-refusal-{tag}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Writes the FASTA `records` (id, letters) to `dir/name`.
 fn fasta(dir: &Path, name: &str, records: &[(&str, &str)]) -> PathBuf {
-    let path = dir.join(name);
-    let text: String = records
-        .iter()
-        .map(|(id, letters)| format!(">{id}\n{letters}\n"))
-        .collect();
-    std::fs::write(&path, text).unwrap();
-    path
+    // One line per sequence.
+    write_fasta(dir.join(name), records, usize::MAX)
 }
 
 /// `pa`: `QA` back-translated, one codon per residue.
@@ -125,31 +101,13 @@ fn inputs(dir: &Path) -> Inputs {
     }
 }
 
-/// `losat ARGS` in `dir` with no `LOSAT_*`, `NCBI*`, `BATCH_SIZE`, `CHUNK_SIZE`,
-/// `OVERLAP_CHUNK_SIZE` or `BLASTDB` variable but `LOSAT_BLASTX_WORKER_LOG` (a binary built with
-/// the `blastx-worker-probe` feature needs that file name once a search has more than one thread;
-/// it selects nothing), and the variables `env`.
-fn losat(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
+/// `losat ARGS` in `dir` with the variables `env`.
+fn losat(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Run {
+    crate::support::losat()
         .current_dir(dir)
-        .env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"))
-        .envs(env.iter().copied())
+        .vars(env)
         .args(args)
-        .output()
-        .expect("run LOSAT")
+        .run()
 }
 
 /// `actual` equals `expected`, both shown as text when they differ.
@@ -163,9 +121,9 @@ fn assert_bytes(actual: &[u8], expected: &[u8], what: &str) {
 }
 
 /// The output of a refused search: exit status 1, standard error ending with `message` once.
-fn assert_refused(output: &Output, message: &str, case: &str) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
+fn assert_refused(output: &Run, message: &str, case: &str) {
+    let stderr = &output.stderr;
+    assert_eq!(output.code, Some(1), "{case}: {stderr}");
     assert!(
         stderr.ends_with(&format!("Error: {message}\n")) && stderr.matches(message).count() == 1,
         "{case}: {stderr}"
@@ -180,7 +138,7 @@ fn search(
     subject: &[&str],
     outfmt: &str,
     threads: &str,
-) -> Output {
+) -> Run {
     let mut args = vec!["tblastn", "-query", query.to_str().unwrap()];
     args.extend(subject);
     args.extend(SEARCH);
@@ -199,8 +157,8 @@ fn search(
 /// and 17, which TBLASTN does not write.
 #[test]
 fn the_reports_of_the_query_batches_before_the_refusal_are_written() {
-    let temp = TempDir::new("formats");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastn-batch-refusal-formats");
+    let dir: &Path = &temp;
     let inputs = inputs(dir);
     let subject = ["-subject", inputs.subject.to_str().unwrap()];
     let batch_one = [("BATCH_SIZE", "1")];
@@ -228,9 +186,9 @@ fn the_reports_of_the_query_batches_before_the_refusal_are_written() {
             let case = format!("outfmt {outfmt} threads {threads}");
             let alone = search(dir, &[], &inputs.first, &subject, outfmt, threads);
             assert!(
-                alone.status.success() && !alone.stdout.is_empty(),
+                alone.code == Some(0) && !alone.stdout.is_empty(),
                 "{case}: qa alone: {}",
-                String::from_utf8_lossy(&alone.stderr)
+                alone.stderr
             );
             let refused = search(dir, &batch_one, &inputs.queries, &subject, outfmt, threads);
             assert_refused(&refused, X_SHORT, &case);
@@ -290,8 +248,8 @@ fn the_reports_of_the_query_batches_before_the_refusal_are_written() {
 /// met in each of those places, and of two refused batches the earlier one fails.
 #[test]
 fn the_batches_searched_ahead_stop_at_the_earliest_refused_batch() {
-    let temp = TempDir::new("ahead");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastn-batch-refusal-ahead");
+    let dir: &Path = &temp;
     let inputs = inputs(dir);
     let subject = ["-subject", inputs.subject.to_str().unwrap()];
     const X: &str = "MHYWWW";
@@ -336,7 +294,7 @@ fn the_batches_searched_ahead_stop_at_the_earliest_refused_batch() {
                 let case = format!("case {index} outfmt {outfmt} threads {threads}");
                 let batch_one = [("BATCH_SIZE", "1")];
                 let alone = search(dir, &batch_one, &first, &subject, outfmt, threads);
-                assert!(alone.status.success(), "{case}: the queries before");
+                assert!(alone.code == Some(0), "{case}: the queries before");
                 let refused = search(
                     dir,
                     &[("BATCH_SIZE", "1"), ("LOSAT_WASI_THREADS_DEBUG", "1")],
@@ -347,7 +305,7 @@ fn the_batches_searched_ahead_stop_at_the_earliest_refused_batch() {
                 );
                 assert_refused(&refused, X_SHORT, &case);
                 if threads == "4" {
-                    let stderr = String::from_utf8_lossy(&refused.stderr);
+                    let stderr = &refused.stderr;
                     let stage = stderr
                         .lines()
                         .find(|line| {
@@ -387,18 +345,14 @@ fn makeblastdb(dir: &Path, name: &str, set: &Path, extra: &[&str]) {
     ];
     args.extend(extra);
     let made = losat(dir, &[], &args);
-    assert!(
-        made.status.success(),
-        "makeblastdb {name}: {}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+    assert!(made.code == Some(0), "makeblastdb {name}: {}", &made.stderr);
 }
 
 /// The same with `-db`: the report of `qa` before the refusal.
 #[test]
 fn a_database_search_writes_the_reports_before_the_refusal() {
-    let temp = TempDir::new("db");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastn-batch-refusal-db");
+    let dir: &Path = &temp;
     let inputs = inputs(dir);
     makeblastdb(dir, "sdb", &inputs.subject, &[]);
     let db = ["-db", "sdb"];
@@ -406,7 +360,7 @@ fn a_database_search_writes_the_reports_before_the_refusal() {
         for threads in ["1", "4"] {
             let case = format!("outfmt {outfmt} threads {threads}");
             let alone = search(dir, &[], &inputs.first, &db, outfmt, threads);
-            assert!(alone.status.success(), "{case}: qa alone");
+            assert!(alone.code == Some(0), "{case}: qa alone");
             let refused = search(
                 dir,
                 &[("BATCH_SIZE", "1")],
@@ -453,8 +407,8 @@ fn a_database_search_writes_the_reports_before_the_refusal() {
 /// of 1.40; row `db.xs.tblastn.bat.gap.6`).
 #[test]
 fn the_query_chunk_stops_are_refused_after_the_reports_before() {
-    let temp = TempDir::new("chunk");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastn-batch-refusal-chunk");
+    let dir: &Path = &temp;
     let inputs = inputs(dir);
     let subject = ["-subject", inputs.subject.to_str().unwrap()];
     let long = QA.repeat(10);
@@ -488,11 +442,11 @@ fn the_query_chunk_stops_are_refused_after_the_reports_before() {
     for threads in ["1", "4"] {
         let alone = search(dir, &[], &inputs.first, &subject, "6", threads);
         assert!(
-            alone.status.success() && !alone.stdout.is_empty(),
+            alone.code == Some(0) && !alone.stdout.is_empty(),
             "threads {threads}"
         );
         let short_alone = search(dir, &[], &short, &subject, "6", threads);
-        assert!(short_alone.status.success(), "threads {threads}: q9");
+        assert!(short_alone.code == Some(0), "threads {threads}: q9");
         for (name, env, query, message, before) in [
             ("split again", &positive, &queries, SPLIT_AGAIN, &alone),
             (
@@ -582,13 +536,13 @@ const SPLITS: [[(&str, &str); 3]; 3] = [
 /// is reported as it is without the variables.
 #[test]
 fn a_split_batch_stops_on_a_database_without_a_subject() {
-    let temp = TempDir::new("nosubject");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastn-batch-refusal-nosubject");
+    let dir: &Path = &temp;
     let inputs = inputs(dir);
     makeblastdb(dir, "pdb", &inputs.subject, &["-parse_seqids"]);
     std::fs::write(dir.join("all.txt"), "pa\nw11\n").unwrap();
     std::fs::write(dir.join("none.txt"), "zz\n").unwrap();
-    let e_na = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/aliaskeys/e_nA");
+    let e_na = test_file("db_search/aliaskeys/e_nA");
     let queries = fasta(dir, "ql.faa", &[("qa", QA), ("ql", &QA.repeat(10))]);
     let gaps = fasta(dir, "qg.faa", &[("qa", QA), ("qg", &QA.repeat(8))]);
     let databases: [&[&str]; 3] = [
@@ -600,7 +554,7 @@ fn a_split_batch_stops_on_a_database_without_a_subject() {
         for threads in ["1", "4"] {
             let alone = search(dir, &[], &inputs.first, db, "7", threads);
             let text = String::from_utf8_lossy(&alone.stdout);
-            assert!(alone.status.success(), "{db:?} threads {threads}: {text}");
+            assert!(alone.code == Some(0), "{db:?} threads {threads}: {text}");
             let before = &alone.stdout[..text.rfind("# BLAST processed").expect("the count line")];
             for (env, message) in SPLITS.iter().zip([SPLIT_AGAIN, SPLIT_AGAIN, EMPTY_CHUNK]) {
                 let case = format!("{db:?} {env:?} threads {threads}");
@@ -611,7 +565,7 @@ fn a_split_batch_stops_on_a_database_without_a_subject() {
                     before,
                     &format!("{case}: the report of qa"),
                 );
-                let stderr = String::from_utf8_lossy(&refused.stderr);
+                let stderr = &refused.stderr;
                 assert!(!stderr.contains("Query_2"), "{case}: {stderr}");
                 assert!(
                     refused.stderr.starts_with(&alone.stderr),
@@ -621,9 +575,13 @@ fn a_split_batch_stops_on_a_database_without_a_subject() {
             let case = format!("{db:?} gaps threads {threads}");
             let whole = search(dir, &SPLITS[2], &gaps, db, "7", threads);
             let unsplit = search(dir, &SPLITS[2][..1], &gaps, db, "7", threads);
-            assert!(whole.status.success() && unsplit.status.success(), "{case}");
+            assert!(whole.code == Some(0) && unsplit.code == Some(0), "{case}");
             assert_bytes(&whole.stdout, &unsplit.stdout, &case);
-            assert_bytes(&whole.stderr, &unsplit.stderr, &format!("{case}: stderr"));
+            assert_bytes(
+                whole.stderr.as_bytes(),
+                unsplit.stderr.as_bytes(),
+                &format!("{case}: stderr"),
+            );
         }
     }
 }
@@ -646,9 +604,9 @@ fn a_split_batch_stops_on_a_database_without_a_subject() {
 /// nothing is written.
 #[test]
 fn a_split_batch_meets_a_failing_read_of_the_database_where_ncbi_does() {
-    let temp = TempDir::new("readfails");
-    let dir = temp.0.as_path();
-    let databases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let temp = scratch("losat-tblastn-batch-refusal-readfails");
+    let dir: &Path = &temp;
+    let databases = test_file("db_search");
     let x = "X".repeat(278);
     let long = fasta(dir, "ql.faa", &[("ql", &QA.repeat(10))]);
     let gaps = fasta(dir, "qg.faa", &[("qg", &QA.repeat(8))]);
@@ -691,9 +649,9 @@ fn a_split_batch_meets_a_failing_read_of_the_database_where_ncbi_does() {
             match expected {
                 Ok(message) => assert_refused(&run, message, &case),
                 Err(error) => {
-                    let stderr = String::from_utf8_lossy(&run.stderr);
-                    assert_eq!(run.status.code(), Some(3), "{case}: {stderr}");
-                    assert_eq!(stderr, format!("{error}\n"), "{case}");
+                    let stderr = &run.stderr;
+                    assert_eq!(run.code, Some(3), "{case}: {stderr}");
+                    assert_eq!(*stderr, format!("{error}\n"), "{case}");
                 }
             }
         }
@@ -718,9 +676,9 @@ fn a_split_batch_meets_a_failing_read_of_the_database_where_ncbi_does() {
 /// - unsplit: the error, as before.
 #[test]
 fn a_refused_batch_that_ncbi_splits_meets_the_set_up_errors_where_ncbi_does() {
-    let temp = TempDir::new("refusedsplit");
-    let dir = temp.0.as_path();
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let temp = scratch("losat-tblastn-batch-refusal-refusedsplit");
+    let dir: &Path = &temp;
+    let tests = test_file("db_search");
     let query = tests.join("q1c/avgdup_bp.faa");
     let subject = tests.join("q1c/avg_s.fna");
     let nsm1 = tests.join("dbcounts/nsm1");
@@ -747,16 +705,16 @@ fn a_refused_batch_that_ncbi_splits_meets_the_set_up_errors_where_ncbi_does() {
             args.extend(searched);
             args.extend(["-parse_deflines", "-outfmt", "6", "-num_threads", threads]);
             let run = losat(dir, &env, &args);
-            let stderr = String::from_utf8_lossy(&run.stderr);
+            let stderr = &run.stderr;
             assert!(run.stdout.is_empty(), "{case}: {stderr}");
             match expected {
                 Ok(refusal) => {
-                    assert_eq!(run.status.code(), Some(1), "{case}: {stderr}");
+                    assert_eq!(run.code, Some(1), "{case}: {stderr}");
                     assert!(stderr.contains(refusal), "{case}: {stderr}");
                 }
                 Err(error) => {
                     // After the warnings of the subjects without letters (`s2`, `s3`).
-                    assert_eq!(run.status.code(), Some(3), "{case}: {stderr}");
+                    assert_eq!(run.code, Some(3), "{case}: {stderr}");
                     assert!(
                         stderr.ends_with(&format!("{error}\n"))
                             && stderr.matches(error).count() == 1,
@@ -777,9 +735,9 @@ fn a_refused_batch_that_ncbi_splits_meets_the_set_up_errors_where_ncbi_does() {
 /// and `db.pd.q1c.tn.enf.split.6` (line RG item X-short-bat, fix 5).
 #[test]
 fn the_read_of_oid_0_comes_before_the_set_up_checks() {
-    let temp = TempDir::new("oid0");
-    let dir = temp.0.as_path();
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let temp = scratch("losat-tblastn-batch-refusal-oid0");
+    let dir: &Path = &temp;
+    let tests = test_file("db_search");
     let db = tests.join("aliaskeys/e_nF");
     let one = tests.join("taxfilter/q.faa");
     let repeated = tests.join("q1c/avgdup_bp.faa");
@@ -802,9 +760,9 @@ fn the_read_of_oid_0_comes_before_the_set_up_checks() {
             args.extend(options);
             args.extend(["-outfmt", "6", "-num_threads", threads]);
             let run = losat(dir, env, &args);
-            let stderr = String::from_utf8_lossy(&run.stderr);
+            let stderr = &run.stderr;
             assert!(run.stdout.is_empty(), "{case}: {stderr}");
-            assert_eq!(run.status.code(), Some(3), "{case}: {stderr}");
+            assert_eq!(run.code, Some(3), "{case}: {stderr}");
             assert_eq!(stderr, memory, "{case}");
         }
     }
@@ -818,11 +776,10 @@ LOSAT's TBLASTN";
 
 /// The PSSM `tests/fixtures/pssm/NAME.asn.gz` written to `dir/NAME.asn`.
 fn pssm_file(dir: &Path, name: &str) -> PathBuf {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut pssm = Vec::new();
     std::io::Read::read_to_end(
         &mut flate2::read::GzDecoder::new(
-            std::fs::File::open(tests.join(format!("fixtures/pssm/{name}.asn.gz"))).unwrap(),
+            std::fs::File::open(fixture(&format!("pssm/{name}.asn.gz"))).unwrap(),
         ),
         &mut pssm,
     )
@@ -836,8 +793,8 @@ fn pssm_file(dir: &Path, name: &str) -> PathBuf {
 /// nothing is written (row `db.xs.tblastn.h11.rej`).
 #[test]
 fn a_pssm_query_is_refused_after_the_prolog() {
-    let temp = TempDir::new("pssm");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastn-batch-refusal-pssm");
+    let dir: &Path = &temp;
     pssm_file(dir, "x2d_d50");
     let subject = fasta(dir, "h11.fna", &[("h11", "ATGCATTATTT")]);
     for (outfmt, threads) in [("0", "1"), ("0", "4"), ("6", "1")] {
@@ -873,10 +830,10 @@ fn a_pssm_query_is_refused_after_the_prolog() {
 /// `db.tbn.inpssm.rej.masked`).
 #[test]
 fn a_masked_pssm_query_is_refused_after_the_prolog() {
-    let temp = TempDir::new("pssm-masked");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastn-batch-refusal-pssm-masked");
+    let dir: &Path = &temp;
     let pssm = pssm_file(dir, "ps7_gs_masked");
-    let db = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tslice");
+    let db = test_file("db_search/tslice");
     let run = |extra: &[&str], outfmt: &str, threads: &str| {
         let mut args = vec!["tblastn", "-in_pssm", pssm.to_str().unwrap()];
         args.extend(["-db", db.to_str().unwrap(), "-evalue", "1000"]);
@@ -886,7 +843,7 @@ fn a_masked_pssm_query_is_refused_after_the_prolog() {
     };
     let searched = run(&["-seg", "no"], "0", "1");
     let text = String::from_utf8_lossy(&searched.stdout);
-    assert!(searched.status.success(), "-seg no: {text}");
+    assert!(searched.code == Some(0), "-seg no: {text}");
     let prolog = &searched.stdout[..text.find("\n\nQuery=").expect("the query's report")];
     assert!(
         prolog.starts_with(
@@ -912,13 +869,12 @@ fn a_masked_pssm_query_is_refused_after_the_prolog() {
 /// prologs alone.
 #[test]
 fn a_search_space_overflow_writes_the_reports_of_the_batches_before() {
-    let temp = TempDir::new("searchsp-overflow");
-    let dir = temp.0.as_path();
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let db = tests.join("db_search/aliaskeys/n_nseq0_l62");
-    let allx = tests.join("fasta/rps/allx.faa");
-    let allx_q649 = tests.join("fasta/rps/allx_q649.faa");
-    let q_valid = tests.join("db_search/taxfilter/q.faa");
+    let temp = scratch("losat-tblastn-batch-refusal-searchsp-overflow");
+    let dir: &Path = &temp;
+    let db = test_file("db_search/aliaskeys/n_nseq0_l62");
+    let allx = test_file("fasta/rps/allx.faa");
+    let allx_q649 = test_file("fasta/rps/allx_q649.faa");
+    let q_valid = test_file("db_search/taxfilter/q.faa");
     let run = |env: &[(&str, &str)], query: &Path, outfmt: &str, threads: &str| {
         losat(
             dir,
@@ -957,9 +913,9 @@ fn a_search_space_overflow_writes_the_reports_of_the_batches_before() {
                 threads,
             );
             assert!(
-                alone.status.success(),
+                alone.code == Some(0),
                 "{case}: allx alone: {}",
-                String::from_utf8_lossy(&alone.stderr)
+                alone.stderr
             );
             let refused = run(
                 &[("OLD_FSC", "1"), ("BATCH_SIZE", "1")],
@@ -967,13 +923,13 @@ fn a_search_space_overflow_writes_the_reports_of_the_batches_before() {
                 outfmt,
                 threads,
             );
-            let stderr = String::from_utf8_lossy(&refused.stderr);
-            assert_eq!(refused.status.code(), Some(1), "{case}: {stderr}");
+            let stderr = &refused.stderr;
+            assert_eq!(refused.code, Some(1), "{case}: {stderr}");
             assert!(stderr.contains(overflow_fragment), "{case}: {stderr}");
 
             let one_batch = run(&[("OLD_FSC", "1")], &q_valid, outfmt, threads);
-            let one_stderr = String::from_utf8_lossy(&one_batch.stderr);
-            assert_eq!(one_batch.status.code(), Some(1), "{case} one: {one_stderr}");
+            let one_stderr = &one_batch.stderr;
+            assert_eq!(one_batch.code, Some(1), "{case} one: {one_stderr}");
             assert!(
                 one_stderr.contains(overflow_fragment),
                 "{case} one: {one_stderr}"

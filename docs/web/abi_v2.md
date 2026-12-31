@@ -77,8 +77,11 @@ the instance goes on. The host then reports its own error (the file's), never th
 time and holds one window of each input; of the text it keeps besides only the line being read and the deflines that the
 archive needs (§5, stream 13). A long line of letters (from between 1 and 2 MiB on; a record whose letters are on one line is
 one line) is read where the letters of its record are kept, and becomes letters there. So a record takes about its own
-length, however its letters lie on lines; one with a gap line (`>?100`) takes twice that while it is read, and a first line
-of letters without a defline before it is kept a second time until its end.
+length, however its letters lie on lines, and the records of an input together about the input's length and that of the runs
+that gap lines (`>?100`) stand for. Three kinds take more while they are read: a record whose runs are longer than what the
+input still has takes twice its length; a first line of letters without a defline before it is kept a second time until its
+end; and in an input that mixes ends of lines (LF, CR LF, CR), every line behind the first other end is read into a buffer of
+its own, which doubles as it grows, beside the letters.
 
 The bytes of an input must be the same at every read of a call: the module may read parts of the text more than once. A
 read that fails because the file changed is a read that the host could not make (`FileReaderSync` in Chromium, and in

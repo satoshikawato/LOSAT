@@ -52,22 +52,20 @@ impl Growth for Doubled {
 /// beside each other there for a record of 2^30 letters, and no block holds 2^31 bytes.
 ///
 /// A record of `reader::SEQ_DATA_KEPT` letters or more has one block, taken for all that the input can
-/// still fill (`FastaStream::take_block`); its end gives back the rest, where the next record's block
-/// fits. A line that long, if it is data and is read from the buffered input, goes on in that block,
-/// behind the letters before it (`FastaStream::long_line`), and becomes letters in place
-/// (`FastaReader::parse_long_line`).
+/// still fill (`FastaStream::take_block`); at its end the block is cut behind its letters, and the reader
+/// keeps the rest for the next one (`FastaStream::end_block`). A line that long, if it is data and is read
+/// from the buffered input, goes on in that block, behind the letters before it
+/// (`FastaStream::long_line`), and becomes letters in place (`FastaReader::parse_long_line`).
 #[derive(Default)]
 pub struct ToTheEnd {
-    pub(super) line: LongLine,
-    /// Whether the record being read has its block.
-    pub(super) has_block: bool,
-    /// The reader's buffers of letters and of a line while the block has their place. Both are there in
-    /// full size before the first block and stay: one that grew later would take a piece of the room
-    /// that a block left.
-    pub(super) letters_kept: Vec<u8>,
-    pub(super) line_kept: Vec<u8>,
-    /// Whether the buffer of a line has that size.
-    pub(super) line_is_full: bool,
+    /// The current line, if it is a long one: a line of data in its record's block.
+    pub(super) line: Option<LongLine>,
+    /// The reader's own buffer of letters, while the letters of the record being read are in a block.
+    pub(super) letters: Option<Vec<u8>>,
+    /// What the last block had behind its record's letters: the block of the next record that needs one.
+    /// It is never free in between, or the records that need none would take a place there, and the next
+    /// block, which is as long as the rest of the input, would go behind all others.
+    pub(super) rest: Vec<u8>,
     /// The bytes that `FastaStream::move_long_line` has looked at.
     #[cfg(test)]
     pub(super) looked_at: usize,
@@ -76,12 +74,12 @@ pub struct ToTheEnd {
     pub(super) long_lines: usize,
 }
 
-/// The current line, if it is a long one: a line of data in its record's block.
-#[derive(Default)]
+/// A long line, in its record's block.
 pub struct LongLine {
-    pub(super) long: bool,
-    /// The letters of the record that its block starts with; 0 for any other line.
+    /// The letters of the record that the block starts with.
     pub(super) letters: usize,
+    /// The reader's own buffer of a line.
+    pub(super) buffer: Vec<u8>,
 }
 
 impl Growth for ToTheEnd {

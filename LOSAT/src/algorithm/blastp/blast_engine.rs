@@ -3978,7 +3978,8 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// (`RowBuildInputs::rows`; line RG item X7-2b, row `db.x7.ps.qloc.i2.f6`). The held
 /// letters of an HSP are those of the pair of its query (the call's, `BlastpHsp::q_idx`) and
 /// subject, as the tables read them (`batch_holder_ids`): PHI-BLAST's occurrence lists of a query
-/// are numbered by occurrence (line DBID hlb 2c, review rv2c S1).
+/// are numbered by occurrence (line DBID hlb 2c, review rv2c S1). A pair whose identities this
+/// recount changes shows a count that is not the hit's own (`EngineCounts::note_other`).
 ///
 /// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
@@ -4052,6 +4053,11 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
             if let Some(before) = recount_hsp::<PHI>(hsp, (query, subject), matrix, q_offset) {
                 if before != (hsp.num_ident, hsp.num_positives) {
                     engine_counts.keep((q_idx as u32, list_index as u32, hsp_index as u32), before);
+                }
+                // The count before is of the hit's own letters, but rpsblast's, which is the
+                // masked query's (`RpsSearchRun::recount_identities`).
+                if HAS_HELD && before.0 != hsp.num_ident {
+                    engine_counts.note_other(hsp.q_idx, hsp.s_idx);
                 }
             }
         }
@@ -5165,7 +5171,12 @@ pub fn run(
     // theirs (probe F04 of line DI-8), and a list error leaves no `-out`, only the error archive
     // that NCBI's `PrintErrorArchive` writes for outfmt 11 (probe E of line DI-8).
     let list = match args.db {
-        Some(_) => match resolve_db_list(&mut args, &settings, &mut *diagnostics) {
+        Some(_) => match resolve_db_list(
+            &mut args,
+            &settings,
+            &mut HeldBlastp::default(),
+            &mut *diagnostics,
+        ) {
             Ok(list) => list,
             Err(error) => {
                 write_run_error_archive(&args, archive.as_ref(), &error);
@@ -6376,27 +6387,27 @@ fn run_local_database_call(
 }
 
 /// The taxid or seqid list of `-db` as the handler of the database arguments reads it
-/// (`DbFilterArgs::resolve`), its writes written to `diagnostics` as the run's diagnostics handler
+/// (`DbFilterArgs::resolve`), once per opening of the database of the run `held`
+/// (`HeldDatabase::list`), its writes written to `diagnostics` as the run's diagnostics handler
 /// writes them (`RunDiagnostics` of the run's archive) and kept with their kinds in `args` for
 /// psiblast's second `SetOptions`, which runs that handler again (`BlastpArgs::db_handler_writes`).
 fn resolve_db_list(
     args: &mut BlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastp,
     diagnostics: &mut dyn Write,
 ) -> Result<Option<crate::seqdb::DbList>> {
-    let archive = args.archive.clone();
-    let mut kept = crate::report::archive::DiagnosticWrites::default();
-    let list = args.db_filter.resolve(
-        settings,
-        args.app.ncbi_name(),
-        &mut crate::report::archive::RunDiagnostics::keeping(
-            diagnostics,
-            archive.as_ref(),
-            &mut kept,
-        ),
-    );
-    args.db_handler_writes = kept;
-    list
+    let list = held.list(
+        args.database_name().as_deref(),
+        diagnostics,
+        args.archive.as_ref(),
+        |writes| {
+            args.db_filter
+                .resolve(settings, args.app.ncbi_name(), writes)
+        },
+    )?;
+    args.db_handler_writes = held.list_writes();
+    Ok(list)
 }
 
 /// `run_local_database` from the taxid or seqid list on, of the call's arguments `args`, which it
@@ -6410,7 +6421,7 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = resolve_db_list(args, settings, &mut *outputs.diagnostics)?;
+    let list = resolve_db_list(args, settings, &mut *held, &mut *outputs.diagnostics)?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     args.matrix_search = Some(settings.matrix_search.clone());

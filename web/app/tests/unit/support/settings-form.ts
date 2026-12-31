@@ -20,7 +20,7 @@ import { runEnd } from './run-end';
 
 export interface SettingsFormOptions {
   /** `file`: the file of the argv's -conffile or -import_search_strategy that the form gives the engine, if it does. */
-  readonly validate?: (argv: readonly string[], file?: { readonly name: string; readonly file: Blob }) => ValidationResult | undefined;
+  readonly validate?: (argv: readonly string[], file?: { readonly name: string; readonly file: Blob }) => ValidationResult | undefined | Promise<ValidationResult>;
   readonly start?: (argv: readonly string[]) => StartResult | undefined;
   readonly maxThreads?: number;
   /** The taxonomy ID whose WindowMasker counts are being downloaded. */
@@ -75,7 +75,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
   const draft = new SearchDraft({
     engine,
     data,
-    enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    enqueueAll: (requests, signal) => coordinator.enqueueAll(requests, signal),
     runInput: (revisionIds) => coordinator.runInput(revisionIds),
     digest: sha256Hex,
     fetcher: new FakeAccessionFetcher(),

@@ -1,4 +1,4 @@
-// A call that a Cancel ends for its caller. A module of its own: the page's first code uses it, residues.ts loads later.
+// A call that a Cancel ends for its caller. A module of its own: the page's first code and the Data worker use it, residues.ts loads later.
 
 /**
  * What `call` answers, unless `signal` is aborted first: then it rejects at once with the signal's reason, since the call (of

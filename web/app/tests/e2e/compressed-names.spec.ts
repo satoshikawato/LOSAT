@@ -215,3 +215,30 @@ test('two files of one name as query and subject get two names in both commands,
   expect(await shownCommand(page, 2, 0)).toBe('losat blastn -query x.fa -subject x.fa -outfmt 0');
   await expect(page.getByTestId('result-command-inputs')).toHaveCount(0);
 });
+
+// A page shows spaces in a row as one unless it is told otherwise, and what is copied from it has one too: the command would then
+// read another file. The names are read as the browser shows them (`innerText`), not from the document (`textContent`).
+test('two spaces in a row in a file name are shown in the commands and in the line under them', async ({ page }) => {
+  const name = 'my  x.fa';
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name, text: fasta('outfmt0/multi_query.fasta') }]);
+  await openFiles(page, 'subject', [{ name, text: fasta('outfmt0/multi_subject.fasta') }]);
+  await openParameters(page);
+  // A word that starts with a hyphen is drawn as an option's name, and holds its value here.
+  await page.getByTestId('param-extra').fill("'-outfmt=6  delim=;  std' -conffile 'my  set.ini'");
+  await page.getByTestId('param-conffile-file').setInputFiles({ name: 'my  set.ini', mimeType: 'text/plain', buffer: Buffer.from('[BLAST]\n') });
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-details').click();
+  const shown = (id: string): Promise<string> => page.getByTestId(id).evaluate((element) => (element as HTMLElement).innerText);
+  const command = "blastn -query 'my  x.fa' -subject 'my  x_1.fa' '-outfmt=6  delim=;  std' -conffile 'my  set.ini'";
+  expect(await shown('run-command-custom')).toBe(`losat ${command}`);
+  expect(await shown('run-command-ncbi')).toBe(command);
+  const copyFirst = "The query and the subject are two files of one name: copy the subject 'my  x.fa' to 'my  x_1.fa' first.";
+  expect(await shown('run-command-inputs')).toBe(copyFirst);
+  expect(await shown('run-conffile')).toContain('my  set.ini: my  set.ini,');
+  await page.getByTestId('results-view-outputs').click();
+  expect(await shown('result-command')).toContain("-query 'my  x.fa' -subject 'my  x_1.fa'");
+  expect(await shown('result-command-inputs')).toBe(copyFirst);
+});

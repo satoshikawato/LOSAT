@@ -514,7 +514,7 @@ describe('an input that an opened run only names', () => {
     const loaded = { run: opened, description: await new FakeEngine().describe('blastn'), messages: run!.record.messages ?? { stream: 'stderr' }, diagnostics: 'x' };
     const html = await renderHtml(RunDetails, { run: opened, loaded });
     expect(html).toContain('123.5\u00a0kB');
-    expect(html).toContain('a.gz, saved ');
+    expect(html).toContain('a.gz</span>, saved ');
     const database = { name: 'mydb', kind: 'nucl' as const, fileCount: 3, totalBytes: 1, files: [], taxdb: false, sqlite: false };
     const ofDatabase = async (notHeld?: true) => renderHtml(RunDetails, { run: { ...opened, snapshot: { ...opened.snapshot, database: { ...database, ...(notHeld && { notHeld }) } } }, loaded });
     expect(await ofDatabase(true)).toContain('not in the session file');

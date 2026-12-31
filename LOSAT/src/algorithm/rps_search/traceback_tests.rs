@@ -2,19 +2,12 @@ use super::*;
 
 fn prelim_list(oid: u32, score: i32) -> BlastpHspList<XPrelimHsp> {
     let hsp = crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp {
-        query_start: 0,
         query_end: 10,
-        subject_start: 0,
         subject_end: 10,
-        gapped_query_start: 0,
-        gapped_subject_start: 0,
         raw_score: score,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 100,
-        q_idx: 0,
         s_idx: oid,
+        ..crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp::blank()
     };
     BlastpHspList {
         oid,

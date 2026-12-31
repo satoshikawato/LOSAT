@@ -7,19 +7,12 @@ fn prelim_list(oid: u32, score: i32, e_value: f64) -> BlastpHspList<XPrelimHsp> 
         query_index: 0,
         hsps: vec![XPrelimHsp {
             hsp: BlastpPreliminaryHsp {
-                query_start: 0,
                 query_end: 10,
-                subject_start: 0,
                 subject_end: 10,
-                gapped_query_start: 0,
-                gapped_subject_start: 0,
                 raw_score: score,
-                query_context: 0,
-                query_frame: 0,
-                subject_frame: 0,
                 query_length: 100,
-                q_idx: 0,
                 s_idx: oid,
+                ..BlastpPreliminaryHsp::blank()
             },
             e_value,
         }],

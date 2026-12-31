@@ -15,31 +15,17 @@ fn an_hsp_of_length_zero_sorts_after_a_longer_one_that_starts_alike() {
 
 fn make_hit(score: i32, q_start: usize, q_end: usize, s_start: usize, s_end: usize) -> Hit {
     Hit {
-        identity: 0.0,
         length: q_end.saturating_sub(q_start).saturating_add(1),
-        mismatch: 0,
-        gapopen: 0,
         q_start,
         q_end,
         s_start,
         s_end,
         e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 0,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: score,
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
         // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
         sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 0,
+        ..Hit::blank()
     }
 }
 
@@ -764,30 +750,17 @@ fn phi_occurrence_round_trips_past_u16_max_and_clears_subject_frame() {
     let mut hsp = BlastpHsp {
         identity: 100.0,
         length: 10,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 10,
         s_start: 1,
         s_end: 10,
-        gapped_q_start: 0,
-        gapped_s_start: 0,
         e_value: 1e-5,
         bit_score: 40.0,
         num_ident: 10,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 100,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 50,
-        gap_info: None,
         num_positives: 10,
-        comp_adjustment_method: 0,
-        seqalign_ends_from_ops: false,
-        engine_uncounted: false,
-        num: 1,
+        ..BlastpHsp::blank()
     };
     assert_eq!(hsp.take_phi_occurrence(), None);
     for index in [0usize, 64, 65_600] {

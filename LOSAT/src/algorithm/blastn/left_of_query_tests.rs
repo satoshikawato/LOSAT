@@ -66,10 +66,6 @@ fn non_empty_record_query_range_handles_wrapping() {
     let mut hsp = BlastnHsp {
         identity: 100.0,
         length: 200,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 0,
-        q_end: 0,
         s_start: 1,
         s_end: 200,
         e_value: 0.0,
@@ -77,16 +73,11 @@ fn non_empty_record_query_range_handles_wrapping() {
         num_ident: 200,
         query_frame: 1,
         query_length: 300,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 400,
         internal_q_offset_0: -702,
         internal_q_end_0: -502,
-        internal_s_offset_0: 0,
         internal_s_end_0: 200,
-        internal_query_context_offset: 0,
-        gap_info: None,
-        num_positives: 0,
+        ..BlastnHsp::blank()
     };
     // -702..=-503 does not cross 0 in u32: non-empty with length 200.
     assert_eq!(
@@ -111,10 +102,6 @@ fn blastn_hsp_scores_handles_left_of_record_and_wrapping() {
     let hsp = BlastnHsp {
         identity: 100.0,
         length: 200,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 0,
-        q_end: 0,
         s_start: 10,
         s_end: 209,
         e_value: 1e-50,
@@ -122,16 +109,12 @@ fn blastn_hsp_scores_handles_left_of_record_and_wrapping() {
         num_ident: 200,
         query_frame: 1,
         query_length: 300,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 400,
         internal_q_offset_0: -1202,
         internal_q_end_0: -1002,
         internal_s_offset_0: 9,
         internal_s_end_0: 209,
-        internal_query_context_offset: 0,
-        gap_info: None,
-        num_positives: 0,
+        ..BlastnHsp::blank()
     };
     let s0 = blastn_hsp_scores(&hsp, 0, true);
     assert_eq!(s0.query_from, u64::from((-1202i32) as u32));

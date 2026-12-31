@@ -126,9 +126,7 @@ fn rows_hit(query: &str, subject: &str, q_start: usize, s_start: usize) -> Hit {
         }
     }
     Hit {
-        identity: 0.0,
         length: query.len(),
-        mismatch: 0,
         gapopen: 1,
         q_start,
         q_end: q_start + residues(query) - 1,
@@ -136,19 +134,9 @@ fn rows_hit(query: &str, subject: &str, q_start: usize, s_start: usize) -> Hit {
         s_end: s_start + residues(subject) - 1,
         e_value: 1e-10,
         bit_score: 50.0,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 0,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 100,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(ops),
-        num_positives: 0,
+        ..Hit::blank()
     }
 }
 
@@ -226,10 +214,8 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
     let subject: String = "ACDEFGHIKL".repeat(6) + "N";
     PairwiseHit {
         hit: Hit {
-            identity: 0.0,
             length: 61,
             mismatch: 1,
-            gapopen: 0,
             q_start: 200,
             q_end: 18,
             s_start: 3,
@@ -238,17 +224,12 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
             bit_score: 120.5,
             num_ident: 60,
             query_frame: -2,
-            query_length: 0,
-            q_idx: 0,
-            s_idx: 0,
             raw_score: 255,
-            sort_query_offset: 0,
             sort_query_end: 61,
-            sort_subject_offset: 0,
             sort_subject_end: 61,
             has_sort_offsets: true,
-            gap_info: None,
             num_positives: 60,
+            ..Hit::blank()
         },
         query_seq: Some(query),
         subject_seq: Some(subject),
@@ -2030,8 +2011,6 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         let mut pairwise = PairwiseHit::from(Hit {
             identity: 100.0,
             length: 10,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 10,
             s_start: 1,
@@ -2039,18 +2018,11 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             e_value: 1e-5,
             bit_score: 25.0,
             num_ident: 10,
-            query_frame: 0,
             query_length: 30,
             q_idx,
-            s_idx: 0,
             raw_score: 50,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
             num_positives: 10,
+            ..Hit::blank()
         });
         pairwise.query_seq = Some("MKVLAAGIVG".to_string());
         pairwise.subject_seq = Some("MKVLAAGIVG".to_string());
@@ -2227,8 +2199,6 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         let mut pairwise = PairwiseHit::from(Hit {
             identity: 100.0,
             length: 10,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 10,
             s_start: 1,
@@ -2236,18 +2206,11 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
             e_value: 1e-5,
             bit_score,
             num_ident: 10,
-            query_frame: 0,
             query_length: 61,
-            q_idx: 0,
             s_idx,
             raw_score: 50,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
             num_positives: 10,
+            ..Hit::blank()
         });
         pairwise.query_seq = Some("MKVLAAGIVG".to_string());
         pairwise.subject_seq = Some("MKVLAAGIVG".to_string());
@@ -2390,8 +2353,6 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         let mut pairwise = PairwiseHit::from(Hit {
             identity: 100.0,
             length: 10,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 10,
             s_start: 1,
@@ -2399,18 +2360,11 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
             e_value,
             bit_score,
             num_ident: 10,
-            query_frame: 0,
             query_length: 61,
-            q_idx: 0,
             s_idx,
             raw_score: 50,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
             num_positives: 10,
+            ..Hit::blank()
         });
         pairwise.query_seq = Some("MKVLAAGIVG".to_string());
         pairwise.subject_seq = Some("MKVLAAGIVG".to_string());
@@ -2545,8 +2499,6 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
         let mut pairwise = PairwiseHit::from(Hit {
             identity: 100.0,
             length: 10,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 10,
             s_start: 1,
@@ -2554,18 +2506,11 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
             e_value: 1e-5,
             bit_score,
             num_ident: 10,
-            query_frame: 0,
             query_length: 61,
-            q_idx: 0,
             s_idx,
             raw_score: 50,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
             num_positives: 10,
+            ..Hit::blank()
         });
         pairwise.query_seq = Some("MKVLAAGIVG".to_string());
         pairwise.subject_seq = Some("MKVLAAGIVG".to_string());

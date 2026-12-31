@@ -51,31 +51,17 @@ fn hsp_list_of(redone_hits: &[RedoneBlastpHit]) -> BlastpHspList {
 
 fn make_hit(score: i32, q_start: usize, q_end: usize, s_start: usize, s_end: usize) -> Hit {
     Hit {
-        identity: 0.0,
         length: q_end.saturating_sub(q_start).saturating_add(1),
-        mismatch: 0,
-        gapopen: 0,
         q_start,
         q_end,
         s_start,
         s_end,
         e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 0,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: score,
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
         // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
         sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 0,
+        ..Hit::blank()
     }
 }
 
@@ -101,19 +87,14 @@ fn test_reap_contained_hits_uses_internal_offsets_ncbi_style() {
 #[test]
 fn test_hsplist_from_distinct_alignments_uses_edit_script_context() {
     let template_hit = BlastpPreliminaryHsp {
-        query_start: 0,
         query_end: 20,
         subject_start: 4,
         subject_end: 24,
-        gapped_query_start: 0,
         gapped_subject_start: 4,
         raw_score: 80,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 100,
-        q_idx: 0,
         s_idx: 9,
+        ..BlastpPreliminaryHsp::blank()
     };
     let mut alignments = Some(blast_compo_alignment_new(
         80,
@@ -165,19 +146,14 @@ fn test_hsplist_from_distinct_alignments_uses_edit_script_context() {
 #[test]
 fn x_redo_fit_builds_the_list_with_room_for_its_alignments_only() {
     let template_hit = BlastpPreliminaryHsp {
-        query_start: 0,
         query_end: 20,
         subject_start: 4,
         subject_end: 24,
-        gapped_query_start: 0,
         gapped_subject_start: 4,
         raw_score: 80,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 100,
-        q_idx: 0,
         s_idx: 9,
+        ..BlastpPreliminaryHsp::blank()
     };
     let alignments = |count: usize| {
         let mut head: Option<Box<BlastCompoAlignment>> = None;
@@ -588,13 +564,8 @@ fn test_redo_preliminary_blastp_hit_preserves_internal_offsets_with_ranges() {
         subject_end: 11,
         gapped_query_start: 4,
         gapped_subject_start: 3,
-        raw_score: 0,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 12,
-        q_idx: 0,
-        s_idx: 0,
+        ..BlastpPreliminaryHsp::blank()
     };
     let mut gap_scratch = GapAlignScratch::new();
     let redone = redo_preliminary_blastp_hit(
@@ -1125,13 +1096,8 @@ fn test_blastp_fence_signed_caller_matches_pinned_ncbi() {
             subject_end: sb + 6,
             gapped_query_start: qb + qstart as i32,
             gapped_subject_start: sb + sstart as i32,
-            raw_score: 0,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
             query_length: 6,
-            q_idx: 0,
-            s_idx: 0,
+            ..BlastpPreliminaryHsp::blank()
         };
         let result = redo_preliminary_blastp_hit(
             &input,

@@ -443,6 +443,22 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
     }
 }
 
+// No NCBI counterpart: which form of LOSAT's scan runs.
+/// The build for WebAssembly takes the vector forms for every table: the other tests run them only
+/// where they are detected, and with the plain loops no report would differ.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[test]
+fn wasm_scans_with_the_vector_forms() {
+    assert!(vector_detected());
+    for name in [
+        "LOSAT_X_TBNSCANBYTE",
+        "LOSAT_X_BXSCANBYTE",
+        "LOSAT_X_TBXSCANBYTE",
+    ] {
+        assert_eq!(x_mode(name), XScanByte::On { vector: true }, "{name}");
+    }
+}
+
 /// `candidates_vector` (listing by masks when `step`) when `vector` (the caller asked
 /// `vector_detected`), else `candidates`, with the list entry `T` of the block that starts
 /// at `block_first`, after checking that every presence byte is 0 or 1 (the list forms'

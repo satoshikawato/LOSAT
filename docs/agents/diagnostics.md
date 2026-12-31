@@ -804,8 +804,9 @@ What runs per target:
   the megablast lookup fill with the prefetch instruction (`LOSAT_X_MBFILL`'s delayed queue).
 - wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels),
   the megablast lookup fill in batches (`LOSAT_X_MBFILL`) instead of the prefetch, the Dekker product in
-  the ErfC emulation (`DEKKER`, graduated); everything else is the same Rust as on x86_64
-  without AVX2.
+  the ErfC emulation (`DEKKER`, graduated), the vector forms of the scan on presence bytes for every table, as with
+  AVX2 (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`); everything else is the same Rust as on
+  x86_64 without AVX2.
 - aarch64: the NEON X-drop DP (blastn's score-only kernel `DPNTSO`, the two-register `DPNEON2` kernels, the
   `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the megablast lookup fill with the prefetch
   instruction (`LOSAT_X_MBFILL`) and every other cache hint of x86_64 (`utils/x_hint.rs`), but not the hint of blastp's
@@ -813,8 +814,8 @@ What runs per target:
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
   the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units and of
   blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and
-  `LOSAT_X_COPYHOLD`; little-endian only; wasm32 too), but not for tblastx's tables of
-  the full backbone, which keep NCBI's loop as on wasm32 (`LOSAT_X_TBXSCANBYTE`);
+  `LOSAT_X_COPYHOLD`; little-endian only), but not for tblastx's tables of
+  the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
@@ -6947,7 +6948,8 @@ Scheduling (each value computed by one thread with the original function; order 
   the plain loops for sparse tables), reports equal (Neoverse-N2; V3 in brackets where it ran): one yeast protein x the fly
   genome `-db` x0.81-0.82, 4 proteins x0.85, 16 proteins x0.86-0.87 (x0.82), one E. coli protein x EDL933
   x0.91-0.94. With `LOSAT_X_COPYHOLD=0` x0.82-0.83, x0.86, x0.87 (x0.83) and x0.93-0.94 in the same order.
-  The vector forms on WebAssembly (2026-12-31): the threaded WASI command under Node 26 with one search thread, one
+  The vector forms on WebAssembly (2026-12-31; build 112c4f83a6, which has the block lister of `LOSAT_X_CLUTBLOCK` on
+  simd128 as well, which these searches do not reach): the threaded WASI command under Node 26 with one search thread, one
   booked core of the workstation, wall against the tree before them (0cd87804a5: the plain loops for sparse tables), a
   warm-up and 5 rounds, medians of the per-round ratios, reports equal: 20 proteins x 69 Mb of the fly genome in 30
   sequences `-db` x0.857, 100 E. coli proteins x E. coli x0.874, one human protein (a sparse table) x the same fly
@@ -7896,8 +7898,8 @@ Scheduling (each value computed by one thread with the original function; order 
   it, so every call returns NCBI's pairs and scan range (test
   `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
   `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
-  switch is on. CPUs with AVX2 and POPCNT only (`x_scan_bf::x_tbx_scan_byte`): elsewhere, and for the
-  tables the branch-free scan takes, the scan before. aarch64 has the vector forms but keeps NCBI's loop here: on Linux
+  switch is on. CPUs with AVX2 and POPCNT, and wasm32 since perf/spd-tbn-kwasm, 2026-12-31 (`x_scan_bf::x_tbx_scan_byte`):
+  elsewhere, and for the tables the branch-free scan takes, the scan before. aarch64 has the vector forms but keeps NCBI's loop here: on Linux
   arm64 runners (Neoverse-N2, one core, 2026-12-31, same output) searches with the vector forms took x1.02-1.03 of the
   time with it on AP027131 x AP027133, x1.02 with gencode 4 and x1.01-1.02 on AP027131 x EDL933. Timed on the
   workstation (ad-DT-5, line DT;
@@ -9747,13 +9749,14 @@ Scheduling (each value computed by one thread with the original function; order 
   `-db` x0.998 (one thread) and x0.996 (8 threads); the policy without AVX2 (`=3` with `LOSAT_X_BXDIAG=0` against dev
   with `LOSAT_X_BXDIAG=0`) x1.004 on the cDNA (its table is not sparse; rounds x0.984-1.019) and x0.994 on 200 reads.
   Again on dev bf92a834 (the pull request's base): the read x0.822 at one thread and x0.869 at 8, the cDNA x0.999, 200
-  reads x0.983. In WebAssembly (the serial WASI command under Node 26, one booked core, the default and `=0`
+  reads x0.983. In WebAssembly with the plain loops, the default there until perf/spd-tbn-kwasm (2026-12-31; the serial
+  WASI command under Node 26, one booked core, the default and `=0`
   alternating in one process, 12 rounds, process CPU): the 300-nt read x the first 3,000 UniRef50 records (43.7 M
   letters) `-db` x0.882 (`-subject` x0.981: there the FASTA parse dominates); 600-nt, 1-kb and 2.1-kb queries
-  x0.997-1.001 (their tables are not sparse, the scan before runs); 50 cDNAs x yeast proteins x1.002, as much as an A/A
+  x0.997-1.001 (their tables are not sparse, the scan before ran); 50 cDNAs x yeast proteins x1.002, as much as an A/A
   arm (`=1`) against the default (arm order). With `=2` the plain loops take x0.963 on the 600-nt query's table and
-  x1.026 on the 2.1-kb one there, so blastx keeps tblastn's boundary of three tenths (a boundary of its own is not
-  measured yet). On Linux arm64 (Neoverse-N2, one core, 9 rounds, `=3` against the scan before, same
+  x1.026 on the 2.1-kb one there, so blastx keeps tblastn's boundary of three tenths for the plain loops (a boundary of
+  its own is not measured yet). On Linux arm64 (Neoverse-N2, one core, 9 rounds, `=3` against the scan before, same
   output) a 300-nt query x four proteomes `-db` took x0.965 of the cycles, and queries of 1.5 to 50 kb, whose tables are
   not sparse, x0.998-1.001. The vector forms on aarch64 (2026-12-31): Linux arm64 runners, one core, wall against the tree
   before them (c025eab275), reports equal (Neoverse-N2; V3 in brackets where it ran): a 300-nt query x the four proteomes

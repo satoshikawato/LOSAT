@@ -128,7 +128,7 @@
 //!
 //! The vector forms (`x_scan_byte_vector.rs`) are one code for three targets: x86-64 with AVX2 and
 //! POPCNT, little-endian aarch64 with NEON, which every such CPU has, and WebAssembly built with
-//! simd128, as every build of LOSAT is (`.cargo/config.toml`). What differs is in the
+//! simd128, as every build of this repository is (`.cargo/config.toml`). What differs is in the
 //! lane operations (`x_scan_byte_lanes.rs`): the instructions, the bytes left past a cell's hits,
 //! which are no part of the result, and the count of a mask's bits, an instruction or a table of
 //! 256 bytes. Other targets (big-endian aarch64) and x86-64 CPUs without both run the plain loops.

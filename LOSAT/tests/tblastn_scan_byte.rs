@@ -6,7 +6,7 @@
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares the calls of both forms), so a search
 //! with it gives the report of the scan before it (`LOSAT_X_TBNSCANBYTE=0`) and takes as many scan
 //! calls. The switch is on by default: the vector forms where the CPU has them (AVX2 and
-//! POPCNT, or NEON), the plain loops for sparse tables (at most three tenths of the cells with
+//! POPCNT, NEON, simd128), the plain loops for sparse tables (at most three tenths of the cells with
 //! hits) on every other CPU; `=2` takes the plain loops on any CPU for every table and
 //! `=3` for sparse tables only. It is off with `=0`;
 //! it acts in the unit path, which every search takes. These tests compare the reports and read the

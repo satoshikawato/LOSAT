@@ -1704,13 +1704,8 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     buf.clear();
     let mut texts: Vec<QueryText> = Vec::new();
     let mut subject_cache: HashMap<usize, HitNames> = HashMap::new();
-    // What the reports do at the `Hit` of each subject (`HitLoads`, the one answer of the batch:
-    // a subject whose `Hit` throws, one that no report loads); a subject set's are all loaded.
-    let every_loaded = crate::report::db_subject::HitLoads::default();
-    let loads = match shown {
-        ShownSubjects::Database { reported, .. } => reported.loads(),
-        ShownSubjects::Fasta { .. } => &every_loaded,
-    };
+    // Every subject is loaded as itself.
+    let loads = crate::report::db_subject::HitLoads::default();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-711
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
     // Every document writes the lists of each query that the cut to the hit list size keeps
@@ -1764,9 +1759,6 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 if let std::collections::hash_map::Entry::Vacant(slot) =
                     subject_cache.entry(list.oid)
                 {
-                    // A subject whose lookup throws where its `Hit` loads it has the names of
-                    // NCBI's `catch` with the exception; one that no report loads gets no names
-                    // (`HitNames::of`).
                     let parsed = match shown {
                         ShownSubjects::Database { reported, .. } => {
                             reported.parsed_subject(list.oid)
@@ -1774,7 +1766,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         ShownSubjects::Fasta { .. } => None,
                     };
                     slot.insert(HitNames::of(
-                        loads,
+                        &loads,
                         list.oid,
                         parsed,
                         None,
@@ -1884,14 +1876,24 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 );
                 let title_decodes = shown.title_decodes();
                 for range in hits {
-                    let first = lists[range.start].oid;
+                    // The copies of a database record that one `Hit` shows have the names of the one
+                    // that NCBI's lookup gives first.
+                    let named = match shown {
+                        ShownSubjects::Database { .. } => lists[range.clone()]
+                            .iter()
+                            .filter(|list| reported(list, options.gapped))
+                            .map(|list| list.oid)
+                            .min()
+                            .unwrap_or(lists[range.start].oid),
+                        ShownSubjects::Fasta { .. } => lists[range.start].oid,
+                    };
                     let names = subject_cache
-                        .get(&first)
+                        .get(&named)
                         .context("names of a subject with hits")?
                         .names()?;
                     let hit = XmlHit::of(
                         names,
-                        i64::from(i32::try_from(subjects[first].placement().length)?),
+                        i64::from(i32::try_from(subjects[named].placement().length)?),
                     );
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
@@ -1899,7 +1901,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                     posts.hit(
                         sink.position(),
                         &hit,
-                        first as u32,
+                        named as u32,
                         title_decodes,
                         |texts| taxdb_printer.at_names(names, texts),
                     )?;

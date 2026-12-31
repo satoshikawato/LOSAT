@@ -165,29 +165,6 @@ impl ScopePlace<'_> {
     }
 }
 
-/// The local ids and believed Seq-ids (`query_batch::index_of_shown`) of the query records of a reader
-/// batch `records` as NCBI's reader added them to its scope: the records, then those that the
-/// range skipped (`FastaRecord::skipped`).
-pub fn shown_ids(
-    records: &[FastaRecord],
-) -> impl Iterator<
-    Item = (
-        &str,
-        Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-    ),
-> + '_ {
-    records
-        .iter()
-        .map(|record| (record.internal_id.as_str(), record.believed()))
-        .chain(records.iter().flat_map(|record| {
-            record.skipped.iter().flat_map(|skipped| {
-                skipped
-                    .iter()
-                    .map(|skipped| (skipped.internal_id.as_str(), skipped.believed.as_deref()))
-            })
-        }))
-}
-
 /// Attaches the records of a reader batch that the range skipped (`skipped`, taken) to the
 /// batch's first record `records` (`FastaRecord::skipped`); a batch of no record (NCBI's query
 /// factory refuses it, `Empty CBlastQueryVector`) drops them.

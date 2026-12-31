@@ -1,6 +1,6 @@
 use super::*;
 use crate::algorithm::blastx::args::ProgramName;
-use crate::algorithm::blastx::input::{scope_records, shown_ids};
+use crate::algorithm::blastx::input::scope_records;
 use crate::blastinput::input_files::InputFile;
 use crate::blastinput::seq_range::RecordPlacement;
 use std::path::Path;
@@ -320,7 +320,10 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // line DBID loadord, H2; blast_fasta_input.cpp:395 adds it to the scope first); the second
     // batch skipped none.
     let ids = |records: &[FastaRecord]| -> Vec<String> {
-        shown_ids(records).map(|(id, _)| id.to_owned()).collect()
+        let skipped = records.iter().flat_map(|record| record.skipped.iter());
+        (records.iter().map(|record| record.internal_id.to_string()))
+            .chain(skipped.flat_map(|skipped| skipped.iter().map(|s| s.internal_id.to_string())))
+            .collect()
     };
     assert_eq!(ids(&batches[0]), ["Query_1", "Query_3", "Query_2"]);
     assert_eq!(ids(&batches[1]), ["Query_4", "Query_5"]);

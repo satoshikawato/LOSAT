@@ -381,7 +381,6 @@ impl ArchiveBatch<'_> {
         diagnostics: &mut dyn Write,
         queries: &[FastaRecord],
         results: &mut Vec<BatchResults>,
-        queries_before: usize,
     ) -> Result<()> {
         let ArchiveBatch {
             handle,
@@ -391,7 +390,7 @@ impl ArchiveBatch<'_> {
             search_subjects,
             options,
             subjects,
-            query_scopes,
+            query_scopes: _,
         } = self;
         // The BLAST archive (outfmt 11): one document per query batch, written from the
         // data of outfmt 8's Seq-aligns, in the reports' order (`report::sort_lists`).
@@ -399,7 +398,7 @@ impl ArchiveBatch<'_> {
             results,
             crate::algorithm::blastx::empty_rows::SubjectLoc::of_run(database.is_some()),
         );
-        let mut reported;
+        let reported;
         let (subject_names, call_subjects): (_, &[FastaRecord]) =
             match (&database, &pairwise_database) {
                 (Some(database), Some(pairwise)) => {
@@ -421,7 +420,6 @@ impl ArchiveBatch<'_> {
                             search_subjects,
                             results,
                             titles,
-                            options.gapped,
                             false,
                             false,
                             false,

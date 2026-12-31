@@ -10076,7 +10076,9 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         let parsed = self.found.parsed_of(self.database_parsed(), q_idx);
         write_subject_summary_table_with_sum_n(
             writer,
-            (descriptions, &|key| group.description_subject(key)),
+            (descriptions, &|key| {
+                group.named_subject(key, group.description_subject(key), &parsed)
+            }),
             order.len() <= self.options.num_descriptions,
             grouped,
             given,

@@ -442,8 +442,6 @@ fn run_inner(
     // too). Only with outfmt 5 and 13 to 16; the other formats read the file once.
     // The run stops at a batch after this many queries (`blast_xml::QueryScan::stops_after`).
     let mut stops_after = None;
-    // The run's queries that the read before the search counts (`QueryScan::queries`).
-    let mut scanned_queries = None;
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`): with outfmt 5
     // and 13 to 16 the read before the search makes them (`QueryScopes::read_ahead`), else the
     // batches add theirs where the loop takes them (`take`, `add_batch_scope`). Either way LOSAT's
@@ -534,7 +532,6 @@ fn run_inner(
         )?;
         query_file = file;
         stops_after = scan.stops_after;
-        scanned_queries = Some(scan.queries);
         read_ahead_scopes = scan.query_scopes;
     }
     // A run whose XML format fails for its matrix name holds nothing (`xml_matrix`: no title is
@@ -940,7 +937,7 @@ fn run_inner(
                 queries_before,
             )?;
             rps_posts.read.write(diagnostics, Some(handle))?;
-            return batch.write(writer, diagnostics, queries, results, queries_before);
+            return batch.write(writer, diagnostics, queries, results);
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:283-288
         // The prefetch before the batch's reports reads `PRE_FETCH_SEQS_LIMIT`, after the batch's
@@ -1549,48 +1546,6 @@ pub(super) fn batch_titles(
     Ok(Some(titles))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
-/// The records of the reader batch `queries` that the `-query_loc` range skips
-/// (`FastaRecord::skipped`), as the check of the batch's finds reads them
-/// (`report::query_bioseq::SeenRun::skipped`, `span_skipped`), numbered in the batch, whose
-/// `FoundShown` is its own; `holds`: whether the span asked for starts at the batch. Their letters
-/// are not kept, which no description line reads.
-#[cold]
-#[inline(never)]
-fn skipped_records(
-    queries: &[FastaRecord],
-    holds: bool,
-) -> crate::report::query_bioseq::SpanSkipped<'_> {
-    use super::input::ScopePlace;
-    use crate::report::query_bioseq::QueryRecordRef;
-    let batch = holds.then(|| {
-        super::input::scope_records(queries)
-            .into_iter()
-            .enumerate()
-            .map(|(number, (_, _, place))| (number, place.kept().is_none(), place))
-    });
-    crate::report::query_bioseq::span_skipped(None, batch, queries.len(), |place| match place {
-        ScopePlace::Skipped(skipped) => QueryRecordRef {
-            believed: skipped.believed.as_deref(),
-            local_id: &skipped.internal_id,
-            title: skipped.title(),
-            length: skipped.length,
-            letters: &[],
-            source: None,
-        },
-        ScopePlace::Kept(at) => QueryRecordRef {
-            believed: queries[at].believed(),
-            local_id: &queries[at].internal_id,
-            title: &queries[at].title,
-            length: queries[at].sequence.len(),
-            letters: &queries[at].sequence,
-            source: None,
-        },
-    })
-}
-
 /// Line RG-XT item X7-6: the check of each reported (query, `-subject` record) of the batch
 /// `results` (its records `queries`, in the scopes `scopes` numbered from the batch's first
 /// searched query) whose record the scope finds as a query (`finds`, `SubjectRecords::resolve`;
@@ -1920,7 +1875,6 @@ pub(super) fn reported_batch(
         search_subjects,
         results,
         titles,
-        options.gapped,
         asks.tabular,
         asks.tabular_reads,
         asks.pairwise.is_some(),

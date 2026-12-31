@@ -21,9 +21,7 @@ use super::{
     subjects::Subjects,
 };
 use crate::algorithm::common::database::library_subject;
-use crate::api::local_blast::{
-    run_part_stderr, FormatProbe, FoundSubject, ReportOutputs, ReportedSubject,
-};
+use crate::api::local_blast::{run_part_stderr, FormatProbe, ReportOutputs, ReportedSubject};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
 use crate::blastinput::fasta_reader;
@@ -715,16 +713,12 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     let RunHits {
         hits: run_hits,
         subjects: run_subjects,
-        found: run_found,
         scores: run_scores,
     } = written?;
     if let Some(sink) = hits_sink {
         sink(std::sync::Arc::new(run_hits));
         if let (Some(database), Some(observer)) = (database, observer.as_deref_mut()) {
             observer.database_subjects(run_subjects, database.database.db.is_restricted());
-            if !run_found.is_empty() {
-                observer.found_subjects(run_found);
-            }
         }
         if let (Some(scores), Some(observer)) = (run_scores, observer.as_deref_mut()) {
             observer.subject_scores(scores);
@@ -761,8 +755,6 @@ struct RunHits {
     hits: Vec<crate::report::pairwise::PairwiseHit>,
     /// The database sequences that the hit list names (`FormatObserver::database_subjects`).
     subjects: Vec<ReportedSubject>,
-    /// The pairs whose sequence the scope finds as a query (`FormatObserver::found_subjects`).
-    found: Vec<FoundSubject>,
     /// `FormatObserver::subject_scores`, `None` where the observer does not read them.
     scores: Option<Vec<SubjectScores>>,
 }
@@ -982,7 +974,6 @@ fn write_run(
     let mut run_subjects: Vec<ReportedSubject> = Vec::new();
     let mut subject_places = std::collections::HashMap::new();
     // The pairs of the run's hit list whose sequence the scope finds as a query.
-    let mut run_found: Vec<FoundSubject> = Vec::new();
     let mut run_scores =
         crate::api::local_blast::wants_subject_scores(wants_hits, observer.as_deref())
             .then(Vec::new);
@@ -990,10 +981,6 @@ fn write_run(
     let asks = ReportedAsks::of_all(resolved, other_outfmts);
     // Each format as line RG item X7 sorts its report: the checks of the batches' finds judge each
     // as its command line alone (`native::reported_batch`, `native::check_subject_finds`).
-    let found_formats: Vec<_> = resolved
-        .iter()
-        .map(super::report::FoundFormat::of)
-        .collect();
     let mut render = |diagnostics: &mut dyn Write,
                       queries: &[FastaRecord],
                       results: &mut Vec<BatchResults>,
@@ -1346,13 +1333,8 @@ fn write_run(
             None => report::reported_hsps(results, search_options.gapped),
         };
         // The run's hit list numbers the queries of the run, and a database's sequences in the
-        // order that it first names them. A pair whose sequence the scope finds as a query of the
-        // batch has that query's id and length in the tables (`ReportedSubjects::seen_of`), and
-        // so in the caller's records (`FormatObserver::found_subjects`).
+        // order that it first names them.
         if wants_hits {
-            let finds = reported
-                .as_ref()
-                .is_some_and(ReportedSubjects::finds_queries);
             // The values of the batch's subjects, by the batch's queries and ranks; numbered as
             // the run's hit list below.
             let scores = run_scores.is_some().then(|| {
@@ -1395,15 +1377,6 @@ fn write_run(
                         }
                     };
                     hit.hit.s_idx = u32::try_from(place)?;
-                    if let Some(bioseq) = finds.then(|| reported.seen_of(q_idx, rank)).flatten() {
-                        let pair = (hit.hit.q_idx, hit.hit.s_idx);
-                        if run_found
-                            .last()
-                            .is_none_or(|last: &FoundSubject| last.pair != pair)
-                        {
-                            run_found.push(FoundSubject::of_bioseq(pair, bioseq));
-                        }
-                    }
                 }
                 run_hits.push(hit);
             }
@@ -1482,12 +1455,9 @@ fn write_run(
     if let Some(formats) = epilog_formats {
         formats.end();
     }
-    run_found.sort_by_key(|subject| subject.pair);
-    run_found.dedup_by_key(|subject| subject.pair);
     Ok(RunHits {
         hits: run_hits,
         subjects: run_subjects,
-        found: run_found,
         scores: run_scores,
     })
 }

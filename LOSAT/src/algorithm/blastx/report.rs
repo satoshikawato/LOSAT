@@ -356,20 +356,6 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
-    /// The Seq-align id of subject `index` (`subjects`, the records of the report's subjects): a
-    /// `-subject` record's (`FastaRecord::seq_id`), a reported database sequence's
-    /// (`query_anchored::database_seq_id`).
-    pub(crate) fn seq_id<'r>(
-        &self,
-        index: usize,
-        subjects: &'r [FastaRecord],
-    ) -> crate::report::seqid::SeqId<'r>
-    where
-        'a: 'r,
-    {
-        self.seqalign_subjects().seq_id(index, subjects)
-    }
-
     /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`).
     pub(crate) fn seqalign_subjects(&self) -> super::seqalign::SeqalignSubjects<'a> {
         match *self {
@@ -704,15 +690,6 @@ pub(super) fn sort_lists(batches: &mut [BatchResults], loc: SubjectLoc) {
     }
 }
 
-/// The reports of the formats `formats` of a database search (the command line's one, every
-/// format of a library call) as line RG item X7 sorts them (`report::query_bioseq::FoundWriters`;
-/// RPSTBLASTN's driver is BLASTX's).
-pub(super) fn found_writers(
-    formats: &[FoundFormat],
-) -> crate::report::query_bioseq::FoundWriters<'static> {
-    found_writers_of(formats, false)
-}
-
 /// What line RG item X7 reads of one format of a run to sort its report (`found_writers_of`):
 /// copied out of the format's options, so that a run's later changes to them (the database's
 /// masking, RPSTBLASTN's search) find no borrow.
@@ -814,7 +791,7 @@ pub(super) fn stopped_subject(
         ShownSubjects::Database { reported, .. } => {
             crate::report::tabular::StoppedSubject::database(
                 reported.oid(oid),
-                reported.loads().thrown(oid),
+                None,
                 reported.parsed_subject(oid),
                 lineless,
             )
@@ -1139,20 +1116,12 @@ fn write_pairwise(
     let view = options
         .pairwise_view()
         .expect("a pairwise report is outfmt 0 to 4");
-    // The records that the pairwise report (outfmt 0) and the query-anchored formats (outfmt 1
-    // to 4) write in the places of the reported sequences whose Bioseq NCBI's scope finds as a
-    // query (line RG item X7-3, `found_records`).
-    let found_list = found_records(shown, hits, options.show_gis);
-    let found = crate::report::pairwise::FoundRecords::new(&found_list);
     // Before any byte of the batch's report (the prolog and the earlier batches, which come
     // before, are NCBI's own prefix), the refusals of what the description lines show
     // (`common::database::refuse_described_lines`, line RG-KB item 12 review 1; of the `-subject`
-    // records whose ids `-parse_deflines` read, `refuse_described_records`, review 2) and those of
-    // the description lines of outfmt 0 to 4 (line RG T3c, item X7-1): a reported database
-    // sequence whose display id NCBI's scope finds as a query of its batch
-    // (`common::database::refuse_display_ids_of_queries`, as BLASTN's and TBLASTN's): NCBI
-    // shows the query's title there. The Seq-align ids are checked per batch
-    // (`report::query_bioseq::check`, `native::reported_batch`).
+    // records whose ids `-parse_deflines` read, `refuse_described_records`, review 2). A title is
+    // the reported sequence's own, whatever query NCBI's scope finds by its display id
+    // (`ParsedSubject::into_own`).
     if !records_parsed.is_empty() {
         crate::algorithm::common::database::refuse_described_records(
             queries.len(),
@@ -1178,7 +1147,7 @@ fn write_pairwise(
         )?;
     }
     if let ShownSubjects::Database { reported, .. } = shown {
-        let (parsed, finds) = (reported.parsed(), reported.reported_finds());
+        let parsed = reported.parsed();
         let described = |q_idx: usize| {
             Ok(crate::report::pairwise::blastp_described_subjects(
                 (view.report_sort(options.report_sort()), false),
@@ -1200,52 +1169,9 @@ fn write_pairwise(
             },
             described,
             parsed,
-            |rank| reported.loads().load(rank as usize),
+            |_| crate::report::db_subject::HitLoad::default(),
             |rank| reported.oid(rank as usize),
             PROTEIN_SUBJECTS,
-            options.program().refusal,
-        )?;
-        let mut reported_ranks: Vec<Vec<u32>> = vec![Vec::new(); queries.len()];
-        for hit in hits {
-            let ranks = &mut reported_ranks[hit.hit.q_idx as usize];
-            if !ranks.contains(&hit.hit.s_idx) {
-                ranks.push(hit.hit.s_idx);
-            }
-        }
-        let ids: Vec<&str> = queries
-            .iter()
-            .map(|query| query.internal_id.as_str())
-            .collect();
-        let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_local_ids(
-            &ids,
-            batches
-                .iter()
-                .map(|batch| batch.query_ordinal..batch.query_ordinal + batch.queries.len())
-                .collect(),
-        );
-        crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
-            0..queries.len(),
-            |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
-            |q_idx| {
-                // The pairwise report writes the found query's record or title in a subject's
-                // place (`found`, line RG item X7-3), checked here as a shown title
-                // (`check_shown_parsed_subject`, as BLASTP's): no taxid of its own is fetched
-                // (a query's record, or the subject's, whose heading `check_pairwise_parsed`
-                // checked with the database's taxonomy); a sequence whose record is a holder's
-                // stays refused (`ReportedFinds::holds_other`, line DBID hr2dl D-6, as every
-                // program's).
-                crate::algorithm::common::database::pairwise_unshown_ranks(
-                    described(q_idx)?,
-                    |rank| finds.holds_other(rank as usize),
-                    |rank| found.record(q_idx, rank).map(|record| &**record),
-                    (PROTEIN_SUBJECTS, false),
-                    |rank| reported.oid(rank as usize),
-                    options.program().refusal,
-                )
-            },
-            parsed,
-            |rank| reported.oid(rank as usize),
-            (query_scopes, &scopes),
             options.program().refusal,
         )?;
     }
@@ -1266,13 +1192,7 @@ fn write_pairwise(
         }),
         ..PairwiseConfig::default()
     };
-    // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3c), made once;
-    // a reported sequence whose Bioseq NCBI's scope finds as a query reads that query's
-    // (`found`, `ReportedFinds`, line RG item X7-3).
-    let finds = match shown {
-        ShownSubjects::Database { reported, .. } => reported.reported_finds(),
-        ShownSubjects::Fasta { .. } => Default::default(),
-    };
+    // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3c), made once.
     let anchored = (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
         super::anchored::AnchoredSequences {
             queries,
@@ -1290,33 +1210,9 @@ fn write_pairwise(
             code: crate::algorithm::tblastx::report::DisplayCode::new(
                 &crate::utils::genetic_code::GeneticCode::from_id(options.query_gencode),
             ),
-            found: crate::report::pairwise::AnchoredFinds::new(queries.len(), found, finds, true),
         }
     });
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    // Before the report's first byte, a query whose own Bioseq NCBI's scope finds for a reported
-    // sequence that its section aligns (line RG item X7-3): its merge keeps that sequence's rows
-    // on the query's (`fPreserveRows`) and NCBI BLAST+ aborts on some
-    // (`pairwise::anchored_section_stop`, blast_formatter's too; one that throws first is written
-    // by the section, NCBI's prefix and then its exception). Asked only where the scope finds a
-    // reported sequence (`found`), so an ordinary run asks nothing.
-    if let (Some(sequences), ShownSubjects::Database { reported, .. }) = (anchored.as_ref(), shown)
-    {
-        sequences.found.refuse_aborts(
-            view,
-            options.report_sort(),
-            options.num_alignments as usize,
-            |_| crate::report::pairwise::SectionRows::Blastx,
-            (
-                hits,
-                SubjectTitles::Shared(reported.stored_titles()),
-                reported.parsed(),
-                Some(reported.loads()),
-            ),
-            |q_idx| queries[q_idx].seq_loc_believed(),
-            options.app.name(),
-        )?;
-    }
     // The queries' gapped K where a batch gives its own (`BatchResults::gapped_k`), in the
     // reports' order of the queries; the table's K elsewhere.
     let query_gapped_k: Option<Vec<f64>> = batches
@@ -1340,7 +1236,7 @@ fn write_pairwise(
             .for_report(report_index)
             .with_html_posts(html_posts.map(|posts| posts as &mut dyn Write))
             .with_title_decodes(shown.title_decodes());
-    // A subject set's subjects are all loaded.
+    // Every subject is loaded as itself.
     let every_loaded = crate::report::db_subject::HitLoads::default();
     write_blastx_pairwise_report(
         hits,
@@ -1363,7 +1259,7 @@ fn write_pairwise(
         database,
         records_parsed,
         &record_titles,
-        found,
+        Default::default(),
         query_gapped_k.as_deref(),
         probe,
         first_hsp,
@@ -1372,34 +1268,10 @@ fn write_pairwise(
             .map(|sequences| sequences as &dyn crate::report::query_anchored::ReportSequences),
         pool.and_then(crate::report::x_pairwise_par::pool),
         html_masks.as_deref(),
-        match shown {
-            ShownSubjects::Fasta { .. } => &every_loaded,
-            ShownSubjects::Database { reported, .. } => reported.loads(),
-        },
+        &every_loaded,
     )
     .map_err(|error| crate::report::pairwise::empty_rows_stop(error, options.app.name()))?;
     Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
-/// The records that the pairwise report (outfmt 0) writes in the places of the reported database
-/// sequences of `hits` (`report::pairwise::FoundRecords`, line RG item X7-3), by (query, subject
-/// index), ascending: those of the one owner, `report::pairwise::ReportedFinds::records`, of the
-/// pairs of `hits` (each by its query Bioseq's molecule). Empty for a subject set and where the
-/// scope finds and describes none, which costs one test.
-fn found_records(
-    shown: &ShownSubjects<'_>,
-    hits: &[crate::report::pairwise::PairwiseHit],
-    show_gis: bool,
-) -> Vec<crate::report::pairwise::FoundRecord> {
-    let ShownSubjects::Database { reported, .. } = shown else {
-        return Vec::new();
-    };
-    reported.reported_finds().records(
-        hits.iter().map(|hit| (hit.hit.q_idx, hit.hit.s_idx)),
-        show_gis,
-    )
 }
 
 /// The hits of the HSPs that the reports of `batches` show (`has_seqalign`), in the order of the
@@ -1436,37 +1308,13 @@ pub(super) fn pairwise_hits(
             };
             for list in lists {
                 let subject = &subjects[list.oid];
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
-                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:162-176
-                // A database sequence whose Bioseq NCBI's scope finds as a query of the batch by
-                // its Seq-align id (`ReportedSubjects::seen_of`, line RG item X7-3): its rows read
-                // that query's letters, nucleotides as they are in the protein row's place (`-`
-                // past their end), whose identities and positives the counts recount, and
-                // `Length=` that query's length (probe ix73 d3, `m.blastx.*.f0`).
-                let found = match shown {
-                    ShownSubjects::Database { reported, .. } => {
-                        reported.seen_of(absolute, list.oid)
-                    }
-                    ShownSubjects::Fasta { .. } => None,
-                };
-                let (subject_letters, subject_length) = match found {
-                    Some(found) => (found.letters(), found.length()),
-                    None => (&subject.sequence[..], subject.placement().length),
-                };
-                // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask
-                // that misses the query's row then goes through the subject's (`query_row_masks`).
-                let pair = !query_masks.is_empty()
-                    && crate::seqid::relation::row_matches(
-                        query.seq_id(),
-                        shown.seq_id(list.oid, subjects),
-                    );
                 for hsp in &list.hsps {
                     if !has_seqalign(hsp, options.gapped) {
                         continue;
                     }
                     let (a, counts) = counted_alignment(
                         hsp,
-                        (subject, subject_letters),
+                        (subject, &subject.sequence[..]),
                         query,
                         query_place,
                         &code,
@@ -1512,7 +1360,7 @@ pub(super) fn pairwise_hits(
                         subject_frame: None,
                         positives: Some(counts.positive),
                         gaps: Some(a.gaps),
-                        subject_length: Some(subject_length),
+                        subject_length: Some(subject.placement().length),
                         // A database sequence's description line is made from its stored
                         // title alone (`ReportedSubjects::descriptions`).
                         subject_title: match shown {
@@ -1547,7 +1395,7 @@ pub(super) fn pairwise_hits(
                     lower_row_masks(
                         hits.last_mut().expect("pushed hit"),
                         &query_masks,
-                        pair,
+                        false,
                         &mut row_masks,
                         html_masks.as_deref_mut(),
                     );
@@ -1569,22 +1417,14 @@ pub(super) fn pairwise_hits(
     // outfmt 0 and in the hits that LOSAT Web's `run_local` hands out, as the query rows do.
     // A `-subject_loc` subject can show runs of its record outside the interval
     // (`FastaRecord::archive_lowercase_runs`). `-db_soft_mask` and `-db_hard_mask`: the stored
-    // masks by NCBI's Seq-id (`ReportedSubjects::shown_db_masks`).
-    // A subject's mask goes through the query's row where their Seq-ids match (`RowPairs`).
-    let pairs = |hits: &[PairwiseHit]| {
-        crate::seqid::relation::RowPairs::of(
-            hits.iter().map(|hit| (hit.hit.q_idx, hit.hit.s_idx)),
-            |q_idx| queries[q_idx as usize].seq_id(),
-            |s_idx| shown.seq_id(s_idx as usize, subjects),
-        )
-    };
+    // masks (`ReportedSubjects::shown_db_masks`).
+    // A mask lies on the rows of its own sequence alone, whatever ids the two have
+    // (`PD-LOSAT-NCBI-DEFECTS`).
     if let Some(masks) = db_subject_masks(shown, &hits) {
-        let pairs = pairs(&hits);
-        super::x_soft_subject::x_set_subject_row_masks(&mut hits, &masks, &pairs, html_masks);
+        super::x_soft_subject::x_set_subject_row_masks(&mut hits, &masks, html_masks);
     } else if subjects.iter().any(FastaRecord::has_lowercase_runs) {
         let kept = super::x_soft_subject::x_subject_masks(&hits, subjects);
-        let pairs = pairs(&hits);
-        super::x_soft_subject::x_set_subject_row_masks(&mut hits, &kept, &pairs, html_masks);
+        super::x_soft_subject::x_set_subject_row_masks(&mut hits, &kept, html_masks);
     }
     Ok(hits)
 }

@@ -424,6 +424,36 @@ class LosatWordsTests(unittest.TestCase):
         # An output cut short is no output of its own.
         self.assertNotEqual(subprocess.run(command, input=b"5\nabc", capture_output=True, timeout=300).returncode, 0)
 
+class ShortBtdTest(unittest.TestCase):
+    def test_one_warning_stands_for_every_post_of_a_short_btd(self):
+        post = b"Error: [blastp] Error: Offset error at end of taxdb file.\n"
+        warning = (b"Warning: [blastp] The taxonomy database is damaged or its two files are of different releases: "
+                   b"x\n")
+        rule = losat_wording.without_short_btd
+        self.assertEqual(rule(b"a\n" + post + b"b\n" + post, warning + b"a\nb\n"), (b"a\nb\n", b"a\nb\n"))
+        # No warning, two, or one where NCBI posts nothing: as they are, which differ.
+        for ncbi, losat in [(post, b""), (post, warning * 2), (b"", warning), (b"a\n", b"a\n")]:
+            self.assertEqual(rule(ncbi, losat), (ncbi, losat))
+
+    def test_one_archived_warning_stands_for_every_archived_post_of_a_short_btd(self):
+        def archive(*messages):
+            entries = b",\n".join(b'    {\n      code 2,\n      message "' + text + b'"\n    }' for text in messages)
+            return b"  results {\n  }" + (b",\n  messages {\n" + entries + b"\n  }" if messages else b"") + b"\n}\n"
+
+        post = b"Error: [psiblast] Error: Offset error at end of taxdb file."
+        # The writer breaks a long text over lines.
+        warning = (b"Warning: [psiblast] The taxonomy database is damaged or its two files \nare of different releases: "
+                   b"\nx")
+        rule = losat_wording.without_short_btd
+        self.assertEqual(rule(archive(post) + archive(b"a", post), archive(warning) + archive(b"a")),
+                         (archive() + archive(b"a"),) * 2)
+        self.assertEqual(rule(post + b"\n" + archive(post, b"a"), warning.replace(b"\n", b"") + b"\n" + archive(b"a", warning)),
+                         (archive(b"a"),) * 2)
+        # The rest of the archive is compared; no archived warning, two, or one where NCBI archives nothing: as they are.
+        self.assertEqual(rule(archive(post), archive(warning) + b"x"), (archive(), archive() + b"x"))
+        for ncbi, losat in [(archive(post), archive()), (archive(post), archive(warning) * 2), (archive(), archive(warning))]:
+            self.assertEqual(rule(ncbi, losat), (ncbi, losat))
+
 
 class OwnIdTests(unittest.TestCase):
     """The judge of the `ncbi-own` rows (ncbi_own.py); `own-proof` runs it against NCBI's frozen bytes."""

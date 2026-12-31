@@ -34,6 +34,7 @@ export class NodeEngine implements EngineGateway {
   describe: EngineGateway['describe'] = (program) => this.control.describe(program);
   start: EngineGateway['start'] = (argv) => this.control.start(argv);
   validate: EngineGateway['validate'] = (argv, registry, strategy) => this.control.validate(argv, registry, strategy);
+  strategyInputs: EngineGateway['strategyInputs'] = (argv, strategy) => this.control.strategyInputs(argv, strategy);
 
   describeTool: ToolControl['describeTool'] = (tool) => this.control.describeTool(tool);
 
@@ -129,8 +130,8 @@ export function engineSession(bytes: Uint8Array, openForCheck?: () => Promise<Re
     return run;
   }
 
-  /** The HSPs of a run in its results' order, as the results screen gives them to the files. */
-  async function sources(runId: string) {
+  /** The results of a run, opened. */
+  async function opened(runId: string): Promise<ResultsBrowser> {
     const results = new ResultsBrowser({
       data,
       describe: (program) => engine.describe(program),
@@ -139,9 +140,15 @@ export function engineSession(bytes: Uint8Array, openForCheck?: () => Promise<Re
     });
     await results.open(runId);
     if (results.state.get().phase !== 'ready') throw new Error(`run ${runId} did not open: ${results.state.get().message}`);
+    return results;
+  }
+
+  /** The HSPs of a run in its results' order, as the results screen gives them to the files. */
+  async function sources(runId: string) {
+    const results = await opened(runId);
     const hits = await data.readHits(runId);
     return results.hitSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
   }
 
-  return { engine, data, coordinator, files, saved, search, sources };
+  return { engine, data, coordinator, files, saved, search, opened, sources };
 }

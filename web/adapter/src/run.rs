@@ -318,6 +318,38 @@ pub fn parse_imported(words: &[&str]) -> Result<(Program, Commands, Option<Suppl
     }
 }
 
+/// The import of the search strategy file that `words` name, for the host's question about that file
+/// before the run (`imported::emit_inputs`). An import that fails gives the text of `validate`. An
+/// argv that reaches no import says so in LOSAT's own words, because the host shows the message
+/// beside the file, and the help or the reader's refusal alone reads there as an error of the file:
+/// an argv that prints a text in place of a search, one that the reader (or the adapter's rule of
+/// `-out`) refuses, whose message follows, and one without `-import_search_strategy`.
+pub fn strategy_import(words: &[&str]) -> Result<Supplied, String> {
+    use losat::web_adapter::Preparsed;
+    let prints = |text: &str| {
+        Err(format!(
+            "the command line prints its {text} in place of a search: no search strategy file is read"
+        ))
+    };
+    // A name that is no program is refused below, before the word of a version counts (`start_json`).
+    if Program::parse(words.first().copied().unwrap_or("")).is_ok() {
+        if let Preparsed::Version(_) = losat::web_adapter::preparse(&words[1..]) {
+            return prints("version");
+        }
+    }
+    match parse_printing(words, None) {
+        Ok(Parsed::Command(_, _, Some(supplied))) => Ok(supplied),
+        Ok(Parsed::Command(_, _, None)) => {
+            Err("the argv has no -import_search_strategy".to_string())
+        }
+        Ok(Parsed::Prints(_)) => prints("help"),
+        Ok(Parsed::ImportFailed(failure)) => Err(failure_text(&failure)),
+        Err(error) => Err(format!(
+            "the command line is refused before its search strategy file is read:\n{error}"
+        )),
+    }
+}
+
 /// The failure of the import of the search strategy file that `words` name, if it fails
 /// (`Parsed::ImportFailed`): the run of `words` ends at the start of its run, before it reads any
 /// input.
@@ -501,7 +533,7 @@ pub fn record_files(words: &[&str]) -> losat::web_adapter::RecordFiles {
 
 /// Makes the process's environment the one that the host gives at this call (WASI's
 /// `environ_get`), at the start of each call that takes an argv (`call_argv` in `lib.rs`: the
-/// `start`, `validate`, `register_inputs`, `run` and `tool` of a run): the host may change `TZ` and
+/// `start`, `validate`, `register_inputs`, `strategy`, `run` and `tool`): the host may change `TZ` and
 /// `BLASTDB` between runs, and a run reads them at its start, as a command line started then
 /// reads its environment (docs/web/abi_v2.md §3; line NP WW4b1 R2, finding 5, 2026-11-28; every
 /// call of the run, line WQA D35, 2026-11-30, so that `validate` finds the files along the run's
@@ -597,7 +629,7 @@ pub fn enter_run_directory() {
 /// The database of the arguments `command` (`-db NAME`), which the run opens by name as the command
 /// line opens it, from the files of the run's working directory that the host gives the engine
 /// (docs/web/abi_v2.md §3, §4; line WQA D12a, 2026-11-20). `None` for a search of `-subject`.
-fn database_of(command: &Commands) -> Option<&std::ffi::OsStr> {
+pub fn database_of(command: &Commands) -> Option<&std::ffi::OsStr> {
     match command {
         Commands::Blastp(args) => args.db.as_deref(),
         Commands::Psiblast(args) => args.db.as_deref(),

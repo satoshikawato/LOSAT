@@ -1,6 +1,6 @@
 // Run records (plan §5.2). A RunSnapshot is fixed when a job is queued and never
 // changes; what actually happened is appended to the RunRecord.
-import { recordKeyAt, type CountsFile, type CountsUse, type FastaReader, type MessagePlace, type PrintedKind, type ProgramId, type RecordKey, type RecordKeys, type RunFile, type SequenceKind, type ShownIds } from 'losat/domain';
+import { recordKeyAt, type CountsFile, type CountsUse, type FastaReader, type InputRole, type MessagePlace, type PrintedKind, type ProgramId, type RecordKey, type RecordKeys, type RunFile, type SequenceKind, type ShownIds } from 'losat/domain';
 import type { CountsOrigin } from './counts';
 import type { DatabaseFileMark, FileMark } from './run-file';
 import type { ToolId, ToolStage } from './tools';
@@ -48,6 +48,11 @@ export interface InputSnapshot {
   /** Lower-case hex SHA-256 of `bytes`. */
   readonly sha256: string;
   /**
+   * Of a run of a session file that gives it no sequences: `bytes` is empty, and this input of `sha256` had so many. `why`: the
+   * file has them, but this LOSAT Web reads other records in them than the run searched.
+   */
+  readonly notHeld?: { readonly size: number; readonly why?: string };
+  /**
    * Dataset revisions whose included records made up `bytes`, in order: ids only (the engine's
    * retained-subject key). The data layer may have dropped them since (SURVEY #15); `bytes` and
    * `records` are the run's input.
@@ -78,7 +83,9 @@ export interface InputSnapshot {
  * that the run's engine reads under its name. It lives in the working session only, as the
  * run does (the file of a taxonomy ID is kept by the browser, and the run reads it from there).
  */
-export interface CountsSnapshot extends CountsFile {
+export interface CountsSnapshot extends Omit<CountsFile, 'file'> {
+  /** Absent in a run of a session file, which only names it. */
+  readonly file?: Blob;
   /**
    * Lower-case hex SHA-256 of the ends of the file (`countsEnds`) at "Run LOSAT". Until the run has completed only this tells the
    * file from one that changed on the disk: Firefox keeps the old size and time of such a file.
@@ -143,11 +150,31 @@ export interface DatabaseSnapshot {
   readonly filterFiles?: readonly OptionFileSnapshot[];
   /** The number of the makeblastdb run that made the database, when it came from one ("Use as Database (-db)", `Make database`). */
   readonly madeBy?: number;
+  /** In a run of a session file, which only names the database: its files are not in this session. */
+  readonly notHeld?: true;
 }
 
 /** Metadata of a file-based query (`-in_pssm` or `-in_msa`) fixed when a run is queued. */
 export interface QueryFileSnapshot extends FileMark {
   readonly flag: '-in_pssm' | '-in_msa';
+}
+
+/**
+ * What the search strategy file of a search supplies (`EngineGateway.strategyInputs`): its program, which searches and reads the
+ * inputs in place of the run's (a BLASTX file in a TBLASTX form), and the inputs of `query`, `subject` or `database` that the argv
+ * does not name.
+ */
+export interface SuppliedInputs {
+  /** None where the form gave both. */
+  readonly roles: readonly InputRole[];
+  readonly program: ProgramId;
+  /** The letters of each query that are searched, where the file stores a range and supplies the query. */
+  readonly queryRange?: { readonly from: number; readonly to: number | undefined };
+}
+
+/** Whether the search strategy file of a run supplied its input of `role`. */
+export function isSupplied({ supplied }: Pick<RunSnapshot, 'supplied'>, role: InputRole): boolean {
+  return supplied?.roles.includes(role) === true;
 }
 
 export interface RunSnapshot {
@@ -185,6 +212,8 @@ export interface RunSnapshot {
   readonly conffile?: NamedFileSnapshot;
   /** The search strategy file of the argv's `-import_search_strategy`, when one was chosen: the search's options, and its task, are the file's. */
   readonly strategy?: NamedFileSnapshot;
+  /** What this file supplied; absent in a run whose file the page had not read (of a session file of an earlier version). */
+  readonly supplied?: SuppliedInputs;
   /** The argv has `-dryrun` (the engine's start says so): the run reads the arguments and the settings and searches nothing. */
   readonly dryRun?: true;
   /**
@@ -287,6 +316,17 @@ export interface RunRecord {
 export function searchedProgram(run: { readonly snapshot: RunSnapshot; readonly record: RunRecord }): ProgramId | undefined {
   return run.snapshot.strategy === undefined || run.snapshot.prints !== undefined ? run.snapshot.program : run.record.program;
 }
+
+/** The bytes of an input that a run read, also where a session file only names it. */
+export const inputSize = ({ bytes, notHeld }: Pick<InputSnapshot, 'bytes' | 'notHeld'>): number => notHeld?.size ?? bytes.length;
+
+/** What a run of a session file is without, as the end of a sentence that says what cannot be had for it. */
+export const notInSessionFile = (number: number, what: string): string => `run ${number} was opened from a session file, which does not have ${what}`;
+/** Why run `number` has no sequences of an input (`notHeld`). */
+export const noSequences = (number: number, role: 'query' | 'subject', { why }: NonNullable<InputSnapshot['notHeld']>): string =>
+  why === undefined
+    ? notInSessionFile(number, `the sequences of its ${role}`)
+    : `run ${number} was opened from a session file, and this LOSAT Web does not read the sequences of its ${role} as the run did: ${why}`;
 
 /**
  * The records that a run actually searched for `role`: the engine's own reading when an assembled

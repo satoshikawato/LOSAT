@@ -53,9 +53,10 @@ impl Column {
         self.0.name()
     }
 
-    /// Whether every [`HspRecord`] holds the value, as a field or as a method
-    /// ([`HspRecord::percent_identity`], [`HspRecord::percent_positives`]). The other columns
-    /// come from [`ColumnValues`].
+    /// Whether every [`HspRecord`](super::HspRecord) holds the value, as a field or as a method
+    /// ([`percent_identity`](super::HspRecord::percent_identity),
+    /// [`percent_positives`](super::HspRecord::percent_positives)). The other columns come from
+    /// [`ColumnValues`].
     pub fn in_record(self) -> bool {
         matches!(
             self.0,

@@ -37,7 +37,7 @@ fn lines_are_saved_when_complete() {
             (WARNING, b"FASTA-Reader: y".to_vec()),
         ]
     );
-    assert!(log.saved().is_empty());
+    assert!(log.is_empty());
 }
 
 // The later formats' lines of a query (`Posts::later`) are not the diagnostics': they are

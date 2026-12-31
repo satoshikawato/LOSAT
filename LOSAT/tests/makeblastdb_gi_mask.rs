@@ -514,7 +514,7 @@ fn readers_read_the_gi_masks_of_a_single_volume_database() {
         std::fs::copy(inputs.join(name), tmp.join(name)).unwrap();
     }
     let build = losat(
-        &tmp.0,
+        &tmp,
         "makeblastdb -in nucl.fa -dbtype nucl -parse_seqids -out db -title t \
          -mask_data dust_nucl.asnb -gi_mask -gi_mask_name gm1",
     );

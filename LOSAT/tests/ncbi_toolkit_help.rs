@@ -13,29 +13,17 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-use crate::support::temp::empty_home;
-use crate::support::{crate_dir, scratch};
+use crate::support::{bare, crate_dir, scratch};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 /// `losat <program> <words>` in `dir` with an environment of NCBI's probes (`env -i PATH HOME`).
 fn run_in(dir: &Path, program: &str, words: &[&str]) -> Output {
-    let mut command = Command::new(BIN);
-    command.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut command, "/nonexistent");
-    command
-        .env("BLAST_USAGE_REPORT", "false")
-        .current_dir(dir)
-        .arg(program)
-        .args(words)
-        .stdin(std::process::Stdio::null());
-    // The `--all-features` build's BLASTX diagnostic probe needs its log (as in CI).
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        command.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
-    command.output().unwrap()
+    let mut command = bare(BIN, dir);
+    command.env("BLAST_USAGE_REPORT", "false");
+    command.arg(program).args(words).output().unwrap()
 }
 
 /// The programs and an option of each that takes a value.

@@ -293,7 +293,7 @@ fn starts_with_date_text(data: &[u8]) -> bool {
 /// field of an index file (`index_date`) and every date text (`starts_with_date_text`); in a
 /// metadata file (`.njs`, `.pjs`) `bytes-total` counts the index files it lists without their
 /// date fields, whose length changes with the date; in a binary seqid list (`.bsl`) its date
-/// (`temp_support::undated_seqid_list`) (`make_fixtures.py`'s `undated`).
+/// (`temp::undated_seqid_list`) (`make_fixtures.py`'s `undated`).
 fn undated(d: &Path, path: &[u8], data: &[u8]) -> Vec<u8> {
     let mut data = data.to_vec();
     if path.ends_with(b".bsl") {

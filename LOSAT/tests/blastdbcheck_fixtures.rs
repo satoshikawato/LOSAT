@@ -26,7 +26,7 @@ use crate::library_examples::example_binary;
 
 use crate::support::dbfiles::{digest_row, table_lines, text, with_run, words};
 use crate::support::temp::empty_home;
-use crate::support::{clean, copy_tree, fixture, scratch, TempPath, TestDir};
+use crate::support::{clean, copy_tree, fixture, scratch, TestDir};
 
 mod thread_freeze_support;
 
@@ -479,11 +479,10 @@ const XMLHELP_REFUSAL: &[u8] = b"Error: the option -xmlhelp runs on the command 
 
 /// The rows whose run by `binary` differs from NCBI's, but for those that the clock seeds
 /// (`seed`), which no run of a process repeats (`library`: the example, which ends every failure
-/// with exit status 1), and their directories, which stay when the test then fails.
-fn rows_that_differ(binary: &Path, library: bool) -> (Vec<String>, Vec<TempPath>) {
+/// with exit status 1).
+fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
     let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
-    let mut kept = Vec::new();
     for row in rows() {
         if row.seed != "-" {
             continue;
@@ -503,7 +502,8 @@ fn rows_that_differ(binary: &Path, library: bool) -> (Vec<String>, Vec<TempPath>
                     got.3
                 );
                 differ.push(name);
-                kept.push(dir);
+                // The directory of a row that differs stays to be looked at.
+                std::mem::forget(dir);
             }
             continue;
         }
@@ -533,15 +533,16 @@ fn rows_that_differ(binary: &Path, library: bool) -> (Vec<String>, Vec<TempPath>
                 want.3,
             );
             differ.push(name);
-            kept.push(dir);
+            // The directory of a row that differs stays to be looked at.
+            std::mem::forget(dir);
         }
     }
-    (differ, kept)
+    differ
 }
 
 #[test]
 fn blastdbcheck_gives_ncbis_bytes() {
-    let (differ, _kept) = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
+    let differ = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
     assert!(
         differ.is_empty(),
         "rows that differ from expected: {differ:?}"
@@ -550,7 +551,7 @@ fn blastdbcheck_gives_ncbis_bytes() {
 
 #[test]
 fn blastdbcheck_through_the_library_gives_the_command_line_s_bytes() {
-    let (differ, _kept) = rows_that_differ(&example_binary("library_command_line"), true);
+    let differ = rows_that_differ(&example_binary("library_command_line"), true);
     assert!(
         differ.is_empty(),
         "rows that differ through the library: {differ:?}"

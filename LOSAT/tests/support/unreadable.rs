@@ -1,5 +1,6 @@
 //! Directories that a run cannot read or remove, for the tests of failed removals and renames.
 
+use std::ffi::OsStr;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -35,6 +36,12 @@ impl std::ops::Deref for RestoredDir {
 
     fn deref(&self) -> &Path {
         &self.0
+    }
+}
+
+impl AsRef<OsStr> for RestoredDir {
+    fn as_ref(&self) -> &OsStr {
+        self.0.as_ref()
     }
 }
 

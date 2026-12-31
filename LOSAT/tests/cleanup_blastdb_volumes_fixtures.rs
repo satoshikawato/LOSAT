@@ -250,7 +250,7 @@ fn canonicalize_stdout(
 fn cleanup_blastdb_volumes_matches_frozen_ncbi_oracle() {
     let mut differ = Vec::new();
     for case in cases() {
-        let dir = TestDir::new(&case.name);
+        let dir = TestDir::new(&format!("cleanup-blastdb-volumes-{}", case.name));
         copy_tree(&fixtures().join("in"), &dir.join("in"));
         let run_str = dir.to_string_lossy().into_owned();
         // Expand `<RUN>` in config fixture files.
@@ -346,7 +346,7 @@ fn cleanup_blastdb_volumes_matches_frozen_ncbi_oracle() {
 // name and version (the Owner 2026-12-10 「Q-VERLINE=A」).
 #[test]
 fn version_prints_ncbis_line_and_losats_version() {
-    let dir = scratch("version");
+    let dir = scratch("cleanup-blastdb-volumes-version");
     let expected = format!(
         "cleanup-blastdb-volumes.py 1.0{}\n",
         losat::wording::VERSION_LINE_SUFFIX
@@ -394,7 +394,7 @@ fn version_prints_ncbis_line_and_losats_version() {
 #[cfg(unix)]
 #[test]
 fn broken_symlinks_in_orphan_volume_are_removed() {
-    let dir = scratch("symlinks");
+    let dir = scratch("cleanup-blastdb-volumes-symlinks");
     fs::write(dir.join("db.pal"), b"DBLIST db.00\n").unwrap();
     fs::write(dir.join("db.00.pin"), b"x").unwrap();
     fs::write(dir.join("db.01.pin"), b"x").unwrap();
@@ -428,7 +428,7 @@ fn non_utf8_directory_path_and_volume_sort_match_python() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    let dir = scratch("nonutf8");
+    let dir = scratch("cleanup-blastdb-volumes-nonutf8");
     let sub = dir.join(OsString::from_vec(b"dir_\xff".to_vec()));
     fs::create_dir_all(&sub).unwrap();
     fs::write(sub.join("mydb.pal"), b"DBLIST mydb.00\n").unwrap();
@@ -459,7 +459,7 @@ fn non_utf8_directory_path_and_volume_sort_match_python() {
 #[cfg(target_os = "linux")]
 #[test]
 fn closed_pipe_and_dev_full_match_python_buffering() {
-    let dir_small = scratch("full-small");
+    let dir_small = scratch("cleanup-blastdb-volumes-full-small");
     fs::write(dir_small.join("db.pal"), b"DBLIST db.01\n").unwrap();
     for name in [
         "db.01.pin",
@@ -489,7 +489,7 @@ fn closed_pipe_and_dev_full_match_python_buffering() {
     assert_eq!(fs::read_dir(&dir_small).unwrap().count(), 2);
 
     // `-h` and `-version` to `/dev/full` fail on exit flush with exit 120.
-    let dir_hv = scratch("full-hv");
+    let dir_hv = scratch("cleanup-blastdb-volumes-full-hv");
     for flag in ["-h", "-version"] {
         let dev_full = fs::OpenOptions::new()
             .write(true)
@@ -509,7 +509,7 @@ fn closed_pipe_and_dev_full_match_python_buffering() {
     }
 
     // Output exceeding 8 KiB stops mid-run at exact 8192-byte flush boundary (410th of 600 files).
-    let dir_large = scratch("full-large");
+    let dir_large = scratch("cleanup-blastdb-volumes-full-large");
     fs::write(dir_large.join("db.pal"), b"DBLIST db.0000\n").unwrap();
     fs::write(dir_large.join("db.0000.pin"), b"").unwrap();
     for v in 1..=200 {
@@ -537,7 +537,7 @@ fn closed_pipe_and_dev_full_match_python_buffering() {
 #[cfg(unix)]
 #[test]
 fn removed_cwd_fails_when_config_fallback_runs() {
-    let dir = scratch("removed-cwd");
+    let dir = scratch("cleanup-blastdb-volumes-removed-cwd");
     let gone = dir.join("gone");
     fs::create_dir_all(&gone).unwrap();
     let bin = env!("CARGO_BIN_EXE_losat");
@@ -564,7 +564,7 @@ fn removed_cwd_fails_when_config_fallback_runs() {
 fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_status() {
     let bin = env!("CARGO_BIN_EXE_losat");
     let make_db = |label: &str, nvol: usize| {
-        let dir = scratch(label);
+        let dir = scratch(&format!("cleanup-blastdb-volumes-{label}"));
         let pal_path = dir.join("db.pal");
         fs::write(pal_path, b"DBLIST db.00\n").unwrap();
         for v in 0..nvol {
@@ -647,7 +647,7 @@ fn stderr_escapes_non_utf8_and_non_printable_arguments_like_python() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    let dir = scratch("stderr-escape");
+    let dir = scratch("cleanup-blastdb-volumes-stderr-escape");
 
     let out = base_command(&dir, &dir)
         .arg("-db")
@@ -679,7 +679,7 @@ fn stderr_escapes_non_utf8_and_non_printable_arguments_like_python() {
 #[cfg(unix)]
 #[test]
 fn standard_descriptors_read_only_or_closed_match_python() {
-    let dir = scratch("closed-fds");
+    let dir = scratch("cleanup-blastdb-volumes-closed-fds");
     let missing: &[&str] = &["-db", "nodb", "-dbtype", "prot"];
     // Standard error open only for reading: each of its writes fails (`EBADF`), and the failed
     // last flush makes the status 120.
@@ -750,7 +750,7 @@ fn standard_descriptors_read_only_or_closed_match_python() {
 #[cfg(unix)]
 #[test]
 fn a_standard_descriptor_that_is_a_directory_stops_the_run_before_it_removes_anything() {
-    let dir = scratch("directory-fds");
+    let dir = scratch("cleanup-blastdb-volumes-directory-fds");
     fs::write(dir.join("db.pal"), b"DBLIST db.00\n").unwrap();
     fs::write(dir.join("db.00.pin"), b"x").unwrap();
     fs::write(dir.join("db.01.pin"), b"x").unwrap();
@@ -853,8 +853,9 @@ fn file_size_limit_with_the_default_signal_action_matches_python() {
             files.contains('o'),
             files.contains('e'),
         );
-        let root = scratch(&format!("fsize-{row}"));
+        let root = scratch(&format!("cleanup-blastdb-volumes-fsize-{row}"));
         let dir = root.join("d");
+        fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("d.pal"), b"DBLIST d.k\n").unwrap();
         fs::write(dir.join("d.k.pin"), b"").unwrap();
         for v in 1..=orphans {

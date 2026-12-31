@@ -21,10 +21,9 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
-use crate::support::temp::empty_home;
-use crate::support::{fixture, scratch, test_file};
+use crate::support::{bare, fixture, scratch, test_file};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -92,19 +91,8 @@ fn frozen_ncbi(program: &str, extension: &str) -> Vec<u8> {
 
 /// `losat <program> <words>` in `dir`, in an environment of NCBI's probes (`env -i PATH HOME`).
 fn run_in(dir: &Path, case: &Case) -> Output {
-    let mut command = Command::new(BIN);
-    command.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut command, "/nonexistent");
-    command
-        .current_dir(dir)
-        .arg(&case.program)
-        .args(&case.words)
-        .stdin(Stdio::null());
-    // The `--all-features` build's BLASTX diagnostic probe needs its log (as in CI); no case
-    // searches.
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        command.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
+    let mut command = bare(BIN, dir);
+    command.arg(&case.program).args(&case.words);
     command.output().unwrap()
 }
 

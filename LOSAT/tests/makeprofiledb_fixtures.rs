@@ -22,7 +22,8 @@ use crate::ncbi_windows_paths::text_file_as_on_linux_or_marked;
 #[cfg(target_os = "linux")]
 use crate::support::dbfiles::file_bytes;
 use crate::support::dbfiles::{
-    self, digest_row, in_dir, named_runs, names_with, undated_alias_file, undated_digest_row, words,
+    self, digest_row, in_dir, named_runs, names_with, text, undated_alias_file, undated_digest_row,
+    words,
 };
 use crate::support::temp::{registry_value, SYSTEM_WIDE_REGISTRY};
 use crate::support::{clean, copy_tree, fixture, losat, scratch, test_file, TempPath};
@@ -237,7 +238,7 @@ fn expected(name: &str) -> Run {
 #[test]
 fn makeprofiledb_s_lmdb_files_record_the_host_s_page_size() {
     let (_, words) = cases().into_iter().find(|(name, _)| name == "O00").unwrap();
-    let dir = scratch("pages");
+    let dir = scratch("makeprofiledb-pages");
     let (_, _, status, _) = run(&dir, &words);
     assert_eq!(status, 0);
     for file in ["db.pdb", "db.ptf"] {
@@ -259,19 +260,13 @@ fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
         if cfg!(windows) && name == "D36" {
             continue;
         }
-        let dir = scratch(&format!("{tag}-{name}"));
+        let dir = scratch(&format!("makeprofiledb-{tag}-{name}"));
         let got = run_by(binary, &dir, &words);
         let mut want = expected(&name);
         if library {
             want.2 = i32::from(want.2 != 0);
         }
         if got != want {
-            let text = |bytes: &[u8]| {
-                String::from_utf8_lossy(bytes)
-                    .chars()
-                    .take(800)
-                    .collect::<String>()
-            };
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\
                  LOSAT stderr: {:?}\nNCBI stderr:  {:?}\nLOSAT files:\n{}NCBI files:\n{}",
@@ -337,7 +332,7 @@ fn makeprofiledb_refuses_nucleotide_data_shorter_than_its_length() {
              their ncbi4na form",
         ),
     ] {
-        let dir = scratch(list);
+        let dir = scratch(&format!("makeprofiledb-{list}"));
         let words = words(&format!("-in in/l_{list}.lst -out db"));
         let (out, err, status, _) = run(&dir, &words);
         assert_eq!(
@@ -382,7 +377,7 @@ fn makeprofiledb_refuses_a_query_where_ncbi_has_no_result() {
              by LOSAT's MAKEPROFILEDB\n",
         ),
     ] {
-        let dir = scratch(list);
+        let dir = scratch(&format!("makeprofiledb-{list}"));
         let words = words(&format!("-in in/l_{list}.lst -out db"));
         let (out, got, status, _) = run(&dir, &words);
         assert_eq!(
@@ -504,7 +499,7 @@ fn makeprofiledb_refuses_binary_and_iupacna_high_byte_defects() {
         ("QR15_v4", "QR15", "-blastdb_version 4", qr15_close_abort),
     ];
     for (tag, list, extra, expected_err) in cases {
-        let dir = scratch(tag);
+        let dir = scratch(&format!("makeprofiledb-{tag}"));
         let argstr = if extra.is_empty() {
             format!("-in in/l_{list}.lst -out db")
         } else {
@@ -571,7 +566,7 @@ fn makeprofiledb_binary_handles_non_utf8_paths() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let dir = scratch("bin-nonutf8");
+    let dir = scratch("makeprofiledb-bin-nonutf8");
     fs::create_dir_all(dir.join("in")).unwrap();
     let smp_bytes = fs::read(fixtures().join("in/nv01.smp.bin")).unwrap();
     let bad_name = OsStr::from_bytes(b"bad_\xff_name.smp.bin");
@@ -698,7 +693,7 @@ fn makeprofiledb_refuses_delta_ub_and_cobalt() {
         ),
     ];
     for (tag, argstr, expected_err) in cases {
-        let dir = scratch(tag);
+        let dir = scratch(&format!("makeprofiledb-{tag}"));
         let words = words(argstr);
         let (out, got, status, _) = run(&dir, &words);
         assert_eq!(
@@ -719,7 +714,7 @@ fn makeprofiledb_delta_handles_non_utf8_paths() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    let dir = scratch("delta-nonutf8");
+    let dir = scratch("makeprofiledb-delta-nonutf8");
     fs::create_dir_all(dir.join("in")).unwrap();
     let smp_bytes = fs::read(fixtures().join("in/c1.smp")).unwrap();
     let bad_name = OsStr::from_bytes(b"delta_\xff_name.smp");
@@ -796,7 +791,7 @@ fn run_makeprofiledb_in(dir: &Path, tmpdir: Option<&Path>, args: &[&str]) -> std
 }
 
 fn reset_fixture_dir(tag: &str) -> TempPath {
-    let dir = scratch(tag);
+    let dir = scratch(&format!("makeprofiledb-{tag}"));
     copy_tree(&fixtures().join("in"), &dir.join("in"));
     dir
 }
@@ -1044,7 +1039,7 @@ fn rpsblast_on_losat_databases_gives_ncbis_bytes() {
         ("D04", "D04", "qcdd.faa"),
     ] {
         let (_, words) = cases().into_iter().find(|(name, _)| name == case).unwrap();
-        let dir = scratch(&format!("rps-{row}"));
+        let dir = scratch(&format!("makeprofiledb-rps-{row}"));
         let (_, err, status, _) = run(&dir, &words);
         assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
         fs::copy(fixtures().join(format!("rps/{query}")), dir.join(query)).unwrap();
@@ -1079,7 +1074,7 @@ fn rpsblast_on_losat_databases_gives_ncbis_bytes() {
 #[test]
 fn rpsblast_reads_an_aux_that_is_a_directory_as_ncbis_stream_does() {
     let (_, words) = cases().into_iter().find(|(name, _)| name == "O00").unwrap();
-    let dir = scratch("rps-aux-dir");
+    let dir = scratch("makeprofiledb-rps-aux-dir");
     let (_, err, status, _) = run(&dir, &words);
     assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
     fs::copy(fixtures().join("rps/q3.faa"), dir.join("q3.faa")).unwrap();

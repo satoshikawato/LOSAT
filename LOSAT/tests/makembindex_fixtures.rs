@@ -25,7 +25,7 @@ use crate::ncbi_windows_paths::{
     alias_list_path_on_windows, mapped_file_paths_on_platform, ncbi_paths_on_windows,
     text_file_as_on_linux_or_marked,
 };
-use crate::support::dbfiles::{digest_row, files_below, fnv1a64, in_dir, table_lines};
+use crate::support::dbfiles::{digest_row, files_below, fnv1a64, in_dir, table_lines, text};
 use crate::support::{clean, copy_tree, losat, scratch, test_file, TestDir};
 
 /// `tests/makembindex`.
@@ -355,12 +355,6 @@ fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
             want.2 = i32::from(want.2 != 0);
         }
         if got != want {
-            let text = |bytes: &[u8]| {
-                String::from_utf8_lossy(bytes)
-                    .chars()
-                    .take(800)
-                    .collect::<String>()
-            };
             eprintln!(
                 "--- {}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\
                  LOSAT stderr: {:?}\nNCBI stderr:  {:?}\nLOSAT files:\n{}NCBI files:\n{}",

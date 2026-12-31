@@ -330,11 +330,9 @@ fn without_stack_trace(text: &str) -> String {
     format!("{}{}", text[..at].trim_end_matches(' '), &rest[end..])
 }
 
-/// The rows whose run differs from NCBI's (or from LOSAT's refusal), and their directories,
-/// which stay when the test then fails.
-fn rows_that_differ() -> (Vec<String>, Vec<TestDir>) {
+/// The rows whose run differs from NCBI's (or from LOSAT's refusal).
+fn rows_that_differ() -> Vec<String> {
     let mut differ = Vec::new();
-    let mut kept = Vec::new();
     for case in cases() {
         let dir = TestDir::new(&format!("blastn-mb-index-{}", case.name));
         copy_tree(&fixtures().join("in"), &dir);
@@ -425,10 +423,11 @@ fn rows_that_differ() -> (Vec<String>, Vec<TestDir>) {
                 );
             }
             differ.push(case.name.clone());
-            kept.push(dir);
+            // The directory of a row that differs stays to be looked at.
+            std::mem::forget(dir);
         }
     }
-    (differ, kept)
+    differ
 }
 
 /// The rows of `exception24/hm_i_win.out` (LOSAT's two-hit search with the index and
@@ -554,6 +553,6 @@ fn ncbi_loses_seeds_after_the_first_search() {
 
 #[test]
 fn blastn_use_index_gives_ncbis_bytes_or_refuses_an_indexed_search() {
-    let (differ, _kept) = rows_that_differ();
+    let differ = rows_that_differ();
     assert!(differ.is_empty(), "rows that differ: {differ:?}");
 }

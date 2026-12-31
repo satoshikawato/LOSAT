@@ -40,7 +40,7 @@ use std::process::Stdio;
 use crate::closed_pipe::closed_pipe;
 use crate::lmdb_pages::{is_lmdb, lmdb_pages_check};
 
-use crate::support::dbfiles::fnv1a64;
+use crate::support::dbfiles::{fnv1a64, names_with};
 use crate::support::temp::{empty_home, SYSTEM_WIDE_REGISTRY};
 use crate::support::{crate_dir, losat, scratch};
 
@@ -931,12 +931,8 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// The names of the files in `dir`, but `in` and the registry file (`SYSTEM_WIDE_REGISTRY`).
 fn left(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name != "in" && name != SYSTEM_WIDE_REGISTRY)
-        .collect();
-    names.sort();
+    let mut names = names_with(dir, "");
+    names.retain(|name| name != "in" && name != SYSTEM_WIDE_REGISTRY);
     names
 }
 

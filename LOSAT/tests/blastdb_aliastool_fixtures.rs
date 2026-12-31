@@ -28,7 +28,7 @@ use crate::support::dbfiles::{
     digest_row, listing, named_runs, text, undated_alias_file, undated_digest_row, with_run,
 };
 use crate::support::temp::{empty_home, undated_seqid_list};
-use crate::support::{clean, copy_tree, fixture, scratch, TempPath};
+use crate::support::{clean, copy_tree, fixture, scratch};
 
 mod windows_text_mode_support;
 use windows_text_mode_support::windows_text_mode;
@@ -302,11 +302,10 @@ fn failed_write_end(dir: &Path, words: &[String], ncbi: Run) -> Run {
 }
 
 /// The rows whose run by `binary` differs from NCBI's (`library`: the example, which ends every
-/// failure with exit status 1), and their directories, which stay when the test then fails.
-fn rows_that_differ(binary: &Path, library: bool) -> (Vec<String>, Vec<TempPath>) {
+/// failure with exit status 1).
+fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
     let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
-    let mut kept = Vec::new();
     for (name, words) in cases() {
         let dir = scratch(&format!("blastdb_aliastool-{tag}-{name}"));
         let got = run(binary, &dir, &words);
@@ -328,21 +327,22 @@ fn rows_that_differ(binary: &Path, library: bool) -> (Vec<String>, Vec<TempPath>
                 want.3,
             );
             differ.push(name);
-            kept.push(dir);
+            // The directory of a row that differs stays to be looked at.
+            std::mem::forget(dir);
         }
     }
-    (differ, kept)
+    differ
 }
 
 #[test]
 fn blastdb_aliastool_gives_ncbis_bytes() {
-    let (differ, _kept) = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
+    let differ = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
 }
 
 #[test]
 fn blastdb_aliastool_through_the_library_gives_the_command_line_s_bytes() {
-    let (differ, _kept) = rows_that_differ(&example_binary("library_command_line"), true);
+    let differ = rows_that_differ(&example_binary("library_command_line"), true);
     assert!(
         differ.is_empty(),
         "rows that differ through the library: {differ:?}"

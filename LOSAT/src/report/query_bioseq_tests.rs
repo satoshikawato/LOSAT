@@ -3559,7 +3559,7 @@ fn the_writers_of_a_found_bioseq() {
     };
     let (sseq, qseq) = (spec("6 sseq pident"), spec("6 qseq sseq"));
     assert!(writers(Program::Tblastx, vec![FoundWriter::Table(Some(&sseq))]).writes_found());
-    // TBLASTX's `qseq` too: the rows that throw are refused apart (`first_rows_throw`).
+    // TBLASTX's `qseq` too.
     assert!(writers(Program::Tblastx, vec![FoundWriter::Table(Some(&qseq))]).writes_found());
     assert!(writers(Program::Blastn, vec![FoundWriter::Table(Some(&qseq))]).writes_found());
     assert!(!writers(Program::Tblastn, vec![FoundWriter::Table(None)]).writes_found());

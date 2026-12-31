@@ -870,8 +870,7 @@ pub fn run(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
     // An `-import_search_strategy` was imported by the caller (`import::apply`), before the run.
-    // A `-subject` record that the scope finds as a query with other contents is read, and the
-    // batches resolve it (`resolve_subject_finds`, line RG-XT item X7-6).
+    // The ids of the `-subject` records and of the queries that the readers read, one scope's.
     args.id_scope = args
         .parse_deflines
         .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
@@ -2289,9 +2288,6 @@ fn search_after_formatter(
 
 /// What every report of a run needs besides its HSPs.
 pub(crate) struct TblastxReportRun<'a> {
-    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
-    /// NCBI's scope finds as them (`BatchReports::archived`, line RG-XT item X7-6c).
-    pub found: crate::report::archive::requests::FoundQueries<'a>,
     pub args: &'a TblastxArgs,
     /// The queries reported (those of the batches searched so far) and the subjects.
     pub queries: &'a [FastaRecord],
@@ -2658,7 +2654,6 @@ fn archive_data<'a>(
             Some(_) => &[],
             None => run.subjects,
         },
-        found: run.found,
         hits,
         engine: engine_counts,
         subjects,
@@ -5507,13 +5502,6 @@ impl BatchReports<'_> {
             hits,
             outputs,
             &TblastxReportRun {
-                found: crate::report::archive::requests::FoundQueries {
-                    archived: &[],
-                    records: crate::report::archive::requests::FoundRecords::From(
-                        self.query_runs.input_records,
-                        0,
-                    ),
-                },
                 args: self.args,
                 queries,
                 subjects,

@@ -1147,6 +1147,116 @@ fn assert_pairwise_reports_as_of_another_id(
     reports[0][0].clone()
 }
 
+/// The reports `formats` of `ids/ndup_q.fna` against three databases, listed in this order: `ndup.fna`,
+/// `ndupe.fna` (the same letters, another id and no title) and `ndup.fna` again, each with its taxid of
+/// `taxids`. The last one's hit is written first, that of `ndupe.fna` between the two copies. The
+/// reports are those of the same search in which the last copy has the id `gb|EEN00015.1|`, that id
+/// apart, byte for byte.
+fn reports_of_copies_around_another_hit(
+    taxids: [Option<&str>; 3],
+    formats: &[&str],
+) -> Vec<String> {
+    let folder = super::support::temp_path("copies_around");
+    std::fs::create_dir_all(&folder).expect("database folder");
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let (id, other) = ("EEN00005", "EEN00015");
+    let reports = [id, other].map(|last| {
+        let databases: Vec<String> = ["ndup.fna", "ndupe.fna", "ndup.fna"]
+            .iter()
+            .zip(taxids)
+            .enumerate()
+            .map(|(index, (file, taxid))| {
+                let mut records = std::fs::read_to_string(directory.join(file)).expect(file);
+                if index == 2 {
+                    records = records.replace(id, last);
+                }
+                let path = |name: &str| folder.join(name).display().to_string();
+                let (fasta, database) = (path("records.fna"), path(&format!("{last}_{index}")));
+                std::fs::write(&fasta, records).expect("write the records");
+                let title = index.to_string();
+                let mut argv = vec!["-in", &fasta, "-dbtype", "nucl", "-parse_seqids"];
+                argv.extend(["-title", &title, "-out", &database]);
+                argv.extend(taxid.iter().flat_map(|&taxid| ["-taxid", taxid]));
+                let (mut out, mut err) = (Vec::new(), Vec::new());
+                crate::api::run_makeblastdb(&argv, &mut std::io::empty(), &mut out, &mut err)
+                    .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+                database
+            })
+            .collect();
+        let databases = databases.join(" ");
+        let argv = [
+            "losat",
+            "tblastx",
+            "-query",
+            "tests/db_search/ids/ndup_q.fna",
+            "-db",
+            &databases,
+            "-evalue",
+            "1e-10",
+            "-max_hsps",
+            "1",
+        ];
+        let formats: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+        let (result, sinks, _) = super::support::search_refusing(&argv, &formats);
+        assert_eq!(result, Ok(()), "{argv:?}");
+        (sinks.into_iter())
+            .map(|sink| {
+                String::from_utf8(sink)
+                    .expect("UTF-8 report")
+                    .replace(other, id)
+            })
+            .collect::<Vec<_>>()
+    });
+    let _ = std::fs::remove_dir_all(&folder);
+    let [reports, expected] = reports;
+    for ((outfmt, report), expected) in formats.iter().zip(&reports).zip(&expected) {
+        assert_eq!(report, expected, "{taxids:?}: outfmt {outfmt}");
+    }
+    reports
+}
+
+/// NCBI BLAST+ 2.17.0's `-outfmt 18` of `a_copy_after_a_hit_without_an_organism_stays_in_the_organism_report`.
+const ORGANISMS_OF_TWO_COPIES: &str = concat!(
+    "\n",
+    "                                          Tax BLAST report                                          \n",
+    "\n",
+    "Query= ndq query of the duplicated nucleotide record\n",
+    "\n",
+    "Length=660\n",
+    "\n",
+    "                                           Organism Report                                           \n",
+    "Accession                                 Description                                Score E-value \n",
+    "\n",
+    "                              Last entry sp. (last common) [lastblast]                              \n",
+    " EEN00005  duplicated nucleotide record                                                604   2e-177  \n",
+    "\n",
+    "                                   Homo sapiens (human) [primates]                                   \n",
+    " EEN00005  duplicated nucleotide record                                                604   2e-177  \n",
+);
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993, 1031-1034
+// TBLASTX: two copies of one record with other taxids, and between them in the hit list a sequence
+// without a taxid, of which the organism report writes nothing: both copies are written, each under its
+// own organism. The report is NCBI BLAST+ 2.17.0's of the same search with another id for the last copy.
+#[test]
+fn a_copy_after_a_hit_without_an_organism_stays_in_the_organism_report() {
+    let test = "a_copy_after_a_hit_without_an_organism_stays_in_the_organism_report";
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let taxdb = manifest
+        .join("tests/seqdb/taxdb/good")
+        .display()
+        .to_string();
+    let vars = [("BLASTDB", taxdb.as_str())];
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    // Outfmt 1 to 4 keep the rows of the copies together, so they are not among these.
+    let formats = ["18", "0", "5", "15", "16"];
+    let taxids = [Some("9606"), None, Some("99990")];
+    let reports = reports_of_copies_around_another_hit(taxids, &formats);
+    assert_eq!(reports[0], ORGANISMS_OF_TWO_COPIES);
+}
+
 // TBLASTX: a query's masks lie on its own letters. The query's lower-case nucleotides 301 to 360 lie
 // past its alignment (1 to 300 with 151 to 450 of the subject of its Seq-id); NCBI BLAST+ 2.17.0 reads
 // 301 to 360 in the subject's record there and writes the query's residues 51 to 70 in lower case

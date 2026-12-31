@@ -3891,7 +3891,8 @@ fn only_copies_of_one_record_are_one_hit() {
         let (a, b) = (a.unwrap(), b.unwrap());
         let joined = joins_in_hit(a, b);
         assert_eq!(rejoins_in_hit(a, b), joined);
-        assert_eq!(joined_in_tax_report(a, b), joined);
+        // The organism report gets the copies that follow each other as one subject; it joins none.
+        assert!(!joined_in_tax_report(a, b));
         joined
     };
     for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0]] {

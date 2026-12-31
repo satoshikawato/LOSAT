@@ -8919,10 +8919,13 @@ fn joined_as_own(a: &ParsedSubject, b: &ParsedSubject) -> Option<bool> {
     Some(a.own? == b.own?)
 }
 
-/// Whether the organism report (outfmt 18) counts the hits of `a` and `b`, which follow each
-/// other, as one sequence's: `joined_as_own`, else by the ids (`joined_in_reports`).
+/// Whether the organism report (outfmt 18) leaves out a hit of `b` after one of `a`, another
+/// subject, the last one that it wrote: their ids match (`joined_in_reports`). Never where the
+/// program shows every hit as its own sequence ([`ParsedSubject::into_own`]): such a program gives
+/// the copies of a record that follow each other one subject before the report, and the report
+/// writes nothing of a hit whose tax id has no name, so a copy after such a hit is a hit of its own.
 pub fn joined_in_tax_report(a: &ParsedSubject, b: &ParsedSubject) -> bool {
-    joined_as_own(a, b).unwrap_or_else(|| joined_in_reports(&a.alignment_id, &b.alignment_id))
+    a.own.is_none() && joined_in_reports(&a.alignment_id, &b.alignment_id)
 }
 
 // No NCBI counterpart: before the sort, LOSAT joins the hits that NCBI joins only where they are

@@ -481,7 +481,7 @@ pub(super) fn traceback_subject_blastna<'v>(
 /// caller).
 ///
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): a record of a subject set of at least `x_tb_range_min` bases is
-/// traced on its letters in the ranges of its kept HSPs only (`x_record_spans`), after a fence once
+/// traced on its letters in the ranges of its kept HSPs only (`x_hsp_spans`), after a fence once
 /// more on the ranges of what their alignments can read (`x_read_spans`), and after a fence there on
 /// its whole letters, each time from `kept`: as a database's sequence is where NCBI fetches it whole
 /// (`database::traceback_listed` without `partial`, which also says why a trace that meets no fence
@@ -497,17 +497,19 @@ pub(super) fn trace_record<const UNGAPPED: bool, R>(
     pool: &SearchPool<'_>,
     mut trace: impl FnMut(BlastnSubjectRef<'_>) -> R,
 ) -> R {
-    let Some(spans) = x_record_spans(&subject, kept) else {
+    if !x_record_in_ranges(&subject, kept) {
         return trace(subject);
-    };
+    }
     let length = subject.length;
+    let mut record = RecordLetters::with_room(length);
+    let spans = x_hsp_spans(kept);
     let reads = match UNGAPPED {
         true => spans.clone(),
         false => x_read_spans(kept, query_contexts, length),
     };
     // The trace on the ranges of `spans`, or `None` after a fence; the ranges, and the bases held.
     let mut in_ranges = |spans: Vec<(usize, usize)>| {
-        let record = RecordLetters::new(&subject, spans, reads.clone(), pool);
+        record.decode(&subject, spans, reads.clone(), pool);
         let fenced = std::sync::atomic::AtomicBool::new(false);
         let traced = trace(BlastnSubjectRef {
             blastna: Some(record.traced()),
@@ -516,7 +518,11 @@ pub(super) fn trace_record<const UNGAPPED: bool, R>(
             ..subject
         });
         let traced = (!fenced.into_inner()).then_some(traced);
-        (traced, record.ranges, record.letters.len())
+        (
+            traced,
+            std::mem::take(&mut record.ranges),
+            record.letters.len(),
+        )
     };
     let (mut traced, ranges, held) = in_ranges(spans);
     let (mut again, mut held) = (None, [held, 0]);
@@ -527,11 +533,17 @@ pub(super) fn trace_record<const UNGAPPED: bool, R>(
     if database::x_tb_range_log() {
         database::x_tb_range_count(length, &ranges, again.as_deref(), held, traced.is_none());
     }
+    // The whole letters take the room of the ranges' buffer.
+    drop(record);
     traced.unwrap_or_else(|| trace(subject))
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): the letters of a subject set's record in the ranges of its HSPs
-/// (`x_record_blastna_ranges`).
+/// (`x_record_blastna_ranges`), in a buffer with room for the whole record that is written only as
+/// far as the ranges need: allocated where the whole letters would be, at their size, it lies where
+/// they would lie, and touches no memory that they would not. A buffer of the ranges' own size, which
+/// differs from one query batch to the next, moved the search's other tables in the heap: max RSS
+/// rose by 4 MB (all fruit fly cDNAs against one chromosome arm, one thread).
 pub(super) struct RecordLetters {
     length: usize,
     ranges: Vec<(usize, usize)>,
@@ -540,25 +552,38 @@ pub(super) struct RecordLetters {
 }
 
 impl RecordLetters {
+    /// No letters yet, with room for those of a record of `length` bases.
+    pub(super) fn with_room(length: usize) -> Self {
+        RecordLetters {
+            length,
+            ranges: Vec::new(),
+            letters: Vec::with_capacity(length),
+            pieces: BasePieces::new(Vec::new(), length),
+        }
+    }
+
     /// The letters of the record `subject` in the ranges of `spans` (one for each HSP), in pieces
-    /// that hold these and what is read for each HSP (`reads`; `x_partial_ranges_held`).
-    pub(super) fn new(
+    /// that hold these and what is read for each HSP (`reads`; `x_partial_ranges_held`), in place of
+    /// those before.
+    pub(super) fn decode(
+        &mut self,
         subject: &BlastnSubjectRef<'_>,
         spans: Vec<(usize, usize)>,
         reads: Vec<(usize, usize)>,
         pool: &SearchPool<'_>,
-    ) -> Self {
-        let length = subject.length;
-        let (ranges, held) = x_partial_ranges_held(spans, reads, length);
-        let pieces = BasePieces::new(held, length);
-        let (store, letters) = (subject.store, subject.letters);
-        let letters = x_record_blastna_ranges(store, letters, length, &ranges, &pieces, pool);
-        RecordLetters {
-            length,
-            ranges,
-            letters,
-            pieces,
-        }
+    ) {
+        let (ranges, held) = x_partial_ranges_held(spans, reads, self.length);
+        self.ranges = ranges;
+        self.pieces = BasePieces::new(held, self.length);
+        x_record_blastna_ranges(
+            subject.store,
+            subject.letters,
+            self.length,
+            &self.ranges,
+            &self.pieces,
+            pool,
+            &mut self.letters,
+        );
     }
 
     pub(super) fn traced(&self) -> TracedLetters<'_> {
@@ -566,26 +591,26 @@ impl RecordLetters {
     }
 }
 
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): the spans `[from, to)` of the HSPs `hits` on the record `subject`
-/// of a subject set, or `None` where its whole letters are read: a record below `x_tb_range_min`
-/// bases, no HSP, or the switch at `0`. `None` too for a database's sequence, which comes with its
-/// letters or has none here (`database::traceback_listed` and `BlastnDatabase::with_blastna` decode
-/// it).
-pub(super) fn x_record_spans(
-    subject: &BlastnSubjectRef<'_>,
-    hits: &[PrelimHit],
-) -> Option<Vec<(usize, usize)>> {
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): whether the record `subject` of a subject set is decoded in the
+/// ranges of its HSPs `hits` only. Its whole letters are read of a record below `x_tb_range_min`
+/// bases, with no HSP, and with the switch at `0`. `false` too for a database's sequence, which
+/// comes with its letters or has none here (`database::traceback_listed` and
+/// `BlastnDatabase::with_blastna` decode it).
+pub(super) fn x_record_in_ranges(subject: &BlastnSubjectRef<'_>, hits: &[PrelimHit]) -> bool {
     let record = subject.store.is_some() || subject.letters.is_some();
     if !record || subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
-        return None;
+        return false;
     }
     let in_ranges = subject.length >= x_tb_range_min();
     crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", in_ranges);
-    in_ranges.then(|| {
-        hits.iter()
-            .map(|hit| (hit.prelim_ss, hit.prelim_se))
-            .collect()
-    })
+    in_ranges
+}
+
+/// The spans `[from, to)` of the HSPs `hits` on their subject.
+pub(super) fn x_hsp_spans(hits: &[PrelimHit]) -> Vec<(usize, usize)> {
+    hits.iter()
+        .map(|hit| (hit.prelim_ss, hit.prelim_se))
+        .collect()
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): what the alignment of each of the HSPs `kept` can read of a

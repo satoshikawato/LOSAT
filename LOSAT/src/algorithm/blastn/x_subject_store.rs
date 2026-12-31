@@ -337,8 +337,8 @@ const RANGE_PIECE: usize = 128 * 1024;
 /// subject `store` or its `letters`: the bases of `pieces`, one byte each, with `FENCE_SENTRY`
 /// before and after each range that does not reach an end of the record, and zero elsewhere, as
 /// `SequenceBlock::x_nucleotide_blastna_ranges` gives those of a database's sequence. Decoded on the
-/// threads of `pool` (`decode_pieces`). The buffer is never longer than the whole letters; it is an
-/// ordinary allocation, not a mapped one, so it takes the free room where those would lie.
+/// threads of `pool` (`decode_pieces`) into `out`, whose letters before are dropped; they are never
+/// more than the whole letters, so room for `length` bases holds them.
 pub(crate) fn x_record_blastna_ranges(
     store: Option<&PackedNucleotide>,
     letters: Option<&[u8]>,
@@ -346,11 +346,13 @@ pub(crate) fn x_record_blastna_ranges(
     ranges: &[(usize, usize)],
     pieces: &BasePieces,
     pool: &SearchPool<'_>,
-) -> Vec<u8> {
+    out: &mut Vec<u8>,
+) {
     if store.is_some() {
         BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
     }
-    let mut out = vec![0u8; pieces.bases()];
+    out.clear();
+    out.resize(pieces.bases(), 0);
     for &(from, to) in ranges {
         if from > 0 {
             out[pieces.place(from - 1)] = FENCE_SENTRY;
@@ -371,7 +373,6 @@ pub(crate) fn x_record_blastna_ranges(
         (rest, done) = (after, start + (to - from));
     }
     decode_pieces(parts, store, letters, pool);
-    out
 }
 
 /// The blastna letters of each of `pieces` (its first base in the record, and its room), from the

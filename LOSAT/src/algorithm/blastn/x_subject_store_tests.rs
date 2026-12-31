@@ -333,6 +333,8 @@ fn the_word_counts_read_the_packed_records() {
 fn a_record_in_ranges_has_the_whole_records_letters_there() {
     let mut rng = Rng(0x5eed_4a11);
     let long = 3 * RANGE_PIECE + 1_234;
+    // One buffer for every decode, as the two traces of a record use it.
+    let mut got = Vec::with_capacity(long);
     for ambiguous in [false, true] {
         let seq = letters(&mut rng, long, ambiguous);
         let store = PackedNucleotide::from_subject_letters(&seq).expect("IUPAC letters");
@@ -371,9 +373,9 @@ fn a_record_in_ranges_has_the_whole_records_letters_there() {
                 for threads in [1, 4] {
                     with_search_pool(threads, "blastn", |pool| {
                         for (store, seq) in [(Some(&store), None), (None, Some(&seq[..]))] {
-                            let got =
-                                x_record_blastna_ranges(store, seq, long, &ranges, &pieces, pool);
-                            assert!(got.len() <= long);
+                            let out = &mut got;
+                            x_record_blastna_ranges(store, seq, long, &ranges, &pieces, pool, out);
+                            assert!(got.len() == pieces.bases() && got.capacity() == long);
                             for &(from, to) in &ranges {
                                 let piece = pieces.piece_with(from, to).expect("a held range");
                                 let (got, first) = pieces.letters(&got, piece);

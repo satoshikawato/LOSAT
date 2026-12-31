@@ -215,12 +215,15 @@
 //!   command line's `-import_search_strategy FILE`, through the same import), [`Inputs::strategy`]
 //!   gives the queries and the subjects (or the database) that it carries, and
 //!   `-import_search_strategy` in an argv is refused ([`validate`]).
-//! - [`run_makeblastdb`] and [`run_blastdbcmd`] are the two database programs, and
-//!   [`run_dustmasker`] and [`run_segmasker`] the maskers of low-complexity regions (nucleotide,
-//!   protein), [`run_windowmasker`] the masker of over-represented nucleotide regions,
-//!   [`run_convert2blastmask`] the converter of lower case masks, [`run_makembindex`] the
-//!   writer of megablast indices and [`run_blast_formatter`] the formatter of BLAST archives: the
-//!   command line's words, with the caller's reader and writers for its standard streams.
+//! - The tools have functions of their own: [`run_makeblastdb`] builds databases and
+//!   [`run_blastdbcmd`] reads them; [`run_dustmasker`] and [`run_segmasker`] are the maskers of
+//!   low-complexity regions (nucleotide, protein), [`run_windowmasker`] the masker of
+//!   over-represented nucleotide regions, [`run_convert2blastmask`] the converter of lower case
+//!   masks, [`run_makembindex`] the writer of megablast indices, [`run_makeprofiledb`] the builder
+//!   of databases of profiles, [`run_blastdb_aliastool`] the writer of alias files and binary id
+//!   lists, [`run_blastdbcheck`] the check of databases, [`run_blast_formatter`] the formatter of
+//!   BLAST archives and [`run_rpsbproc`] the finder of the conserved domains in rpsblast's results:
+//!   the command line's words, with the caller's reader and writers for its standard streams.
 //!
 //! # Items
 //!
@@ -238,7 +241,8 @@
 //!   [`QueryHits`], [`SubjectHits`], [`TableRow`], [`TableRowText`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
-//!   [`run_blast_formatter`]
+//!   [`run_makeprofiledb`], [`run_blastdb_aliastool`], [`run_blastdbcheck`],
+//!   [`run_blast_formatter`], [`run_rpsbproc`]
 //! - The failures: [`Error`], [`Failed`]
 //! - The engine's version: [`VERSION`]
 
@@ -288,8 +292,9 @@ pub use search::{validate, Search, API_OWNED};
 pub use session::{open_session, Queries, Session};
 pub use strategy::Strategy;
 pub use tools::{
-    run_blast_formatter, run_blastdbcmd, run_convert2blastmask, run_dustmasker, run_makeblastdb,
-    run_makembindex, run_segmasker, run_windowmasker,
+    run_blast_formatter, run_blastdb_aliastool, run_blastdbcheck, run_blastdbcmd,
+    run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_makeprofiledb,
+    run_rpsbproc, run_segmasker, run_windowmasker,
 };
 pub use view::{QueryHits, SubjectHits};
 

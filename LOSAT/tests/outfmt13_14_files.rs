@@ -1052,7 +1052,7 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
 }
 
 /// DECISIONS 22 (superseded 2026-12-01) for 13 and 14: BLASTX copies a query that is not a regular file
-/// into an unnamed temporary file before the search (the read of the titles, DECISIONS 21) and writes
+/// into an unnamed temporary file before the search (the read before the search) and writes
 /// the files of the same query as a regular file, as NCBI does: the master and the side files, by
 /// `-query -` and by `-query /dev/stdin` on a pipe.
 #[cfg(unix)]

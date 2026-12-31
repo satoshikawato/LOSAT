@@ -90,12 +90,12 @@
 //!
 //!    Only the hits that are rejected or insert are looked at. A rejected hit is below a level of
 //!    its bucket, so it ends no run, and an insert of this chunk wrote that level: it needs only
-//!    the test against the closed runs (`asks_rejected`). A hit that is not rejected and is
-//!    masked needs nothing: it writes no cell and is not saved, whether the one-thread table
-//!    rejects it or not, and a run that it could have ended goes on to the next insert, which ends
-//!    it when it is past the same levels, and else belongs to it. An insert has both tests
-//!    (`at_insert`). The levels that count are those of the cells there are when a run ends: a level
-//!    that a later one wrote over is read by no hit, in no chain.
+//!    the test against the closed runs (`asks_rejected`). A hit that is not rejected and is masked
+//!    needs nothing: it writes no cell and is not saved, whether the one-thread table rejects it or
+//!    not, and a run that it could have ended goes on to the next insert, which ends it when it is
+//!    past the same levels, and else belongs to it. An insert has both tests (`ends_run`,
+//!    `insert_spec`). The levels that count are those of the cells there are when a run ends: a
+//!    level that a later one wrote over is read by no hit, in no chain.
 //!
 //! The replay (`OneThreadChain::replay`), for a bucket whose `reach > L`: its decisions may still be
 //! the one-thread ones, and most often are (repeats on many diagonals); where they are not, the
@@ -105,15 +105,25 @@
 //! and inserts what the hit writes. The hits and what each writes depend on no table, so where the
 //! same hits are saved the first search stands: only the bucket's length and LOSAT_TIMING's count of
 //! extensions are the one-thread chain's (`Extensions`). When a saved hit is among the differences the
-//! sequence is searched again. A bucket is noted from its second cell on: until then the one-thread
-//! chain has the same one cell before its dead ones (item 3), so that cell is the first note.
-//! Every insert is noted (`at_insert`), and a rejected hit that the one-thread chain may not reject
-//! (`note_rejected`): the first search finds out what that hit would write, as for one that is not
-//! rejected (its word's mask, its extension), and writes it into the note alone. A masked hit is not
-//! noted: it writes nothing in any chain.
+//! sequence is searched again.
+//!
+//! What is noted of a run (item 5) starts at its first question: the first insert with two writable
+//! cells of the run or more, the last of them of a rank above `sure`, a number of cells that the
+//! one-thread chain has at the run's start whatever `L` is. Up to there every insert has one
+//! writable cell of the run, or its last one within `sure`, so by the check above both chains hold
+//! the same cells by rank, those that the run wrote (the first `used`), and every hit has had one
+//! decision. So the notes start with a copy of these cells (`CELL`, `start_notes`), which the
+//! replay makes in the order of their ranks: that gives the chain of item 3 for the one-thread
+//! table's length, as the cells of a rank up to it take the dead ones and the others go to the
+//! head. What wrote them, which levels they had before and which hits they rejected decide nothing
+//! more, and nothing is noted of it: a run without a question costs its inserts no note. From the
+//! question on every insert is noted (`note_insert`), itself the first, and a rejected hit that the
+//! one-thread chain may not reject (`note_rejected`): the first search finds out what that hit
+//! would write, as for one that is not rejected (its word's mask, its extension), and writes it
+//! into the note alone. A masked hit is not noted: it writes nothing in any chain.
 //!
 //! Which rejected hits are noted: those that a level below `stale_below` rejects. That is the
-//! largest, over the run so far, of
+//! largest, over the run from its question on, of
 //! - `s_off_pos + word - 1` of the inserts and of the noted rejected hits: every hit that the
 //!   one-thread chain can have inserted. A cell that one of them found stale had a level below it;
 //! - `level + 1` of an insert before `lost`, that is, before a level of the run that the one-thread
@@ -121,27 +131,29 @@
 //!   took, or one that a noted rejected hit would have written. The one-thread chain may reject such an
 //!   insert.
 //!
-//! Every other rejected hit is rejected in the one-thread chain too. Say the last insert on the
-//! hit's diagonal, here, wrote level `m`. It is the largest of that diagonal (item 4), so the level
-//! `l` read here is at most `m`, and `m >= l >= stale_below`. If the one-thread chain rejected that
-//! insert, it had a larger level of the diagonal than the insert's `s_off_pos`, which this chain had
-//! lost or never had: the insert was before `lost`, and `stale_below` is above `m`. So it inserted,
-//! and had `m`. None of its later inserts found that cell stale, as `m >= stale_below`, and one on the
-//! same diagonal leaves a level of `m` at least (item 4). So it still has `m` or more, which rejects the
-//! hit. (The order of the scan is not used.)
+//! Every other rejected hit is rejected in the one-thread chain too. Say first that an insert on
+//! the hit's diagonal is noted, and the last one, here, wrote level `m`. It is the largest of that
+//! diagonal (item 4), so the level `l` read here is at most `m`, and `m >= l >= stale_below`. If
+//! the one-thread chain rejected that insert, it had a larger level of the diagonal than the
+//! insert's `s_off_pos`, which this chain had lost or never had: the insert was before `lost`, and
+//! `stale_below` is above `m`. So it inserted, and had `m`. None of its later inserts found that
+//! cell stale, as `m >= stale_below`, and one on the same diagonal leaves a level of `m` at least
+//! (item 4). So it still has `m` or more, which rejects the hit. Without a noted insert on the
+//! diagonal, the cell that the hit reads here is as it was at the question, where the one-thread
+//! chain had it too: with `m` for the largest level that both chains had of the diagonal then, the
+//! same holds. (The order of the scan is not used.)
 //!
 //! A run ends (item 5) past the levels of the noted rejected hits as well (`max_level`), so the
-//! one-thread chain too has only dead cells then, and each run is a question of its own: the cells it
-//! writes are the first ranks here (`used`), as a dead cell is always writable, and the dead ones after
-//! them decide nothing. With `r` the largest rank of the last writable one of these cells at an insert
-//! that has two or more, the check above gives a run with `r` at most the one-thread chain's length
-//! at its start the one-thread decisions, and that chain `max(length, used)` cells after it. So such
-//! a run needs no notes, only its `used`, and that is known here for a run whose `r` is at most
-//! `sure`, a number of cells that the one-thread chain has whatever `L` is. The largest `used` of
-//! the runs without notes is in the next `RUN` (`before`). `sure` grows
+//! one-thread chain too has only dead cells then, and each run is a question of its own: the cells
+//! it writes are the first ranks here (`used`), as a dead cell is always writable, and the dead
+//! ones after them decide nothing. With `r` the largest rank of the last writable one of these
+//! cells at an insert that has two or more, the check above gives a run with `r` at most the
+//! one-thread chain's length at its start the one-thread decisions, and that chain `max(length,
+//! used)` cells after it. So a run without a question, whose `r` is at most `sure`, needs no notes,
+//! only its `used`. The largest `used` of the runs without notes is in the next `RUN` (`before`).
+//! `sure` grows
 //! - to the `used` of each run without notes, and
-//! - to the `used` of a run that needs its notes just before the first insert that shows it: until
-//!   then its decisions are the one-thread ones for every `L`, by the same check.
+//! - to the `used` of a run that needs its notes, at its question.
 //!
 //! The runs after one with notes may meet a one-thread chain shorter than this one: a run of them with
 //! `r` above `sure` keeps its notes although it does not count in `reach`. No notes are handed over
@@ -177,10 +189,10 @@
 //! The memory it takes, beside the chains (`ChunkWords`): 4 bytes for a chunk (a hard range is a
 //! chunk); when it made two cells or more in some buckets, 4 bytes more and 4 for each of them (12
 //! for one with thousands of cells or a scan that stepped back), and for a bucket with a reach 4
-//! bytes, 4 for the word's length, and 16 for each run that needs its notes and for each hit noted in
-//! it: the hits that insert there, and at most the rejected ones (and 16 for the runs after the last
-//! of them). While a chunk is searched the open runs have their notes too, in buffers that the table
-//! keeps. A record is one
+//! bytes, 4 for the word's length, and 16 for each run that needs its notes, for each cell it wrote
+//! before its question (at most its inserts there) and for each hit noted after: the hits that insert,
+//! and at most the rejected ones (and 16 for the runs after the last
+//! of them). While a chunk is searched they are in buffers that the table keeps. A record is one
 //! heap block with 36 bytes more (`Packed`). A sequence's entry in the block's list of results is
 //! 56 bytes (32 without the hand-over). The blocks of a database count all of it within their
 //! bound (`x_waiting_bytes`).
@@ -208,16 +220,17 @@
 //!
 //! The one-hit seed stages in strips (`x_pair_seed.rs`, `x_pair_seed_na.rs`; LOSAT_X_BNUNITS) take
 //! such a chunk too, from its start or from where its scan stopped. Their folds take the steps of
-//! the scan's (`asks_rejected`, `insert_plain`), so a stage that one thread folds changes the table as the
-//! scan does. A stage split by bucket (`x_pair_seed_part.rs`) gives each partition the table and its
-//! state and notes at the stage's start (`x_begin_part`), and a partition folds the hits of its buckets in the
-//! order of the scan. By item 1 a bucket's chain, its bit in `Spec::several`, its `SpecBucket` and
-//! its notes are then those of the scan. `Spec::closed_level` and `Spec::stale_below` only spare a
-//! rejected hit the look at its bucket: the largest ones of the partition's own buckets do that too,
-//! as the bucket's own levels decide. The end of the stage puts the partitions' bits, buckets and
-//! notes together, takes the largest of these two levels and adds the counts (`x_end_part`), so the chunk hands over the scan's words. The
-//! chains do not come back: a stage is the last of its chunk's scan, and the chunk's end, which is
-//! the next to use the table, only empties them.
+//! the scan's (`asks_rejected`, `insert_plain`), so a stage that one thread folds changes the table
+//! as the scan does. A stage split by bucket (`x_pair_seed_part.rs`) gives each partition the table
+//! and its state and notes at the stage's start (`x_begin_part`), and a partition folds the hits of
+//! its buckets in the order of the scan. By item 1 a bucket's chain, its bit in `Spec::several`,
+//! its `SpecBucket` and its notes are then those of the scan. `Spec::closed_level` and
+//! `Spec::stale_below` only spare a rejected hit the look at its bucket: the largest ones of the
+//! partition's own buckets do that too, as the bucket's own levels decide. The end of the stage
+//! puts the partitions' bits, buckets and notes together, takes the largest of these two levels and
+//! adds the counts (`x_end_part`), so the chunk hands over the scan's words. The chains do not come
+//! back: a stage is the last of its chunk's scan, and the chunk's end, which is the next to use the
+//! table, only empties them.
 //!
 //! Two-hit tables (a window above 0: dc-megablast, and any contiguous word with `-window_size`)
 //! do not use this when the scan ranges of the chunk ascend: which stale cell an insert writes then
@@ -255,7 +268,7 @@
 //! two-hit search of such a chunk by a pool's worker can therefore still differ from the
 //! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)
 
-use super::{DiagHashCell, DiagHashTable, DIAGHASH_NUM_BUCKETS};
+use super::{DiagCells, DiagHashCell, DiagHashTable, DIAGHASH_NUM_BUCKETS};
 use crate::algorithm::blastn::extension::UngappedData;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -317,8 +330,7 @@ struct SpecBucket {
     /// run.
     max_level: i32,
     closed_level: i32,
-    /// Where the notes of the open run start in the bucket's (`Spec::notes`), and whether it needs them.
-    run_at: u32,
+    /// Whether the open run needs its notes: they are at the end of the bucket's (`Spec::notes`) then.
     needs_notes: bool,
     /// The cells that the open run wrote (the first ones), and the most that a run without notes did
     /// since the last one with notes.
@@ -326,8 +338,9 @@ struct SpecBucket {
     before: u32,
     /// The one-thread chain has at least so many cells at the open run's start, whatever its history.
     sure: u32,
-    /// A hit of the open run that a level below `stale_below` rejects is noted, and an insert below
-    /// `lost` is one that the one-thread chain may reject (module doc, "The replay").
+    /// Of an open run that needs its notes (else `i32::MIN`), from its first noted insert on: a hit that
+    /// a level below `stale_below` rejects is noted, and an insert below `lost` is one that the
+    /// one-thread chain may reject (module doc, "The replay").
     stale_below: i32,
     lost: i32,
 }
@@ -335,10 +348,11 @@ struct SpecBucket {
 /// The words of a note (module doc, "The replay"): a hit's diagonal, its `s_off_pos`, the level it
 /// writes when it is not rejected, and what it is (`REJECTED`, `SAVED`, `EXTENDED`, of the first
 /// search's hit). `RUN` starts a run: its first word is the most cells that a run without notes wrote
-/// since the one before it (`SpecBucket::before`). The first cell of a bucket has no `s_off_pos` (0): no other cell is there for it
-/// to find stale.
+/// since the one before it (`SpecBucket::before`). `CELL` is a cell that the run had made before its first
+/// noted insert, with its diagonal and its level: these follow the `RUN`, in the order of their ranks.
 type Note = [u32; 4];
 const RUN: u32 = 1;
+const CELL: u32 = 16;
 /// The first search rejected the hit (else it inserted).
 const REJECTED: u32 = 2;
 /// The hit's extension reaches the cutoff: a hit that is not rejected is saved.
@@ -382,18 +396,17 @@ impl HitWrites {
 }
 
 impl SpecBucket {
-    /// The bucket whose chain is one cell, of `level`, when it gets a second one: no run of it was
-    /// closed. Its notes start with the word's length, then those of the open run.
-    fn of_one(level: i32) -> Self {
+    /// The bucket whose chain is one cell, of `one` for its level, when it gets a second one, of `level`:
+    /// no run of it was closed.
+    fn of_two(one: i32, level: i32) -> Self {
         Self {
-            made: 1,
+            made: 2,
             reach: 0,
             run_made: 0,
-            max_level: level,
+            max_level: one.max(level),
             closed_level: i32::MIN,
-            run_at: 1,
             needs_notes: false,
-            used: 1,
+            used: 2,
             before: 0,
             sure: 0,
             stale_below: i32::MIN,
@@ -401,39 +414,45 @@ impl SpecBucket {
         }
     }
 
-    /// Whether the rank of the last writable one of the open run's cells can matter to `note_rank`: it
-    /// is at most `used`.
-    #[inline]
+    /// Whether the rank of the last writable one of the open run's cells, which is at most `used`, can
+    /// matter: to `reach`, where the run counts when it is above the cells it started with, or to
+    /// `needs_notes_at`.
+    #[inline(always)]
     fn asks_rank(&self) -> bool {
-        self.used > self.run_made || (self.used > self.sure && !self.needs_notes)
+        self.used > self.run_made.max(self.reach) || self.needs_notes_at(self.used)
     }
 
-    /// An insert in the open run that has two writable cells of the run or more, the last of rank
-    /// `rank`: the run counts when that is above the cells it started with, and needs its notes when it
-    /// is above those that the one-thread chain has for sure.
-    #[inline]
-    fn note_rank(&mut self, rank: u32) {
-        if rank > self.run_made {
-            self.reach = self.reach.max(rank);
-        }
-        if rank > self.sure && !self.needs_notes {
-            self.needs_notes = true;
-            self.sure = self.sure.max(self.used);
-        }
+    /// Whether an insert in the open run that has two writable cells of the run or more, the last of rank
+    /// `rank`, is the first that shows that the run needs its notes: the one-thread chain does not have
+    /// so many cells for sure.
+    #[inline(always)]
+    fn needs_notes_at(&self, rank: u32) -> bool {
+        rank > self.sure && !self.needs_notes
     }
 
-    /// The end of the open run, at an insert past its levels or at the chunk's end: its notes stay
-    /// when it needs them.
-    fn close_run(&mut self, notes: &mut Vec<u32>) {
+    /// The end of the open run, at the insert of `level` past its levels, which starts the next one.
+    #[inline(always)]
+    fn end_run(&mut self, level: i32) {
+        // (The level written is at least the insert's `s_off_pos`: module doc, the one-hit decisions.)
+        debug_assert!(level >= self.max_level);
+        self.end_notes();
+        self.run_made = self.made;
+        self.used = 1;
+        self.closed_level = self.max_level;
+        self.max_level = level;
+    }
+
+    /// The end of the open run's notes, at its end: a run without them leaves the cells it wrote.
+    #[inline(always)]
+    fn end_notes(&mut self) {
         if self.needs_notes {
-            self.before = 0;
+            self.needs_notes = false;
+            self.stale_below = i32::MIN;
+            self.lost = i32::MIN;
         } else {
-            notes.truncate(self.run_at as usize);
             self.before = self.before.max(self.used);
             self.sure = self.sure.max(self.used);
         }
-        self.run_at = notes.len() as u32;
-        self.needs_notes = false;
     }
 }
 
@@ -443,8 +462,8 @@ pub(super) struct Spec {
     several: [u64; LANES],
     /// The state of each bucket of `several` (what another bucket has here is of an earlier chunk).
     buckets: Vec<SpecBucket>,
-    /// The notes of each bucket of `several`: the word's length, then the `Note`s of the closed runs
-    /// that need them, and of the open one (what another bucket has here is of an earlier chunk).
+    /// The notes of each bucket of `several` (what another bucket has here is of an earlier chunk): none
+    /// where no run needs them, else the word's length, then the `Note`s of the runs that do.
     notes: Vec<Vec<u32>>,
     /// The largest `closed_level` and `stale_below` of the buckets: a rejected hit at the one or
     /// after, whose level is at the other or after, needs no look at its bucket.
@@ -515,59 +534,64 @@ impl Spec {
         self.notes[bucket].extend([diag as u32, s_off_pos as u32, writes.level as u32, kind]);
     }
 
-    /// The second cell of a bucket whose chain is one cell, `one`: its state and its notes start.
-    /// (The caller notes the insert.)
-    fn begin_bucket(&mut self, bucket: usize, one: DiagHashCell, word: i32) {
+    /// The second cell of a bucket, of `level`, whose chain is one cell of `one` for its level: its state
+    /// starts, without a note.
+    fn begin_bucket(&mut self, bucket: usize, one: i32, level: i32) {
         self.several[bucket / u64::BITS as usize] |= 1 << (bucket % u64::BITS as usize);
-        self.buckets[bucket] = SpecBucket::of_one(one.level);
-        let notes = &mut self.notes[bucket];
-        notes.clear();
-        notes.push(word as u32);
-        notes.extend([0, 0, 0, RUN]);
-        notes.extend([one.diag as u32, 0, one.level as u32, 0]);
+        self.buckets[bucket] = SpecBucket::of_two(one, level);
+        self.notes[bucket].clear();
     }
 
-    /// The insert of a hit of `diag` at `s_off_pos` into a bucket with two cells or more (or its
-    /// second one), before it writes `writes.level`: when the hit is past every level of the bucket by a
-    /// word's length (`word`), the open run ends (module doc, item 5). Whether it ended: then every
-    /// cell of the bucket is writable.
-    fn at_insert(
+    /// The insert of `level` by a hit at `s_off_pos` into a bucket with two cells or more: when the hit
+    /// is past every level of the bucket by a word's length (`word`), the open run ends (module doc,
+    /// item 5). Whether it ended: then every cell of the bucket is writable.
+    #[inline(always)]
+    fn ends_run(&mut self, bucket: usize, s_off_pos: i32, level: i32, word: i32) -> bool {
+        let b = &mut self.buckets[bucket];
+        let ends = s_off_pos - word >= b.max_level;
+        if ends {
+            b.end_run(level);
+            self.closed_level = self.closed_level.max(b.closed_level);
+        }
+        ends
+    }
+
+    /// The open run of `bucket` needs its notes from the insert that comes next: they start with the
+    /// cells that the run wrote, `cells`' first ones (module doc, "The replay").
+    fn start_notes(&mut self, bucket: usize, word: i32, cells: &DiagCells) {
+        let b = &mut self.buckets[bucket];
+        let notes = &mut self.notes[bucket];
+        if notes.is_empty() {
+            notes.push(word as u32);
+        }
+        notes.extend([b.before, 0, 0, RUN]);
+        notes.extend((0..b.used as usize).flat_map(|at| {
+            let cell = cells.cell(bucket, at);
+            [cell.diag as u32, 0, cell.level as u32, CELL]
+        }));
+        b.needs_notes = true;
+        b.before = 0;
+        b.sure = b.sure.max(b.used);
+    }
+
+    /// The note of an insert in an open run that needs its notes, before it writes.
+    fn note_insert(
         &mut self,
         bucket: usize,
         diag: i32,
         s_off_pos: i32,
         writes: HitWrites,
         word: i32,
-    ) -> bool {
-        let level = writes.level;
+    ) {
         let b = &mut self.buckets[bucket];
-        let notes = &mut self.notes[bucket];
-        let ends = s_off_pos - word >= b.max_level;
-        if ends {
-            b.close_run(notes);
-            notes.extend([b.before, 0, 0, RUN]);
-            b.run_made = b.made;
-            b.used = 1;
-            b.closed_level = b.max_level;
-            b.stale_below = i32::MIN;
-            b.lost = i32::MIN;
-            self.closed_level = self.closed_level.max(b.max_level);
-            // (The level written is at least `s_off_pos`: module doc, the one-hit decisions.)
-            debug_assert!(level >= b.max_level);
-        } else {
-            if s_off_pos < b.closed_level {
-                b.reach = u32::MAX;
-            }
-            if s_off_pos < b.lost {
-                b.stale_below = b.stale_below.max(level + 1);
-            }
+        if s_off_pos < b.lost {
+            b.stale_below = b.stale_below.max(writes.level + 1);
         }
         // (NCBI's test of a stale cell, `s_off - level > 1 - word`, na_ungapped.c:418.)
         b.stale_below = b.stale_below.max(s_off_pos + word - 1);
         self.stale_below = self.stale_below.max(b.stale_below);
-        notes.extend([diag as u32, s_off_pos as u32, level as u32, writes.kind()]);
-        b.max_level = b.max_level.max(level);
-        ends
+        let level = writes.level as u32;
+        self.notes[bucket].extend([diag as u32, s_off_pos as u32, level, writes.kind()]);
     }
 
     /// The end of a chunk of `len` letters in a first search: what the check needs of the buckets
@@ -599,15 +623,18 @@ impl Spec {
                 left &= left - 1;
                 let b = &mut self.buckets[bucket];
                 let notes = &mut self.notes[bucket];
-                b.close_run(notes);
-                if b.before > 0 {
-                    notes.extend([b.before, 0, 0, RUN]);
-                }
                 let &mut SpecBucket { made, reach, .. } = b;
                 self.found.asks |= reach != 0;
-                if crate::utils::xstats::on() && reach != 0 && reach != u32::MAX {
-                    let bytes = std::mem::size_of_val(notes.as_slice()) as u64;
-                    X_NOTE_BYTES.fetch_add(bytes, Ordering::Relaxed);
+                let noted = reach != 0 && reach != u32::MAX;
+                if noted {
+                    b.end_notes();
+                    if b.before > 0 {
+                        notes.extend([b.before, 0, 0, RUN]);
+                    }
+                    if crate::utils::xstats::on() {
+                        let bytes = std::mem::size_of_val(notes.as_slice()) as u64;
+                        X_NOTE_BYTES.fetch_add(bytes, Ordering::Relaxed);
+                    }
                 }
                 push_history(
                     words,
@@ -615,11 +642,7 @@ impl Spec {
                         bucket: bucket as u16,
                         made,
                         reach,
-                        notes: if reach == 0 || reach == u32::MAX {
-                            &[]
-                        } else {
-                            notes
-                        },
+                        notes: if noted { notes } else { &[] },
                     },
                 );
             }
@@ -679,6 +702,10 @@ impl OneThreadChain {
                 continue;
             }
             let (diag, s_off) = (diag as i32, s_off as i32);
+            if kind == CELL {
+                self.make(diag, level as i32);
+                continue;
+            }
             let rejected = s_off < self.level(diag);
             if rejected != (kind & REJECTED != 0) {
                 if kind & SAVED != 0 {
@@ -703,13 +730,20 @@ impl OneThreadChain {
         cells.find(|cell| cell.0 == diag).map_or(0, |cell| cell.1)
     }
 
-    /// NCBI's insert (na_ungapped.c:396-449; run.rs `insert_inl`): the first writable cell, a dead
-    /// one after the others, or a new one at the head.
+    /// NCBI's insert (na_ungapped.c:396-449; run.rs `insert_inl`): the first writable cell, or one that
+    /// is made.
     fn insert(&mut self, diag: i32, level: i32, s_off: i32, window_size: i32) {
         let mut cells = self.head.iter_mut().rev().chain(&mut self.taken);
         if let Some(cell) = cells.find(|cell| cell.0 == diag || s_off - cell.1 > window_size) {
             *cell = (diag, level);
-        } else if self.taken.len() < self.dead {
+        } else {
+            self.make(diag, level);
+        }
+    }
+
+    /// A cell that is made: a dead one while there is one, or a new one at the head.
+    fn make(&mut self, diag: i32, level: i32) {
+        if self.taken.len() < self.dead {
             self.taken.push((diag, level));
         } else {
             self.head.push((diag, level));
@@ -1620,9 +1654,10 @@ impl DiagHashTable {
         }
     }
 
-    /// The insert on a table searched without the history into a bucket with no cell, or with one
-    /// that is writable, as most are: nothing is to be kept for the check (`SpecBucket`). `false`,
-    /// with nothing done, for any other insert, which `insert_spec` makes.
+    /// The insert on a table searched without the history that writes the first cell of its bucket for
+    /// sure, as most do: the bucket has no cell, or one that is writable (nothing is to be kept for the
+    /// check then, `SpecBucket`), or the insert ends a run. `false`, with nothing done, for any other
+    /// insert, which `insert_spec` makes.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(super) fn insert_first(
@@ -1650,12 +1685,22 @@ impl DiagHashTable {
                 }
                 self.cells.set(bucket, 0, cell);
             }
-            _ => return false,
+            _ => {
+                let ends = (self.spec.as_deref_mut())
+                    .is_some_and(|spec| spec.ends_run(bucket, s_off, level, 1 - window_size));
+                if !ends {
+                    return false;
+                }
+                // The first cell is the one to write, and the last one's rank is the number of cells
+                // the run starts with, which does not count (module doc, item 5): no walk.
+                self.cells.set(bucket, 0, cell);
+            }
         }
         true
     }
 
-    /// `insert_inl`'s statements on a table searched without the history: the same cell is written
+    /// An insert that `insert_first` does not make, into a bucket with a cell, on a table searched
+    /// without the history: `insert_inl`'s statements. The same cell is written
     /// (the first writable one), a cell is made at the chain's tail instead of its head, and the
     /// bucket's reach, cells made and notes are kept (module doc). `s_off` is the inserting hit's
     /// `s_off_pos`, the one its decision was made with (na_ungapped.c:839, 939-941).
@@ -1681,60 +1726,64 @@ impl DiagHashTable {
             hit_len,
             hit_saved,
         };
-        let made = self.cells.len(bucket);
-        let several = made > 1;
-        let writes = HitWrites {
-            level,
-            saved: hit_saved,
-            extended: spec.extended,
-        };
-        if several && spec.at_insert(bucket, diag, s_off, writes, 1 - window_size) {
-            // The first cell is the one to write, and the last one's rank is the number of cells
-            // the run starts with, which does not count (module doc, item 5): no walk.
-            self.cells.set(bucket, 0, cell);
+        if self.cells.len(bucket) == 1 {
+            spec.begin_bucket(bucket, self.cells.cell(bucket, 0).level, level);
+            self.cells.push(bucket, cell);
             return true;
         }
+        let b = &mut spec.buckets[bucket];
+        debug_assert!(self.cells.len(bucket) == b.made as usize);
+        if s_off < b.closed_level {
+            b.reach = u32::MAX;
+        }
+        b.max_level = b.max_level.max(level);
         let stale_below = s_off - window_size;
-        if let Some(first) = self.cells.writable::<false>(bucket, diag, stale_below) {
-            if several {
-                let b = &mut spec.buckets[bucket];
-                if b.asks_rank() {
-                    let used = b.used as usize;
-                    // (The first one is found again where no other cell is writable.)
-                    let mut last = self.cells.writable::<true>(bucket, diag, stale_below);
-                    if last.is_some_and(|last| last >= used) {
-                        // A dead cell after the run's.
-                        last = (first..used).rev().find(|&at| {
-                            let cell = self.cells.cell(bucket, at);
-                            cell.diag == diag || cell.level < stale_below
-                        });
-                    }
-                    if let Some(last) = last.filter(|&last| last != first) {
-                        b.note_rank(last as u32 + 1);
-                    }
+        let first = self.cells.writable::<false>(bucket, diag, stale_below);
+        if let Some((first, _)) = first.filter(|_| b.asks_rank()) {
+            let used = b.used as usize;
+            // (The first one is found again where no other cell is writable.)
+            let last = self.cells.writable::<true>(bucket, diag, stale_below);
+            let mut last = last.map(|(at, _)| at);
+            if last.is_some_and(|last| last >= used) {
+                // A dead cell after the run's.
+                last = (first..used).rev().find(|&at| {
+                    let cell = self.cells.cell(bucket, at);
+                    cell.diag == diag || cell.level < stale_below
+                });
+            }
+            if let Some(last) = last.filter(|&last| last != first) {
+                let rank = last as u32 + 1;
+                if rank > b.run_made {
+                    b.reach = b.reach.max(rank);
                 }
-                b.used = b.used.max(first as u32 + 1);
-                let old = self.cells.cell(bucket, first);
-                if old.diag != diag {
-                    b.lost = b.lost.max(old.level);
+                if b.needs_notes_at(rank) {
+                    spec.start_notes(bucket, 1 - window_size, &self.cells);
                 }
+            }
+        }
+        if spec.buckets[bucket].needs_notes {
+            let extended = spec.extended;
+            let writes = HitWrites {
+                level,
+                saved: hit_saved,
+                extended,
+            };
+            spec.note_insert(bucket, diag, s_off, writes, 1 - window_size);
+        }
+        let b = &mut spec.buckets[bucket];
+        if let Some((first, old)) = first {
+            b.used = b.used.max(first as u32 + 1);
+            if b.needs_notes && old.diag != diag {
+                b.lost = b.lost.max(old.level);
             }
             self.cells.set(bucket, first, cell);
-            return true;
-        }
-        if made > 0 {
-            if !several {
-                let word = 1 - window_size;
-                spec.begin_bucket(bucket, self.cells.cell(bucket, 0), word);
-                spec.at_insert(bucket, diag, s_off, writes, word);
-            }
+        } else {
             // (No cell is writable: the run wrote them all, or the scan stepped back.)
-            let b = &mut spec.buckets[bucket];
             debug_assert!(b.used == b.made || b.reach == u32::MAX);
             b.made += 1;
             b.used = b.made;
+            self.cells.push(bucket, cell);
         }
-        self.cells.push(bucket, cell);
         true
     }
 }

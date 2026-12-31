@@ -185,7 +185,7 @@ fn retrieve_below_makes_the_decisions_of_retrieve() {
             let bound = seeds.bound(s);
             let full = h.retrieve(diag);
             let before = test_skips();
-            let fast = h.retrieve_below::<true>(diag, &seeds, s);
+            let fast = h.retrieve_below::<true, true>(diag, &seeds, s);
             let skip = test_skips() > before;
             probes += 1;
             if skip {
@@ -328,9 +328,9 @@ fn the_memo_makes_the_decisions_of_retrieve() {
             assert_eq!(h.retrieve(diag), full, "case {case} step {step}");
             let before = test_memos();
             let fast = if reference_left > 0 {
-                h.retrieve_below::<false>(diag, &seeds, s)
+                h.retrieve_below::<false, true>(diag, &seeds, s)
             } else {
-                h.retrieve_below::<true>(diag, &seeds, s)
+                h.retrieve_below::<true, true>(diag, &seeds, s)
             };
             if reference_left > 0 {
                 assert_eq!(test_memos(), before, "case {case} step {step}: memo read");
@@ -405,7 +405,7 @@ fn a_stale_memo_panics_in_debug_builds() {
         h.insert_plain(7 + 512, 490, 0, true, 470, 41);
         h.x_lv2_reset();
         let fresh = catch_unwind(AssertUnwindSafe(|| {
-            let _ = h.retrieve_below::<true>(7, &seeds, 480);
+            let _ = h.retrieve_below::<true, true>(7, &seeds, 480);
             h.insert_memo(7 + 1024, 505, 0, true, 485, 41);
         }));
         assert!(
@@ -415,7 +415,7 @@ fn a_stale_memo_panics_in_debug_builds() {
         h.insert_plain(7, 520, 0, true, 500, 41);
         let stale = catch_unwind(AssertUnwindSafe(|| {
             if read {
-                let _ = h.retrieve_below::<true>(7, &seeds, 480);
+                let _ = h.retrieve_below::<true, true>(7, &seeds, 480);
             } else {
                 h.insert_memo(7 + 1024, 530, 0, true, 510, 41);
             }
@@ -460,7 +460,7 @@ fn the_bound_is_the_smallest_limit_and_none_where_the_argument_fails() {
     // an empty bucket (`i32::MIN`) is never below `i32::MIN`
     let h = table(40, true);
     assert_eq!(
-        h.retrieve_below::<true>(5, &LvSeeds::new(true, 18, 40), 10),
+        h.retrieve_below::<true, true>(5, &LvSeeds::new(true, 18, 40), 10),
         None
     );
 }
@@ -520,7 +520,7 @@ fn the_bound_is_tight_at_every_reachable_setting() {
                 let full = off.retrieve(diag);
                 assert_eq!(full, Some((level, hit_len, hit_saved)), "{at}");
                 let before = test_skips();
-                let fast = on.retrieve_below::<true>(diag, &seeds, s_off_pos);
+                let fast = on.retrieve_below::<true, true>(diag, &seeds, s_off_pos);
                 let skipped = test_skips() > before;
                 let walked = decisions(full, s_off_pos, two_hits, word_length, window_size);
                 let none = decisions(None, s_off_pos, two_hits, word_length, window_size);

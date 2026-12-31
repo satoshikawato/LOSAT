@@ -131,20 +131,33 @@ impl DiagCells {
         words[2 * room + at] = packed(cell.hit_len, cell.hit_saved);
     }
 
-    /// The first cell of `bucket`'s chain that `mask` takes: `mask(diags, levels)` has bit k set when
-    /// it takes the cell of lane k.
+    /// The first cell of `bucket`'s chain that `mask` takes, with its number: `mask(diags, levels)` has
+    /// bit k set when it takes the cell of lane k.
     #[inline(always)]
     fn first<const NEWEST: bool>(
         &self,
         bucket: usize,
         mask: impl Fn(&[i32; LANES], &[i32; LANES]) -> u32,
-    ) -> Option<usize> {
+    ) -> Option<(usize, DiagHashCell)> {
         let bucket = self.buckets[bucket];
         let last = (bucket.len as usize).checked_sub(1)?;
         let room = bucket.room as usize;
         let (diags, rest) = self.words[bucket.words()].split_at(room);
-        let (diags, levels) = (diags.as_chunks().0, rest[..room].as_chunks().0);
+        let (levels, hits) = rest.split_at(room);
+        let (diags, levels) = (diags.as_chunks().0, levels.as_chunks().0);
         let (diags, levels) = (&diags[..=last / LANES], &levels[..=last / LANES]);
+        // The cell of a lane of block `block`, whose diagonals and levels these are.
+        let cell = |block: usize, lane: u32, diags: &[i32; LANES], levels: &[i32; LANES]| {
+            let (at, lane) = (block * LANES + lane as usize, lane as usize % LANES);
+            let hit = hits.as_chunks::<LANES>().0[block][lane];
+            let cell = DiagHashCell {
+                diag: diags[lane],
+                level: levels[lane],
+                hit_len: hit >> 1,
+                hit_saved: hit & 1 != 0,
+            };
+            (at, cell)
+        };
         // The words after the last cell hold no cell.
         let of_last = (2u32 << (last % LANES)) - 1;
         if NEWEST {
@@ -152,7 +165,7 @@ impl DiagCells {
             for (block, (diags, levels)) in diags.iter().zip(levels).enumerate().rev() {
                 let found = mask(diags, levels) & held;
                 if found != 0 {
-                    return Some(block * LANES + found.ilog2() as usize);
+                    return Some(cell(block, found.ilog2(), diags, levels));
                 }
                 held = u32::MAX;
             }
@@ -161,8 +174,9 @@ impl DiagCells {
             for (block, (diags, levels)) in diags.iter().zip(levels).enumerate() {
                 let found = mask(diags, levels);
                 if found != 0 {
-                    let at = block * LANES + found.trailing_zeros() as usize;
-                    return (at <= last).then_some(at);
+                    let lane = found.trailing_zeros();
+                    let held = block * LANES + lane as usize <= last;
+                    return held.then(|| cell(block, lane, diags, levels));
                 }
             }
             None
@@ -170,23 +184,27 @@ impl DiagCells {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-381
-    /// The first cell of `diag` in the chain of `bucket`.
+    /// The first cell of `diag` in the chain of `bucket`, with its number.
     #[inline(always)]
-    pub(super) fn find<const NEWEST: bool>(&self, bucket: usize, diag: i32) -> Option<usize> {
+    pub(super) fn find<const NEWEST: bool>(
+        &self,
+        bucket: usize,
+        diag: i32,
+    ) -> Option<(usize, DiagHashCell)> {
         self.first::<NEWEST>(bucket, |diags, _| eq_mask(diags, diag))
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:407-425
     /// The first cell in the chain of `bucket` that an insert of `diag` may write: one of `diag`, or
     /// one whose level is more than the window before the insert's `s_off`, so below `stale_below`,
-    /// `s_off` less the window.
+    /// `s_off` less the window. With its number, and as it is before the insert.
     #[inline(always)]
     pub(super) fn writable<const NEWEST: bool>(
         &self,
         bucket: usize,
         diag: i32,
         stale_below: i32,
-    ) -> Option<usize> {
+    ) -> Option<(usize, DiagHashCell)> {
         self.first::<NEWEST>(bucket, |diags, levels| {
             eq_mask(diags, diag) | lt_mask(levels, stale_below)
         })

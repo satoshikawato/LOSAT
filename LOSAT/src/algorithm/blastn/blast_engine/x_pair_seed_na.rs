@@ -442,7 +442,7 @@ fn fold_na<const PT: bool, const HISTORY: bool>(
         // LOSAT_X_DIAGLV2.)
         let (last_hit, _hit_saved) = {
             let (level, _hit_len, hit_saved) = if x_lv {
-                diag_hash.retrieve_below::<false>(
+                diag_hash.retrieve_below::<false, HISTORY>(
                     diag as i32,
                     &x_lv_seeds,
                     kmer_start + diag_offset as usize,

@@ -166,7 +166,8 @@ fn the_cells_are_those_of_the_linked_chains() {
 }
 
 // The first cell of a chain that has the diagonal, or that is writable, for chains of 0 to 40 cells
-// from a few diagonals and levels, from both ends, with cells of an earlier use after the last one.
+// from a few diagonals and levels, from both ends, with cells of an earlier use after the last one:
+// its number and what it holds.
 #[test]
 fn a_walk_finds_the_first_cell_from_its_end() {
     let mut rng = Rng(0x0F1B_5EED);
@@ -179,30 +180,24 @@ fn a_walk_finds_the_first_cell_from_its_end() {
             let cell = DiagHashCell {
                 diag: rng.below(24) as i32 - 12,
                 level: rng.below(24) as i32,
-                hit_len: -1,
-                hit_saved: true,
+                hit_len: rng.below(24) as i32 - 1,
+                hit_saved: rng.below(2) == 0,
             };
             cells.push(5, cell);
             chain.push(cell);
         }
         assert_eq!(cells.test_cells()[5], chain);
         let (diag, below) = (rng.below(24) as i32 - 12, rng.below(6) as i32);
-        let is = |cell: &DiagHashCell| cell.diag == diag;
-        let may = |cell: &DiagHashCell| cell.diag == diag || cell.level < below;
+        let is = |(_, cell): &(usize, DiagHashCell)| cell.diag == diag;
+        let may = |(_, cell): &(usize, DiagHashCell)| cell.diag == diag || cell.level < below;
         let at = format!("round {round}: {diag} {below} {chain:?}");
-        assert_eq!(
-            cells.find::<false>(5, diag),
-            chain.iter().position(is),
-            "{at}"
-        );
-        assert_eq!(
-            cells.find::<true>(5, diag),
-            chain.iter().rposition(is),
-            "{at}"
-        );
-        let (first, last) = (chain.iter().position(may), chain.iter().rposition(may));
-        assert_eq!(cells.writable::<false>(5, diag, below), first, "{at}");
-        assert_eq!(cells.writable::<true>(5, diag, below), last, "{at}");
+        let all = || chain.iter().copied().enumerate();
+        assert_eq!(cells.find::<false>(5, diag), all().find(is), "{at}");
+        assert_eq!(cells.find::<true>(5, diag), all().rfind(is), "{at}");
+        let first = cells.writable::<false>(5, diag, below);
+        assert_eq!(first, all().find(may), "{at}");
+        let last = cells.writable::<true>(5, diag, below);
+        assert_eq!(last, all().rfind(may), "{at}");
     }
 }
 

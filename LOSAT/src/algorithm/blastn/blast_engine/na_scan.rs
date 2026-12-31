@@ -525,12 +525,13 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:833-836
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
             // of a bucket below the bound.
-            let (level, saved) = if x.x_lv_ref {
-                state
-                    .diag_hash
-                    .retrieve_below::<false>(diag as i32, &scan.x_lv_seeds, s_off_pos)
+            let (table, seeds) = (&*state.diag_hash, &scan.x_lv_seeds);
+            let (level, saved) = if !x.x_lv_ref {
+                table.retrieve(diag as i32)
+            } else if TABLE == HASH_SPEC {
+                table.retrieve_below::<false, false>(diag as i32, seeds, s_off_pos)
             } else {
-                state.diag_hash.retrieve(diag as i32)
+                table.retrieve_below::<false, true>(diag as i32, seeds, s_off_pos)
             }
             .map_or((0, false), |(level, _hit_len, saved)| (level, saved));
             (level, saved)

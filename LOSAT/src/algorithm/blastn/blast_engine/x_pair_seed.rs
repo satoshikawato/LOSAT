@@ -1235,7 +1235,7 @@ fn fold<const PT: bool, const HISTORY: bool>(
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
             // of a bucket below the bound. (A one-hit table keeps no memo, LOSAT_X_DIAGLV2.)
             let (level, _hit_len, hit_saved) = if x_lv {
-                diag_hash.retrieve_below::<false>(
+                diag_hash.retrieve_below::<false, HISTORY>(
                     diag as i32,
                     &x_lv_seeds,
                     s_ext_start + diag_offset as usize,

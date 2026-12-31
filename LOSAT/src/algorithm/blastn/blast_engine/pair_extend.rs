@@ -574,7 +574,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same
             // decisions without the walk of a bucket below the bound.
             let (level, _hit_len, hit_saved) = if x_lv_ref {
-                diag_hash.retrieve_below::<false>(
+                diag_hash.retrieve_below::<false, HISTORY>(
                     diag as i32,
                     &x_lv_seeds,
                     s_ext_start + diag_offset as usize,

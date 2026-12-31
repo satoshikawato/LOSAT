@@ -357,7 +357,7 @@ fn a_run_without_a_question_keeps_no_notes() {
     assert_eq!(
         one.len(),
         1 + 4 * 6,
-        "the word's length, the start and the hits"
+        "the word's length, the start, two cells and three hits"
     );
     // Again, and a run that writes five cells with no choice between them.
     let wide = (0..5).map(|k| hit(7 + 512 * (10 + k), 6000 + k, 7000));
@@ -391,6 +391,48 @@ fn runs_end_past_every_level_of_a_bucket() {
     let (record, settled) = against_old_cells(7, &hits);
     assert_eq!(record, (2, 0));
     assert_eq!(settled, [Passed; 5]);
+}
+
+/// A run is noted from the first insert on that has a choice between its cells: the notes start with
+/// the cells as they are then, and the hits before it are not in them, rejected or not. The replay from
+/// there gives the one-thread table's decisions for every length.
+#[test]
+fn notes_start_with_the_cells_at_the_first_choice() {
+    let b = 7;
+    let [x, y, z, u] = [5, 6, 7, 8].map(|k| b + 512 * k);
+    let mut hits = vec![
+        hit(x, 100, 1010),
+        hit(y, 900, 950),
+        // On its own diagonal, then a hit that this level rejects.
+        hit(y, 950, 1100),
+        hit(y, 1000, 1040),
+        // Only the cell of `x` is stale; without it the next hit is not rejected, and makes a cell.
+        hit(z, 990, 1200),
+        hit(x, 1000, 1030),
+    ];
+    assert_eq!(notes_of(&hits), [0; 0], "no choice, no notes");
+    // The cells of `y` and of `x` are stale.
+    hits.push(hit(u, 1080, 1300));
+    // Its level can be gone in the one-thread chain; the level that rejects the hit after cannot.
+    hits.push(Hit {
+        saved: false,
+        ..hit(x, 1020, 1048)
+    });
+    hits.push(hit(z, 1150, 1178));
+    let diag = |diag: i32| diag as u32;
+    let want = [
+        [0, 0, 0, RUN],
+        [diag(z), 0, 1200, CELL],
+        [diag(y), 0, 1100, CELL],
+        [diag(x), 0, 1030, CELL],
+        [diag(u), 1080, 1300, SAVED | EXTENDED],
+        [diag(x), 1020, 1048, REJECTED | EXTENDED],
+    ];
+    assert_eq!(notes_of(&hits), [&[28][..], want.as_flattened()].concat());
+    let (record, settled) = against_old_cells(b, &hits);
+    assert_eq!(record, (3, 3));
+    use Settled::{Passed, Repaired};
+    assert_eq!(settled, [Repaired, Repaired, Repaired, Passed, Passed]);
 }
 
 /// What `chunks` (`Packed::chunks`) say of each bucket, chunk after chunk.
@@ -475,8 +517,8 @@ fn buckets_with_one_cell_are_not_handed_over() {
     let [a, b, c, d] = three.map(|hit| hit.diag as u32);
     // (With the table's offset, which the chunk of the first search moved on by its 5,000 letters.)
     let kind = SAVED | EXTENDED;
-    let mut notes = vec![28, 0, 0, 0, RUN, a, 0, 6000, 0, b, 5100, 6000, kind];
-    notes.extend([c, 5100, 6100, kind, d, 6050, 7000, kind]);
+    let mut notes = vec![28, 0, 0, 0, RUN, a, 0, 6000, CELL, b, 0, 6000, CELL];
+    notes.extend([c, 0, 6100, CELL, d, 6050, 7000, kind]);
     let history = BucketHistory {
         bucket: 69,
         made: 3,

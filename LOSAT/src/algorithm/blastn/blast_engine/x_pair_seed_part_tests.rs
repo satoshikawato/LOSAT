@@ -62,7 +62,11 @@ fn seed_of(index: usize, op: &Op) -> Seed {
 
 fn last_hit<const MEMO: bool>(hash: &DiagHashTable, op: &Op) -> i32 {
     let found = if hash.x_lv_on() {
-        hash.retrieve_below::<MEMO>(op.diag, &LvSeeds::new(false, 11, 0), op.s_off_pos as usize)
+        hash.retrieve_below::<MEMO, true>(
+            op.diag,
+            &LvSeeds::new(false, 11, 0),
+            op.s_off_pos as usize,
+        )
     } else {
         hash.retrieve(op.diag)
     };

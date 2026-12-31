@@ -922,7 +922,7 @@ impl<const PT: bool, const LEAN: bool, const MEMO: bool> FoldTable for Chains<'_
         // of a bucket below the bound (the `last_hit` test and the window test).
         let (level, _hit_len, hit_saved) = if self.x_lv {
             self.hash
-                .retrieve_below::<MEMO>(diag, &self.x_lv_seeds, s_off_pos)
+                .retrieve_below::<MEMO, true>(diag, &self.x_lv_seeds, s_off_pos)
         } else {
             self.hash.retrieve(diag)
         }
@@ -1115,7 +1115,7 @@ fn fold_two_hit<const PT: bool, const LEAN: bool, const MEMO: bool>(
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
             // of a bucket below the bound (the `last_hit` test and the window test).
             let (level, _hit_len, hit_saved) = if x_lv {
-                diag_hash.retrieve_below::<MEMO>(
+                diag_hash.retrieve_below::<MEMO, true>(
                     diag as i32,
                     &x_lv_seeds,
                     s_ext_start + diag_offset as usize,

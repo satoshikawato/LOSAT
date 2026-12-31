@@ -355,9 +355,9 @@ impl DiagHashTable {
     /// of `diag`'s bucket has a level below the seed's bound (`max_level`). A table without
     /// bounds always walks. With `MEMO` (the folds of a dc-megablast strips stage only, after the
     /// stage's `x_lv2_begin`: the field comment of `x_last`) the memo of LOSAT_X_DIAGLV2 may
-    /// answer without the walk.
+    /// answer without the walk. `HISTORY`: the table has the one-thread history (`retrieve_of`).
     #[inline(always)]
-    pub(super) fn retrieve_below<const MEMO: bool>(
+    pub(super) fn retrieve_below<const MEMO: bool, const HISTORY: bool>(
         &self,
         diag: i32,
         seeds: &LvSeeds,
@@ -394,7 +394,7 @@ impl DiagHashTable {
                 }
             }
         }
-        self.retrieve(diag)
+        self.retrieve_of::<HISTORY>(diag)
     }
 
     /// Tests only: bounds for a table made without them, from its cells.

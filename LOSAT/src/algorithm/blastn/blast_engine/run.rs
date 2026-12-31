@@ -1016,13 +1016,21 @@ impl DiagHashTable {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-381
     fn retrieve(&self, diag: i32) -> Option<(i32, i32, bool)> {
-        let bucket = diag_spec::bucket_of(diag);
-        let at = if self.spec.is_some() {
-            self.cells.find::<false>(bucket, diag)
+        if self.spec.is_some() {
+            self.retrieve_of::<false>(diag)
         } else {
-            self.cells.find::<true>(bucket, diag)
-        }?;
-        let cell = self.cells.cell(bucket, at);
+            self.retrieve_of::<true>(diag)
+        }
+    }
+
+    /// `retrieve` in a loop that asked once whether the table has the one-thread history (`HISTORY`:
+    /// `is_spec` is false), inlined there.
+    #[inline(always)]
+    fn retrieve_of<const HISTORY: bool>(&self, diag: i32) -> Option<(i32, i32, bool)> {
+        debug_assert_eq!(HISTORY, self.spec.is_none());
+        // (The first cell of the chain is the newest one of NCBI's table.)
+        let bucket = diag_spec::bucket_of(diag);
+        let (_, cell) = self.cells.find::<HISTORY>(bucket, diag)?;
         Some((cell.level, cell.hit_len, cell.hit_saved))
     }
 
@@ -1171,7 +1179,7 @@ impl DiagHashTable {
             hit_saved,
         };
         match (self.cells).writable::<true>(bucket, diag, s_off - window_size) {
-            Some(at) => self.cells.set(bucket, at, cell),
+            Some((at, _)) => self.cells.set(bucket, at, cell),
             None => self.cells.push(bucket, cell),
         }
         true

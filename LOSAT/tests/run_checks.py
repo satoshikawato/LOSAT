@@ -155,6 +155,12 @@ CHECKS: tuple[Check, ...] = (
           "A unit test is a sibling `<stem>_tests.rs` file, never an inline `#[cfg(test)] mod x { ... }` of "
           "a packaged source file (`check_inline_test_modules.py --fix` moves it).",
           py("LOSAT/tests/check_inline_test_modules.py", "--root", ".")),
+    Check("support-module",
+          "A test file of a suite starts `losat` through LOSAT/tests/support (the cleaned environment), "
+          "not with its own `env!(\"CARGO_BIN_EXE_losat\")` or `mod temp_support;`/`mod reach_support;`/"
+          "`mod run_local_support;`. LOSAT/tests/support_module_exceptions.txt lists today's files and only "
+          "shrinks; `check_support_module.py --fix` removes the rows of converted or deleted files.",
+          py("LOSAT/tests/check_support_module.py", "--root", ".")),
     Check("tests-in-ci",
           "Every test file that this script does not run (TESTS_ELSEWHERE) is named in a `run:` command of a "
           "workflow that runs on push, pull request or schedule, and ci.yml runs `run_checks.py --tests` "

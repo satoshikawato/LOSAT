@@ -293,6 +293,9 @@ export function checkWebDist(distDir, options = {}) {
       if (rootHeaders['Cache-Control']?.includes('immutable')) {
         errors.push('dist/_headers must not mark / immutable');
       }
+      if (!/\bno-transform\b/i.test(rootHeaders['Cache-Control'] ?? '')) {
+        errors.push('dist/_headers must give / a Cache-Control with no-transform: Cloudflare may otherwise put a script into the page');
+      }
       const publicDir = sourceHeadersPath ? dirname(sourceHeadersPath) : undefined;
       for (const file of files) {
         if (!pathHeaders(`/${file.rel}`, rules)['Cache-Control']?.includes('immutable')) continue;

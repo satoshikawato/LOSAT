@@ -354,6 +354,14 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.equal(missing.ok, false);
     assert.ok(missing.errors.some((e) => e.includes('immutable Cache-Control rule on /assets/*')));
 
+    // Without no-transform Cloudflare may put a script into the page.
+    const withoutPageRule = source.replace(/^\/\n {2}Cache-Control: [^\n]*\n/m, '');
+    for (const headers of [source.replace(', no-transform', ''), withoutPageRule]) {
+      assert.notEqual(headers, source);
+      writeFileSync(join(distDir, '_headers'), headers);
+      assert.deepEqual(checkWebDist(distDir).errors, ['dist/_headers must give / a Cache-Control with no-transform: Cloudflare may otherwise put a script into the page']);
+    }
+
     // A file of public/ keeps its name when it changes: a browser that was told it is immutable
     // would keep the old one.
     writeFileSync(join(distDir, '_headers'), `${source}/fonts/*\n${immutable}\n`);
@@ -380,7 +388,7 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.ok(twoExtensions.errors.some((e) => e.includes('marks assets/notes-handbook.tar.gz immutable')));
     rmSync(join(distDir, 'assets', 'notes-handbook.tar.gz'));
 
-    writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
+    writeFileSync(join(distDir, '_headers'), withoutPageRule.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
     const everything = checkWebDist(distDir);
     assert.equal(everything.ok, false);
     assert.ok(everything.errors.includes('dist/_headers must not mark / immutable'));

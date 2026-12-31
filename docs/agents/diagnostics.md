@@ -2134,10 +2134,14 @@ Rebuilding less:
   does: each HSP widened by 1024 bases on both sides within the sequence, sorted by start, and merged into the range
   before unless it starts more than 1024 bases after its end (`x_partial_ranges`; `BLAST_SetupPartialFetching`,
   blast_traceback.c:1320-1370, blast_seqsrc.c:467-519), with `FENCE_SENTRY` (201) before and after each range inside
-  the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer has
-  the whole length and is zeroed by the allocator; with 64-bit glibc its capacity is above the mmap ceiling, so it is
-  mapped and its pages outside the ranges are never written or resident (other allocators may zero it whole; Wasm's
-  dlmalloc does, so there the switch saves the decoding only). The traceback kernels stop at a fence as NCBI's do; their
+  the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer holds
+  pieces of the sequence, one after another (`seqdb::BasePieces`): the ranges and every letter that the alignment of a
+  kept HSP can read (`traceback_hsp::x_trace_read_span`, below: about 3,000 letters and the rest of the query on each
+  side). The offsets stay the whole sequence's; each call takes the piece it reads and that piece's first offset
+  (`TracedLetters::piece_with`, `piece`), and one that no piece holds counts as a fence. The buffer is zeroed by the allocator (from
+  1 MiB on it is mapped with 64-bit glibc, and its pages outside the ranges are never written). Before, it had the whole
+  length: Wasm's dlmalloc writes every byte it gives, so there each thread of the traceback held a chromosome at one
+  byte per base. The traceback kernels stop at a fence as NCBI's do; their
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also in the `LOSAT_X_QGROUPPAR` tasks; a call made ahead of
   the ordered loop returns `XSpecTraceback::Fenced`, and the loop marks the sequence when it takes that value, not for an
@@ -2174,13 +2178,13 @@ Rebuilding less:
   `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
   meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit: `sequences in ranges`, those `traced again` after a
-  fence, the `bases` of the first and the bases `in ranges`, the `bases traced again` (the lengths of the second) and
-  those `in retrace ranges`, and the sequences `traced again whole`: those whose second trace did not stand, traced once more
+  fence, the `bases` of the first, the bases `in ranges` and those the buffers `held`, the `bases traced again` (the lengths of
+  the second), those `in retrace ranges` and `held again`, and the sequences `traced again whole`: those whose second trace did not stand, traced once more
   on the whole sequence, or list by list, where only the first fenced list and the later ones are. Tests: the unit tests of `database.rs` (NCBI's
   ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
   reads; several lists in turn) and `traceback_hsp.rs` (the span holds every window), `purge_endpoints.rs` (an extension that a fence stops),
   `tests/blastn_db_search.rs` (four tasks on EDL933 with `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`, and
-  an extension past the second ranges and past the first, and two queries in one batch in both orders) and `seqdb/volume.rs` (the runs over ranges against the
+  an extension past the second ranges and past the first, at either end of an HSP, and two queries in one batch in both orders) and `seqdb/volume.rs` (the runs over ranges against the
   whole decode with shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
   sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a

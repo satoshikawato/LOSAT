@@ -194,6 +194,7 @@ const SMALL: RpsRangeSizes = RpsRangeSizes {
     buckets: 1,
     pass_hits: 50,
     scan_hits: 40_000,
+    row_buckets: 2,
 };
 
 /// How the plan reads its query.
@@ -267,11 +268,13 @@ fn ascending(fixture: &Fixture) -> Fixture {
 // The proof of the module: the ranges of a query, searched in any order on scratches that others
 // used, give the initial HSPs of NCBI's loop on its whole table, with both finders and both
 // extensions of a pair, for volumes around the borders of buckets and ranges, queries of 1 to 7,000
-// letters, an `Lc` of the rows, below and above them, and lists in any order.
+// letters, an `Lc` of the rows, below and above them, scans that end inside the query, and lists in
+// any order.
 #[test]
 fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
     let mut state = 20_261_231u64;
     let mut kinds = [0usize; 3];
+    let mut cut = [0usize; 3];
     let mut scratches: [RpsWordScratch; 2] = Default::default();
     let mut query_number = 0;
     let mut hsps = 0;
@@ -279,7 +282,7 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
         (600usize, 20usize, &[1usize, 2, 3, 4, 300, 2_000, 7_000][..]),
         (2_047, 25, &[41, 700, 2_100]),
         (2_049, 25, &[41, 700, 2_100]),
-        (6_100, 30, &[60, 2_045, 2_600, 5_000]),
+        (6_100, 30, &[60, 2_045, 2_050, 2_051, 2_600, 5_000]),
         (30_000, 40, &[50, 2_900, 3_500]),
         (32_768, 60, &[3, 300]),
         (32_770, 60, &[299, 1_500]),
@@ -318,7 +321,16 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
                         let shape = RpsScanShape::new(num_rows, concat_length, window, sizes);
                         let plan = RpsScanPlan::new(shape, sorted.table(), file.table(), &subject);
                         assert!(plan.ranges <= shape.most_ranges(letters));
-                        kinds[kind(&plan, &subject)] += 1;
+                        let kind = kind(&plan, &subject);
+                        kinds[kind] += 1;
+                        cut[kind] += usize::from(plan.scans.len() > 1);
+                        // `L` is 4,096 here: scans of up to 2,048 words read diagonal by diagonal.
+                        if (num_rows, shape.length, letters) == (6_100, 4_096, 2_050) {
+                            assert_eq!(kind, 1);
+                        }
+                        if (num_rows, shape.length, letters) == (6_100, 4_096, 2_051) {
+                            assert_eq!(kind == 2, plan.scans.len() == 1);
+                        }
                         for pair in [true, false] {
                             query_number += 1;
                             let found = by_ranges(
@@ -343,6 +355,7 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
         }
     }
     assert!(kinds.iter().all(|&plans| plans > 20), "{kinds:?}");
+    assert!(cut[0] == 0 && cut[1] > 10 && cut[2] > 10, "{cut:?}");
     assert!(hsps > 10_000, "{hsps}");
 }
 
@@ -377,6 +390,34 @@ fn diagonals_a_table_length_apart_share_an_entry_across_buckets() {
     let (length, kind, apart) = hits(8_200);
     assert_eq!((length, kind, apart.len()), (16_384, 0, 1));
     assert_eq!((apart[0].q_off, apart[0].s_off), (7_005, 303));
+}
+
+// Past a scan of `L - 2,048` words, two hits of one entry can lie in one bucket of rows, where NCBI
+// reads the upper diagonal's first when it is earlier in the query: the pair of hits B on the
+// diagonal 6,132 is extended before A, at 2,036, takes the entry. Read by diagonals, A would hide it.
+#[test]
+fn a_long_scan_reads_a_shared_entry_in_the_order_of_the_buckets() {
+    let mut rows = vec![[3i32; 28]; 6_200];
+    rows[6_199] = [-32767; 28];
+    let lists = [
+        (word_of(1), vec![4_096 + 2]),
+        (word_of(3), vec![6_133 + 2]),
+        (word_of(4), vec![6_138 + 2]),
+    ];
+    let fixture = Fixture::new(rows, &lists);
+    let mut query = vec![20u8; 2_070];
+    query[1..4].fill(3);
+    query[6..9].fill(4);
+    query[2_060..2_063].fill(1);
+    let mut params = fixture.params(40);
+    params.rows.length = 4_000;
+    let shape = RpsScanShape::new(6_200, 4_000, 40, RpsRangeSizes::SEARCH);
+    let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &query);
+    assert_eq!((shape.length, kind(&plan, &query)), (4_096, 2));
+    let found = by_ranges(&params, &plan, 0, &mut Default::default(), &query, true);
+    assert_eq!((found.len(), found[0].s_off), (1, 6));
+    let ncbi = ncbi_word_finder(&params, &fixture.table(), 4_000, 4_000_000, &query);
+    assert_eq!(found, ncbi);
 }
 
 // Stale entries of earlier ranges read as no hit, also after NCBI's clear at a quarter of

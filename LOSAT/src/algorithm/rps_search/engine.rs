@@ -444,7 +444,7 @@ impl RpsPiece<'_> {
         }
     }
 
-    fn found(&self) -> std::sync::MutexGuard<'_, RpsFound> {
+    fn results(&self) -> std::sync::MutexGuard<'_, RpsFound> {
         self.found
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -985,8 +985,11 @@ impl RpsRun<'_> {
             let of_query = &pieces[first_piece[q_idx]..first_piece[q_idx + 1]];
             for chunks in of_query.chunk_by(|a, b| a.context == b.context) {
                 let context = chunks[0].context;
-                let searched = chunks.iter().map(|piece| {
-                    let searched = piece.found().searched.take();
+                // A refused cell of the table comes before what the context's other chunks give.
+                let refused = |piece: &RpsPiece<'_>| matches!(piece.plan.get(), Some(None));
+                let first = chunks.iter().position(refused).unwrap_or(0);
+                let searched = chunks[first..].iter().map(|piece| {
+                    let searched = piece.results().searched.take();
                     let searched =
                         searched.expect("each piece of a query is searched before it is finished");
                     (&piece.chunk, searched)
@@ -1069,7 +1072,7 @@ impl RpsRun<'_> {
             let plan = piece.plan.get_or_init(|| match cells.table_for(subject) {
                 Ok(table) => Some(RpsScanPlan::new(shape, table, cells.file_table(), subject)),
                 Err(refusal) => {
-                    piece.found().searched = Some(Err(refusal));
+                    piece.results().searched = Some(Err(refusal));
                     None
                 }
             });
@@ -1092,7 +1095,7 @@ impl RpsRun<'_> {
                         prelim.search_range(&mut scratch.prelim, plan, (index, range), subject);
                     let overran = past.is_some_and(|past| past.overran.into_inner());
                     if overran || !hsps.is_empty() {
-                        let mut found = piece.found();
+                        let mut found = piece.results();
                         found.overran |= overran;
                         found.ranges.push((range, hsps));
                     }
@@ -1104,7 +1107,7 @@ impl RpsRun<'_> {
                 // not depend on that code. A change there had made the scan's branches mispredict
                 // 3-4 % more (CDD searches 0.9-1.3 % slower; series PR, item PS10e).
                 out_of_line(|| {
-                    let found = std::mem::take(&mut *piece.found());
+                    let found = std::mem::take(&mut *piece.results());
                     let searched = found.searched.unwrap_or_else(|| {
                         let mut ranges = found.ranges;
                         ranges.sort_unstable_by_key(|&(range, _)| range);
@@ -1118,7 +1121,7 @@ impl RpsRun<'_> {
                             frame.frame,
                         )
                     });
-                    piece.found().searched = Some(searched);
+                    piece.results().searched = Some(searched);
                 });
                 if remaining[q_idx].fetch_sub(1, Ordering::AcqRel) == 1 {
                     let traced = out_of_line(|| finish_query(scratch, q_idx));

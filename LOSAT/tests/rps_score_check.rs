@@ -331,6 +331,35 @@ fn a_hit_whose_own_scores_leave_32_bits_is_refused_and_not_lost() {
     }
 }
 
+// A query of more than 5,000,000 letters is searched in two chunks. A word of the second whose cell
+// names a row that is not there is refused before the profile that the first aligns, as in a query
+// of one chunk, where the cells are asked for first.
+#[test]
+fn a_bad_cell_of_a_later_chunk_is_refused_before_the_first_chunks_profile() {
+    // The cell of WWW, a word of no profile, after the header and the cells before it.
+    const WWW: usize = 20 << 10 | 20 << 5 | 20;
+    let program = "rpsblast";
+    let cells = [(1, 5, UNREAD[0], i32::MAX), (1, 6, UNREAD[1], i32::MAX)];
+    let (_sum_dir, sum) = database(program, "chunks", &cells);
+    let mut query = queries(program, &[1]).trim_end().to_string();
+    query.push_str(&"X".repeat(5_000_000));
+    query.push_str("WWW\n");
+    let args = ["-comp_based_stats", "0"];
+    assert_sum_refused(&run(program, &sum, &query, &args, &[]), program, 1, "sum");
+    let path = sum.with_extension("loo");
+    let mut loo = std::fs::read(&path).unwrap();
+    for (at, value) in [1i32, 1_000_000, 0, 0].into_iter().enumerate() {
+        let at = 40 + 16 * WWW + 4 * at;
+        loo[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    std::fs::write(&path, loo).unwrap();
+    let refusal = format!(".loo word {WWW} names a position outside the profiles' rows");
+    for threads in ["1", "4"] {
+        let args = ["-comp_based_stats", "0", "-num_threads", threads];
+        assert_refused(&run(program, &sum, &query, &args, &[]), &refusal, threads);
+    }
+}
+
 // The reports of the query batches before the one that meets the profile are written, as those
 // before an error of NCBI's search are; its own batch writes none.
 #[test]

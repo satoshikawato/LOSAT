@@ -6,15 +6,15 @@ No NCBI counterpart: test inputs for build.sh. Three subcommands:
   build_wide.py tile F101.smp K OUT.smp
       Tiles the PSSM of f101 (build.sh: psiblast PSSM with the scores dropped) K times: a profile of
       K x 190 columns, its consensus letters and frequency ratios repeated. build.sh makes rps_wide of
-      K = 700 (133,000 columns: 131,072 rows are 64 buckets of 2,048, the most that one group of
-      buckets of LOSAT's scan holds, so the volume has 65 buckets: two groups, the second of one bucket) with makeprofiledb
+      K = 700 (133,000 columns: NCBI's 65 buckets of 2,048 rows; LOSAT searches a query's
+      diagonals there in five ranges of 32,768) with makeprofiledb
       -threshold 20 -force: only the words that match exactly are in the table (9 words, each with
-      700 hits, one in every tile, so a cell's hits lie in all 65 buckets and both groups).
+      700 hits, one in every tile, so a cell's hits lie in all 65 buckets and every range).
 
   build_wide.py ungroup IN.loo OUT.loo
       Writes the table with the hits of its cells not in ascending order (never written by
       makeprofiledb, which appends the hits of the profile's rows in order): the lists of the nine
-      cells reversed (every hit of the later group before every hit of the earlier one), rotated by
+      cells reversed (the last row first), rotated by
       a third, and with the first and the last hit swapped, in turn; the cell's first hit stays in
       the cell, the others in the overflow run (the layout is unchanged).
 

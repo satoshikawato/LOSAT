@@ -139,7 +139,11 @@ fn the_windows_of_diagonals_have_every_hit_once() {
     let start = (1usize << SEGMENT_SHIFT) - 60;
     let mut subject = vec![20u8; start + 120];
     for letter in &mut subject[start..] {
-        *letter = if lcg(&mut state) % 5 == 0 { 2 } else { 1 };
+        *letter = if lcg(&mut state).is_multiple_of(5) {
+            2
+        } else {
+            1
+        };
     }
     let words = word_count(subject.len());
     let mut expected = Vec::new();
@@ -195,6 +199,47 @@ fn the_windows_of_diagonals_have_every_hit_once() {
             hits
         };
         assert_eq!(by_diagonal(&found), expected, "{known} {most_hits}");
+    }
+}
+
+// The windows of rows give NCBI's buckets: each one's hits in the order of the scan, a word's in the
+// order of its cell (lists in any order), whole across a segment of 2^21 query offsets.
+#[test]
+fn the_windows_of_rows_give_ncbis_buckets_across_a_segment() {
+    let lists: [([u8; 3], &[i32]); 3] = [
+        ([1, 2, 3], &[12_000, 10, 4_100]),
+        ([2, 3, 1], &[5_000, 30, 2_060, 20, 2_050]),
+        ([3, 1, 2], &[18_100, 18_000]),
+    ];
+    let mut table = Table::new();
+    for (letters, list) in lists {
+        table.set(word(letters), list);
+    }
+    let start = (1usize << SEGMENT_SHIFT) - 7;
+    let mut subject = vec![20u8; start];
+    subject.extend([1u8, 2, 3].iter().cycle().take(20));
+    let words = word_count(subject.len());
+    let rows = 20_000usize;
+    let mut expected = vec![Vec::new(); rows / 2_048 + 1];
+    for s in start..words {
+        let listed = lists.iter().find(|(of, _)| subject[s..s + 3] == of[..]);
+        for &entry in listed.unwrap().1 {
+            let position = (entry - 2) as u32;
+            expected[position as usize / 2_048].push((position, s as u32));
+        }
+    }
+    for count in [1usize, 3, 64] {
+        let mut buckets = RpsBuckets::default();
+        buckets.open(count);
+        let mut found = Vec::new();
+        for first in (0..rows).step_by(count * 2_048) {
+            let all = window(0, words, first as i32);
+            buckets.fill::<true>(&table.view(), &subject, &all, &mut RpsCursors::default());
+            for (bucket, place, s) in drained(&mut buckets) {
+                found.push(((first + bucket * 2_048) as u32 + place, s));
+            }
+        }
+        assert_eq!(found, expected.concat(), "{count}");
     }
 }
 

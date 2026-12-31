@@ -19,8 +19,8 @@ use crate::seqdb::rps::{refused_database, RpsVolumeFiles};
 #[derive(Clone, Copy)]
 pub(crate) struct CellCheck<'a> {
     pub(crate) files: &'a RpsVolumeFiles,
-    /// The cells whose hits a search of the run has found inside the rows and in ascending order; `None` for a volume that the set-up has not checked: every question
-    /// reads the hits.
+    /// The cells whose hits a search of the run has found inside the rows and in ascending order;
+    /// `None` for a volume that the set-up has not checked: every question reads the hits.
     pub(crate) checked: Option<&'a CheckedMarks>,
     /// The program of LOSAT's refusals.
     pub(crate) program: &'static str,

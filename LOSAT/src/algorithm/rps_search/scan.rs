@@ -133,8 +133,7 @@ impl RpsBuckets {
     /// `window.end`, or an earlier one once `most_hits` were made.
     ///
     /// The cells' lists are ascending (`rps_search::cell_check`), so a word's hits in a window of
-    /// diagonals are one run of its list. With `BY_ROW` the buckets take every row and the lists
-    /// may be in any order.
+    /// diagonals are one run of its list. With `BY_ROW` the lists may be in any order.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:422-436
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
@@ -164,11 +163,12 @@ impl RpsBuckets {
             let s_bits = (s as u32) << BUCKET_BITS;
             if cell[0] <= RPS_HITS_PER_CELL {
                 for entry in &cell[1..=cell[0] as usize] {
-                    hits += self.add_list(segment, std::slice::from_ref(entry), zero, s_bits);
+                    let list = std::slice::from_ref(entry);
+                    hits += self.add_list::<BY_ROW>(segment, list, zero, s_bits);
                 }
             } else {
                 // The first hit is in the cell, the others in the overflow array.
-                hits += self.add_list(segment, &cell[1..2], zero, s_bits);
+                hits += self.add_list::<BY_ROW>(segment, &cell[1..2], zero, s_bits);
                 let start = cell[2] as usize / std::mem::size_of::<i32>();
                 let run = &table.overflow[start..start + cell[0] as usize - 1];
                 let taken = if BY_ROW {
@@ -179,7 +179,7 @@ impl RpsBuckets {
                         _ => run_start(run, zero),
                     }
                 };
-                let added = self.add_list(segment, &run[taken..], zero, s_bits);
+                let added = self.add_list::<BY_ROW>(segment, &run[taken..], zero, s_bits);
                 if !BY_ROW {
                     if let Some(next) = cursors.get_mut(s) {
                         *next = (taken + added) as u32;
@@ -195,11 +195,18 @@ impl RpsBuckets {
     }
 
     /// `s_AddToRPSBucket`: the entries of `list` up to the first one outside the buckets, whose
-    /// first position has the entry `zero`, into the buckets from `segment` on; their number.
+    /// first position has the entry `zero`, into the buckets from `segment` on; their number. With
+    /// `BY_ROW` all entries inside the buckets.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:422-436
     #[inline(always)]
-    fn add_list(&mut self, segment: usize, list: &[i32], zero: i32, s_bits: u32) -> usize {
+    fn add_list<const BY_ROW: bool>(
+        &mut self,
+        segment: usize,
+        list: &[i32],
+        zero: i32,
+        s_bits: u32,
+    ) -> usize {
         let Self {
             count,
             heads,
@@ -211,6 +218,9 @@ impl RpsBuckets {
             let position = entry.wrapping_sub(zero) as u32;
             let bucket = (position >> BUCKET_BITS) as usize;
             let Some(head) = heads.get_mut(bucket) else {
+                if BY_ROW {
+                    continue;
+                }
                 return made;
             };
             if head.fill >= head.block.len() {

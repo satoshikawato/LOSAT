@@ -978,8 +978,9 @@ impl RpsVolumeFiles {
 
     /// The hits of the cell `index` of the file, which has some: `Ok` when each names a position
     /// whose word lies in the concatenated rows (`entry - 2` from 0, `entry` before the last row),
-    /// `true` when they are in ascending order (`list_is_ascending`), else what LOSAT refuses (`refused_database`). A search asks it of a cell before its first scan of the
-    /// cell's word (`rps_search::cell_check`).
+    /// `true` when they are in ascending order (`list_is_ascending`), else what LOSAT refuses
+    /// (`refused_database`). A search asks it of a cell before its first scan of the cell's word
+    /// (`rps_search::cell_check`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:162-173
     pub(crate) fn check_cell(&self, index: usize) -> Result<bool, String> {

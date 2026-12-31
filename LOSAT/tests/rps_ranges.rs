@@ -61,7 +61,10 @@ fn same_at_every_thread_count(args: &[&str]) -> Vec<u8> {
     let one = report(args, "1");
     assert!(one.iter().filter(|&&byte| byte == b'\n').count() > 1);
     for threads in ["2", "16"] {
-        assert!(report(args, threads) == one, "{args:?} -num_threads {threads}");
+        assert!(
+            report(args, threads) == one,
+            "{args:?} -num_threads {threads}"
+        );
     }
     one
 }

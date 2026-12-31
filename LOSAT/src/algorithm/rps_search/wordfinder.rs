@@ -12,7 +12,7 @@
 //! Here the search of a query is cut into ranges of entries (`RpsScanPlan`), which any threads
 //! search in any order (`search_range`), each on a table of its range alone. Joined in the ranges'
 //! order and sorted (`prelim::sort_init_hsps_by_score`), their initial HSPs are NCBI's:
-//! * An entry's hits are on the diagonals `d`, `d + L`, `d + 2L`, ... . On one diagonal `q` grows
+//! * An entry's hits are on diagonals that lie a multiple of `L` apart. On one diagonal `q` grows
 //!   with `s`, so NCBI reads its hits in the order of `s`, whatever the buckets and scans.
 //! * Where the volume and the query have at most `L` diagonals, an entry has one diagonal: its
 //!   hits may be made in any windows of buckets and stopped at any word.
@@ -111,8 +111,9 @@ impl RpsDiagTable {
 }
 
 /// NCBI's length of the diagonal table of a concatenated length `concat_length` (`Lc`, also 0
-/// or negative) and the word window `window` (`s_BlastDiagTableNew`): the power of 2 from 1 up that is at least their sum (1 entry where
-/// the sum is 1 or less; the sum is at most 2^30, `RpsUnit::check_engine_length`).
+/// or negative) and the word window `window` (`s_BlastDiagTableNew`): the power of 2 from 1 up that
+/// is at least their sum (1 entry where the sum is 1 or less; the sum is at most 2^30,
+/// `RpsUnit::check_engine_length`).
 pub(crate) fn diag_array_length(concat_length: i32, window: i32) -> i32 {
     let mut length = 1i32;
     while length < concat_length + window {
@@ -150,6 +151,8 @@ pub(crate) struct RpsRangeSizes {
     pub(crate) pass_hits: usize,
     /// The hits of one of NCBI's scans (`RPS_MAX_SCAN_HITS`).
     pub(crate) scan_hits: i32,
+    /// The buckets of 2,048 rows whose hits a query read in NCBI's order holds at a time.
+    pub(crate) row_buckets: usize,
 }
 
 impl RpsRangeSizes {
@@ -159,6 +162,7 @@ impl RpsRangeSizes {
         buckets: 16,
         pass_hits: 1 << 18,
         scan_hits: RPS_MAX_SCAN_HITS,
+        row_buckets: 64,
     };
 
     /// The ranges of a table of `entries` entries (one for none).
@@ -275,8 +279,8 @@ impl RpsWordScratch {
 ///
 /// The extensions read the rows as `RpsRowsWhole` where `Lc` is the rows' count (every search but
 /// one over an alias file whose `LENGTH` and `NSEQ` give another `Lc`, or one in NCBI's order), else
-/// as `RpsRows` with `Lc` and NCBI's step past the rows, out of line: the common instantiation carries neither the bound
-/// nor the step (fix rounds 6 and 8 of line RG D1a-4).
+/// as `RpsRows` with `Lc` and NCBI's step past the rows, out of line: the common instantiation
+/// carries neither the bound nor the step (fix rounds 6 and 8 of line RG D1a-4).
 ///
 /// LOSAT_X_RPSPAIR (`x_pair`, default on) picks the extension of a pair of hits once here; `=0`
 /// runs `pssm_extend_two_hit`.
@@ -447,31 +451,34 @@ fn search_by_rows<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     let (mut diag, mut buckets) = (RpsDiagTable::default(), RpsBuckets::default());
     let length = plan.shape.length;
     let (table, diag_offset) = diag.open(length, params.window);
-    buckets.open(plan.shape.rows / RPS_BUCKET_SIZE + 1);
+    let row_buckets = plan.shape.sizes.row_buckets;
+    buckets.open(row_buckets.min(plan.shape.rows / RPS_BUCKET_SIZE + 1));
     let mut from = 0;
     for &end in &plan.scans {
-        let window = RpsWindow {
-            from,
-            end,
-            first: 0,
-            most_hits: usize::MAX,
-            known: false,
-        };
-        buckets.fill::<true>(&plan.table, subject, &window, &mut RpsCursors::default());
-        buckets.drain(|hits| {
-            let first = (hits.bucket << RPS_BUCKET_BITS) as i32;
-            read_block::<R, TWO_HIT, PAIR, true>(
-                params,
-                rows,
-                subject,
-                table,
-                length as i32 - 1,
-                diag_offset,
-                first,
-                hits,
-                init_hsps,
-            );
-        });
+        for first in (0..plan.shape.rows).step_by(row_buckets * RPS_BUCKET_SIZE) {
+            let window = RpsWindow {
+                from,
+                end,
+                first: first as i32,
+                most_hits: usize::MAX,
+                known: false,
+            };
+            buckets.fill::<true>(&plan.table, subject, &window, &mut RpsCursors::default());
+            buckets.drain(|hits| {
+                let first = first + (hits.bucket << RPS_BUCKET_BITS);
+                read_block::<R, TWO_HIT, PAIR, true>(
+                    params,
+                    rows,
+                    subject,
+                    table,
+                    length as i32 - 1,
+                    diag_offset,
+                    first as i32,
+                    hits,
+                    init_hsps,
+                );
+            });
+        }
         from = end;
     }
 }

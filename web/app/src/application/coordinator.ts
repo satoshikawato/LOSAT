@@ -1644,22 +1644,22 @@ export class Coordinator {
   }
 
   /**
-   * Has a run wait for these readings of its files (`FileCheck`) too: it keeps its results only once they
+   * Has a run wait for these readings of its files (`FileCheck`): it keeps its results only once they
    * have ended (`filesChecked`), and one that finds a changed file ends the run then, whether it waits for the engine or has it.
-   * The files that could not be checked are named in its record.
+   * The files that could not be checked are named in its record. All readings of a run are given at once: a tool run has those of
+   * `madeCheck` when it is queued or those of `readCheck` when it starts, as its files are the page's or the user's own.
    */
   private checkFiles(runId: string, uses: readonly InputCheck[]): void {
     if (uses.length === 0) return;
     for (const { check } of uses) check.runs.add(runId);
     const each = uses.map(({ role, check }) => check.ended.catch((error: unknown) => Promise.reject(role === undefined ? toError(error) : inputFailure(role, error))));
-    const before = this.fileChecks.get(runId);
-    const ended = Promise.all([before?.ended ?? [], ...each]).then((unchecked) => {
+    const ended = Promise.all(each).then((unchecked) => {
       checks.done = true;
       const uncheckedFiles = Object.freeze([...new Set(unchecked.flat())]);
       if (uncheckedFiles.length > 0 && this.fileChecks.get(runId) === checks) this.updateFiles(runId, { uncheckedFiles });
       return uncheckedFiles;
     });
-    const checks: RunFileChecks = { of: [...(before?.of ?? []), ...uses.map(({ check }) => check)], ended, done: false };
+    const checks: RunFileChecks = { of: uses.map(({ check }) => check), ended, done: false };
     this.fileChecks.set(runId, checks);
     ended.catch((error: Error) => {
       const view = this.find(runId);

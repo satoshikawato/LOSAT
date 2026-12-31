@@ -28,11 +28,12 @@ if TYPE_CHECKING:
         BlastpOptions,
         BlastxOptions,
         PsiblastOptions,
+        RpsblastOptions,
         TblastnOptions,
         TblastxOptions,
     )
 
-PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast")
+PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "rpsblast")
 """The search programs, by their command-line names."""
 
 
@@ -605,6 +606,10 @@ class Search:
     @overload
     def __init__(
         self, program: Literal["psiblast"], /, **options: Unpack[PsiblastOptions]
+    ) -> None: ...
+    @overload
+    def __init__(
+        self, program: Literal["rpsblast"], /, **options: Unpack[RpsblastOptions]
     ) -> None: ...
 
     def __init__(self, program: str, /, **options: object) -> None:

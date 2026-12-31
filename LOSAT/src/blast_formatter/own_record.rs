@@ -5,10 +5,12 @@
 //! looks each record up by its id again, and a query location is an id alone, also in an object
 //! with a database), so where a record can stand in another's place the archive's own count of
 //! identical letters tells whether it is the aligned one ([`prove`], [`prove_located`]). What it
-//! does not tell is refused, and so is an id by which no search names the record that has it
+//! does not tell is refused, and so is, where the object shows that a sequence was lost
+//! ([`OwnRecords::shows_a_loss`]), an id by which no search names the record that has it
 //! ([`names`]).
 
 use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use anyhow::Result;
@@ -59,6 +61,55 @@ fn equal(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
 /// sequence searched was another one.
 fn names(record: Bioseq<'_>, id: &ParsedSeqId) -> bool {
     record.best_id() == Some(id)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2301
+/// The query records of an archive's objects without a database, by a hash of what a report shows
+/// of each ([`QueriesBefore::mark`]). NCBI's search keeps the queries of its earlier batches in the
+/// scope of a `-subject` search, so the records of a later object can be theirs. The batches of one
+/// search are objects one after the other of one program, one service and one number of `-subject`
+/// records; the queries of an object that differs in these are none of the next one's scope.
+#[derive(Clone, Default)]
+pub(super) struct QueriesBefore {
+    /// The search of `earlier` ([`QueriesBefore::begin`]).
+    search: u64,
+    /// Those of the search's objects before the current one.
+    earlier: FxHashSet<u64>,
+    current: Vec<u64>,
+}
+
+impl QueriesBefore {
+    /// Equal for equal records.
+    fn mark(record: Bioseq<'_>) -> u64 {
+        let mut state = FxHasher::default();
+        (record.best_id(), record.length(), record.title()).hash(&mut state);
+        state.finish()
+    }
+
+    /// The object of `request` begins.
+    pub(super) fn begin(&mut self, request: &Request) {
+        let subjects = request.subject.bioseqs().len();
+        let mut state = FxHasher::default();
+        (&request.program, &request.service, subjects).hash(&mut state);
+        let search = state.finish();
+        if self.search != search {
+            self.search = search;
+            self.earlier.clear();
+        }
+    }
+
+    pub(super) fn next_object(&mut self) {
+        self.earlier.extend(self.current.drain(..));
+    }
+
+    pub(super) fn note<'r>(&mut self, queries: impl Iterator<Item = Bioseq<'r>>) {
+        self.current.extend(queries.map(Self::mark));
+    }
+
+    /// Whether `record` can be a query's of an earlier object.
+    pub(super) fn hold(&self, record: Bioseq<'_>) -> bool {
+        !self.earlier.is_empty() && self.earlier.contains(&Self::mark(record))
+    }
 }
 
 impl<'r> Records<'r> {
@@ -124,6 +175,9 @@ pub(super) struct OwnRecords<'r> {
     /// The ids of the queries' records that the `-subject` list holds too, by their keys
     /// (`match_keys_hashed`).
     listed_queries: FxHashMap<u64, Vec<&'r ParsedSeqId>>,
+    /// The places of the `-subject` records that can be queries of the objects before
+    /// ([`QueriesBefore::hold`]).
+    earlier_listed: FxHashSet<usize>,
     /// The ids asked that match no record.
     held_by_none: RefCell<FxHashSet<ParsedSeqId>>,
 }
@@ -143,20 +197,26 @@ impl<'r> OwnRecords<'r> {
             subjects,
             first_object,
             listed_queries: FxHashMap::default(),
+            earlier_listed: FxHashSet::default(),
             held_by_none: RefCell::default(),
         }
     }
 
-    /// The records with `listed_queries`, which [`OwnRecords::in_a_like_place`] reads.
-    fn with_listed_queries(mut self) -> Self {
-        for query in self.queries.iter().flatten() {
-            let listed = |id| {
+    /// The records with the places of the queries among them, those of the objects before
+    /// (`before`) too: what [`OwnRecords::shows_a_loss`] and [`OwnRecords::in_a_like_place`] read.
+    fn with_listed_queries(mut self, before: &QueriesBefore) -> Self {
+        self.earlier_listed = (0..self.subjects.len())
+            .filter(|&at| before.hold(self.subjects[at]))
+            .collect();
+        let is_listed = |query: &Bioseq<'r>| {
+            query.ids().any(|id| {
                 let mut places = self.by_subject.holding(id);
                 places.any(|at| equal(self.subjects[at], *query))
-            };
-            if !query.ids().any(listed) {
-                continue;
-            }
+            })
+        };
+        let queries = self.queries.iter().flatten().copied().filter(is_listed);
+        let earlier = self.earlier_listed.iter().map(|&at| self.subjects[at]);
+        for query in queries.chain(earlier) {
             for id in query.ids() {
                 match_keys_hashed::<FxHasher>(id, |key| {
                     self.listed_queries.entry(key).or_default().push(id);
@@ -234,6 +294,20 @@ impl<'r> OwnRecords<'r> {
         Ok(())
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1072-1087
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-69
+    /// Whether the object shows that its writer lost a sequence. NCBI writes in each place of the
+    /// `-subject` list the record that its scope gives for the best id of the place's sequence. That
+    /// is another one only where a query's record stands there, or another `-subject` sequence's,
+    /// which then has two places, or has the id with the sequence that it displaced. So where no
+    /// record and no id has two places and no query's record is listed, each id is of its own
+    /// record, also where the writer named a sequence by another id than NCBI's search does.
+    fn shows_a_loss(&self) -> bool {
+        !self.by_subject.repeated.is_empty()
+            || !self.by_query.repeated.is_empty()
+            || !self.listed_queries.is_empty()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-884
     /// Whether the `-subject` list holds a query's record under an id that only matches the hit's
@@ -247,22 +321,19 @@ impl<'r> OwnRecords<'r> {
         let is_like = |&held: &&ParsedSeqId| held != id && matches(id, held);
         // An accession alone of these two can match a name, whose key is another.
         if matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_)) {
-            return self
-                .listed_queries
-                .values()
-                .flatten()
-                .any(|held| is_like(held));
+            return self.listed_queries.values().flatten().any(&is_like);
         }
         match_keys_hashed::<FxHasher>(id, |key| {
             let mut held = self.listed_queries.get(&key).into_iter().flatten();
-            like |= held.any(|held| is_like(held));
+            like |= held.any(&is_like);
         });
         like
     }
 
     /// The record of the hit's subject `id`, and whether no other sequence can stand in its place.
     /// A hit that is shown (`hits`) is refused where two places of the `-subject` list hold its
-    /// id, and where no search names the record by it ([`names`]).
+    /// id, and, in an object that lost a sequence ([`OwnRecords::shows_a_loss`]), where no search
+    /// names the record by it ([`names`]).
     fn hit(&self, id: &ParsedSeqId, hits: Hits) -> Result<Option<(Own, bool)>> {
         let Some(own) = self.subject(id)? else {
             return Ok(None);
@@ -272,12 +343,17 @@ impl<'r> OwnRecords<'r> {
             Own::Subject(at) => Some(self.subjects[at]),
         };
         let named = record.is_some_and(|record| names(record, id));
-        if hits == Hits::Shown && (!named || self.by_subject.held_twice.contains(id)) {
+        let lost_here = || self.by_subject.held_twice.contains(id) || !named && self.shows_a_loss();
+        if hits == Hits::Shown && lost_here() {
             return Err(lost(id));
         }
         let alone = match own {
             Own::Query(_) => false,
-            Own::Subject(at) => named && !self.by_subject.repeated.contains(&at),
+            Own::Subject(at) => {
+                named
+                    && !self.by_subject.repeated.contains(&at)
+                    && !self.earlier_listed.contains(&at)
+            }
         };
         Ok(Some((own, alone && !self.in_a_like_place(id))))
     }
@@ -358,6 +434,7 @@ pub(super) fn lost(id: &ParsedSeqId) -> anyhow::Error {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1088
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-69
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:148-168, 187-211, 231-246
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:308-321
 // (NCBI's archive writer and formatter look each sequence up by its id alone.)
 /// Which subject ids of an object without a database are of one hit. Before its first byte, a hit
 /// whose record is not the sequence aligned is refused: the identical letters of the two records
@@ -368,8 +445,11 @@ pub(super) fn lost(id: &ParsedSeqId) -> anyhow::Error {
 ///
 /// Near variants have equal counts, so of what is shown these are refused whatever the count: a
 /// hit whose id two places of the `-subject` list hold (NCBI lists one of two unlike records in
-/// both), and a hit, a query or a query's location of an id by which no search names the record
-/// that has it ([`names`]).
+/// both); in an object that lost a sequence ([`OwnRecords::shows_a_loss`]), a hit or a query of an
+/// id by which no search names the record that has it ([`names`]); and a query's location of such an
+/// id in any object, as the archive holds no record of the query that would show its loss. (A query
+/// record is the sequence searched: NCBI's search and its archive writer read it by one location in
+/// one scope, but the `-subject` records in two.)
 pub(super) fn prove(
     inputs: &ObjectInputs<'_>,
     request: &Request,
@@ -391,11 +471,13 @@ pub(super) fn prove(
         request.queries.bioseqs().into_iter().map(Some).collect();
     let mut records = OwnRecords::new(queries, subjects, first_object);
     let shown = hits == Hits::Shown;
+    let before = inputs.loaders.queries_before(request);
     // The places of the locations' records, and which of them a whole hit proves to be the query's.
     let mut places: Vec<Option<usize>> = Vec::new();
     let mut whole: Vec<bool> = Vec::new();
     if records.queries.is_empty() {
         for loc in request.queries.seq_locs() {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:649-656
             places.push(match super::tabular::location_id(&loc) {
                 Some(id) => {
                     let at = records.located(id)?;
@@ -409,7 +491,7 @@ pub(super) fn prove(
         }
         let queries = places.iter().map(|at| at.map(|at| records.subjects[at]));
         let queries = queries.collect();
-        records = records.with_queries(queries);
+        records = records.with_queries(queries).with_listed_queries(&before);
         for (loc, query) in request.queries.seq_locs().zip(&records.queries) {
             let length = query.and_then(Bioseq::length);
             if let Some(id) = length.and_then(|length| other_end(&loc, request, length)) {
@@ -422,8 +504,11 @@ pub(super) fn prove(
             .filter(|&at| !located.insert(at))
             .collect();
         whole = whole_queries(sets, request, |q, length, set| {
-            let alone =
-                |at: &usize| !records.by_subject.repeated.contains(at) && !twice.contains(at);
+            let alone = |at: &usize| {
+                !records.by_subject.repeated.contains(at)
+                    && !records.earlier_listed.contains(at)
+                    && !twice.contains(at)
+            };
             let Some(at) = places[q].filter(alone) else {
                 return false;
             };
@@ -435,9 +520,10 @@ pub(super) fn prove(
                 && iter_set(&alignments[set], false)
                     .any(|align| is_whole(&align, length) && own(&align))
         });
+    } else {
+        records = records.with_listed_queries(&before);
     }
     let located = !places.is_empty();
-    let records = records.with_listed_queries();
     // The maps read last: the rows of a query and a hit read the same two.
     let mut maps: [Option<(usize, SeqMap<'_>)>; 2] = [None, None];
     // The subject's id of the row before, and what `OwnRecords::hit` gives for it.
@@ -445,6 +531,15 @@ pub(super) fn prove(
     for (q, set) in sets.iter().enumerate() {
         // The query's id of the row before, and whether the query's record alone has its place.
         let mut named: Option<(&ParsedSeqId, bool)> = None;
+        // A record of the other molecule under the query's id is another sequence too: in a later
+        // batch NCBI's scope can give the `-subject` record of the id for the query.
+        if shown && set.is_empty() {
+            let query = records.queries.get(q).copied().flatten();
+            let other = query.filter(|&query| nucleotide_query == bioseq_aa(query));
+            if let Some(id) = other.and_then(Bioseq::best_id) {
+                return Err(lost(id));
+            }
+        }
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             let Ok(id) = align.seq_id(1) else { continue };
             let found = match last.filter(|&(of, _)| of == id) {
@@ -456,7 +551,6 @@ pub(super) fn prove(
                 continue;
             };
             let query_id = align.seq_id(0).unwrap_or(id);
-            // A record of the other molecule under the query's id is another sequence too.
             if nucleotide_query == bioseq_aa(query) {
                 return Err(lost(query_id));
             }
@@ -477,7 +571,7 @@ pub(super) fn prove(
                     None if names(query, query_id) => {
                         (query_id, !records.by_query.repeated.contains(&q))
                     }
-                    None if shown => return Err(lost(query_id)),
+                    None if shown && records.shows_a_loss() => return Err(lost(query_id)),
                     None => (query_id, false),
                 };
                 named = Some((query_id, query_alone));
@@ -505,6 +599,9 @@ pub(super) fn prove(
             }
         }
     }
+    drop(before);
+    let queries = records.queries.iter().flatten().copied();
+    inputs.loaders.note_queries(queries);
     Ok(HitIds::of(&records, alignments))
 }
 
@@ -530,8 +627,9 @@ fn whole_queries(
 /// The id of the query location `loc` where it does not end as one of a record of `length` letters
 /// does, at the last letter or by a `-query_loc`: the record is not the query's. The `-query_loc`
 /// is the object's own (`RequiredEnd` of `request`), not that of the file's first search, whose
-/// options NCBI's formatter keeps. NCBI writes it as it cuts the first query, which can be shorter than a later one, and none where
-/// it leaves that one whole (a later query that it cuts is refused then).
+/// options NCBI's formatter keeps. NCBI writes it as it cuts the first query, which can be shorter
+/// than a later one, and none where it leaves that one whole (a later query that it cuts is
+/// refused then).
 fn other_end<'r>(loc: &V<'r>, request: &Request, length: i64) -> Option<&'r ParsedSeqId> {
     let required = (request.params().iter())
         .filter(|param| param.name == b"RequiredEnd")

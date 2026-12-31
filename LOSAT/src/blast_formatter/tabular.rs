@@ -1720,6 +1720,8 @@ pub(super) struct LoaderRun {
     unsure: std::cell::RefCell<FxHashMap<u32, Unsure>>,
     /// Whether a further read of a subject changes neither ([`Self::reads_noted`]).
     reads_noted: std::cell::Cell<bool>,
+    /// The queries of the objects without a database.
+    queries: std::cell::RefCell<super::own_record::QueriesBefore>,
 }
 
 impl LoaderRun {
@@ -1729,6 +1731,7 @@ impl LoaderRun {
     pub(super) fn next_object(&self) {
         let unsure = self.unsure.take();
         self.state.borrow_mut().flush_pending(&unsure);
+        self.queries.borrow_mut().next_object();
         self.objects.set(self.objects.get() + 1);
         self.subjects_read.set(false);
         self.reads_noted.set(false);
@@ -1738,6 +1741,21 @@ impl LoaderRun {
     /// counts (`own_record::OwnRecords`).
     pub(super) fn first_object(&self) -> bool {
         self.objects.get() <= 1
+    }
+
+    /// The queries of the objects before the one begun last, that of `request`
+    /// (`own_record::prove`).
+    pub(super) fn queries_before(
+        &self,
+        request: &Request,
+    ) -> std::cell::Ref<'_, super::own_record::QueriesBefore> {
+        self.queries.borrow_mut().begin(request);
+        self.queries.borrow()
+    }
+
+    /// The query records `queries` of the object begun last, for the objects after it.
+    pub(super) fn note_queries<'q>(&self, queries: impl Iterator<Item = Bioseq<'q>>) {
+        self.queries.borrow_mut().note(queries);
     }
 
     /// The database sequences `oids` of the current object whose loads NCBI may not have made for

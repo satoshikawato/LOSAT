@@ -417,8 +417,9 @@ pub(super) struct Document {
     /// (`own_record::round_query`; XML2 and JSON).
     user_queries: Option<UserQueries>,
     /// The query of the last result held (`held_iters`), and its place in its object until that
-    /// is written; `None` where no later object's query is known to be the same.
-    last_query: Option<LastQuery>,
+    /// is written; `None` where no later object's query is known to be the same. With the query, the
+    /// program and service of its search: the report names one program.
+    last_query: Option<([Vec<u8>; 2], LastQuery)>,
     last_place: Option<QueryPlace>,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
@@ -447,6 +448,7 @@ pub(super) struct OpenArgs<'a> {
 pub(super) struct ObjectArgs<'a> {
     pub(super) queries: &'a Queries,
     pub(super) subject: &'a Subject,
+    pub(super) program: &'a [u8],
     pub(super) service: &'a [u8],
     pub(super) results: &'a Results,
     pub(super) sets: &'a [Range<usize>],
@@ -746,10 +748,16 @@ impl Document {
 
     /// Keeps the query records `queries` of the object just written, of the subject `subject`, for
     /// the rounds after it (locations are kept by `object`, which finds their sequences), and its
-    /// last query for the join of a later object's results.
-    pub(super) fn keep_queries(&mut self, mut queries: Queries, subject: Subject) {
+    /// last query for the join of a later object's results, with the program and service `search`.
+    pub(super) fn keep_queries(
+        &mut self,
+        search: [Vec<u8>; 2],
+        mut queries: Queries,
+        subject: Subject,
+    ) {
         if let Some(place) = self.last_place.take() {
-            self.last_query = LastQuery::of(place, &mut queries, subject);
+            let last = LastQuery::of(place, &mut queries, subject);
+            self.last_query = last.map(|last| (search, last));
         }
         if self.writer.is_xml2() && matches!(queries, Queries::BioseqSet(_)) {
             self.user_queries = Some(UserQueries::Records(queries));
@@ -771,6 +779,7 @@ impl Document {
     ) -> Result<()> {
         let &ObjectArgs {
             queries: request_queries,
+            program,
             service,
             results,
             sets,
@@ -1162,8 +1171,10 @@ impl Document {
                         later_round
                             || first.masks == q_masks
                                 && join_query(q_idx).is_some_and(|query| match q_idx {
-                                    0 => (self.last_query.as_ref())
-                                        .is_some_and(|l| l.is(self.user_queries.as_ref(), query)),
+                                    0 => self.last_query.as_ref().is_some_and(|(search, last)| {
+                                        *search == [program, service]
+                                            && last.is(self.user_queries.as_ref(), query)
+                                    }),
                                     _ => join_query(q_idx - 1).is_some_and(|l| l.is(query)),
                                 })
                     };
@@ -1455,7 +1466,7 @@ impl Document {
 /// does not match `result_id` (`CSeq_id::Match`; no id matches none), or the archive does not tell
 /// that these are of the same query (`same_query` of the first one: a later round's object, one
 /// without queries after an object of one query, or an equal query with the masks of the first
-/// one). NCBI asks for the match alone, and so shows a query under the title, length and masks of
+/// one, searched by the same program). NCBI asks for the match alone, and so shows a query under the title, length and masks of
 /// another one whose id matches (two searches of a `Query_1`; PD-LOSAT-NCBI-DEFECTS #2577).
 fn ends_held(
     held: &[HeldIter<'_>],

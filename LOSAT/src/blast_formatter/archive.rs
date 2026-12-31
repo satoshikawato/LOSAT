@@ -1065,6 +1065,7 @@ impl<'r, 'o> Run<'r, 'o> {
         let args = super::structured::ObjectArgs {
             queries: &request.queries,
             subject: &request.subject,
+            program: &request.program,
             service: &request.service,
             results: &search.results,
             sets: &sets,
@@ -1087,7 +1088,14 @@ impl<'r, 'o> Run<'r, 'o> {
         };
         document.object(&args, &mut self.output, diag)?;
         let queries = QueryKind::of(&request.queries);
-        document.keep_queries(search.request.queries, search.request.subject);
+        let Request {
+            queries: records,
+            subject,
+            program,
+            service,
+            ..
+        } = search.request;
+        document.keep_queries([program, service], records, subject);
         Ok(Formatted {
             queries,
             outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
@@ -1357,6 +1365,7 @@ impl<'r, 'o> Run<'r, 'o> {
             let Request {
                 queries,
                 subject,
+                program,
                 service,
                 ..
             } = search.request;
@@ -1380,6 +1389,7 @@ impl<'r, 'o> Run<'r, 'o> {
             let obj_args = super::structured::ObjectArgs {
                 queries: &queries,
                 subject: &subject,
+                program: &program,
                 service: &service,
                 results: &search.results,
                 sets: &sets,
@@ -1396,7 +1406,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 hit_ids: &hit_ids,
             };
             let outcome = doc.object(&obj_args, &mut self.output, diag);
-            doc.keep_queries(queries, subject);
+            doc.keep_queries([program, service], queries, subject);
             self.structured = Some(doc);
             return outcome;
         }

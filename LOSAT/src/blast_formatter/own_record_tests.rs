@@ -347,20 +347,86 @@ fn with_ids(ids: &str, hit: &str) -> String {
     parts[0].to_owned() + &others.collect::<String>()
 }
 
+/// The place in `text` after the brace that closes the first one at or after `from`.
+fn closed(text: &str, from: usize) -> usize {
+    let mut depth = 0;
+    for (at, byte) in text.bytes().enumerate().skip(from) {
+        match byte {
+            b'{' => depth += 1,
+            b'}' if depth == 1 => return at + 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    panic!("a brace is not closed");
+}
+
+/// `text` with the query's record in the second place of its `-subject` list.
+fn with_the_query_listed(text: &str) -> String {
+    let query = text.find("seq {").unwrap() + 4;
+    let first = text.find("subject sequences {").unwrap() + 19;
+    let second = closed(text, first);
+    let second = second + text[second..].find('{').unwrap();
+    let record = &text[query..closed(text, query)];
+    format!(
+        "{}{record}{}",
+        &text[..second],
+        &text[closed(text, second)..]
+    )
+}
+
+const BEST: &str = "genbank { accession \"AAA00001\", version 1 }";
+
 // blastp -parse_deflines against `gb|AAA00001.1|`, in whose place the archive holds a query's, and
 // `gi|3|gb|AAA00001.1|`, whose hits NCBI names `gi|3`: a hit of the other id is the other
 // sequence's, also where its count is that of this record.
 #[test]
-fn a_hit_of_an_id_that_does_not_name_its_record_is_refused() {
-    const BEST: &str = "genbank { accession \"AAA00001\", version 1 }";
+fn a_hit_of_an_id_that_does_not_name_its_record_is_refused_where_a_sequence_was_lost() {
     let lost = "does not hold the sequence of gb|AAA00001.1| ";
-    let other = with_ids(&format!("gi 3, {BEST}"), "gi 3");
+    let other = with_the_query_listed(&with_ids(&format!("gi 3, {BEST}"), BEST));
     assert_refused(&other, &FORMATS, lost);
     assert_written(&other, &["11"]);
     // The id names the record where the others rank after it.
-    assert_written(&with_ids(BEST, BEST), &FORMATS);
-    let general = "general { db \"DB\", tag str \"x\" }";
-    assert_written(&with_ids(&format!("{general}, {BEST}"), BEST), &FORMATS);
+    assert_written(&with_the_query_listed(&with_ids(BEST, BEST)), &FORMATS);
+    let general = format!("general {{ db \"DB\", tag str \"x\" }}, {BEST}");
+    assert_written(&with_the_query_listed(&with_ids(&general, BEST)), &FORMATS);
+}
+
+// An archive of another writer, which names the hit by the accession of a record with a gi: the list
+// has each record and each id once and no query's, so no sequence was lost. The count is taken.
+#[test]
+fn a_hit_of_another_id_of_its_record_is_written_where_none_was_lost() {
+    let named = with_ids(&format!("gi 3, {BEST}"), BEST);
+    assert_written(&named, &FORMATS);
+    let counted = named.replace("value int 149", "value int 140");
+    assert_ne!(counted, named);
+    let lost = "does not hold the sequence of gb|AAA00001.1| ";
+    assert_refused(&counted, &FORMATS, lost);
+}
+
+// blastp -parse_deflines of two queries in two batches, the first named as the `-subject` sequence:
+// NCBI's list holds the first query in that sequence's place, in the second object too, which does
+// not have that query.
+#[test]
+fn a_query_of_an_earlier_object_in_a_subjects_place_is_told_by_the_count() {
+    let own = with_ids(BEST, BEST);
+    let other = own.replace("value int 149", "value int 140");
+    assert_ne!(other, own);
+    let earlier = own.replace("local str \"q9\"", BEST);
+    let named_so = earlier.replace("title \"the query\"", "title \"subject 2\"");
+    assert_ne!(named_so, earlier);
+    let lost = "does not hold the sequence of gb|AAA00001.1| ";
+    for format in FORMATS {
+        assert_eq!(formatted(&other, format).0, 0, "{format}");
+        assert_eq!(formatted(&format!("{earlier}{other}"), format).0, 0);
+        assert_eq!(formatted(&format!("{named_so}{own}"), format).0, 0);
+        let (status, _, err) = formatted(&format!("{named_so}{other}"), format);
+        assert!(status == 1 && err.contains(lost), "{format}: {err}");
+        // The object of another program is no later batch.
+        let apart = other.replacen("program \"blastp\"", "program \"tblastn\"", 1);
+        assert_ne!(apart, other);
+        assert_eq!(formatted(&format!("{named_so}{apart}"), format).0, 0);
+    }
 }
 
 // blastp -parse_deflines of `gi|3|gb|AAA00001.1|` and `gb|AAA00001.1|`: the archive holds the first
@@ -375,6 +441,18 @@ fn a_location_of_an_id_that_does_not_name_its_record_is_refused() {
     let text = format!("{queries}{with_gi}");
     assert_refused(&text, &FORMATS, lost);
     assert_written(&text, &["11"]);
+}
+
+// blastx -parse_deflines of two batches, the second query named as a `-subject` protein: NCBI's
+// archive gives the protein for that query, which has no hits.
+#[test]
+fn a_query_without_hits_of_the_other_molecule_is_refused() {
+    let located = own_hit_alone();
+    let (before, record) = located.split_at(located.rfind("mol aa").unwrap());
+    let other = format!("{before}{}", record.replacen("mol aa", "mol dna", 1));
+    let lost = "does not hold the sequence of gb|AAA00003.1| ";
+    assert_refused(&other, &FORMATS, lost);
+    assert_written(&located, &FORMATS);
 }
 
 // The range that a location may end at is its own object's, not the first object's.
@@ -553,8 +631,8 @@ fn one_location() -> String {
 }
 
 // One search twice in a file is one report, as NCBI writes it, where the whole query and its masks
-// are equal: a query record (own_join's first search), a location of a `-subject` record, one of a
-// database's sequence.
+// are equal and the program is one: a query record (own_join's first search), a location of a
+// `-subject` record, one of a database's sequence.
 #[test]
 fn a_report_holds_the_searches_of_an_equal_query() {
     let joined = archive("own_join");
@@ -566,7 +644,14 @@ fn a_report_holds_the_searches_of_an_equal_query() {
     assert!(first.contains("from 20,"));
     assert_eq!(twice(&first.replacen("from 20,", "from 21,", 1)), apart);
     assert!(first.contains("PEGAHGLEAP"));
-    assert_eq!(twice(&first.replacen("PEGAHGLEAP", "PEGAHGLEAA", 1)), apart);
+    let unlike = first.replacen("PEGAHGLEAP", "PEGAHGLEAA", 1);
+    assert_eq!(
+        twice(&unlike.replace("value int 60", "value int 59")),
+        apart
+    );
+    assert!(first.contains("program \"blastp\""));
+    let program = first.replacen("program \"blastp\"", "program \"tblastn\"", 1);
+    assert_eq!(twice(&program), apart);
 
     let located = one_location();
     let title = "one".to_owned();

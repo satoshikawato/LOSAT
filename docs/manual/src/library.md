@@ -1,3 +1,5 @@
+<!-- description: Compare LOSAT library interfaces for in-process BLAST searches in Python (pylosat), Rust (losat::api), and browser WebAssembly, with supported tools. -->
+
 # Using LOSAT as a library
 
 From Rust or Python, a search runs inside your process without starting a `losat` or NCBI program: it takes the command line's options and returns the command line's reports byte for byte, with a typed record per HSP and each query's statistics. Web pages run the same engine in the browser through the `losat` npm package.

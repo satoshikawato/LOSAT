@@ -1,3 +1,5 @@
+<!-- description: See why LOSAT puts its 22 programs in one small executable while NCBI BLAST+ ships 20 of them separately. Compare shared code layouts and download sizes. -->
+
 # Why LOSAT is one small file
 
 LOSAT v0.2.0 puts all 22 of its programs in one 42.9 MB executable. In NCBI's release of BLAST+ 2.17.0, 20 of them are separate executables totaling 606.9 MB, 14 times as much. Most of the gap has one cause: the programs have most of their parts in common, and each of those BLAST+ files holds its own copy of them, while LOSAT holds them once. LOSAT's code itself is not smaller.

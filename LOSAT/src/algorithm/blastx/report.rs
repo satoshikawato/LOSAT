@@ -1802,9 +1802,9 @@ fn pairwise_metadata(
         database_name,
         database_num_sequences: num_sequences,
         database_total_letters: total,
-        matrix_name: Some(options.matrix_bytes.clone()),
-        gap_open: options.gap_open,
-        gap_extend: options.gap_extend,
+        matrix_name: Some(options.shown_matrix_bytes().to_vec()),
+        gap_open: options.shown_scoring().1 .0,
+        gap_extend: options.shown_scoring().1 .1,
         word_threshold: 0.0,
         window_size: options.window_size,
         // An ungapped search's gap costs need not be in the matrix's table (`args.rs`): it has no

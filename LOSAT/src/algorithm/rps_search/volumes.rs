@@ -30,7 +30,6 @@ use super::score_check::{CheckedMarks, ScoreCheck};
 use super::scoring::{RpsScoring, ScoreBlockErrors};
 use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
 use crate::blastinput::ncbi_environment::MatrixSearch;
-use crate::config::ProteinScoringSpec;
 use crate::seqdb::{DbStatistics, SeqDb, Volume};
 
 /// The volumes of a profile database in the order of their search.
@@ -77,6 +76,12 @@ impl<'a> RpsVolumeSet<'a> {
     /// `thread_results[0]`).
     pub(crate) fn first(&self) -> &'a Volume {
         &self.volumes[self.order[0]]
+    }
+
+    /// The last volume searched, whose matrix and gap costs a batch's search leaves in NCBI's
+    /// options (`RpsScoring::of_database`).
+    pub(crate) fn last(&self) -> &'a Volume {
+        &self.volumes[self.order[self.order.len() - 1]]
     }
 }
 
@@ -526,15 +531,14 @@ impl RpsUnit {
 /// `-searchsp` or `-dbsize` gets its length (`x_AdjustDbSize`, before the volumes; `DbSeqNum` is no
 /// remote option): `db_length`, `RpsUnits::strategy_db_length`, then each volume's set-up the
 /// matrix and the gap costs of its `.aux`
-/// (`CreateRpsStructures`; the volumes' are the same, `RpsVolumeSetup`), also in a batch without a
-/// valid query. `costs` are the volumes' matrix and gap costs as their files' set-up read them
-/// (`RpsVolumeSetup::costs`), `None` when the files do not open: the batch's search fails there with
+/// (`CreateRpsStructures`), also in a batch without a valid query: the last volume's stay
+/// (`shown`, `RpsSearch::shown`). Where a volume's files do not open, the batch's search fails with
 /// NCBI's error and no request follows. NCBI's threads over the volumes set them up on clones
 /// (`RunThreadedSearch`), whose search spaces never reach the handle; LOSAT writes the requests of
 /// NCBI's `-num_threads 1` at every thread count (DECISIONS F1b-2 of line RG).
 pub(crate) fn search_sets(
     db_length: Option<i64>,
-    costs: Option<(String, i32, i32)>,
+    shown: &RpsScoring,
 ) -> Vec<crate::report::archive::options::Param> {
     use crate::report::archive::fields;
     use crate::report::archive::options::{Param, ParamValue};
@@ -547,20 +551,18 @@ pub(crate) fn search_sets(
             ParamValue::BigInteger(db_length),
         ));
     }
-    if let Some((matrix, gap_open, gap_extend)) = costs {
-        sets.push(Param::new(
-            fields::MATRIX_NAME,
-            ParamValue::Str(matrix.into_bytes()),
-        ));
-        sets.push(Param::new(
-            fields::GAP_OPENING_COST,
-            ParamValue::Integer(gap_open),
-        ));
-        sets.push(Param::new(
-            fields::GAP_EXTENSION_COST,
-            ParamValue::Integer(gap_extend),
-        ));
-    }
+    sets.push(Param::new(
+        fields::MATRIX_NAME,
+        ParamValue::Str(shown.name.as_bytes().to_vec()),
+    ));
+    sets.push(Param::new(
+        fields::GAP_OPENING_COST,
+        ParamValue::Integer(shown.spec.gap_open),
+    ));
+    sets.push(Param::new(
+        fields::GAP_EXTENSION_COST,
+        ParamValue::Integer(shown.spec.gap_extend),
+    ));
     sets
 }
 
@@ -1105,12 +1107,11 @@ impl CheckedVolume {
     }
 }
 
-/// The set-up of the volumes of one run: the program of LOSAT's refusals, the matrix and gap
-/// costs of the first volume set up, and what the run has checked of each volume.
+/// The set-up of the volumes of one run: the program of LOSAT's refusals and what the run has
+/// checked of each volume.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RpsVolumeSetup {
     program: &'static str,
-    first_costs: Option<(String, i32, i32)>,
     /// What NCBI's search opens, which names the volumes in its errors of their files
     /// (`with_database`).
     opens: SearchOpens,
@@ -1121,10 +1122,10 @@ pub(crate) struct RpsVolumeSetup {
     checked: std::collections::BTreeMap<Vec<u8>, CheckedVolume>,
     /// Where NCBI looks for the file of a matrix name that its tables do not have.
     matrix_search: MatrixSearch,
-    /// The scoring that the run searches with (`with_scoring`; BLOSUM62 11/1 without it):
-    /// `check_files` refuses a volume of another.
-    scoring: ProteinScoringSpec,
 }
+
+/// A volume's opened files and the scoring of their `.aux`, or NCBI's own error of them.
+pub(crate) type OpenedVolume = std::result::Result<(RpsVolumeFiles, RpsScoring), RpsVolumeError>;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529, 594-601
@@ -1134,7 +1135,7 @@ pub(crate) struct RpsVolumeSetup {
 #[derive(Debug, PartialEq)]
 enum SearchOpens {
     /// Each volume by its recorded path (rpsblast's and rpstblastn's database of several
-    /// volumes; a set-up without a database, `costs`): the `.freq` error names that path
+    /// volumes): the `.freq` error names that path
     /// (`FreqNamed::Volume`), the errors of the other files that path found again
     /// (`VolumeNamed::FoundAgain`).
     EachVolume,
@@ -1149,23 +1150,15 @@ impl RpsVolumeSetup {
     pub(crate) fn new(program: &'static str) -> Self {
         Self {
             program,
-            first_costs: None,
             opens: SearchOpens::EachVolume,
             checked: std::collections::BTreeMap::new(),
             matrix_search: MatrixSearch::default(),
-            scoring: ProteinScoringSpec::default(),
         }
     }
 
-    /// With the settings by which NCBI looks for the file of an unknown matrix name, and the
-    /// scoring that the run took from the first volume's `.aux` (`RpsScoring::of_database`).
-    pub(crate) fn with_scoring(
-        mut self,
-        search: &MatrixSearch,
-        scoring: ProteinScoringSpec,
-    ) -> Self {
+    /// With the settings by which NCBI looks for the file of an unknown matrix name.
+    pub(crate) fn with_matrix_search(mut self, search: &MatrixSearch) -> Self {
         self.matrix_search = search.clone();
-        self.scoring = scoring;
         self
     }
 
@@ -1200,60 +1193,42 @@ impl RpsVolumeSetup {
     /// The profiles' letters come when the search needs them (`ProfileLetters`). A volume that this
     /// set-up has checked opens as `reopen` opens it: its files are those it checked (the run's),
     /// and NCBI's own errors of them come again where each search opens them.
-    pub(crate) fn open(
-        &mut self,
-        volume: &Volume,
-        cbs: bool,
-    ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
+    pub(crate) fn open(&mut self, volume: &Volume, cbs: bool) -> Result<OpenedVolume> {
         let path = recorded_volume_path(volume.base());
         if self.checked.contains_key(&path) {
             return self.reopen(volume, cbs);
         }
-        let files = match self.files(volume, cbs)? {
-            Ok(files) => files,
+        let (files, scoring) = match self.files(volume, cbs)? {
+            Ok(opened) => opened,
             Err(error) => return Ok(Err(error)),
         };
-        self.check_files(&files)?;
+        self.check_scale(&files.aux)?;
         self.checked.insert(path, CheckedVolume::new(&files));
-        Ok(Ok(files))
-    }
-
-    /// The matrix and gap costs of the volumes' `.aux` (`search_sets`): those of the first volume
-    /// that `check` or `open` set up, else `volume`'s as its files read them
-    /// (`RpsVolumeFiles::open_for`, without LOSAT's checks); `None` when its files do not open.
-    pub(crate) fn costs(&self, volume: &Volume) -> Option<(String, i32, i32)> {
-        if let Some(costs) = &self.first_costs {
-            return Some(costs.clone());
-        }
-        match self.files(volume, false) {
-            Ok(Ok(files)) => Some(aux_costs(&files.aux)),
-            _ => None,
-        }
+        Ok(Ok((files, scoring)))
     }
 
     /// LOSAT's checks of `volume` alone, once per run before the first byte of output
-    /// (rpstblastn, which maps the volumes again for each query batch: `reopen`).
+    /// (rpstblastn, which maps the volumes again for each query batch: `reopen`): its scoring.
     pub(crate) fn check(
         &mut self,
         volume: &Volume,
         cbs: bool,
-    ) -> Result<std::result::Result<(), RpsVolumeError>> {
-        let files = match self.files(volume, cbs)? {
-            Ok(files) => files,
+    ) -> Result<std::result::Result<RpsScoring, RpsVolumeError>> {
+        let (files, scoring) = match self.files(volume, cbs)? {
+            Ok(opened) => opened,
             Err(error) => return Ok(Err(error)),
         };
-        self.check_files(&files)?;
+        self.check_scale(&files.aux)?;
         self.checked.insert(
             recorded_volume_path(volume.base()),
             CheckedVolume::new(&files),
         );
-        Ok(Ok(()))
+        Ok(Ok(scoring))
     }
 
     /// The files of `volume` as NCBI's set-up of a batch's search opens them (its RPS files, the
     /// score block of the `.aux`'s matrix and gap costs), with LOSAT's checks of what that set-up
-    /// reads (`check_scale`: NCBI's set-up may fail there, in ways LOSAT does not
-    /// follow) and not those of what its search runs (`check_files`: the costs of other volumes): a
+    /// reads (`check_scale`: NCBI's set-up may fail there, in ways LOSAT does not follow): a
     /// batch whose search does not come (deltablast's batch whose PSSM engine fails,
     /// `rps_hooks::rps_set_up`). `Ok(Err)` is NCBI's own error of the files, `Err` LOSAT's refusal.
     pub(crate) fn set_up(
@@ -1261,8 +1236,8 @@ impl RpsVolumeSetup {
         volume: &Volume,
         cbs: bool,
     ) -> Result<std::result::Result<(), RpsVolumeError>> {
-        let files = match self.files(volume, cbs)? {
-            Ok(files) => files,
+        let (files, _) = match self.files(volume, cbs)? {
+            Ok(opened) => opened,
             Err(error) => return Ok(Err(error)),
         };
         self.check_scale(&files.aux)?;
@@ -1273,20 +1248,13 @@ impl RpsVolumeSetup {
     /// (the profiles' letters: `ProfileLetters`) without LOSAT's checks of `check` (series PR, item
     /// PS12s, D6); NCBI's own errors of the files come where its
     /// search of a batch meets them.
-    pub(crate) fn reopen(
-        &self,
-        volume: &Volume,
-        cbs: bool,
-    ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
+    pub(crate) fn reopen(&self, volume: &Volume, cbs: bool) -> Result<OpenedVolume> {
         self.files(volume, cbs)
     }
 
-    /// The volume's files (and frequency ratios when `cbs`; `RpsVolumeFiles::open_for`).
-    fn files(
-        &self,
-        volume: &Volume,
-        cbs: bool,
-    ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
+    /// The volume's files (and frequency ratios when `cbs`; `RpsVolumeFiles::open_for`) and the
+    /// scoring of their `.aux`.
+    fn files(&self, volume: &Volume, cbs: bool) -> Result<OpenedVolume> {
         let lengths = volume.protein_lengths().map_err(|error| {
             crate::algorithm::common::database::database_error(error, self.program)
         })?;
@@ -1311,46 +1279,22 @@ impl RpsVolumeSetup {
             }
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
-        // The score block of the `.aux`'s matrix and gap costs, whose values the run's scoring
-        // holds (`rps_hooks::take_scoring`; `check_files` compares them).
-        if let Err(errors) = RpsScoring::of(&files.aux, &self.matrix_search, self.program)? {
-            return Ok(Err(RpsVolumeError::ScoreBlock(errors)));
-        }
-        Ok(Ok(files))
+        // The score block of the `.aux`'s matrix and gap costs, with which the volume's unit is
+        // searched (`UnitScoring`).
+        Ok(
+            match RpsScoring::of(&files.aux, &self.matrix_search, self.program)? {
+                Ok(scoring) => Ok((files, scoring)),
+                Err(errors) => Err(RpsVolumeError::ScoreBlock(errors)),
+            },
+        )
     }
 
-    /// LOSAT's refusals of what NCBI's search does not reproducibly run on the volume's files.
-    fn check_files(&mut self, files: &RpsVolumeFiles) -> Result<()> {
-        let aux = &files.aux;
-        let costs = aux_costs(aux);
-        if self.first_costs.get_or_insert_with(|| costs.clone()) != &costs {
-            bail!(
-                "a profile database whose volumes differ in the matrix or the gap costs is not supported by LOSAT's {}",
-                self.program
-            );
-        }
-        // The run's scoring was read before the set-up (`RpsScoring::of_database`), which may
-        // have found none in this `.aux`: its search would be another matrix's.
-        let run = self.scoring;
-        if costs.0.parse() != Ok(run.matrix) || (costs.1, costs.2) != (run.gap_open, run.gap_extend)
-        {
-            bail!(
-                "a profile database whose .aux is not a regular file with the matrix name and the gap costs in its first {} bytes is not supported by LOSAT's {}",
-                crate::seqdb::rps::AUX_HEAD_BYTES,
-                self.program
-            );
-        }
-        // NCBI's scaled values: `scale` cast to `Int4` multiplies the costs and cutoffs (a whole
-        // scale of 1 or more here; `RpsRun::search_volume` refuses one whose products leave
-        // `Int4`).
-        self.check_scale(aux)?;
-        // (The concatenated length is refused, or not, by its unit where NCBI's engine first
-        // meets it: `RpsUnit::check_engine_length`. The profiles' letters are read as stored,
-        // `Blast_TracebackGetEncoding` gives `eBlastEncodingProtein`: `ProfileLetters`.)
-        Ok(())
-    }
-
-    /// LOSAT's refusal of a scale that is not a whole number of 1 or more (`check_files`).
+    // (The concatenated length is refused, or not, by its unit where NCBI's engine first meets it:
+    // `RpsUnit::check_engine_length`. The profiles' letters are read as stored,
+    // `Blast_TracebackGetEncoding` gives `eBlastEncodingProtein`: `ProfileLetters`.)
+    /// LOSAT's refusal of a scale that is not a whole number of 1 or more: NCBI's `scale` cast to
+    /// `Int4` multiplies the costs and cutoffs (`RpsRun::search_volume` refuses one whose products
+    /// leave `Int4`).
     fn check_scale(&self, aux: &RpsAux) -> Result<()> {
         let scale = aux.scale;
         if !(scale >= 1.0 && scale.fract() == 0.0) {
@@ -1361,12 +1305,6 @@ impl RpsVolumeSetup {
         }
         Ok(())
     }
-}
-
-/// The matrix name (one of NCBI's tables, `RpsScoring::of`) and the gap costs of `aux`.
-fn aux_costs(aux: &RpsAux) -> (String, i32, i32) {
-    let matrix = String::from_utf8_lossy(&aux.matrix).into_owned();
-    (matrix, aux.gap_open, aux.gap_extend)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:177-190

@@ -855,9 +855,8 @@ fn write_xml_of<const PHI: bool>(
             db_name: db_name.unwrap_or(b""),
             matrix: Some(args.shown_matrix_name()),
             expect: domain_fmt.map_or(args.evalue, |formatter| formatter.evalue),
-            gap_open: domain_fmt.map_or(args.scoring.gap_open, |formatter| formatter.gap_open),
-            gap_extend: domain_fmt
-                .map_or(args.scoring.gap_extend, |formatter| formatter.gap_extend),
+            gap_open: args.shown_gap_costs().0,
+            gap_extend: args.shown_gap_costs().1,
             reward_penalty: None,
             filter,
             pattern: args.report_pattern(),
@@ -1843,8 +1842,8 @@ pub(super) fn write_pairwise(
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2267
         // Matrix name from `GetMatrixName`, as typed.
         matrix_name: Some(args.shown_matrix_bytes().to_vec()),
-        gap_open: args.scoring.gap_open,
-        gap_extend: args.scoring.gap_extend,
+        gap_open: args.shown_gap_costs().0,
+        gap_extend: args.shown_gap_costs().1,
         word_threshold: args.threshold,
         window_size: args.window_size,
         gapped_karlin: psi_report_karlin.map_or(gapped_params, |karlin| karlin.gapped),

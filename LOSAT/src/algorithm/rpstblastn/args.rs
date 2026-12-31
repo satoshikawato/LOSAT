@@ -174,7 +174,6 @@ impl RpstblastnArgs {
             },
             ungapped: self.ungapped,
             several_volumes: false,
-            costs: None,
             strategy_db_length: None,
             units: None,
             strategy: false,

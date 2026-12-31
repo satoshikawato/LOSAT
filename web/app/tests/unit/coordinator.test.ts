@@ -193,6 +193,10 @@ class ManualEngine implements EngineGateway {
   async start(): Promise<StartResult> {
     return this.startResult;
   }
+  strategyInputs(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
+
   async validate(_argv?: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> {
     this.registries.push(registry);
     this.strategies.push(strategy);

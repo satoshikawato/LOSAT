@@ -432,6 +432,34 @@ export function withRunOutputFailed<E extends Error>(error: E): E {
   return Object.assign(error, { outputFailed: true as const });
 }
 
+/**
+ * What the search strategy file of an argv's `-import_search_strategy` supplies to its run: the parts that the argv does not
+ * give itself with `-query`, `-subject` or `-db`. The sequences are FASTA, the bytes that the engine reads for that run: whole
+ * records, also where the strategy searches a range of them.
+ */
+export interface StrategyInputs {
+  /** The program that searches: the strategy's, which can be another one than the argv's. */
+  readonly program: ProgramId;
+  /** Not there where the argv gives the query itself, or the file has none; `subject` and `database` alike. */
+  readonly query?: Blob;
+  /**
+   * The range of `query` that the run searches, where the strategy stores one: as `-query_loc` counts it (from 1, `to` included),
+   * for each of its records; without `to`, to the end of the record. Not there where the argv gives `-query_loc` itself. It is to
+   * be shown, not put into an argv: it can be a range that `-query_loc` refuses (10 to 10, "range cannot be empty").
+   */
+  readonly queryRange?: { readonly from: number; readonly to: number | undefined };
+  readonly subject?: Blob;
+  /** The name of the strategy's database, which the run opens as `-db` does. */
+  readonly database?: string;
+}
+
+/**
+ * The answer of `strategyInputs`. `message` is the command line's error of the import (a file that it refuses; the error of
+ * `validate`, where that reads the file: not under `-dryrun`, and it passes `-outfmt 11`), or a sentence that says that the argv reads no such file: it prints its help or its version in place of a
+ * search, the command line refuses it before the file is read (the refusal follows), or it has no `-import_search_strategy`.
+ */
+export type StrategyInputsResult = { readonly ok: true; readonly inputs: StrategyInputs } | { readonly ok: false; readonly message: string };
+
 export interface EngineGateway {
   describe(program: ProgramId): Promise<ProgramDescription>;
   /**
@@ -446,6 +474,12 @@ export interface EngineGateway {
    * file of the argv's `-import_search_strategy`, given in the same way.
    */
   validate(argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult>;
+  /**
+   * What `strategy`, the file of the argv's `-import_search_strategy`, supplies to a run of the argv (`StrategyInputs`). The
+   * argv is the run's: `-parse_deflines` changes the definition lines of the subjects. The options of the argv are checked
+   * only as far as the command line does before it reads the file (`validate` checks them all).
+   */
+  strategyInputs(argv: readonly string[], strategy: StrategyFile): Promise<StrategyInputsResult>;
   /**
    * Runs one search and sends its outputs to `output` (ports/run-output.ts): the chunks of
    * every stream, then `end`, all posted before the promise resolves. `output` comes from

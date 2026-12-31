@@ -1,6 +1,6 @@
 // The methods that the Data worker serves: the DataGateway, the saved Example sets
 // (ports/example.ts), the saved WindowMasker counts (ports/counts.ts), the inflation of a downloaded Example set (losat/ports: inflate.ts), and
-// `describe` / `start` / `validate` of the engine, which its serial reactor answers
+// `describe` / `start` / `validate` / `strategyInputs` of the engine, which its serial reactor answers
 // (web/packages/losat/src/infra/reactor/control.ts), and the name of the lock by which the page learns that it ended.
 // The compile-time checks below keep the lists complete.
 import type { EngineControl, ToolControl } from 'losat';
@@ -89,6 +89,7 @@ export const ENGINE_CONTROL_METHODS = [
   'describeTool',
   'start',
   'validate',
+  'strategyInputs',
 ] as const satisfies readonly (keyof (EngineControl & ToolControl))[];
 
 /** How the page learns that the Data worker ended (gateway.ts; line WQA's sweep, D2). */
@@ -196,6 +197,7 @@ export const DATA_WORKER_NEEDS = {
   describeTool: 'lock',
   start: 'lock',
   validate: 'lock',
+  strategyInputs: 'lock',
   lifeLock: 'lock',
 } as const satisfies Record<(typeof DATA_WORKER_METHODS)[number], DataWorkerNeed>;
 

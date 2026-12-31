@@ -12,7 +12,7 @@ TypeScript host that runs them. LOSAT Web runs its searches through this package
   needs memory that is shared between threads, which a browser allows only on a cross-origin
   isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 24, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 25, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory; a `-phi_pattern` file, used with a FASTA query, goes there too). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, the search's BLAST archive (its `-outfmt 11`, unless that is the argv's own format), and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
@@ -29,7 +29,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.3.0 | 0.3.0 | 24 |
+| 0.3.0 | 0.3.0 | 25 |
 
 The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
 package and engine version and speak the ABI version of the row above; it refuses modules of any other.
@@ -155,8 +155,11 @@ name `StartInfo.logFileName`), the search strategy file that
 `-export_search_strategy` names (`StartInfo.strategyFile`), and whether the argv has `-dryrun`. Give the
 file of `-conffile` under that name to `engine.validate(argv, registry)` and as
 `EngineRunRequest.conffile`. The file of `-import_search_strategy` goes the same way: under the name that the argv
-gives, to `engine.validate(argv, registry, strategy)` and as `EngineRunRequest.strategy`. `reactorControl` validates them on an instance of its own, opened with its
-second argument. A run returns the `-logfile` file and the search strategy file in
+gives, to `engine.validate(argv, registry, strategy)` and as `EngineRunRequest.strategy`. `engine.strategyInputs(argv, strategy)` tells before
+the run what that file supplies to it: the program that searches, and, where the argv does not give them itself, the query and the subject
+as FASTA, the range of the query that is searched (`queryRange`, to be shown: the run takes it from the file) or the name of the
+database. Where it gives nothing (`ok` false), `message` is the command line's error for the file, or says why the argv reads no
+such file. `reactorControl` opens an instance of its own, with its second argument, for each call that gets one of these files. A run returns the `-logfile` file and the search strategy file in
 `RuntimeInfo.runFiles`, each `RunFile` with the option that names it (`runFileOption(file)`:
 `'logfile'` or `'export_search_strategy'`). When a run fails, `runFilesOf(error)` returns them. A run that the engine failed after it began to write ends
 its output with `fail` in place of `end` (`runOutputFailedOf(error)` is then true): the stream 3 that

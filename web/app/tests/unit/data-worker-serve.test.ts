@@ -158,6 +158,7 @@ function connect(
     describeTool: async () => ({}),
     start: async () => ({}),
     validate: async () => ({}),
+    strategyInputs: async () => ({}),
   } as unknown as DataWorkerParts['control'];
   const parts = sessionParts(
     start,
@@ -483,6 +484,7 @@ describe('the Data worker while the storage opens', () => {
       describeTool: ['makeblastdb'],
       start: [[]],
       validate: [[], {}],
+      strategyInputs: [[], { name: 's.asn', file }],
       lifeLock: [],
     };
     const call = (method: (typeof DATA_WORKER_METHODS)[number]) =>

@@ -5110,3 +5110,5 @@ named above may be gone; the rows of the other programs are as they were.
   meet nothing, the old ids put back; two choices of new ids gave the same bytes.
 - `db.x76.tblastx.weak_unver.p2.sloc.6`: `-subject_loc 13-300` with a subject whose id is the query's without the version (class 7
   of `docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md`).
+- `db.ldo.tx.drop.6`: `multidb/ldq2n`'s sequence has the second query's generated id, `lcl|Query_2`. The standard error is that of
+  NCBI's run after the sequence got another id (`Quera_2`, `Queru_2`: the same bytes) and `multidb/ldan` an accession table.

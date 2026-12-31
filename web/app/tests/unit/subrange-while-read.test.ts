@@ -114,6 +114,24 @@ describe('the subrange fields while settings come into the form', () => {
     expect(await searchedWith(form)).not.toContain('-query_loc');
   });
 
+  it('searches what the user made of the input after the settings were in the form', async () => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setPaste('query', '');
+    hold();
+    form.draft.addFiles('query', [fasta('two.fa', record('a1') + record('a2'))]);
+    form.draft.addFiles('subject', [fasta('big.fa', record('big'))]);
+    await until(() => gates.length === 2);
+    const load = form.files.load(settings('-query_loc', '20-40'));
+    await until(() => form.draft.state.get().query.settingsRegion !== undefined);
+    const search = searchedWith(form);
+    release('query');
+    await load;
+    form.draft.setIncluded('query', form.sources('query')[0]!.key, [1], false);
+    type(form, { start: '30', stop: '60' });
+    release();
+    expect(await search).toContain('-query_loc 30-60');
+  });
+
   it('leaves nothing of the settings behind where a role has no single record', async () => {
     const { form } = await openForm();
     form.draft.setRegion('query', { start: '2', stop: '8' });
@@ -162,6 +180,20 @@ describe('the subrange fields while settings come into the form', () => {
     expect(shown(form)).toEqual({ start: '5', stop: '30' });
     expect(form.files.state.get().message?.notApplied).toEqual(['-query_loc 20-40 (the program was changed meanwhile)']);
   });
+
+  it('are named as not applied also where one is typed for the other program', async () => {
+    const { form, gates, hold, release } = await openForm();
+    hold();
+    const load = form.files.load(settings('-parse_deflines', '-query_loc', '20-40'));
+    await until(() => gates.length === 2);
+    form.draft.setProgram('blastp');
+    release();
+    await until(() => form.draft.readRecord('query') !== undefined || form.draft.regionRecord('query') !== undefined);
+    type(form, { start: '1', stop: '100' });
+    await load;
+    expect(shown(form)).toEqual({ start: '1', stop: '100' });
+    expect(form.files.state.get().message?.notApplied).toEqual(['-query_loc 20-40 (the program was changed meanwhile)']);
+  });
 });
 
 describe('the subrange fields while a second file is read', () => {
@@ -197,6 +229,47 @@ describe('the subrange fields while a second file is read', () => {
     await form.draft.idle();
     // Two records now: the subrange is of none, and there is nothing to name.
     expect(form.draft.notInSettings()).toEqual([]);
+  });
+
+  it.each([
+    ['none', undefined, []],
+    ['one', { start: '10', stop: '300' }, ['-query_loc 10-300 (the query is still being read)']],
+  ] as const)('"Save settings" names no old subrange of the file that could not be read, beside a file with %s', async (_name, own, named) => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setPaste('query', '');
+    form.draft.addFiles('query', [fasta('b.fa', record('b1', 40))]);
+    await form.draft.idle();
+    form.draft.setRegion('query', { start: '5', stop: '9' });
+    hold();
+    form.draft.setExtra('-parse_deflines');
+    await until(() => gates.length === 2);
+    gates.find(({ role }) => role === 'query')!.fail();
+    gates.splice(gates.findIndex(({ role }) => role === 'query'), 1);
+    release();
+    await until(() => form.sources('query')[0]!.status === 'failed');
+    form.draft.addFiles('query', [fasta('a.fa', record('a1'))]);
+    await form.draft.idle();
+    if (own !== undefined) form.draft.setRegion('query', own);
+    hold();
+    form.draft.setExtra('');
+    await until(() => gates.length > 0);
+    expect(form.draft.regionRecord('query')).toBeUndefined();
+    expect(form.draft.notInSettings()).toEqual(named);
+    release();
+    await form.draft.idle();
+  });
+
+  it('names nothing as still being read where the reading found no record', async () => {
+    const { form } = await openForm();
+    form.draft.setRegion('query', { start: '10', stop: '300' });
+    const index = form.data.indexSource.bind(form.data);
+    form.data.indexSource = async (...call) => {
+      const read = await index(...call);
+      return { ...read, records: Object.assign(Object.create(Object.getPrototypeOf(read.records) as object), read.records, { count: 0 }) as typeof read.records };
+    };
+    form.draft.setExtra('-parse_deflines');
+    await form.draft.idle();
+    expect([form.sources('query')[0]!.status, form.draft.notInSettings()]).toEqual(['ready', []]);
   });
 
   it('stay away when it is known to have several records, and is read again', async () => {

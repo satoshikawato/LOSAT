@@ -641,7 +641,7 @@ export class SearchDraft {
   /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) wait for it. */
   private submission: Promise<unknown> = Promise.resolve();
   /** Why the search that is being started does not run: settings came into the form meanwhile, and their subrange has no record. */
-  private lostRegion?: string | undefined;
+  private lostRegion?: { readonly role: InputRole; readonly message: string } | undefined;
   /** Ends the start of a search (`cancelSubmit`). */
   private starting?: AbortController;
 
@@ -1664,8 +1664,9 @@ export class SearchDraft {
       const regions: Record<string, RegionText> = { ...draft.regions };
       if (region === undefined) delete regions[record];
       else regions[record] = region;
-      const { regions: _before, settingsRegion: _settings, ...rest } = draft;
-      void [_before, _settings];
+      // Settings for a program of the other kind are still named by `apply` as not applied.
+      const { regions: _before, ...rest } = draft.settingsRegion?.parser === this.formParserOf(role) ? withoutSettingsRegion(draft) : draft;
+      void _before;
       return Object.keys(regions).length === 0 ? rest : { ...rest, regions };
     });
     this.set({ message: undefined });
@@ -1731,7 +1732,9 @@ export class SearchDraft {
     const { sources, regions } = this.role(role);
     const known = sources.reduce((total, source) => total + (recordsGiven(source)?.count ?? 0), 0);
     if (known > 1 || (known === 1 && sources.every((source) => recordsGiven(source) !== undefined))) return undefined;
-    const kept = sources.flatMap((source) => {
+    // One record is known: it is that one's, or none's. Else it can be of a source that is still to be read.
+    const candidates = sources.filter((source) => (known === 1 ? recordsGiven(source)?.count === 1 : source.status !== 'ready'));
+    const kept = candidates.flatMap((source) => {
       const from = regionSource(source);
       return Object.entries(regions ?? {})
         .filter(([key]) => key.startsWith(from) && !source.excludedKeys.has(key.slice(from.length)))
@@ -2090,7 +2093,7 @@ export class SearchDraft {
       else if (otherKind) problem = 'the program was changed meanwhile';
       // No field can show it then, so the search that was started on it says why it does not run (`prepareAndEnqueue`).
       else if (region !== undefined && fasta && record === undefined && this.state.get().submitting) {
-        this.lostRegion = `The search was not started: ${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} was not applied (${problem}).`;
+        this.lostRegion = { role, message: `The search was not started: ${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} was not applied (${problem}).` };
       }
       if (region !== undefined && problem !== undefined) notApplied.push({ text: `${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})` });
       if (fasta && !replaced && !otherKind) this.setRegion(role, problem === undefined ? region : undefined);
@@ -2508,7 +2511,8 @@ export class SearchDraft {
       if (problem?.unavailable !== undefined) throw new UnavailableError(problem.unavailable);
       if (problem !== undefined) return { ok: false, message: problem.message };
     }
-    if (this.lostRegion !== undefined) return { ok: false, message: this.lostRegion };
+    const { lostRegion } = this;
+    if (lostRegion !== undefined && this.regionRecord(lostRegion.role) === undefined) return { ok: false, message: lostRegion.message };
     const fileProblem = this.fileProblem();
     if (fileProblem !== undefined) return { ok: false, message: fileProblem };
     // Everything from one state, before any wait.

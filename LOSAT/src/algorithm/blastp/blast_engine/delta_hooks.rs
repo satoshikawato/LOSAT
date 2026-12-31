@@ -106,11 +106,6 @@ pub(crate) struct DomainFormatter {
     /// Whether the section is a pairwise report in the run's BLAST archive
     /// ([`section_in_archive`]).
     pub(crate) in_archive: bool,
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-369,409-418
-    /// Whether the run has rounds: NCBI prefetches the sections' subjects before the reports of a
-    /// run of one round, and with rounds leaves the reads to the section's report, which writes
-    /// the query's warnings first.
-    pub(crate) of_rounds: bool,
     /// The lines of the domain database of deltablast's scope not written at its open
     /// (`DeltaRun::shown_scope_cerr`).
     scope_cerr: Arc<ScopeLines>,
@@ -515,7 +510,6 @@ impl DeltaRun {
                 crate::utils::os_bytes::os_str_bytes(&args.outfmt),
                 one_round,
             ),
-            of_rounds: !one_round,
             scope_cerr: Arc::clone(&self.shown_scope_cerr),
         }));
         Some(DomainReports { side, args: report })

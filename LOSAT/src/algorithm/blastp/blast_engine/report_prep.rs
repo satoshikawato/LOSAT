@@ -2966,14 +2966,12 @@ fn batch_scope_posts(
                         })
                     }
                 };
+            // (The PSSM's reads by ordinal ids too, `PssmReads::domain_reads`.)
             let pssm_asks = || {
                 pssm_made
-                    && span.clone().any(|query| {
-                        pssm_reads
-                            .one_by_one(query)
-                            .iter()
-                            .any(|&rank| asked(query..query + 1, rank))
-                    })
+                    && (pssm_reads.domain_reads(span.end).iter().enumerate())
+                        .skip(span.start)
+                        .any(|(query, ranks)| ranks.iter().any(|&r| asked(query..query + 1, r)))
             };
             scope_posts.push((batch.searched.start, lines.posts(reads || pssm_asks())));
         }

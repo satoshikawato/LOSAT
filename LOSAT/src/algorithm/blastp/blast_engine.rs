@@ -13320,18 +13320,20 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
 /// line writes one format; the library does not run it), whose batches prefetch only where a run
 /// of the archive alone does (`archive_prefetches`); elsewhere the posts here are the lines of the
 /// scope's alias id lists, which NCBI writes to standard error itself and no archive saves
-/// (`Posts::cerr`). With rounds a domain section's report asks the scope itself, after the query's
-/// warnings (`DomainFormatter::of_rounds`): its posts stay for `query_warnings::query_posts`.
+/// (`Posts::cerr`). A call whose results NCBI does not prefetch (`results_prefetched`: a domain
+/// section with rounds) asks the scope in its report, after the query's warnings: its posts stay
+/// for `query_warnings::query_posts`.
 fn write_posts_as_made(
     args: &ResolvedBlastpArgs,
+    results_prefetched: bool,
     prefetched: &mut report_prep::ReportedPrefetch,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
     if posts_as_made(args) {
         let title_posts = std::mem::take(&mut prefetched.title_posts);
-        let prefetch_posts = match args.section_of_rounds() {
-            true => Vec::new(),
-            false => std::mem::take(&mut prefetched.posts),
+        let prefetch_posts = match results_prefetched {
+            true => std::mem::take(&mut prefetched.posts),
+            false => Vec::new(),
         };
         for (_, posts) in title_posts.into_iter().chain(prefetch_posts) {
             posts.write(&mut *diagnostics, args.archive.as_ref())?;
@@ -15975,7 +15977,12 @@ fn prefetch_call<'a>(
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;
     // deltablast's prefetch posts, after LOSAT's refusals of the call (`write_posts_as_made`).
-    write_posts_as_made(&args, &mut prefetched, &mut *outputs.diagnostics)?;
+    write_posts_as_made(
+        &args,
+        reports.results_prefetched(),
+        &mut prefetched,
+        &mut *outputs.diagnostics,
+    )?;
     // The batch whose search throws `subject_start_exception`. A batch after the call's first
     // follows the reports of the batches before it (`reports_then_batch_error`); the call's first
     // follows the formats' prologs (`ReportView::prolog_only`), then its reader messages and its
@@ -17031,9 +17038,9 @@ fn report_call(
         prefetched.archive_prefetches,
         // (A domain section of a run of rounds writes its query's warnings before the posts of its
         // reads, and as the call's one format: an archive saves them.)
-        |query| match args.section_of_rounds() {
-            true => usize::MAX,
-            false => reports.reader_warnings.get(query).map_or(0, Vec::len),
+        |query| match reports.results_prefetched() {
+            true => reports.reader_warnings.get(query).map_or(0, Vec::len),
+            false => usize::MAX,
         },
         // The query's result warnings where its lines hold them: the kept text
         // (`report_prep::query_warning_lines`).

@@ -1049,14 +1049,6 @@ impl ResolvedBlastpArgs {
             .is_some_and(|formatter| formatter.in_archive)
     }
 
-    /// Whether the call is a domain section of `-show_domain_hits` in a run of rounds
-    /// (`DomainFormatter::of_rounds`).
-    pub(crate) fn section_of_rounds(&self) -> bool {
-        self.domain_formatter
-            .as_deref()
-            .is_some_and(|formatter| formatter.of_rounds)
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     /// The matrix that the reports count the positives with and show the middle line of: the
     /// formatter's, which is deltablast's `-matrix` for a domain section of `-show_domain_hits`
@@ -1296,8 +1288,7 @@ impl BlastpArgs {
     fn archive_join_rule(&self) -> bool {
         self.psiblast_pssm.as_ref().is_some_and(|pssm| {
             pssm.request().is_none()
-                && pssm.phi_pattern.is_none()
-                && pssm.phi_pattern_bytes.is_none()
+                && !pssm.is_phi()
                 && !(self.subject.is_some() && (pssm.in_pssm.is_some() || pssm.in_msa.is_some()))
         })
     }
@@ -1495,8 +1486,10 @@ impl BlastpArgs {
             crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
         });
         let request_kind = self.app.request_kind();
-        // The domain section of an archive is a pairwise report, so `-html` builds HTML links.
-        let domain_pairwise_html = self.delta.as_ref().is_some_and(|d| d.show_domain_hits)
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2131-2140
+        // The domain section and PHI-BLAST's round 1 are pairwise reports in an archive too, so
+        // `-html` builds HTML links there.
+        let domain_pairwise = self.delta.as_ref().is_some_and(|d| d.show_domain_hits)
             && self
                 .psiblast_pssm
                 .as_ref()
@@ -1507,7 +1500,9 @@ impl BlastpArgs {
                         rounds == 1,
                     )
                 });
-        let html_formats: &[i32] = if domain_pairwise_html {
+        let phi_pairwise = choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT
+            && self.psiblast_pssm.as_ref().is_some_and(|p| p.is_phi());
+        let html_formats: &[i32] = if domain_pairwise || phi_pairwise {
             &[
                 choice.number,
                 crate::blastinput::app::output_format::PAIRWISE,

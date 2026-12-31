@@ -255,17 +255,20 @@ fn a_call_of_one_format_writes_the_frozen_reports() {
 }
 
 /// Several formats in one call write what each writes alone, at 1 and at 4 threads and with
-/// `-num_threads 0`, on one and on three volumes, the lists cut by `-max_target_seqs` too. (The
-/// formats that count the identities of a masked query otherwise, 8, 9, 11 and 12, are in no call
-/// with the others here: the caller searches them apart.)
+/// `-num_threads 0`, on one and on three volumes, the lists cut by `-max_target_seqs` too. The
+/// Seq-align's identities of a masked query (outfmt 8) are in a call with the formats that count
+/// them on the rows; 11 and 18, whose lists are not cut, are searched apart by the caller
+/// (`api::run::call_groups`).
 #[test]
 fn several_formats_in_one_call_write_each_what_it_writes_alone() {
     let nq = "tests/fasta/rps/nq.fna";
+    // Its two counts differ: 169 in `db.rpstbn.of8.lcm`, 190 in `db.rpstbn.of5.lcm`.
+    let masked = "tests/fasta/rps/ps15n.fna";
     let dir = databases(None);
     let calls: [(Row, &[&str]); 4] = [
         (
-            Row::of("one", "rps_mini", nq, "", ""),
-            &["6", "0", "5", "7 qseqid sseqid sseq", "10", "15", "16"],
+            Row::of("one", "rps_mini", masked, "-evalue 1e-3 -lcase_masking", ""),
+            &["6", "0", "8", "5", "7 qseqid sseqid sseq", "10", "15", "16"],
         ),
         (
             Row::of("three", "rps_mini3v", nq, "-max_target_seqs 2", ""),

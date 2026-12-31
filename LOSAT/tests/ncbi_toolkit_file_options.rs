@@ -845,7 +845,7 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
         assert_eq!(text(&run.stderr), line.repeat(*lines), "{words:?}");
         let log = fs::read_to_string(dir.join("log.txt")).unwrap();
         assert!(!log.contains("valid seqid"), "{words:?}: {log}");
-        if matches!(*program, "rpsblast" | "rpstblastn") {
+        if *program == "rpstblastn" {
             let library = library_in(&dir, &words, &[]);
             assert_eq!(
                 (

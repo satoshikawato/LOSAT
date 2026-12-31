@@ -24,8 +24,7 @@ use std::path::Path;
 
 use crate::support::dbfiles::names_with;
 use crate::support::reports::in_losat_words;
-use crate::support::temp::empty_home;
-use crate::support::{fixture, losat, test_file, unique_dir};
+use crate::support::{fixture, losat_with_home, test_file, unique_dir};
 
 /// The program, the query file of `tests/db_search/xb`, and the database (`p` or `n`) it searches.
 const PROGRAMS: [(&str, &str, &str); 5] = [
@@ -78,13 +77,9 @@ fn a_database_name_outside_us_ascii_is_written_as_ncbi_writes_it() {
                     )
                     .expect("copy the database");
                 }
-                let mut command = losat();
-                let home = unique_dir("losat_xml_dbname_home");
-                empty_home(&mut command, &home);
-                command
-                    .current_dir(&*dir)
-                    .args([program, "-query", "q.fa", "-db", "xb_caf\u{e9}"])
-                    .args(["-num_threads", threads, "-outfmt", format]);
+                let words = [program, "-query", "q.fa", "-db", "xb_caf\u{e9}"];
+                let (mut command, _home) = losat_with_home("losat_xml_dbname_home", &dir, &words);
+                command.args(["-num_threads", threads, "-outfmt", format]);
                 if format == "13" || format == "14" {
                     command.arg("-out").arg(format!("{case}.out"));
                 }

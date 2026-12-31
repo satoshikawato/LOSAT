@@ -266,7 +266,7 @@ fn a_strategy_on_a_failing_standard_output_ends_with_an_error() {
 mod ncbi_frozen {
     use super::*;
     use crate::support::reports::without_sam_cl;
-    use crate::support::temp::empty_home;
+    use crate::support::temp::{empty_home, expected_losat_bytes};
     use crate::support::{clean, rps};
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
@@ -593,10 +593,6 @@ mod ncbi_frozen {
         Some(bytes)
     }
 
-    fn map_ncbi(bytes: Vec<u8>) -> Vec<u8> {
-        crate::outfmt11_blastx::expected_losat_bytes(bytes)
-    }
-
     /// The folder name of setup `e9` (`d` and the byte 0xE9, not UTF-8), which `{e9}` in an
     /// argument stands for.
     const E9_FOLDER: &[u8] = b"d\xe9";
@@ -777,7 +773,7 @@ mod ncbi_frozen {
             .any(|pair| pair[0] == "-outfmt" && pair[1] == "17");
         let sam_form = |bytes: Vec<u8>| if sam { without_sam_cl(&bytes) } else { bytes };
         let got_out = sam_form(got_out);
-        let mut want_out = sam_form(map_ncbi(
+        let mut want_out = sam_form(expected_losat_bytes(
             frozen(table, &case.name, "out").unwrap_or_default(),
         ));
         if failed_write {
@@ -791,7 +787,8 @@ mod ncbi_frozen {
             crate::outfmt11_blastx::first_difference(&got_out, &want_out)
         );
 
-        let mut want_err = map_ncbi(frozen(table, &case.name, "err").unwrap_or_default());
+        let mut want_err =
+            expected_losat_bytes(frozen(table, &case.name, "err").unwrap_or_default());
         if failed_write && !merged {
             want_err.extend_from_slice(WRITE_FAILURE_TEXT);
         }
@@ -806,7 +803,7 @@ mod ncbi_frozen {
         if uses_f {
             let got_file = std::fs::read(&f_path).ok().map(sam_form);
             let want_file = frozen(table, &case.name, "file")
-                .map(map_ncbi)
+                .map(expected_losat_bytes)
                 .map(sam_form)
                 .map(|file| {
                     if failed_write {

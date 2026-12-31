@@ -734,6 +734,7 @@ fn a_failed_post_of_losats_own_stderr_line_does_not_panic() {
     // `run` with `variable` set and standard output and error on `stdout` and `stderr`.
     fn run_to(words: &[&str], variable: Option<&str>, stdout: Stdio, stderr: Stdio) -> Output {
         let mut command = command(losat(), words);
+        command.env_remove("LOSAT_BLASTX_WORKER_LOG");
         if let Some(name) = variable {
             command.env(name, "1");
         }

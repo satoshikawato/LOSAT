@@ -50,6 +50,15 @@ fn subjects(
         .collect()
 }
 
+/// Puts the byte 0xE9 in the place of the first `Z` of the first `QZQZ` in the header file `headers`.
+fn put_byte_e9(headers: &Path) {
+    let mut bytes = std::fs::read(headers).unwrap();
+    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
+        bytes[at + 1] = 0xe9;
+        std::fs::write(headers, bytes).unwrap();
+    }
+}
+
 /// The database `dir/s` of `subjects` (title and letters), made with `options`: `QZQZ` in a title,
 /// where one has it, becomes `Q\xE9QZ` in the header file.
 fn make_db(
@@ -67,11 +76,7 @@ fn make_db(
     let dbtype = if nucleotide { "nucl" } else { "prot" };
     makeblastdb(&input, dbtype, &db, options);
     let headers = dir.join(if nucleotide { "s.nhr" } else { "s.phr" });
-    let mut bytes = std::fs::read(&headers).unwrap();
-    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
-        bytes[at + 1] = 0xe9;
-        std::fs::write(&headers, bytes).unwrap();
-    }
+    put_byte_e9(&headers);
     db
 }
 
@@ -441,11 +446,7 @@ fn make_profiles(dir: &Path, volume: usize, kinds: &str, first: usize) {
         .arg(&db)
         .ok();
     let headers = db.with_extension("phr");
-    let mut bytes = std::fs::read(&headers).unwrap();
-    if let Some(at) = bytes.windows(4).position(|at| at == b"QZQZ") {
-        bytes[at + 1] = 0xe9;
-        std::fs::write(&headers, bytes).unwrap();
-    }
+    put_byte_e9(&headers);
 }
 
 const PROFILE_ZERO: &str = "GGGDDGGGKGGSS";

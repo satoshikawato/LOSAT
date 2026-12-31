@@ -23,21 +23,16 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::support::reports::{many_records, NUCLEOTIDES, RESIDUES};
-use crate::support::temp::empty_home;
-use crate::support::{argument, db_search, fasta, test_file, unique_dir, TempPath};
+use crate::support::{
+    argument, db_search, fasta, losat_with_home, test_file, unique_dir, LosatCommand, TempPath,
+};
 
 /// LOSAT of `args` in the directory `dir`, with an empty home and the variables `envs`: the
 /// command, and its home, which lives until the run ends.
 fn losat(dir: &Path, args: &[String], envs: &[(&str, &str)]) -> (Command, TempPath) {
-    let mut command = crate::support::losat();
+    let (mut command, home) = losat_with_home("losat_prolog_before_query_read_home", dir, args);
     // The runs write to a full device: no worker log.
-    command.env_remove("LOSAT_BLASTX_WORKER_LOG");
-    let home = unique_dir("losat_prolog_before_query_read_home");
-    empty_home(&mut command, &home);
-    command
-        .current_dir(dir)
-        .args(args)
-        .envs(envs.iter().copied());
+    command.env_remove("LOSAT_BLASTX_WORKER_LOG").vars(envs);
     (command, home)
 }
 

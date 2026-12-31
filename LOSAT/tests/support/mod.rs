@@ -106,6 +106,20 @@ pub fn losat_in(dir: &Path, args: &[&str]) -> Run {
         .run()
 }
 
+/// `losat args...` in `dir` with a new empty directory (`<label>...`) as its home: the command, and
+/// the home, which has to live until the run has ended.
+pub fn losat_with_home<S: AsRef<OsStr>>(
+    label: &str,
+    dir: &Path,
+    args: &[S],
+) -> (Command, TempPath) {
+    let home = unique_dir(label);
+    let mut command = losat();
+    temp::empty_home(&mut command, &home);
+    command.current_dir(dir).args(args);
+    (command, home)
+}
+
 /// `program` in `dir` in the environment of NCBI's probes (`env -i PATH HOME`), with nothing on
 /// standard input.
 pub fn bare(program: impl AsRef<OsStr>, dir: &Path) -> Command {

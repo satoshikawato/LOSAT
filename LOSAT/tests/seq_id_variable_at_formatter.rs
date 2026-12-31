@@ -18,8 +18,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::support::reports::{many_records, run_on_pipe, NUCLEOTIDES, RESIDUES};
-use crate::support::temp::empty_home;
-use crate::support::{db_search, unique_dir, TempPath};
+use crate::support::{db_search, losat_with_home, unique_dir, TempPath};
 
 /// The nine programs: name, its query (protein or nucleotide) and its database arguments.
 fn programs() -> Vec<(&'static str, String, Vec<String>)> {
@@ -46,13 +45,10 @@ fn programs() -> Vec<(&'static str, String, Vec<String>)> {
 /// LOSAT of `args` in the directory `dir`, with an empty home and, if `variable`,
 /// `SEQ_ID_AVOID_GI=1`: the command, and its home, which lives until the run ends.
 fn losat(dir: &Path, args: &[String], variable: bool) -> (Command, TempPath) {
-    let mut command = crate::support::losat();
-    let home = unique_dir("losat_seq_id_formatter_home");
-    empty_home(&mut command, &home);
+    let (mut command, home) = losat_with_home("losat_seq_id_formatter_home", dir, args);
     if variable {
         command.env("SEQ_ID_AVOID_GI", "1");
     }
-    command.current_dir(dir).args(args);
     (command, home)
 }
 

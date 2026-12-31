@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Output;
 
+use crate::support::reports::in_losat_words;
 use crate::support::{fixture, scratch, TempPath};
 
 const TWO_POW_31: u64 = 1u64 << 31;
@@ -937,10 +938,7 @@ fn a_nucleotide_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
     ];
     for db in ["na_0s", "ns_mid"] {
         for (name, prog, query, extra) in searches {
-            let expected = losat::wording::losat_output_bytes(
-                &fs::read(frozen.join(format!("{name}.{db}.out"))).unwrap(),
-            )
-            .into_owned();
+            let expected = in_losat_words(&frozen.join(format!("{name}.{db}.out")));
             let expected_err = losat::wording::losat_bytes(
                 &fs::read(frozen.join(format!("{name}.{db}.err"))).unwrap(),
             )

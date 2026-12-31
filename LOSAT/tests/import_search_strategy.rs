@@ -547,7 +547,10 @@ fn ncbis_posts_of_a_failed_report_name_the_running_application() {
             out: "-".to_string(),
             err: err.to_string(),
         };
-        let output = run(&case, None, None);
+        let output = command(&case, None, None)
+            .env_remove("LOSAT_BLASTX_WORKER_LOG")
+            .output()
+            .expect("run losat");
         let want = frozen(&case.err);
         // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert!(

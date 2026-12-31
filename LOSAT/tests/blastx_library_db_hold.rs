@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::library_examples::example_binary;
+use crate::support::dbfiles::listing;
 use crate::support::reports::in_losat_words;
 use crate::support::temp::empty_home;
 use crate::support::{clean, crate_dir, losat, scratch, LosatCommand};
@@ -112,17 +113,7 @@ fn search(
         command.env(name, value);
     }
     let run = command.run();
-    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&out)
-        .expect("list the directory")
-        .map(|entry| {
-            let entry = entry.expect("an entry");
-            (
-                entry.file_name().to_string_lossy().into_owned(),
-                std::fs::read(entry.path()).expect("read a file of the run"),
-            )
-        })
-        .collect();
-    files.sort();
+    let files = listing(&out).into_iter().collect();
     Run { run, files }
 }
 

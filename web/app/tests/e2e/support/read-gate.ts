@@ -11,7 +11,7 @@ const READ_GATE = 'losat-e2e-read-gate';
  * (reads(page, 'hold')), a read waits until reads(page, 'release'). Call it before the page loads, as holdDeletes.
  */
 export async function holdReads(page: Page): Promise<void> {
-  await page.context().route('**/app/data-worker-*.js', async (route) => {
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
     const response = await route.fetch();
     const gate =
       `{ let held; const channel = new BroadcastChannel('${READ_GATE}'); ` +

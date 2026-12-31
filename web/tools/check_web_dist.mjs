@@ -13,8 +13,11 @@
 //      is on the file as stored and served: an engine file is the compressed module.
 //   4. `dist/_headers` matches `web/app/public/_headers` byte for byte and stays within
 //      Cloudflare's `_headers` rule and line-length limits; it lets browsers keep `/engine/*` for good
-//      (`immutable`), and no other file without asking the site again, those of Vite in `/app/` included: a 404
-//      gets the headers of its path, so a browser would keep that of a script that was missing for a moment too.
+//      (`immutable`), `/assets/*` for at least an hour (a page that has lost its connection needs its worker
+//      scripts) and at most a day, and nothing else longer than a day: the host gives a missing file the headers
+//      of its path, so a browser keeps "not found" as long. It lets them keep no file whose name carries no digest
+//      of its content, nor a file that index.html names, whose script imports no other file statically: the page
+//      would stay empty.
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm (the decompressed engine
 //      modules), or manifest files.
 //   6. `release.json` lists exactly the files of dist (but `_headers`, `sw.js` and itself), each with its
@@ -33,9 +36,9 @@ import { pathToFileURL } from 'node:url';
 import { Script } from 'node:vm';
 import { gunzipSync } from 'node:zlib';
 import { analyticsTagError } from '../app/build/analytics.ts';
-import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
+import { assetsCachingHolds, KEPT_AT_MOST_SECONDS, keptSeconds, parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
 import { filesUnder, OUTSIDE_THE_LIST, releaseErrors } from '../app/build/release-list.ts';
-import { asksAgain, BUILT_FILES_FOLDER } from '../app/src/domain/release.ts';
+import { ENTRY_FOLDER } from '../app/src/domain/release.ts';
 
 export { parseHeadersFile, pathHeaders };
 
@@ -101,6 +104,9 @@ function namesFile(text, rel) {
   const name = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![A-Za-z0-9_.-])${name}(?![A-Za-z0-9_-])`).test(text);
 }
+
+/** A static import, or a re-export, at the start of a statement of a built script: it loads with the script. `import(` loads later. */
+const STATIC_IMPORT_RE = /(?:^|[;}\n])\s*(?:import\s*(?:[\w$*{][^"'();]*?\bfrom\s*)?|export\s*[*{][^"'();]*?\bfrom\s*)["']([^"'\n]+)["']/g;
 
 function normalizeForbidPaths(paths) {
   const out = [];
@@ -223,16 +229,16 @@ export function checkWebDist(distDir, options = {}) {
   }
 
   // Confirm built JS references both emitted Wasm filenames (not ENGINE_ASSETS = null).
-  const jsFiles = files.filter((f) => `/${f.rel}`.startsWith(BUILT_FILES_FOLDER) && (f.rel.endsWith('.js') || f.rel.endsWith('.mjs')));
+  const jsFiles = files.filter((f) => /\.m?js$/.test(f.rel) && !OUTSIDE_THE_LIST.includes(f.rel));
   if (jsFiles.length === 0) {
-    errors.push(`no JavaScript bundles found under dist${BUILT_FILES_FOLDER}`);
+    errors.push('no JavaScript bundles found in dist');
   } else if (serialFile && threadsFile) {
     const combinedJs = jsFiles.map((f) => readFileSync(f.abs, 'utf8')).join('\n');
     if (!combinedJs.includes(serialFile)) {
-      errors.push(`built JS under dist${BUILT_FILES_FOLDER} does not reference ${serialFile} (FakeEngine build?)`);
+      errors.push(`built JS in dist does not reference ${serialFile} (FakeEngine build?)`);
     }
     if (!combinedJs.includes(threadsFile)) {
-      errors.push(`built JS under dist${BUILT_FILES_FOLDER} does not reference ${threadsFile} (FakeEngine build?)`);
+      errors.push(`built JS in dist does not reference ${threadsFile} (FakeEngine build?)`);
     }
   }
 
@@ -297,12 +303,46 @@ export function checkWebDist(distDir, options = {}) {
       if (!engineHeaders['Cache-Control'] || !engineHeaders['Cache-Control'].includes('immutable')) {
         errors.push('dist/_headers must set an immutable Cache-Control rule on /engine/*');
       }
-      // Only the engine files (their loader asks past a kept 404). The names of the others mostly stay the same in
-      // every release, and nothing asks past a kept 404 of a script or a style sheet of the page.
-      for (const [pattern, headers] of rules) {
-        const [, caching] = Object.entries(headers).find(([name]) => name.toLowerCase() === 'cache-control') ?? [];
-        if (caching !== undefined && !asksAgain(caching) && !pattern.startsWith('/engine/')) {
-          errors.push(`dist/_headers lets browsers keep the files of ${pattern} without asking the site again, but only those of /engine/ may be kept`);
+      // The Cache-Control of a path where it lets a browser keep the file, else undefined. The host's own, for a path
+      // without a rule, makes a browser ask at every use.
+      const keptWith = (path) => {
+        const caching = pathHeaders(path, rules)['Cache-Control'];
+        return caching === undefined || keptSeconds(caching) === 0 ? undefined : caching;
+      };
+      const assets = ['/assets/chunk-00000000.js', ...files.filter((file) => file.rel.startsWith('assets/')).map((file) => `/${file.rel}`)];
+      const wrong = assets.find((path) => !assetsCachingHolds(pathHeaders(path, rules)['Cache-Control'] ?? ''));
+      if (wrong !== undefined) {
+        const caching = pathHeaders(wrong, rules)['Cache-Control'];
+        errors.push(`dist/_headers must let browsers keep /assets/* for at least an hour and at most a day, but ${wrong} gets ${caching === undefined ? 'no Cache-Control' : JSON.stringify(caching)}`);
+      }
+      // A browser does not ask again for a file that it may keep, so it may keep only a file whose URL
+      // changes with its content: one whose name carries its digest. `release.json` and
+      // `sw.js` must show a new release at once.
+      if (keptWith('/') !== undefined) {
+        errors.push('dist/_headers must not let browsers keep /');
+      }
+      for (const file of files) {
+        const caching = keptWith(`/${file.rel}`);
+        if (caching === undefined) continue;
+        if (!carriesDigest(file.rel)) {
+          errors.push(`dist/_headers lets browsers keep ${file.rel}, but its name carries no digest of its content`);
+        }
+        // /assets/ has its own rule above; the engine's loader asks past a "not found" that the browser keeps.
+        if (!/^(?:assets|engine)\//.test(file.rel) && !((keptSeconds(caching) ?? Infinity) <= KEPT_AT_MOST_SECONDS)) {
+          errors.push(`dist/_headers lets browsers keep ${file.rel} longer than a day (${caching}), and with it a "not found" of it: only /engine/ may be kept so`);
+        }
+      }
+      // What loads before LOSAT's code runs, which could ask past a "not found" that the browser keeps.
+      const page = files.find((file) => file.rel === 'index.html');
+      const html = page === undefined ? '' : withoutNamedLinks(readFileSync(page.abs, 'utf8'));
+      for (const file of files) {
+        if (!namesFile(html, file.rel)) continue;
+        if (keptWith(`/${file.rel}`) !== undefined) {
+          errors.push(`index.html loads ${file.rel}, which dist/_headers lets browsers keep: a browser would keep a "not found" of it, and the page would stay empty (it belongs into ${ENTRY_FOLDER})`);
+        }
+        if (!/\.m?js$/.test(file.rel)) continue;
+        for (const [, imported] of readFileSync(file.abs, 'utf8').matchAll(STATIC_IMPORT_RE)) {
+          errors.push(`${file.rel}, a script of index.html, imports ${imported} statically: without that file the page would stay empty (import it with import(), or keep it in the script)`);
         }
       }
     } catch (error) {

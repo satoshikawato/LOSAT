@@ -2,8 +2,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { headerRuleErrors, HEADERS_FILE, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
-import { asksAgain } from '../../src/domain/release';
+import { assetsCachingHolds, headerRuleErrors, HEADERS_FILE, keptSeconds, parseHeadersFile, pathHeaders, siteHeaders } from '../../build/headers';
+import { CONTENT_NAMED_FOLDERS, ENTRY_FOLDER } from '../../src/domain/release';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 
@@ -38,25 +38,46 @@ describe('_headers', () => {
     );
   });
 
-  it('lets browsers keep the engine modules, whose names carry their digest, and nothing else', () => {
-    const engine = pathHeaders('/engine/losat-web-threads-0123456789abcdef.wasm.gzip');
-    expect(engine['Cache-Control']).toBe('public, max-age=31536000, immutable');
-    expect(engine['Cross-Origin-Embedder-Policy']).toBe('require-corp');
+  it('lets browsers keep the engine modules for good and what Vite writes into assets/ for a day, and nothing else', () => {
+    for (const [path, caching] of [
+      ['/engine/losat-web-threads-0123456789abcdef.wasm.gzip', 'public, max-age=31536000, immutable'],
+      ['/assets/ResultsPanel-01234567.js', 'public, max-age=86400'],
+      ['/assets/inter-latin-400-normal-01234567.woff2', 'public, max-age=86400'],
+    ] as const) {
+      const headers = pathHeaders(path);
+      expect(headers['Cache-Control']).toBe(caching);
+      expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
+    }
 
-    // A browser must ask again for these at every use, as Cloudflare says of a file that no rule names: /release.json and
-    // /sw.js show a new release, and a "not found" of a script would get the rule of the script.
-    for (const path of ['/app/index-01234567.js', '/app/index-01234567.css', '/app/inter-latin-400-normal-01234567.woff2', '/app/missing.js', '/', '/index.html', '/manifest.webmanifest', '/THIRD_PARTY_LICENSES_FONTS.txt', '/release.json', '/sw.js']) {
+    // /release.json and /sw.js show a new release: a browser must ask again for them at every use, as Cloudflare says
+    // of a file that no rule names. So must it for the script and the style sheet of index.html (ENTRY_FOLDER says why).
+    for (const path of ['/', `${ENTRY_FOLDER}index-01234567.js`, `${ENTRY_FOLDER}index-01234567.css`, '/index.html', '/manifest.webmanifest', '/THIRD_PARTY_LICENSES_FONTS.txt', '/release.json', '/sw.js']) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBeUndefined();
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
   });
 
-  it('has one rule that lets a browser keep a file, that of the engine modules', () => {
-    const kept = [...parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))]
-      .filter(([, { 'Cache-Control': caching }]) => caching !== undefined && !asksAgain(caching))
-      .map(([pattern]) => pattern);
-    expect(kept).toEqual(['/engine/*']);
+  it('lets browsers keep exactly the folders whose files the page takes as named by their content (a kept release), but that of the files that index.html names', () => {
+    const kept = [...parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))].filter(([, values]) => values['Cache-Control'] !== undefined).map(([pattern]) => pattern);
+    expect(kept).toEqual(CONTENT_NAMED_FOLDERS.filter((folder) => folder !== ENTRY_FOLDER).map((folder) => `${folder}*`));
+  });
+
+  it('reads how long a browser may keep a file, and wants an hour to a day for assets/', () => {
+    for (const [caching, seconds, holds] of [
+      ['public, max-age=86400', 86400, true],
+      ['Max-Age=3600', 3600, true],
+      ['public, max-age=3599', 3599, false],
+      ['public, max-age=86401', 86401, false],
+      ['public, max-age=86400, immutable', Infinity, false],
+      ['public, max-age=0, must-revalidate', 0, false],
+      ['no-cache, max-age=86400', 0, false],
+      ['no-store', 0, false],
+      ['public, s-maxage=86400', undefined, false],
+      ['', undefined, false],
+    ] as const) {
+      expect([keptSeconds(caching), assetsCachingHolds(caching)], caching).toEqual([seconds, holds]);
+    }
   });
 
   // Record DW-58 (docs/losat_web_gui_plan.md): an engine file is gzip data that the loader decompresses (instance.ts,
@@ -71,18 +92,18 @@ describe('_headers', () => {
   // type; this rule is the one owner of their type, in every server that reads it (vite.config.ts, the E2E harness).
   it('types the engine files as gzip data, and nothing else', () => {
     expect(pathHeaders('/engine/losat-web-serial-0123456789abcdef.wasm.gzip')['Content-Type']).toBe('application/gzip');
-    for (const path of ['/', '/index.html', '/app/index-01234567.js', '/LICENSE.txt']) {
+    for (const path of ['/', '/index.html', '/entry/index-01234567.js', '/LICENSE.txt']) {
       expect(pathHeaders(path)['Content-Type'], path).toBeUndefined();
     }
   });
 
-  it('keeps no file of public/ for good: the build copies them under the same names, so a changed file keeps its URL', () => {
+  it('lets browsers keep no file of public/: the build copies them under the same names, so a changed file keeps its URL', () => {
     const files = readdirSync(PUBLIC_DIR, { recursive: true, encoding: 'utf8' })
       .filter((name) => statSync(join(PUBLIC_DIR, name)).isFile())
       .map((name) => `/${name.split(sep).join('/')}`);
     expect(files).toContain('/manifest.webmanifest');
     for (const path of files) {
-      expect(pathHeaders(path)['Cache-Control'] ?? '', path).not.toContain('immutable');
+      expect(pathHeaders(path)['Cache-Control'], path).toBeUndefined();
     }
   });
 

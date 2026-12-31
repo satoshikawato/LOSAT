@@ -457,7 +457,7 @@ const STORAGE_GATE = 'losat-e2e-storage-gate';
  * jobs, 2026-12-09): its form never came.
  */
 async function holdStorage(page: Page): Promise<void> {
-  await page.context().route('**/app/data-worker-*.js', async (route) => {
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
     const response = await route.fetch();
     const hold =
       `{ const gate = new Promise((resolve) => { const channel = new BroadcastChannel('${STORAGE_GATE}'); ` +

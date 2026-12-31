@@ -16,7 +16,7 @@ const PAGE = '<head><meta charset="utf-8" /><meta name="losat-release" content="
 /** A folder that holds a built site, without a release unless `written`. */
 function site(files: Readonly<Record<string, string>> = {}): string {
   const dist = newFolder();
-  writeFiles(dist, { 'index.html': PAGE, 'app/a-01234567.js': 'a', 'icon.svg': '<svg/>', 'sw.js': '0', _headers: '/*\n', ...files });
+  writeFiles(dist, { 'index.html': PAGE, 'assets/a-01234567.js': 'a', 'icon.svg': '<svg/>', 'sw.js': '0', _headers: '/*\n', ...files });
   return dist;
 }
 
@@ -31,15 +31,15 @@ function rewrite(dist: string, change: (release: Release) => object): void {
 
 describe('the list of a release', () => {
   it('has every file but the host configuration, the service worker and itself, sorted, with the digests of the final bytes', () => {
-    const dist = site({ 'app/B-01234567.js': 'b', 'names/a b%.txt': 'n' });
+    const dist = site({ 'assets/B-01234567.js': 'b', 'names/a b%.txt': 'n' });
     const release = writeRelease(dist, '1.2.3');
     expect(releaseOf(dist)).toEqual(release);
     expect(release).toMatchObject({ format: 1, version: '1.2.3' });
     // By code unit, so that no machine's language changes the order.
-    expect(release.files.map((file) => file.path)).toEqual(['/', '/app/B-01234567.js', '/app/a-01234567.js', '/icon.svg', '/names/a%20b%25.txt']);
+    expect(release.files.map((file) => file.path)).toEqual(['/', '/assets/B-01234567.js', '/assets/a-01234567.js', '/icon.svg', '/names/a%20b%25.txt']);
     const page = readFileSync(join(dist, 'index.html'));
     expect(release.files[0]).toEqual({ path: '/', sha256: sha256Hex(page), size: page.length });
-    expect(release.files[2]).toEqual({ path: '/app/a-01234567.js', sha256: sha256Hex('a'), size: 1 });
+    expect(release.files[2]).toEqual({ path: '/assets/a-01234567.js', sha256: sha256Hex('a'), size: 1 });
     expect(releaseErrors(dist)).toEqual([]);
   });
 
@@ -96,8 +96,8 @@ describe('releaseErrors', () => {
     ['another id in the page', (dist) => writeFileSync(join(dist, 'index.html'), PAGE), 'index.html names the release "", and release.json "'],
     ['other headers', (dist) => writeFileSync(join(dist, '_headers'), '/*\n  X-Test: 1\n'), 'release.json has other headers than _headers'],
     ['a rule for a host', (dist) => writeFileSync(join(dist, '_headers'), 'https://losat.example/*\n  X-Test: 1\n'), '_headers has the rule https://losat.example/*, but'],
-    ['a rule with a placeholder', (dist) => writeFileSync(join(dist, '_headers'), '/app/:name\n  X-Test: 1\n'), '_headers has the rule /app/:name, but'],
-    ['a rule with "*" inside', (dist) => writeFileSync(join(dist, '_headers'), '/app/*.js\n  X-Test: 1\n'), '_headers has the rule /app/*.js, but'],
+    ['a rule with a placeholder', (dist) => writeFileSync(join(dist, '_headers'), '/assets/:name\n  X-Test: 1\n'), '_headers has the rule /assets/:name, but'],
+    ['a rule with "*" inside', (dist) => writeFileSync(join(dist, '_headers'), '/assets/*.js\n  X-Test: 1\n'), '_headers has the rule /assets/*.js, but'],
     [
       'a header that two rules give one path',
       (dist) => writeFileSync(join(dist, '_headers'), '/*\n  X-Test: 1\n/icon.svg\n  x-test: 2\n'),
@@ -181,7 +181,7 @@ describe('the release plugin', () => {
 
 describe('parseRelease', () => {
   const FILE = { path: '/', sha256: 'a'.repeat(64), size: 1 };
-  const LIST = { format: 1, id: '0123456789abcdef', version: '0.2.0', files: [FILE, { ...FILE, path: '/app/a-01234567.js' }], headers: [['/*', { 'X-Test': '1' }]] };
+  const LIST = { format: 1, id: '0123456789abcdef', version: '0.2.0', files: [FILE, { ...FILE, path: '/assets/a-01234567.js' }], headers: [['/*', { 'X-Test': '1' }]] };
 
   it('reads what the build writes, and leaves out what it does not know', () => {
     const dist = site();
@@ -212,7 +212,7 @@ describe('parseRelease', () => {
   });
 
   it('takes the names of Vite and of the engine as those of their content, and no other', () => {
-    expect(['/app/a-01234567.js', '/engine/losat-web-serial-0123456789abcdef.wasm.gzip'].map(isNamedByContent)).toEqual([true, true]);
-    expect(['/', '/favicon.svg', '/LICENSE.txt', '/app.txt'].map(isNamedByContent)).toEqual([false, false, false, false]);
+    expect(['/entry/index-01234567.js', '/assets/a-01234567.js', '/engine/losat-web-serial-0123456789abcdef.wasm.gzip'].map(isNamedByContent)).toEqual([true, true, true]);
+    expect(['/', '/favicon.svg', '/LICENSE.txt', '/assets.txt'].map(isNamedByContent)).toEqual([false, false, false, false]);
   });
 });

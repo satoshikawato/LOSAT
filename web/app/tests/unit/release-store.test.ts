@@ -9,8 +9,8 @@ import { FakeBrowser, ORIGIN, release } from './support/release-browser';
 
 const ENGINE = 'e'.repeat(2 * 1024 * 1024);
 /** Two releases that share the engine and differ in the page, the app and an icon. */
-const FILES_A = { '/': 'page a', '/app/app-aaaaaaaa.js': 'app a', '/engine/serial-01.wasm.gzip': ENGINE, '/favicon.svg': 'icon a', '/LICENSE.txt': 'licence' };
-const FILES_B = { '/': 'page b', '/app/app-bbbbbbbb.js': 'app b', '/engine/serial-01.wasm.gzip': ENGINE, '/favicon.svg': 'icon b', '/LICENSE.txt': 'licence' };
+const FILES_A = { '/': 'page a', '/assets/app-aaaaaaaa.js': 'app a', '/engine/serial-01.wasm.gzip': ENGINE, '/favicon.svg': 'icon a', '/LICENSE.txt': 'licence' };
+const FILES_B = { '/': 'page b', '/assets/app-bbbbbbbb.js': 'app b', '/engine/serial-01.wasm.gzip': ENGINE, '/favicon.svg': 'icon b', '/LICENSE.txt': 'licence' };
 const [ID_A, ID_B, ID_C] = ['a', 'b', 'c'].map((digit) => digit.repeat(16)) as [string, string, string];
 const [A, B, C] = [ID_A, ID_B, ID_C].map(releaseCacheName) as [string, string, string];
 
@@ -65,14 +65,14 @@ describe('keep', () => {
       '/': 'no-store',
       '/favicon.svg': 'no-store',
       '/LICENSE.txt': 'no-store',
-      '/app/app-aaaaaaaa.js': 'default',
+      '/assets/app-aaaaaaaa.js': 'default',
       '/engine/serial-01.wasm.gzip': 'default',
     });
   });
 
   it('downloads of another release only what no kept release has', async () => {
     const { browser, tab, b } = await updated();
-    const changed = ['/', '/app/app-bbbbbbbb.js', '/favicon.svg'];
+    const changed = ['/', '/assets/app-bbbbbbbb.js', '/favicon.svg'];
     const bytes = b.files.filter((file) => changed.includes(file.path)).reduce((sum, file) => sum + file.size, 0);
     expect(await tab.store.toDownload(b)).toBe(bytes);
     expect(browser.files(B)).toBeUndefined();
@@ -94,20 +94,20 @@ describe('keep', () => {
       ['/engine/*', { 'Content-Type': 'application/gzip' }],
     ]);
     // The HTTP cache has the script since a time when the site sent other headers.
-    browser.site.instead.set('/app/app-bbbbbbbb.js', [() => new Response('app b', { headers: { 'Content-Type': 'text/javascript', 'X-Old': '1' } })]);
+    browser.site.instead.set('/assets/app-bbbbbbbb.js', [() => new Response('app b', { headers: { 'Content-Type': 'text/javascript', 'X-Old': '1' } })]);
     expect(await tab.store.keep(b)).toEqual({ ok: true, value: undefined });
     const kept = async (path: string) => Object.fromEntries((await browser.caches.match(path, { cacheName: B }))!.headers);
     const csp = { 'content-security-policy': "default-src 'self'" };
     expect(await kept('/')).toEqual({ ...csp, 'content-type': 'text/html; charset=utf-8' });
     expect(await kept('/LICENSE.txt')).toEqual({ ...csp, 'content-type': 'text/plain' });
     expect(await kept('/engine/serial-01.wasm.gzip')).toEqual({ ...csp, 'content-type': 'application/gzip' });
-    expect(await kept('/app/app-bbbbbbbb.js')).toEqual({ ...csp, 'content-type': 'text/javascript' });
+    expect(await kept('/assets/app-bbbbbbbb.js')).toEqual({ ...csp, 'content-type': 'text/javascript' });
     expect(await (await browser.caches.match('/engine/serial-01.wasm.gzip', { cacheName: B }))?.text()).toBe(ENGINE);
   });
 
   it('downloads a large file with no other beside it, and never more than four', async () => {
     const browser = new FakeBrowser();
-    const small = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`/app/chunk${i}-01234567.js`, `chunk ${i}`]));
+    const small = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`/assets/chunk${i}-01234567.js`, `chunk ${i}`]));
     const a = browser.site.publish('a', { ...FILES_A, '/engine/threads-01.wasm.gzip': `${ENGINE}t`, ...small });
     const open = new Set<string>();
     let most = 0;
@@ -215,9 +215,9 @@ describe('a failure of keep leaves the pin and deletes the incomplete release', 
   }
 
   it('says that the site changed when it no longer has a file', async () => {
-    const { kept, browser } = await failed(({ site }) => site.publish('c', Object.fromEntries(Object.entries(FILES_B).filter(([path]) => path !== '/app/app-bbbbbbbb.js'))));
+    const { kept, browser } = await failed(({ site }) => site.publish('c', Object.fromEntries(Object.entries(FILES_B).filter(([path]) => path !== '/assets/app-bbbbbbbb.js'))));
     expect(kept).toEqual({ ok: false, why: 'changed' });
-    expect(browser.site.asked.filter(({ path }) => path === '/app/app-bbbbbbbb.js').map(({ cache }) => cache)).toEqual(['default', 'reload']);
+    expect(browser.site.asked.filter(({ path }) => path === '/assets/app-bbbbbbbb.js').map(({ cache }) => cache)).toEqual(['default', 'reload']);
   });
 
   it('says so when a file has another content, of the same size, shorter or longer', async () => {
@@ -284,15 +284,15 @@ describe('a failure of keep leaves the pin and deletes the incomplete release', 
 
 it('asks once more, past the HTTP cache, for a file that the cache has wrongly', async () => {
   const { browser, tab, b } = await updated();
-  browser.site.instead.set('/app/app-bbbbbbbb.js', [() => new Response('gone', { status: 404 })]);
+  browser.site.instead.set('/assets/app-bbbbbbbb.js', [() => new Response('gone', { status: 404 })]);
   const progress: DownloadProgress[] = [];
   expect((await tab.store.keep(b, { onProgress: (each) => progress.push(each) })).ok).toBe(true);
-  browser.site.instead.set('/app/app-cccccccc.js', [() => new Response('app b')]);
-  const c = browser.site.publish('c', { ...FILES_B, '/': 'page c', '/app/app-cccccccc.js': 'app c' });
+  browser.site.instead.set('/assets/app-cccccccc.js', [() => new Response('app b')]);
+  const c = browser.site.publish('c', { ...FILES_B, '/': 'page c', '/assets/app-cccccccc.js': 'app c' });
   expect((await tab.store.keep(c, { onProgress: (each) => progress.push(each) })).ok).toBe(true);
   // The bytes of the wrong answer do not count.
   expect(progress.at(-1)).toEqual({ bytes: 11, total: 11 });
-  expect(await (await browser.caches.match('/app/app-cccccccc.js', { cacheName: C }))?.text()).toBe('app c');
+  expect(await (await browser.caches.match('/assets/app-cccccccc.js', { cacheName: C }))?.text()).toBe('app c');
 });
 
 describe('cleanUp', () => {
@@ -414,7 +414,7 @@ describe('an update that has no space beside the old release', () => {
     tab.close();
     const next = browser.tab(ID_B);
     await next.store.hold();
-    const c = browser.site.publish('c', { ...FILES_B, '/': 'page c', '/app/app-cccccccc.js': 'app c', '/engine/tools-01.wasm.gzip': `${ENGINE}t` });
+    const c = browser.site.publish('c', { ...FILES_B, '/': 'page c', '/assets/app-cccccccc.js': 'app c', '/engine/tools-01.wasm.gzip': `${ENGINE}t` });
     browser.site.asked.length = 0;
     return { browser, next, c };
   }
@@ -429,7 +429,7 @@ describe('an update that has no space beside the old release', () => {
     expect(browser.files(C)).toHaveLength(8);
     expect(await pin(browser)).toBe(ID_C);
     // The file that found no space is asked for again, and no other.
-    expect(browser.site.downloaded.sort()).toEqual(['/', '/app/app-cccccccc.js', '/engine/tools-01.wasm.gzip', '/engine/tools-01.wasm.gzip']);
+    expect(browser.site.downloaded.sort()).toEqual(['/', '/assets/app-cccccccc.js', '/engine/tools-01.wasm.gzip', '/engine/tools-01.wasm.gzip']);
     const total = c.files.filter(({ path }) => browser.site.downloaded.includes(path)).reduce((sum, { size }) => sum + size, 0);
     expect(new Set(progress.map((each) => each.total))).toEqual(new Set([total]));
     expect(Math.max(...progress.map(({ bytes }) => bytes))).toBe(total);

@@ -348,7 +348,7 @@ const LIST_REFUSAL = 'the test refused to read the directory';
  * window-masker-taxid.spec.ts serves a held storage (holdStorage).
  */
 async function failFirstListRead(page: Page): Promise<void> {
-  await page.context().route('**/app/data-worker-*.js', async (route) => {
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
     const response = await route.fetch();
     const wrapper =
       "{ if (typeof FileSystemDirectoryHandle === 'function') { " +

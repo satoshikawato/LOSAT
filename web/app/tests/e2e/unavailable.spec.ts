@@ -752,7 +752,7 @@ test('the options say that they were not read when the engine file cannot be dow
 });
 
 test('the page says that LOSAT could not start the part that keeps the results when its script cannot be loaded', async ({ page }) => {
-  await failRequests(page, /^\/app\/data-worker-[^/]*\.js$/, 'network error');
+  await failRequests(page, /^\/assets\/data-worker-[^/]*\.js$/, 'network error');
   const away = await stubExampleHost(page);
   await openSearch(page);
   await expect(page.getByTestId('losat-unavailable')).toHaveText(DATA_NOT_STARTED);
@@ -784,7 +784,7 @@ test('a search whose threaded module cannot be downloaded fails with the file an
 
 test('a search whose Engine worker cannot be loaded fails with what could not start and the remedy', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
-  await failRequests(page, /^\/app\/engine-worker-[^/]*\.js$/, 'network error');
+  await failRequests(page, /^\/assets\/engine-worker-[^/]*\.js$/, 'network error');
   await openSearch(page);
   await pasteBoth(page);
   await submit(page);
@@ -797,7 +797,7 @@ test('a search whose Engine worker cannot be loaded fails with what could not st
 test('a search whose module loader cannot be loaded fails with what could not start and the remedy', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   // The worker that fetches, checks and compiles the engine modules off the page's main thread (line NP WW4k).
-  await failRequests(page, /^\/app\/module-loader-worker-[^/]*\.js$/, 'network error');
+  await failRequests(page, /^\/assets\/module-loader-worker-[^/]*\.js$/, 'network error');
   await openSearch(page);
   await pasteBoth(page);
   await submit(page);

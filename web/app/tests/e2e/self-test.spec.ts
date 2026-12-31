@@ -275,7 +275,7 @@ test.describe('the self-test on the engine', () => {
       // The site's table of digests with another SHA-256 for one output.
       const expected = SMALL_EXAMPLE_DIGESTS.tblastn.sha256[6];
       const other = 'f'.repeat(64);
-      await page.route('**/app/small-example-digests-*.js', async (route) => {
+      await page.route('**/assets/small-example-digests-*.js', async (route) => {
         const response = await route.fetch();
         const table = await response.text();
         expect(table).toContain(expected);
@@ -303,7 +303,7 @@ test.describe('the self-test on the engine', () => {
   }
 
   test('searches that fail are counted, and the text of a report names the release', async ({ page }) => {
-    await page.context().route('**/app/engine-worker-*.js', (route) => route.abort());
+    await page.context().route('**/assets/engine-worker-*.js', (route) => route.abort());
     await openSearch(page);
     await openSelfTest(page);
     await page.getByTestId('self-test-start').click();
@@ -330,7 +330,7 @@ test('a build without the engine says that the self-test cannot run', fakeEngine
 });
 
 test('a self-test that could not start says why in the window of a phone', async ({ page }) => {
-  await page.route('**/app/self-test-run-*.js', (route) => route.abort());
+  await page.route('**/assets/self-test-run-*.js', (route) => route.abort());
   await page.setViewportSize(PHONE);
   await listen(page);
   await openSearch(page);
@@ -344,7 +344,7 @@ test('a self-test that could not start says why in the window of a phone', async
 
 test('after a break in the network Start again is enough, and the words say what a reload would lose', async ({ page }) => {
   let network = false;
-  await page.route('**/app/self-test-run-*.js', (route) => (network ? route.continue() : route.abort()));
+  await page.route('**/assets/self-test-run-*.js', (route) => (network ? route.continue() : route.abort()));
   await openSearch(page);
   await searchOnce(page);
   await openSelfTest(page);
@@ -362,7 +362,7 @@ test('after a break in the network Start again is enough, and the words say what
 test('Cancel ends a self-test whose code does not come, and Start runs it when it has come', async ({ page }) => {
   let come!: () => void;
   const network = new Promise<void>((resolve) => (come = resolve));
-  await page.route('**/app/self-test-run-*.js', async (route) => {
+  await page.route('**/assets/self-test-run-*.js', async (route) => {
     await network;
     await route.continue();
   });
@@ -386,7 +386,7 @@ test('Cancel ends a self-test whose code does not come, and Start runs it when i
 });
 
 test('a self-test whose code could not be loaded says so in its place', async ({ page }) => {
-  await page.route('**/app/SelfTestPanel-*.js', (route) => route.abort());
+  await page.route('**/assets/SelfTestPanel-*.js', (route) => route.abort());
   await listen(page);
   await openSearch(page);
   await page.getByTestId('self-test').click();

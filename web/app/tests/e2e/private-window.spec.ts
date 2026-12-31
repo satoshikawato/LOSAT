@@ -102,7 +102,7 @@ test('a site whose data the browser blocks keeps results in memory, with no note
     blockingBrowser = await playwright.firefox.launch({ firefoxUserPrefs: { 'network.cookie.cookieBehavior': 2 } });
     window = await blockingBrowser.newContext({ baseURL: test.info().project.use.baseURL! });
   } else {
-    await context.route('**/app/data-worker-*.js', async (route) => {
+    await context.route('**/assets/data-worker-*.js', async (route) => {
       const response = await route.fetch();
       const refuse =
         "LockManager.prototype.request = () => Promise.reject(new DOMException('The request was denied.', 'SecurityError'));\n" +
@@ -134,7 +134,7 @@ test('a site whose data the browser blocks keeps results in memory, with no note
 const PHONE_WINDOWS = { narrowest: 280, widest: 520, height: 844 } as const;
 
 test("the storage note's size and its unit never fall on two lines", async ({ context }) => {
-  await context.route('**/app/data-worker-*.js', async (route) => {
+  await context.route('**/assets/data-worker-*.js', async (route) => {
     const response = await route.fetch();
     const refuse =
       "LockManager.prototype.request = () => Promise.reject(new DOMException('The request was denied.', 'SecurityError'));\n" +
@@ -289,7 +289,7 @@ test('a normal window whose storage fails keeps results in memory, and is not to
   const window = await playwright[browserName].launchPersistentContext(dir, { baseURL: test.info().project.use.baseURL! });
   // Where the storage is not in the profile, the Data worker gets the refusal that a storage that fails gives.
   if (browserName === 'webkit' && process.platform === 'darwin') {
-    await window.route('**/app/data-worker-*.js', async (route) => {
+    await window.route('**/assets/data-worker-*.js', async (route) => {
       const response = await route.fetch();
       const refuse = `StorageManager.prototype.getDirectory = () => Promise.reject(new DOMException('The storage failed.', '${errorName}'));\n`;
       await route.fulfill({ response, body: refuse + (await response.text()) });
@@ -318,7 +318,7 @@ const REFUSE_SITE_DATA = [
 /** Gives the page and the scripts of its workers Firefox's refusals of a site whose data is blocked. */
 async function refuseSiteData(context: BrowserContext): Promise<void> {
   await context.addInitScript(REFUSE_SITE_DATA);
-  await context.route(/\/app\/[^/]*worker[^/]*\.js$/, async (route) => {
+  await context.route(/\/assets\/[^/]*worker[^/]*\.js$/, async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, body: REFUSE_SITE_DATA + (await response.text()) });
   });

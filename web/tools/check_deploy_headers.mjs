@@ -16,12 +16,12 @@
 //      lists: a browser keeps a release for offline use only when every file has its listed SHA-256, so a host
 //      that rewrites the page would leave LOSAT without that. With `--dist`, both files are those of the dist.
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
-//   3. The script of the page, and one style sheet and one worker script that `/release.json` lists under
-//      `/app/`, return 200 with every header `_headers` gives them, an ETag and a `Cache-Control` that makes a
-//      browser ask again at every use (point 5 says why). Conditional `If-None-Match` requests on `/`, these
-//      files and both `/engine/*.wasm.gzip` files return `304 Not Modified` while still carrying COOP, COEP,
-//      CORP, and CSP (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP), and no
-//      `Cache-Control` that lets a browser keep the file, but for the engine's.
+//   3. The scripts and style sheets that `/` names (`/entry/*`) return 200 with every header `_headers` gives them, an
+//      ETag, and a `Cache-Control` that makes a browser ask again at every use (point 5 says why). One file of
+//      `/assets/` that they load later returns 200 with every header `_headers` gives it, and with a `Cache-Control`
+//      that lets a browser keep it for at least an hour and at most a day. Conditional `If-None-Match` requests on `/`, all these files and both `/engine/*.wasm.gzip` files
+//      return `304 Not Modified` while still carrying COOP, COEP, CORP, and CSP (WebKit/Safari blocks
+//      restarting the Engine worker when a 304 omits COEP/CORP).
 //      A request for a file of this release (these files, an engine file, a public file) that gets 404, and a
 //      conditional request that gets 404, is asked again (the host may not yet serve a file that it has just
 //      uploaded), with the backoff of `/`, but within one bound shared by the whole check: the waits after 404s add
@@ -36,16 +36,17 @@
 //      header `_headers` gives them (immutable `Cache-Control` included); the body decompresses as
 //      gzip to a module whose SHA-256 starts with the 16 hex digits of the file's name and, with
 //      `--dist`, equals that of the module in the dist file of that name.
-//   5. Required public metadata and license files return 200, and an unknown path returns 404, which under `/app/`
-//      no browser may keep: a page whose script was missing for a moment would stay empty at every later visit.
+//   5. Required public metadata and license files return 200, and an unknown path returns 404. Under `/entry/` that 404 lets
+//      no browser keep it: a page whose script was missing for a moment would stay empty at later visits. Under `/assets/`
+//      a browser keeps it for at most a day.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
+import { assetsCachingHolds, KEPT_AT_MOST_SECONDS, keptSeconds, parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
 import { releaseOfPage, sha256Hex } from '../app/build/release-list.ts';
-import { asksAgain, BUILT_FILES_FOLDER, RELEASE_LIST_PATH, SERVICE_WORKER_PATH } from '../app/src/domain/release.ts';
+import { ENTRY_FOLDER, RELEASE_LIST_PATH, SERVICE_WORKER_PATH } from '../app/src/domain/release.ts';
 
 const REVALIDATION_REQUIRED_HEADERS = [
   'Cross-Origin-Opener-Policy',
@@ -74,7 +75,9 @@ const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.w
 const ENGINE_PATH_RE = /^\/engine\/losat-web-(?:serial|threads)-([0-9a-f]{16})\.wasm\.gzip$/;
 /** What a browser sends: it would take a response compressed with any of these. */
 const BROWSER_ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
-const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc=["']([^"']+\.js)["']/gi;
+/** A file that Vite's scripts and style sheets name: `assets/`, a name and the digest of the content. */
+const ASSET_RE = /\bassets\/[\w.-]*-[\w-]{8}\.(?:js|css|woff2)\b/;
+const PAGE_FILE_RE = /<(?:script\b[^>]*\bsrc|link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*\bhref)=["']([^"']+\.(?:js|css))["']/gi;
 /**
  * Attempts at `GET /` and the base of their linear backoff: waits of 2, 4, ..., 18 s, 90 s in all, so a new
  * version that takes a minute or more to reach the host's edge is still checked, and a site that never shows it
@@ -160,9 +163,9 @@ function assertHeadersMatch(sitePath, actualHeaders, expectedMap, errors, label 
   }
 }
 
-/** Adds an error when `caching`, the Cache-Control of the answer that `label` names, lets a browser keep it. */
-function assertAsksAgain(label, caching, errors) {
-  if (!asksAgain(caching)) errors.push(`${label}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`);
+/** Whether `caching`, a Cache-Control, makes a browser ask the site again at every use. */
+function asksAgain(caching) {
+  return keptSeconds(caching) === 0;
 }
 
 function discoverDistEnginePaths(distDir) {
@@ -184,10 +187,11 @@ function moduleDigest(bytes) {
   }
 }
 
-function discoverScriptPathsFromHtml(html) {
+/** The paths of the scripts and the style sheets that `html` loads from the site itself. */
+function discoverPageFiles(html) {
   const paths = [];
   const seen = new Set();
-  for (const match of html.matchAll(SCRIPT_SRC_RE)) {
+  for (const match of html.matchAll(PAGE_FILE_RE)) {
     const src = match[1];
     if (!src || src.startsWith('http://') || src.startsWith('https://')) continue;
     const normalized = src.startsWith('/') ? src : `/${src}`;
@@ -349,9 +353,6 @@ async function checkRevalidation304(context, sitePath, etag, expectedHeaders) {
     if (expectedHeaders[name] !== undefined) subset[name] = expectedHeaders[name];
   }
   assertHeadersMatch(sitePath, response.headers, subset, errors, `${sitePath} (304)`);
-  // A 304 without one leaves the browser that of the 200.
-  const caching = response.headers.get('Cache-Control');
-  if (expectedHeaders['Cache-Control'] === undefined && caching !== null) assertAsksAgain(`${sitePath} (304)`, caching, errors);
 }
 
 /**
@@ -427,15 +428,6 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   return { ok: errors.length === 0, url: normalizedBase, errors, checkedPaths };
 }
 
-/** The paths under BUILT_FILES_FOLDER that `list`, the body of release.json, lists; undefined for a list that cannot be read (pageErrors says so). */
-function builtFilesOf(list) {
-  try {
-    return JSON.parse(list.toString('utf8')).files.map((file) => file.path).filter((path) => path.startsWith(BUILT_FILES_FOLDER));
-  } catch {
-    return undefined;
-  }
-}
-
 /** What is wrong with the live page `/` (`page`, `html`) by the live list of the release (`list`, the body of release.json). */
 function pageErrors(list, page, html) {
   let release;
@@ -456,7 +448,7 @@ function pageErrors(list, page, html) {
 
 /**
  * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the release's list and service worker,
- * the bundle, a style sheet, a worker script, the engine files, the public files and the 404 route. Adds what it finds to `errors`; a failed request
+ * the bundle, the engine files, the public files and the 404 route. Adds what it finds to `errors`; a failed request
  * throws (getUnderDeadline). The GETs of the bundle, the engine files and the public files, and the conditional
  * requests, are asked again on 404 (getRetrying404).
  */
@@ -479,7 +471,6 @@ async function checkServedBuild(context) {
   await checkRevalidation304(context, '/', rootResponse.headers.get('ETag'), rootExpected);
 
   // `/release.json` and `/sw.js` (200 + type + headers + asked for again at every use + the dist's bytes).
-  let builtFiles;
   for (const { path, types } of RELEASE_FILES) {
     checkedPaths.push(path);
     const resp = await getUnderDeadline(fetchImpl, normalizedBase, path, undefined, timeoutMs);
@@ -492,62 +483,62 @@ async function checkServedBuild(context) {
       errors.push(`${path}: expected Content-Type ${types.join(' or ')}, got ${JSON.stringify(type)}`);
     }
     assertHeadersMatch(path, resp.headers, pathHeaders(path, rules), errors);
-    assertAsksAgain(path, resp.headers.get('Cache-Control') ?? '', errors);
+    const caching = resp.headers.get('Cache-Control') ?? '';
+    if (!asksAgain(caching)) {
+      errors.push(`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`);
+    }
     if (distDir) {
       const distFile = join(distDir, path.slice(1));
       if (!existsSync(distFile)) errors.push(`${path}: ${distFile} does not exist, so the body cannot be compared`);
       else if (!resp.body.equals(readFileSync(distFile))) errors.push(`${path}: the body is not that of ${distFile}`);
     }
-    if (path === RELEASE_LIST_PATH) {
-      errors.push(...pageErrors(resp.body, rootResponse.body, rootHtml));
-      builtFiles = builtFilesOf(resp.body);
-    }
+    if (path === RELEASE_LIST_PATH) errors.push(...pageErrors(resp.body, rootResponse.body, rootHtml));
   }
 
-  // 2. Main script bundle, a style sheet and a worker script (`/app/*`: 200 + headers + asked for again at every use + 304),
-  // with the fallback Wasm discovery in the main script.
-  const scriptPaths = discoverScriptPathsFromHtml(rootHtml);
+  // 2. The scripts and the style sheets of the page (200 + headers + asked for again at every use + 304 + fallback Wasm
+  // discovery).
+  const pageFiles = discoverPageFiles(rootHtml);
   let enginePaths = discoverDistEnginePaths(distDir);
-  if (scriptPaths.length === 0) {
-    errors.push('/: no module <script src="..."> asset found in HTML');
-  } else {
-    const mainScript = scriptPaths[0];
-    checkedPaths.push(mainScript);
-    const scriptResp = await getRetrying404(context, mainScript, undefined);
-    if (scriptResp.status !== 200) {
-      errors.push(`${mainScript}: expected HTTP 200, got ${scriptResp.status}${afterAttempts(scriptResp)}`);
-    } else {
-      const scriptExpected = pathHeaders(mainScript, rules);
-      assertHeadersMatch(mainScript, scriptResp.headers, scriptExpected, errors);
-      assertAsksAgain(mainScript, scriptResp.headers.get('Cache-Control') ?? '', errors);
-      const scriptText = new TextDecoder().decode(scriptResp.body);
-      if (enginePaths.length === 0) {
-        const discovered = new Set();
-        for (const match of scriptText.matchAll(ENGINE_FILENAME_RE)) {
-          discovered.add(`/${match[0]}`);
-        }
-        enginePaths = [...discovered].sort();
-      }
-      await checkRevalidation304(context, mainScript, scriptResp.headers.get('ETag'), scriptExpected);
-    }
-  }
-
-  for (const [what, name] of builtFiles === undefined ? [] : [['style sheet', /\.css$/], ['worker script', /-worker-[^/]*\.js$/]]) {
-    const path = builtFiles.find((each) => name.test(each));
-    if (path === undefined) {
-      errors.push(`${RELEASE_LIST_PATH}: lists no ${what} under ${BUILT_FILES_FOLDER}`);
-      continue;
-    }
+  const discovered = new Set();
+  let later;
+  let unread = 0;
+  if (!pageFiles.some((path) => path.endsWith('.js'))) errors.push('/: no module <script src="..."> asset found in HTML');
+  for (const path of pageFiles) {
     checkedPaths.push(path);
     const resp = await getRetrying404(context, path, undefined);
     if (resp.status !== 200) {
       errors.push(`${path}: expected HTTP 200, got ${resp.status}${afterAttempts(resp)}`);
+      unread += 1;
       continue;
     }
-    assertHeadersMatch(path, resp.headers, pathHeaders(path, rules), errors);
-    assertAsksAgain(path, resp.headers.get('Cache-Control') ?? '', errors);
-    await checkRevalidation304(context, path, resp.headers.get('ETag'), pathHeaders(path, rules));
+    const expected = pathHeaders(path, rules);
+    assertHeadersMatch(path, resp.headers, expected, errors);
+    const caching = resp.headers.get('Cache-Control') ?? '';
+    if (!asksAgain(caching)) {
+      errors.push(`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`);
+    }
+    for (const [name] of resp.body.toString('utf8').matchAll(ENGINE_FILENAME_RE)) discovered.add(`/${name}`);
+    later ??= ASSET_RE.exec(resp.body.toString('utf8'))?.[0];
+    await checkRevalidation304(context, path, resp.headers.get('ETag'), expected);
   }
+  if (later === undefined) {
+    // Not told of files that did not come: their own error says that.
+    if (unread === 0) errors.push('/: its scripts and style sheets name no file of /assets/');
+  } else {
+    const path = `/${later}`;
+    checkedPaths.push(path);
+    const resp = await getRetrying404(context, path, undefined);
+    if (resp.status !== 200) errors.push(`${path}: expected HTTP 200, got ${resp.status}${afterAttempts(resp)}`);
+    else {
+      assertHeadersMatch(path, resp.headers, pathHeaders(path, rules), errors);
+      const caching = resp.headers.get('Cache-Control') ?? '';
+      if (!assetsCachingHolds(caching)) {
+        errors.push(`${path}: a browser must keep it for at least an hour and at most a day, but Cache-Control is ${JSON.stringify(caching)}`);
+      }
+      await checkRevalidation304(context, path, resp.headers.get('ETag'), pathHeaders(path, rules));
+    }
+  }
+  if (enginePaths.length === 0) enginePaths = [...discovered].sort();
 
   // 3. Engine files (`/engine/losat-web-{serial,threads}-*.wasm.gzip`: 200 + type + no Content-Encoding +
   // immutable + the module's SHA-256 + 304).
@@ -603,13 +594,19 @@ async function checkServedBuild(context) {
     assertHeadersMatch(publicPath, resp.headers, pathHeaders(publicPath, rules), errors);
   }
 
-  // 5. A missing file gets 404 (confirms `notFoundHandling: "none"`). Without a Cache-Control no browser keeps it.
-  for (const missingPath of ['/__losat_missing_probe__', `${BUILT_FILES_FOLDER}__losat_missing_probe__.js`]) {
+  // 5. Unknown paths return 404 (confirms `notFoundHandling: "none"`), and no browser may keep the one of a page's file, nor
+  // that of a later part longer than a day. A 404 without Cache-Control is not kept: it has nothing that tells a browser how
+  // long it holds.
+  const probe = '__losat_missing_probe__';
+  for (const [missingPath, seconds] of [[`/${probe}`, Infinity], [`${ENTRY_FOLDER}${probe}.js`, 0], [`/assets/${probe}.js`, KEPT_AT_MOST_SECONDS]]) {
     checkedPaths.push(missingPath);
-    const { status, headers } = await getUnderDeadline(fetchImpl, normalizedBase, missingPath, undefined, timeoutMs);
-    const caching = headers.get('Cache-Control');
-    if (status !== 404) errors.push(`${missingPath}: expected HTTP 404, got ${status}`);
-    else if (caching !== null) assertAsksAgain(`${missingPath} (404)`, caching, errors);
+    const missingResp = await getUnderDeadline(fetchImpl, normalizedBase, missingPath, undefined, timeoutMs);
+    const caching = missingResp.headers.get('Cache-Control');
+    if (missingResp.status !== 404) {
+      errors.push(`${missingPath}: expected HTTP 404, got ${missingResp.status}`);
+    } else if (caching !== null && (keptSeconds(caching) ?? Infinity) > seconds) {
+      errors.push(`${missingPath}: a browser would keep this 404${seconds === 0 ? '' : ' longer than a day'}: Cache-Control is ${JSON.stringify(caching)}`);
+    }
   }
 }
 

@@ -256,11 +256,11 @@ test('the tool panels are in the page, hidden, before a tool tab is first opened
 });
 
 test('a tab whose code could not be loaded is said above the tabs, with the remedy, and the other tabs work', async ({ page }) => {
-  await page.route('**/app/MakeblastdbPanel-*.js', (route) => route.abort());
+  await page.route('**/assets/MakeblastdbPanel-*.js', (route) => route.abort());
   // The Format Archive tab's code is held until its loading line is in the page: the tabs' 0.4 s have then passed.
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route('**/app/FormatArchivePanel-*.js', async (route) => {
+  await page.route('**/assets/FormatArchivePanel-*.js', async (route) => {
     await held;
     await route.continue();
   });
@@ -279,7 +279,7 @@ test('a tab whose code could not be loaded is said above the tabs, with the reme
 test('a tab opened while its code still loads says so in its place, then shows its form', async ({ page }) => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route('**/app/WindowMaskerPanel-*.js', async (route) => {
+  await page.route('**/assets/WindowMaskerPanel-*.js', async (route) => {
     await held;
     await route.continue();
   });
@@ -296,7 +296,7 @@ test('a tab opened while its code still loads says so in its place, then shows i
 test('a tab whose code fails once its loading line shows keeps only the notice above the tabs', async ({ page }) => {
   let fail!: () => void;
   const held = new Promise<void>((resolve) => (fail = resolve));
-  await page.route('**/app/WindowMaskerPanel-*.js', async (route) => {
+  await page.route('**/assets/WindowMaskerPanel-*.js', async (route) => {
     await held;
     await route.abort();
   });

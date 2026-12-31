@@ -30,8 +30,8 @@ const PIN_A = { [PIN_CACHE]: { [PIN_PATH]: 'a'.repeat(16) } };
 const PIN_B = { [PIN_CACHE]: { [PIN_PATH]: 'b'.repeat(16) } };
 /** The caches of two complete releases, which share one file and differ in another. */
 const TWO = {
-  [A]: { '/release.json': '{}', '/': 'page a', '/icon.svg': 'icon a', '/app/shared.js': 'shared', '/app/a.js': 'a' },
-  [B]: { '/release.json': '{}', '/': 'page b', '/icon.svg': 'icon b', '/app/shared.js': 'shared', '/app/b.js': 'b' },
+  [A]: { '/release.json': '{}', '/': 'page a', '/icon.svg': 'icon a', '/assets/shared.js': 'shared', '/assets/a.js': 'a' },
+  [B]: { '/release.json': '{}', '/': 'page b', '/icon.svg': 'icon b', '/assets/shared.js': 'shared', '/assets/b.js': 'b' },
 };
 
 function request(path: string, more: Partial<AskedRequest> = {}): AskedRequest {
@@ -45,7 +45,7 @@ describe('ruleOf', () => {
     ['the list of the newest release', request('/release.json')],
     ['a visit of the list', visit('/release.json')],
     ['the service worker', request('/sw.js?x=1')],
-    ['another origin', request('https://eutils.ncbi.nlm.nih.gov/app/a.js')],
+    ['another origin', request('https://eutils.ncbi.nlm.nih.gov/assets/a.js')],
     ['a visit of another origin', visit('https://example.org/')],
     ['another port', request('https://losat.example:8443/')],
     ['another method', request('/', { method: 'HEAD' })],
@@ -61,7 +61,7 @@ describe('ruleOf', () => {
   });
 
   it('answers another file from the releases, by its path', () => {
-    expect(ruleOf(request('/app/a.js?x=1'), ORIGIN)).toEqual({ from: 'releases', path: '/app/a.js' });
+    expect(ruleOf(request('/assets/a.js?x=1'), ORIGIN)).toEqual({ from: 'releases', path: '/assets/a.js' });
     expect(ruleOf(request('/icons/a%20b.svg', { mode: 'no-cors' }), ORIGIN)).toEqual({ from: 'releases', path: '/icons/a%20b.svg' });
     // A user that opens a licence, and a page's own request of "/", which is no visit.
     expect(ruleOf(visit('/LICENSE.txt'), ORIGIN)).toEqual({ from: 'releases', path: '/LICENSE.txt' });
@@ -89,9 +89,9 @@ describe('keptAnswer', () => {
 
   it('gives a file of the pinned release first, else that of another release, which another tab may still run', async () => {
     expect(await answer(request('/icon.svg'), { ...TWO, ...PIN_B })).toBe('icon b');
-    expect(await answer(request('/app/a.js'), { ...TWO, ...PIN_B })).toBe('a');
-    expect(await answer(request('/app/b.js'), TWO)).toBe('b');
-    expect(await answer(request('/app/none.js'), { ...TWO, ...PIN_B })).toBeUndefined();
+    expect(await answer(request('/assets/a.js'), { ...TWO, ...PIN_B })).toBe('a');
+    expect(await answer(request('/assets/b.js'), TWO)).toBe('b');
+    expect(await answer(request('/assets/none.js'), { ...TWO, ...PIN_B })).toBeUndefined();
   });
 
   it('looks into no cache that is not a release', async () => {
@@ -154,10 +154,10 @@ describe('/sw.js', () => {
   it('answers from the pinned release, from the network what no release has, and leaves the rest to the browser', async () => {
     const worker = start(fakeCaches({ ...TWO, ...PIN_A }).caches);
     expect(await worker.ask(visit('/'))).toBe('page a');
-    expect(await worker.ask(request('/app/b.js'))).toBe('b');
+    expect(await worker.ask(request('/assets/b.js'))).toBe('b');
     expect(worker.network).toEqual([]);
-    expect(await worker.ask(request('/app/none.js'))).toBe('network');
-    expect(worker.network).toEqual([`${ORIGIN}/app/none.js`]);
+    expect(await worker.ask(request('/assets/none.js'))).toBe('network');
+    expect(worker.network).toEqual([`${ORIGIN}/assets/none.js`]);
     expect(await worker.ask(request('/release.json'))).toBeUndefined();
     expect(await worker.ask(request('https://www.ebi.ac.uk/x'))).toBeUndefined();
     expect(worker.network).toHaveLength(1);

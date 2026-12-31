@@ -5,7 +5,7 @@ import { expect, type Locator, type Page, type Worker } from '@playwright/test';
 /** The BroadcastChannel that holds and releases a removal (holdDeletes, deletes). */
 const DELETE_GATE = 'losat-e2e-delete-gate';
 /** The script of the Data worker, as the route below serves it. */
-const DATA_WORKER = /\/app\/data-worker-[^/]*\.js(?:\?|$)/;
+const DATA_WORKER = /\/assets\/data-worker-[^/]*\.js(?:\?|$)/;
 
 /**
  * Serves the Data worker with a gate in front of `FileSystemDirectoryHandle.prototype.removeEntry`: while a name is held
@@ -15,7 +15,7 @@ const DATA_WORKER = /\/app\/data-worker-[^/]*\.js(?:\?|$)/;
  * and releases, and answers with its own name (`losatDeleteGate`), so that deletes waits for the page's own one.
  */
 export async function holdDeletes(page: Page): Promise<void> {
-  await page.context().route('**/app/data-worker-*.js', async (route) => {
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
     const response = await route.fetch();
     const gate =
       `{ const held = new Map(); const gate = crypto.randomUUID(); globalThis.losatDeleteGate = gate; const channel = new BroadcastChannel('${DELETE_GATE}'); ` +

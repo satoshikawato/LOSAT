@@ -275,9 +275,8 @@ export class ReleaseStore implements ReleasePort {
   /** The file as the release lists it, to be stored. `count` is told the bytes that arrive, and takes them back when they were not the file's. */
   private async download(release: Release, file: ReleaseFile, signal: AbortSignal, count: (bytes: number) => void): Promise<Response> {
     // A name without a digest: the browser's HTTP cache and the service worker may hold another release's file under it,
-    // so the site is asked past both. The others need no second transfer where the page has just loaded them (a script is
-    // asked for with its ETag, an engine file comes from the HTTP cache), and are asked for once more past the cache when it
-    // has something else, such as an answer "not found" that it kept.
+    // so the site is asked past both. The others come from the HTTP cache where the page has just loaded them, and are
+    // asked for once more past it when that has something else, such as an answer "not found" that it kept.
     const modes: readonly RequestCache[] = isNamedByContent(file.path) ? ['default', 'reload'] : ['no-store'];
     for (const mode of modes) {
       let counted = 0;

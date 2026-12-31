@@ -7,11 +7,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { DOWNLOAD_STALL_MS, RETRY_MS } from '../../../packages/losat/src/infra/reactor/download';
+import { ENTRY_FOLDER } from '../../src/domain/release';
 import { DATA_START_LIMIT_MS } from '../../src/infra/data-worker/gateway';
 import { formatBytes } from '../../src/ui/format';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { described, openToolTab, paste, runMessage, submit, waitStatus, type DescribedPanel, type ToolTabName } from './support/search';
-import { DeployedSite, DIST } from './support/site';
+import { DeployedSite, DIST, releaseIn } from './support/site';
 import { test as base } from './support/test';
 
 const QUERY = '>q1\nACGTACGTACGTAGCTAGCTAGCATCGATCGACTAGCTAGCATCGACTAGC\n';
@@ -28,7 +29,7 @@ const PAUSE_MS = 500;
  */
 const SHORT_LIMIT = `{ const set = self.setTimeout; self.setTimeout = (work, ms, ...rest) => set(work, ms === ${DOWNLOAD_STALL_MS} ? ${LIMIT_MS} : ms > 1000 && ms <= ${Math.max(...RETRY_MS)} ? ${PAUSE_MS} : ms, ...rest); }\n`;
 const shortLimit = (site: DeployedSite) => {
-  site.before = (path) => (/^\/app\/(?:data|module-loader)-worker-[^/]*\.js$/.test(path) ? SHORT_LIMIT : undefined);
+  site.before = (path) => (/^\/assets\/(?:data|module-loader)-worker-[^/]*\.js$/.test(path) ? SHORT_LIMIT : undefined);
 };
 
 const test = base.extend<{ site: DeployedSite }>({
@@ -129,47 +130,32 @@ test('an engine file that was missing for a moment is asked again at the next pr
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
 });
 
-// Cloudflare gives a "not found" the headers of its path. With a lasting rule for /app/ (public/_headers) Chromium kept the one
-// of a file that was missing for the seconds of a deploy: a reload did not bring the file, and the page stayed empty without
-// its script. The site's service worker is off here (playwright.config.ts): nothing else brings a file back.
-for (const [name, extension] of [
-  ['index', '.js'],
-  ['index', '.css'],
-  ['ResultsPanel', '.js'],
-  ['data-worker', '.js'],
-  ['thread-worker', '.js'],
-  ['memory-keeper-worker', '.js'],
-] as const) {
-  test(`one reload brings the file that was missing for a whole visit (${name}${extension})`, async ({ page, site }) => {
-    const path = `/app/${readdirSync(join(DIST, 'app')).find((file) => file.startsWith(`${name}-`) && file.endsWith(extension))!}`;
-    const search = async () => {
-      await paste(page, 'query', QUERY);
-      await paste(page, 'subject', SUBJECT);
-      await page.getByTestId('threads').selectOption('2');
-      await submit(page);
-      await waitStatus(page, 1, 'completed');
-    };
-    site.instead.set(path, undefined);
+// Before, a browser kept the "not found" of these two as it keeps the files themselves (public/_headers), and the page stayed
+// empty or without its styles at every later visit (Chromium): no code of LOSAT runs then that could ask past it.
+for (const [name, extension] of [['script', '.js'], ['style sheet', '.css']] as const) {
+  test(`a page whose ${name} was missing for a moment is whole at the next visit`, async ({ page, site }) => {
+    const [path, ...others] = releaseIn(DIST).files.map((file) => file.path).filter((path) => path.startsWith(ENTRY_FOLDER) && path.endsWith(extension));
+    expect(others).toEqual([]);
+    const whole = (on: Page) =>
+      on.evaluate(() => ({ app: document.querySelector('#app')!.childElementCount > 0, styles: getComputedStyle(document.body).fontFamily.includes('Inter') }));
+    site.instead.set(path!, undefined);
     await page.goto(`${site.origin}/`);
-    // The page's first files are asked for at once; the engine's two only by a search on more than one thread.
-    if (name === 'thread-worker' || name === 'memory-keeper-worker') await search();
-    await expect.poll(() => requests(site, path)).toBeGreaterThan(0);
-
-    site.instead.delete(path);
+    expect(await whole(page)).toEqual({ app: extension !== '.js', styles: extension !== '.css' });
+    site.instead.delete(path!);
+    const other = await page.context().newPage();
+    await other.goto(`${site.origin}/`);
     await page.reload();
-    await search();
-    await page.getByTestId('tab-results').click();
-    await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
-    expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain('Inter');
-    await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('run-record')).toHaveAttribute('data-threads', '2');
+    for (const on of [other, page]) {
+      await expect(on.getByTestId('run-losat')).toBeVisible();
+      expect(await whole(on)).toEqual({ app: true, styles: true });
+    }
   });
 }
 
 test('a search whose module loader gets no script fails at the limit', async ({ page, site }) => {
   // The page itself starts this worker.
   await page.addInitScript(SHORT_LIMIT);
-  const script = `/app/${readdirSync(join(DIST, 'app')).find((file) => /^module-loader-worker-.*\.js$/.test(file))!}`;
+  const script = `/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^module-loader-worker-.*\.js$/.test(file))!}`;
   site.silent.add(script);
   await page.goto(`${site.origin}/`);
   await described(page, 'search-panel', 'ready');
@@ -182,7 +168,7 @@ test('a search whose module loader gets no script fails at the limit', async ({ 
 
 test('a search whose Engine worker gets no script fails at the limit; in WebKit the next one is seen to run once the script comes', async ({ page, site, browserName }) => {
   await page.addInitScript(SHORT_LIMIT);
-  const script = `/app/${readdirSync(join(DIST, 'app')).find((file) => /^engine-worker-.*\.js$/.test(file))!}`;
+  const script = `/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^engine-worker-.*\.js$/.test(file))!}`;
   site.silent.add(script);
   await page.goto(`${site.origin}/`);
   await described(page, 'search-panel', 'ready');
@@ -201,7 +187,7 @@ test('a search whose Engine worker gets no script fails at the limit; in WebKit 
 
 test('the page says that the part that keeps the results could not start when its script does not come', async ({ page, site }) => {
   await page.addInitScript(SHORT_LIMIT.replace(`${DOWNLOAD_STALL_MS}`, `${DATA_START_LIMIT_MS}`));
-  site.silent.add(`/app/${readdirSync(join(DIST, 'app')).find((file) => /^data-worker-.*\.js$/.test(file))!}`);
+  site.silent.add(`/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^data-worker-.*\.js$/.test(file))!}`);
   // Firefox gives no `load` while the request for the script is open.
   await page.goto(`${site.origin}/`, { waitUntil: 'commit' });
   await expect(page.getByTestId('losat-unavailable')).toHaveText('LOSAT could not start the part that keeps the results. Reload the page.', { timeout: 20_000 });

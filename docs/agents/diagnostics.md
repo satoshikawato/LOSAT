@@ -1858,19 +1858,22 @@ Rebuilding less:
   medians) MOB-suite x0.927 (each of the five pairs faster), BlobToolKit x0.922, mlst x0.980 to x1.000; max RSS within
   0.6 % (MOB-suite 86.5 / 87.0 MiB, BlobToolKit 220.8 / 221.8 MiB; x0.994 and x0.999 in a second run). The decode's
   share of MOB-suite's cycles 8.6 % -> 1.5 % (perf record).
-- `LOSAT_X_BNEXTFIRST=1` (BLASTN, every two-stage table but the small-query one; speed; in the strict set from the pull
-  request that added it (perf/bn-ext-first, 2026-11-16); `=0` keeps the order before) looks up a hit's query context
-  when a step needs it (`pair_extend::extend_offset_pairs`), in one of two forms that the table's widths give.
-  `FULL_WORD` (perf/spd-dc-fullword): the lookup width is the word size (`-task blastn`'s 11 of 11, and the general loop
-  of dc-megablast: `-window_size 0`, `-off_diagonal_range`). The hit is its word (NCBI's `s_BlastNaExtendDirect`), the
-  word type is 1 with no call (na_ungapped.c:531) and the diagonal's steps read offsets only, so the context is looked up
-  for the ungapped extension (na_ungapped.c:730, 899): a hit that its diagonal rejects, or that waits for a second hit
+- `LOSAT_X_BNEXTFIRST=1` (BLASTN, two-stage tables but the small-query one, window 0 or above; speed; in the strict
+  set from the pull request that added it (perf/bn-ext-first, 2026-11-16); `=0` keeps the order before) looks up a
+  hit's query context later than at the hit's start (`pair_extend::extend_offset_pairs`), in one of two forms that the
+  table's widths give.
+  `FULL_WORD` (perf/spd-dc-fullword): the lookup width is the word size (`-task blastn`'s 11 of 11, from about 90,000
+  query letters, 10 of 10 and 12 of 12, and the general loop of dc-megablast: `-window_size 0`,
+  `-off_diagonal_range`). The hit is its word (NCBI's `s_BlastNaExtendDirect`), the word type is 1 with no call
+  (na_ungapped.c:531) and the diagonal's steps read offsets only, so the context is looked up for the ungapped
+  extension (na_ungapped.c:730, 900), as in NCBI: a hit that its diagonal rejects, or that waits for a second hit
   (`-window_size` above 0), looks up none. Evidence for `FULL_WORD` (workstation, Xeon 6338, one thread, one core of a
-  timed lease, arms alternating, medians; the base = dev 664812d97d; every report identical), wall time and instructions:
-  300 zebrafish cDNAs against a database, `-task blastn` x0.918 / x0.901, `-window_size 40` x0.780 / x0.723, `-word_size 10` x0.900 /
-  x0.884, dc-megablast `-window_size 0` x0.935 / x0.919 and `-off_diagonal_range 5` x0.935 / x0.867, megablast (the other
-  form) x1.00 / x0.998; Sakai against EDL933, `-task blastn -window_size 40`, x0.883 / x0.817.
-  `EXT_FIRST`: the lookup width is below the word size (`-task megablast` and `-word_size` 12 or more, `-task blastn`
+  timed lease, arms alternating, medians; the base = dev 664812d97d; every report identical), wall time and
+  instructions: 300 zebrafish cDNAs against a database, `-task blastn` x0.918 / x0.901, `-window_size 40` x0.780 /
+  x0.723, `-word_size 10` x0.900 / x0.884, dc-megablast `-window_size 0` x0.935 / x0.919 and `-off_diagonal_range 5`
+  x0.935 / x0.867, megablast (the other form) x1.00 / x0.998; Sakai against EDL933, `-task blastn -window_size 40`,
+  x0.883 / x0.817.
+  `EXT_FIRST`: the lookup width is below the word size (`-task megablast` and `-word_size` 13 or more, `-task blastn`
   with a lookup width of 9 or 10). It extends each lookup hit to its word before it looks up the hit's query context,
   as NCBI's `s_BlastNaExtend` does (the context is looked up in `s_BlastnDiag*ExtendInitialHit`, for a word
   that was found). The extension reads neither the context nor its bounds (the query's sentinels end it), so the same

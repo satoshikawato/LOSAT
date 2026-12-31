@@ -136,12 +136,12 @@ pub(super) struct PairExtendState<'s, N> {
 /// No `#[inline]`: as a closure of `collect_prelim_hits_for_chunk` (now
 /// `prelim_subject::prelim_chunk_hits`) the steps were an out-of-line function already (the scan
 /// calls them from 11 places).
-/// EXPERIMENT (LOSAT_X_BNEXTFIRST): the steps in NCBI's order, a hit's context looked up only once
-/// the hit needs it, for every table but the small-query one and with none of the diagnostics that
-/// print or count a hit before its extension; else the order before the switch. The form is chosen
-/// here once per batch by the table's widths (`extend_pairs_in`): `EXT_FIRST` where the lookup width
-/// is below the word size (a word to extend, then the context), `FULL_WORD` where they are equal
-/// (no word to extend, and the context only for the ungapped extension).
+/// EXPERIMENT (LOSAT_X_BNEXTFIRST): the steps with a hit's context looked up later than at its
+/// start, for every table but the small-query one and with none of the diagnostics that print or
+/// count a hit before its extension; else the order before the switch. The form is chosen here once
+/// per batch by the table's widths (`extend_pairs_in`): `EXT_FIRST` where the lookup width is below
+/// the word size (the word extension, then the context, then the diagonal's test), `FULL_WORD` where
+/// they are equal (no word to extend, and the context only for the ungapped extension, as in NCBI).
 pub(super) fn extend_offset_pairs<N: NegSteps>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
@@ -605,7 +605,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
         let s_end_pos_i32 = s_end_pos as i32;
         let window_end = last_hit + window_size as i32;
         // With `FULL_WORD` the word type is known here: a single word, not moved. The call would set
-        // up its ten arguments for every hit to return this.
+        // up its nine arguments for every hit to return this.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:531
         let full_word_type = (1, 0, q_off, s_off);
         if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
@@ -774,7 +774,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
 
         // EXPERIMENT (LOSAT_X_BNEXTFIRST): the context of a word that is extended. The test above
         // of the word's end cannot fail: the table holds words of one context only.
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:728-730,897-899
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:728-733,897-903
         if FULL_WORD {
             context_idx = query_context_index.context_for_offset(q_off0);
             ctx = &query_contexts[context_idx];
@@ -1012,11 +1012,13 @@ pub(super) struct LutHit {
 /// extensions (the trace prints these two).
 ///
 /// Preconditions: `q_off0 + lut_word_length <= q_context_end` (the caller drops the hit otherwise;
-/// with `LOSAT_X_BNEXTFIRST` it tests this after the call), `kmer_start + lut_word_length <=
-/// s_range` (the scan stops at the range's last word) and `s_range` the right end of a range of the
-/// chunk, whose letters the chunk's packed slice holds (the paragraph on soft ranges of
-/// `SubjectChunk::packed_range`). The unchecked reads of the packed subject and of the sentinel
-/// query buffer below rely on them.
+/// with `LOSAT_X_BNEXTFIRST` its form `EXT_FIRST` tests this after the call), `kmer_start +
+/// lut_word_length <= s_range` (the scan stops at the range's last word) and `s_range` the right end
+/// of a range of the chunk, whose letters the chunk's packed slice holds (the paragraph on soft
+/// ranges of `SubjectChunk::packed_range`). The unchecked reads of the packed subject and of the
+/// sentinel query buffer below rely on them. The form `FULL_WORD` does not test the first and passes
+/// the bounds of context 0: with the lookup width equal to the word size and no small-query table
+/// the hit is returned as it is, before any read.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1095,1120-1124,1138-1144
 /// (`s_BlastNaExtend`; `s_BlastSmallNaExtend` at :1504-1566 for the small-query table)

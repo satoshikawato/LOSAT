@@ -106,6 +106,11 @@ fn search(
     output.stdout
 }
 
+/// The letters of each query's second record, its last ones: the contexts of the two records have
+/// different cutoffs (`-ungapped`), so a value of context 0, the long record's, used for the short
+/// one's hits would lose some.
+const SHORT: usize = 300;
+
 /// Each (query letters of Sakai from 1 Mb, options, the width and stride NCBI takes for it,
 /// whether the context comes late: every table but the small-query one).
 const CASES: &[(usize, &[&str], &str, bool)] = &[
@@ -156,8 +161,20 @@ const CASES: &[(usize, &[&str], &str, bool)] = &[
     ),
     (
         200_000,
+        &["-task", "blastn", "-ungapped"],
+        "width 11 of 11, no gapped stage",
+        true,
+    ),
+    (
+        200_000,
         &["-task", "dc-megablast", "-window_size", "0"],
         "a discontiguous table, one hit",
+        true,
+    ),
+    (
+        3_000,
+        &["-task", "dc-megablast", "-window_size", "0"],
+        "a discontiguous table, one hit, the diagonal array",
         true,
     ),
     (
@@ -211,9 +228,10 @@ fn the_word_extension_first_gives_the_same_report() {
     let db = database(&dir, &subject);
     for (n, &(length, options, what, late)) in CASES.iter().enumerate() {
         let query = dir.path(&format!("sakai_{n}.fna"));
+        let (long, short) = sakai[1_000_000..1_000_000 + length].split_at(length - SHORT);
         std::fs::write(
             &query,
-            format!(">sakai_{n}\n{}\n", &sakai[1_000_000..1_000_000 + length]),
+            format!(">sakai_{n}\n{long}\n>sakai_{n}_short\n{short}\n"),
         )
         .expect("write the query");
         for subjects in [("-subject", subject.as_path()), ("-db", db.as_path())] {

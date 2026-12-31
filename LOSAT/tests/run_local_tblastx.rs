@@ -8,12 +8,9 @@
 //! docs/evidence/losat_web_e1a/capture_outputs.py.) The entry's own contract (its observer, its
 //! refusals, its errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/tblastx.rs`.
 
-mod run_local_support;
-
-use std::process::Command;
-
+use crate::support::run_local::{self, cli_out_path, fixture_sequence, Files, TempFasta};
+use crate::support::{losat, LosatCommand};
 use losat::api::{Outcome, Program};
-use run_local_support::{cli_out_path, fixture_sequence, Files, TempFasta};
 
 /// The last three are the custom tabular reports of the shared writer (line CLI C2, PR 2).
 const FORMATS: [&str; 13] = [
@@ -69,18 +66,15 @@ impl Inputs {
     /// The CLI output file and standard error of one single-format run.
     fn cli(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
         let out = cli_out_path(&self.query.0, outfmt);
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let output = losat()
             .arg("tblastx")
-            .arg("-query")
-            .arg(&self.query.0)
-            .arg("-subject")
-            .arg(&self.subject.0)
+            .query(&self.query.0)
+            .subject(&self.subject.0)
             .args(extra)
             .arg("-outfmt")
             .arg(outfmt)
             .arg("-out")
             .arg(&out)
-            .env_remove("LOSAT_TIMING")
             .output()
             .expect("run LOSAT CLI");
         assert!(output.status.success(), "CLI failed: {output:?}");
@@ -155,22 +149,18 @@ fn every_format_of_one_search_matches_the_cli_run_of_that_format() {
 fn a_batch_size_that_ncbi_cannot_convert_stops_before_anything() {
     let inputs = Inputs::new();
     for (value, line, pos) in [("abc", 861, 0), (" ", 861, 0), ("12x", 870, 2)] {
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let output = losat()
             .arg("tblastx")
-            .arg("-query")
-            .arg(&inputs.query.0)
-            .arg("-subject")
-            .arg(&inputs.subject.0)
+            .query(&inputs.query.0)
+            .subject(&inputs.subject.0)
             .args(["-outfmt", "0"])
             .env("BATCH_SIZE", value)
-            .env_remove("LOSAT_TIMING")
-            .output()
-            .expect("run LOSAT CLI");
-        assert_eq!(output.status.code(), Some(255), "{output:?}");
+            .run();
+        assert_eq!(output.code, Some(255), "{output:?}");
         assert!(output.stdout.is_empty(), "no prolog: {output:?}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            run_local_support::string_to_int_exception(value, line, pos)
+            output.stderr,
+            run_local::string_to_int_exception(value, line, pos)
         );
     }
     let sequence = fixture_sequence("LC738884.fasta");
@@ -179,21 +169,17 @@ fn a_batch_size_that_ncbi_cannot_convert_stops_before_anything() {
         (&empty_defline.0, &inputs.subject.0),
         (&inputs.query.0, &empty_defline.0),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let output = losat()
             .arg("tblastx")
-            .arg("-query")
-            .arg(query)
-            .arg("-subject")
-            .arg(subject)
+            .query(query)
+            .subject(subject)
             .args(["-outfmt", "6"])
             .env("BATCH_SIZE", "abc")
-            .env_remove("LOSAT_TIMING")
-            .output()
-            .expect("run LOSAT CLI");
-        assert_eq!(output.status.code(), Some(255), "{output:?}");
+            .run();
+        assert_eq!(output.code, Some(255), "{output:?}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            run_local_support::string_to_int_exception("abc", 861, 0)
+            output.stderr,
+            run_local::string_to_int_exception("abc", 861, 0)
         );
     }
 }
@@ -209,17 +195,13 @@ fn a_batch_size_that_ncbi_cannot_convert_stops_before_anything() {
 fn environment_that_ncbi_cannot_convert_or_reports_otherwise_stops_the_run() {
     let inputs = Inputs::new();
     let run = |variable: &str, value: &str| {
-        Command::new(env!("CARGO_BIN_EXE_losat"))
+        losat()
             .arg("tblastx")
-            .arg("-query")
-            .arg(&inputs.query.0)
-            .arg("-subject")
-            .arg(&inputs.subject.0)
+            .query(&inputs.query.0)
+            .subject(&inputs.subject.0)
             .args(["-outfmt", "6"])
             .env(variable, value)
-            .env_remove("LOSAT_TIMING")
-            .output()
-            .expect("run LOSAT CLI")
+            .run()
     };
     for (variable, value, line, pos) in [
         ("CHUNK_SIZE", "abc", 861, 0),
@@ -227,17 +209,17 @@ fn environment_that_ncbi_cannot_convert_or_reports_otherwise_stops_the_run() {
         ("PRE_FETCH_SEQS_LIMIT", "", 861, 0),
     ] {
         let output = run(variable, value);
-        assert_eq!(output.status.code(), Some(255), "{variable}: {output:?}");
+        assert_eq!(output.code, Some(255), "{variable}: {output:?}");
         assert!(output.stdout.is_empty(), "{variable}: {output:?}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            run_local_support::string_to_int_exception(value, line, pos),
+            output.stderr,
+            run_local::string_to_int_exception(value, line, pos),
             "{variable}"
         );
     }
     let output = run("BL2SEQ_LEGACY", "0");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = &output.stderr;
+    assert_eq!(output.code, Some(1), "{output:?}");
     assert!(
         output.stdout.is_empty()
             && stderr.contains("the environment variable BL2SEQ_LEGACY")
@@ -260,18 +242,14 @@ fn a_standard_output_on_dev_null_is_written() {
             .write(true)
             .open("/dev/null")
             .expect("open /dev/null");
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let output = losat()
             .arg("tblastx")
-            .arg("-query")
-            .arg(&inputs.query.0)
-            .arg("-subject")
-            .arg(&inputs.subject.0)
+            .query(&inputs.query.0)
+            .subject(&inputs.subject.0)
             .args(["-outfmt", outfmt])
             .stdout(std::process::Stdio::from(null))
-            .env_remove("LOSAT_TIMING")
-            .output()
-            .expect("run LOSAT CLI");
-        assert_eq!(output.status.code(), Some(0), "outfmt {outfmt}: {output:?}");
+            .run();
+        assert_eq!(output.code, Some(0), "outfmt {outfmt}: {output:?}");
         assert!(output.stderr.is_empty(), "outfmt {outfmt}: {output:?}");
     }
 }
@@ -284,24 +262,14 @@ fn cli_run(
     extra: &[&str],
     env: &[(&str, &str)],
 ) -> (Option<i32>, Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
+    let run = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(extra)
-        .env_remove("LOSAT_TIMING");
-    for (variable, value) in env {
-        command.env(variable, value);
-    }
-    let output = command.output().expect("run LOSAT CLI");
-    (
-        output.status.code(),
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+        .vars(env)
+        .run();
+    (run.code, run.stdout, run.stderr)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:375-385

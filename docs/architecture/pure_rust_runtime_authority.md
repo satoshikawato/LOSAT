@@ -94,7 +94,7 @@ are not mistaken for LOSAT implementation.
 | Class | Live result |
 |---|---|
 | Production algorithm delegation | Four native `qsort` import groups containing four declarations and five direct calls; nine exact temporary findings. |
-| Production non-algorithm ABI boundary | Thirteen Rust-implemented web API exports in `web_api.rs` and five Rust-implemented qsort callbacks. These export/callback functions are not imported implementation owners. |
+| Production non-algorithm ABI boundary | Eight Rust-implemented web API exports in `web_api.rs` and five Rust-implemented qsort callbacks. These export/callback functions are not imported implementation owners. |
 | Build-time native-code dependency | None in project build logic. The project has no `build.rs`, direct `cc`/`cmake`/`bindgen` dependency, native algorithm library, or project linker attribute. |
 | Cargo `links` review signal | Two resolved normal-dependency findings, `rayon-core 1.13.0` and `wasm-bindgen-shared 0.2.121`; both reviewed as non-algorithm integration below. |
 | Production subprocess/dynamic load | None. `LOSAT/src` contains no `Command` launch of `blastn`, `blastp`, `tblastx`, or `makeblastdb`, and no `libloading`, `dlopen`, `LoadLibrary`, or direct `libc::` call. |

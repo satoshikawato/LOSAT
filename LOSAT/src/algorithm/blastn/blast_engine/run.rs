@@ -282,6 +282,7 @@ mod traceback_finish;
 // ungapped search (a child module, so that it uses the private types of this file).
 #[path = "traceback_subject.rs"]
 mod traceback_subject;
+use traceback_subject::TracedLetters;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427 (the loop of
 // `BLAST_PreliminarySearchEngine` on the subjects) and c++/src/algo/blast/core/blast_traceback.c:1521
@@ -3348,8 +3349,7 @@ pub(super) fn x_bn_tb_range() -> bool {
 }
 
 /// No NCBI counterpart: the shortest sequence that LOSAT_X_BNTBRANGE decodes in ranges, 1 Mi
-/// bases (below it the whole BLASTNA is small, and an allocation below glibc's mmap threshold
-/// may come from an arena that writes it); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
+/// bases (below it the whole BLASTNA is small); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
 /// sequence, for the tests: the fixtures' sequences are short).
 pub(super) fn x_tb_range_min() -> usize {
     static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -9578,7 +9578,7 @@ struct BlastnSubjectRef<'a> {
     letters: Option<&'a [u8]>,
     /// The BLASTNA letters of a database sequence in the traceback
     /// (`database::traceback_listed`), without sentinel bytes; `None` otherwise.
-    blastna: Option<&'a [u8]>,
+    blastna: Option<TracedLetters<'a>>,
     /// EXPERIMENT (LOSAT_X_BNSTORE): the packed subject of a subject set's record that keeps
     /// no letters: its lowercase masks and the traceback's BLASTNA letters come from it.
     store: Option<&'a PackedNucleotide>,

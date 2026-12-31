@@ -1081,8 +1081,8 @@ Same values, faster computation:
   output hashes. Platform checks hash `=0` on the Linux and macOS arm64 runners (mode `nodpneon2`);
   the mode `dpneon2` was equal to the default on both arm64 runners in every run since 2026-10-15.
 - GREEDYFAST (graduated 2026-10-22; no variable, no `LOSAT_X_GREEDYSHADOW`, no `X_GREEDY_TEST_MODE`
-  hook; always on) megablast greedy alignment, one distance in three passes of 256 cells (two on x86_64 CPUs with
-  AVX2 since `LOSAT_X_GREEDYROWFUSE`), match extension 8 bases at a time, on an unpacked subject (`x_greedy_row` in
+  hook; always on) megablast greedy alignment, one distance in passes over blocks of 256 cells (three; two
+  with `LOSAT_X_GREEDYROWFUSE`), match extension 8 bases at a time, on an unpacked subject (`x_greedy_row` in
   `blastn/alignment/greedy.rs`).
   `x_greedy_row` runs every traceback call and the score-only calls the fused loop (GREEDYFUSE) declines;
   the ported distance loop stays only for lengths that do not fit the slices (no production call passes
@@ -1206,10 +1206,11 @@ Same values, faster computation:
   (Node, serial reactor, 8 rounds in one process, the same reactor with `=0`): the whole search x0.984 and x0.967
   of the cycles, the report stage x0.63 and x0.46. TBLASTN was not timed.
 - DUSTFAST, DUSTRING (graduated 2026-10-22; no variables, no `LOSAT_X_DUSTSHADOW`) DUST perfect-interval
-  list built in one merge, window kept in a ring buffer. Always run: `TripletWindow::find_perfect` is the
-  merge (the literal `std::list` port was deleted), and `DustMasker::mask_subsequence` uses the ring buffer
-  for a window of at most 64; `mask_subsequence_reference`, the port of `CSymDustMasker::operator()`, runs
-  for a larger window. The unit test compares the ring buffer with that port on random sequences.
+  list built in one merge, window kept in a ring buffer. Always run: `find_perfect` is the
+  merge (the literal `std::list` port was deleted), and `DustMasker::mask_range` uses the ring buffer (the
+  window is at most 64, `DustParams::new`). `DustMasker::mask_range_reference`, the port of
+  `CSymDustMasker::operator()`, is test code (`utils/dust_tests.rs`): the unit test compares the ring buffer
+  with it on random sequences.
 - `LOSAT_X_DUSTREG=1` (DUST: BLASTN's query masking in every task, `dustmasker`, and the sdust step of
   `windowmasker`; speed; in the strict set from the pull request that added it, 2026-11-23: on unless it is `0`)
   the symdust loop in `utils/x_dust_regs.rs` (`DustMasker::x_mask_range_regs`). `XTripletWindow` kept the
@@ -2013,8 +2014,8 @@ Rebuilding less:
 - `LOSAT_X_POOLIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
   first takes a buffer back) the bound of the bytes that the idle buffers of `X_BYTES` (BLASTN's database blocks of
   1 MiB or more, sequences and BLASTNA letters, megablast's chunk copies of 1 MiB or more, BLASTP's database blocks
-  of 1 MiB or more, TBLASTN's reads and frames)
-  may have touched, 0 to 65,536; and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
+  of 1 MiB or more, TBLASTN's and TBLASTX's `-db` reads and frames of 1 MiB or more) may have touched, 0 to 65,536;
+  and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
   which arenas return their pages during the fill (`x_bx_pay`). The oldest idle buffers beyond it are freed, and a
   buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn
@@ -2152,10 +2153,14 @@ Rebuilding less:
   does: each HSP widened by 1024 bases on both sides within the sequence, sorted by start, and merged into the range
   before unless it starts more than 1024 bases after its end (`x_partial_ranges`; `BLAST_SetupPartialFetching`,
   blast_traceback.c:1320-1370, blast_seqsrc.c:467-519), with `FENCE_SENTRY` (201) before and after each range inside
-  the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer has
-  the whole length and is zeroed by the allocator; with 64-bit glibc its capacity is above the mmap ceiling, so it is
-  mapped and its pages outside the ranges are never written or resident (other allocators may zero it whole; Wasm's
-  dlmalloc does, so there the switch saves the decoding only). The traceback kernels stop at a fence as NCBI's do; their
+  the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer holds
+  pieces of the sequence, one after another (`seqdb::BasePieces`): the ranges and every letter that the alignment of a
+  kept HSP can read (`traceback_hsp::x_trace_read_span`, below: about 3,000 letters and the rest of the query on each
+  side). The offsets stay the whole sequence's; each call takes the piece it reads and that piece's first offset
+  (`TracedLetters::piece_with`, `piece`), and one that no piece holds counts as a fence. The buffer is zeroed by the allocator (from
+  1 MiB on it is mapped with 64-bit glibc, and its pages outside the ranges are never written). Before, it had the whole
+  length: Wasm's dlmalloc writes every byte it gives, so there each thread of the traceback held a chromosome at one
+  byte per base. The traceback kernels stop at a fence as NCBI's do; their
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also in the `LOSAT_X_QGROUPPAR` tasks; a call made ahead of
   the ordered loop returns `XSpecTraceback::Fenced`, and the loop marks the sequence when it takes that value, not for an
@@ -2192,13 +2197,13 @@ Rebuilding less:
   `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
   meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit: `sequences in ranges`, those `traced again` after a
-  fence, the `bases` of the first and the bases `in ranges`, the `bases traced again` (the lengths of the second) and
-  those `in retrace ranges`, and the sequences `traced again whole`: those whose second trace did not stand, traced once more
+  fence, the `bases` of the first, the bases `in ranges` and those the buffers `held`, the `bases traced again` (the lengths of
+  the second), those `in retrace ranges` and `held again`, and the sequences `traced again whole`: those whose second trace did not stand, traced once more
   on the whole sequence, or list by list, where only the first fenced list and the later ones are. Tests: the unit tests of `database.rs` (NCBI's
   ranges; the decode in ranges against the whole decode on the `nucl_mv` fixture; a fenced sequence traced again on its
   reads; several lists in turn) and `traceback_hsp.rs` (the span holds every window), `purge_endpoints.rs` (an extension that a fence stops),
   `tests/blastn_db_search.rs` (four tasks on EDL933 with `LOSAT_X_BNTBRANGEPAD=16` against `LOSAT_X_BNTBRANGE=0`, and
-  an extension past the second ranges and past the first, and two queries in one batch in both orders) and `seqdb/volume.rs` (the runs over ranges against the
+  an extension past the second ranges and past the first, at either end of an HSP, and two queries in one batch in both orders) and `seqdb/volume.rs` (the runs over ranges against the
   whole decode with shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
   at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
   sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures met a
@@ -3523,8 +3528,8 @@ Rebuilding less:
   Memory: the groups of one linking call are linked at once (as the pool path already did), so the
   kernels' per-HSP arrays (about 203 bytes per HSP, `link_group`) of a self pair's four large groups are
   live together instead of one at a time; and the next batch's tables are built while the batch
-  before's last units run, so two batches' tables are held for that time. A frame merge's chunk init
-  list and converted list get glibc's mapped capacity from 1 MiB on (`x_kmerge.rs` `x_frame_capacity`):
+  before's last units run, so two batches' tables are held for that time. A frame's
+  converted list gets glibc's mapped capacity from 1 MiB on (`x_kmerge.rs` `x_frame_capacity`):
   any of the search's threads now merges a frame, and a 1-32 MiB list freed in a thread's arena stayed
   resident there (without it the three genomes below peaked at +161 MiB over dev at 16 threads). The
   capacity is on every path, also at one thread and with `=0`: the three genomes at one thread take the
@@ -5139,28 +5144,35 @@ Scheduling (each value computed by one thread with the original function; order 
   Since 2026-11-03 megablast, as the other tasks, reads a file of twice its largest batch or more batch by batch
   (`LOSAT_X_QSTREAM`, below) where `LOSAT_X_RPTSTREAM` may write the reports batch by batch, so the megablast cases
   above take the store only where that switch does not act.
-- `LOSAT_X_GREEDYROWFUSE=1` (BLASTN megablast, the distances of the non-affine greedy alignment that `x_greedy_row` runs:
-  every traceback, and the score-only calls the fused loop GREEDYFUSE declines; speed; in the strict set from the pull
-  request that added it, 2026-10-24; `=0` runs `x_greedy_row_avx2`, the three passes) runs one distance in two passes per
-  block of 256 diagonals instead of three on x86_64 CPUs with AVX2, BMI1, BMI2 and LZCNT
+- `LOSAT_X_GREEDYROWFUSE=1` (BLASTN megablast, the distances of the non-affine greedy alignment that `x_greedy_row`
+  runs: every traceback, and the score-only calls the fused loop GREEDYFUSE declines; speed; in the strict set from
+  the pull request that added it, 2026-10-24; `=0` runs the three passes) runs one distance in two passes per block of
+  256 diagonals instead of three, on every CPU and target (class always; x86_64 CPUs with AVX2, BMI1, BMI2 and LZCNT
+  run a build of their own, and only they ran the two passes until 2026-12-31)
   (`blastn/alignment/x_greedy_row_fuse.rs`, argument in its header). Pass 1 also keeps each diagonal's eight-byte load
-  offsets and whether either lies outside its sequence; the eight-byte slide test, which pass 2 ran as a vector loop over
-  the block whose lanes went back and forth between vector and general registers (line F s5, probe P6), runs as scalar
-  code inside the pass over the diagonals, for the surviving diagonals only. The same cells, state and
-  `x_greedy_cell_slow` calls in the same order; the unit tests compare the two builds and the plain build on random single
-  distances and on whole traceback alignments. Other CPUs and targets (wasm32, aarch64, x86_64 without AVX2) run the three
-  passes (`x_greedy_row_any`) as before; their machine code is unchanged, as is that of `x_greedy_row_avx2` (only the
-  dispatcher `x_greedy_row` changed). With `LOSAT_X_STATS`, once a greedy row ran, `[X_STATS] GREEDYROWFUSE
-  kernel=fused|avx2|plain fused_rows=N` gives the build every row of the process took and the rows of the fused build
-  (counted only with the variable). Measured 2026-10-24 on the workstation against `dev` 375afb0a (outputs and max RSS
-  identical in every arm; `perf stat` counts `:u`): at one thread (node 0, one pinned core, HT sibling idle, warmed 3 s; 3
-  rounds, the arm order reversed every other round; Sakai x MG1655 also 16 rounds on node 1) megablast of Sakai against
-  MG1655 cycles x0.900-0.908 (pairs 0.894-0.913), instructions x0.964, wall 0.623 -> 0.567 s; of Sakai with every 100th
-  letter N x0.908 (instructions x0.966); of 100 16S rRNAs against the 28,036 of `16s_all` (`-db`) x0.988 (instructions
-  x0.995); of 31,168 D. melanogaster cDNAs against dmel_dna_3M equal to `=0` (instructions x0.998; greedy rows are a small
-  part of that search). At 8 threads (node 1, 16 rounds) Sakai against MG1655 cycles x0.915 (0.909-0.918), wall 0.282 ->
+  offsets and whether either lies outside its sequence; the eight-byte slide test, which pass 2 ran as a vector loop
+  over the block (in the AVX2 build its lanes went back and forth between vector and general registers: line F s5,
+  probe P6), runs as scalar code inside the pass over the diagonals, for the surviving diagonals only. The same cells,
+  state and `x_greedy_cell_slow` calls in the same order; the unit tests compare the two forms, in the plain builds
+  and in the AVX2 ones, on random single distances and on whole traceback alignments. With `LOSAT_X_STATS`, once a
+  greedy row ran, `[X_STATS] GREEDYROWFUSE kernel=fused|avx2|plain fused_rows=N` gives the form every row of the
+  process took (`avx2`, `plain`: the three passes) and the rows of the two passes (counted only with the variable).
+  Measured 2026-10-24 on the workstation against `dev` 375afb0a (outputs and max RSS identical in every arm; `perf
+  stat` counts `:u`): at one thread (node 0, one pinned core, HT sibling idle, warmed 3 s; 3 rounds, the arm order
+  reversed every other round; Sakai x MG1655 also 16 rounds on node 1) megablast of Sakai against MG1655 cycles
+  x0.900-0.908 (pairs 0.894-0.913), instructions x0.964, wall 0.623 -> 0.567 s; of Sakai with every 100th letter N
+  x0.908 (instructions x0.966); of 100 16S rRNAs against the 28,036 of `16s_all` (`-db`) x0.988 (instructions x0.995);
+  of 31,168 D. melanogaster cDNAs against dmel_dna_3M equal to `=0` (instructions x0.998; greedy rows are a small part
+  of that search). At 8 threads (node 1, 16 rounds) Sakai against MG1655 cycles x0.915 (0.909-0.918), wall 0.282 ->
   0.274 s; at 16 threads cycles x0.920 (0.907-0.941), wall 0.259 -> 0.252 s. `=0` read x1.000-1.009 of `dev` (cycles;
-  instructions x1.001-1.002: the dispatcher). Kernel (P6 on 7e73ec9c): 17.5 -> 12.3 cycles per cell of the band.
+  instructions x1.001-1.002: the dispatcher). Kernel, AVX2 build (P6 on 7e73ec9c): 17.5 -> 12.3 cycles per cell of the
+  band. Measured 2026-12-31 on GitHub's arm64 Linux runners against `dev` 191f0dc702 (one core, 20 rounds, outputs
+  identical, max RSS x0.98-1.00): megablast of Sakai against EDL933 cycles x0.923-0.936 on Neoverse-N2 and x0.958 on
+  V3 (wall x0.937-0.950, x0.969; instructions x0.929), with `-outfmt 0` x0.942-0.950 and x0.961; AP027131 against
+  AP027133 x0.982-0.989; a 50 kb query against the fly genome, which runs no greedy row, x0.997-1.004; `=0`
+  x0.991-1.008. Wall against `=0`, Sakai against MG1655 and against EDL933 with `-outfmt 0`: WebAssembly in Node 24
+  x0.941-0.945 and x0.945-0.953, an x86-64 build whose greedy rows take no AVX2 path (its other kernels do)
+  x0.913-0.914 and x0.933-0.956.
 - `LOSAT_X_DISCLUTPAR=1` (BLASTN `-task dc-megablast`, and megablast given `-template_type`,
   `-template_length` and `-word_size` 11 or 12; `-subject` and `-db`; in the strict set since 2026-10-17,
   default ON: `LOSAT_X_DISCLUTPAR=0` turns it off; evidence below, "Default ON") the

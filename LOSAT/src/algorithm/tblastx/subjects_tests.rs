@@ -36,7 +36,7 @@ fn check(subjects: Subjects<'_>, table: &GeneticCode, pool: &SearchPool<'_>) {
             )
         });
         let (_, frames, of_letters, kept) = subjects
-            .x_preliminary_frames(oid, table, 0, pool)
+            .x_preliminary_frames(oid, table, 0, pool, &mut Vec::new())
             .unwrap()
             .unwrap();
         assert_eq!(of_letters, preliminary.is_none(), "oid {oid}");
@@ -46,7 +46,9 @@ fn check(subjects: Subjects<'_>, table: &GeneticCode, pool: &SearchPool<'_>) {
             "preliminary",
         );
         assert_same(
-            &subjects.x_letter_frames(oid, table, kept, pool).unwrap(),
+            &subjects
+                .x_letter_frames(oid, table, kept, pool, &mut Vec::new())
+                .unwrap(),
             &letters,
             "letters",
         );
@@ -192,11 +194,11 @@ fn stored_records_give_the_frames_of_their_records() {
             for oid in 0..records.len() {
                 let what = format!("record {oid} code {id}");
                 let (length, frames, of_letters, _) = fasta
-                    .x_preliminary_frames(oid, &table, 0, pool)
+                    .x_preliminary_frames(oid, &table, 0, pool, &mut Vec::new())
                     .unwrap()
                     .unwrap();
                 let (got_length, got, got_of_letters, _) = stored
-                    .x_preliminary_frames(oid, &table, 0, pool)
+                    .x_preliminary_frames(oid, &table, 0, pool, &mut Vec::new())
                     .unwrap()
                     .unwrap();
                 assert_eq!(length, records[oid].seq().len(), "{what}");
@@ -204,8 +206,12 @@ fn stored_records_give_the_frames_of_their_records() {
                 assert_eq!(got_of_letters, of_letters, "{what}");
                 assert_same(&got, &frames, &what);
                 assert_same(
-                    &stored.x_letter_frames(oid, &table, None, pool).unwrap(),
-                    &fasta.x_letter_frames(oid, &table, None, pool).unwrap(),
+                    &stored
+                        .x_letter_frames(oid, &table, None, pool, &mut Vec::new())
+                        .unwrap(),
+                    &fasta
+                        .x_letter_frames(oid, &table, None, pool, &mut Vec::new())
+                        .unwrap(),
                     &what,
                 );
             }
@@ -262,11 +268,11 @@ fn streamed_sequences_give_the_frames_of_the_copy() {
                     check(streamed, &table, pool);
                     for oid in 0..copy.len() {
                         let (length, frames, of_letters, kept) = streamed
-                            .x_preliminary_frames(oid, &table, 0, pool)
+                            .x_preliminary_frames(oid, &table, 0, pool, &mut Vec::new())
                             .unwrap()
                             .unwrap();
                         let (want_length, want, want_of_letters, _) = stored
-                            .x_preliminary_frames(oid, &table, 0, pool)
+                            .x_preliminary_frames(oid, &table, 0, pool, &mut Vec::new())
                             .unwrap()
                             .unwrap();
                         assert_eq!(length, copy[oid].len(), "{name} {oid}");
@@ -275,7 +281,13 @@ fn streamed_sequences_give_the_frames_of_the_copy() {
                         for subjects in [streamed, stored] {
                             let at = |shortest| {
                                 subjects
-                                    .x_preliminary_frames(oid, &table, shortest, pool)
+                                    .x_preliminary_frames(
+                                        oid,
+                                        &table,
+                                        shortest,
+                                        pool,
+                                        &mut Vec::new(),
+                                    )
                                     .unwrap()
                                     .is_some()
                             };
@@ -283,14 +295,20 @@ fn streamed_sequences_give_the_frames_of_the_copy() {
                         }
                         assert_eq!(of_letters, want_of_letters, "{name} {oid}");
                         assert_same(&frames, &want, "preliminary");
-                        let want = stored.x_letter_frames(oid, &table, None, pool).unwrap();
+                        let want = stored
+                            .x_letter_frames(oid, &table, None, pool, &mut Vec::new())
+                            .unwrap();
                         assert_same(
-                            &streamed.x_letter_frames(oid, &table, None, pool).unwrap(),
+                            &streamed
+                                .x_letter_frames(oid, &table, None, pool, &mut Vec::new())
+                                .unwrap(),
                             &want,
                             "letters read again",
                         );
                         assert_same(
-                            &streamed.x_letter_frames(oid, &table, kept, pool).unwrap(),
+                            &streamed
+                                .x_letter_frames(oid, &table, kept, pool, &mut Vec::new())
+                                .unwrap(),
                             &want,
                             "letters of the kept block",
                         );
@@ -330,7 +348,7 @@ fn hard_masked_streams_give_the_frames_of_the_stored_bases() {
                         generate_frames(bases.unwrap_or(letters), &table)
                     });
                     let (_, frames, of_letters, kept) = subjects
-                        .x_preliminary_frames(oid, &table, 0, pool)
+                        .x_preliminary_frames(oid, &table, 0, pool, &mut Vec::new())
                         .unwrap()
                         .unwrap();
                     assert_same(&frames, &want, &format!("{name} {oid} code {id}"));
@@ -377,8 +395,10 @@ fn a_failed_read_of_the_stream_fails_the_batch_at_its_smallest_subject() {
     let subjects = Subjects::Stream(&stream);
     for oid in 0..count {
         let failing = oid == smallest || oid == last;
-        let preliminary = subjects.x_preliminary_frames(oid, &table, 0, &SearchPool::x_serial());
-        let letters = subjects.x_letter_frames(oid, &table, None, &SearchPool::x_serial());
+        let preliminary =
+            subjects.x_preliminary_frames(oid, &table, 0, &SearchPool::x_serial(), &mut Vec::new());
+        let letters =
+            subjects.x_letter_frames(oid, &table, None, &SearchPool::x_serial(), &mut Vec::new());
         for error in [preliminary.err(), letters.err()] {
             assert_eq!(error.is_some(), failing, "{oid}");
             assert!(error.is_none_or(|error| error.is::<XReadError>()), "{oid}");
@@ -407,7 +427,13 @@ fn a_failed_read_of_the_stream_fails_the_batch_at_its_smallest_subject() {
                     if failure.skips(oid) {
                         continue;
                     }
-                    match subjects.x_preliminary_frames(oid, &table, 0, &SearchPool::x_serial()) {
+                    match subjects.x_preliminary_frames(
+                        oid,
+                        &table,
+                        0,
+                        &SearchPool::x_serial(),
+                        &mut Vec::new(),
+                    ) {
                         Ok(_) => searched.lock().unwrap().push(oid),
                         Err(error) => failure.fail(oid, error),
                     }
@@ -479,7 +505,7 @@ fn assert_pool_is_one_pass(
     what: &str,
 ) {
     assert_same(
-        &x_frames_on_pool(len, window, fill, table, pool),
+        &x_frames_on_pool(len, window, fill, table, pool, &mut Vec::new()),
         &x_generate_frames_in_windows(len, &mut |from, out| fill(from, out), table),
         &format!("{what} window {window}"),
     );
@@ -560,8 +586,14 @@ fn record_frames_on_the_pool_are_those_of_the_one_pass() {
                         if record.len() > 1000 && window < X_FRAME_WINDOW {
                             continue;
                         }
-                        let (got, of_letters) =
-                            x_record_frames_on_pool(record, &table, by_table, pool, window);
+                        let (got, of_letters) = x_record_frames_on_pool(
+                            record,
+                            &table,
+                            by_table,
+                            pool,
+                            window,
+                            &mut Vec::new(),
+                        );
                         assert_eq!(of_letters, bases.is_none(), "{what} window {window}");
                         assert_same(&got, &want, &format!("{what} window {window}"));
                     }

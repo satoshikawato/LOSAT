@@ -17,40 +17,21 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:1036-1072
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:868,931-932
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastn_short_link")
-        .join(name)
+use crate::support::{fixture, losat, LosatCommand};
+
+fn input(name: &str) -> PathBuf {
+    fixture("tblastn_short_link").join(name)
 }
 
-/// `losat tblastn` of `p4.faa` against the one subject `s12.fna`, with no `LOSAT_*`, `NCBI*`,
-/// `BATCH_SIZE` or `BLASTDB` variable but `LOSAT_BLASTX_WORKER_LOG` (a binary built with the
-/// `blastx-worker-probe` feature needs that file name once a search has more than one thread).
+/// `losat tblastn` of `p4.faa` against the one subject `s12.fna`; returns the report of a run that
+/// wrote nothing on standard error.
 fn tblastn(threads: &str) -> Vec<u8> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(text.as_ref(), "BATCH_SIZE" | "BLASTDB")
-        {
-            command.env_remove(name);
-        }
-    }
-    let worker_log = std::env::temp_dir().join(format!(
-        "losat-tblastn-ungapped-short-link-{}-{threads}.log",
-        std::process::id()
-    ));
-    let output = command
-        .env("LOSAT_BLASTX_WORKER_LOG", &worker_log)
+    losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(fixture("p4.faa"))
-        .arg("-subject")
-        .arg(fixture("s12.fna"))
+        .query(input("p4.faa"))
+        .subject(input("s12.fna"))
         .args([
             "-ungapped",
             "-outfmt",
@@ -65,23 +46,15 @@ fn tblastn(threads: &str) -> Vec<u8> {
             "2",
             "-threshold",
             "1",
-            "-num_threads",
-            threads,
         ])
-        .output()
-        .expect("run LOSAT");
-    let _ = std::fs::remove_file(&worker_log);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stderr.is_empty(),
-        "threads {threads}: {stderr}"
-    );
-    output.stdout
+        .threads(threads)
+        .silent()
+        .stdout
 }
 
 #[test]
 fn a_short_query_against_one_short_subject_gives_ncbis_nearest_completed_output() {
-    let expected = std::fs::read(fixture("p4_s12.ncbi_pad_dbsize12.out")).expect("expected output");
+    let expected = std::fs::read(input("p4_s12.ncbi_pad_dbsize12.out")).expect("expected output");
     assert!(!expected.is_empty());
     for threads in ["1", "4"] {
         assert_eq!(

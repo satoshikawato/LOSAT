@@ -3,7 +3,7 @@
 // (-db)" (coordinator.madeDatabase, SearchDraft.setSubjectDatabaseFiles). Pressed only, never switched by itself: no size rule
 // among the inputs that can be searched as FASTA, and a suggestion only on one that is too large for it (DW-62). The database replaces the subject only when the run completes with the subject the press made it of
 // (sameSubject); otherwise it stays in Results ("Use as Database (-db)"). Removing an input of the subject cancels the run; any
-// other change lets it end.
+// other change lets it end. No run is queued of a subject that the form no longer offers by then: nothing on the page would tell of it.
 
 import type { ToolDescription } from 'losat/domain';
 import { buildMakeblastdbArgv } from '../domain/tool-argv';
@@ -42,8 +42,8 @@ export interface SubjectDatabaseDeps {
   readonly runs: Pick<Store<AppState>, 'get' | 'subscribe'>;
   /** makeblastdb's options (`ToolEngine.describeTool`), for the Tools builder's order. */
   readonly describeTool: (tool: 'makeblastdb') => Promise<ToolDescription>;
-  /** `Coordinator.enqueueTool`: `onQueued` gets the run's id in the step that puts the run into `runs`. */
-  readonly enqueueTool: (request: ToolRequest, onQueued: (runId: string) => void) => Promise<EnqueueResult>;
+  /** `Coordinator.enqueueTool`: in the step that puts the run into `runs`, `wanted` says whether to, and `onQueued` gets its id. */
+  readonly enqueueTool: (request: ToolRequest, onQueued: (runId: string) => void, wanted: () => boolean) => Promise<EnqueueResult>;
   readonly cancel: (runId: string) => void;
   readonly madeDatabase: (runId: string) => Promise<MadeDatabase>;
   readonly readToolOutputPreview: (runId: string, key: string, maxBytes: number) => Promise<{ readonly bytes: Uint8Array }>;
@@ -53,7 +53,6 @@ export interface SubjectDatabaseDeps {
 interface Job {
   readonly subject: SubjectForDatabase;
   runId?: string;
-  cancelled: boolean;
   readonly stops: Array<() => void>;
   settle: (made: boolean) => void;
 }
@@ -85,14 +84,14 @@ export class SubjectDatabase {
 
   /**
    * Makes a database of the subject that the form offers it for (subjectForDatabase) and, when the run completes with that
-   * subject, puts it into the Database field: settles true then, false when nothing was switched. A job of another subject goes
-   * on as an ordinary run, unwatched.
+   * subject, puts it into the Database field: settles true then, false when nothing was switched. The run of a job of another
+   * subject goes on as an ordinary run, unwatched; a job without a run yet ends.
    */
   make(): Promise<boolean> {
     const subject = subjectForDatabase(this.deps.draft.state.get());
     if (subject === undefined) return Promise.resolve(false);
     if (this.job !== undefined) this.end(this.job, { status: 'idle' });
-    const job: Job = { subject, cancelled: false, stops: [], settle: () => undefined };
+    const job: Job = { subject, stops: [], settle: () => undefined };
     const made = new Promise<boolean>((resolve) => (job.settle = resolve));
     this.job = job;
     this.state.set({ status: 'making', subject });
@@ -110,7 +109,6 @@ export class SubjectDatabase {
   cancel(): void {
     const job = this.job;
     if (job === undefined) return;
-    job.cancelled = true;
     if (job.runId !== undefined) this.deps.cancel(job.runId);
     this.end(job, { status: 'idle' });
   }
@@ -126,24 +124,34 @@ export class SubjectDatabase {
       ]);
       request = subjectDatabaseRequest(input, job.subject.kind, description);
     } catch (error) {
-      this.failIfCurrent(job, error);
+      this.failIfWanted(job, failureSentence(error));
       return;
     }
-    if (job.cancelled || this.job !== job) return;
+    if (!this.wanted(job)) return this.leave(job);
     // The job follows its run from the step that queues it, before the run can start: otherwise the page would take the job's
     // own run, once started, for one that the job waits for.
-    const queued = await this.deps.enqueueTool(request, (runId) => {
-      if (job.cancelled || this.job !== job) return;
-      job.runId = runId;
-      job.stops.push(this.deps.runs.subscribe((app) => this.follow(job, app)));
-      this.follow(job, this.deps.runs.get());
-    });
-    if (job.cancelled) {
-      // Cancelled before its run was queued: Cancel could not end it then.
-      if (queued.ok && job.runId === undefined) this.deps.cancel(queued.runId!);
-      return;
-    }
-    if (this.job === job && !queued.ok) this.fail(job, queued.message);
+    const queued = await this.deps.enqueueTool(
+      request,
+      (runId) => {
+        job.runId = runId;
+        job.stops.push(this.deps.runs.subscribe((app) => this.follow(job, app)));
+        this.follow(job, this.deps.runs.get());
+      },
+      () => this.wanted(job),
+    );
+    if (!queued.ok) this.failIfWanted(job, queued.message);
+  }
+
+  /** Whether the job is still the one of the page, and the form offers the subject that it is for. */
+  private wanted(job: Job): boolean {
+    if (this.job !== job) return false;
+    const now = subjectForDatabase(this.deps.draft.state.get());
+    return now !== undefined && sameSubject(now, job.subject);
+  }
+
+  /** Ends a job that is not wanted any more, with nothing on the page of it. */
+  private leave(job: Job): void {
+    if (this.job === job) this.end(job, { status: 'idle' });
   }
 
   /** Follows the job's run: whether it waits, then its end. */
@@ -167,25 +175,15 @@ export class SubjectDatabase {
 
   /** The run completed: the database replaces the subject in the form if the subject is still the one it was made of. */
   private async completed(job: Job): Promise<void> {
-    const same = () => {
-      const now = subjectForDatabase(this.deps.draft.state.get());
-      return this.job === job && now !== undefined && sameSubject(now, job.subject);
-    };
-    if (!same()) {
-      this.end(job, { status: 'idle' });
-      return;
-    }
+    if (!this.wanted(job)) return this.leave(job);
     let made: MadeDatabase;
     try {
       made = await this.deps.madeDatabase(job.runId!);
     } catch (error) {
-      this.failIfCurrent(job, error);
+      this.failIfWanted(job, failureSentence(error));
       return;
     }
-    if (!same()) {
-      if (this.job === job) this.end(job, { status: 'idle' });
-      return;
-    }
+    if (!this.wanted(job)) return this.leave(job);
     this.job = undefined;
     this.state.set({ status: 'idle' });
     await this.deps.draft.setSubjectDatabaseFiles(made.files, made.names, { madeBy: made.runNumber });
@@ -206,8 +204,9 @@ export class SubjectDatabase {
     if (this.job === job) this.fail(job, line ?? record.error ?? 'The run failed.');
   }
 
-  private failIfCurrent(job: Job, error: unknown): void {
-    if (this.job === job) this.fail(job, failureSentence(error));
+  private failIfWanted(job: Job, message: string): void {
+    if (this.wanted(job)) this.fail(job, message);
+    else this.leave(job);
   }
 
   private fail(job: Job, message: string): void {

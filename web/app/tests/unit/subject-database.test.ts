@@ -118,9 +118,9 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, ch
     },
     runs: runState,
     describeTool: (tool) => engine.describeTool(tool),
-    enqueueTool: (request, onQueued) => {
+    enqueueTool: (request, onQueued, wanted) => {
       requests.push(request);
-      const queued = coordinator.enqueueTool(request, onQueued);
+      const queued = coordinator.enqueueTool(request, onQueued, wanted);
       hooks.onEnqueue?.();
       return queued;
     },
@@ -435,35 +435,39 @@ describe('Make database: the hand-over', () => {
   });
 
   it('switches nothing when the subject changed while the run made the database; the run completes in Results', async () => {
-    const ctx = setup();
+    const ctx = setup(new FakeEngine({ phaseDelayMs: 20 }));
     await subjectOf(ctx, 'blastp', PROTEIN);
     const made = ctx.service.make();
+    await until(() => 'runId' in ctx.service.state.get());
     ctx.draft.setIncluded('subject', ctx.draft.state.get().subject.sources[0]!.key, [0], false);
     expect(await made).toBe(false);
     expect(runOf(ctx, lastRunId(ctx))?.status).toBe('completed');
     expectIdleFasta(ctx);
 
     // A change of the subject's molecule type is a change too (BLASTP to TBLASTN).
-    const kind = setup();
+    const kind = setup(new FakeEngine({ phaseDelayMs: 20 }));
     await subjectOf(kind, 'blastp', PROTEIN);
     const other = kind.service.make();
+    await until(() => 'runId' in kind.service.state.get());
     kind.draft.setProgram('tblastn');
     expect(await other).toBe(false);
     expectIdleFasta(kind);
 
     // Switching Subject to Database while making leaves the user's choice untouched.
-    const switched = setup();
+    const switched = setup(new FakeEngine({ phaseDelayMs: 20 }));
     await subjectOf(switched, 'blastp', PROTEIN);
     const dbSwitch = switched.service.make();
+    await until(() => 'runId' in switched.service.state.get());
     switched.draft.setSubjectSource('database');
     expect(await dbSwitch).toBe(false);
     expect(switched.draft.state.get().database.selected).toBeUndefined();
     expectNoSubs(switched);
 
     // Adding another input while making does not switch either.
-    const added = setup();
+    const added = setup(new FakeEngine({ phaseDelayMs: 20 }));
     await subjectOf(added, 'blastp', [new File([PROTEIN], 'a.fa', { type: 'text/plain' })]);
     const more = added.service.make();
+    await until(() => 'runId' in added.service.state.get());
     added.draft.addFiles('subject', [new File([PROTEIN], 'b.fa', { type: 'text/plain' })]);
     expect(await more).toBe(false);
     expectIdleFasta(added);
@@ -489,13 +493,36 @@ describe('Make database: the hand-over', () => {
     expect(await early).toBe(false);
     expect(ctx.requests).toHaveLength(1);
 
-    // Cancel while the coordinator queues the request: the run is cancelled once it is queued.
+    // Cancel while the coordinator checks the request: no run is queued.
     ctx.hooks.onEnqueue = () => ctx.service.cancel();
     expect(await ctx.service.make()).toBe(false);
     expect(ctx.requests).toHaveLength(2);
-    await until(() => lastRunId(ctx) !== runId);
-    expect((await runEnd(ctx.coordinator, lastRunId(ctx))).status).toBe('cancelled');
+    await settle();
+    expect(lastRunId(ctx)).toBe(runId);
     expectIdleFasta(ctx);
+  });
+
+  it('leaves no run behind when the form offers another subject before the run is queued', async () => {
+    const changes: ReadonlyArray<(ctx: ReturnType<typeof setup>) => void> = [
+      (ctx) => ctx.draft.setProgram('tblastn'),
+      (ctx) => ctx.draft.addFiles('subject', [new File([PROTEIN], 'b.fa')]),
+      (ctx) => ctx.draft.setSubjectSource('database'),
+    ];
+    for (const change of changes) {
+      // While the input is read, and while the coordinator checks the request.
+      for (const requests of [0, 1]) {
+        const ctx = setup();
+        await subjectOf(ctx, 'blastp', [new File([PROTEIN], 'a.fa')]);
+        if (requests === 1) ctx.hooks.onEnqueue = () => change(ctx);
+        const making = ctx.service.make();
+        if (requests === 0) change(ctx);
+        expect(await making).toBe(false);
+        await settle();
+        expect(ctx.coordinator.state.get().runs).toEqual([]);
+        expect(ctx.requests).toHaveLength(requests);
+        expectIdle(ctx);
+      }
+    }
   });
 
   it('superseding make() before enqueue finishes does not enqueue a stale run', async () => {
@@ -523,9 +550,8 @@ describe('Make database: the hand-over', () => {
     expect(await first).toBe(false);
     expect(await second).toBe(true);
     expect(ctx.requests).toHaveLength(2);
-    // The first run goes on as an ordinary run, unwatched.
-    const firstRunId = ctx.coordinator.state.get().runs[0]!.snapshot.runId;
-    expect((await runEnd(ctx.coordinator, firstRunId)).status).toBe('completed');
+    // The first job had no run yet, and gets none.
+    expect(ctx.coordinator.state.get().runs).toHaveLength(1);
     expectNoSubs(ctx);
   });
 
@@ -845,6 +871,31 @@ describe('a FASTA file that changes on the disk after it was chosen', () => {
       expect(await making).toBe(true);
       expect(ctx.requests).toHaveLength(1);
       expect(ctx.requests[0]!.directory).toEqual([await chosen(file)]);
+    });
+
+    it('leaves no run behind when another program is chosen while it is read; back at the first one, the job goes on', async () => {
+      for (const back of [false, true]) {
+        const file = new DiskFile(PROTEIN, 's.fa');
+        let answer = (): void => undefined;
+        file.hold = new Promise((resolve) => (answer = resolve));
+        const ctx = await largeOf(file);
+        const making = ctx.service.make();
+        await until(() => 'reading' in ctx.service.state.get());
+        ctx.draft.setProgram('blastn');
+        if (back) ctx.draft.setProgram('blastp');
+        answer();
+        expect(await making).toBe(back);
+        expect(ctx.coordinator.state.get().runs).toHaveLength(back ? 1 : 0);
+        expectIdle(ctx);
+      }
+      // Nor does the page say of the other subject that the file could not be used.
+      const longer = new DiskFile(PROTEIN, 's.fa');
+      longer.now = `${PROTEIN}>added\nMKVL\n`;
+      const changed = await largeOf(longer);
+      const making = changed.service.make();
+      changed.draft.setProgram('blastn');
+      expect(await making).toBe(false);
+      expectIdle(changed);
     });
 
     it('is read no more once it is removed', async () => {

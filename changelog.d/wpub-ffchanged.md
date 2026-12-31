@@ -11,8 +11,9 @@
   that text and choose it again."
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it was read, also
   while its run waits or reads the file; the run is then a failed one in Results, with the same sentence. In Firefox the
-  database was made without the sequences appended since, or of the edited text, without a word. Of a file over 2.1 GB, which the
-  page does not read whole when it is chosen, Firefox can miss an edit that keeps the file's size.
+  database was made without the sequences appended since, or of the edited text, without a word. A file over 2.1 GB, which is too
+  large to search, is read whole once when it is chosen, and "Make database" waits for the end of that reading. It starts no run
+  when the form has another subject, or a program for the other kind of sequence, by then.
 - LOSAT Web: a list file of a database search (`-seqidlist`, `-taxidlist` and their like), a PSSM, an alignment or a PHI
   pattern file (`-phi_pattern`) is read whole as it is at "Run LOSAT", also when the search waits for another one, or the
   search stops with "Choose it again." where the browser refuses to read it. Firefox cut a list that had become longer at

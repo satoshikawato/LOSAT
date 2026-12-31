@@ -532,12 +532,13 @@ export interface CoordinatorDeps {
 /**
  * Whether a request was queued, or why not: `'argv'` for an invalid or unstartable request (the engine's
  * validation or start, or missing/unreadable inputs), `'counts'` for a transient saved-counts lock or
- * replaced-file refusal (`holdCounts`, not a property of the draft's argv), `'unavailable'` when a part of LOSAT could
+ * replaced-file refusal (`holdCounts`, not a property of the draft's argv), `'unwanted'` when the caller's `wanted`
+ * (enqueueToolAll) says so, `'unavailable'` when a part of LOSAT could
  * not be loaded or stopped, so that nothing was found out about the request.
  */
 type Queued =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: 'argv' | 'counts'; readonly message: string }
+  | { readonly ok: false; readonly reason: 'argv' | 'counts' | 'unwanted'; readonly message: string }
   /** `problem`: what is unavailable, without the remedy that `message` gives. */
   | { readonly ok: false; readonly reason: 'unavailable'; readonly message: string; readonly problem: string };
 export type EnqueueResult = Queued & { readonly runId?: string };
@@ -636,20 +637,21 @@ export class Coordinator {
     return turn;
   }
 
-  /** Validates and queues one tool run in the shared queue (`onQueued`: as in enqueueToolAll). */
-  async enqueueTool(request: ToolRequest, onQueued?: (runId: string) => void): Promise<EnqueueResult> {
-    const result = await this.enqueueToolAll([request], onQueued === undefined ? undefined : (runIds) => onQueued(runIds[0]!));
+  /** Validates and queues one tool run in the shared queue (`onQueued`, `wanted`: as in enqueueToolAll). */
+  async enqueueTool(request: ToolRequest, onQueued?: (runId: string) => void, wanted?: () => boolean): Promise<EnqueueResult> {
+    const result = await this.enqueueToolAll([request], onQueued === undefined ? undefined : (runIds) => onQueued(runIds[0]!), wanted);
     return result.ok ? { ok: true, runId: result.runIds![0]! } : result;
   }
 
   /**
    * Validates every tool request and queues them together in the single queue shared with searches. `onQueued` gets the runs'
    * ids in the step that puts them into the state, before the first can start, so that the caller follows its runs from their
-   * first state (Make database, which must not take its own run for one that it waits for); the result comes later.
+   * first state (Make database, which must not take its own run for one that it waits for); the result comes later. `wanted` is
+   * asked in that step too, after all that the enqueue waits for: no run is made where it says no.
    */
-  async enqueueToolAll(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
+  async enqueueToolAll(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void, wanted?: () => boolean): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to run.' };
-    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests, onQueued));
+    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests, onQueued, wanted));
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
@@ -728,7 +730,7 @@ export class Coordinator {
     return true;
   }
 
-  private async enqueueToolInTurn(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
+  private async enqueueToolInTurn(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void, wanted?: () => boolean): Promise<EnqueueAllResult> {
     if (this.deps.engine.validateTool === undefined || this.deps.engine.runTool === undefined) {
       return { ok: false, reason: 'argv', message: 'This engine does not support running tools.' };
     }
@@ -781,6 +783,10 @@ export class Coordinator {
       ),
     );
     if (refused !== undefined) return { ok: false, reason: 'counts', message: refused };
+    if (wanted?.() === false) {
+      for (const { runId } of snapshots) this.releaseCounts(runId);
+      return { ok: false, reason: 'unwanted', message: 'The run is not wanted any more.' };
+    }
     this.nextNumber += snapshots.length;
     this.setRuns([
       ...this.state.get().runs,

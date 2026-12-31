@@ -168,7 +168,7 @@ export function createApp(options: AppOptions = {}): App {
     draft,
     runs: coordinator.state,
     describeTool: (tool) => engine.describeTool(tool),
-    enqueueTool: (request, onQueued) => coordinator.enqueueTool(request, onQueued),
+    enqueueTool: (request, onQueued, wanted) => coordinator.enqueueTool(request, onQueued, wanted),
     cancel: (runId) => coordinator.cancel(runId),
     madeDatabase: (runId) => coordinator.madeDatabase(runId),
     readToolOutputPreview: (runId, key, maxBytes) => coordinator.readToolOutputPreview(runId, key, maxBytes),

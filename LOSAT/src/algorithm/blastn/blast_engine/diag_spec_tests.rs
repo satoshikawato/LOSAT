@@ -154,8 +154,14 @@ enum Settled {
     AgainAlike,
 }
 
-/// Whether every reach of `chunks` is at most its length in `lengths`, chunk after chunk.
-fn passes(mut lengths: ChainLengths, mut chunks: &[u32]) -> bool {
+/// Whether every reach of the sequence of `found` is at most its length, chunk after chunk, with
+/// `lengths` before the sequences that come with it.
+fn passes(mut lengths: ChainLengths, found: &Packed) -> bool {
+    let (mut before, mut chunks) = found.parts();
+    while let Some(chunk) = next_chunk(&mut before) {
+        lengths.after(&chunk);
+        lengths.end_chunk(chunk.len as usize);
+    }
     std::iter::from_fn(|| next_chunk(&mut chunks)).all(|chunk| {
         let passes = (chunk.histories()).all(|b| b.reach <= lengths.of(b.bucket));
         if passes {
@@ -177,10 +183,7 @@ fn settle(
     ncbi: &DiagHashTable,
 ) -> Settled {
     let (first_search, passes) = match &found {
-        HandOver::Searched(found) => (
-            found.counts(),
-            passes(check.lengths.clone(), found.chunks()),
-        ),
+        HandOver::Searched(found) => (found.counts(), passes(check.lengths.clone(), found)),
         _ => (ChunkCounts::default(), true),
     };
     let mut table = DiagHashTable::new(0);

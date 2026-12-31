@@ -190,6 +190,36 @@ it('"Load settings" without a subrange ends beside a -conffile file on a share t
   expect(files()).toMatchObject({ busy: false });
 });
 
+it('"Load settings" with a subrange beside a -conffile file on such a share waits one limit, and then names the subrange', async () => {
+  const limits: Array<{ readonly ms: number; readonly pass: () => void }> = [];
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const limit = new AbortController();
+    limits.push({ ms, pass: () => limit.abort(new DOMException('The operation timed out.', 'TimeoutError')) });
+    return limit.signal;
+  });
+  form = settingsForm({
+    start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'c.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
+    validate: async (_argv, file) => (await file?.file.arrayBuffer(), { ok: true, dataLoaders: true, parseDeflines: false }),
+  });
+  form.draft.addFiles('query', [fasta('q.fa', DNA)]);
+  await form.draft.idle();
+  form.draft.setExtra('-conffile c.ini');
+  form.draft.setConffile(held(new File(['[BLAST]\n'], 'c.ini')).file);
+  await settle();
+  const settings = () => settingsFile(['-evalue', '1', '-conffile', 'c.ini', '-query_loc', '3-9']);
+  const load = form.files.load(settings());
+  await vi.waitFor(() => expect(limits.map(({ ms }) => ms)).toEqual([15_001]));
+  limits[0]!.pass();
+  await load;
+  expect(form.draft.state.get().values.blastn['-evalue']).toBe('1');
+  expect(files()).toMatchObject({ busy: false, message: { kind: 'partial', notApplied: ['-query_loc 3-9 (the file c.ini could not be read in time)'] } });
+  // A file that answers: the subrange comes.
+  form.draft.setConffile(new File(['[BLAST]\n'], 'c.ini'));
+  await form.files.load(settings());
+  expect(files()).toMatchObject({ busy: false, message: { kind: 'info', text: 'Loaded mine.json.' } });
+  expect(form.draft.settings().options).toContain('-query_loc');
+});
+
 it('a settings file that is refused, or cannot be read, leaves nothing to cancel, and says why', async () => {
   await form.files.load(new File(['no settings'], 'mine.json'));
   expect(files()).toMatchObject({ busy: false, message: { kind: 'error' } });

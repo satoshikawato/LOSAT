@@ -5,13 +5,14 @@
   file was only moved or deleted, or, in Chromium and WebKit, saved again with the same text. Only Firefox searches a file
   again that was put back as it was. Where a file cannot be read again for another reason (a busy disk, no memory), the
   search keeps its results, and they say "The file q.fa could not be checked for changes."
-- LOSAT Web: "Edit Search" keeps a file in the form only when the file is still the one that the run searched. Where the disk
-  takes longer than 15 seconds and the time of a slow disk (50 MB/s) to tell, the form gets the text that the run searched, and
-  says so: "The file q.fa could not be read in time, so the query is now the text that Run 1 searched. To use the file, remove
-  that text and choose it again." The same holds for a search strategy file; a list, a PSSM or another file of an option is asked
-  for again. Before "Edit Search" replaces a query or a subject file of which it is not known in time whether a run searched it,
-  it asks. A wait of more than a moment shows "Reading the files…" under the button, with Cancel, which leaves the form as it is.
-  A file that the form still reads for the first time is waited for.
+- LOSAT Web: "Edit Search" keeps a file in the form only when the file is still the one that the run searched. For each reading of
+  a file it waits at most 15 seconds and the time that a slow disk (50 MB/s) needs. After that the form gets the text that the run
+  searched, and says so: "The file q.fa could not be read in time, so the query is now the text that Run 1 searched. To use the
+  file, remove that text and choose it again." The same holds for a search strategy file. A list, a PSSM or another file of an
+  option is asked for again. Where it is not known in time whether any run searched a query or a subject file, "Edit Search" asks
+  before it replaces the file. A wait of more than a moment shows "Reading the files…" under the button, with Cancel, which leaves
+  the form as it is. A file or a folder that the form still reads for the first time is waited for without a limit, but only where
+  a run can have searched it: about a file larger than every input of the runs, "Edit Search" asks at once.
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it was read, also
   while its run waits or reads the file; the run is then a failed one in Results, with the same sentence. In Firefox the
   database was made without the sequences appended since, or of the edited text, without a word. (Sequences appended there after
@@ -26,9 +27,10 @@
   is another one on the disk by then, the search ends without results.
 - LOSAT Web: while "Run LOSAT" says "Starting…" for more than a moment, as with a file on a network share that does not answer,
   a Cancel stands beside it, and beside "Load settings…" until the form is filled. A settings file on such a share kept that
-  button, "Save settings" and "Edit Search" off until a reload. A search waits only for the files that it uses: not for one that
-  was removed from the form, for a database when "FASTA sequences" is chosen, or for a file whose option was taken out. Files on
-  such a share, once removed, no longer keep the next ones at "Reading the records…".
+  button, "Save settings" and "Edit Search" off until a reload. "Load settings" with a subrange waits for a `-conffile` file on
+  such a share no longer than "Edit Search" does, and then names the subrange under "Not applied". A search waits only for the
+  files that it uses: not for one that was removed from the form, for a database when "FASTA sequences" is chosen, or for a file
+  whose option was taken out. Files on such a share, once removed, no longer keep the next ones at "Reading the records…".
 - npm package `losat`: a run can be told what the page read of a file (`DirectoryFile.blocks`, made with `blockMark`). `run`,
   `runTool` and `validateTool` then reject with a `RunFileChangedError`, whose `cause` is the browser's error where it gave
   one, when the file has other bytes or cannot be read any more.

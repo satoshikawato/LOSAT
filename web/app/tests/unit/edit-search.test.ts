@@ -9,7 +9,7 @@ import type { ReplaceQuestion } from '../../src/application/search-settings';
 import type { RunSnapshot } from '../../src/domain/run';
 import { DiskFile } from './support/disk-file';
 import { fasta, folderFile, settingsForm, type SettingsForm } from './support/settings-form';
-import { until } from './support/wait';
+import { settle, until } from './support/wait';
 
 const Q = '>q1\nACGTACGTACGTACGTACGTACGTACGT\n';
 const S = '>s1\nTTGGCCAATTGGCCAATTGGCCAATTGG\n';
@@ -1160,6 +1160,48 @@ describe('the question of Edit Search', () => {
     form.files.answer(true);
     expect([await editing, message(form)?.text]).toEqual([true, undefined]);
     expect(names(form, 'query')).toEqual(['q.fasta']);
+  });
+
+  it('takes a run of a database where a search strategy file that names another one of the folder is read while the question is open', async () => {
+    const form = settingsForm({
+      start: (argv) => ({ ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: argv.includes('-db') } }),
+      validate: () => ({ ok: true, dataLoaders: true, parseDeflines: false }),
+    });
+    form.engine.strategyInputs = (async () => ({ ok: true, inputs: { program: 'blastn', database: 'dbs/b' } })) as never;
+    form.draft.setPaste('query', PASTED);
+    void form.draft.setSubjectDatabaseFiles(['a', 'b'].flatMap((db) => ['nin', 'nhr', 'nsq'].map((ending) => folderFile(`dbs/${db}.${ending}`))));
+    form.draft.setSubjectSource('database');
+    await form.draft.idle();
+    const [run] = await form.search();
+    const { file, answer } = held(new File(['x'], 's.ss'));
+    form.draft.setExtra('-import_search_strategy s.ss');
+    form.draft.setStrategy(file);
+    await settle();
+    const editing = form.files.edit(run!);
+    await asked(form);
+    const selected = () => form.draft.state.get().database.selected;
+    expect(selected()).toBe('dbs/a');
+    answer();
+    await until(() => selected() === 'dbs/b');
+    form.files.answer(true);
+    expect([await editing, message(form)?.text, selected()]).toEqual([true, undefined, 'dbs/a']);
+  });
+
+  it('leaves the form as it is where the user selected another database while the question was open', async () => {
+    const form = settingsForm();
+    form.draft.setPaste('query', PASTED);
+    void form.draft.setSubjectDatabaseFiles(['a', 'b'].flatMap((db) => ['nin', 'nhr', 'nsq'].map((ending) => folderFile(`dbs/${db}.${ending}`))));
+    form.draft.setSubjectSource('database');
+    await form.draft.idle();
+    const [run] = await form.search();
+    form.draft.setPaste('query', `${PASTED}>new\nACGTTTTTACGT\n`);
+    await form.draft.idle();
+    const editing = form.files.edit(run!);
+    await asked(form);
+    form.draft.selectSubjectDatabase('dbs/b');
+    form.files.answer(true);
+    expect(await editing).toBe(false);
+    expect(form.draft.state.get().database.selected).toBe('dbs/b');
   });
 
   it.each([

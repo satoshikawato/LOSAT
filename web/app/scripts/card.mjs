@@ -8,7 +8,7 @@ import { chromium } from '@playwright/test';
 import { preview } from 'vite';
 import { LOGO_A, LOGO_LETTERS, LOGO_VIEWBOX } from '../src/ui/logo.ts';
 
-const LINE = 'Local BLAST searches in your browser';
+const LINE = 'BLAST in your browser. Sequences stay local.';
 const [WIDTH, HEIGHT] = [1200, 630];
 const APP = resolve(import.meta.dirname, '..');
 const font = readFileSync(resolve(APP, 'src/ui/fonts/inter/inter-latin-600-normal.woff2')).toString('base64');

@@ -4,18 +4,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>LOSAT Web — Run Local BLAST Searches in Your Browser</title>
-    <meta name="description" content="Run blastn, blastp, blastx, tblastn, tblastx, and psiblast without installing anything. Searches run on your computer; sequences and results are not uploaded." />
+    <meta name="description" content="LOSAT Web runs local BLAST searches in your browser without installing software. Searches run on your computer; sequences and results are not uploaded." />
     <link rel="canonical" href="https://losat.app/" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://losat.app/" />
     <meta property="og:site_name" content="LOSAT" />
     <meta property="og:title" content="LOSAT Web — Run Local BLAST Searches in Your Browser" />
-    <meta property="og:description" content="Search FASTA or local databases without installing. Searches run on your computer; sequences and results are not uploaded." />
+    <meta property="og:description" content="Run local BLAST searches in your browser on your computer. No software to install; sequences and results are not uploaded." />
     <!-- scripts/card.mjs draws the picture. -->
     <meta property="og:image" content="https://losat.app/card.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="LOSAT logo with the line &quot;Local BLAST searches in your browser&quot; and a screenshot of a finished LOSAT Web search showing its Graphic Summary." />
+    <meta property="og:image:alt" content="LOSAT logo with the line &quot;BLAST in your browser. Sequences stay local.&quot; and a screenshot of a finished LOSAT Web search showing its Graphic Summary." />
     <meta name="twitter:card" content="summary_large_image" />
     <script type="application/ld+json">
       {
@@ -30,13 +30,13 @@
         "operatingSystem": "Any",
         "browserRequirements": "Requires JavaScript and WebAssembly",
         "featureList": [
-          "Runs blastn, blastp, blastx, tblastn, tblastx, and psiblast in the browser",
-          "Executes searches on your own computer without uploading sequences or results",
+          "Supports blastn, blastp, blastx, tblastn, tblastx, and psiblast in the browser",
+          "Runs searches on your own computer without uploading sequences or results",
           "Searches FASTA files and local BLAST database folders read in place",
           "Includes makeblastdb, dustmasker, segmasker, windowmasker, convert2blastmask, and blast_formatter",
           "Writes pairwise (-outfmt 0), tabular (-outfmt 6, 7), and other BLAST+ formats (SAM for blastn)",
           "Shows Graphic Summary, Descriptions, and the losat command line to repeat each run",
-          "Supports database masks, taxonomy filters, and ID lists on local BLAST databases"
+          "Applies database masks, taxonomy filters, and ID lists on local BLAST databases"
         ],
         "isAccessibleForFree": true,
         "offers": { "@type": "Offer", "price": 0, "priceCurrency": "USD" },
@@ -62,16 +62,17 @@
     <div id="app"></div>
     <!-- For a visitor without JavaScript, and for crawlers that run none. -->
     <noscript>
-      <header class="app-header"><h1>LOSAT Web: Run Local BLAST Searches in Your Browser</h1></header>
+      <header class="app-header"><h1>LOSAT Web: Local BLAST Searches in Your Browser</h1></header>
       <main class="page-part intro">
-        <p>LOSAT Web runs local BLAST searches in your browser without installing anything. Every search runs on your own computer; sequences and results stay in the browser and are not uploaded. This page requires JavaScript to run searches.</p>
-        <p>In the browser, you can run blastn, blastp, blastx, tblastn, tblastx, and psiblast against FASTA files or local BLAST database folders, along with makeblastdb, dustmasker, segmasker, windowmasker, convert2blastmask, and blast_formatter. LOSAT is an independent Rust reimplementation of local NCBI BLAST+ 2.17.0 programs and rpsbproc, not affiliated with or endorsed by NCBI; some NCBI programs and options that need NCBI servers are not provided.</p>
-        <p>Outside the browser, LOSAT runs as a standalone command-line executable (22 local programs) and as a Python or Rust library:</p>
+        <p>LOSAT Web runs local BLAST searches in your browser without installing software. Searches run on your own computer; sequences and results stay in the browser and are not uploaded. This page requires JavaScript.</p>
+        <p>Run blastn, blastp, blastx, tblastn, tblastx, and psiblast on FASTA files or local BLAST database folders, plus database creation (makeblastdb), masking (dustmasker, segmasker, windowmasker, convert2blastmask), and archive formatting (blast_formatter).</p>
+        <p>LOSAT (LOcal Sequence Alignment Tool) is an independent Rust reimplementation of local NCBI BLAST+ 2.17.0 programs and rpsbproc, not affiliated with or endorsed by NCBI. Some NCBI programs are not provided, and options that need NCBI servers are refused.</p>
+        <p>Outside the browser, LOSAT provides a 22-program command line and Python and Rust libraries. On the release test set, the command line writes the same output as NCBI BLAST+ 2.17.0, apart from the <a href="https://satoshikawato.github.io/LOSAT/differences.html">differences in the manual</a>, and the same output at every -num_threads.</p>
         <ul>
-          <li>Command line: conda install -c bioconda -c conda-forge losat, cargo install --locked losat, or release archives on the <a href="https://satoshikawato.github.io/LOSAT/installation.html">installation page</a>.</li>
-          <li>Python library: pip install pylosat (library without the losat command; pip install losat does not exist).</li>
+          <li>Command line: conda install -c bioconda -c conda-forge losat, cargo install --locked losat, or archives on the <a href="https://satoshikawato.github.io/LOSAT/installation.html">installation page</a>.</li>
+          <li>Python library: pip install pylosat (without the losat command).</li>
           <li>Rust library: cargo add losat.</li>
-          <li>Documentation and source: <a href="https://satoshikawato.github.io/LOSAT/">LOSAT user manual</a> and <a href="https://github.com/satoshikawato/LOSAT">LOSAT on GitHub</a>.</li>
+          <li>Links: <a href="https://satoshikawato.github.io/LOSAT/">LOSAT user manual</a> and <a href="https://github.com/satoshikawato/LOSAT">LOSAT on GitHub</a>.</li>
         </ul>
       </main>
     </noscript>

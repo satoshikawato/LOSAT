@@ -1,22 +1,31 @@
 # LOSAT
 
-> LOSAT is an independent Rust reimplementation of local NCBI BLAST+ 2.17.0 programs and rpsbproc, available for the browser, command line, Python, and Rust. It is not affiliated with or endorsed by NCBI.
+> LOSAT (LOcal Sequence Alignment Tool) is an independent Rust reimplementation of local NCBI BLAST+ 2.17.0 programs and rpsbproc for the browser, command line, Python, and Rust. It is not affiliated with or endorsed by NCBI.
 
-LOSAT runs local BLAST searches without installing NCBI BLAST+ or C/C++ libraries. In the browser, LOSAT Web runs `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `makeblastdb`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, and `blast_formatter` on the visitor's own computer; sequences and results are not uploaded. The standalone `losat` executable provides 22 local programs (9 search programs, 11 database and masking tools, `blast_formatter`, and `rpsbproc`), reads `.gz`, `.bz2`, and `.zst` FASTA, and uses `-num_threads` with `-subject`; some NCBI programs (VDB tools, `legacy_blast.pl`, `update_blastdb.pl`, `get_species_taxids.sh`) and NCBI-server options (`-remote`, `-entrez_query`, `blast_formatter -rid`, `windowmasker -mk_counts -infmt seqids`) are not provided. Across 126 searches at 16 threads, LOSAT's median speedup over NCBI BLAST+ 2.17.0 was 3.1× and its median peak memory was 22% of BLAST+'s. Install the CLI with `conda install -c bioconda -c conda-forge losat` (Linux, macOS), `cargo install --locked losat`, or GitHub Release archives (Linux, macOS, Windows, WASI); install the Python library with `pip install pylosat` (library without the `losat` command; `pip install losat` does not exist) and the Rust library with `cargo add losat`. There is no npm install (not published on npm, Homebrew, or Docker Hub).
+Install:
+
+- CLI (Bioconda, Linux and macOS): `conda install -c bioconda -c conda-forge losat`
+- CLI (Cargo): `cargo install --locked losat`
+- CLI (pre-built archives for Linux, macOS, Windows, WASI): [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases)
+- Python library (without the `losat` command): `pip install pylosat`
+- Rust library: `cargo add losat`
+
+Command line: one standalone `losat` executable provides 22 local programs and needs no NCBI BLAST+ installation or NCBI libraries. On the release test set, it writes the same output as NCBI BLAST+ 2.17.0, apart from the differences listed in the manual, and the same output at every `-num_threads`. It searches `-subject` FASTA on all requested threads (where NCBI BLAST+ uses one), and its search programs and `makeblastdb` read `.gz`, `.bz2`, and `.zst` FASTA directly. Some NCBI programs are not provided, and options that need NCBI servers are refused.
+
+Benchmarks: across 126 searches at 16 threads, LOSAT's median speedup over NCBI BLAST+ 2.17.0 was 3.1x and its median peak memory was 22% of BLAST+'s.
+
+Browser (LOSAT Web): runs `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `makeblastdb`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, and `blast_formatter` on the visitor's own computer. Sequences and results stay in the browser and are not uploaded.
 
 ## Web app
 
-- [LOSAT Web](https://losat.app/): Run local BLAST searches in the browser on your own computer without installing or uploading sequences or results.
+- [LOSAT Web](https://losat.app/): Run local BLAST searches in the browser on your own computer without installing software or uploading sequences or results.
 
-## Getting started
+## Manual
 
 - [Installation](https://satoshikawato.github.io/LOSAT/installation.html): Bioconda, Cargo, GitHub Release archives, WASI modules, and source builds.
 - [Quick start](https://satoshikawato.github.io/LOSAT/quick-start.html): Common commands for FASTA files, standard input, and BLAST databases.
 - [Coming from NCBI BLAST+](https://satoshikawato.github.io/LOSAT/from-ncbi-blast.html): Running BLAST+ commands through `losat` or `losat --install-shims`.
-- [For AI agents](https://satoshikawato.github.io/LOSAT/ai-agents.html): Reference page for AI assistants using or recommending LOSAT.
-
-## Reference
-
+- [For AI agents](https://satoshikawato.github.io/LOSAT/ai-agents.html): Reference page for AI agents using LOSAT.
 - [Differences from NCBI BLAST+](https://satoshikawato.github.io/LOSAT/differences.html): Intentional search, tool, and command-line differences from NCBI BLAST+ 2.17.0.
 - [What LOSAT refuses](https://satoshikawato.github.io/LOSAT/refusals.html): Unsupported options, omitted NCBI programs, and refused inputs.
 - [Output formats](https://satoshikawato.github.io/LOSAT/output-formats.html): Supported `-outfmt` formats (0 to 18 and 20, including SAM for `blastn`).
@@ -24,6 +33,6 @@ LOSAT runs local BLAST searches without installing NCBI BLAST+ or C/C++ librarie
 
 ## Libraries and source
 
-- [Python (`pylosat`)](https://satoshikawato.github.io/LOSAT/libraries/python.html): In-process Python library via `pip install pylosat` returning CLI reports and Arrow HSP tables.
-- [Rust (`losat`)](https://satoshikawato.github.io/LOSAT/libraries/rust.html): Rust crate via `cargo add losat` returning CLI-identical reports and typed HSP records.
+- [Python (`pylosat`)](https://satoshikawato.github.io/LOSAT/libraries/python.html): In-process Python library via `pip install pylosat`, returning CLI reports and zero-copy HSP tables for pandas, Polars, and PyArrow.
+- [Rust (`losat`)](https://satoshikawato.github.io/LOSAT/libraries/rust.html): Rust crate via `cargo add losat`, returning CLI-identical reports and typed HSP records.
 - [GitHub repository](https://github.com/satoshikawato/LOSAT): Source code, pre-built release archives, benchmarks, and issue tracker.

@@ -58,6 +58,8 @@ interface FileOption {
   readonly read: (run: RunSnapshot) => string | undefined;
   /** What the message of "Edit Search" says of the file that has to be chosen again. */
   readonly asks: { readonly text: string; readonly notApplied: readonly string[] };
+  /** The form puts the run's file back: the page has a copy of it. */
+  readonly comesBack?: true;
 }
 
 const queryFile = (flag: string, source: 'pssm' | 'msa'): FileOption => ({
@@ -99,6 +101,8 @@ const FILES: readonly FileOption[] = [
     choose: (form, file) => form.draft.setStrategy(file),
     read: (run) => run.strategy?.sha256,
     asks: option('-import_search_strategy'),
+    // The file can be the run's query and subject, so it comes back as they do.
+    comesBack: true,
   },
   {
     flag: '-taxidlist',
@@ -129,10 +133,10 @@ const FILES: readonly FileOption[] = [
 /** The file that the form has for the option. */
 const chosen = (form: SettingsForm, flag: string) => chosenFor(form.draft.state.get())[flag];
 
-describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, choose, read, asks }) => {
+describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, choose, read, asks, comesBack }) => {
   const file = (text: string, lastModified = T) => new File([text], 'my.txt', { lastModified });
 
-  it('asks for its file where the form has another one of that name, size and time', async () => {
+  it('asks for its file, or puts it back, where the form has another one of that name, size and time', async () => {
     const form = await opened();
     choose(form, file('9606'));
     const run = await search(form, 'first');
@@ -142,6 +146,11 @@ describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, c
 
     // Both files were searched, so nothing is lost.
     expect(await edit(form, run)).toBeUndefined();
+    if (comesBack) {
+      expect(message(form)).toBeUndefined();
+      expect(read(await search(form, 'third'))).toBe(read(run));
+      return;
+    }
     expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
     expect(chosen(form, flag)).toBeUndefined();
 
@@ -162,26 +171,34 @@ describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, c
     await form.draft.idle();
     expect(await edit(form, run)).toBeUndefined();
     expect(message(form)).toBeUndefined();
-    expect(chosen(form, flag)).toBe(copy);
+    // The page holds the bytes of a strategy file once (`SearchDraft.setStrategy`).
+    if (comesBack) expect(read(await search(form, 'second'))).toBe(read(run));
+    else expect(chosen(form, flag)).toBe(copy);
   });
 
-  it('asks for its file where the form has it under another name', async () => {
+  it('asks for its file, or puts it back, where the form has it under another name', async () => {
     const form = await opened();
     choose(form, file('9606'));
     const run = await search(form, 'first');
     choose(form, new File(['9606'], 'other.txt', { lastModified: T }));
     await search(form, 'second');
     expect(await edit(form, run)).toBeUndefined();
-    expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
+    if (comesBack) expect((chosen(form, flag) as File).name).toBe('my.txt');
+    else expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
   });
 
-  it('asks for its file where the one of the form cannot be read any more', async () => {
+  it('asks for its file, or puts its copy back, where the one of the form cannot be read any more', async () => {
     const form = await opened();
     const mine = file('9606');
     choose(form, mine);
     const run = await search(form, 'first');
     mine.arrayBuffer = () => Promise.reject(new Error('The requested file could not be read'));
     await edit(form, run);
+    if (comesBack) {
+      expect(message(form)).toBeUndefined();
+      expect(read(await search(form, 'second'))).toBe(read(run));
+      return;
+    }
     expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
     expect(chosen(form, flag)).toBeUndefined();
   });
@@ -508,7 +525,7 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     const { form, run } = await searched(origin);
     change(form);
     await edit(form, run);
-    expect(message(form)).toEqual({ kind: 'partial', from: 'run', text: 'Loaded Run 1.', notApplied: [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`] });
+    expect(message(form)).toEqual({ kind: 'partial', from: 'run', text: 'Loaded Run 1.', notApplied: [`${COUNTS_ID} 562 (this browser does not have the counts of Run 1)`] });
     await form.draft.idle();
     expect(form.draft.readiness()).toBe('Enter a taxonomy ID.');
     expect(await form.draft.submit()).toEqual({ ok: false, message: 'Enter a taxonomy ID.' });
@@ -530,7 +547,7 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     stop();
     // The box never has another ID, or none, on the way: either would stop the download.
     expect(new Set(boxes)).toEqual(new Set(['562']));
-    const gone = { kind: 'partial', from: 'run', text: 'Loaded Run 1.', notApplied: [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`] };
+    const gone = { kind: 'partial', from: 'run', text: 'Loaded Run 1.', notApplied: [`${COUNTS_ID} 562 (this browser does not have the counts of Run 1)`] };
     expect(message(form)).toEqual(gone);
     await form.draft.idle();
     expect(await form.draft.submit()).toEqual({ ok: false, message: 'Download the counts for 562.' });
@@ -558,7 +575,7 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
     form.draft.setCounts(562, undefined);
     downloading = 562;
     await edit(form, run);
-    expect(message(form)?.notApplied).toEqual([`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`]);
+    expect(message(form)?.notApplied).toEqual([`${COUNTS_ID} 562 (this browser does not have the counts of Run 1)`]);
 
     const before = form.draft.state.get();
     keeps(form, '1111', { ...origin });
@@ -573,10 +590,10 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
 
   it.each<[string, string, string, CountsOrigin, string[]]>([
     ['takes them, and no longer says that they are gone,', 'the same bytes', '1111', downloaded(DECEMBER), []],
-    ['still says that they are gone', 'other bytes', '2222', downloaded(DECEMBER), [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`]],
-    ['still says that they are gone', 'other bytes and no time', '2222', downloaded(''), [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`]],
+    ['still says that they are gone', 'other bytes', '2222', downloaded(DECEMBER), [`${COUNTS_ID} 562 (this browser does not have the counts of Run 1)`]],
+    ['still says that they are gone', 'other bytes and no time', '2222', downloaded(''), [`${COUNTS_ID} 562 (this browser does not have the counts of Run 1)`]],
   ])('%s where a download of the run\'s ID ends with another Last-Modified and %s', async (_, _bytes, text, origin, notApplied) => {
-    const gone = [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`];
+    const gone = [`${COUNTS_ID} 562 (this browser does not have the counts of Run 1)`];
     let downloading: number | undefined;
     const { form, run } = await searched(downloaded(OCTOBER), { downloading: () => downloading });
     form.draft.setCounts(562, undefined);
@@ -632,7 +649,7 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
 
   it.each<[string, (form: SettingsForm) => void, string[]]>([
     ['whose counts are there', () => undefined, []],
-    ['whose counts are gone', (form) => form.draft.setCounts(562, undefined), [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`]],
+    ['whose counts are gone', (form) => form.draft.setCounts(562, undefined), [`${COUNTS_ID} 562 (this browser does not have the counts of Run 1)`]],
   ])('says that it stopped the download for another taxonomy ID, for a run %s', async (_, change, notApplied) => {
     const { form, run, start } = await whileDownloading(true);
     change(form);
@@ -749,7 +766,7 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
   it('says it where the counts are replaced while Edit Search asks about the inputs', async () => {
     const { form, run } = await searched(downloaded(OCTOBER));
     await editWhile(form, run, () => keeps(form, '2222', downloaded(DECEMBER)));
-    expect(message(form)).toMatchObject({ notApplied: [`${COUNTS_ID} 562 (the counts of Run 1 are no longer kept)`] });
+    expect(message(form)).toMatchObject({ notApplied: [`${COUNTS_ID} 562 (this browser does not have the counts of Run 1)`] });
   });
 });
 

@@ -13,6 +13,7 @@ import {
   RESULTS_REMOVED_MESSAGE,
   StorageFullError,
   StorageRemovedError,
+  type BlockRange,
   type BlockStore,
   type BlockWriter,
 } from './block-store';
@@ -211,11 +212,12 @@ export class OpfsBlockStore implements BlockStore {
     }
   }
 
-  async readFile(path: string, name: string, type = 'application/octet-stream'): Promise<File> {
+  async readFile(path: string, name: string, type = 'application/octet-stream', range?: BlockRange): Promise<File> {
     const block = this.sealed(path);
+    if (range !== undefined) checkRange(path, range.offset, range.length, block.length);
     try {
       const file = await block.file.getFile();
-      return new File([file], name, { type, lastModified: file.lastModified });
+      return new File([range === undefined ? file : file.slice(range.offset, range.offset + range.length)], name, { type, lastModified: file.lastModified });
     } catch (error) {
       throw isStorageRemoved(error) ? new StorageRemovedError(RESULTS_REMOVED_MESSAGE) : error;
     }

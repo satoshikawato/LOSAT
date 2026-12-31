@@ -156,7 +156,7 @@ const X_HIT_STEP: usize = 2;
 /// The two-hit test of the `n` hits at `pairs` on the unit table at `diag_ptr` (cell of a hit
 /// (q, s): `cells.cell(q, s)`, q - s - lo or, with LOSAT_X_TBXUNITMASK, that masked), with
 /// `rare(cell, q, s)` for a hit whose cell has flag 1 or that passes the test; `PF` prefetches the
-/// cell of the hit `X_PREFETCH_AHEAD` entries ahead (x86-64).
+/// cell of the hit `X_PREFETCH_AHEAD` entries ahead.
 ///
 /// SAFETY: `pairs` points to `n` entries, and with `PF` to `X_PREFETCH_AHEAD` initialized entries
 /// after them; every hit's cell is below `width`, at most the length of the table `diag_ptr` points into;
@@ -211,7 +211,7 @@ unsafe fn x_hits_before<C: XCells, const PF: bool>(
 
 // No NCBI counterpart (scheduling only): the loop of `x_hits_bf` before LOSAT_X_TBXHITSTEP
 // (`LOSAT_X_TBXHITSTEP=0`) on wasm32 (LOSAT Web): `x_hits_bf_split`.
-/// `x_hits_bf` with the loop before LOSAT_X_TBXHITSTEP (`PF` prefetches on x86-64 only).
+/// `x_hits_bf` with the loop before LOSAT_X_TBXHITSTEP.
 ///
 /// SAFETY: as `x_hits_bf`.
 #[cfg(target_arch = "wasm32")]
@@ -263,18 +263,11 @@ unsafe fn x_hits_one<C: XCells, const PF: bool>(
         // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead,
         // computed as below; past the batch the entry is a stale one and the address is only
         // prefetched (no architectural effect, `wrapping_add`).
-        #[cfg(target_arch = "x86_64")]
         if PF {
             // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the n).
             let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
             let cell = cells.cell(ahead.q_off, ahead.s_off);
-            // SAFETY: a prefetch never faults.
-            unsafe {
-                core::arch::x86_64::_mm_prefetch(
-                    diag_ptr.wrapping_add(cell) as *const i8,
-                    core::arch::x86_64::_MM_HINT_T0,
-                )
-            };
+            crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell));
         }
         // SAFETY: p < end.
         let OffsetPair {
@@ -420,7 +413,7 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
 // candidate test (module doc).
 /// The hit at `p`: false for a flag-1 cell (not written) or a candidate (its cell given the word it
 /// held); else true, its cell given its next value (`s + window` too far, the word it held on an
-/// overlap). `PF` prefetches the cell of the hit `X_PREFETCH_AHEAD` entries ahead (x86-64).
+/// overlap). `PF` prefetches the cell of the hit `X_PREFETCH_AHEAD` entries ahead.
 ///
 /// SAFETY: `x_hits_bf`'s conditions for the hit at `p` (with `PF`, `X_PREFETCH_AHEAD` initialized
 /// entries after the batch), `base` as in `x_hits_steps`, `window_u` the window, `k` = window -
@@ -438,15 +431,11 @@ unsafe fn x_hit_step<C: XCells, const PF: bool>(
 ) -> bool {
     // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead, as in
     // the loop before (a stale entry past the batch is only prefetched).
-    #[cfg(target_arch = "x86_64")]
     if PF {
         // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the batch).
         let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
         let at = x_entry(diag_ptr, base, cells, ahead.q_off, ahead.s_off);
-        // SAFETY: a prefetch never faults.
-        unsafe {
-            core::arch::x86_64::_mm_prefetch(at as *const i8, core::arch::x86_64::_MM_HINT_T0)
-        };
+        crate::utils::x_hint::prefetch(at);
     }
     // SAFETY: the caller's bound.
     let OffsetPair {

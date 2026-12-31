@@ -524,6 +524,11 @@ impl SubjectReads {
 /// before their hit lists name the subjects by rank (BLASTN, TBLASTX). A subject that is not
 /// reported keeps no text.
 pub fn reads_by_rank(reads: &[QueryReads], ordinals: &[u32]) -> Vec<QueryReads> {
+    // No query has a read: no list is made for any (`ReadCursor::new` and `reads_of` take the
+    // missing ones as empty).
+    if reads.iter().all(Vec::is_empty) {
+        return Vec::new();
+    }
     reads
         .iter()
         .map(|query| {
@@ -2408,6 +2413,11 @@ pub(crate) fn search_messages(messages: &[String]) -> Vec<SearchMessage> {
 pub(crate) struct KeptMessages(Vec<(usize, Vec<String>)>);
 
 impl KeptMessages {
+    /// Whether no query has messages.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Query `query` has the messages `messages`, in place of those it had.
     pub(crate) fn set(&mut self, query: usize, messages: Vec<String>) {
         // The queries come in order; those whose ids repeat an earlier record's come again.

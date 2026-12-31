@@ -11,6 +11,7 @@ changes follow the root [`AGENTS.md`](../../AGENTS.md).
 | `src/lib.rs` | the exports |
 | `src/run.rs` | argv parsing (`validate`) and `run`: one `run_local` call writes every supported format, the HSP records and the diagnostics |
 | `src/store.rs` | registered inputs (`register`, `release`) |
+| `src/input.rs` | the bytes of an input that the host holds, read a window at a time (`input_read`) |
 | `src/scan.rs` | the index scan (`scan_*`), reproducing NCBI's reader |
 | `src/describe.rs` | `describe`, generated from NCBI's argument tables that the engine's command line reads (`losat::web_adapter::described_parameters`) |
 | `src/emit.rs`, `src/json.rs` | output streams to the host, JSON |

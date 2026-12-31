@@ -116,7 +116,8 @@ pub enum BlastCompoAlignmentContext {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:49-71
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct BlastCompoAlignment {
     pub score: i32,
     pub matrix_adjust_rule: EMatrixAdjustRule,
@@ -128,6 +129,31 @@ pub struct BlastCompoAlignment {
     pub frame: i32,
     pub context: Option<BlastCompoAlignmentContext>,
     pub next: Option<Box<BlastCompoAlignment>>,
+}
+
+// `Drop` and `Clone` walk the list in a loop: the ones that Rust derives call themselves once per
+// alignment, and about 700 calls filled the 512 kB of stack that WebKit gives a Worker on macOS.
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:126-144
+impl Drop for BlastCompoAlignment {
+    fn drop(&mut self) {
+        let mut next = self.next.take();
+        while let Some(mut align) = next {
+            next = align.next.take();
+        }
+    }
+}
+
+impl Clone for BlastCompoAlignment {
+    fn clone(&self) -> Self {
+        let mut head = *alignment_copy(self);
+        let mut tail = &mut head.next;
+        let mut current = self.next.as_deref();
+        while let Some(align) = current {
+            tail = &mut tail.insert(alignment_copy(align)).next;
+            current = align.next.as_deref();
+        }
+        head
+    }
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:97-112
@@ -319,7 +345,7 @@ pub struct BlastCompoQueryInfo {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:85-98
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct WindowInfo {
     pub query_range: BlastCompoSequenceRange,
     pub subject_range: BlastCompoSequenceRange,
@@ -442,7 +468,8 @@ pub struct BlastRedoAlignCallbacks {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1101-1292
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct BlastRedoOneMatchResult {
     pub alignments_by_query: Vec<Option<Box<BlastCompoAlignment>>>,
     pub pvalue_for_this_pair: Option<f64>,

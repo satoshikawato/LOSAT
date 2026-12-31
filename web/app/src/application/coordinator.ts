@@ -18,8 +18,10 @@ import {
   recordKeys,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
+  type CountsFile,
   type DirectoryFile,
   type FastaReader,
+  type InputRole,
   type PrintedKind,
   type ProgramId,
   runFileOption,
@@ -67,6 +69,8 @@ import {
 } from '../domain/output-format';
 import {
   isTerminal,
+  noSequences,
+  notInSessionFile,
   type CountsSnapshot,
   type DatabaseSnapshot,
   type InputPart,
@@ -77,6 +81,7 @@ import {
   type RunRecord,
   type RunSnapshot,
   type RunStatus,
+  type SuppliedInputs,
   type ToolFileOrigin,
   type ToolOutputEntry,
   type ToolRunRecord,
@@ -115,6 +120,7 @@ import {
 } from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
+import type { SavedRun } from '../domain/saved-session-runs';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
@@ -187,6 +193,8 @@ export interface SearchRequest {
   readonly conffile?: File;
   /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
   readonly strategy?: File;
+  /** What `strategy` supplies of `query`, `subject` or `database`, and the program that searches and reads them. */
+  readonly supplied?: SuppliedInputs;
 }
 
 export interface ToolDirectoryFile {
@@ -219,7 +227,18 @@ export interface SearchRunView {
   /** How much came of the engine's files that the run waits for; none once it has them. */
   readonly engineDownload?: EngineDownloadProgress | undefined;
   readonly result?: ResultSetRef;
+  /** The session file that it was opened from. */
+  readonly opened?: OpenedFrom;
 }
+
+export interface OpenedFrom {
+  readonly name: string;
+  /** When the file was saved. */
+  readonly savedAt: number;
+}
+
+/** A run of a session file whose outputs the Data worker has taken (`Coordinator.addOpened`). */
+export type OpenedRun = Pick<SavedRun, 'snapshot' | 'record' | 'conffile'> & { readonly result: ResultSetRef };
 
 export interface ToolRunView {
   readonly snapshot: ToolRunSnapshot;
@@ -627,6 +646,42 @@ export class Coordinator {
     return turn;
   }
 
+  /** What a session file holds of a completed search (`result` is there). */
+  async savedRun({ snapshot, record, result }: SearchRunView & { readonly result: ResultSetRef }): Promise<SavedRun> {
+    const { runId } = snapshot;
+    const conffile = this.conffiles.get(runId);
+    // Not the outfmt 0 text that the results screen has made for itself (`alignments`).
+    const made = [...this.made.values()].filter((job) => job.runId === runId && job.alignments === undefined && job.settled !== undefined && 'made' in job.settled);
+    return {
+      snapshot,
+      record,
+      result,
+      blocks: await this.deps.data.savedStreams(runId),
+      ...(conffile === undefined ? {} : { conffile: new Uint8Array(await conffile.arrayBuffer()) }),
+      madeOutputs: made.length,
+    };
+  }
+
+  /**
+   * Adds the runs of a session file after those of the session; `make` gets the numbers that are taken. It takes its turn
+   * with the enqueues, whose runs have their numbers before they are shown.
+   */
+  addOpened(make: (taken: ReadonlySet<number>) => readonly OpenedRun[], opened: OpenedFrom): Promise<readonly OpenedRun[]> {
+    const turn = this.enqueueTurn.then(() => {
+      const { runs } = this.state.get();
+      const added = make(new Set(runs.map(({ snapshot }) => snapshot.number)));
+      for (const { snapshot, conffile } of added) {
+        this.nextNumber = Math.max(this.nextNumber, snapshot.number + 1);
+        if (conffile !== undefined) this.conffiles.set(snapshot.runId, new Blob([conffile as BlobPart]));
+      }
+      this.setRuns([...runs, ...added.map(({ snapshot, record, result }): SearchRunView => ({ snapshot, status: 'completed', record, result, opened }))]);
+      void this.refreshStorage();
+      return added;
+    });
+    this.enqueueTurn = turn.then(() => undefined, () => undefined);
+    return turn;
+  }
+
   /** Whether a search, a tool run or the self-test (`withEngine`) has the engine. */
   isBusy(): boolean {
     return this.active !== undefined;
@@ -761,6 +816,7 @@ export class Coordinator {
             ? { queryFile: { flag: request.queryFile.flag, name: request.queryFile.name } }
             : { queryName: 'query.fa' }),
           ...(request.database !== undefined ? { databaseName: request.database.name } : { subjectName: 'subject.fa' }),
+          ...(request.supplied === undefined ? {} : { supplied: request.supplied.roles }),
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
@@ -786,6 +842,7 @@ export class Coordinator {
             ? { queryFile: { flag: request.queryFile.flag, name: request.queryFile.name } }
             : { queryName }),
           ...(request.database !== undefined ? { databaseName: request.database.name } : { subjectName }),
+          ...(request.supplied === undefined ? {} : { supplied: request.supplied.roles }),
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
@@ -866,7 +923,12 @@ export class Coordinator {
       let query: InputSnapshot;
       let subject: InputSnapshot;
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
-      const reader = (role: 'query' | 'subject'): FastaReader => ({ program: request.program, role, dataLoaders, parseDeflines });
+      const reader = (role: InputRole): FastaReader => ({
+        program: request.supplied?.program ?? request.program,
+        role,
+        dataLoaders,
+        parseDeflines,
+      });
       try {
         // A run that prints the command line's help or version reads no input (line WQA's D14, 2026-11-20).
         // A PSSM/MSA query (`-in_pssm`/`-in_msa`) has no FASTA query input: its file is mounted read-only in `runDirectories`.
@@ -903,6 +965,7 @@ export class Coordinator {
           ...(windowMasker === undefined ? {} : { windowMasker }),
           ...(conffile === undefined ? {} : { conffile: conffile.snapshot }),
           ...(strategy === undefined ? {} : { strategy: strategy.snapshot }),
+          ...(request.supplied === undefined || prints !== null ? {} : { supplied: request.supplied }),
           ...(dryRun ? { dryRun: true as const } : {}),
           ...(prints === null ? {} : { prints }),
           queuedAt,
@@ -1049,8 +1112,10 @@ export class Coordinator {
    * name that the run's command gives them, so that the command runs on it (line WQA's D22, 2026-11-23).
    */
   async exportInput(runId: string, role: 'query' | 'subject'): Promise<void> {
-    const input = this.findSearch(runId)?.snapshot[role];
+    const view = this.findSearch(runId);
+    const input = view?.snapshot[role];
     if (input?.from === undefined) throw new Error(`the run's ${role} is a file of yours as you gave it`);
+    if (input.notHeld !== undefined) throw new Error(noSequences(view!.snapshot.number, role, input.notHeld));
     this.deps.downloader.save(input.name, input.bytes, 'text/plain');
   }
 
@@ -1369,6 +1434,8 @@ export class Coordinator {
    */
   lettersTurn(runId: string, signal?: AbortSignal): Promise<LettersTurn> {
     if (signal?.aborted) return Promise.reject(signal.reason);
+    const { number, database } = this.findSearch(runId)?.snapshot ?? {};
+    if (database?.notHeld) return Promise.reject(new Error(notInSessionFile(number!, `the files of its database ${database.name}`)));
     const id = this.deps.newRunId();
     return new Promise((resolve, reject) => {
       let over!: () => void;
@@ -1701,7 +1768,7 @@ export class Coordinator {
           // The BLASTDB of the run's command (`BLASTDB=<folders> losat …`, argv.ts `commandWords`): the engine has it too.
           ...(snapshot.database?.blastdbEnv === undefined ? {} : { blastdb: snapshot.database.blastdbEnv }),
           requestedThreads: snapshot.requestedThreads,
-          ...(snapshot.windowMasker === undefined ? {} : { windowMasker: snapshot.windowMasker }),
+          ...(snapshot.windowMasker === undefined ? {} : { windowMasker: engineCounts(snapshot.windowMasker) }),
           ...(snapshot.conffile === undefined || conffile === undefined ? {} : { conffile: { name: snapshot.conffile.name, file: conffile } }),
           ...(snapshot.strategy === undefined || strategy === undefined ? {} : { strategy: { name: snapshot.strategy.name, file: strategy } }),
         },
@@ -2408,7 +2475,8 @@ function inputName(input: SequenceInput, role: 'query' | 'subject', run: Paramet
   return inputFileName(run, role);
 }
 
-function engineInput(input: InputSnapshot): EngineInput {
+export function engineInput(input: InputSnapshot): EngineInput {
+  if (input.notHeld !== undefined) throw new Error(`the sequences of ${input.name} are not in this session`);
   return {
     bytes: input.bytes,
     sha256: input.sha256,
@@ -2416,6 +2484,12 @@ function engineInput(input: InputSnapshot): EngineInput {
     records: input.records,
     ...(input.assembled === true ? { assembled: true } : {}),
   };
+}
+
+/** The counts file of a run as the engine reads it; a run of a session file only names it, and never starts. */
+export function engineCounts({ file, ...counts }: CountsSnapshot): CountsFile {
+  if (file === undefined) throw new Error(`the counts file ${counts.name} is not in this session`);
+  return { ...counts, file };
 }
 
 /**

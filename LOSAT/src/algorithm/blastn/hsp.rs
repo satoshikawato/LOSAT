@@ -1,6 +1,6 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::{self, Write};
-use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
@@ -1029,11 +1029,11 @@ impl<L: HitListEntry> HitList<L> {
 pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportWrite>(
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
@@ -1115,11 +1115,11 @@ pub(crate) fn write_query_rows<W: Write>(
     writer: &mut W,
     q_idx: usize,
     hit_list_opt: Option<&BlastnHitList>,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
     config: &OutputConfig,
@@ -1222,7 +1222,7 @@ pub(crate) fn write_query_header<W: Write>(
     q_idx: usize,
     hit_list_opt: Option<&BlastnHitList>,
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
 ) -> io::Result<()> {
@@ -1248,7 +1248,7 @@ pub(crate) fn write_query_header<W: Write>(
 pub(crate) fn write_hsp_rows<W: Write>(
     writer: &mut W,
     hsps: &[BlastnHsp],
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &OutputConfig,
     hsp_index: &mut HspIndex,

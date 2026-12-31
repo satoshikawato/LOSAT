@@ -798,6 +798,9 @@ fn parse_old_style_name(bytes: &[u8]) -> (Vec<u8>, u64, u64) {
     (index_base, start_vol, stop_vol)
 }
 
+#[cfg(any(test, losat_fuzz))]
+#[path = "mb_index_exercise_tests.rs"]
+pub(crate) mod exercise_tests;
 #[cfg(test)]
 #[path = "mb_index_tests.rs"]
 mod tests;

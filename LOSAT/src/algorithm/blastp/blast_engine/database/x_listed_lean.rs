@@ -3,8 +3,8 @@
 //!
 //! Without the switch, `ListedSubjects::read_titles` makes one `FastaRecord` per listed subject
 //! (every subject of the preliminary hit lists): its letters in ASCII and its stored title, empty
-//! for a subject in no final hit list. The reports then copy every title into an `Arc` twice, once
-//! for outfmt 0 (`subject_titles`) and once for the `stitle` field (`ListedTitles::stitles`). With
+//! for a subject in no final hit list. The `stitle` field then copies every title into an `Arc`
+//! (`ListedTitles::stitles`); outfmt 0 made a second copy when the numbers here were taken. With
 //! the UniRef50 database, the first query batch (91 queries) of 100 at 32 threads lists 70,701
 //! subjects of 50.8 MB of letters: the records added 41 MiB and the two title copies 10 MiB of
 //! anonymous memory on top of the listed sequences (`ListedSubjects::encoded`, which the redo read

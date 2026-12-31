@@ -2316,12 +2316,12 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     let blastn = TabularWriter::new(&nident_spec, Program::Blastn, "BLASTN 2.17.0+", None);
     let mut rows = TabularRows::default();
     let mut buf = Vec::new();
-    hsp.num_ident = 0;
+    (hsp.num_ident, hsp.engine_ident) = (0, 0);
     assert!(tblastx
         .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
         .is_none());
     assert_eq!(buf, b"q1\t0\n");
-    hsp.num_ident = 10;
+    (hsp.num_ident, hsp.engine_ident) = (10, 10);
     let stop = tblastx
         .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
         .expect("the letters of a row with identities");
@@ -2344,7 +2344,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     };
     let mut rows = TabularRows::default();
     let mut buf = Vec::new();
-    hsp.num_ident = 0;
+    (hsp.num_ident, hsp.engine_ident) = (0, 0);
     for s_frame in [1, -1] {
         hsp.s_frame = s_frame;
         assert!(letters
@@ -2363,7 +2363,8 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         Some(RowStopKind::UnresolvedRow)
     );
     // `nident` and `sframe` of a minus-strand Std-seg row in a BLASTN report: the frame's null
-    // pointer only where the identities open the counts' block.
+    // pointer only where the engine's identities open NCBI's counts' block; without them the row
+    // shows the frame it is given (`TabularSpec::shows_counts`; NCBI's 0).
     let nident_frame_rows =
         TabularWriter::new(&nident_frame, Program::Blastn, "BLASTN 2.17.0+", None)
             .translated_rows();
@@ -2373,8 +2374,8 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     assert!(nident_frame_rows
         .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
         .is_none());
-    assert_eq!(buf, b"q1\t0\t0\n");
-    hsp.num_ident = 10;
+    assert_eq!(buf, b"q1\t0\t-1\n");
+    (hsp.num_ident, hsp.engine_ident) = (10, 10);
     assert_eq!(
         nident_frame_rows
             .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)

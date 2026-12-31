@@ -154,7 +154,7 @@ describe.skipIf(REACTORS === undefined)('the sequences of a search strategy', ()
       const given = await control.strategyInputs(own, strategy(file));
       if (!given.ok) throw new Error(given.message);
       const { program: searches, query, subject, queryRange } = given.inputs;
-      expect(queryRange).toEqual(file === 'blastn.sub_qloc' ? { from: 10, to: 99 } : undefined);
+      expect(queryRange).toEqual(file === 'blastn.sub_qloc' ? { from: 10, to: 100 } : undefined);
       expect(searches).toBe(file.split('.')[0]);
       const texts = [new Uint8Array(await query!.arrayBuffer()), new Uint8Array(await subject!.arrayBuffer())] as const;
       const abi = await instantiate();

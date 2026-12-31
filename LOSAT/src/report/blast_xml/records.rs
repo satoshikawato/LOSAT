@@ -284,9 +284,8 @@ pub enum HitTaxonomy {
     /// The scientific name, written after the taxid (an empty one too).
     Named(Vec<u8>),
     /// The taxonomy database does not know the taxid (or is damaged): the description is the id
-    /// alone. The texts are the `ERR_POST` messages of this hit's lookup (NCBI writes them again
-    /// at every hit).
-    NotFound(Vec<String>),
+    /// alone.
+    NotFound,
 }
 
 /// The `taxonomy` of a hit without a taxonomy lookup.

@@ -516,7 +516,7 @@ binding は API が持つものを Python の形にするだけで、engine の�
 - `makeblastdb(*words, input=b"")`、`blastdbcmd(*words)`：`ToolOutput`（`bytes`、`text`、`diagnostics`）を返す。失敗は `SearchError`、引数の誤りは `ArgumentError`。
 
 ### 13.7 残ること
-- ~~`-db` のバッチごとの再利用：`run_batches` はバッチごとにデータベースを開き直す（§11.3 の測定の続き）。taxonomy データベースについて NCBI が 1 回だけ書くメッセージも、読むバッチごとに出る。~~ 線 LIB-SESSION PR A（#2431）で解決した：1 回の呼び出しはデータベースを 1 度だけ開き、taxonomy データベースを開くときのメッセージも 1 回だけ出る。`Offset error at end of taxdb file.` は、最後の項目を引くバッチごとに出る。
+- ~~`-db` のバッチごとの再利用：`run_batches` はバッチごとにデータベースを開き直す（§11.3 の測定の続き）。taxonomy データベースについて NCBI が 1 回だけ書くメッセージも、読むバッチごとに出る。~~ 線 LIB-SESSION PR A（#2431）で解決した：1 回の呼び出しはデータベースを 1 度だけ開き、taxonomy データベースを開くときのメッセージも 1 回だけ出る。`taxdb.btd` が `taxdb.bti` より短いときの LOSAT の警告も 1 回だけ出る。
 
 ## 14. 公開の準備（2026-11-06）
 
@@ -681,6 +681,17 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 - engine を変える PR は、dev との時間とメモリの比較の表を本文に載せる。
 - ガイドの現行機能の部分のうち manual に無い手順（相互最上位、上位対象、`qcovs` による被覆、アーカイブの再整形、バイト比較、座標と長さの単位の表、「ヒットなし」と「検索していない」の区別、Biopython の `SeqRecord` からの入力、Biopython 1.86 で消えた `Bio.Blast.Applications` からの移行）は、事実確認の訂正を入れてから `docs/manual/src/libraries/python.md` に足す。
 
+### 18.7 コマンドラインにあって API に無いプログラム（2026-12-29）
+
+保守者は 2026-12-29 に、`rpsblast`、`rpstblastn`、`deltablast`、`rpsbproc`、`makeprofiledb`、`blastdb_aliastool`、`blastdbcheck` を API に足すと決めた（`Q-API-GAPS=A`、`Q-API-DBTOOLS=A`）。2026-12-31 に、これを v0.3.0 の条件にした。§18.2 の先頭の規則が、ここの項目にも掛かる。これらを求める外部の利用者は見つかっていない。
+
+| 項目 | Rust（`losat::api`） | Python（`pylosat`） | NCBI の対応物 | 受け入れ条件 |
+|---|---|---|---|---|
+| DB の道具 3 つ | `run_makeprofiledb`、`run_blastdb_aliastool`、`run_blastdbcheck`。形は `run_makembindex` と同じ（引数の語、標準入力の代わりの reader、標準出力と標準エラーの代わりの writer） | `makeprofiledb`、`blastdb_aliastool`、`blastdbcheck` | `makeprofiledb.cpp:1920-1923`、`blastdb_aliastool.cpp:704-707`、`blastdbcheck.cpp:1555-1559` の `main` | 作る file、標準出力、標準エラー、失敗の文が、同じ commit のコマンドラインと一致する。`blastdbcheck` の無作為抽出は呼び出しごとに変わるので、抽出の無い検査で比べる |
+| `rpsbproc` | `run_rpsbproc`。形は `run_blast_formatter` と同じ。ドメインのデータファイルはディスクから読む | `rpsbproc` | `rpsbproc_main.cpp:1870`（RpsbProc 0.5.1）の `main` | 標準出力、標準エラー、`-o` の file、失敗の文が、同じ commit のコマンドラインと一致する |
+
+LOSAT Web には足さない。
+
 ## 19. 検索セッション（DB とスレッドを開いたままの検索、2026-12-25 の開発方針）
 
 ### 19.1 保守者の決定
@@ -708,7 +719,15 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 
 > search.open_session(db)でDBとスレッドプールを確保し、候補が決まるたびにsession.run(queries)で結果を受け取る。繰り返しの最後に解放する。既知の答えを再利用するキャッシュは、引き続きアプリ側で管理する。
 
-最終的な名前と、開く時に固定する物は、B（§19.6）で決めて、その時にこの節に記録する（`search.open_session(db)` と `session.run(queries)` は文書の案で、確定ではない）。
+最終的な名前と、開く時に固定する物（B で決めた。2026-12-30、委任による判断）：
+
+- Rust：`losat::api::open_session(&Search, database, diagnostics)` が `Session` を返す。`Session` の `run`、`run_collect`、`run_to_file`、`batches`（と、失敗の前に書いた物も返す `run_collect_written`、`batches_written`）は、同じ名前の関数と同じ結果を返す。query は `Queries`（`new`、`packed`、`pssm`、`msa`、または `InputRecords::queries`）で渡すので、呼び出しが別の DB を名指すことはできない。`Session` を落とすと DB を閉じる。
+- Python：`Search.open_session(Database(...))` が `Session` を返す。`run`、`run_to_file`、`batches` は `Search` の同じ名前の method から subject を除いた引数を取る。`close` か `with` で閉じる。1 つのセッションの呼び出しは 1 つずつ走り、別の thread の呼び出しは待つ。終わっていない `Batches` がある間の呼び出しは `RuntimeError`。
+- 開く時に固定する物：`Search`（program と全部の option）、DB の名前、設定ファイル、`BLASTDB` と作業 directory。検索が必要な時に読む環境変数（`BATCH_SIZE` など）は、これまでどおり呼び出しごとに読む。
+- 開く時の検査は、どの呼び出しも拒む物だけを拒む。query や format で決まる検査は呼び出しがする。
+- 設定ファイルについてのメッセージは、開く時に 1 度だけ出る。option と DB についてのメッセージは、`run` と同じく呼び出しごとに出る。
+- DB の更新：呼び出しの始めに、読んだファイルと探した場所を 1 つずつ見直す（装置、inode、大きさ、変更時刻）。違いがあれば DB を開き直す。検索の途中の書き換えと、これらが全部同じままの書き換えは分からない。NCBI の process は DB を見直さないので、対応物は無い。
+- 失敗：検索の失敗は次の呼び出しに影響しない。panic の後と、DB のファイルが開けないか読めなかった後は、次の呼び出しが DB を開き直す。
 
 ### 19.3 受け入れ条件
 
@@ -753,3 +772,5 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 作業線は LIB-SESSION。順は S1（今のコードの事実）→ S4（設計）→ S5（実装。PR は下の A と B）で、測定は並行して行う。実装の PR は `dev` への 2 本：A（branch `lib-session-proto`：1 回の呼び出しの中で DB を 1 度だけ開き、スレッドプールを 1 度だけ作り、既にある入口をその上に置く）、その後に B（branch `lib-session-open`：公開のセッション（Rust と pylosat））。
 
 2026-12-27 注: A は、`run_batches` の batch をまたいでプールを保つ形を取りやめた（委任による判断、`docs/decisions/OWNER_DECISIONS.d/2431.md`）。DB とプールの両方を保つ版を ws の 8 スレッドで dev（6eced5f69d）と比べると、blastp の query 1 件の呼び出しが 15.4 → 19.6 ms、`-seqidlist`（1,000 配列）で query 1 件ずつの 40 batch が 1062 → 1342 ms と遅くなった。はっきり速くなった 1 行（core_nt にリストを使う blastn）は、プールの無い 1 スレッドでも速い。1 件の分は検索を別のスレッドへ移す費用とみられる（dev も新しいスレッドから呼ぶと 19.0 ms）。40 batch の分の原因は分かっていない。A に残るのは、呼び出しの中で DB を 1 度だけ開くこと。セッション（B）が DB とスレッドプールを保つことは変わらず、保つプールの速さは B で測る。
+
+2026-12-30 注: B の `Session` は DB と設定を保つ。スレッドプールは、`run` と同じく呼び出しごとに作る。保つプールは A の測定で遅くなる場合があったので、呼び出しごとの待ち時間を 1、2、8 スレッドで測った（c129727c78、blastp、query 1 件ずつ 1,000 回、ws）。検索そのものがほとんど無い DB（80 文字の配列 1 本）でも、8 スレッドの呼び出しは 1 スレッドより 0.71 ms 長いだけで、保つプールで減らせるのは多くてもこの分になる（10 MB の DB の 5.5 ms の呼び出しの 13 %、2 スレッドでは 2 %）。A で試した形は、検索を別のスレッドへ移すだけで 1 件に約 4 ms を足した。そこで B はプールを保たない。文書の文「DBとスレッドプールを保持する」のうちプールの分は、保守者がこの数字を見て、保たずに今の形で完成とすると決めた（2026-12-31、`docs/decisions/OWNER_DECISIONS.d/2561.md`）。

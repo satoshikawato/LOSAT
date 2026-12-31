@@ -106,7 +106,7 @@ fn no_x_drop_redo(
     _: &BlastCompoAlignment,
     _: EMatrixAdjustRule,
     _: Option<&AdjustedProteinMatrix>,
-    _: &BlastCompoSequenceData,
+    _: &crate::core::composition_adjustment::redo_alignment::BlastCompoQueryRange<'_>,
     _: &crate::core::composition_adjustment::redo_alignment::BlastCompoSequenceRange,
     _: i32,
     _: &BlastCompoSequenceData,
@@ -172,6 +172,7 @@ fn run(
         composition: read_aa_composition(&query),
         eff_search_space: searchsp,
         words: Some(build_query_word_hashes(&query)),
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
     let matching_seq =
         BlastCompoMatchingSequence::new_translated(3, subject.as_bytes().into(), 1).unwrap();
@@ -412,6 +413,7 @@ fn run_from(
         composition: read_aa_composition(&query),
         eff_search_space: 1e6,
         words: Some(build_query_word_hashes(&query)),
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
     let matching_seq =
         BlastCompoMatchingSequence::new_translated(3, subject.as_bytes().into(), 1).unwrap();

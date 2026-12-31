@@ -680,7 +680,7 @@ input[type='radio'] {
 }
 
 .option-lead {
-  white-space: nowrap;
+  white-space: pre;
 }
 
 /* Search screen */
@@ -2825,6 +2825,11 @@ pre.range-text > .output-chunk {
 .details-list dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* A name, a command or a value as it is typed (CommandText, Run details): two spaces in a row are two, a tab is a tab. */
+.as-typed {
+  white-space: pre-wrap;
 }
 
 .command-line {

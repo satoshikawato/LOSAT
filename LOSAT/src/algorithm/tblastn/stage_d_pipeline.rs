@@ -928,6 +928,7 @@ pub(super) fn x_search_batches<'p>(
         let side = x_subject_side.as_ref();
         let search_in = &search_in;
         let pools = x_own_pools.len();
+        let files = &crate::utils::files_read::current();
         let reports: Vec<_> = std::thread::scope(|scope| {
             let handles: Vec<_> = x_own_pools
                 .iter()
@@ -935,6 +936,7 @@ pub(super) fn x_search_batches<'p>(
                 .map(|(index, range)| {
                     let own = x_own_pool_threads(threads, pools, index);
                     scope.spawn(move || {
+                        let _files = crate::utils::files_read::enter(files.clone());
                         with_search_pool(own, "tblastn", |own_pool| match side {
                             Some(side) => search_in(range.clone(), &own_pool.x_with_ext(side)),
                             None => search_in(range.clone(), own_pool),

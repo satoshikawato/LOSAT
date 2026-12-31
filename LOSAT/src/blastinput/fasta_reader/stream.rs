@@ -5,7 +5,7 @@
 //! pinned stream behaviour (`LOSAT/tests/unit/blastx_stage_e_io_stream_expected.tsv`); every
 //! program's reader, BLASTX's too, reads through them.
 use super::reader::SEQ_DATA_KEPT;
-use super::{BytesReader, Doubled, Growth};
+use super::{BytesReader, Doubled, Growth, LongLine};
 use crate::ncbi_str::is_space;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 
@@ -220,73 +220,112 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
         held + available.map_or(0, |left| left(self.input.get_mut()).unwrap_or(0))
     }
 
-    /// `ToTheEnd`: a block for `more` bytes after those of `block` and for all that the input still has.
-    /// It asks for no more than a record's letters can take (`FastaReader::check_length`), which is what
-    /// a block of a 32-bit memory can hold; where that is not to be had, `block` grows as a `Vec` does.
+    /// `ToTheEnd`: a record's `letters`, `SEQ_DATA_KEPT` or more with the `more` bytes that come behind
+    /// them, go on in a block for those and for all that the input still has. It is no longer than a record's letters can be (`FastaReader::check_length`),
+    /// which is what a block of a 32-bit memory can hold; where that is not to be had, `letters` grow as
+    /// a `Vec` does.
+    ///
+    /// The block is a 1,024th longer than that, so that each next one is shorter than the room which the
+    /// one before gave back, by a 1,024th of its record (1 KiB or more): there the allocator's own bytes
+    /// and what the record keeps besides its letters have their place. A slack of one length would not
+    /// do that. A block that does not fit in that room is taken behind it, and the module's memory grows
+    /// to twice the input.
     #[cold]
     #[inline(never)]
-    fn room_to_the_end(&mut self, block: &mut Vec<u8>, more: usize) {
-        let room = (block.len() + more).saturating_add(self.left());
-        let _ = block.try_reserve_exact(room.min(i32::MAX as usize).saturating_sub(block.len()));
+    fn take_block(&mut self, letters: &mut Vec<u8>, more: usize) {
+        if letters.len() + more < SEQ_DATA_KEPT {
+            return;
+        }
+        let room = (letters.len() + more).saturating_add(self.left());
+        let room = room.saturating_add(room / 1024).min(i32::MAX as usize);
+        let state = self.growth.state_mut();
+        if state.has_block {
+            let _ = letters.try_reserve_exact(room.saturating_sub(letters.len()));
+            return;
+        }
+        if letters.capacity() != SEQ_DATA_KEPT {
+            state.letters_kept = Vec::with_capacity(SEQ_DATA_KEPT);
+        }
+        if !state.line_is_full {
+            state.line_kept = Vec::with_capacity(SEQ_DATA_KEPT + self.input.capacity());
+            state.line_is_full = true;
+        }
+        let mut block = Vec::new();
+        if block.try_reserve_exact(room).is_err() {
+            return;
+        }
+        block.append(letters);
+        let small = std::mem::replace(letters, block);
+        if small.capacity() == SEQ_DATA_KEPT {
+            state.letters_kept = small;
+        }
+        state.has_block = true;
     }
 
-    /// `ToTheEnd` before the next bytes of the buffered input go to `line`: a line of data that has
-    /// come to `SEQ_DATA_KEPT` bytes and needs a longer buffer goes on in the record's block, behind the
-    /// letters of the record. Returns how far that moved the line's start in `line`. A line that starts
-    /// with `>` is no data; its buffer grows as a `Vec` does.
+    /// `ToTheEnd` after bytes of the buffered input that do not end `line`: a line of data that has come
+    /// to `SEQ_DATA_KEPT` bytes and needs a longer buffer goes on in the record's block, behind its
+    /// `letters`, which are an empty buffer then. Returns how far that moved the line's start in `line`.
+    ///
+    /// The buffer of any other line grows as a `Vec` does: a blank line, a line whose first byte behind
+    /// spaces is `>`, and a line read byte by byte (from a pushback buffer).
     #[inline(always)]
-    fn long_line(&mut self, line: &mut Vec<u8>) -> usize {
-        if self.growth.to_the_end().is_none()
-            || line.len() < SEQ_DATA_KEPT
-            || line.capacity() - line.len() >= self.input.capacity()
-        {
+    fn long_line(&mut self, line: &mut Vec<u8>, letters: &mut G::Letters<'_>) -> usize {
+        if line.len() < SEQ_DATA_KEPT || line.capacity() - line.len() >= self.input.capacity() {
             return 0;
         }
-        self.move_long_line(line)
+        G::lent(letters).map_or(0, |letters| self.move_long_line(line, letters))
     }
 
     /// `long_line` of a line that needs a longer buffer, out of the loop that reads every line.
     #[cold]
     #[inline(never)]
-    fn move_long_line(&mut self, line: &mut Vec<u8>) -> usize {
-        let Some(state) = self.growth.to_the_end() else {
+    fn move_long_line(&mut self, line: &mut Vec<u8>, letters: &mut Vec<u8>) -> usize {
+        if self.growth.state().line.long {
             return 0;
-        };
-        if state.in_line.is_some()
-            || matches!(
-                line.iter().find(|&&byte| !is_space(byte)),
-                None | Some(b'>')
-            )
+        }
+        let first = line.iter().position(|&byte| !is_space(byte));
+        #[cfg(test)]
         {
+            self.growth.state_mut().looked_at += first.unwrap_or(line.len());
+        }
+        if first.is_none_or(|first| line[first] == b'>') {
             return 0;
         }
-        let mut block = std::mem::take(&mut state.letters);
-        let letters = block.len();
-        state.in_line = Some(letters);
-        self.room_to_the_end(&mut block, line.len());
-        block.append(line);
-        std::mem::swap(line, &mut block);
-        if let Some(state) = self.growth.to_the_end() {
-            state.letters = block;
-        }
-        letters
+        self.growth.state_mut().line_is_full = true;
+        let before = letters.len();
+        self.take_block(letters, line.len());
+        letters.append(line);
+        let state = self.growth.state_mut();
+        // Its letters are the block's, whatever the block is.
+        state.has_block = true;
+        state.line_kept = std::mem::replace(line, std::mem::take(letters));
+        *letters = std::mem::take(&mut state.letters_kept);
+        state.line = LongLine {
+            long: true,
+            letters: before,
+        };
+        before
     }
 
-    /// `ToTheEnd` before `more` bytes go behind a record's letters: letters of `SEQ_DATA_KEPT` bytes
-    /// that need a longer block take one to the input's end.
+    /// `ToTheEnd` before `more` bytes go behind a record's letters: letters that need a longer buffer
+    /// take their block, if they are long enough for one.
     #[inline(always)]
     fn record_room(&mut self, letters: &mut Vec<u8>, more: usize) {
-        if letters.capacity() - letters.len() < more && letters.len() + more >= SEQ_DATA_KEPT {
-            self.room_to_the_end(letters, more);
+        if letters.capacity() - letters.len() < more {
+            self.take_block(letters, more);
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:87-105
     // NCBI reference (598d8ae6): c++/src/corelib/ncbistre.cpp:151-174
-    fn getline(&mut self, delimiters: &[u8], line: &mut Vec<u8>) -> Option<u8> {
+    fn getline(
+        &mut self,
+        delimiters: &[u8],
+        line: &mut Vec<u8>,
+        mut letters: G::Letters<'_>,
+    ) -> Option<u8> {
         line.clear();
         loop {
-            self.long_line(line);
             // Without pushback buffers the bytes come from the buffered input in order, so
             // the bytes before a delimiter are copied at once and the delimiter is taken
             // from the buffer (LOSAT's speed; the bytes, the delimiter taken and the
@@ -308,6 +347,9 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
                             line.extend_from_slice(buffered);
                             let length = buffered.len();
                             self.input.consume(length);
+                            if G::TO_THE_END {
+                                self.long_line(line, &mut letters);
+                            }
                             continue;
                         }
                     }
@@ -332,12 +374,16 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
     /// `getline` with the one delimiter `eol`, which also gives the first position of
     /// `watch` in the line (the `find` of `alt_eol` in `m_Line` in `x_AdvanceEOLSimple`, found while
     /// the line is read: LOSAT's speed only).
-    fn getline_watching(&mut self, eol: u8, watch: u8, line: &mut Vec<u8>) -> Option<usize> {
+    fn getline_watching(
+        &mut self,
+        eol: u8,
+        watch: u8,
+        line: &mut Vec<u8>,
+        mut letters: G::Letters<'_>,
+    ) -> Option<usize> {
         line.clear();
         let mut watched = None;
         loop {
-            let moved = self.long_line(line);
-            watched = watched.map(|position| position + moved);
             if self.bulk && self.pushback.is_empty() && !self.failed {
                 let buffered = match self.input.fill_buf() {
                     Ok(bytes) => bytes,
@@ -364,6 +410,10 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
                             line.extend_from_slice(buffered);
                             let length = buffered.len();
                             self.input.consume(length);
+                            if G::TO_THE_END {
+                                let moved = self.long_line(line, &mut letters);
+                                watched = watched.map(|position| position + moved);
+                            }
                         }
                     }
                     continue;
@@ -403,8 +453,14 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
     }
     // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:245-267
     // NCBI reference (598d8ae6): c++/src/corelib/stream_utils.cpp:437-443
-    fn advance_simple(&mut self, eol: u8, alternate: u8, line: &mut Vec<u8>) -> EolStyle {
-        if let Some(position) = self.getline_watching(eol, alternate, line) {
+    fn advance_simple(
+        &mut self,
+        eol: u8,
+        alternate: u8,
+        line: &mut Vec<u8>,
+        letters: G::Letters<'_>,
+    ) -> EolStyle {
+        if let Some(position) = self.getline_watching(eol, alternate, line, letters) {
             let position = position + 1;
             if eol != b'\n' || position != line.len() {
                 let rest = line[position..].to_vec();
@@ -562,10 +618,11 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
     // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:271-281
     /// The switch of `operator++` on the end-of-line style (the caller has checked
     /// `AtEOF` and the ungot line): the next line into `line`, without its end of line.
-    pub(crate) fn advance(&mut self, line: &mut Vec<u8>) {
+    /// `letters`: `LineReader::next_line`.
+    pub(crate) fn advance(&mut self, line: &mut Vec<u8>, letters: G::Letters<'_>) {
         match self.eol {
             EolStyle::Unknown => {
-                let last = self.getline(b"\r\n", line);
+                let last = self.getline(b"\r\n", line, letters);
                 // Successful unget clears eofbit before get rereads the last byte.
                 if self.failed && !line.is_empty() {
                     self.failed = false;
@@ -577,13 +634,13 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
                 }
             }
             EolStyle::Cr => {
-                self.advance_simple(b'\r', b'\n', line);
+                self.advance_simple(b'\r', b'\n', line, letters);
             }
             EolStyle::Lf => {
-                self.advance_simple(b'\n', b'\r', line);
+                self.advance_simple(b'\n', b'\r', line, letters);
             }
             EolStyle::CrLf => {
-                let style = self.advance_simple(b'\n', b'\r', line);
+                let style = self.advance_simple(b'\n', b'\r', line, letters);
                 if style == EolStyle::Mixed {
                     self.eol = EolStyle::Cr;
                 } else if style != EolStyle::CrLf {
@@ -591,7 +648,7 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
                 }
             }
             EolStyle::Mixed => {
-                self.getline(b"\r\n", line);
+                self.getline(b"\r\n", line, letters);
             }
         }
     }
@@ -731,8 +788,12 @@ impl<R: Read, G: Growth> LineReader<R, G> {
     /// An increment of the reader followed by its dereference: the next line (the ungot line again after
     /// `UngetLine`, an empty line at the end).
     ///
+    /// `letters`: those of the record so far (`Growth::lend`). A long line (`FastaStream::long_line`) has
+    /// them in front of it in its block (`LongLine::letters`), and their buffer is an empty one until
+    /// `put_long_line`.
+    ///
     /// NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:154-175
-    pub(crate) fn next_line(&mut self) -> &[u8] {
+    pub(crate) fn next_line(&mut self, letters: G::Letters<'_>) -> &[u8] {
         if self.at_eof() {
             self.line.clear();
             return &self.line;
@@ -742,15 +803,7 @@ impl<R: Read, G: Growth> LineReader<R, G> {
             self.unget_line = false;
             return &self.line;
         }
-        if let Some(state) = self.stream.growth.to_the_end() {
-            state.in_line = None;
-        }
-        self.stream.advance(&mut self.line);
-        &self.line
-    }
-
-    /// The current line (`*reader`).
-    pub(crate) fn line(&self) -> &[u8] {
+        self.stream.advance(&mut self.line, letters);
         &self.line
     }
 
@@ -766,53 +819,63 @@ impl<R: Read, G: Growth> LineReader<R, G> {
         self.line = line;
     }
 
-    /// `next_line` where the line may be data of the record whose letters so far are `letters`. If it is a
-    /// long line (`FastaStream::long_line`), they are in front of it in its block (`letters_in_line`),
-    /// and `letters` is an empty buffer until `put_data_line`.
-    pub(crate) fn next_data_line(&mut self, letters: &mut Vec<u8>) {
-        if let Some(state) = self.stream.growth.to_the_end() {
-            std::mem::swap(&mut state.letters, letters);
-        }
-        self.next_line();
-        if let Some(state) = self.stream.growth.to_the_end() {
-            std::mem::swap(&mut state.letters, letters);
-        }
+    /// `ToTheEnd`: gives back a long line, `block`, after `take_line`: what it holds of letters
+    /// (`LongLine::letters`) are the record's `letters`.
+    pub(crate) fn put_long_line(&mut self, mut block: Vec<u8>, letters: &mut Vec<u8>) {
+        let state = self.stream.growth.state_mut();
+        block.truncate(std::mem::take(&mut state.line).letters);
+        state.letters_kept = std::mem::replace(letters, block);
+        self.line = std::mem::take(&mut state.line_kept);
     }
 
-    /// Gives back the line of `take_line` after `next_data_line`: `put_line`, or the block of a long line
-    /// as the record's `letters`, of which it holds `letters_in_line`.
-    pub(crate) fn put_data_line(&mut self, mut line: Vec<u8>, letters: &mut Vec<u8>) {
-        if let Some(state) = self.stream.growth.to_the_end() {
-            if let Some(length) = state.in_line.take() {
-                line.truncate(length);
-                std::mem::swap(&mut line, letters);
-            }
-        }
-        self.put_line(line);
+    /// `ToTheEnd`: the state of the current line.
+    #[inline(always)]
+    pub(crate) fn long_line(&self) -> &LongLine {
+        &self.stream.growth.state().line
     }
 
-    /// `Growth::letters_in_line` of the current line.
-    pub(crate) fn letters_in_line(&self) -> Option<usize> {
-        self.stream.growth.letters_in_line()
+    #[inline(always)]
+    pub(crate) fn long_line_mut(&mut self) -> &mut LongLine {
+        &mut self.stream.growth.state_mut().line
     }
 
-    /// `more` of the bytes of the long line's block are letters now.
-    pub(crate) fn add_letters_in_line(&mut self, more: usize) {
-        if let Some(state) = self.stream.growth.to_the_end() {
-            state.in_line = state.in_line.map(|letters| letters + more);
+    /// `ToTheEnd`: `put_long_line` of a long line that a refusal left in the reader.
+    pub(crate) fn end_long_line(&mut self, letters: &mut Vec<u8>) {
+        if self.long_line().long {
+            let line = self.take_line();
+            self.put_long_line(line, letters);
         }
     }
 
-    /// `FastaStream::record_room` before the letters of a line of `more` bytes, for `ToTheEnd`.
+    /// `ToTheEnd::looked_at`.
+    #[cfg(test)]
+    pub(super) fn looked_at(&self) -> usize {
+        self.stream.growth.state().looked_at
+    }
+
+    /// `ToTheEnd`: whether the letters of the record are in a block that the reader does not keep.
+    #[inline(always)]
+    pub(crate) fn has_block(&self) -> bool {
+        self.stream.growth.state().has_block
+    }
+
+    /// `ToTheEnd`: the record has its block. The buffer for the letters of the next record.
+    #[cold]
+    pub(crate) fn leave_block(&mut self) -> Vec<u8> {
+        let state = self.stream.growth.state_mut();
+        state.has_block = false;
+        let mut line = std::mem::take(&mut state.line_kept);
+        if line.capacity() > self.line.capacity() {
+            line.extend_from_slice(&self.line);
+            self.line = line;
+        }
+        std::mem::take(&mut state.letters_kept)
+    }
+
+    /// `ToTheEnd`: `FastaStream::record_room` before the letters of a line of `more` bytes.
+    #[inline(always)]
     pub(crate) fn record_room(&mut self, letters: &mut Vec<u8>, more: usize) {
-        if self.to_the_end() {
-            self.stream.record_room(letters, more);
-        }
-    }
-
-    /// Whether the buffers grow as `ToTheEnd`.
-    pub(crate) fn to_the_end(&mut self) -> bool {
-        self.stream.growth.to_the_end().is_some()
+        self.stream.record_room(letters, more);
     }
 
     /// `FastaStream::bulk`.

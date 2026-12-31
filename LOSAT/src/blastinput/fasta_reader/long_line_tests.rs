@@ -109,7 +109,7 @@ fn a_long_line_in_its_records_block_reads_as_in_its_own_buffer() {
     let mixed = bytes.line(long + 77_777, false);
     let short = bytes.line(70, true);
     let half = bytes.line(long - 100, false);
-    let comment = [&mixed[..long + 70_000], b";", &clean[..1000]].concat();
+    let comment = [&mixed[..long + 70_000], b";", &clean[..100_000]].concat();
     let spaces = [vec![b' '; 100], clean.clone(), vec![b'\t'; 100]].concat();
     let blank = vec![b' '; long + 9_000];
     let blank_first = [&blank[..], &clean[..]].concat();
@@ -169,20 +169,45 @@ fn a_long_line_in_its_records_block_reads_as_in_its_own_buffer() {
     }
 }
 
-/// The block of a long line starts with the letters before it and is no longer than both; the line's own
-/// buffer stays for the lines that follow.
+/// The block of a long line starts with the letters before it and is a 1,024th longer than both; the
+/// buffers of a line and of letters stay for the lines that follow.
 #[test]
 fn a_long_line_ends_in_its_records_block() {
     let text = Bytes(3).line(3 * reader::SEQ_DATA_KEPT, true);
     let mut lines = LineReader::new(FastaStream::from_reader(Hosted(&text)));
     let mut letters = b"ACGT".to_vec();
-    lines.next_data_line(&mut letters);
-    assert_eq!(lines.letters_in_line(), Some(4));
+    lines.next_line(ToTheEnd::lend(&mut letters));
+    assert!(lines.long_line().long && lines.long_line().letters == 4);
     let line = lines.take_line();
     assert_eq!(line[..4], *b"ACGT");
-    assert!(line[4..] == text && line.capacity() <= text.len() + 4);
-    assert!(letters.is_empty() && letters.capacity() <= 2 * reader::SEQ_DATA_KEPT);
-    lines.add_letters_in_line(10);
-    lines.put_data_line(line, &mut letters);
-    assert!(letters[4..] == text[..10] && lines.letters_in_line().is_none());
+    let room = text.len() + 4;
+    assert!(line[4..] == text && line.capacity() == room + room / 1024);
+    assert!(letters.is_empty() && letters.capacity() == reader::SEQ_DATA_KEPT);
+    lines.long_line_mut().letters += 10;
+    lines.put_long_line(line, &mut letters);
+    assert!(letters[4..] == text[..10] && !lines.long_line().long);
+    assert!(lines.has_block());
+    assert_eq!(lines.leave_block().capacity(), reader::SEQ_DATA_KEPT);
+    let line = lines.take_line();
+    assert!((reader::SEQ_DATA_KEPT..4 * reader::SEQ_DATA_KEPT).contains(&line.capacity()));
+}
+
+/// A long line that gets no block, blank or with `>` behind its spaces, is looked at once for each
+/// buffer that it outgrows, also where the ends of lines are mixed and it is read byte by byte.
+#[test]
+fn a_long_blank_line_is_looked_at_once_a_buffer() {
+    let blank = vec![b' '; 5 * reader::SEQ_DATA_KEPT];
+    for first in ["ACGT\n", ">a\nACGT\rACGT\nACGTACGT\n"] {
+        for end in ["\n", ">\n"] {
+            let text = [first.as_bytes(), &blank, end.as_bytes(), b"ACGT\n"].concat();
+            let mut lines = LineReader::new(FastaStream::from_reader(Hosted(&text)));
+            let mut letters = Vec::new();
+            while !lines.at_eof() {
+                lines.next_line(ToTheEnd::lend(&mut letters));
+                assert!(!lines.long_line().long);
+            }
+            let looked_at = lines.looked_at();
+            assert!(looked_at <= 2 * blank.len(), "{looked_at} for {first:?}");
+        }
+    }
 }

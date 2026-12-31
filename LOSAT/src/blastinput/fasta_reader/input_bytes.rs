@@ -3,16 +3,26 @@
 
 use std::io::Read;
 
-/// How the reader's buffers of a line and of a record's letters grow, as a type: a reader over an
-/// opened file or a slice (`Doubled`) has none of the code of the other one. No NCBI counterpart
-/// (LOSAT Web's memory; the letters, the lines and their order are the same).
+/// How the reader's buffers of a line and of a record's letters grow, as a type. The code of `ToTheEnd`
+/// stands behind `TO_THE_END`: a reader over an opened file or a slice (`Doubled`) has none of it. No
+/// NCBI counterpart (LOSAT Web's memory; the letters, the lines and their order are the same).
 pub trait Growth: Default {
-    /// The state of `ToTheEnd`; `None` for `Doubled`.
-    fn to_the_end(&mut self) -> Option<&mut ToTheEnd>;
+    /// Whether this is `ToTheEnd`.
+    const TO_THE_END: bool;
 
-    /// The letters of the record that stand in the block of a long line (`ToTheEnd`), not in the
-    /// reader's buffer of letters.
-    fn letters_in_line(&self) -> Option<usize>;
+    /// The letters of the record so far, lent to the reading of a line, which may be its data; no value at
+    /// all for `Doubled`.
+    type Letters<'a>;
+
+    fn lend(letters: &mut Vec<u8>) -> Self::Letters<'_>;
+
+    /// The letters lent, if any.
+    fn lent<'a>(letters: &'a mut Self::Letters<'_>) -> Option<&'a mut Vec<u8>>;
+
+    /// The state of `ToTheEnd`; for its code only.
+    fn state(&self) -> &ToTheEnd;
+
+    fn state_mut(&mut self) -> &mut ToTheEnd;
 }
 
 /// Growth as a `Vec` grows: each new block twice the one before it, both held while it is filled.
@@ -20,12 +30,21 @@ pub trait Growth: Default {
 pub struct Doubled;
 
 impl Growth for Doubled {
-    fn to_the_end(&mut self) -> Option<&mut ToTheEnd> {
+    const TO_THE_END: bool = false;
+    type Letters<'a> = ();
+
+    fn lend(_: &mut Vec<u8>) {}
+
+    fn lent((): &mut ()) -> Option<&mut Vec<u8>> {
         None
     }
 
-    fn letters_in_line(&self) -> Option<usize> {
-        None
+    fn state(&self) -> &ToTheEnd {
+        unreachable!("no code of `ToTheEnd` runs")
+    }
+
+    fn state_mut(&mut self) -> &mut ToTheEnd {
+        unreachable!("no code of `ToTheEnd` runs")
     }
 }
 
@@ -33,24 +52,53 @@ impl Growth for Doubled {
 /// beside each other there for a record of 2^30 letters, and no block holds 2^31 bytes.
 ///
 /// A record of `reader::SEQ_DATA_KEPT` letters or more has one block, taken for all that the input can
-/// still fill (`FastaStream::room_to_the_end`); its end gives back the rest. A line of data that long is
-/// read in that block, behind the letters before it (`FastaStream::long_line`), and becomes letters in
-/// place (`FastaReader::parse_long_line`): no other block is as long as a long line.
+/// still fill (`FastaStream::take_block`); its end gives back the rest, where the next record's block
+/// fits. A line that long, if it is data and is read from the buffered input, goes on in that block,
+/// behind the letters before it (`FastaStream::long_line`), and becomes letters in place
+/// (`FastaReader::parse_long_line`).
 #[derive(Default)]
 pub struct ToTheEnd {
-    /// While a line of data is read: the record's letters. The line's own buffer once the line is long.
-    pub(super) letters: Vec<u8>,
-    /// Set while the line is a long one: how many letters its block starts with.
-    pub(super) in_line: Option<usize>,
+    pub(super) line: LongLine,
+    /// Whether the record being read has its block.
+    pub(super) has_block: bool,
+    /// The reader's buffers of letters and of a line while the block has their place. Both are there in
+    /// full size before the first block and stay: one that grew later would take a piece of the room
+    /// that a block left.
+    pub(super) letters_kept: Vec<u8>,
+    pub(super) line_kept: Vec<u8>,
+    /// Whether the buffer of a line has that size.
+    pub(super) line_is_full: bool,
+    /// The bytes that `FastaStream::move_long_line` has looked at.
+    #[cfg(test)]
+    pub(super) looked_at: usize,
+}
+
+/// The current line, if it is a long one: a line of data in its record's block.
+#[derive(Default)]
+pub struct LongLine {
+    pub(super) long: bool,
+    /// The letters of the record that its block starts with; 0 for any other line.
+    pub(super) letters: usize,
 }
 
 impl Growth for ToTheEnd {
-    fn to_the_end(&mut self) -> Option<&mut ToTheEnd> {
-        Some(self)
+    const TO_THE_END: bool = true;
+    type Letters<'a> = Option<&'a mut Vec<u8>>;
+
+    fn lend(letters: &mut Vec<u8>) -> Option<&mut Vec<u8>> {
+        Some(letters)
     }
 
-    fn letters_in_line(&self) -> Option<usize> {
-        self.in_line
+    fn lent<'a>(letters: &'a mut Option<&mut Vec<u8>>) -> Option<&'a mut Vec<u8>> {
+        letters.as_deref_mut()
+    }
+
+    fn state(&self) -> &ToTheEnd {
+        self
+    }
+
+    fn state_mut(&mut self) -> &mut ToTheEnd {
+        self
     }
 }
 

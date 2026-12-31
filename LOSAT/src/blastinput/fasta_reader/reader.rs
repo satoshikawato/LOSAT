@@ -350,6 +350,106 @@ pub(super) const SEQ_DATA_KEPT: usize = 1 << 20;
 /// and its letters stay in the processor's cache.
 const LONG_LINE_PIECE: usize = 1 << 16;
 
+/// The letters of the bytes `$s` of a data line go to `$self.seq_data`: the loop of `ParseDataLine` over a
+/// line's characters. `$from`: the position of `$s` in its line; `$comment`: what a `;` does, which ends
+/// the line; `$begin`: a step before the loop. The value: whether there is a hyphen.
+///
+/// A macro, so that the line of every reader (`parse_data_line`) has the loop in its own code and the long
+/// line of LOSAT Web's memory (`parse_long_line`) has the same loop over its pieces.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:774-1016 (the
+/// character switch is cited at `char_types`)
+macro_rules! data_letters {
+    ($self:ident, $s:ident, $from:expr, $comment:expr $(, $begin:stmt)?) => {{
+        let parse_protein =
+            DataLineAlphabet::new($self.believed_molecule, $self.config.protein).is_protein();
+        let (types, residues, masked) = if parse_protein {
+            (&PROTEIN_CHAR_TYPES, &PROTEIN_RESIDUES, &PROTEIN_MASKED)
+        } else {
+            (
+                &NUCLEOTIDE_CHAR_TYPES,
+                &NUCLEOTIDE_RESIDUES,
+                &NUCLEOTIDE_MASKED,
+            )
+        };
+        let mut hyphen_seen = false;
+        $($begin)?
+        let bulk = $self.lines.bulk();
+        let mut pos = 0;
+        while pos < $s.len() {
+            let c = $s[pos];
+            match types[c as usize] {
+                // After the first residue of a run, `CloseMask` (`OpenMask`) has nothing
+                // left to do for the others, which are copied at once (LOSAT's speed).
+                CharType::Residue => {
+                    $self.seq_data.push(c);
+                    $self.close_mask();
+                    let rest = &$s[pos + 1..];
+                    let run = if !bulk {
+                        0
+                    } else if parse_protein {
+                        run_length(rest, residues, sure_protein)
+                    } else {
+                        run_length(rest, residues, sure_nucleotide)
+                    };
+                    $self.seq_data.extend_from_slice(&$s[pos + 1..pos + 1 + run]);
+                    pos += run;
+                }
+                CharType::MaskedResidue => {
+                    $self.seq_data.push(c.to_ascii_uppercase());
+                    $self.open_mask();
+                    let rest = &$s[pos + 1..];
+                    let run = if !bulk {
+                        0
+                    } else if parse_protein {
+                        run_length(rest, masked, sure_protein_masked)
+                    } else {
+                        run_length(rest, masked, sure_nucleotide_masked)
+                    };
+                    $self.seq_data
+                        .extend($s[pos + 1..pos + 1 + run].iter().map(u8::to_ascii_uppercase));
+                    pos += run;
+                }
+                CharType::HyphenToIgnoreAndWarn => hyphen_seen = true,
+                CharType::Comment => $comment,
+                CharType::Space => {}
+                CharType::Bad => $self.bad_positions.push(($from + pos) as u32),
+            }
+            pos += 1;
+        }
+        hyphen_seen
+    }};
+}
+
+/// The end of `ParseDataLine`, behind the letters of a line (`data_letters`): the checks and the warnings
+/// of the whole line.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:774-1016
+macro_rules! data_line_end {
+    ($self:ident, $hyphen_seen:ident, $warn:ident) => {{
+        $self.check_length()?;
+        if $hyphen_seen {
+            let line = $self.line_number();
+            $self.post_warning(
+                Problem::IgnoredResidue,
+                format!("CFastaReader: Hyphens are invalid and will be ignored around line {line}")
+                    .as_bytes(),
+                $warn,
+            )?;
+        }
+        if !$self.bad_positions.is_empty() {
+            let mut message = format!(
+                "FASTA-Reader: Ignoring invalid {}residues at position(s): ",
+                super::believed::nuc_or_prot($self.believed_molecule)
+            )
+            .into_bytes();
+            convert_bad_indexes_to_string(&mut message, $self.line_number(), &$self.bad_positions);
+            $self.post_warning(Problem::InvalidResidue, &message, $warn)?;
+        }
+        Ok(())
+    }};
+}
+
 /// NCBI's `CFastaReader` state of the record being read (`ReadOneSeq` resets it).
 pub(crate) struct FastaReader<R: Read, G = Doubled> {
     pub(crate) lines: LineReader<R, G>,
@@ -558,11 +658,11 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
     ) -> Result<UpperRecord, ReadError> {
         if self.config.data_loaders {
             let (program, role) = (self.config.program, self.config.role);
-            if self.lines.to_the_end() {
+            if G::TO_THE_END {
+                self.lines.end_long_line(&mut self.seq_data);
                 self.seq_data.clear();
             }
-            self.lines.next_data_line(&mut self.seq_data);
-            let line = self.lines.line();
+            let line = self.lines.next_line(G::lend(&mut self.seq_data));
             if let Some(rejection) = super::seq_id::reject_seq_id_line(line, program, role) {
                 return Err(ReadError::Unsupported(rejection));
             }
@@ -603,7 +703,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
                 ));
             }
             if c == Some(b'>') {
-                self.lines.next_line();
+                self.lines.next_line(G::lend(&mut self.seq_data));
                 let raw = self.lines.take_line();
                 let modified;
                 let next_line = match raw.strip_prefix(b">?_") {
@@ -633,42 +733,32 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
                     break;
                 }
             }
-            self.lines.next_data_line(&mut self.seq_data);
-            let mut raw = self.lines.take_line();
-            let long = self.lines.letters_in_line();
+            self.lines.next_line(G::lend(&mut self.seq_data));
+            if G::TO_THE_END && self.lines.long_line().long {
+                self.read_long_line(&mut need_defline, warn)?;
+                continue;
+            }
+            let raw = self.lines.take_line();
             // `NStr::TruncateSpaces_Unsafe` of the line (`eTrunc_Both`, fasta.cpp:376).
-            let line = truncate_spaces(&raw[long.unwrap_or(0)..]);
+            let line = truncate_spaces(&raw);
             if line.is_empty() || matches!(line[0], b'!' | b'#' | b';') {
-                self.lines.put_data_line(raw, &mut self.seq_data);
+                self.lines.put_line(raw);
                 continue;
             }
             if need_defline {
                 if self.config.parse_deflines {
                     let line_number = self.line_number();
-                    self.lines.put_data_line(raw, &mut self.seq_data);
-                    return Err(ReadError::Parse {
-                        code: super::ParseErrorCode::NoDefline,
-                        message: format!(
-                            "CFastaReader: Input doesn't start with a defline or comment around \
-                             line {line_number}"
-                        ),
-                        line: line_number,
-                    });
+                    self.lines.put_line(raw);
+                    return Err(self.no_defline(line_number));
                 }
                 self.parse_def_line(b">");
                 need_defline = false;
             }
-            let parsed = if let Some(letters) = long {
-                let length = line.len();
-                let start = raw.len() - truncate_spaces_begin(&raw[letters..]).len();
-                self.parse_long_line(&mut raw, start..start + length, warn)
-            } else {
-                match line.strip_prefix(b">?_") {
-                    Some(rest) => self.parse_data_line(&[b">".as_slice(), rest].concat(), warn),
-                    None => self.parse_data_line(line, warn),
-                }
+            let parsed = match line.strip_prefix(b">?_") {
+                Some(rest) => self.parse_data_line(&[b">".as_slice(), rest].concat(), warn),
+                None => self.parse_data_line(line, warn),
             };
-            self.lines.put_data_line(raw, &mut self.seq_data);
+            self.lines.put_line(raw);
             parsed?;
         }
         if need_defline && self.lines.at_eof() {
@@ -798,12 +888,24 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
         format!("{}{n}", self.config.id_prefix)
     }
 
+    /// The error of a record without a defline under `-parse_deflines`, met on `line_number`.
+    fn no_defline(&self, line_number: u64) -> ReadError {
+        ReadError::Parse {
+            code: super::ParseErrorCode::NoDefline,
+            message: format!(
+                "CFastaReader: Input doesn't start with a defline or comment around \
+                 line {line_number}"
+            ),
+            line: line_number,
+        }
+    }
+
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:713-772
     /// `bIsNuc` only feeds `eProblem_TooManyAmbiguousResidues`, which `CBlastFastaInputSource`
     /// ignores (`blast_fasta_input.cpp:360`), and the other warning needs `good == 0`, which
     /// the format error before has already thrown.
     fn check_data_line(&self, s: &[u8]) -> Result<(), ReadError> {
-        if self.letter_count() != 0 {
+        if !self.seq_data.is_empty() {
             return Ok(());
         }
         let (mut good, mut bad) = (0usize, 0usize);
@@ -839,143 +941,85 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
             return self.parse_gap_line(s, warn);
         }
         self.check_data_line(s)?;
-        self.lines.record_room(&mut self.seq_data, s.len());
-        self.bad_positions.clear();
-        let (hyphen_seen, _) = self.parse_letters(s, 0);
-        self.end_data_line(hyphen_seen, warn)
+        if G::TO_THE_END {
+            self.lines.record_room(&mut self.seq_data, s.len());
+        }
+        let hyphen_seen = data_letters!(self, s, 0, break, self.bad_positions.clear());
+        data_line_end!(self, hyphen_seen, warn)
     }
 
-    /// `parse_data_line` of a long line (`FastaStream::long_line`), the bytes `line` of its block: they
-    /// become letters in place, behind those that the block starts with (`letters_in_line`). A piece of
-    /// the line gives no more letters than it has bytes, so no byte is written before it is read.
+    /// `read_fasta_seq`'s steps for a long line (`FastaStream::long_line`), which is no blank one and none
+    /// that starts with `>`: its bytes become letters in the block that they are in, behind the record's
+    /// letters before them.
     ///
     /// No NCBI counterpart: LOSAT Web's memory (`ToTheEnd`).
     #[cold]
     #[inline(never)]
+    fn read_long_line(&mut self, need_defline: &mut bool, warn: Warn<'_>) -> Result<(), ReadError> {
+        let mut block = self.lines.take_line();
+        let line = truncate_spaces_begin(&block[self.lines.long_line().letters..]);
+        let start = block.len() - line.len();
+        let line = start..start + truncate_spaces_end(line).len();
+        let read = if matches!(block[start], b'!' | b'#' | b';') {
+            Ok(())
+        } else if *need_defline && self.config.parse_deflines {
+            Err(self.no_defline(self.line_number()))
+        } else {
+            if std::mem::take(need_defline) {
+                self.parse_def_line(b">");
+            }
+            self.parse_long_line(&mut block, line, warn)
+        };
+        self.lines.put_long_line(block, &mut self.seq_data);
+        read
+    }
+
+    /// `parse_data_line` of the bytes `line` of `block`, a piece at a time: a piece gives no more letters
+    /// than it has bytes, so no byte is written before it is read. `seq_data` holds the letters of the
+    /// piece alone; those before them count in `total_gap_length` meanwhile, for the positions and the
+    /// length (an error ends the record, and that count with it).
     fn parse_long_line(
         &mut self,
         block: &mut [u8],
         line: std::ops::Range<usize>,
         warn: Warn<'_>,
     ) -> Result<(), ReadError> {
-        self.check_data_line(&block[line.clone()])?;
+        let gaps = self.total_gap_length;
+        let mut letters = self.lines.long_line().letters;
+        if letters == 0 {
+            self.check_data_line(&block[line.clone()])?;
+        }
+        self.total_gap_length += letters as u32;
         self.bad_positions.clear();
-        let mut hyphen_seen = false;
-        for at in line.clone().step_by(LONG_LINE_PIECE) {
-            let piece = &block[at..line.end.min(at + LONG_LINE_PIECE)];
-            let (hyphen, comment) = self.parse_letters(piece, at - line.start);
-            hyphen_seen |= hyphen;
-            let letters = self.letter_count();
-            block[letters - self.seq_data.len()..letters].copy_from_slice(&self.seq_data);
-            self.lines.add_letters_in_line(self.seq_data.len());
+        let (mut hyphen_seen, mut ended) = (false, false);
+        for start in line.clone().step_by(LONG_LINE_PIECE) {
+            let piece = &block[start..line.end.min(start + LONG_LINE_PIECE)];
+            hyphen_seen |= data_letters!(self, piece, start - line.start, {
+                ended = true;
+                break;
+            });
+            block[letters..letters + self.seq_data.len()].copy_from_slice(&self.seq_data);
+            letters += self.seq_data.len();
+            self.total_gap_length += self.seq_data.len() as u32;
             self.seq_data.clear();
-            if comment {
+            if ended {
                 break;
             }
         }
-        self.end_data_line(hyphen_seen, warn)
-    }
-
-    /// The character loop of `ParseDataLine` over `s`, the bytes from `at` on of a data line: the letters
-    /// go behind those of `seq_data`. Returns whether there was a hyphen, and whether a comment ended the
-    /// line.
-    #[inline(always)]
-    fn parse_letters(&mut self, s: &[u8], at: usize) -> (bool, bool) {
-        let parse_protein =
-            DataLineAlphabet::new(self.believed_molecule, self.config.protein).is_protein();
-        let (types, residues, masked) = if parse_protein {
-            (&PROTEIN_CHAR_TYPES, &PROTEIN_RESIDUES, &PROTEIN_MASKED)
-        } else {
-            (
-                &NUCLEOTIDE_CHAR_TYPES,
-                &NUCLEOTIDE_RESIDUES,
-                &NUCLEOTIDE_MASKED,
-            )
-        };
-        let mut hyphen_seen = false;
-        let bulk = self.lines.bulk();
-        let mut pos = 0;
-        while pos < s.len() {
-            let c = s[pos];
-            match types[c as usize] {
-                // After the first residue of a run, `CloseMask` (`OpenMask`) has nothing
-                // left to do for the others, which are copied at once (LOSAT's speed).
-                CharType::Residue => {
-                    self.seq_data.push(c);
-                    self.close_mask();
-                    let rest = &s[pos + 1..];
-                    let run = if !bulk {
-                        0
-                    } else if parse_protein {
-                        run_length(rest, residues, sure_protein)
-                    } else {
-                        run_length(rest, residues, sure_nucleotide)
-                    };
-                    self.seq_data.extend_from_slice(&s[pos + 1..pos + 1 + run]);
-                    pos += run;
-                }
-                CharType::MaskedResidue => {
-                    self.seq_data.push(c.to_ascii_uppercase());
-                    self.open_mask();
-                    let rest = &s[pos + 1..];
-                    let run = if !bulk {
-                        0
-                    } else if parse_protein {
-                        run_length(rest, masked, sure_protein_masked)
-                    } else {
-                        run_length(rest, masked, sure_nucleotide_masked)
-                    };
-                    self.seq_data
-                        .extend(s[pos + 1..pos + 1 + run].iter().map(u8::to_ascii_uppercase));
-                    pos += run;
-                }
-                CharType::HyphenToIgnoreAndWarn => hyphen_seen = true,
-                CharType::Comment => return (hyphen_seen, true),
-                CharType::Space => {}
-                CharType::Bad => self.bad_positions.push((at + pos) as u32),
-            }
-            pos += 1;
-        }
-        (hyphen_seen, false)
-    }
-
-    /// The end of `ParseDataLine`: the record's length, and the warnings of the line.
-    fn end_data_line(&mut self, hyphen_seen: bool, warn: Warn<'_>) -> Result<(), ReadError> {
-        self.check_length()?;
-        if hyphen_seen {
-            let line = self.line_number();
-            self.post_warning(
-                Problem::IgnoredResidue,
-                format!("CFastaReader: Hyphens are invalid and will be ignored around line {line}")
-                    .as_bytes(),
-                warn,
-            )?;
-        }
-        if !self.bad_positions.is_empty() {
-            let mut message = format!(
-                "FASTA-Reader: Ignoring invalid {}residues at position(s): ",
-                super::believed::nuc_or_prot(self.believed_molecule)
-            )
-            .into_bytes();
-            convert_bad_indexes_to_string(&mut message, self.line_number(), &self.bad_positions);
-            self.post_warning(Problem::InvalidResidue, &message, warn)?;
-        }
-        Ok(())
+        self.lines.long_line_mut().letters = letters;
+        let end = data_line_end!(self, hyphen_seen, warn);
+        self.total_gap_length = gaps;
+        end
     }
 
     /// LOSAT's limit: NCBI keeps positions in `TSeqPos` (32 bits) and BLAST's sequence
     /// lengths in `Int4`; a record longer than that is an explicit rejection
     /// (`super::record_too_long`).
     fn check_length(&self) -> Result<(), ReadError> {
-        if self.letter_count() as u64 + self.total_gap_length as u64 > i32::MAX as u64 {
+        if self.seq_data.len() as u64 + self.total_gap_length as u64 > i32::MAX as u64 {
             return Err(super::record_too_long(&self.config));
         }
         Ok(())
-    }
-
-    /// `m_CurrentPos`: the letters of the record so far.
-    fn letter_count(&self) -> usize {
-        self.lines.letters_in_line().unwrap_or(0) + self.seq_data.len()
     }
 
     /// `GetCurrentPos` with `ePosWithGapsAndSegs`: the raw position plus the gaps before it
@@ -983,7 +1027,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
     ///
     /// NCBI reference (598d8ae6): c++/include/objtools/readers/fasta.hpp:502-516
     fn current_pos_with_gaps(&self) -> u32 {
-        self.letter_count() as u32 + self.total_gap_length
+        self.seq_data.len() as u32 + self.total_gap_length
     }
 
     /// The mask is always recorded (LOSAT marks the masked residues by case, and the
@@ -1074,7 +1118,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
             }
             Vec::new()
         } else if self.total_gap_length > 0 {
-            if self.holds_long_block() {
+            if G::TO_THE_END && self.lines.has_block() {
                 self.seq_data.shrink_to_fit();
             }
             let mut new_data =
@@ -1091,13 +1135,14 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
             if self.seq_data.len() > pos {
                 new_data.extend_from_slice(&self.seq_data[pos..]);
             }
-            if self.holds_long_block() {
-                self.seq_data = Vec::new();
+            if G::TO_THE_END && self.lines.has_block() {
+                self.seq_data = self.lines.leave_block();
             }
             new_data
         } else if letters_to == LettersTo::Held {
             std::mem::take(&mut self.seq_data)
-        } else if self.seq_data.len() < SEQ_DATA_KEPT && !self.holds_long_block() {
+        } else if self.seq_data.len() < SEQ_DATA_KEPT && !(G::TO_THE_END && self.lines.has_block())
+        {
             // The buffer stays for the next record (LOSAT's speed: no regrowth per record).
             let sequence = self.seq_data.clone();
             self.seq_data.clear();
@@ -1106,6 +1151,9 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
             // LOSAT's memory: the record keeps no growth slack of the buffer.
             let mut sequence = std::mem::take(&mut self.seq_data);
             sequence.shrink_to_fit();
+            if G::TO_THE_END && self.lines.has_block() {
+                self.seq_data = self.lines.leave_block();
+            }
             sequence
         };
         if !self.config.protein {
@@ -1161,12 +1209,6 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
             },
             masks,
         ))
-    }
-
-    /// `ToTheEnd`: whether the record's letters have a block that the reader does not keep for the next
-    /// record. One that grew as a `Vec` for fewer letters than `SEQ_DATA_KEPT` is shorter.
-    fn holds_long_block(&mut self) -> bool {
-        self.lines.to_the_end() && self.seq_data.capacity() >= 2 * SEQ_DATA_KEPT
     }
 
     /// `-parse_deflines` (`IdScope::add_record`): the record's letters are complete and its letters

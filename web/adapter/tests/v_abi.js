@@ -1142,6 +1142,22 @@ function checkLongRecord(reactor) {
   assert.ok(grown < 64 * 2 ** 20, `the refusal took ${grown} bytes`);
 }
 
+// The block of a long record's letters fits where the one of the record before it was, so that the memory of
+// many of them is about the input's length (abi_v2.md §3): records on one line each, in both cases.
+function checkManyLongRecords(reactor) {
+  const letters = 1_500_000, records = 40, text = Buffer.alloc(records * (letters + 5), "ACGTTGCAAC".repeat(30) + "acgttgcaac".repeat(20));
+  for (let record = 0; record < records; record++) {
+    text.write(`>c${10 + record}\n`, record * (letters + 5), "latin1");
+    if (record > 0) text[record * (letters + 5) - 1] = 10;
+  }
+  const before = reactor.memory().buffer.byteLength;
+  const registered = reactor.call("losat_web2_register", "blastn", 1, 1, 0, text);
+  assert.ok(registered.status > 0, registered.error);
+  const grown = reactor.memory().buffer.byteLength - before;
+  assert.ok(grown < text.length + 16 * 2 ** 20, `${text.length} bytes of long records took ${grown} bytes`);
+  assert.equal(reactor.call("losat_web2_release", registered.status).status, 0);
+}
+
 // describe, validate, register and scan: the responses and errors the application sees.
 function checkSurface(reactor, native) {
   for (const program of Object.keys(FORMATS)) {
@@ -1403,6 +1419,7 @@ function checkSurface(reactor, native) {
   assert.equal(reactor.call("losat_web2_release", data.status).status, 0);
   checkHostReadFailure(reactor);
   checkLongRecord(reactor);
+  checkManyLongRecords(reactor);
   // scan_begin and register with parse_deflines=1 read other-molecule Seq-id records with NCBI's alphabet and
   // encoding, matching register_inputs (line RG-XT item X7-5, ABI version 15).
   for (const [program, file, plainLens, pdLens] of [

@@ -25,6 +25,7 @@ mod tests;
 use std::borrow::Cow;
 use std::io::{Read, Seek};
 
+use input_bytes::LongLine;
 pub use input_bytes::{BytesReader, Doubled, Growth, InputBytes, ToTheEnd};
 pub(crate) use stream::FastaStream;
 use stream::LineReader;

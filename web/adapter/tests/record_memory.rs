@@ -1,6 +1,7 @@
-//! The memory that `register` takes for long records and long lines: beside a record's letters no other
-//! block grows with the input, however the letters lie on lines, so that a record of 2^30 letters and
-//! more fits in the 4 GiB of a wasm32 module (docs/web/abi_v2.md §3).
+//! The memory that `register` takes for long records and long lines: a record's letters have one block,
+//! on lines of any length, and each block fits where the one before it was, so that a record of 2^30
+//! letters and more, and many long records, fit in the 4 GiB of a wasm32 module (docs/web/abi_v2.md §3).
+//! A record with a gap line has two blocks.
 //!
 //! No NCBI counterpart: the memory of LOSAT Web's engine.
 
@@ -17,6 +18,13 @@ use losat_web_adapter::store;
 static HELD: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static LONGEST: AtomicUsize = AtomicUsize::new(0);
+/// The bytes that the last long block gave back, those taken since for small blocks (each with 16 more,
+/// for the allocator; the blocks between have a place in what the buffers left as they grew), and the
+/// long blocks that did not fit in the rest: such a block is taken at the end of a wasm module's memory,
+/// which never shrinks.
+static ROOM: AtomicUsize = AtomicUsize::new(0);
+static USED: AtomicUsize = AtomicUsize::new(0);
+static MISSED: AtomicUsize = AtomicUsize::new(0);
 /// The longest block that there is memory for.
 static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 
@@ -25,6 +33,12 @@ struct Counted;
 fn taken(size: usize) {
     PEAK.fetch_max(HELD.fetch_add(size, Relaxed) + size, Relaxed);
     LONGEST.fetch_max(size, Relaxed);
+    if size < 256 || size >= MIB {
+        let used = USED.fetch_add(size + 16, Relaxed) + size + 16;
+        if size >= MIB && used > ROOM.load(Relaxed) {
+            MISSED.fetch_add(1, Relaxed);
+        }
+    }
 }
 
 // SAFETY: every call goes to `System` as it came.
@@ -53,7 +67,12 @@ unsafe impl GlobalAlloc for Counted {
             taken(size);
             HELD.fetch_sub(layout.size(), Relaxed);
         } else {
-            HELD.fetch_sub(layout.size() - size, Relaxed);
+            let back = layout.size() - size;
+            HELD.fetch_sub(back, Relaxed);
+            if layout.size() >= MIB {
+                ROOM.store(back, Relaxed);
+                USED.store(0, Relaxed);
+            }
         }
         System.realloc(block, layout, size)
     }
@@ -75,6 +94,8 @@ fn registered(program: &str, role: u32, text: Vec<u8>, case: &str) -> (usize, us
     let before = HELD.load(Relaxed);
     PEAK.store(before, Relaxed);
     LONGEST.store(0, Relaxed);
+    ROOM.store(usize::MAX, Relaxed);
+    MISSED.store(0, Relaxed);
     let failed = Cell::new(false);
     let host = HostInput::new(0, input, &failed);
     let (handle, _) = store::register(program, role, true, false, &host).expect(case);
@@ -123,11 +144,12 @@ impl BytesReader for Longer<'_> {
 /// One test: the counts are those of the whole process.
 #[test]
 fn a_record_takes_one_block_that_its_input_bounds() {
-    /// The window, and the buffers of a line and of letters below the length at which a record keeps
-    /// its block (each up to twice that length).
-    const SMALL: usize = 5 * MIB;
+    /// The window, the buffers of a line (2 MiB) and of letters, and the lists of masked letters.
+    const SMALL: usize = 6 * MIB;
     const ONE: usize = usize::MAX;
-    let shapes: [(&str, &[(usize, usize)]); 9] = [
+    // What a block has beyond the input's end (`FastaStream::take_block`).
+    let slack = |input: usize| input / 1024;
+    let shapes: [(&str, &[(usize, usize)]); 12] = [
         ("lines of 80", &[(12_000_000, 80)]),
         ("3 in lines of 60", &[(4_000_000, 60); 3]),
         ("one line", &[(12_000_000, ONE)]),
@@ -146,6 +168,18 @@ fn a_record_takes_one_block_that_its_input_bounds() {
         ),
         ("two long lines", &[(12_000_000, 6_000_000)]),
         ("lines of 1.2 million", &[(12_000_000, 1_200_000)]),
+        ("12 just long enough", &[(1_050_000, ONE); 12]),
+        ("8 of 1.5 million in lines of 80", &[(1_500_000, 80); 8]),
+        (
+            "long and short in turn",
+            &[
+                (3_000_000, 80),
+                (600_000, ONE),
+                (3_000_000, ONE),
+                (1_000_000, 80),
+                (3_000_000, 80),
+            ],
+        ),
     ];
     let forms = [("\n", false), ("\r\n", true), ("\r", false)];
     let programs = [("blastn", 1), ("blastn", 0), ("tblastn", 1), ("blastp", 1)];
@@ -161,7 +195,12 @@ fn a_record_takes_one_block_that_its_input_bounds() {
             let letters = records.iter().map(|&(letters, _)| letters).sum::<usize>();
             let input = text.len();
             let (peak, longest, kept) = registered(program, role, text, &case);
-            assert!(longest <= input, "{case}: a block of {longest} for {input}");
+            assert!(
+                longest <= input + slack(input),
+                "{case}: a block of {longest} for {input}"
+            );
+            let missed = MISSED.load(Relaxed);
+            assert_eq!(missed, 0, "{case}: blocks behind the room of the last one");
             assert!(peak <= input + SMALL, "{case}: {peak} for {input}");
             assert!(
                 (letters..letters + MIB).contains(&kept),
@@ -187,7 +226,7 @@ fn a_record_takes_one_block_that_its_input_bounds() {
         let input = text.len();
         let (peak, longest, _) = registered("blastn", 1, text, shape);
         assert!(
-            longest <= input,
+            longest <= input + slack(input),
             "{shape}: a block of {longest} for {input}"
         );
         assert!(peak <= input + SMALL, "{shape}: {peak} for {input}");

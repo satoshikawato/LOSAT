@@ -22,12 +22,13 @@ import { LICENSE_LINKS } from '../../src/ui/licenses';
 import { DOWNLOADING_ENGINE } from '../../src/ui/run-phase';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { tabBack, tabForward } from './support/keyboard';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { arrives, navigate, reload } from './support/navigate';
 import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
 import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
-import { openProfile, test as base } from './support/profile';
+import { openProfile, removeProfile, test as base } from './support/profile';
 import { buildNextRelease, buildWithoutRelease, buildWithOtherHeaders, DeployedSite, DIST, releaseIn } from './support/site';
 import { standInWakeLock, withStepTime } from './support/test';
 
@@ -52,7 +53,7 @@ const test = base.extend<{ site: DeployedSite; folder: string }, { next: string 
     await use(await standIn(profile.context, browserName));
     await profile.context.close();
     // One or two releases, each with the engine unpacked.
-    rmSync(profile.dir, { recursive: true, force: true });
+    removeProfile(profile.dir);
   },
   // Beside the empty tab that the browser starts with: it stays open when a test closes the tabs of the site.
   page: async ({ context }, use) => use(await context.newPage()),
@@ -262,6 +263,25 @@ test('a search on several threads takes both engine modules from the kept releas
   expect(site.asked.filter((path) => path !== '/release.json' && path !== SERVICE_WORKER_PATH)).toEqual([]);
 });
 
+test('inputs are checked, two at once too, in workers from the kept release, where the network does not answer', async ({ page, site }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine checks an input without a worker.');
+  site.noStore = true;
+  await open(site, page);
+  await offlineReady(page);
+  for (const path of paths(releaseIn(DIST))) site.stalled.add(path);
+  site.asked.length = 0;
+  // Both checks ask for their worker's script at the same time (startInTurn, for WebKit).
+  const file = (name: string) => ({ name: `${name}.fna`, mimeType: 'text/plain', buffer: Buffer.from(`>${name}\n${NUCLEOTIDES}\n`) });
+  await Promise.all((['query', 'subject'] as const).map((role) => page.getByTestId(`${role}-files`).setInputFiles([file(`${role}1`), file(`${role}2`)])));
+  for (const role of ['query', 'subject'] as const) {
+    for (const index of [0, 1]) {
+      await settled(page, role, index);
+      await expect(page.getByTestId(`${role}-source-${index}-check`)).toHaveAttribute('data-check', 'ok');
+    }
+  }
+  expect(site.asked.filter((path) => path !== '/release.json' && path !== SERVICE_WORKER_PATH)).toEqual([]);
+});
+
 test('another release on the site changes nothing until the user updates, which opens it whole', async ({ page, context, site, next }) => {
   const first = releaseIn(DIST);
   const second = releaseIn(next);
@@ -431,6 +451,7 @@ test('the scripts that only a press loads are kept with the others: "Getting sta
   await page.getByTestId('example-small-16s').click();
   await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
   await settled(page, 'subject');
+  await settled(page, 'query');
   await expect(page.getByTestId('subject-source-0-summary')).toContainText('6 records');
   await openParameters(page);
   await page.getByTestId('param-extra').fill('-html');
@@ -786,13 +807,13 @@ test('a first visit that cannot keep the site works, says why, and can try again
   // The line holds the focus that its Try again left only until the focus moves on (WA2-AX-04): then it is text again, so
   // a mouse click on it focuses nothing, as on any text, and Shift+Tab after the click goes to the control before it.
   const line = offlineState(page);
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect.soft(await focused(page), 'Tab from the line').not.toBe('offline-state');
   await expect.soft(line, 'the line once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await line.boundingBox())!;
   await page.mouse.click(box.x + 10, box.y + box.height / 2);
   expect.soft(await focused(page), 'the line clicked').toBe('BODY');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect.soft(await focused(page), 'Shift+Tab after the line clicked').toBe('self-test');
 });
 

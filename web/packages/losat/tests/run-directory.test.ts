@@ -6,7 +6,8 @@
 // reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
 import { describe, expect, it } from 'vitest';
 import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
-import { AGAIN_BYTES, AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
+import { AGAIN_BYTES, AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
+import type { BlobReader } from '../src/infra/reactor/input-source.ts';
 
 const ERRNO = {
   SUCCESS: 0,

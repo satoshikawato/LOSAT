@@ -5,7 +5,7 @@
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type OutputPlace, type RunOutput } from 'losat/domain';
 import { archiveOutput, runOutputs, storedOutputOf, type ArchiveOutput, type OutfmtFields } from '../domain/output-format';
 import { flagGiven } from '../domain/result-index';
-import { isToolSnapshot } from '../domain/run';
+import { isToolSnapshot, notInSessionFile } from '../domain/run';
 import type { ArchiveLoss } from '../ports/data';
 import type { AnyRunView, ToolRunView } from './coordinator';
 
@@ -29,7 +29,7 @@ type ArchiveFile = { readonly output: ArchiveOutput } | { readonly lost: Archive
  * A run's archive as blast_formatter's input (`archiveOf`): its file, or why blast_formatter cannot read that file, which
  * can be lost too (`lost`).
  */
-export type RunArchive = ArchiveFile | { readonly unreadable: string; readonly lost?: ArchiveLoss };
+export type RunArchive = ArchiveFile | { readonly unreadable: string; /** How to get another format all the same. */ readonly remedy: string; readonly lost?: ArchiveLoss };
 
 /** Why nothing is made from a run's archive: it is lost, or blast_formatter cannot read it. */
 export type ArchiveProblem = Exclude<RunArchive, { readonly output: unknown }>;
@@ -40,7 +40,15 @@ export type ArchiveProblem = Exclude<RunArchive, { readonly output: unknown }>;
  * of structured formats, blast_format.cpp:2024-2037, leaves the archive out), so that blast_formatter, NCBI's too, refuses
  * the file ("Invalid input format for BLAST Archive").
  */
-const PHI_NO_ARCHIVE = "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive";
+const PHI_NO_ARCHIVE = {
+  unreadable: "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive",
+  remedy: 'run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search)',
+};
+/** An archive of `-db` names its subjects only: blast_formatter reads their sequences from the database. */
+const noDatabase = (number: number, name: string) => ({
+  unreadable: `blast_formatter needs the files of the database, and ${notInSessionFile(number, `those of ${name}`)}`,
+  remedy: 'run the search again (Edit Search asks for the database)',
+});
 
 /**
  * The -outfmt 11 of a run, as written: the output that holds it
@@ -65,7 +73,7 @@ function archiveFileOf(run: AnyRunView): ArchiveFile | undefined {
 
 /**
  * The archive of a run from which the other formats are made (`archiveFileOf`), or why blast_formatter cannot read it, lost
- * or not: a PHI-BLAST search's (`PHI_NO_ARCHIVE`). The one rule of whether a run's archive can be read (WUX-3 design §5.3):
+ * or not: a PHI-BLAST search's (`PHI_NO_ARCHIVE`), or one of a database that a session file only names. The one rule of whether a run's archive can be read (WUX-3 design §5.3):
  * the formats offered (`formatChoices`), the session's archives (`sessionArchiveOf`), the read of one
  * (`Coordinator.getArchiveFile`) and the results screen's text of the subjects past the stored outfmt 0 ask it.
  *
@@ -74,8 +82,10 @@ function archiveFileOf(run: AnyRunView): ArchiveFile | undefined {
  */
 export function archiveOf(run: AnyRunView): RunArchive | undefined {
   const file = archiveFileOf(run);
-  if (file === undefined || !flagGiven(run.snapshot.argv, '-phi_pattern')) return file;
-  return { unreadable: PHI_NO_ARCHIVE, ...('lost' in file ? file : {}) };
+  if (file === undefined || isToolRun(run)) return undefined;
+  const { argv, number, database } = run.snapshot;
+  const unreadable = flagGiven(argv, '-phi_pattern') ? PHI_NO_ARCHIVE : database?.notHeld ? noDatabase(number, database.name) : undefined;
+  return unreadable === undefined ? file : { ...unreadable, ...('lost' in file ? file : {}) };
 }
 
 /**

@@ -77,14 +77,14 @@ fn tblastx(
     (output.stdout, messages.join("\n"), codons)
 }
 
-/// Whether a vector loop runs here: AVX2, or the 128-bit loop (SSSE3 and SSE4.1).
+/// Whether a vector loop runs here: AVX2, or the 128-bit loop (SSSE3 and SSE4.1, or aarch64).
 fn vector_cpu() -> bool {
     #[cfg(target_arch = "x86_64")]
     return std::arch::is_x86_feature_detected!("avx2")
         || (std::arch::is_x86_feature_detected!("ssse3")
             && std::arch::is_x86_feature_detected!("sse4.1"));
     #[cfg(not(target_arch = "x86_64"))]
-    return false;
+    return cfg!(target_arch = "aarch64");
 }
 
 /// Runs the search with the switch on and off at one and four threads: one report, the same

@@ -1456,8 +1456,10 @@ fn x_plans_the_side_does_not_keep_are_made_per_use_as_without_a_side() {
         .subject
     };
     let long = PackedNucleotide::from_subject_letters(&x_test_subject(3_200_000)).expect("letters");
+    let first = PackedNucleotide::from_subject_letters(&x_test_subject(786_429)).expect("letters");
     let short = PackedNucleotide::from_subject_letters(&x_test_subject(9_000)).expect("letters");
-    for (store, lean) in [(&long, x_units_translate(3_200_000)), (&short, false)] {
+    let lean = x_units_translate(786_429);
+    for (store, lean) in [(&long, lean), (&first, lean), (&short, false)] {
         let length = store.len();
         // A limit of no bytes refuses every plan: each use makes its own, the plan a use
         // makes without a side in every field.
@@ -1469,7 +1471,7 @@ fn x_plans_the_side_does_not_keep_are_made_per_use_as_without_a_side() {
         assert!(!side.keeps(side.slot(0, 1, false).unwrap(), length));
         assert_eq!(first.aa_seq(0).is_empty(), lean, "{length} bases");
         assert_eq!(x_plan_fields_difference(&first, &scan(None, store)), None);
-        // The default limit keeps both: the plan has its residues and the next use reads it.
+        // The default limit keeps all three: the plan has its residues and the next use reads it.
         let side = XSubjectSide::new(1, 1, false);
         assert!(!x_lean_subject(Some((&side, 0)), length, 1, false));
         let (kept, read) = (scan(Some(&side), store), scan(Some(&side), store));

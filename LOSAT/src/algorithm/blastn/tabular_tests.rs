@@ -438,7 +438,7 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
         .map(|s| FastaRecord::new(format!("Subject_{}", s + 1), b"a subject", &[b'A'; 400]))
         .collect();
     let ids: Vec<crate::algorithm::common::tabular::SubjectId> = (0..3)
-        .map(|s| Some(Arc::from(format!("s{s}").as_bytes())))
+        .map(|s| Some(std::sync::Arc::from(format!("s{s}").as_bytes())))
         .collect();
     let length = |s_idx: usize| 400 + s_idx;
     let spec = TabularSpec {
@@ -452,8 +452,8 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
                 .as_bytes(),
         ),
     };
-    let query_ids: Vec<Arc<[u8]>> = vec![Arc::from(&b"Query_1"[..])];
-    let query_titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"Query_1 query one"[..])];
+    let query_ids = [&b"Query_1"[..]];
+    let query_titles = [std::borrow::Cow::Borrowed(&b"Query_1 query one"[..])];
     let tab = BlastnTabular {
         spec: &spec,
         queries: &queries,

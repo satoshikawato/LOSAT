@@ -61,6 +61,7 @@ function setup(
       registries.push(registry);
       return (await options.validate?.(argv, registry, strategy)) ?? { ok: true, dataLoaders: true, parseDeflines: false };
     },
+    strategyInputs: fake.strategyInputs.bind(fake),
     prepare: (hint: EnginePrepareHint) => void prepared.push(hint),
   };
   const dropped: string[] = [];

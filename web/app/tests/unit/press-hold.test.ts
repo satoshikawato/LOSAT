@@ -1109,3 +1109,101 @@ describe('the pressed control stays under the pointer until its click (line WQA,
     });
   }
 });
+
+describe('a change before the press', () => {
+  /** A page whose observers the test runs, and how often it was laid out. */
+  function changing() {
+    const observing = new Set<() => void>();
+    let layouts = 0;
+    const view = Object.assign(new EventTarget(), {
+      MutationObserver: class {
+        constructor(private readonly callback: () => void) {}
+        observe() {
+          observing.add(this.callback);
+        }
+        disconnect() {
+          observing.delete(this.callback);
+        }
+      },
+    });
+    const documentElement = { getBoundingClientRect: () => ((layouts += 1), { height: 900 }) };
+    const document = Object.assign(new EventTarget(), { defaultView: view, documentElement }) as unknown as Document;
+    const stop = holdWhilePressed(() => undefined, undefined, document);
+    return {
+      stop,
+      over: (control: boolean) => {
+        const event = new Event('pointerover');
+        Object.defineProperty(event, 'target', { value: { closest: () => (control ? {} : null) } });
+        document.dispatchEvent(event);
+      },
+      /** The pointer goes from an element to `to`, or out of the page. */
+      out: (to: object | null) => document.dispatchEvent(Object.assign(new Event('pointerout'), { relatedTarget: to })),
+      down: () =>
+        document.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, isPrimary: true, pointerId: 1, clientX: 5, clientY: 5 })),
+      up: () => document.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1, clientX: 5, clientY: 5 })),
+      /** The click of the press: what its own handler changes comes in the same task. */
+      click: () => view.dispatchEvent(new Event('click')),
+      layouts: () => layouts,
+      /** The layouts that a change of the document brought. */
+      change: () => {
+        const before = layouts;
+        for (const callback of observing) callback();
+        return layouts - before;
+      },
+    };
+  }
+
+  // WebKit 27 took a press's place in the page before the layout whose scroll anchoring scrolled it (2026-12-31).
+  it('is laid out at once while the pointer is on a control, and only then', () => {
+    const p = changing();
+    expect(p.change()).toBe(0);
+    p.over(true);
+    expect(p.change()).toBe(1);
+    expect(p.change()).toBe(1);
+    p.over(false);
+    expect(p.change()).toBe(0);
+    p.over(true);
+    p.stop();
+    expect(p.change()).toBe(0);
+  });
+
+  // No pointerover tells that the pointer left the page, or that the finger of a tap is lifted.
+  it('is not laid out once the pointer has left the page', () => {
+    const p = changing();
+    p.over(true);
+    p.out({});
+    expect(p.change()).toBe(1);
+    p.out(null);
+    expect(p.change()).toBe(0);
+    p.stop();
+  });
+
+  // The Search tab pressed as a run ended moved down 61 px: the page was laid out short, before the click brought the form.
+  // In a press it is: a dialog's button is not kept by the hold, and its release went to another element.
+  it('is not laid out from the end of a press until its click has been handled, and then once', () => {
+    vi.useFakeTimers();
+    try {
+      const p = changing();
+      p.over(true);
+      p.down();
+      expect(p.change()).toBe(1);
+      p.up();
+      const pressed = p.layouts();
+      p.click();
+      expect(p.change()).toBe(0);
+      expect(p.layouts()).toBe(pressed);
+      vi.advanceTimersByTime(0);
+      expect(p.layouts()).toBe(pressed + 1);
+      expect(p.change()).toBe(1);
+      p.down();
+      p.up();
+      p.click();
+      p.out(null);
+      vi.advanceTimersByTime(0);
+      expect(p.change()).toBe(0);
+      p.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

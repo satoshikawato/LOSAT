@@ -604,12 +604,11 @@ fn chunk_hits(rng: &mut Rng, len: i32, mut steps_back: bool) -> Vec<Hit> {
         let b = if rng.below(2) == 0 { 3 } else { 7 };
         let diag = b + 512 * rng.below(6);
         let bounded = hits.len() % 5 == 0;
-        // Few of the hits are saved, and these end further on.
-        let saved = !bounded && rng.below(24) == 0;
+        let saved = !bounded && rng.below(2) == 0;
         hits.push(Hit {
             diag,
             s_off,
-            end: s_off + 28 + rng.below(if saved { 40 } else { 8 }),
+            end: s_off + 28 + rng.below(40),
             masked: rng.below(10) == 0,
             saved,
             bounded,
@@ -741,7 +740,7 @@ fn quiet_chunk(rng: &mut Rng, far: bool) -> Chunk {
 fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
     let mut rng = Rng(0xA076_1D64_78BD_642F);
     let (mut after_a_run, mut only_a_run, mut resets_in_a_run) = (0, 0, 0);
-    let (mut later, mut hits_in_a_run, mut again) = (0, 0, 0);
+    let (mut later, mut hits_in_a_run, mut again, mut repaired) = (0, 0, 0, 0);
     for _pass in 0..20 {
         let handed_over = Arc::new(HandedOver::new(0));
         let mut workers = [DiagHashTable::new(0), DiagHashTable::new(0)];
@@ -819,6 +818,7 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
                 let check = &mut *handed_over.check();
                 let settled = settle(check, found, chunks, (got, &want), &ncbi);
                 again += usize::from(settled == Settled::Again);
+                repaired += usize::from(settled == Settled::Repaired);
                 handed_over.done(ordinal);
                 next = ordinal + 1;
             }
@@ -827,8 +827,8 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
     }
     eprintln!(
         "records after a run {after_a_run}, blocks that end with one {only_a_run}, emptied in one \
-         {resets_in_a_run}, kept in one {later}, with a hit in one {hits_in_a_run}, searched \
-         again {again}"
+         {resets_in_a_run}, kept in one {later}, with a hit in one {hits_in_a_run}, repaired \
+         {repaired}, searched again {again}"
     );
     for reached in [
         after_a_run,
@@ -836,6 +836,7 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
         resets_in_a_run,
         later,
         hits_in_a_run,
+        repaired,
         again,
     ] {
         assert!(reached > 0);
@@ -860,7 +861,7 @@ fn long_sequences_that_take_the_history_over_give_one_thread_decisions() {
     chunk_table.begin_spec();
     assert!(chunk_table.take_over(0).is_none(), "no worker's table");
     let (mut taken, mut waited, mut again, mut stand_after_again) = (0, 0, 0, 0);
-    let mut quiet = 0;
+    let (mut quiet, mut repaired) = (0, 0);
     for ordinal in 0..600 {
         if ordinal % 10 == 5 {
             ncbi.offset = i32::MAX / 4 - 5_000;
@@ -918,7 +919,10 @@ fn long_sequences_that_take_the_history_over_give_one_thread_decisions() {
                         again += 1;
                         searched_again = true;
                     }
-                    _ => stand_after_again += usize::from(searched_again),
+                    settled => {
+                        stand_after_again += usize::from(searched_again);
+                        repaired += usize::from(settled == Settled::Repaired);
+                    }
                 }
             }
             check.begin_again(&mut worker);
@@ -932,10 +936,10 @@ fn long_sequences_that_take_the_history_over_give_one_thread_decisions() {
         handed_over.done(ordinal);
     }
     eprintln!(
-        "took over {taken}, waited {waited}, chunks searched again {again}, \
+        "took over {taken}, waited {waited}, chunks repaired {repaired}, searched again {again}, \
          chunks after one that stand {stand_after_again}, chunks without a hit {quiet}"
     );
-    for reached in [taken, waited, again, stand_after_again, quiet] {
+    for reached in [taken, waited, repaired, again, stand_after_again, quiet] {
         assert!(reached > 0);
     }
 }

@@ -34,6 +34,7 @@ export class NodeEngine implements EngineGateway {
   describe: EngineGateway['describe'] = (program) => this.control.describe(program);
   start: EngineGateway['start'] = (argv) => this.control.start(argv);
   validate: EngineGateway['validate'] = (argv, registry, strategy) => this.control.validate(argv, registry, strategy);
+  strategyInputs: EngineGateway['strategyInputs'] = (argv, strategy) => this.control.strategyInputs(argv, strategy);
 
   describeTool: ToolControl['describeTool'] = (tool) => this.control.describeTool(tool);
 

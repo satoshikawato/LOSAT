@@ -527,8 +527,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 24 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(24);
+  it('speaks ABI version 25 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(25);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 
@@ -750,6 +750,7 @@ function setup() {
       describe: () => Promise.reject(new Error('unused')),
       start: () => Promise.reject(new Error('unused')),
       validate: () => Promise.reject(new Error('unused')),
+      strategyInputs: () => Promise.reject(new Error('unused')),
     },
     hardwareConcurrency: 8,
     createWorker: () => {
@@ -1297,7 +1298,7 @@ describe('WasmEngine.runTool', () => {
     it('rejects every waiting check with the error when a worker cannot be started (no unhandled rejection)', async () => {
       const engine = new WasmEngine({
         assets: ASSETS,
-        control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
+        control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')), strategyInputs: () => Promise.reject(new Error('unused')) },
         hardwareConcurrency: 8,
         createWorker: () => {
           throw new Error('workers are refused here');

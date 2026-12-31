@@ -463,6 +463,23 @@ impl Pass {
     }
 }
 
+/// The largest pass that `OffsetIter` leaves for the next smaller one, as NCBI does: the passes of a
+/// usual index are fewer, and the divisions of `pass_below` cost more than these few steps.
+const LAST_COUNTED_PASS: u64 = 64;
+
+// NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex_sp.hpp:214-276
+/// The next pass to try after a pass `d` above 1 at an offset `n` that `d` does not divide. A pass
+/// below `d` that divides `n` has a quotient of at least `k` = ⌈`n` / (`d` - 1)⌉, so it is at most
+/// `n / k`: NCBI's count down from `d - 1` reaches `n / k` at the same offset without a root. From any
+/// first pass (a damaged `ws_hint` gives up to 2^64 / `stride`) about `2 * sqrt(n)` steps reach a
+/// divisor.
+#[cold]
+#[inline(never)]
+fn pass_below(d: u64, n: Word) -> u64 {
+    let n = u64::from(n);
+    n / n.div_ceil(d - 1)
+}
+
 /// `CPreOrderedOffsetIterator`: the offsets of one Nmer's list, pass by pass.
 struct OffsetIter {
     /// The index in the offset lists of the word read last (`curr_`), `None` for an empty list.
@@ -522,8 +539,10 @@ impl OffsetIter {
         } else {
             self.more = Pass::new(if self.more.d <= self.modulus {
                 0
-            } else {
+            } else if self.more.d <= LAST_COUNTED_PASS {
                 self.more.d - 1
+            } else {
+                pass_below(self.more.d, self.offset).max(self.modulus)
             });
             self.curr = Some(curr - 1);
             Ok(false)
@@ -906,20 +925,11 @@ fn search_rounds(
 /// [`collect_roots`] before their lists are read.
 const BLOCK: usize = 64;
 
-/// A hint that the word `at` of `words` will be read (x86_64; nothing elsewhere). The address is
+/// A hint that the word `at` of `words` will be read. The address is
 /// not read, so it need not be in `words`.
 #[inline(always)]
 fn prefetch(words: &[Word], at: usize) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch does not fault, and reads nothing that the program sees.
-    unsafe {
-        core::arch::x86_64::_mm_prefetch(
-            words.as_ptr().wrapping_add(at).cast::<i8>(),
-            core::arch::x86_64::_MM_HINT_T0,
-        );
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = (words, at);
+    crate::utils::x_hint::prefetch(words.as_ptr().wrapping_add(at));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_search.cpp:99-180

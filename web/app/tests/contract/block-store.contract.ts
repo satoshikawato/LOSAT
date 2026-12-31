@@ -239,6 +239,18 @@ export const BLOCK_STORE_CASES: readonly ContractCase<BlockStoreEnv>[] = [
     },
   },
   {
+    name: 'readFile: a File of any range of a sealed block, and nothing beyond its end',
+    async run({ store }) {
+      const bytes = await sealed(store, 'a/b', [pattern(2000, 5), pattern(3000, 6)]);
+      for (const [offset, length] of [[0, 0], [0, 5000], [0, 2000], [1500, 1000], [2000, 3000], [4999, 1], [5000, 0]] as const) {
+        const file = await store.readFile('a/b', 'part.bin', 'text/plain', { offset, length });
+        same(`${file.name} ${file.type} ${file.size}`, `part.bin text/plain ${length}`, `file of ${offset}+${length}`);
+        sameBytes(new Uint8Array(await file.arrayBuffer()), bytes.subarray(offset, offset + length), `bytes of ${offset}+${length}`);
+      }
+      await rejects(store.readFile('a/b', 'x', 'text/plain', { offset: 4999, length: 2 }), /beyond the end/, 'a range beyond the end');
+    },
+  },
+  {
     // A database's `.not`: written in order, then the table of offsets at its start, then its end again.
     name: 'writeAt: over bytes that several writes gave, and over the end',
     async run({ store }) {

@@ -91,7 +91,7 @@ describe('the downloads that a server without the engine file is asked for', () 
     },
     'a tool tab, whose check the Engine worker runs': (download: () => Promise<never>) => {
       const fake = new FakeEngine();
-      const control = { describe: fake.describe.bind(fake), describeTool: fake.describeTool.bind(fake), start: fake.start.bind(fake), validate: fake.validate.bind(fake) };
+      const control = { describe: fake.describe.bind(fake), describeTool: fake.describeTool.bind(fake), start: fake.start.bind(fake), validate: fake.validate.bind(fake), strategyInputs: fake.strategyInputs.bind(fake) };
       const draft = makeblastdb(control, download);
       draft.ensureLoaded();
       return draft;

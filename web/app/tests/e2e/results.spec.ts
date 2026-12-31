@@ -2996,6 +2996,90 @@ test('the dot plot: the section shows its plot only as it comes near the window,
   await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
 });
 
+// macOS's Chromium in CI (run 52735280205) was at the page's end, pressed "Test this browser" and had its heading in the
+// window before the frame that shows the scroll there; that frame's scroll event then brought the plot above it, about
+// 500 px taller than its place, and the heading left the window. Here one task does the three, so no frame comes between.
+// In a window of 720 px the section's heading is above the window then; in a taller one (showHeadingAtEnd) it is in the
+// window, and the focus alone tells where the reader is.
+for (const above of [true, false]) {
+  test(`the dot plot: what is read below the section stays in its place as the plot comes, the section's heading ${above ? 'above' : 'in'} the window`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    // The panel's code is loaded: the panel opens again within the task of its press.
+    await page.getByTestId('self-test').click();
+    const heading = page.getByTestId('self-test-panel').getByRole('heading');
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await page.getByTestId('self-test-close').click();
+    await openRepeats(page);
+    const section = page.getByTestId('results-dotplot');
+    await expect(section).toBeAttached();
+    if (!above) await showHeadingAtEnd(page, section);
+    const before = await section.evaluate(async (element) => {
+      const button = document.querySelector<HTMLElement>('[data-testid="self-test"]')!;
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      button.focus({ preventScroll: true });
+      button.click();
+      const title = document.querySelector('[data-testid="self-test-panel"] h2')!;
+      for (let turn = 0; turn < 100 && document.activeElement !== title; turn++) await Promise.resolve();
+      return {
+        plot: element.querySelector('[data-testid="dotplot"]') !== null,
+        focused: document.activeElement === title,
+        above: element.querySelector('h3')!.getBoundingClientRect().bottom <= 0,
+        top: title.getBoundingClientRect().top,
+      };
+    });
+    expect(before, 'the panel is open, and the plot has yet to come').toMatchObject({ plot: false, focused: true, above });
+    await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    expect(Math.abs((await topIn(heading)) - before.top), 'the heading moved').toBeLessThanOrEqual(1);
+  });
+}
+
+// The same scroll to the page's end with no focus below the section: the section's heading tells where the reader is.
+for (const { above, reads, stays } of [
+  { above: true, reads: 'the footer, with no focus and the section\'s heading above the window', stays: 'self-test' },
+  { above: false, reads: 'the section, with its heading in the window and the focus above it', stays: 'results-dotplot' },
+]) {
+  test(`the dot plot: as it comes, the page stays where the reader reads ${reads}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    // One HSP, so one Range, and it is read: a Range read near the window's top while the plot comes keeps its own top, and
+    // moves the section below it.
+    const record = `>r\n${dna(51, 1800)}\n`;
+    await program(page, 'blastn');
+    await paste(page, 'query', record);
+    await paste(page, 'subject', record);
+    await run(page, 1);
+    await openRun(page, 1);
+    await expect(rangeBlocks(page)).toHaveCount(1);
+    await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+    const section = page.getByTestId('results-dotplot');
+    await expect(section).toBeAttached();
+    if (!above) await showHeadingAtEnd(page, section);
+    const before = await section.evaluate(
+      (element, { above, stays, tab }) => {
+        const top = (testid: string) => document.querySelector(`[data-testid="${testid}"]`)!.getBoundingClientRect().top;
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        (document.activeElement as HTMLElement).blur();
+        if (!above) document.querySelector<HTMLElement>(`[data-testid="${tab}"]`)!.focus({ preventScroll: true });
+        return {
+          plot: element.querySelector('[data-testid="dotplot"]') !== null,
+          above: element.querySelector('h3')!.getBoundingClientRect().bottom <= 0,
+          focusAbove: document.activeElement!.getBoundingClientRect().top < 0,
+          height: element.getBoundingClientRect().height,
+          top: top(stays),
+        };
+      },
+      { above, stays, tab: TABS.hits },
+    );
+    expect(before, 'the plot has yet to come').toMatchObject({ plot: false, above, focusAbove: true });
+    await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect((await section.boundingBox())!.height, 'the plot is taller than its place').toBeGreaterThan(before.height + 100);
+    expect(Math.abs((await topIn(page.getByTestId(stays))) - before.top), 'what is read moved').toBeLessThanOrEqual(1);
+  });
+}
+
 test('the dot plot: made again while Outputs shows, as another query is chosen there, it is drawn at its stage width on Hits', async ({ page }) => {
   // Narrower than the plot's largest side: the plot's size follows the width of its stage.
   await page.setViewportSize({ width: 900, height: 720 });
@@ -3046,6 +3130,18 @@ async function openRepeats(page: Page, subjects = 1): Promise<void> {
   await paste(page, 'subject', subjects === 1 ? record : Array.from({ length: subjects }, (_, i) => `>s${i + 1}\n${sequence}`).join(''));
   await run(page, 1);
   await openRun(page, 1);
+}
+
+/**
+ * Makes the window so tall that the Dot Plot's section, its plot yet to come, starts 200 px below the window's top at the
+ * page's end (the panel of "Test this browser" opened there takes about 100 px of them). Measured on the page: what
+ * follows the section has another height in each browser.
+ */
+async function showHeadingAtEnd(page: Page, section: Locator): Promise<void> {
+  const toEnd = await section.evaluate(
+    (element) => document.documentElement.scrollHeight - window.scrollY - element.getBoundingClientRect().top,
+  );
+  await page.setViewportSize({ width: 1280, height: Math.ceil(toEnd) + 200 });
 }
 
 /** Where an element's top is in the window. */

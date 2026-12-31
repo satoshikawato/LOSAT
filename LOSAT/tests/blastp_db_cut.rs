@@ -17,84 +17,16 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413,1553-1554
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-mod reach_support;
-
-/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each
-/// `0`, the default before, unless the search sets it: every search here runs as it was written,
-/// with the switches off that it does not name (the default runs in `default_bundle.rs`).
-const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
-    ("LOSAT_X_BPDBCUT", "0"),
-    ("LOSAT_X_BPLKPAHEAD", "0"),
-    ("LOSAT_X_BPREDOLPT", "0"),
-    ("LOSAT_X_BPREDOPAR", "0"),
-    ("LOSAT_X_DIAGLV", "0"),
-    ("LOSAT_X_PAIRPARDISC", "0"),
-    ("LOSAT_X_PAIRPARFOLD", "0"),
-    ("LOSAT_X_QPREPPAR", "0"),
-    ("LOSAT_X_RPTSTREAM", "0"),
-];
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// What one run printed: the report and standard error.
-struct Run {
-    /// The run\'s worker log, when the test made one: kept until the caller drops the run.
-    _log: Option<TempFile>,
-    code: Option<i32>,
-    stdout: Vec<u8>,
-    stderr: String,
-}
-
-/// A protein database of the fixture's subject proteome (`MejoMJNV.faa`, 124 sequences, about 90 KB
-/// of sequence: one block of 1 MiB, about 4 x threads blocks of the cut: 9 at 2 threads, 19 at 4), made with
-/// `losat makeblastdb` in a directory of the test (`label`, which no other test uses); returns the
-/// database name.
-fn subject_database(label: &str) -> PathBuf {
-    subject_database_with(label, &[])
-}
-
-/// `subject_database` with `extra` arguments for `losat makeblastdb` (`-max_file_sz` for volumes).
-fn subject_database_with(label: &str, extra: &[&str]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("losat-bpdbcut-{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let name = dir.join("MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&name)
-        .args(extra)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    name
-}
+use crate::support::{fasta, losat, mejo_database, LosatCommand, Reach, Run, PREVIOUS_DEFAULT};
 
 /// One blastp run of the fixture pair (two related nimavirus proteomes) with `-task task` against
 /// the database `db`, with `vars` as its only `LOSAT_*` variables that choose a code path,
-/// `BATCH_SIZE` 3000 (several query batches), `extra` arguments and `-outfmt outfmt`.
-/// `LOSAT_X_BPQBLOCK` is 0 (one search of all queries) unless `vars` sets it, so that the counts do
-/// not depend on the strict set's default. `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with
-/// the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name
-/// as soon as a search has more than one thread, and it selects nothing; without the caller's value
-/// a file of the tests is named. The run is returned whatever its exit code.
+/// `BATCH_SIZE` 3000 (several query batches), `extra` arguments and `-outfmt outfmt`. The database
+/// (90 KB of sequence, one block of 1 MiB) is about 4 x threads blocks of the cut: 9 at 2 threads,
+/// 19 at 4. `LOSAT_X_BPQBLOCK` is 0 (one search of all queries) unless `vars` sets it, so that the
+/// counts do not depend on the strict set's default. The run is returned whatever its exit code.
 fn blastp_any_exit(
     task: &str,
     db: &Path,
@@ -103,40 +35,7 @@ fn blastp_any_exit(
     extra: &[&str],
     outfmt: &str,
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastp_db_cut_worker");
-    let output = command
-        .arg("blastp")
-        .args(["-task", task])
-        .arg("-query")
-        .arg(fixture("MeenMJNV.faa"))
-        .arg("-db")
-        .arg(db)
-        .args(["-evalue", "0.001", "-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .args(extra)
-        .env("BATCH_SIZE", "3000")
-        .env("LOSAT_X_BPQBLOCK", "0")
-        .envs(PREVIOUS_DEFAULT.iter().copied())
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    Run {
-        _log: log,
-        code: output.status.code(),
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
+    blastp_command(task, db, threads, vars, extra, outfmt).run()
 }
 
 /// `blastp_any_exit`, which must exit with 0.
@@ -148,19 +47,31 @@ fn blastp(
     extra: &[&str],
     outfmt: &str,
 ) -> Run {
-    let run = blastp_any_exit(task, db, threads, vars, extra, outfmt);
-    assert!(
-        run.code == Some(0),
-        "{task} {vars:?} {extra:?} threads {threads}: {:?} {}",
-        run.code,
-        run.stderr
-    );
-    run
+    blastp_command(task, db, threads, vars, extra, outfmt).ok()
 }
 
-/// `base` with `extra` added.
-fn with<'a>(base: &[(&'a str, &'a str)], extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-    base.iter().chain(extra).copied().collect()
+fn blastp_command(
+    task: &str,
+    db: &Path,
+    threads: u32,
+    vars: &[(&str, &str)],
+    extra: &[&str],
+    outfmt: &str,
+) -> std::process::Command {
+    let mut command = losat();
+    command
+        .arg("blastp")
+        .args(["-task", task])
+        .query(fasta("MeenMJNV.faa"))
+        .db(db)
+        .args(["-evalue", "0.001", "-outfmt", outfmt])
+        .threads(threads)
+        .args(extra)
+        .env("BATCH_SIZE", "3000")
+        .env("LOSAT_X_BPQBLOCK", "0")
+        .vars(PREVIOUS_DEFAULT)
+        .vars(vars);
+    command
 }
 
 const ON: (&str, &str) = ("LOSAT_X_BPDBCUT", "1");
@@ -188,12 +99,12 @@ fn same_reports(
         off.stdout == one_thread.stdout,
         "{what}: the report differs from one thread's without the switch"
     );
-    let reach = reach_support::Reach::new("dbcut");
+    let reach = Reach::new("dbcut");
     let on = blastp(
         task,
         db,
         threads,
-        &with(base, &[ON, reach.var()]),
+        &[base, &[ON, reach.var()]].concat(),
         extra,
         outfmt,
     );
@@ -217,7 +128,7 @@ const FIXTURE_PSQ_BYTES: u64 = 89_564;
 // blastp at 2 threads and blastp-fast at 4, one search of all queries.
 #[test]
 fn search_of_all_queries_reports_with_the_cut_are_the_reports_without_it() {
-    let db = subject_database("all");
+    let (_dir, db) = mejo_database("losat-bpdbcut-all", &[]);
     assert_eq!(
         std::fs::metadata(db.with_extension("psq")).unwrap().len(),
         FIXTURE_PSQ_BYTES,
@@ -231,7 +142,6 @@ fn search_of_all_queries_reports_with_the_cut_are_the_reports_without_it() {
             "{task} threads {threads}: the cut did not run: {cut:?}"
         );
     }
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }
 
 // The block search (`LOSAT_X_BPQBLOCK`, every block of queries a search of the database). Every
@@ -239,7 +149,7 @@ fn search_of_all_queries_reports_with_the_cut_are_the_reports_without_it() {
 // in `pairwise_par.rs`.
 #[test]
 fn block_search_reports_with_the_cut_are_the_reports_without_it() {
-    let db = subject_database("blocks");
+    let (_dir, db) = mejo_database("losat-bpdbcut-blocks", &[]);
     let base = [("LOSAT_X_BPQBLOCK", "1")];
     let one_thread = blastp("blastp-fast", &db, 1, &base, &[], "6");
     let (cut, blocks) = same_reports("blastp-fast", &db, 4, &base, &[], "6", &one_thread);
@@ -248,17 +158,16 @@ fn block_search_reports_with_the_cut_are_the_reports_without_it() {
         blocks.0,
         "block search: the block search did not run: {blocks:?}"
     );
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }
 
 // At one thread the blocks keep 1 MiB: the run with the switch on takes the reference side (the
 // cut's rule does not hold) and writes the report of the run without it.
 #[test]
 fn the_cut_does_not_act_at_one_thread() {
-    let db = subject_database("one");
+    let (_dir, db) = mejo_database("losat-bpdbcut-one", &[]);
     let off = blastp("blastp", &db, 1, &[], &[], "6");
     assert!(!off.stdout.is_empty(), "the fixture pair has rows");
-    let reach = reach_support::Reach::new("dbcut-one");
+    let reach = Reach::new("dbcut-one");
     let on = blastp("blastp", &db, 1, &[ON, reach.var()], &[], "6");
     assert!(
         on.stdout == off.stdout,
@@ -267,7 +176,6 @@ fn the_cut_does_not_act_at_one_thread() {
     assert_eq!(on.stderr, off.stderr, "standard error differs");
     let sides = reach.sides("LOSAT_X_BPDBCUT");
     assert_eq!(sides, (false, true), "{sides:?}");
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }
 
 // A damaged database (its `.psq` cut short by 5000 bytes, past the last 4 KiB page) through the
@@ -277,7 +185,7 @@ fn the_cut_does_not_act_at_one_thread() {
 // maps to.
 #[test]
 fn a_damaged_database_fails_with_the_same_error_with_the_cut() {
-    let db = subject_database("damaged");
+    let (_dir, db) = mejo_database("losat-bpdbcut-damaged", &[]);
     let psq = db.with_extension("psq");
     let bytes = std::fs::read(&psq).unwrap();
     std::fs::write(&psq, &bytes[..bytes.len() - 5000]).unwrap();
@@ -298,14 +206,13 @@ fn a_damaged_database_fails_with_the_same_error_with_the_cut() {
         );
         assert!(run.stdout == one_thread.stdout, "{what}: report differs");
     }
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }
 
 // A database of several volumes (`-max_file_sz 20000`) with the real kernel: the cut ends blocks at
 // volume ends, and 4 threads with the switch on give one thread's report.
 #[test]
 fn a_database_of_volumes_reports_with_the_cut_are_the_reports_without_it() {
-    let db = subject_database_with("volumes", &["-max_file_sz", "20000"]);
+    let (_dir, db) = mejo_database("losat-bpdbcut-volumes", &["-max_file_sz", "20000"]);
     let volumes = (0..100)
         .take_while(|volume| {
             db.with_file_name(format!("MejoMJNV.{volume:02}.psq"))
@@ -315,7 +222,7 @@ fn a_database_of_volumes_reports_with_the_cut_are_the_reports_without_it() {
     assert!(volumes >= 3, "{volumes} volumes");
     let one_thread = blastp("blastp", &db, 1, &[], &[], "6");
     assert!(!one_thread.stdout.is_empty());
-    let reach = reach_support::Reach::new("dbcut-volumes");
+    let reach = Reach::new("dbcut-volumes");
     let on = blastp("blastp", &db, 4, &[ON, reach.var()], &[], "6");
     assert!(
         on.stdout == one_thread.stdout,
@@ -323,5 +230,4 @@ fn a_database_of_volumes_reports_with_the_cut_are_the_reports_without_it() {
     );
     let sides = reach.sides("LOSAT_X_BPDBCUT");
     assert!(sides.0, "the cut did not run: {sides:?}");
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }

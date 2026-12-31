@@ -110,6 +110,53 @@ class TestsInCiTests(unittest.TestCase):
             self.assertIn("NOT RUN\tscripts/test_script.py\t", out)
             self.assertNotIn("test_tool.py\t", out)
 
+    def test_a_file_run_by_run_checks_by_pattern_needs_no_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ("LOSAT/tests/test_a.py", "tests/test_b.py", "LOSAT/tests/test_node.js", "scripts/test_c.py"):
+                write(root, rel)
+            # Without `run_checks.py --tests` in a running workflow, a pattern does not run anything.
+            write(root, ".github/workflows/ci.yml", CI.replace("test_tool.py", "unrelated.py"))
+            code, out = run(root)
+            self.assertEqual(code, 1)
+            self.assertIn("not_run=4", out)
+            write(root, ".github/workflows/ci.yml", CI.replace("python3 -m unittest discover -s LOSAT/tests -p 'test_tool.py'",
+                                                                "python3 LOSAT/tests/run_checks.py --tests --ci"))
+            code, out = run(root)
+            self.assertEqual(code, 1)
+            self.assertNotIn("test_a.py\t", out)
+            self.assertNotIn("test_b.py\t", out)
+            # Not the checks without --tests, a file the patterns do not find, nor a file run elsewhere.
+            self.assertIn("NOT RUN\tLOSAT/tests/test_node.js\t", out)
+            self.assertIn("NOT RUN\tscripts/test_c.py\t", out)
+            self.assertIn("not_run=2", out)
+            write(root, ".github/workflows/ci.yml", CI.replace("python3 -m unittest discover -s LOSAT/tests -p 'test_tool.py'",
+                                                                "python3 LOSAT/tests/run_checks.py --ci"))
+            self.assertIn("not_run=4", run(root)[1])
+
+    def test_a_file_in_the_exclusion_table_must_be_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "LOSAT/tests/test_wasm_only.py")
+            workflow_text = CI.replace("python3 -m unittest discover -s LOSAT/tests -p 'test_tool.py'",
+                                       "python3 LOSAT/tests/run_checks.py --tests --ci")
+            write(root, ".github/workflows/ci.yml", workflow_text)
+            self.assertEqual(run(root)[0], 0)
+            excluded = {"LOSAT/tests/test_wasm_only.py": ("node", "wasm.yml")}
+            original = checker.run_checks.TESTS_ELSEWHERE
+            checker.run_checks.TESTS_ELSEWHERE = excluded
+            try:
+                code, out = run(root)
+                self.assertEqual(code, 1)
+                self.assertIn("NOT RUN\tLOSAT/tests/test_wasm_only.py\t", out)
+                write(root, ".github/workflows/ci.yml", workflow_text + "      - run: python3 -m unittest discover -s LOSAT/tests -p 'test_wasm_only.py'\n")
+                # named, but not by the workflow its row says runs it
+                self.assertEqual(run(root)[0], 1)
+                excluded["LOSAT/tests/test_wasm_only.py"] = ("node", "ci.yml")
+                self.assertEqual(run(root)[0], 0)
+            finally:
+                checker.run_checks.TESTS_ELSEWHERE = original
+
     def test_a_node_test_file_counts_when_a_run_command_names_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

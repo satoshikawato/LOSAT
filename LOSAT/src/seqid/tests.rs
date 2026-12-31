@@ -307,6 +307,7 @@ fn tabular_row(set: &DeflineSet, protein: bool) -> Option<Vec<String>> {
         gap_opens: 0,
         gaps: 0,
         num_ident: 1,
+        engine_ident: 1,
         q_frame: 0,
         s_frame: 0,
         rows: None,

@@ -19,19 +19,13 @@
 //! The queries are the 115 proteins of `tests/fasta/PemoMJNVA.faa`; the subject is
 //! `tests/fasta/MelaMJNV.fasta` (63 of the 2,999 results computed ahead are not taken).
 
-use crate::support::{counted_search, fasta};
+use crate::support::{counted_search, expect_counts, fasta};
 
 /// One TBLASTN run (`-outfmt 6` on standard output) at `threads` with `variables` and
 /// `LOSAT_X_STATS`. Returns the report and the standard error.
 fn tblastn(threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
     let (query, subject) = (fasta("PemoMJNVA.faa"), fasta("MelaMJNV.fasta"));
     counted_search("tblastn", &query, &subject, &[], threads, variables)
-}
-
-/// The numbers `names` of the one line of `stderr` that starts with `head`.
-fn counts<const K: usize>(stderr: &str, head: &str, names: [&str; K]) -> [u64; K] {
-    crate::support::counts(stderr, head, names)
-        .unwrap_or_else(|| panic!("no line {head:?}:\n{stderr}"))
 }
 
 /// The default's report is `=0`'s at one, four, eight and sixteen threads, with the same results
@@ -44,26 +38,27 @@ fn dropping_results_not_taken_keeps_the_report() {
         assert!(!drop.is_empty(), "the search finds hits");
         assert_eq!(drop, keep, "{threads} threads: the reports differ");
         let lanes = ["prefetched", "hits", "misses", "unused"];
-        let [prefetched, hits, misses, unused] = counts(&drop_err, "[X_STATS] NEWTONLANES ", lanes);
+        let [prefetched, hits, misses, unused] =
+            expect_counts(&drop_err, "[X_STATS] NEWTONLANES ", lanes);
         assert_eq!(
-            counts(&keep_err, "[X_STATS] NEWTONLANES ", lanes),
+            expect_counts(&keep_err, "[X_STATS] NEWTONLANES ", lanes),
             [prefetched, hits, misses, unused],
             "{threads} threads: the results computed ahead and taken differ"
         );
         assert!(unused > 0, "{threads} threads: some results are not taken");
-        let [dropped] = counts(&drop_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
+        let [dropped] = expect_counts(&drop_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
         assert!(
             dropped > 0 && dropped <= unused,
             "{threads} threads: {dropped} dropped of {unused}"
         );
         assert_eq!(
-            counts(&keep_err, "[X_STATS] NEWTONDROP ", ["dropped"]),
+            expect_counts(&keep_err, "[X_STATS] NEWTONDROP ", ["dropped"]),
             [0],
             "=0 drops none"
         );
         // the batch holds one prefetch: without the drop the results are stored
         assert_eq!(
-            counts(&keep_err, "[X_STATS] NEWTONBATCH ", ["kept"]),
+            expect_counts(&keep_err, "[X_STATS] NEWTONBATCH ", ["kept"]),
             [0],
             "=0 keeps no batch"
         );
@@ -83,14 +78,14 @@ fn keeping_the_batch_keeps_the_report() {
         assert!(!batch.is_empty(), "the search finds hits");
         assert_eq!(batch, store, "{threads} threads: the reports differ");
         let lanes = ["prefetched", "hits", "misses", "unused"];
-        let batch_lanes = counts(&batch_err, "[X_STATS] NEWTONLANES ", lanes);
+        let batch_lanes = expect_counts(&batch_err, "[X_STATS] NEWTONLANES ", lanes);
         assert_eq!(
             batch_lanes,
-            counts(&store_err, "[X_STATS] NEWTONLANES ", lanes),
+            expect_counts(&store_err, "[X_STATS] NEWTONLANES ", lanes),
             "{threads} threads: the results computed ahead and taken differ"
         );
-        let [batch_dropped] = counts(&batch_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
-        let [store_dropped] = counts(&store_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
+        let [batch_dropped] = expect_counts(&batch_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
+        let [store_dropped] = expect_counts(&store_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
         if threads == 1 {
             assert_eq!(
                 batch_dropped, store_dropped,
@@ -103,10 +98,10 @@ fn keeping_the_batch_keeps_the_report() {
                 "{threads} threads: dropped {batch_dropped} and {store_dropped} of {unused}"
             );
         }
-        let [kept] = counts(&batch_err, "[X_STATS] NEWTONBATCH ", ["kept"]);
+        let [kept] = expect_counts(&batch_err, "[X_STATS] NEWTONBATCH ", ["kept"]);
         assert!(kept > 0, "{threads} threads: the default keeps batches");
         assert_eq!(
-            counts(&store_err, "[X_STATS] NEWTONBATCH ", ["kept"]),
+            expect_counts(&store_err, "[X_STATS] NEWTONBATCH ", ["kept"]),
             [0],
             "{threads} threads: =0 keeps none"
         );

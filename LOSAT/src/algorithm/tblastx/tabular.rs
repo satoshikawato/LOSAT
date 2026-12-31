@@ -57,8 +57,9 @@ const ROW_FIELDS: [TabularField; 8] = [
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,970-986
 /// Whether the custom tabular report of `fields` reads the alignment's two rows
 /// (`GetWholeAlnSeqString`): a field of `ROW_FIELDS`. Each of them but `nident` opens the block
-/// that reads them; `nident` alone opens it where the Seq-align's identities are above 0
-/// (`write_tblastx_tabular`), which this predicate counts as read: the rows of a found query's
+/// that reads them; `nident` alone opens it in NCBI where the Seq-align's identities are above 0,
+/// and LOSAT reads the rows for it always (`TabularSpec::shows_counts`) but those of another
+/// record's letters (`TabularSpec::keeps_engine_count`): the rows of a found query's
 /// Bioseq can throw (`report::query_bioseq::tblastx_rows_throw`).
 pub(crate) fn reads_rows(fields: &[TabularField]) -> bool {
     fields.iter().any(|field| ROW_FIELDS.contains(field))
@@ -92,6 +93,25 @@ pub(super) fn write_tabular_prolog(
         app,
         sink,
         diagnostics,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+/// Whose letters the row of an HSP with the engine's count `engine_ident` shows: the query `found`
+/// whose Bioseq the scope finds for the subject (line RG item X7-2b, `TabularSubjects::seen_at`),
+/// but where NCBI leaves its alignment block closed (`nident` alone with a count of 0). That row
+/// reads the subject's own letters, which the run holds, so its count is the hit's. With it whether
+/// the row keeps the engine's count instead (`TabularSpec::keeps_engine_count`): only where the run
+/// holds another sequence's letters for the subject (`reads_holder`, `SubjectLetters::reads_holder`).
+fn row_letters<T>(
+    spec: &TabularSpec,
+    engine_ident: usize,
+    found: Option<T>,
+    reads_holder: impl FnOnce() -> bool,
+) -> (Option<T>, bool) {
+    (
+        found.filter(|_| spec.opens_counts(&engine_ident)),
+        spec.keeps_engine_count(engine_ident, reads_holder),
     )
 }
 
@@ -399,7 +419,7 @@ pub(super) fn write_tblastx_tabular(
                 let hsp = &hits[hsp_index];
                 let hit = &hsp.hit;
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:762-768,771-772
-                // `num_ident` decides whether `nident` alone enters the block above: the
+                // `num_ident` decides whether NCBI reads the subject for `nident` alone: the
                 // Seq-align's (the engine's identities, `hsp_engine_counts`), counted only then.
                 let engine_ident = if spec.has(TabularField::NumIdentical) && !counts_block {
                     run.subject_letters.engine_identities(
@@ -412,9 +432,6 @@ pub(super) fn write_tblastx_tabular(
                 } else {
                     0
                 };
-                // A row whose subject's load throws prints none of its letters.
-                let rows_read =
-                    reads_rows && !subject.throws() && (counts_block || engine_ident > 0);
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
                 // A row that reads the subject (`TabularSpec::subject_fetch`, by the engine's
                 // identities for `nident` alone) loads it first where the query's batch did not
@@ -455,9 +472,14 @@ pub(super) fn write_tblastx_tabular(
                         warnings.sink.flush()?;
                     }
                 }
-                // The rows of a sequence whose Bioseq the scope finds as a query read that query's
-                // letters (line RG item X7-2b, `TabularSubjects::seen_at`).
-                let found = subjects.seen_at(q_idx, hit.s_idx as usize);
+                let (found, closed) = row_letters(
+                    spec,
+                    engine_ident,
+                    subjects.seen_at(q_idx, hit.s_idx as usize),
+                    || run.subject_letters.reads_holder(hit.s_idx as usize),
+                );
+                // A row whose subject's load throws prints none of its letters.
+                let rows_read = reads_rows && !subject.throws() && !closed;
                 if rows_read {
                     match found {
                         Some(found) => super::report::found_rows_into(
@@ -506,7 +528,7 @@ pub(super) fn write_tblastx_tabular(
                         subject_record_length as SubjectPos,
                     ),
                 };
-                let row = TabularHsp {
+                let mut row = TabularHsp {
                     // The record coordinates of the default row (`shift_to_records`).
                     q_start: i64::try_from(hit.q_start)?,
                     q_end: i64::try_from(hit.q_end)?,
@@ -522,6 +544,7 @@ pub(super) fn write_tblastx_tabular(
                     gaps: 0,
                     // Counted again from the rows when they are read (the writer).
                     num_ident: engine_ident,
+                    engine_ident,
                     q_frame,
                     s_frame,
                     rows: rows_read.then_some((qrow.as_slice(), srow.as_slice())),
@@ -532,6 +555,9 @@ pub(super) fn write_tblastx_tabular(
                         i32::try_from(q_high - q_low + 1)?,
                     ),
                 };
+                if closed {
+                    row = row.closed();
+                }
                 // One printed row is one HSP; the probe marks it without changing it.
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;

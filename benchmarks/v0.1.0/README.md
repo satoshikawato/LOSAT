@@ -78,6 +78,10 @@ busy for every input.
 
 ## Reproduction
 
+The scripts that built this snapshot and drew its figures are no longer in the tree; they stand
+at the tag `v0.2.0` (`git show v0.2.0:scripts/build_benchmark_snapshot.py`). Check the tag out
+(`git worktree add ../losat-v0.2.0 v0.2.0`) and run them from there.
+
 Build a snapshot from completed comparison runs:
 
 ```bash

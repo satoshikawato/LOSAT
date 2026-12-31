@@ -49,10 +49,6 @@ const LINE_BREAK: [u8; 2 + LINE_BREAK_SPACES] = {
     bytes
 };
 
-/// The room that `AsnTextEncoder::take_room` leaves behind the octets: more than what the archive's
-/// writer holds of the document from one sequence to the next (32 KiB, `FLUSH_BYTES`).
-const BETWEEN_OCTETS: usize = 64 * 1024;
-
 /// The ASN.1 text encoder, appending one document to `out`.
 pub struct AsnTextEncoder<'b> {
     out: &'b mut Vec<u8>,
@@ -109,21 +105,6 @@ impl<'b> AsnTextEncoder<'b> {
         let mut enc = Self::new(out);
         enc.failed_after = held;
         enc
-    }
-
-    /// Room in `out` for `more` bytes in one block. The octets of a chromosome are most of what the
-    /// buffer ever holds, so it is not doubled: the next one of that length, behind what is still
-    /// held of the document then, fits in `BETWEEN_OCTETS`, and a longer one takes its block after
-    /// the old one is given back (the bytes held are few once the document is handed on).
-    fn take_room(&mut self, more: usize) {
-        if self.out.capacity() - self.out.len() >= more {
-            return;
-        }
-        let held = std::mem::take(self.out).into_boxed_slice();
-        // A document that is not handed on grows by its own length at least.
-        self.out
-            .reserve_exact(held.len() + more.max(held.len()) + BETWEEN_OCTETS);
-        self.out.extend_from_slice(&held);
     }
 
     /// `ReplaceVisibleChar` of the byte `byte`, at the line before the byte's wrap (`Replaced`,
@@ -424,10 +405,6 @@ impl Encoder for AsnTextEncoder<'_> {
     /// are written at once: 8 bytes as one copy of their 16 digits (a copy of a length known at
     /// compile time is a few stores), the bytes after the last 8 one by one.
     fn octets(&mut self, value: &[u8]) {
-        // Two digits a byte, an end of line after each `OCTET_WRAP` of them, and two lines for the
-        // quotes and for the brackets that close the objects around the string.
-        let digits = 2 * value.len();
-        self.take_room(digits + digits / OCTET_WRAP + 2 * OCTET_WRAP);
         self.put(b"'");
         let mut rest = value;
         while !rest.is_empty() {

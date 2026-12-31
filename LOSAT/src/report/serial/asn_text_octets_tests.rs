@@ -100,32 +100,3 @@ fn flushing_does_not_change_the_bytes() {
     assert_eq!(pieces, whole);
     assert!(buf.is_empty());
 }
-
-/// Octet strings of a document that is handed on between them take one block, no longer than the
-/// text of the longest, what is held before it and `BETWEEN_OCTETS`: a buffer that doubles, as the
-/// text grows or for the few bytes held before the second string, is up to twice as long.
-#[test]
-fn long_octet_strings_take_one_block() {
-    for lengths in [
-        &[1_000_000][..],
-        &[1_000_000, 1_000_000],
-        &[1_000_000, 1_010_000, 400_000, 1_500_001],
-    ] {
-        let mut buf = Vec::new();
-        for (at, &length) in lengths.iter().enumerate() {
-            let mut enc = AsnTextEncoder::new(&mut buf);
-            // More is held before each string than before the one ahead of it.
-            enc.visible_str(&vec![b'x'; 10_000 * (at + 1)]);
-            enc.octets(&vec![0x1B; length]);
-            enc.flush_to(&mut std::io::sink(), true).unwrap();
-            assert!(buf.is_empty());
-        }
-        let longest = lengths.iter().max().unwrap();
-        let text = 2 * longest + 2 * longest / 78;
-        assert!(
-            buf.capacity() > text && buf.capacity() < text + 64 * 1024 + 60_000,
-            "{lengths:?}: {}",
-            buf.capacity()
-        );
-    }
-}

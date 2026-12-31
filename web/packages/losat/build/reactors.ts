@@ -18,6 +18,9 @@
 // wait in slices with a call of the module's import sched_yield between them. It can do so only
 // in a module that imports sched_yield, so a threaded module without that import is refused here.
 //
+// Both modules are served without their name section (withoutNames): the names of the functions, which no
+// engine reads to run a module and which are 5 % of the download. The artifact keeps them, for a profiler.
+//
 // Both builds serve each module as the file that engineFile makes of it: the module compressed with
 // gzip (`.wasm.gzip`), which the loader decompresses (src/infra/reactor/instance.ts, loadReactor). A
 // static host takes no file over 25 MiB, and both modules are larger (record DW-58 of
@@ -70,7 +73,7 @@ export interface ReactorBytes {
   readonly sha256: string;
   /** SHA-256 of the artifact of build_reactors.py (artifacts.json). */
   readonly artifactSha256: string;
-  /** The transformation of the artifact, if any. */
+  /** What was done to the artifact, if anything: the shared-memory guard first, then the names left out. */
   readonly transform?: string;
 }
 
@@ -80,7 +83,42 @@ export interface ReactorBuild {
   readonly threads: ReactorBytes;
 }
 
-/** The reactors of build_reactors.py's output directory `dir`, the threaded one guarded. */
+const NAMES_LEFT_OUT = 'function names left out';
+
+/**
+ * The module without its name section (the custom section `name`: the names of its functions, which a WebAssembly
+ * engine shows in a stack trace only); every other section keeps its bytes. A module without one is returned as it is.
+ */
+function withoutNames(module: Buffer): Buffer {
+  const kept = [module.subarray(0, 8)];
+  let at = 8;
+  const length = (): number => {
+    let value = 0;
+    for (let scale = 1; ; scale *= 128) {
+      const byte = module.readUInt8(at++);
+      value += (byte & 127) * scale;
+      if (byte < 128) return value;
+    }
+  };
+  while (at < module.length) {
+    const start = at;
+    const id = module.readUInt8(at++);
+    const size = length();
+    const end = at + size;
+    if (end > module.length) throw new Error('a section of the module is longer than the module');
+    let named = false;
+    if (id === 0) {
+      const letters = length();
+      named = module.toString('utf8', at, at + letters) === 'name';
+    }
+    if (!named) kept.push(module.subarray(start, end));
+    at = end;
+  }
+  const bytes = Buffer.concat(kept);
+  return bytes.length === module.length ? module : bytes;
+}
+
+/** The reactors of build_reactors.py's output directory `dir`, without their function names, the threaded one guarded. */
 export function readReactors(dir: string): ReactorBuild {
   const at = resolve(dir);
   const record = JSON.parse(readFileSync(join(at, 'artifacts.json'), 'utf8')) as {
@@ -94,8 +132,12 @@ export function readReactors(dir: string): ReactorBuild {
     if (artifactSha256 !== recorded) {
       throw new Error(`${path}: its SHA-256 ${artifactSha256} is not the one in artifacts.json (${String(recorded)})`);
     }
-    if (kind === 'serial') return { bytes: artifact, sha256: artifactSha256, artifactSha256 };
-    const guarded = guardSharedMemory(artifact);
+    const module = withoutNames(artifact);
+    const leftOut = module === artifact ? [] : [NAMES_LEFT_OUT];
+    if (kind === 'serial') {
+      return { bytes: module, sha256: sha256Hex(module), artifactSha256, ...(leftOut.length === 0 ? {} : { transform: NAMES_LEFT_OUT }) };
+    }
+    const guarded = guardSharedMemory(module);
     if (guarded.record === null) throw new Error(`${path}: the shared-memory guard found no memory.fill, memory.copy, memory.grow or atomic instruction to guard`);
     if (!guarded.slicesWaits) {
       throw new Error(`${path}: the threaded module does not import wasi_snapshot_preview1.sched_yield, so its waits would not end when the page ends their worker`);
@@ -110,7 +152,10 @@ export function readReactors(dir: string): ReactorBuild {
       bytes: guarded.bytes,
       sha256: sha256Hex(guarded.bytes),
       artifactSha256,
-      transform: `shared-memory guard (${where}: ${guarded.record.fill} fills, ${guarded.record.copy} copies, ${guarded.record.grow} grows, ${guarded.record.atomic} atomics)`,
+      transform: [
+        `shared-memory guard (${where}: ${guarded.record.fill} fills, ${guarded.record.copy} copies, ${guarded.record.grow} grows, ${guarded.record.atomic} atomics)`,
+        ...leftOut,
+      ].join('; '),
     };
   };
   return { dir: at, serial: file('serial'), threads: file('threads') };

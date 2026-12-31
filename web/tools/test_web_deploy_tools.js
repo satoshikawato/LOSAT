@@ -1205,6 +1205,17 @@ test('checkDeployedSite wants the files that the page names asked for again at e
       assert.deepEqual((await check(url)).errors, [`${path}: missing ETag header on 200 response (cannot test 304 revalidation)`]);
     });
   }
+  // The file of /assets/ that is checked is one that these two name: none is an error, but not when one of them did not come.
+  const noLater = '/: its scripts and style sheets name no file of /assets/';
+  const bundle = `const e = ["/engine/${SERIAL_GZ}", "/engine/${THREADS_GZ}"];`;
+  await withMockSite({ changed: { [`/${BUNDLE}`]: { body: Buffer.from(bundle) } } }, async (url) => {
+    assert.deepEqual((await check(url)).errors, [noLater]);
+  });
+  await withMockSite({ plainStatuses: { [`/${BUNDLE}`]: [404] } }, async (url) => {
+    const { errors } = await check(url);
+    assert.equal(errors[0], `/${BUNDLE}: expected HTTP 200, got 404`);
+    assert.ok(!errors.includes(noLater), errors.join('\n'));
+  });
   // The host says nothing of how long its 404 holds (Cloudflare), or that it holds for no time.
   for (const [caching, errors] of [
     [undefined, []],

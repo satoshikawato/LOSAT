@@ -17,10 +17,11 @@
 //      that rewrites the page would leave LOSAT without that. With `--dist`, both files are those of the dist.
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
 //   3. The scripts and style sheets that `/` names (`/entry/*`) return 200 with every header `_headers` gives them, an
-//      ETag, and a `Cache-Control` that makes a browser ask again at every use (point 5 says why), and conditional
-//      `If-None-Match` requests on `/`, these files, one file of `/assets/` that they load later (with every header
-//      `_headers` gives it, immutable `Cache-Control` included), and both `/engine/*.wasm.gzip` files return `304 Not Modified` while still carrying COOP, COEP,
-//      CORP, and CSP (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
+//      ETag, and a `Cache-Control` that makes a browser ask again at every use (point 5 says why). One file of
+//      `/assets/` that they load later returns 200 with every header `_headers` gives it (immutable `Cache-Control`
+//      included). Conditional `If-None-Match` requests on `/`, all these files and both `/engine/*.wasm.gzip` files
+//      return `304 Not Modified` while still carrying COOP, COEP, CORP, and CSP (WebKit/Safari blocks
+//      restarting the Engine worker when a 304 omits COEP/CORP).
 //      A request for a file of this release (these files, an engine file, a public file) that gets 404, and a
 //      conditional request that gets 404, is asked again (the host may not yet serve a file that it has just
 //      uploaded), with the backoff of `/`, but within one bound shared by the whole check: the waits after 404s add
@@ -499,12 +500,14 @@ async function checkServedBuild(context) {
   let enginePaths = discoverDistEnginePaths(distDir);
   const discovered = new Set();
   let later;
+  let unread = 0;
   if (!pageFiles.some((path) => path.endsWith('.js'))) errors.push('/: no module <script src="..."> asset found in HTML');
   for (const path of pageFiles) {
     checkedPaths.push(path);
     const resp = await getRetrying404(context, path, undefined);
     if (resp.status !== 200) {
       errors.push(`${path}: expected HTTP 200, got ${resp.status}${afterAttempts(resp)}`);
+      unread += 1;
       continue;
     }
     const expected = pathHeaders(path, rules);
@@ -517,8 +520,10 @@ async function checkServedBuild(context) {
     later ??= ASSET_RE.exec(resp.body.toString('utf8'))?.[0];
     await checkRevalidation304(context, path, resp.headers.get('ETag'), expected);
   }
-  if (later === undefined) errors.push('/: its scripts and style sheets name no file of /assets/');
-  else {
+  if (later === undefined) {
+    // Not told of files that did not come: their own error says that.
+    if (unread === 0) errors.push('/: its scripts and style sheets name no file of /assets/');
+  } else {
     const path = `/${later}`;
     checkedPaths.push(path);
     const resp = await getRetrying404(context, path, undefined);

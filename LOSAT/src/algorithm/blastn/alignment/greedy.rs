@@ -2807,75 +2807,93 @@ unsafe fn x_greedy_row_avx2(
     )
 }
 
-// No NCBI counterpart: one distance in two passes per block instead of three, for CPUs with
-// AVX2/BMI (`LOSAT_X_GREEDYROWFUSE`; the exactness argument is in its module doc).
-#[cfg(target_arch = "x86_64")]
+// No NCBI counterpart: one distance in two passes per block instead of three
+// (`LOSAT_X_GREEDYROWFUSE`; the exactness argument is in its module doc).
 #[path = "x_greedy_row_fuse.rs"]
 mod x_greedy_row_fuse;
 
 /// No NCBI counterpart: the build of the row code every `x_greedy_row` call of the process runs
 /// (the CPU and `LOSAT_X_GREEDYROWFUSE` are read once).
-#[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum XGreedyRowKernel {
-    /// `x_greedy_row_any`: a CPU without AVX2, BMI1, BMI2 or LZCNT.
+    /// `x_greedy_row_any`, three passes per block (`LOSAT_X_GREEDYROWFUSE=0`).
     Plain,
-    /// `x_greedy_row_avx2`, three passes per block (`LOSAT_X_GREEDYROWFUSE=0`).
+    /// `x_greedy_row_avx2`, the three passes on a CPU with AVX2, BMI1, BMI2 and LZCNT.
+    #[cfg(target_arch = "x86_64")]
     Avx2,
-    /// `x_greedy_row_fuse::x_greedy_row_fused_avx2`, two passes per block.
+    /// `x_greedy_row_fuse::x_greedy_row_fused_any`, two passes per block.
     Fused,
-    /// `Fused`, counting its calls for the `LOSAT_X_STATS` line.
+    /// `x_greedy_row_fuse::x_greedy_row_fused_avx2`, the two passes on such a CPU.
+    #[cfg(target_arch = "x86_64")]
+    FusedAvx2,
+    /// The two passes in the CPU's build, counting the calls for the `LOSAT_X_STATS` line.
     FusedCounted,
 }
 
-#[cfg(target_arch = "x86_64")]
 static X_GREEDY_ROW_KERNEL: std::sync::OnceLock<XGreedyRowKernel> = std::sync::OnceLock::new();
 
-/// No NCBI counterpart: the `Fused` calls of a `FusedCounted` run (`LOSAT_X_STATS`).
-#[cfg(target_arch = "x86_64")]
+/// No NCBI counterpart: the calls of a `FusedCounted` run (`LOSAT_X_STATS`).
 static X_GREEDY_ROWS_FUSED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(test)]
 thread_local! {
     /// Lets a test choose the build of `x_greedy_row` (one the CPU supports).
     static X_GREEDY_ROW_TEST_KERNEL: std::cell::Cell<Option<XGreedyRowKernel>> =
         const { std::cell::Cell::new(None) };
 }
 
-/// No NCBI counterpart: `X_GREEDY_ROW_KERNEL`, chosen on the first call.
+/// No NCBI counterpart: whether the CPU runs the AVX2/BMI builds of the row code.
 #[cfg(target_arch = "x86_64")]
+fn x_greedy_row_cpu() -> bool {
+    std::is_x86_feature_detected!("avx2")
+        && std::is_x86_feature_detected!("bmi1")
+        && std::is_x86_feature_detected!("bmi2")
+        && std::is_x86_feature_detected!("lzcnt")
+}
+
+/// No NCBI counterpart: the CPU's build of the two passes (`fused`) or of the three.
+fn x_greedy_row_build(fused: bool) -> XGreedyRowKernel {
+    #[cfg(target_arch = "x86_64")]
+    if x_greedy_row_cpu() {
+        return if fused {
+            XGreedyRowKernel::FusedAvx2
+        } else {
+            XGreedyRowKernel::Avx2
+        };
+    }
+    if fused {
+        XGreedyRowKernel::Fused
+    } else {
+        XGreedyRowKernel::Plain
+    }
+}
+
+/// No NCBI counterpart: `X_GREEDY_ROW_KERNEL`, chosen on the first call.
 fn x_greedy_row_kernel() -> XGreedyRowKernel {
     *X_GREEDY_ROW_KERNEL.get_or_init(|| {
-        if !(std::is_x86_feature_detected!("avx2")
-            && std::is_x86_feature_detected!("bmi1")
-            && std::is_x86_feature_detected!("bmi2")
-            && std::is_x86_feature_detected!("lzcnt"))
-        {
-            XGreedyRowKernel::Plain
-        } else if !crate::utils::xswitch::on("LOSAT_X_GREEDYROWFUSE") {
-            XGreedyRowKernel::Avx2
-        } else if std::env::var_os("LOSAT_X_STATS").is_some() {
+        let fused = crate::utils::xswitch::on("LOSAT_X_GREEDYROWFUSE");
+        if fused && std::env::var_os("LOSAT_X_STATS").is_some() {
             XGreedyRowKernel::FusedCounted
         } else {
-            XGreedyRowKernel::Fused
+            x_greedy_row_build(fused)
         }
     })
 }
 
-/// The summary line `main` prints at exit with LOSAT_X_STATS once a greedy row ran: the build
-/// of the row code the process ran and the calls of the fused build.
+/// The summary line `main` prints at exit with LOSAT_X_STATS once a greedy row ran: the form
+/// of the row code the process ran and the calls of the two passes.
 // No NCBI counterpart: prints a choice of machine code and a counter; it changes no value NCBI
 // computes.
 pub fn x_greedy_row_print_summary() {
-    #[cfg(target_arch = "x86_64")]
     if let Some(kernel) = X_GREEDY_ROW_KERNEL.get() {
         if std::env::var_os("LOSAT_X_STATS").is_some() {
             crate::report::ostream::diag_line!(
                 "[X_STATS] GREEDYROWFUSE kernel={} fused_rows={}",
                 match kernel {
                     XGreedyRowKernel::Plain => "plain",
+                    #[cfg(target_arch = "x86_64")]
                     XGreedyRowKernel::Avx2 => "avx2",
-                    XGreedyRowKernel::Fused | XGreedyRowKernel::FusedCounted => "fused",
+                    _ => "fused",
                 },
                 X_GREEDY_ROWS_FUSED.load(std::sync::atomic::Ordering::Relaxed)
             );
@@ -2884,9 +2902,9 @@ pub fn x_greedy_row_print_summary() {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
-/// Picks the fused AVX2 build, the AVX2 build or the plain build of the row code (chosen once
-/// per process, `x_greedy_row_kernel`). All give the same result as the C loop; this is a choice
-/// of machine code.
+/// Picks the build of the row code (chosen once per process, `x_greedy_row_kernel`): two passes
+/// per block or three, in the AVX2 build where the CPU has it. All give the same result as the C
+/// loop.
 ///
 /// SAFETY: `seq1` and `seq2` must be readable for `len1` and `len2` bytes.
 #[inline(never)]
@@ -2903,77 +2921,45 @@ unsafe fn x_greedy_row(
     xdrop_score: i32,
     st: &mut XGreedyRowState,
 ) -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        #[cfg(test)]
-        let kernel = X_GREEDY_ROW_TEST_KERNEL
-            .with(std::cell::Cell::get)
-            .unwrap_or_else(x_greedy_row_kernel);
-        #[cfg(not(test))]
-        let kernel = x_greedy_row_kernel();
-        match kernel {
-            XGreedyRowKernel::Fused => {
-                return x_greedy_row_fuse::x_greedy_row_fused_avx2(
-                    reverse,
-                    seq1,
-                    seq2,
-                    len1,
-                    len2,
-                    previous,
-                    current,
-                    tmp_diag_lower,
-                    diag_origin,
-                    xdrop_score,
-                    st,
-                );
+    #[cfg(test)]
+    let kernel = X_GREEDY_ROW_TEST_KERNEL
+        .with(std::cell::Cell::get)
+        .unwrap_or_else(x_greedy_row_kernel);
+    #[cfg(not(test))]
+    let kernel = x_greedy_row_kernel();
+    macro_rules! run {
+        ($row:path) => {
+            $row(
+                reverse,
+                seq1,
+                seq2,
+                len1,
+                len2,
+                previous,
+                current,
+                tmp_diag_lower,
+                diag_origin,
+                xdrop_score,
+                st,
+            )
+        };
+    }
+    match kernel {
+        #[cfg(target_arch = "x86_64")]
+        XGreedyRowKernel::FusedAvx2 => run!(x_greedy_row_fuse::x_greedy_row_fused_avx2),
+        XGreedyRowKernel::Fused => run!(x_greedy_row_fuse::x_greedy_row_fused_any),
+        #[cfg(target_arch = "x86_64")]
+        XGreedyRowKernel::Avx2 => run!(x_greedy_row_avx2),
+        XGreedyRowKernel::Plain => run!(x_greedy_row_any),
+        XGreedyRowKernel::FusedCounted => {
+            X_GREEDY_ROWS_FUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(target_arch = "x86_64")]
+            if x_greedy_row_cpu() {
+                return run!(x_greedy_row_fuse::x_greedy_row_fused_avx2);
             }
-            XGreedyRowKernel::Avx2 => {
-                return x_greedy_row_avx2(
-                    reverse,
-                    seq1,
-                    seq2,
-                    len1,
-                    len2,
-                    previous,
-                    current,
-                    tmp_diag_lower,
-                    diag_origin,
-                    xdrop_score,
-                    st,
-                );
-            }
-            XGreedyRowKernel::FusedCounted => {
-                X_GREEDY_ROWS_FUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                return x_greedy_row_fuse::x_greedy_row_fused_avx2(
-                    reverse,
-                    seq1,
-                    seq2,
-                    len1,
-                    len2,
-                    previous,
-                    current,
-                    tmp_diag_lower,
-                    diag_origin,
-                    xdrop_score,
-                    st,
-                );
-            }
-            XGreedyRowKernel::Plain => {}
+            run!(x_greedy_row_fuse::x_greedy_row_fused_any)
         }
     }
-    x_greedy_row_any(
-        reverse,
-        seq1,
-        seq2,
-        len1,
-        len2,
-        previous,
-        current,
-        tmp_diag_lower,
-        diag_origin,
-        xdrop_score,
-        st,
-    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:509,537

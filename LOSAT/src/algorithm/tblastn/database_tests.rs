@@ -748,8 +748,7 @@ fn the_run_prefetch_answers_at_its_own_limit() {
 
 // Line RG-XT unit U10 (review RV-L2RF1 F1's form, and the run's end at a report's load): the
 // posts of the titles of the batches that NCBI's run reaches (`reached`, by the batch's first
-// query: `tblastn_app::search`'s `batch_reached`, none after the failed batch or after the report
-// whose load ended the run, `HitLoads::prefetches`), and LOSAT's held refusals only where the run
+// query: none after the failed batch), and LOSAT's held refusals only where the run
 // reaches their batch: a batch's (`titled`) and the failed batch's (`failed_titled`). CLI cells
 // pin the failed batch's after such a load (`tests/prefetch_stop_title_posts.rs`); none reaches
 // a batch's there: with the prefetch off, LOSAT's refusal of a reported subject's title comes
@@ -800,8 +799,8 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
 // Line RG-XT X7-2h unit U1b, with U10's held refusals: the posts of the titles that the failed
 // batch's Seq-aligns read, and of its loads, are the failed batch's (`fail_titles`: written with
 // its messages before its error, `write_failed`), not a reported batch's (`take_title_posts`);
-// LOSAT's refusal of them is raised where the run reaches that batch. A batch whose prefetch
-// stopped holds its own there already (`stop_titles`): `fail_titles` of a batch without an entry
+// LOSAT's refusal of them is raised where the run reaches that batch. A batch whose title
+// reads failed holds its own there already (`titles`): `fail_titles` of a batch without an entry
 // changes nothing, nor does that of a run without a failed batch (`None`).
 #[test]
 fn the_failed_batchs_title_posts_are_its_own_and_its_refusal_comes_where_the_run_reaches_it() {
@@ -849,7 +848,7 @@ fn the_failed_batchs_title_posts_are_its_own_and_its_refusal_comes_where_the_run
         firsts(call.take_title_posts(|first| first < 2).unwrap()),
         [0]
     );
-    // The batch whose prefetch stopped (`stop_titles` took its entry): nothing changes.
+    // The failed batch whose title reads failed (`titles` holds its posts): nothing changes.
     let call = reads(vec![(0, posts())]);
     *call.failed_titled.lock().unwrap() = Some((2, Ok(Default::default())));
     call.fail_titles(Some(2));

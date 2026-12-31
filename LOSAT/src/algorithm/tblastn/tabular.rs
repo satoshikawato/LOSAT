@@ -480,8 +480,8 @@ pub(super) fn write_tblastn_tabular(
                 i32::try_from(query_length)?,
             );
             let mut translation = None;
-            // The subject's letters, taken once per list and only where some row is read (a report that reads no rows
-            // holds only the lengths, `SubjectLetters::Lengths`).
+            // The subject's letters, taken once per list and only where some row is read (a report
+            // that reads no rows holds only the lengths, `SubjectLetters::Lengths`).
             let mut subject_letters = None;
             for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {
                 if let Some(coding) = tab.query_other_coding.filter(|_| spec.reads_sequences()) {

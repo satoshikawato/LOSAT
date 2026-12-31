@@ -349,7 +349,8 @@ impl TblastnDatabase {
     /// database says about it, for the XML2 and JSON formats
     /// (`algorithm::common::database::read_reported_taxonomy`, with the definition lines of the
     /// sequences with parsed Seq-ids); the sequences of `hitlists` with HSPs are the reported
-    /// ones (their subject index is the rank, `reported_subjects`). The texts of the loads are the batches' prefetches' or reads', modelled before this call.
+    /// ones (their subject index is the rank, `reported_subjects`). The texts of the loads are the
+    /// batches' prefetches' or reads', modelled before this call.
     pub(super) fn read_taxids(
         &self,
         reported: &ReportedSubjects,
@@ -374,8 +375,8 @@ impl TblastnDatabase {
 
     /// The taxonomy of the tabular fields (`staxid`, `staxids`) of the reported sequences, by
     /// rank, for the sequences of `hitlists` with HSPs (their subject index is the rank,
-    /// `reported_subjects`; `algorithm::common::tabular::tabular_taxonomy`). A header that does not decode is
-    /// refused before the report.
+    /// `reported_subjects`; `algorithm::common::tabular::tabular_taxonomy`). A header that does not
+    /// decode is refused before the report.
     pub(super) fn tabular_taxonomy(
         &self,
         reported: &ReportedSubjects,
@@ -523,8 +524,8 @@ impl TblastnDatabase {
     /// rank, `reported_subjects`) on standard error (`shared::batch_prefetch`): the taxonomy
     /// texts of the sequences with HSPs in them, and the warning `Error pre-fetching sequence data`
     /// where a file of the taxonomy database cannot be read. NCBI writes that warning also where
-    /// its lookup of a hit's Seq-id throws or finds no sequence; every hit here is read by its place
-    /// in the database (`shared::read_own_header`), so no sequence is missing and nothing is
+    /// its lookup of a hit's Seq-id throws or finds no sequence; every hit here is read by its
+    /// place in the database (`shared::read_own_header`), so no sequence is missing and nothing is
     /// written of one.
     pub(super) fn batch_prefetch(
         &self,
@@ -619,17 +620,15 @@ pub(super) struct CallReads<'a> {
     utf8: shared::CallUtf8,
     /// NCBI's posts of the titles that each batch's Seq-aligns read, then those of its
     /// prefetch's loads, by the batch's first query (`shared::batch_title_posts_before_loads`,
-    /// `take_title_posts`; a batch whose prefetch stops, `stop_titles`), or LOSAT's refusal of
-    /// those posts, held as they are: the search reads the titles of every batch before the
-    /// prefetches and reports, and NCBI never reaches a batch after one whose prefetch stops or
-    /// after a report whose load ends the run.
+    /// `take_title_posts`), or LOSAT's refusal of those posts, held as they are: the search reads
+    /// the titles of every batch before the prefetches and reports, and NCBI never reaches a batch
+    /// after one that fails.
     titled: std::sync::Mutex<Vec<(usize, Result<shared::TitlePosts>)>>,
     /// Those of the failed batch, by its first query, which its Seq-aligns read before the
-    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), all of them where its
-    /// prefetch stops (`stop_titles`), or all of them and its loads' where it fails after they
-    /// were read (`fail_titles`); or LOSAT's refusal of the failed batch's title reads or of
-    /// their posts (`titles`, `fail_titles`), held as `titled` holds a batch's: raised where the
-    /// run reaches the batch (`take_title_posts`).
+    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), or all of them and its
+    /// loads' where it fails after they were read (`fail_titles`); or LOSAT's refusal of the failed
+    /// batch's title reads or of their posts (`titles`, `fail_titles`), held as `titled` holds a
+    /// batch's: raised where the run reaches the batch (`take_title_posts`).
     failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
     /// The run's prefetch, with what the call's reports read of the subjects (`titles`).
     prefetch: RunPrefetch,
@@ -676,11 +675,10 @@ impl<'a> CallReads<'a> {
     /// batch's first query: they follow the batch's request posts and its warning of a UTF8String
     /// header, before its prefetch (`query_warnings::query_posts`, before the prefetches' posts).
     /// LOSAT's refusal of a batch's posts, or of its loads' (`shared::TitlePosts`), where the run
-    /// reaches the batch (by its first query, `reached`): the batches that NCBI never reaches,
-    /// after the failed one or after the report whose load ended the run, post nothing and refuse
-    /// nothing (line RG-XT unit U10, review RV-L2RF1 F1); then LOSAT's refusal of the failed
-    /// batch's title reads or posts (`titles`), where the run reaches it (an earlier batch that
-    /// fails or stops, or a load that ends the run before it, drops it).
+    /// reaches the batch (by its first query, `reached`): the batches after the failed one, which
+    /// NCBI never reaches, post nothing and refuse nothing (line RG-XT unit U10, review RV-L2RF1
+    /// F1); then LOSAT's refusal of the failed batch's title reads or posts (`titles`), where the
+    /// run reaches it (an earlier batch that fails drops it).
     pub(super) fn take_title_posts(
         &self,
         reached: impl Fn(usize) -> bool,
@@ -710,15 +708,14 @@ impl<'a> CallReads<'a> {
 
     /// The batch of the queries from `failed` (its first query; `None`: no batch of the run
     /// failed) failed after its Seq-aligns read their titles (the crash of its loads or of a
-    /// title's source, LOSAT's held refusal, the prefetch environment's error): the posts of those
+    /// title's source, the prefetch environment's error): the posts of those
     /// titles and of its loads are the failed batch's, written with its messages before its error
     /// (`write_failed`, the search's `failed_batch_end`), as NCBI makes them after the reports of
     /// the batches before, and LOSAT's refusal of them is the failed batch's (raised where the run
     /// reaches it, `take_title_posts`, which the search asks after this). (They went after the
     /// last reported query's posts, where the BLAST archive of a call of several formats saved
     /// them as the messages of its last batch's archive, which the archive alone does not: line
-    /// RG-XT X7-2h unit U1b, the archive's run alone after a crash of another format's loads.) A
-    /// batch whose prefetch stopped holds its posts there already (`stop_titles`).
+    /// RG-XT X7-2h unit U1b, the archive's run alone after a crash of another format's loads.)
     /// Returns `failed`.
     pub(super) fn fail_titles(&self, failed: Option<usize>) -> Option<usize> {
         let first = failed?;
@@ -734,27 +731,6 @@ impl<'a> CallReads<'a> {
                 .expect("the title posts are not poisoned") = Some((first, posts));
         }
         failed
-    }
-
-    /// The prefetch of the batch of the queries `span` stops: the posts of the titles that its
-    /// Seq-aligns read are the failed batch's (`write_failed`), without those of its prefetch's
-    /// loads, which come after the stop, with their refusal (`shared::TitlePosts`). LOSAT's
-    /// refusal of the Seq-aligns' posts is the batch's.
-    #[cold]
-    pub(super) fn stop_titles(&self, span: &std::ops::Range<usize>) -> Result<()> {
-        let mut titled = self
-            .titled
-            .lock()
-            .expect("the title posts are not poisoned");
-        let posts = match titled.iter().position(|(first, _)| *first == span.start) {
-            Some(index) => titled.swap_remove(index).1?.seq_aligns,
-            None => Default::default(),
-        };
-        *self
-            .failed_titled
-            .lock()
-            .expect("the title posts are not poisoned") = Some((span.start, Ok(posts)));
-        Ok(())
     }
 
     /// The fetches of the batch of the queries `range` (`stage_d_pipeline::BatchFetches`).
@@ -803,11 +779,11 @@ impl<'a> CallReads<'a> {
     /// `Some(error)`: NCBI's reader error (a header file that NCBI cannot read), which fails this
     /// batch after the reports of the batches before, or LOSAT's refusal of the batch's title
     /// reads, which fails it too: the search reads the titles of every batch before the
-    /// prefetches and reports, and NCBI never reaches a batch after one whose prefetch stops or
-    /// after a report whose load ends the run, so LOSAT's refusals of the batch's reads, or of the
-    /// posts before NCBI's error, are held (`failed_titled`) and raised where the run reaches the
-    /// batch (`take_title_posts`; line RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a
-    /// database. `records`: the run's records of its reported sequences (`shared::OwnRecords`).
+    /// prefetches and reports, and NCBI never reaches a batch after one that fails, so LOSAT's
+    /// refusals of the batch's reads, or of the posts before NCBI's error, are held
+    /// (`failed_titled`) and raised where the run reaches the batch (`take_title_posts`; line RG-XT
+    /// unit U10, review RV-L2RF1 F1's form). `None` without a database. `records`: the run's
+    /// records of its reported sequences (`shared::OwnRecords`).
     pub(super) fn titles(
         &self,
         hitlists: &mut [KappaResultHitList],
@@ -848,8 +824,7 @@ impl<'a> CallReads<'a> {
                 // The search reads the titles of every batch before any prefetch (TBLASTN's
                 // reports follow the call's searches), so the check of the batch's prefetch loads
                 // waits for the batch's prefetch (`ask_title_loads`), and LOSAT's refusals of the
-                // batch's posts wait for the run to reach the batch (`take_title_posts`,
-                // `stop_titles`).
+                // batch's posts wait for the run to reach the batch (`take_title_posts`).
                 let (posts, loads) = match shared::batch_title_posts_before_loads(
                     &database.db,
                     aligned,
@@ -1033,13 +1008,13 @@ pub(super) fn drop_unaligned(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
 /// Reads the definition lines of the sequences that the final hit lists `hitlists` of a
 /// query batch name (their subject index is the ordinal id), in NCBI's order (query by query,
-/// in hit-list order) into `titles` (`common::database::read_own_header`, with the run's `records`); `first_query` is the
-/// index of the batch's first query. A reader error of NCBI's own is an `ErrorAfterBatchReports` (it
-/// fails the batch); LOSAT's refusals are errors of their own. The first read of a record with a
-/// UTF8String where a VisibleString is expected (`shared::HeaderReader::first_utf8`) is returned:
-/// NCBI posts its warning there. The batch's `subjects` with a Seq-align are listed, each once
-/// (`shared::BatchSubjects`, for its prefetch; a subject whose HSPs all have score 0 is read here
-/// and has none).
+/// in hit-list order) into `titles` (`common::database::read_own_header`, with the run's
+/// `records`); `first_query` is the index of the batch's first query. A reader error of NCBI's own
+/// is an `ErrorAfterBatchReports` (it fails the batch); LOSAT's refusals are errors of their own.
+/// The first read of a record with a UTF8String where a VisibleString is expected
+/// (`shared::HeaderReader::first_utf8`) is returned: NCBI posts its warning there. The batch's
+/// `subjects` with a Seq-align are listed, each once (`shared::BatchSubjects`, for its prefetch; a
+/// subject whose HSPs all have score 0 is read here and has none).
 pub(super) fn read_titles(
     database: &TblastnDatabase,
     hitlists: &[KappaResultHitList],
@@ -1426,9 +1401,9 @@ pub(super) fn format_prefetch(
 
 /// The prefetch of a TBLASTN run's query batches, made once by the run (review 3 of line RG-KB
 /// item 9b-2, R3-L2): the first format, whose prefetch each batch asks (`prefetch_format`), the
-/// one whose prefetch the reports' reads take (`loads`, `loads_format`), the run's `PRE_FETCH_SEQS_LIMIT`, read once
-/// (`shared::prefetch_seqs_limit`; the run's one reader of the limit: each batch asks `off`, the
-/// run `prefetches_subjects`, review 5, R5a-N1;
+/// one whose prefetch the reports' reads take (`loads`, `loads_format`), the run's
+/// `PRE_FETCH_SEQS_LIMIT`, read once (`shared::prefetch_seqs_limit`; the run's one reader of the
+/// limit: each batch asks `off`, the run `prefetches_subjects`, review 5, R5a-N1;
 /// `app::check_prefetch_environment` reads the value only to refuse one that NCBI cannot
 /// convert), and what the reports show of the reported sequences at it (`parsed_shown`), for
 /// every batch and the reported sequences (`reported_subjects`).
@@ -1559,8 +1534,8 @@ fn pairwise_hits<'l>(
 /// NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports `reading` do
 /// not write as NCBI (what they show, `parsed_shown`: `check_parsed`; where only the prefetch
 /// reads a subject, a batch of `batches`, the query ranges of the batches of `hitlists`, whose
-/// prefetch is on reports it, with `has_nullb`, `batch_reads`). The packed subjects are read from the
-/// database (`SubjectLetters::Stream`, one read each) instead of cloned from the copy. What the
+/// prefetch is on reports it, with `has_nullb`, `batch_reads`). The packed subjects are read from
+/// the database (`SubjectLetters::Stream`, one read each) instead of cloned from the copy. What the
 /// reports show is `reading`'s, made once by the run at its `PRE_FETCH_SEQS_LIMIT`
 /// (`ReportReading::shown`).
 pub(super) fn reported_subjects(
@@ -1883,7 +1858,8 @@ fn check_parsed(
 
 impl ReportedSubjects {
     /// The subject id of the tabular formats (`sseqid`, `sacc`, `saccver`) of every reported
-    /// sequence, by rank (`algorithm::common::database::tabular_subject_ids`). A sequence whose id LOSAT cannot write as NCBI is an error before any format is written where
+    /// sequence, by rank (`algorithm::common::database::tabular_subject_ids`). A sequence whose id
+    /// LOSAT cannot write as NCBI is an error before any format is written where
     /// a tabular report `reads` the subject, else its id is empty.
     pub(super) fn tabular_subject_ids(
         &self,

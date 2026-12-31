@@ -1865,8 +1865,8 @@ fn filter_final_hitlists(
 /// Cuts the values of the searched queries that the reports read (`results`, the lengths and
 /// cutoffs of their contexts, their ungapped Karlin-Altschul blocks, `validity`, `skipped`) at
 /// `at`, the first query of the batch that ends the run: a batch that a database file failed or
-/// whose prefetch stops, or whose loads NCBI crashes in (`search`). That batch is not reported,
-/// nor are the batches after it.
+/// whose loads NCBI crashes in (`search`). That batch is not reported, nor are the batches after
+/// it.
 fn cut_queries<R, K>(
     at: usize,
     results: &mut Vec<R>,
@@ -1890,10 +1890,9 @@ fn cut_queries<R, K>(
 #[allow(clippy::too_many_arguments)]
 /// How the pairwise reports of `formats` read each query's subjects, as the first pairwise
 /// format's writer reads them (`PairwiseView::reading` of `-sorthits`, `-sorthsps`,
-/// `-num_descriptions` and `-num_alignments`; the formats of a run whose loads they make share
-/// one view's order, `FormatThrow::and`), for the loads of a subject whose lookup throws and the
-/// texts of its reads (line DBID item pfoff-3), with the sort of a later one that reads another
-/// (`PairwiseReading::with_later`); `None` without one.
+/// `-num_descriptions` and `-num_alignments`), for the texts of their reads (line DBID item
+/// pfoff-3), with the sort of a later one that reads another (`PairwiseReading::with_later`);
+/// `None` without one.
 fn pairwise_reading(
     resolved: &ResolvedTblastnArgs,
     formats: &[crate::api::local_blast::FormatOutput<'_>],

@@ -2,9 +2,11 @@
 //! query of the run first has its word. NCBI reads them unchecked, and outside its buffers where
 //! one names a position that no profile has; `makeprofiledb` writes no such table.
 //!
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:450-550
+//!
 //! A search asks for the table before it scans a query's context, outside the scan's loop, so a
 //! run reads the lists of the words that its queries have and no others (a volume of CDD lists some
-//! 25 MB of hits). A table that is bad in cells that no query uses is searched, as NCBI searches
+//! 21 MB of hits). A table that is bad in cells that no query uses is searched, as NCBI searches
 //! it.
 
 use anyhow::Result;

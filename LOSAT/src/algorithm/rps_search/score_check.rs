@@ -3,8 +3,8 @@
 //! profile from ordinary input; a scoremat or a database made by hand can hold one.
 //!
 //! A search asks it of a profile before the first gapped alignment on its rows
-//! (`RpsPrelim::gapped_score`), so a run reads the rows of the profiles that it aligns and no
-//! others. The ungapped extensions before that point are right whatever the scores are
+//! (`RpsPrelim::gapped_score`), so for this check a run reads the rows of the profiles that it
+//! aligns and no others. The ungapped extensions before that point are right whatever the scores are
 //! (`pssm_search::ungapped::Sum`): one whose score leaves 32 bits is a hit of its profile, which
 //! this check then refuses. A profile that no query aligns is searched.
 

@@ -6,7 +6,7 @@ use crate::core::blast_util::BLASTAA_SIZE;
 /// no sum leaves `Int4`, and the exact result where one does. `rows` are the rows of its loops'
 /// bound (`query_size`).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:886-975
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:938-1157
 pub(crate) mod exact {
     use super::*;
 

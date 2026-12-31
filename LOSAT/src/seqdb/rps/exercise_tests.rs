@@ -36,10 +36,11 @@ pub(crate) enum Opened {
     /// Not opened: a search ends with that error.
     No,
     Yes,
-    /// Opened, with a profile whose rows' best scores add up to more than half of `INT4_MAX`. In a
-    /// build with overflow checks (the tests, the fuzz program) the gapped extension of an alignment
-    /// that scores more than that can panic, where the product and NCBI BLAST+ wrap around: such a
-    /// volume is not searched here.
+    /// Opened, with a profile whose rows' best scores add up to more than half of `INT4_MAX` and no
+    /// more than `INT4_MAX`. In a build with overflow checks (the tests, the fuzz program) the gapped
+    /// extension of an alignment that scores more than that half can panic, where the product and
+    /// NCBI BLAST+ wrap around: such a volume is not searched here. (A profile above `INT4_MAX` is
+    /// refused before its first gapped alignment, `rps_search::score_check`.)
     HighScores,
 }
 
@@ -67,8 +68,8 @@ pub(crate) fn read_rps(dir: &Path, stem: &str, trace: &mut Trace) -> Opened {
     let mut opened = Opened::No;
     if let Some(files) = trace.open(open(None)) {
         let bounds = profile_bounds(&files);
-        let most = bounds.iter().map(|&(sum, _)| sum).max();
-        opened = match most.is_some_and(|most| most > i64::from(i32::MAX / 2)) {
+        let high = i64::from(i32::MAX / 2) + 1..=i64::from(i32::MAX);
+        opened = match bounds.iter().any(|(sum, _)| high.contains(sum)) {
             true => Opened::HighScores,
             false => Opened::Yes,
         };

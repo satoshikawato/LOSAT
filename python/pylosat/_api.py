@@ -613,6 +613,43 @@ class Batches(Iterator[Batch]):
         )
 
 
+@dataclass(frozen=True)
+class ResolvedDatabase:
+    """The database that a search will use (`Search.resolve`).
+
+    Names and paths are `str` as `os.fsdecode` gives them where the file system encoding is UTF-8:
+    bytes that are not UTF-8 are surrogates. So the paths open again, those that are relative
+    (`BLASTDB` can name a relative directory) in the same working directory.
+    """
+
+    search_path: str
+    """The directories in which the search looks for its database, in one string, in the form that
+    `blastdbcmd -show_blastdb_search_path` prints: the working directory, those of `BLASTDB` and
+    that of `[BLAST] BLASTDB` in the search's configuration files (`.ncbirc`, `<program>.ini`,
+    `-conffile`)."""
+    name: str
+    """The name as the search keeps it: the value of `-db` without the white space at its ends,
+    one or several names, with their directories."""
+    molecule: Literal["Nucleotide", "Protein"]
+    """What its sequences are."""
+    volumes: tuple[str, ...]
+    """The paths of its volumes without extension, each once, also those that an alias file
+    names."""
+    alias_files: tuple[str, ...]
+    """The paths of its alias files (`.nal`, `.pal`), also those that another alias file names."""
+    files: tuple[str, ...]
+    """The names of its files, sorted and without their directories: the `files` of
+    `blastdbcmd -metadata`. It lists the files that are there; it is no check of the files that are
+    missing."""
+    diagnostics_bytes: bytes
+    """What the search writes to its standard error for its start and its database: its bytes."""
+
+    @property
+    def diagnostics(self) -> str:
+        """`diagnostics_bytes` as text, with one U+FFFD per maximal ill-formed subpart."""
+        return self.diagnostics_bytes.decode("utf-8", "replace")
+
+
 class Search:
     """A program and its options, checked by the command line's argument reader (NCBI's).
 
@@ -624,9 +661,9 @@ class Search:
     argument of a search; psiblast's PSSM files (`out_pssm`, `out_ascii_pssm`) are written where the
     command line writes them. The search itself
     is `run`, `batches`, `run_to_file` or `run_into`; `open_session` opens a database once for many
-    of them. `-logfile`, `-conffile` and `-dryrun` work as on the command line (`from_argv`): each
-    search opens the file of `-logfile` and loads the file of `-conffile`, and `dry_run` tells a search
-    that searches nothing.
+    of them, and `resolve` tells which database they will use. `-logfile`, `-conffile` and
+    `-dryrun` work as on the command line (`from_argv`): each search opens the file of `-logfile`
+    and loads the file of `-conffile`, and `dry_run` tells a search that searches nothing.
     """
 
     __slots__ = ("_argv", "_program")
@@ -846,6 +883,46 @@ class Search:
                 _pattern(phi_pattern),
                 subject_rows,
             )
+        )
+
+    def resolve(self, db: Database) -> ResolvedDatabase:
+        """The database that this search will use for `db`, without a search: it opens the database
+        as `run` opens it, with the same options, search path, errors and warnings, and closes it
+        again. So you learn before a long search whether the database is there and which files it
+        is made of.
+
+        A failure raises what `run` raises for the same failure of the start or of the database (no
+        such database, an id list that the database cannot serve, the id of a masking that it does
+        not have), with the diagnostics written before it in `diagnostics_bytes`. The GIL is
+        released.
+
+        What it does not check or report:
+
+        - Only `-db` is resolved: not the database of `-filtering_db`, a MegaBLAST index
+          (`-use_index`), a window masker file or the taxonomy name files.
+        - A file that a search opens first when it reads a sequence, a header or an id (`.nsq`,
+          `.nhr`, the indexes of the ids, and their protein forms) is not checked. A search that
+          comes to read one that is missing fails there; `files` does not have its name.
+        - Errors and warnings of the other options (`-matrix`, `-word_size`), and LOSAT's refusals
+          after the opening (of a report's format, the word size, the data of the database's masks,
+          a count of 0 sequences), are the search's alone.
+        - An alias file that gives its counts (`NSEQ` and `LENGTH`) and names an id list or an OID
+          list file: a search without a list of its own (`-taxids`, `-seqidlist`, `-gilist` and the
+          like) writes the lines about that list, and meets the error of one that cannot be read,
+          at its first request of sequences, so neither is reported here.
+        - Nothing stays open or locked: a search sees files that changed after this call.
+        - `-dryrun` changes nothing here: the database is resolved. The file of `-logfile` gets what
+          the search writes there for its start and its database.
+        - psiblast's `msa_master_idx` and `ignore_msa_master`, which a search takes with an
+          `Alignment` only, are no error here.
+        """
+        if not isinstance(db, Database):
+            raise TypeError(f"resolve takes a Database, not {db!r}")
+        path, name, molecule, volumes, alias_files, files, diagnostics = _pylosat.resolve(
+            self._program, list(self._argv), db.name
+        )
+        return ResolvedDatabase(
+            path, name, molecule, tuple(volumes), tuple(alias_files), tuple(files), diagnostics
         )
 
     def open_session(self, database: Database) -> Session:

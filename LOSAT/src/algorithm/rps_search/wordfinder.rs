@@ -21,7 +21,7 @@
 //! * Where the volume and the query have at most `L` diagonals, an entry has one diagonal, on which
 //!   `q` grows with `s`: NCBI reads its hits in the order of `s` wherever its scans end. A range
 //!   then ends its scans where it holds `RpsRangeSizes::pass_hits` hits, else where NCBI does
-//!   (`ncbi_scans`).
+//!   (`RpsWordList::make`).
 //! * The sort is stable, and two initial HSPs that it leaves in place have the same start, so they
 //!   lie on one diagonal, of one range, in the order NCBI found them.
 //!
@@ -34,15 +34,14 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
 
 use super::scan::{
-    ncbi_scans, s_place, word_count, RpsBuckets, RpsDiagonals, RpsHits, RpsTable, RpsWordList,
-    PLACE_BITS,
+    s_place, word_count, RpsBuckets, RpsDiagonals, RpsHits, RpsTable, RpsWordList, PLACE_BITS,
 };
 use super::x_pair;
 use super::RpsRows;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
-use crate::seqdb::rps::{RPS_BUCKET_SIZE, RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
+use crate::seqdb::rps::{RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
 
 /// The `flag` of an entry of the diagonal table (`DiagStruct`: a 31-bit signed `last_hit` and a
 /// 1-bit `flag`, a bit field; here a `u32`, so that a zeroed table comes from the allocator's zeroed
@@ -136,16 +135,18 @@ pub(crate) struct RpsRangeSizes {
     /// that it holds (by one word's more).
     pub(crate) pass_hits: usize,
     /// The hits of one of NCBI's scans (`RPS_MAX_SCAN_HITS`).
-    pub(crate) scan_hits: i32,
+    pub(crate) scan_hits: usize,
     /// The words of a query that a worker lists at a time (`RpsWordList`).
     pub(crate) section_words: usize,
 }
 
 impl RpsRangeSizes {
+    /// 65,536 entries: a CDD volume has 5 to 15 ranges for a protein. A range's table takes 256 KB
+    /// and its hits at most 2 MB, a longer list of words (of 100,000 letters or more) 2 MB.
     pub(crate) const SEARCH: Self = Self {
         entries: 1 << PLACE_BITS,
         pass_hits: 1 << 19,
-        scan_hits: RPS_MAX_SCAN_HITS,
+        scan_hits: RPS_MAX_SCAN_HITS as usize,
         section_words: 1 << 17,
     };
 
@@ -196,8 +197,6 @@ pub(crate) struct RpsScanPlan<'a> {
     shape: RpsScanShape,
     /// Whether an entry of the table can have several diagonals of the query.
     shared: bool,
-    /// The word after the last one of each scan: NCBI's scans with `shared`, else one of all words.
-    scans: Vec<usize>,
     pub(crate) ranges: usize,
 }
 
@@ -210,17 +209,11 @@ impl<'a> RpsScanPlan<'a> {
         file_table: RpsTable<'a>,
         subject: &[u8],
     ) -> Self {
-        let shared = shape.diagonals(subject.len()) > shape.length;
         let ranges = shape.most_ranges(subject.len());
         Self {
             table: if ranges == 1 { file_table } else { table },
             shape,
-            shared,
-            scans: if shared {
-                ncbi_scans(&table, subject, shape.sizes.scan_hits)
-            } else {
-                vec![word_count(subject.len())]
-            },
+            shared: shape.diagonals(subject.len()) > shape.length,
             ranges,
         }
     }
@@ -377,35 +370,53 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     let known = list.at == Some((query, range));
     let kept = !plan.shared && words <= sizes.section_words;
     list.at = kept.then_some((query, range + 1));
+    // The hits left of NCBI's scan; a scan without `shared` may end anywhere.
+    let scan_hits = if plan.shared {
+        sizes.scan_hits
+    } else {
+        usize::MAX
+    };
+    let mut room = scan_hits;
     let mut from = 0;
-    for &end in &plan.scans {
-        while from < end {
-            let to = end.min(from + sizes.section_words);
-            if !known {
-                list.make(&plan.table, subject, from..to, num_rows, diagonals);
+    while from < words {
+        let to = words.min(from + sizes.section_words);
+        from = if known {
+            to
+        } else {
+            let section = from..to;
+            list.make(
+                &plan.table,
+                subject,
+                section,
+                num_rows,
+                diagonals,
+                &mut room,
+            )
+        };
+        let scan_ends = from < to || from == words;
+        if from < to {
+            room = scan_hits;
+        }
+        let mut read = 0;
+        loop {
+            read = buckets.fill(plan.table.overflow, list, read, (first, last), most_hits);
+            let listed = read == list.len();
+            if buckets.hits >= most_hits || (listed && scan_ends) {
+                buckets.drain(|hits| {
+                    read_block::<R, TWO_HIT, PAIR>(
+                        params,
+                        rows,
+                        subject,
+                        table,
+                        diag_offset,
+                        first,
+                        hits,
+                        init_hsps,
+                    );
+                });
             }
-            from = to;
-            let mut read = 0;
-            loop {
-                read = buckets.fill(plan.table.overflow, list, read, (first, last), most_hits);
-                let listed = read == list.len();
-                if buckets.hits >= most_hits || (listed && from == end) {
-                    buckets.drain(|hits| {
-                        read_block::<R, TWO_HIT, PAIR>(
-                            params,
-                            rows,
-                            subject,
-                            table,
-                            diag_offset,
-                            first,
-                            hits,
-                            init_hsps,
-                        );
-                    });
-                }
-                if listed {
-                    break;
-                }
+            if listed {
+                break;
             }
         }
     }

@@ -68,7 +68,9 @@ fn all_hits(
         width: 0,
         every: None,
     };
-    list.make(&table.view(), subject, words, rows, all);
+    list.make(&table.view(), subject, words, rows, all, &mut {
+        usize::MAX
+    });
     list
 }
 
@@ -107,11 +109,26 @@ fn hits_fill_the_buckets_of_rows_in_scan_order() {
 fn a_full_scan_restarts_at_the_word_that_did_not_fit() {
     let mut table = Table::new();
     table.set(word([1, 1, 1]), &[2, 3, 4]);
+    let ends = |letters: usize, max_hits: usize| {
+        let (subject, words) = (vec![1u8; letters], word_count(letters));
+        let all = RpsDiagonals {
+            first: 1 - words as i32,
+            width: 0,
+            every: None,
+        };
+        let (mut list, mut ends) = (RpsWordList::default(), vec![0]);
+        while ends.last() != Some(&words) {
+            let words = ends[ends.len() - 1]..words;
+            let scan = list.make(&table.view(), &subject, words, 5, all, &mut { max_hits });
+            assert_eq!(list.len(), 3 * (scan - ends[ends.len() - 1]));
+            ends.push(scan);
+        }
+        ends.split_off(1)
+    };
     // Room for seven hits: two words (six hits), then the third does not fit.
-    assert_eq!(ncbi_scans(&table.view(), &[1; 6], 7), [2, 4]);
-    assert_eq!(ncbi_scans(&table.view(), &[1; 6], 12), [4]);
-    assert_eq!(ncbi_scans(&table.view(), &[1; 7], 6), [2, 4, 5]);
-    assert_eq!(ncbi_scans(&table.view(), &[1; 2], 6), [0]);
+    assert_eq!(ends(6, 7), [2, 4]);
+    assert_eq!(ends(6, 12), [4]);
+    assert_eq!(ends(7, 6), [2, 4, 5]);
 }
 
 /// A deterministic sequence of pseudo-random numbers (no NCBI counterpart: test data).
@@ -123,7 +140,7 @@ fn lcg(state: &mut u64) -> u32 {
 }
 
 /// The words `[1, 1, 1]`, `[1, 1, 2]`, `[2, 1, 1]` and `[1, 2, 1]` with ascending lists of 900, 3, 4
-/// and 1 rows below 9,000, and a query that has them across a segment of 2^15 offsets, with its hits
+/// and 1 rows below 9,000, and a query that has them across a segment of 2^16 offsets, with its hits
 /// as (diagonal, query offset) in ascending order.
 fn across_a_segment() -> (Table, Vec<u8>, Vec<(i32, u32)>) {
     let mut state = 12_345u64;
@@ -159,7 +176,7 @@ fn across_a_segment() -> (Table, Vec<u8>, Vec<(i32, u32)>) {
 }
 
 // The ranges of diagonals of a query have every hit once, each diagonal's in the order of the
-// query, whole across a segment of 2^15 query offsets, whether a scan stops early, the list goes on
+// query, whole across a segment of 2^16 query offsets, whether a scan stops early, the list goes on
 // from the range before or is made for each.
 #[test]
 fn the_ranges_of_diagonals_have_every_hit_once() {
@@ -182,7 +199,9 @@ fn the_ranges_of_diagonals_have_every_hit_once() {
                     width,
                     every: None,
                 };
-                list.make(&table.view(), &subject, start..words, 9_000, of);
+                list.make(&table.view(), &subject, start..words, 9_000, of, &mut {
+                    usize::MAX
+                });
             }
             buckets.open(first.max(0) as usize..9_000);
             let mut read = 0;
@@ -226,7 +245,9 @@ fn a_range_has_the_hits_of_the_diagonals_a_table_length_apart() {
             width,
             every: Some(length),
         };
-        list.make(&table.view(), &subject, start..words, 9_000, of);
+        list.make(&table.view(), &subject, start..words, 9_000, of, &mut {
+            usize::MAX
+        });
         let mut buckets = RpsBuckets::default();
         buckets.open(0..9_000);
         buckets.fill(&table.overflow, &mut list, 0, (first, u32::MAX), usize::MAX);
@@ -243,7 +264,7 @@ fn a_range_has_the_hits_of_the_diagonals_a_table_length_apart() {
     assert_eq!(found, expected);
 }
 
-// NCBI's buckets of rows across a segment of 2^15 query offsets: each one's hits in the order of the
+// NCBI's buckets of rows across a segment of 2^16 query offsets: each one's hits in the order of the
 // scan, a word's in the order of its cell (lists in any order).
 #[test]
 fn the_buckets_of_rows_are_ncbis_across_a_segment() {

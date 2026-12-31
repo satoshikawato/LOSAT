@@ -1,6 +1,6 @@
 //! The threads of an RPS search share a query's diagonals in ranges (`rps_search::wordfinder`):
 //! rpsblast, rpstblastn and deltablast write the same bytes at 1, 2 and 16 threads. `rps_wide` has
-//! 133,000 rows, five ranges for each of its queries' contexts, and its table in ascending lists or,
+//! 133,000 rows, three ranges for each of its queries' contexts, and its table in ascending lists or,
 //! with the other `.loo`, not (the frozen rows hold both to NCBI's bytes); deltablast's domain
 //! database has one range, its queries several contexts.
 

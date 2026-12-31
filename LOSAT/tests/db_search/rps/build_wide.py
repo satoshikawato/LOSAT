@@ -7,7 +7,7 @@ No NCBI counterpart: test inputs for build.sh. Three subcommands:
       Tiles the PSSM of f101 (build.sh: psiblast PSSM with the scores dropped) K times: a profile of
       K x 190 columns, its consensus letters and frequency ratios repeated. build.sh makes rps_wide of
       K = 700 (133,000 columns: NCBI's 65 buckets of 2,048 rows; LOSAT searches a query's
-      diagonals there in five ranges of 32,768) with makeprofiledb
+      diagonals there in three ranges of 65,536) with makeprofiledb
       -threshold 20 -force: only the words that match exactly are in the table (9 words, each with
       700 hits, one in every tile, so a cell's hits lie in all 65 buckets and every range).
 

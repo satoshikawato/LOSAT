@@ -52,7 +52,7 @@ fn scanned(table: &RpsTable<'_>, subject: &[u8]) -> Vec<(u32, u32)> {
         every: None,
     };
     let mut list = RpsWordList::default();
-    list.make(table, subject, 0..words, ROWS, all);
+    list.make(table, subject, 0..words, ROWS, all, &mut { usize::MAX });
     let mut buckets = RpsBuckets::default();
     buckets.open(0..ROWS);
     buckets.fill(table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);

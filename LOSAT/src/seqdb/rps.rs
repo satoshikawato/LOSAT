@@ -63,11 +63,10 @@ pub(crate) const RPS_WORDSIZE: usize = 3;
 pub(crate) const RPS_CHARSIZE: usize = 5;
 pub(crate) const RPS_BACKBONE_SIZE: usize = 1 << (RPS_WORDSIZE * RPS_CHARSIZE);
 
-/// `RPS_BUCKET_SIZE`: the concatenated rows per bucket of a scan's hits (`rps_search::scan`),
+/// `RPS_BUCKET_SIZE`, the concatenated rows per bucket of a scan's hits (`rps_search::scan`), is
 /// `2^RPS_BUCKET_BITS`: a position is its bucket's index times 2,048 plus a value below 2,048.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_aalookup.h:349-351
-pub(crate) const RPS_BUCKET_SIZE: usize = 1 << RPS_BUCKET_BITS;
 pub(crate) const RPS_BUCKET_BITS: u32 = 11;
 
 /// The concatenated position of a table entry's word (`entry` less `BLAST_WORDSIZE_PROT`, plus one;

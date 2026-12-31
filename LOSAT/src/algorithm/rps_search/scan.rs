@@ -21,7 +21,7 @@ pub(crate) struct RpsTable<'a> {
 /// An entry of a bucket: the low `PLACE_BITS` bits of the hit's place, its diagonal less the range's
 /// first one, below those of its query offset less the first one of the block's segment, which is
 /// `2^SEGMENT_SHIFT` offsets.
-pub(crate) const PLACE_BITS: u32 = 17;
+pub(crate) const PLACE_BITS: u32 = 16;
 const PLACE_MASK: u32 = (1 << PLACE_BITS) - 1;
 const SEGMENT_SHIFT: u32 = u32::BITS - PLACE_BITS;
 
@@ -133,6 +133,10 @@ impl RpsWordList {
     /// ascending (`rps_search::cell_check`); one that need not be is read whole, where the first
     /// diagonal is the query's first one and `of.every` is `None`.
     ///
+    /// Stops before a word that has more hits than `room`, the hits left of NCBI's scan
+    /// (`max_hits`; no cell has more than a whole scan: `RpsVolumeFiles::open`), and returns the
+    /// word after the last one read.
+    ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
     #[inline(never)]
     pub(crate) fn make(
@@ -142,8 +146,10 @@ impl RpsWordList {
         words: std::ops::Range<usize>,
         num_rows: usize,
         of: RpsDiagonals,
-    ) {
+        room: &mut usize,
+    ) -> usize {
         self.words.clear();
+        let end = words.end;
         let mut index = word_index_start(subject, words.start);
         for s in words {
             index = next_word_index(index, subject, s);
@@ -152,6 +158,10 @@ impl RpsWordList {
                 continue;
             }
             let cell = &table.cells[word];
+            let Some(left) = room.checked_sub(cell[0] as usize) else {
+                return s;
+            };
+            *room = left;
             // The entry of the diagonal's row (`entry_q_off` of it is the row).
             let mut zero = of.first + s as i32 + (RPS_WORDSIZE as i32 - 1);
             let Some(every) = of.every else {
@@ -163,6 +173,7 @@ impl RpsWordList {
                 zero += every;
             }
         }
+        end
     }
 
     /// The hits of `cell`, the word at `s`, whose entries are from `zero` on and below `end`.
@@ -378,29 +389,6 @@ pub(crate) fn subject_words(subject: &[u8]) -> impl Iterator<Item = usize> + '_ 
         index = next_word_index(index, subject, s);
         index as usize
     })
-}
-
-/// NCBI's scans of `subject` (`BlastRPSScanSubject` with `max_hits`, 4,000,000): the word after
-/// the last one of each. A scan stops before the word whose hits would pass `max_hits`, and the
-/// next one starts there.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
-pub(crate) fn ncbi_scans(table: &RpsTable<'_>, subject: &[u8], max_hits: i32) -> Vec<usize> {
-    let mut ends = Vec::new();
-    let mut total = 0;
-    for (s, word) in subject_words(subject).enumerate() {
-        if table.pv[word / 64] & (1u64 << (word % 64)) == 0 {
-            continue;
-        }
-        let hits = table.cells[word][0];
-        if hits > max_hits - total {
-            ends.push(s);
-            total = 0;
-        }
-        total += hits;
-    }
-    ends.push(word_count(subject.len()));
-    ends
 }
 
 #[cfg(test)]

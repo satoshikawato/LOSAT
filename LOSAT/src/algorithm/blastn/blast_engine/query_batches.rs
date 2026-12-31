@@ -26,16 +26,21 @@
 //! sequence waits when it may for every batch, and it counts as handed over after the check of the last
 //! one. A batch that does not pass is searched again alone (`BatchSet`): the pairs of the others are
 //! skipped, so their hashes, counts and HSPs stay. Its new HSPs replace its old ones
-//! (`TableBatches::replace`):
-//! - every batch's HSPs keep their own order, and a chunk's list is the one-thread list again. That
-//!   one is sorted by score, and ties come in the order of the contexts: a gapped list was sorted by
-//!   context before (`purge_prelim_hits_with_common_endpoints`), an ungapped one by the offset in the
-//!   concatenated query; two HSPs of one context that tie there are of one batch;
-//! - a subject's list of several chunks can order ties of two batches otherwise, which nothing reads:
-//!   the merge of two chunks' lists joins HSPs of one context, the best-hit filter compares within a
-//!   context, the finish of an ungapped list judges each HSP alone, and the collector
-//!   (`PrelimHitCollector`) splits the list by query before a hit list, a limit, the traceback, or a
-//!   culling or best-hit writer reads it.
+//! (`TableBatches::replace`).
+//!
+//! A chunk's list and a subject's hold the HSPs of all batches. Each batch's HSPs are in the order of its
+//! own search there, on which later steps depend (a filter keeps the first of two HSPs that tie);
+//! the order between two batches is any, and nothing reads it:
+//! - the sorts of a chunk's list are stable, and the purge of common ends drops an HSP for one of the same
+//!   context, next to it in a sort by context first;
+//! - the merge of a chunk's list into the subject's is no such step: it swaps the HSPs of the chunks'
+//!   overlap to the front, which moves the others (blast_hits.c:2890-2945), and one of any batch there, or
+//!   any HSP in the later chunk, would turn the ties of all. It runs for each batch apart
+//!   (`TableBatches::merge_apart`), on the lists that its own search merges. So the HSPs that a batch
+//!   had before it was searched again reach no other batch either;
+//! - the best-hit filter compares the HSPs of a query, the reaps and the finish of an ungapped list judge
+//!   each HSP alone (its sort is stable), and the collector (`PrelimHitCollector`) and the culling and
+//!   best-hit writers split the list by query before a hit list or a limit reads it.
 
 use super::super::super::extension::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, UngappedData,
@@ -48,8 +53,7 @@ use super::diag_spec::ChainLengths;
 use super::diag_spec::{self, HandOver, HandedOver, OrdinalCheck, Packed};
 use super::prelim_subject::PrelimBatch;
 use super::{
-    advance_diag_hash_offset, score_compare_prelim_hits, DiagHashTable, PrelimHit, QueryContext,
-    SubjectScratch, UngappedHit,
+    advance_diag_hash_offset, DiagHashTable, PrelimHit, QueryContext, SubjectScratch, UngappedHit,
 };
 use crate::algorithm::blastn::x_ungap_count::{
     extend_counted_seed, Flanks, SeedBound, SeedReach, SeedThresholds,
@@ -142,6 +146,11 @@ impl TableBatches {
         self.of_context[context] as usize
     }
 
+    /// The batch of `hit`.
+    fn of_hit(&self, hit: &PrelimHit) -> usize {
+        self.of(hit.context_idx as usize)
+    }
+
     /// `again`, the HSPs that a search of `batch` alone gives, in place of the batch's in `hits`, a
     /// chunk's or a subject's list (module doc, on the order).
     fn replace(&self, hits: &mut Vec<PrelimHit>, batch: usize, again: Vec<PrelimHit>) {
@@ -149,21 +158,59 @@ impl TableBatches {
             *hits = again;
             return;
         }
-        let of = |hit: &PrelimHit| self.of(hit.context_idx as usize);
-        debug_assert!(again.iter().all(|hit| of(hit) == batch));
-        let others = std::mem::take(hits);
-        let mut again = again.into_iter().peekable();
-        for hit in others.into_iter().filter(|hit| of(hit) != batch) {
-            while let Some(first) = again.next_if(|next| {
-                score_compare_prelim_hits(next, &hit)
-                    .then(batch.cmp(&of(&hit)))
-                    .is_lt()
-            }) {
-                hits.push(first);
-            }
-            hits.push(hit);
-        }
+        debug_assert!(again.iter().all(|hit| self.of_hit(hit) == batch));
+        hits.retain(|hit| self.of_hit(hit) != batch);
         hits.extend(again);
+    }
+
+    /// `merge` of a chunk's list `hits` into the subject's list so far, `combined`, for each batch
+    /// apart (module doc, on the order). A batch without an HSP in the chunk merges nothing, as in its
+    /// own search. Returns the emptied list, or the first error, after which `combined` is of no use.
+    #[inline(always)]
+    pub(super) fn merge_apart<E>(
+        &self,
+        combined: &mut Vec<PrelimHit>,
+        hits: Vec<PrelimHit>,
+        mut merge: impl FnMut(&mut Vec<PrelimHit>, Vec<PrelimHit>) -> Result<Vec<PrelimHit>, E>,
+    ) -> Result<Vec<PrelimHit>, E> {
+        // (The first list of a subject is moved, not merged.)
+        if combined.is_empty() || self.len() == 1 {
+            return merge(combined, hits);
+        }
+        self.merge_several(combined, hits, &mut merge)
+    }
+
+    #[inline(never)]
+    fn merge_several<E>(
+        &self,
+        combined: &mut Vec<PrelimHit>,
+        mut hits: Vec<PrelimHit>,
+        merge: &mut impl FnMut(&mut Vec<PrelimHit>, Vec<PrelimHit>) -> Result<Vec<PrelimHit>, E>,
+    ) -> Result<Vec<PrelimHit>, E> {
+        for (mut own, more) in self
+            .take_apart(combined)
+            .into_iter()
+            .zip(self.take_apart(&mut hits))
+        {
+            if !more.is_empty() {
+                merge(&mut own, more)?;
+            }
+            combined.append(&mut own);
+        }
+        Ok(hits)
+    }
+
+    /// Empties `hits` into a list for each batch, in their order.
+    fn take_apart(&self, hits: &mut Vec<PrelimHit>) -> [Vec<PrelimHit>; PASS_BATCHES] {
+        let mut counts = [0; PASS_BATCHES];
+        for hit in &*hits {
+            counts[self.of_hit(hit)] += 1;
+        }
+        let mut lists = counts.map(Vec::with_capacity);
+        for hit in hits.drain(..) {
+            lists[self.of_hit(&hit)].push(hit);
+        }
+        lists
     }
 }
 

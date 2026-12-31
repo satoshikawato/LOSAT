@@ -1841,10 +1841,7 @@ pub(super) fn collect_subject_prelim<
 ) -> Vec<PrelimHit> {
     let batch = scan.batch;
     let &PrelimBatch {
-        requested_parallel,
-        subject_besthit,
-        query_lengths,
-        ..
+        requested_parallel, ..
     } = batch;
     let &PrelimSubject {
         subject_masked,
@@ -1977,39 +1974,12 @@ pub(super) fn collect_subject_prelim<
                             subject_scratch,
                             true,
                         );
-                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565
-                        // An empty list is neither merged nor followed by the best-hit filter
-                        // (the merge of an empty list returns at once, and the filter of an
-                        // unchanged list removes nothing).
-                        let hits = if hits.is_empty() {
-                            hits
-                        } else {
-                            let hits = match merge_prelim_hit_lists(
-                                &mut combined_prelim_hits,
-                                hits,
-                                HspListSplit::Subject {
-                                    offset: chunk.offset,
-                                },
-                                chunk.overlap,
-                                !UNGAPPED,
-                            ) {
-                                Ok(hits) => hits,
-                                Err(_) => {
-                                    record_batch_chunk_merge_error(
-                                        batch,
-                                        subject.s_idx,
-                                        chunk.offset,
-                                    );
-                                    return Vec::new();
-                                }
-                            };
-                            if subject_besthit {
-                                prelim_subject_best_hit(&mut combined_prelim_hits, query_lengths);
-                            }
-                            hits
-                        };
-                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
-                        subject_scratch.prelim_hits = hits;
+                        let combined = &mut combined_prelim_hits;
+                        match merge_chunk_hits::<UNGAPPED>(batch, subject, chunk, combined, hits) {
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
+                            Some(hits) => subject_scratch.prelim_hits = hits,
+                            None => return Vec::new(),
+                        }
                     }
                 } else if let Some(units) = x_units {
                     // EXPERIMENT (LOSAT_X_BNUNITS, stage D1): this batch and the subject's
@@ -2167,40 +2137,51 @@ pub(super) fn collect_subject_prelim<
                         subject_scratch,
                         true,
                     );
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565
-                    // An empty list is neither merged nor followed by the best-hit filter
-                    // (the merge of an empty list returns at once, and the filter of an
-                    // unchanged list removes nothing).
-                    let hits = if hits.is_empty() {
-                        hits
-                    } else {
-                        let hits = match merge_prelim_hit_lists(
-                            &mut combined_prelim_hits,
-                            hits,
-                            HspListSplit::Subject {
-                                offset: chunk.offset,
-                            },
-                            chunk.overlap,
-                            !UNGAPPED,
-                        ) {
-                            Ok(hits) => hits,
-                            Err(_) => {
-                                record_batch_chunk_merge_error(batch, subject.s_idx, chunk.offset);
-                                return Vec::new();
-                            }
-                        };
-                        if subject_besthit {
-                            prelim_subject_best_hit(&mut combined_prelim_hits, query_lengths);
-                        }
-                        hits
-                    };
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
-                    subject_scratch.prelim_hits = hits;
+                    let combined = &mut combined_prelim_hits;
+                    match merge_chunk_hits::<UNGAPPED>(batch, subject, &chunk, combined, hits) {
+                        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
+                        Some(hits) => subject_scratch.prelim_hits = hits,
+                        None => return Vec::new(),
+                    }
                 }
             }
         }
     }
     combined_prelim_hits
+}
+
+/// Merges `hits`, the list of `chunk`, into the subject's list so far (`combined`), each NCBI batch's
+/// HSPs apart (`TableBatches::merge_apart`), then runs the subject best-hit filter
+/// (`-subject_besthit`). An empty list is neither merged nor followed by the filter (the merge of an
+/// empty list returns at once, and the filter of an unchanged list removes nothing). Returns the
+/// emptied list; `None` after a refused merge, which it records.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565,578-593
+#[inline(always)]
+fn merge_chunk_hits<const UNGAPPED: bool>(
+    batch: &PrelimBatch<'_>,
+    subject: &PrelimSubject<'_>,
+    chunk: &SubjectChunk,
+    combined: &mut Vec<PrelimHit>,
+    hits: Vec<PrelimHit>,
+) -> Option<Vec<PrelimHit>> {
+    if hits.is_empty() {
+        return Some(hits);
+    }
+    let split = HspListSplit::Subject {
+        offset: chunk.offset,
+    };
+    let merged = (batch.query_batches).merge_apart(combined, hits, |combined, hits| {
+        merge_prelim_hit_lists(combined, hits, split, chunk.overlap, !UNGAPPED)
+    });
+    let Ok(hits) = merged else {
+        record_batch_chunk_merge_error(batch, subject.s_idx, chunk.offset);
+        return None;
+    };
+    if batch.subject_besthit {
+        prelim_subject_best_hit(combined, batch.query_lengths);
+    }
+    Some(hits)
 }
 
 /// One job of a batch on the pool (`collect_subject_prelim`, whose parameters these are): the chunks
@@ -2421,28 +2402,7 @@ impl<'m> ChunkMerge<'m> {
                 }
             }
         }
-        // An empty list is neither merged nor followed by the best-hit filter.
-        if hits.is_empty() {
-            return true;
-        }
-        if merge_prelim_hit_lists(
-            self.combined,
-            hits,
-            HspListSplit::Subject {
-                offset: chunk.offset,
-            },
-            chunk.overlap,
-            !UNGAPPED,
-        )
-        .is_err()
-        {
-            record_batch_chunk_merge_error(batch, subject.s_idx, chunk.offset);
-            return false;
-        }
-        if batch.subject_besthit {
-            prelim_subject_best_hit(self.combined, batch.query_lengths);
-        }
-        true
+        merge_chunk_hits::<UNGAPPED>(batch, subject, chunk, self.combined, hits).is_some()
     }
 
     /// After the last chunk: the next batch and the next subject go on from the one-thread table.

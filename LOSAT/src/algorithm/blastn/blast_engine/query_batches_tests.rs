@@ -1,6 +1,7 @@
 use super::super::super::super::alignment::build_blastna_matrix;
 use super::super::super::super::extension::build_nucl_score_table;
 use super::super::diag_spec::{take_back, HandOver};
+use super::super::{merge_prelim_hit_lists, sort_prelim_hits_by_score, HspListSplit};
 use super::*;
 use crate::api::held::HeldDatabases;
 use crate::api::local_blast::{
@@ -835,6 +836,47 @@ fn as_many_batches_as_a_table_holds_are_handed_over_as_alone() {
     }
 }
 
+fn reverse_complement(letters: &[u8]) -> Vec<u8> {
+    (letters.iter().rev())
+        .map(|letter| b"TGCA"[b"ACGT".iter().position(|l| l == letter).unwrap()])
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2890-2945
+// The merge of two chunks' lists swaps the HSPs in the chunks' overlap to the front, which moves the
+// others. `a` is its own reverse complement, so its middle gives a plus and a minus HSP that tie in the
+// sort by score, and a filter keeps the first of them; the overlap has a match of `b` only, which must
+// not turn them round.
+#[test]
+fn a_match_of_another_batch_in_two_chunks_leaves_the_ties_of_a_batch() {
+    let mut random = Letters(23);
+    let mut a = random.take(3_500);
+    a.extend(reverse_complement(&a));
+    let b = random.take(7_000);
+    let filler = random.take(1_000_000);
+    let mut long: Vec<u8> = (filler.iter().copied().cycle()).take(5_300_000).collect();
+    let mut put = |at: usize, letters: &[u8]| long[at..at + letters.len()].copy_from_slice(letters);
+    put(1_000_000, &a[1_000..1_100]);
+    put(MAX_DBSEQ_LEN - DBSEQ_CHUNK_OVERLAP - 30, &b[500..570]);
+    put(5_200_000, &a[3_450..3_550]);
+    let mut others: Vec<Vec<u8>> = (0..12).map(|_| random.take(3_000)).collect();
+    others.push(long.clone());
+    let alone = Subjects::new("batches_ties_alone", &[long]);
+    let after_others = Subjects::new("batches_ties_after", &others);
+    for options in [
+        &["megablast", "-subject_besthit"][..],
+        &["megablast", "-culling_limit", "1"],
+        &["megablast", "-ungapped"],
+        &["megablast", "-ungapped", "-max_hsps", "1"],
+        &["blastn", "-subject_besthit"],
+        &["dc-megablast", "-subject_besthit"],
+    ] {
+        for subjects in [&alone, &after_others] {
+            as_each_alone(&[&a, &b], subjects, (options, None), &[1, 4]);
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500,991-1041
 // The same for the chunks of a long subject: as the only subject, whose chunks its owner checks,
 // and after others, where the subject's search or its hand-over does.
@@ -900,6 +942,78 @@ fn each_batch_in_one_table_takes_a_long_subjects_chunks_as_alone() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2890-2945
+// Whatever HSPs the other batches have in the chunks of a subject, also those that a search again
+// will replace: a batch's list is the one that its own HSPs merge to. The HSPs have few places and
+// scores, so that many tie, in the overlaps and outside.
+#[test]
+fn the_lists_of_a_batch_merge_as_in_its_own_search() {
+    const STEP: usize = 900;
+    const OVERLAP: usize = 100;
+    let contexts: Vec<QueryContext> = (0..6).map(|c| context(51 * c, 50)).collect();
+    let several = TableBatches::new(&contexts, &[2, 4, 6], 305);
+    let one = TableBatches::new(&contexts, &[6], 305);
+    let merged = |batches: &TableBatches, chunks: &[Vec<PrelimHit>]| {
+        let mut combined = Vec::new();
+        for (chunk, hits) in chunks.iter().enumerate() {
+            let split = HspListSplit::Subject {
+                offset: STEP * chunk,
+            };
+            if !hits.is_empty() {
+                let left = batches.merge_apart(&mut combined, hits.clone(), |combined, hits| {
+                    merge_prelim_hit_lists(combined, hits, split, OVERLAP, true)
+                });
+                assert!(left.unwrap().is_empty());
+            }
+        }
+        combined
+    };
+    let mut random = Letters(29);
+    let mut below = |n: usize| {
+        let number = random.take(4).iter().fold(0, |number, &letter| {
+            4 * number + b"ACGT".iter().position(|&l| l == letter).unwrap()
+        });
+        number % n
+    };
+    let (mut joined, mut turned) = (0, 0);
+    for _ in 0..500 {
+        let chunks: Vec<Vec<PrelimHit>> = (0..3)
+            .map(|chunk| {
+                let mut hits: Vec<PrelimHit> = (0..below(9))
+                    .map(|_| {
+                        let start = [0, 20, 400, 500, 880, 960][below(6)];
+                        let q_start = [0, 20][below(2)];
+                        PrelimHit {
+                            prelim_qs: q_start,
+                            prelim_qe: q_start + 30,
+                            ..hsp(below(6) as u32, STEP * chunk + start, 25 + below(2) as i32)
+                        }
+                    })
+                    .collect();
+                sort_prelim_hits_by_score(&mut hits);
+                hits
+            })
+            .collect();
+        let of_batch = |hits: &[PrelimHit], batch: usize| -> Vec<PrelimHit> {
+            (hits.iter())
+                .filter(|hit| several.of_hit(hit) == batch)
+                .cloned()
+                .collect()
+        };
+        let places = |hits: &[PrelimHit]| hits.iter().map(place).collect::<Vec<_>>();
+        let (apart, together) = (merged(&several, &chunks), merged(&one, &chunks));
+        for batch in 0..3 {
+            let own: Vec<_> = chunks.iter().map(|hits| of_batch(hits, batch)).collect();
+            let alone = merged(&one, &own);
+            assert_eq!(places(&of_batch(&apart, batch)), places(&alone), "{own:?}");
+            joined += usize::from(alone.len() < own.iter().map(Vec::len).sum());
+            turned += usize::from(places(&of_batch(&together, batch)) != places(&alone));
+        }
+    }
+    // HSPs were joined, and one merge of all batches' HSPs would turn ties.
+    assert!(joined > 50 && turned > 50, "{joined} {turned}");
+}
+
 /// An HSP of `context` at `place`, its subject start, with `score`.
 fn hsp(context: u32, place: usize, score: i32) -> PrelimHit {
     PrelimHit {
@@ -918,8 +1032,8 @@ fn hsp(context: u32, place: usize, score: i32) -> PrelimHit {
     }
 }
 
-// No NCBI counterpart: a batch's HSPs from its search again go where the one-thread list has them,
-// ties of two batches in the order of the batches, and each batch's own order stays, sorted or not.
+// No NCBI counterpart: a batch's HSPs from its search again take the place of its old ones, and each
+// batch's own order stays.
 #[test]
 fn a_batchs_new_hsps_take_the_place_of_its_old_ones() {
     let contexts = [context(0, 50), context(51, 50), context(102, 50)];
@@ -939,12 +1053,12 @@ fn a_batchs_new_hsps_take_the_place_of_its_old_ones() {
     let again = vec![hsp(1, 1, 50), hsp(1, 5, 40), hsp(1, 7, 20)];
     batches.replace(&mut hits, 1, again);
     let expected = [
-        (1, 1, 50),
         (0, 5, 40),
-        (1, 5, 40),
         (2, 5, 40),
         (0, 9, 30),
         (2, 1, 35),
+        (1, 1, 50),
+        (1, 5, 40),
         (1, 7, 20),
     ];
     assert_eq!(of(&hits), expected);

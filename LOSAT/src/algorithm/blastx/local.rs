@@ -570,31 +570,36 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         &mut later,
         observer,
     );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
-    // The start of an XML2 or JSON document comes with its first report (`blast_xml::StartFirst`,
-    // `Xml2Document::finish`). A run that stops with an error before it leaves the start alone, as
-    // NCBI's exit flushes it; one of LOSAT's refusals of a report (`blast_xml::refuses_report`),
-    // where NCBI crashes, leaves nothing, and neither does a format that failed alone
-    // (`FormatRefusal`).
-    if let Err(error) = &written {
-        if !super::blast_xml::refuses_report(error) {
+    let RunHits {
+        hits: run_hits,
+        subjects: run_subjects,
+        scores: run_scores,
+    } = match written {
+        Ok(hits) => hits,
+        Err(error) => {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
+            // The start of an XML2 or JSON document comes with its first report
+            // (`blast_xml::StartFirst`). A run that stops with an error before it leaves the start
+            // alone, as NCBI's exit flushes it; one of LOSAT's refusals of a report
+            // (`blast_xml::refuses_report`), where NCBI crashes, leaves nothing. A format that
+            // failed alone wrote its own end, and one that a run alone follows has it from there
+            // (`FormatRefusal::ends_alone`).
+            let leaves_start = !super::blast_xml::refuses_report(&error);
+            let ended = Err(error);
             for ((writer, document), refusal) in
                 writers.iter_mut().zip(&mut documents).zip(&refusals)
             {
-                if let (Some(document), false) = (document, refusal.refused()) {
+                let Some(document) = document else { continue };
+                if leaves_start && !refusal.refused() && !refusal.ends_alone(&ended) {
                     let mut start = Vec::new();
                     document.document_mut().start(&mut start);
                     writer.write_all(&start)?;
                     writer.flush()?;
                 }
             }
+            return ended;
         }
-    }
-    let RunHits {
-        hits: run_hits,
-        subjects: run_subjects,
-        scores: run_scores,
-    } = written?;
+    };
     if let Some(sink) = hits_sink {
         sink(std::sync::Arc::new(run_hits));
         if let (Some(database), Some(observer)) = (database, observer.as_deref_mut()) {

@@ -448,8 +448,9 @@ pub trait StructuredXml {
     /// reports that the call writes after it (`None` for a call that writes none, a run without
     /// a query): its database counts that the reports would print where NCBI's sums overflow,
     /// which NCBI sums when it formats the first query's report (after its own errors of the
-    /// search), are refused here, before the first byte (`common::database::check_sums_of`;
-    /// BLASTX, which writes the start with the prolog, holds it, `blastx::blast_xml::HeldOutput`).
+    /// search), are refused here, before the first byte (`common::database::check_sums_of`; the
+    /// start that BLASTX's command line wrote with the prolog waits in the stream's buffer,
+    /// `ostream::ReportHandle::lose_buffered`).
     fn start(&mut self, reported: Option<&XmlRun<'_>>, out: &mut Vec<u8>) -> Result<()>;
 
     /// Whether the document holds each query's report back until the next query's arrives, so

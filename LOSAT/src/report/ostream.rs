@@ -2385,22 +2385,6 @@ impl ReportHandle {
         lock(&self.0).tied_to_posts()
     }
 
-    /// The insertions from here on are made in NCBI's region `site` (`ReportWrite::site`, for a
-    /// hold that keeps the regions in order with its bytes).
-    pub(crate) fn declare(&self, site: Site) -> std::io::Result<()> {
-        self.site(site)
-    }
-
-    /// A flush of NCBI's (`ReportWrite::ncbi_flush`, for a hold).
-    pub(crate) fn ncbi_flush(&self) -> std::io::Result<()> {
-        self.flush()
-    }
-
-    /// `ReportWrite::resolve_object`, for a hold.
-    pub(crate) fn resolve(&self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
-        self.resolve_object(object)
-    }
-
     /// `~CBlastFormat`'s reset of the stream's exceptions, before the writes of a format that
     /// NCBI makes after it (SAM's `~CSAM_Formatter`, a member of `CBlastFormat`).
     pub fn stop_throwing(&self) {
@@ -3420,21 +3404,7 @@ impl CutCursor<'_> {
         from: usize,
         to: usize,
     ) -> std::io::Result<()> {
-        self.write_until(writer, report, from, to, usize::MAX)
-    }
-
-    /// `write` with the cuts before the `cuts_end`th alone: those after it, at `to`, come after
-    /// what is written between (a text on standard error that the formatter made after them,
-    /// `blastx::blast_xml::HeldOutput`).
-    pub fn write_until(
-        &mut self,
-        writer: &mut dyn ReportWrite,
-        report: &[u8],
-        from: usize,
-        to: usize,
-        cuts_end: usize,
-    ) -> std::io::Result<()> {
-        self.write_cuts(writer, report, from, to, cuts_end, false)
+        self.write_cuts(writer, report, from, to, false)
     }
 
     /// `write` of the rest of a part of a report that is not its last (`report[from..]`): a
@@ -3447,7 +3417,7 @@ impl CutCursor<'_> {
         report: &[u8],
         from: usize,
     ) -> std::io::Result<()> {
-        self.write_cuts(writer, report, from, report.len(), usize::MAX, true)
+        self.write_cuts(writer, report, from, report.len(), true)
     }
 
     /// Where this cursor ends its part (`CursorCarry`), once every cut of the part is written.
@@ -3465,7 +3435,7 @@ impl CutCursor<'_> {
         }
     }
 
-    /// `write_until`; `carries_caught`: a caught failure is kept for the next part
+    /// `write`; `carries_caught`: a caught failure is kept for the next part
     /// (`write_part_end`).
     fn write_cuts(
         &mut self,
@@ -3473,10 +3443,9 @@ impl CutCursor<'_> {
         report: &[u8],
         from: usize,
         to: usize,
-        cuts_end: usize,
         carries_caught: bool,
     ) -> std::io::Result<()> {
-        let cuts = &self.cuts[..cuts_end.min(self.cuts.len())];
+        let cuts = self.cuts;
         if std::mem::take(&mut self.goes_on) {
             writer.site(self.region.1)?;
         }
@@ -3530,19 +3499,6 @@ impl CutCursor<'_> {
                 }
             }
         }
-    }
-
-    /// Whether the rest of the region being written is not written (`failed`).
-    pub fn skipping(&self) -> bool {
-        self.skipping
-    }
-
-    /// A failure of the region being written outside its bytes (the tie of a text on standard
-    /// error that NCBI's formatter catches, `is_caught_report_write_failure`): the rest of the
-    /// region is skipped, and the formatter's next insertions are in `Site::Report` (`failed`).
-    pub fn caught_outside(&mut self, writer: &mut dyn ReportWrite) -> std::io::Result<()> {
-        self.skipping = true;
-        writer.site(Site::Report)
     }
 
     /// A failed insertion or flush of the region being written (`region_failed`). Where NCBI's
@@ -3752,19 +3708,18 @@ impl<W: std::io::Write + ?Sized> Insertion<'_, W> {
 /// nothing of a program's before it: each write is one insertion (`operator<<`) of NCBI's
 /// (`insert`, `insert_streamed`), passed on as one write. A writer becomes one only through the
 /// constructors below, one per destination, each saying what comes after it: they are the only
-/// places where a buffer or hold could come between the report's insertions and NCBI's buffer
+/// places where a buffer could come between the report's insertions and NCBI's buffer
 /// (`ReportStream`, which counts each write as one insertion). A format's sink (`sink`: the
 /// command line's `ReportStream`, `OutputSink::Report`, the same stream of the library's
 /// `run_to_file`, or the library's and LOSAT Web's writers), blastx's command line (`report`), and
-/// the hold of a library call (`held`). Only the command line's `-out` and standard output streams
+/// blast_formatter's stream of one archive object (`formatter`). Only the command line's `-out` and standard output streams
 /// and the `-out` stream of `run_to_file` take NCBI's regions and flushes (`ReportWrite`).
 pub struct NcbiOstream<'a> {
     out: Box<dyn std::io::Write + 'a>,
+    /// The report stream that `out` is, written without `out`.
     report: Option<ReportHandle>,
-    /// The report stream that `out` is (`report`'s), written without `out`.
-    direct: Option<ReportHandle>,
-    /// A hold before the report stream (`before_report`), which takes the regions and flushes in
-    /// order with its bytes.
+    /// blast_formatter's stream (`formatter`), which takes the regions and flushes in order with
+    /// its bytes.
     hold: Option<Box<dyn ReportWrite + 'a>>,
 }
 
@@ -3773,7 +3728,6 @@ impl<'a> NcbiOstream<'a> {
         NcbiOstream {
             out,
             report: None,
-            direct: None,
             hold: None,
         }
     }
@@ -3792,7 +3746,6 @@ impl<'a> NcbiOstream<'a> {
         let out = sink.open()?;
         Ok(NcbiOstream {
             out,
-            direct: report.clone(),
             report,
             hold: None,
         })
@@ -3804,24 +3757,8 @@ impl<'a> NcbiOstream<'a> {
         let report = stream.handle();
         NcbiOstream {
             out: Box::new(stream),
-            direct: Some(report.clone()),
             report: Some(report),
             hold: None,
-        }
-    }
-
-    /// `hold`, a hold of blastx's command line before its report stream `report`
-    /// (`blast_xml::HeldOutput`): it takes the bytes, and NCBI's regions and flushes in order with
-    /// them (it passes them to `report`).
-    pub(crate) fn before_report<H: ReportWrite + Clone + 'a>(
-        hold: H,
-        report: ReportHandle,
-    ) -> Self {
-        NcbiOstream {
-            out: Box::new(hold.clone()),
-            report: Some(report),
-            direct: None,
-            hold: Some(Box::new(hold)),
         }
     }
 
@@ -3833,7 +3770,6 @@ impl<'a> NcbiOstream<'a> {
         NcbiOstream {
             out: Box::new(stream.clone()),
             report: None,
-            direct: None,
             hold: Some(Box::new(stream)),
         }
     }
@@ -3841,16 +3777,6 @@ impl<'a> NcbiOstream<'a> {
     /// The command line's report stream behind this one (`report`, `sink`).
     pub(crate) fn report_handle(&self) -> Option<&ReportHandle> {
         self.report.as_ref()
-    }
-
-    /// A format's stream (`sink`'s) behind the hold of a library call (`local::report_batches`,
-    /// `blast_xml::HeldFormats`), which passes the writes and flushes on in their order (at the
-    /// release, while it holds). The caller's writer has no stream of NCBI's (`sink`), so no buffer
-    /// of NCBI's comes after the hold.
-    pub(crate) fn held(
-        stream: crate::algorithm::blastx::HeldFormatWriter<NcbiOstream<'a>>,
-    ) -> Self {
-        Self::new(Box::new(stream))
     }
 }
 
@@ -3864,14 +3790,14 @@ impl std::io::Write for NcbiOstream<'_> {
 
     #[inline]
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        match &self.direct {
+        match &self.report {
             Some(report) => report.insert(buf),
             None => self.out.write_all(buf),
         }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        match &self.direct {
+        match &self.report {
             // LOSAT's flushes of the command line's stream hold (`ReportStream`'s).
             Some(_) => Ok(()),
             None => self.out.flush(),
@@ -3900,7 +3826,7 @@ impl ReportWrite for NcbiOstream<'_> {
         if let Some(hold) = &mut self.hold {
             return hold.insert_cut_run(report, from, cuts, to);
         }
-        match &self.direct {
+        match &self.report {
             Some(stream) => lock(&stream.0).insert_cut_run(report, from, cuts, to),
             None => self.out.write_all(&report[from..to.max(from)]),
         }
@@ -3910,7 +3836,7 @@ impl ReportWrite for NcbiOstream<'_> {
         if let Some(hold) = &mut self.hold {
             return hold.insert_write_ends(report, deltas);
         }
-        match &self.direct {
+        match &self.report {
             Some(stream) => lock(&stream.0).insert_write_ends(report, deltas),
             None => self.out.write_all(report),
         }
@@ -5097,8 +5023,7 @@ fn tied_report() -> Option<std::sync::Arc<std::sync::Mutex<Core>>> {
 /// The write of an outfmt 13 or 14 side file of the search failed (`SideFileWriter::part`,
 /// `SideFileWriter::finish`): the run's report stream (`report`, `TIED_REPORT`) ends the run as a
 /// failed write (`Core::end`), where NCBI's run goes on after the failure (`Close`'s failed flush)
-/// and where the run's error, the write fault's, is dropped (`blastx::blast_xml::SideState`'s
-/// drop, at the end of a run that ends with an error, which may be a silent one). A run whose
+/// and where the run's error, the write fault's, is dropped. A run whose
 /// error is the write fault's ends with it: `Core::end` adds no second text.
 fn note_side_failure(report: Option<std::sync::Arc<std::sync::Mutex<Core>>>) {
     if let Some(report) = report {

@@ -612,8 +612,7 @@ pub(super) fn xml2_writer(
 /// with the fact of the search: subject records (`subject_set`: `-subject`, `m_IsBl2Seq`); BLASTX
 /// does not iterate. Decided once for the run and given to the batch whose report fails
 /// (`write_blastx_xml`), to the end of a run of one query (`report::write_epilog`) and to the
-/// reads of the titles before the search, which then check no title (`native::run_inner`,
-/// `local::scan_xml_titles`).
+/// reads of the queries before the search (`native::run_inner`, `local::scan_xml_queries`).
 pub(super) fn xml_matrix_failure(
     formats: &[ResolvedOptions],
     subject_set: bool,

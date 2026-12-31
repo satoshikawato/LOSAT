@@ -1552,8 +1552,7 @@ impl ReportedSubjects {
     /// definition line), read after the batch's prefetch or its reports' reads one by one
     /// (`native::reported_batch`), whose loads write their texts, so that the texts of opening the
     /// database that a `Hit`'s lookup makes are the `Hit`'s (`TaxdbNotes`). A taxonomy database
-    /// LOSAT cannot read as NCBI does is LOSAT's refusal of the XML2 document (a run that holds its
-    /// output drops it). Nothing for another format.
+    /// LOSAT cannot read as NCBI does is LOSAT's refusal of the batch's reports. Nothing for another format.
     pub(crate) fn read_taxonomy(&mut self, database: &BlastxDatabase) -> Result<()> {
         let Some(ranks) = self.xml_ranks.take() else {
             return Ok(());

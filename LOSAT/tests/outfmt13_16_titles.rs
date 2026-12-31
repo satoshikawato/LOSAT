@@ -239,13 +239,13 @@ fn refused(what: &str, run: &Run) {
 }
 
 /// A title in a report that NCBI makes after `written` reports, each written (and flushed) when
-/// it was made: BLASTN, whose XML2 and JSON documents LOSAT writes as NCBI does, refuses it there,
-/// after those reports (remaining-gaps DECISIONS D-SO-6 and D-SO-8, Owner-delegated 2026-11-27 and
-/// 2026-11-28), with the refused report's side file of 13 and 14 created empty (NCBI opens it
+/// it was made: BLASTN and BLASTX, whose XML2 and JSON documents LOSAT writes as NCBI does, refuse it
+/// there, after those reports (remaining-gaps DECISIONS D-SO-6 and D-SO-8, Owner-delegated 2026-11-27
+/// and 2026-11-28; BLASTX OBX-1, 2027-01-01), with the refused report's side file of 13 and 14 created empty (NCBI opens it
 /// before it makes the report); the other programs refuse it before the first byte (`refused`).
 /// Nothing is written to the output where it is the first report, and never the document's end.
 fn refused_where_made(program: &str, what: &str, run: &Run, outfmt: &str, written: usize) {
-    if program != "blastn" {
+    if !matches!(program, "blastn" | "blastx") {
         return refused(what, run);
     }
     assert_eq!(run.status, Some(1), "{what}: status, stderr {}", run.stderr);
@@ -590,8 +590,7 @@ fn the_title_before_a_last_batch_without_letters_is_not_refused() {
 /// `losat::api::run`; a failure ends with status 1) reads the whole query before it searches, so
 /// its batches meet no reader error; a last batch without letters stops it as it stops the
 /// command line. Its refusals look at the same reports and come where the command line's do
-/// (`refused_where_made`; BLASTX's library wrote the start of the document, or the reports of the
-/// batches before, first).
+/// (`refused_where_made`).
 #[test]
 fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_byte() {
     let example = example_binary("library_command_line");

@@ -2486,7 +2486,7 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
 /// A side file of the search whose write fails (`SideFileWriter`) ends the run with "BLAST
 /// failed to write output" once, exit status 6: the write fault's error holds NCBI's post and the
 /// text, and the run's report stream ends a run that ends with it with that error alone; a run
-/// whose error dropped it (blastx's held side files, `SideState`'s drop) and ends well or silently
+/// that dropped the error and ends well or silently
 /// ends with the text (`note_side_failure`, `Core::end`); a side file written whole leaves the
 /// run's end as it was.
 #[test]

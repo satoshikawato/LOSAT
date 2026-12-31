@@ -38,7 +38,7 @@ import {
   type AbiExports,
   type FileInfo,
 } from '../../../packages/losat/src/infra/reactor/abi';
-import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
+import type { InputSource } from '../../../packages/losat/src/ports/input-check';
 
 // --- the form and the argv ---------------------------------------------------------------------
 
@@ -89,7 +89,7 @@ function draftSetup() {
     newToken: () => `token-${++token}`,
   });
   const fake = new FakeEngine();
-  const engine = { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: fake.validate.bind(fake), prepare: () => undefined };
+  const engine = { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: fake.validate.bind(fake), strategyInputs: fake.strategyInputs.bind(fake), prepare: () => undefined };
   let id = 0;
   const coordinator = new Coordinator({
     engine: { ...engine, run: fake.run.bind(fake), cancel: fake.cancel.bind(fake) },
@@ -215,7 +215,7 @@ describe('the gateway and the counts file', () => {
     };
     const engine = new WasmEngine({
       assets,
-      control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
+      control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')), strategyInputs: () => Promise.reject(new Error('unused')) },
       hardwareConcurrency: 8,
       createWorker: () => worker as unknown as Worker,
       loadModule: async (module) => ({ asset: assets[module] }),
@@ -268,7 +268,7 @@ function fakeAbi(options: { failEnd?: boolean; stopOnBegin?: boolean } = {}) {
     },
     start: () => ({ ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
     memoryBytes: () => 1,
-    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
+    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputSource) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
       return { handle: ++handle, records: recordKeys(role === ROLE_QUERY ? [{ id: 'q', length: bytes.size }] : [{ id: 's', length: bytes.size }]) };
     },

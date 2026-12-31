@@ -3005,6 +3005,86 @@ fn an_ascii_pssm_file_that_fails_at_the_runs_end_fails_the_call() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+// Line LIB-API, batches-failed-pssm: an `-out_ascii_pssm` file of the first query that cannot be
+// opened (its name is a directory) ends the command line's run after its last query with `BLAST
+// failed to write output`, exit status 6: the later query is searched and its files are written.
+// So do the batches of `run_batches`, one query each: every batch comes, then the error. With the
+// PSSM after the last round (`PssmFiles::end`) and with those of the rounds (`RoundFiles::end`).
+#[test]
+fn a_pssm_file_that_cannot_be_opened_fails_the_batches_after_their_last() {
+    let directory = temp_path("pssm_open");
+    let (query, subject) = (fixture("psiblast/q4c_tk_pol.faa"), fixture("PajaWSV.faa"));
+    let read = |role: Role, path: &Path| {
+        read_fasta(Program::Psiblast, role, &std::fs::read(path).unwrap()).unwrap()
+    };
+    let (queries, subjects) = (read(Role::Query, &query), read(Role::Subject, &subject));
+    let inputs =
+        Inputs::new(&queries, &subjects).named(query.to_str().unwrap(), subject.to_str().unwrap());
+    let ascii = directory.join("p.txt");
+    let blocked = directory.join("p.txt.1");
+    // The files that a run leaves, in a new folder where the first name is a directory.
+    let files_of = |call: &mut dyn FnMut()| {
+        std::fs::create_dir_all(&blocked).unwrap();
+        call();
+        std::fs::remove_dir(&blocked).unwrap();
+        take_files(&directory)
+    };
+    for rounds in [
+        &["-save_pssm_after_last_round"][..],
+        &["-num_iterations", "2"],
+    ] {
+        let context = rounds.join(" ");
+        let files = [
+            "-save_each_pssm",
+            "-out_ascii_pssm",
+            ascii.to_str().unwrap(),
+        ];
+        let options = [rounds, &files].concat();
+        let frozen = files_of(&mut || {
+            let cli = command(env!("CARGO_BIN_EXE_losat"))
+                .arg("psiblast")
+                .arg("-query")
+                .arg(&query)
+                .arg("-subject")
+                .arg(&subject)
+                .args(&options)
+                .args(["-outfmt", "6"])
+                .output()
+                .unwrap();
+            assert_eq!(cli.status.code(), Some(6), "{context}");
+            // (after the search's own warnings, which the rounds of the first query give)
+            let error = b"BLAST failed to write output\n";
+            assert!(cli.stderr.ends_with(error), "{context}");
+        });
+        assert!(!frozen.is_empty(), "{context}: the later query's file");
+        // The records of the same search without PSSM files.
+        let plain = validate(Program::Psiblast, rounds.get(..2).unwrap_or(&[])).unwrap();
+        let whole = run_collect(&plain, inputs, &["6"]).unwrap();
+        let search = validate(Program::Psiblast, &options).unwrap();
+        let written = files_of(&mut || {
+            let mut batches = run_batches(&search, inputs).unwrap();
+            let mut hsps = Vec::new();
+            for query in 0..2 {
+                let batch = batches.next().unwrap();
+                let batch = batch.unwrap_or_else(|error| panic!("{context}, {query}: {error}"));
+                assert_eq!(batch.query_indices, query..query + 1, "{context}");
+                hsps.extend(batch.hsps);
+            }
+            assert!(hsps == whole.hsps, "{context}: the records");
+            let error = batches.next().unwrap().expect_err("the batches' end");
+            assert!(matches!(error, Error::Search(_)), "{context}: {error}");
+            assert_eq!(
+                String::from_utf8_lossy(error.message()),
+                "BLAST failed to write output\n",
+                "{context}"
+            );
+            assert!(batches.next().is_none(), "{context}: the end comes once");
+        });
+        assert!(written == frozen, "{context}: the batches' files");
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 // Line WQA D48 review r1b M1 (2026-12-06): an `-out_pssm` text that the file's buffer holds whole
 // (2,023 bytes; `psiblast_pssm_files.rs`
 // `a_pssm_file_that_fails_only_at_its_close_gets_ncbis_posts_and_the_run_goes_on`) fails only at

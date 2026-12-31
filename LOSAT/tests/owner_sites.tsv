@@ -147,6 +147,7 @@ batch-driver	LOSAT/src/algorithm/blastx/tabular.rs	loop	2	2
 batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1	
 batch-driver	LOSAT/src/algorithm/common/database.rs	loop	3	3	
 batch-driver	LOSAT/src/algorithm/common/database.rs	wrap	3	3	
+batch-driver	LOSAT/src/algorithm/common/unknown_matrix.rs	wrap	1	0	#2539: the one wrap of BLASTX's and TBLASTN's batch error of a `-matrix` outside NCBI's tables (c++/src/algo/blast/core/blast_setup.c:498-501); the batch driver does not drive their set-up yet
 batch-driver	LOSAT/src/algorithm/pssm_search/gapalign.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/rps_search/engine.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	loop	1	1	
@@ -359,6 +360,7 @@ os-text	LOSAT/src/algorithm/blastn/alignment/greedy.rs	to_string_lossy	1	1
 os-text	LOSAT/src/algorithm/blastn/repeat_filter.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/algorithm/blastx/web.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/algorithm/common/database.rs	display	2	2	
+os-text	LOSAT/src/algorithm/common/unknown_matrix.rs	display	1	1	#2539: moved with matrix_file_refusal from ncbi_environment.rs, LOSAT's own refusal (NCBI crashes there and names no file)
 os-text	LOSAT/src/algorithm/psiblast/pssm.rs	display	1	1	
 os-text	LOSAT/src/algorithm/pssm_search/in_pssm.rs	display	3	3	
 os-text	LOSAT/src/algorithm/tblastx/args.rs	display	1	1	
@@ -368,7 +370,7 @@ os-text	LOSAT/src/api/strategy.rs	to_string_lossy	1	1
 os-text	LOSAT/src/blastdbcmd/retrieve.rs	display	1	1	
 os-text	LOSAT/src/blastinput/db_mask.rs	display	1	1	
 os-text	LOSAT/src/blastinput/input_files.rs	display	4	4	
-os-text	LOSAT/src/blastinput/ncbi_environment.rs	display	6	6	
+os-text	LOSAT/src/blastinput/ncbi_environment.rs	display	5	5	
 os-text	LOSAT/src/blastinput/ncbi_environment.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/cleanup_blastdb_volumes/config.rs	display	2	2	
 os-text	LOSAT/src/cleanup_blastdb_volumes/work.rs	to_string_lossy	1	1	
@@ -498,6 +500,7 @@ scope	LOSAT/src/seqid/relation.rs	scope_index	6	4	#2507 the report's ScopeIndex 
 scope	LOSAT/src/writedb/asn_defline.rs	lookup	14	13	#2069: TseFeatureIndex::ref_chain asks whether a reference's Seq-id is a tie of the scope before the passes of a title (a tie leaves the chain to each pass, whose own chain goes through bio_of), as CSeqdesc_CI::x_CheckRef resolves the reference with the scope (c++/src/objmgr/seqdesc_ci.cpp:84-98)
 web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1	
 web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	
+web-wait	web/app/tests/e2e/press-after-change.spec.ts	waitForTimeout	1	0	#2605: the press must come with no frame due, and WebKit draws frames for a while after the last one needed: no state of the page tells their end (no NCBI counterpart: LOSAT Web's own form)
 web-wait	web/app/tests/e2e/results.spec.ts	waitForTimeout	3	3	
 web-wait	web/app/tests/e2e/screens.spec.ts	waitForTimeout	2	2	
 web-wait	web/app/tests/e2e/search.spec.ts	waitForTimeout	1	1	

@@ -34,6 +34,7 @@ export const ABI_EXPORTS: readonly string[] = Object.freeze([
   'losat_web2_describe',
   'losat_web2_start',
   'losat_web2_validate',
+  'losat_web2_strategy',
   'losat_web2_register',
   'losat_web2_register_inputs',
   'losat_web2_release',

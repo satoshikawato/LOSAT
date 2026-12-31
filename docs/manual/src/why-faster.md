@@ -41,7 +41,7 @@ LOSAT computes gapped alignments many cells at a time in `blastn`, `dc-megablast
 
 To extend a hit with gaps, BLAST fills a matrix. Each cell holds the best score of an alignment that ends at one query position and one database position. BLAST+ computes these cells one after another, with a test per cell. It does so twice: first for the score alone, and later again to recover the alignment itself, a step called traceback.
 
-LOSAT fills many cells at once with wide instructions. With AVX2 on x86-64, one instruction handles 16 or 32 cells. With 128-bit instructions on older x86-64, ARM NEON, or WebAssembly SIMD, it handles half as many. On other processors, and in `blastp`'s quick first pass on ARM, it computes one cell at a time. LOSAT picks the form that fits the processor by itself.
+LOSAT fills many cells at once with wide instructions. With AVX2 on x86-64, one instruction handles 16 or 32 cells. With 128-bit instructions on older x86-64, ARM NEON, or WebAssembly SIMD, it handles half as many. On other processors it computes one cell at a time. LOSAT picks the form that fits the processor by itself.
 
 <img src="images/why-gapped-alignment.svg" alt="The alignment matrix being filled: BLAST+ works on one cell in a step, LOSAT on 16 neighboring cells of the same row" width="100%">
 
@@ -67,9 +67,9 @@ LOSAT uses no buffer. It tests the hits where they already stand, in the lookup 
 
 The result is the same because a hit changes only the record of its own diagonal. Hits that are tested together lie on different diagonals, and the hits that pass are extended in BLAST+'s order. In four `blastp` searches with a development build, this stage took LOSAT 3.0× to 3.4× fewer cycles than BLAST+.
 
-`tblastn` has to look up every word of the translated database. BLAST+ takes one word at a time, with a test for each. With AVX2, LOSAT works out where 16 words stand in the lookup table at once, and it lists those that have hits without a guess for each word. Other processors take one word at a time. The words come out in the same order, so the hits are the same.
+`tblastn` has to look up every word of the translated database. BLAST+ takes one word at a time, with a test for each. At the default word size of 3, with AVX2 on x86-64 or NEON on 64-bit ARM, LOSAT works out where 16 words stand in the lookup table at once, and it lists those that have hits without a guess for each word. Without either, as on older x86-64 or in WebAssembly, it lists them one word at a time, but also without a guess for each. In every case the words come out in BLAST+'s order, so the hits are the same.
 
-We measured one human protein against the human genome (GRCh38) at 1 thread, with a development build. This step took BLAST+ 82 billion cycles and LOSAT 20 billion. The whole search took BLAST+ 45.0 seconds and LOSAT 12.6 seconds.
+We measured one human protein against the human genome (GRCh38) at 1 thread, with a development build. The search ran on an x86-64 processor with AVX2. This step took BLAST+ 82 billion cycles and LOSAT 20 billion. The whole search took BLAST+ 45.0 seconds and LOSAT 12.6 seconds.
 
 `blastx` uses the same batches as `blastp`, with less gain. `blastp-fast` and `tblastx` test one hit at a time, but also in a form that leaves the processor nothing to guess.
 
@@ -210,7 +210,7 @@ On GRCh38, peak memory was 1,021 MiB for BLAST+ and 192 MiB for LOSAT, or 19% (1
 
 ## Where LOSAT is not ahead
 
-- **Many protein queries on parsed-ID databases.** With databases that NCBI distributes, or that `makeblastdb -parse_seqids` made, LOSAT v0.2.0 holds the results of all queries until the end. BLAST+ writes them after each batch of 10,000 letters. This raises LOSAT's private memory from about 3,000 `blastp` queries: 10,000 proteins against Swiss-Prot took BLAST+ 972 MiB and LOSAT 2,067 MiB (213%). In `blastp-fast` with tens of thousands of queries, 23,879 proteins took BLAST+ 667 MiB and LOSAT 3,131 MiB (469%). Splitting the query file lowers it.
+- **Many protein queries on parsed-ID databases (v0.2.0).** On databases that NCBI distributes or that `makeblastdb -parse_seqids` made, LOSAT v0.2.0 held the results of all queries until the end, while BLAST+ writes them after each batch of 10,000 letters. With 10,000 proteins against Swiss-Prot, `blastp` took 972 MiB of private memory in BLAST+ and 2,067 MiB (213%) in LOSAT v0.2.0; `blastp-fast` with 23,879 proteins took 667 and 3,131 MiB (469%). From v0.3.0 the command line searches in blocks of queries, so memory no longer grows with their number, except with `-outfmt` `10`, `18` or `20`, `-query_loc` or `-ungapped`, and in `psiblast` with `-outfmt` `13`–`16` or several rounds. LOSAT Web and library calls that return all records at once still hold every result until the end.
 - **Higher private memory in 34 of 126 searches.** Seven of the twelve standard searches at 16 threads are among them. One reason is that LOSAT reads the database into buffers of its own, which count as private, while BLAST+ reads the same bytes from mapped files. In the standard `megablast` search, BLAST+ used 277 MiB and LOSAT 333 MiB. The largest part of LOSAT's memory there is free memory that the system's allocator keeps for each thread.
 - **Local `-subject` searches with many threads.** Running `-subject` with many threads can use more memory in LOSAT than BLAST+'s single thread. On three 1.9-Mb genomes in `tblastx` at 16 threads, peak memory was 279 MiB for BLAST+ and 571 MiB for LOSAT. Outputs differ on purpose as noted in [Differences](differences.md#a-local--subject-search-of-tblastx-and-tblastn-uses--db_gencode). In the three other `-subject` searches measured, LOSAT's peak was below BLAST+'s.
 - **`rpstblastn` on one query.** On one 300-kb segment against CDD at 16 threads, BLAST+ took 23.1 seconds while LOSAT took 41.6 seconds (0.6×). One query has at most six reading frames, leaving six pieces for 16 threads per volume.
@@ -221,6 +221,12 @@ On GRCh38, peak memory was 1,021 MiB for BLAST+ and 192 MiB for LOSAT, or 19% (1
 - **`dc-megablast` CPU time on zebrafish.** On 100 fly cDNAs against the zebrafish genome at 16 threads, LOSAT finished 1.2× faster by the clock yet used more CPU time. BLAST+ spent 40.4 seconds while LOSAT spent 48.6 seconds.
 - **Further cases in the v0.2.0 release record.** The [v0.2.0 release record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/release/v0.2.0.md#open-known-differences-at-v020) lists other cases, mostly from development builds, including slow `blastn -db` runs with non-default `-word_size 7` on mixed-length databases. On the pyani genomes at 16 threads in a development build, BLAST+ took 61.4 seconds and LOSAT took 1,235 seconds (20× slower). With its own options in v0.2.0, pyani ran 1.7× faster in [Inside published tools](performance.md#inside-published-tools).
 - **WebAssembly builds.** Running LOSAT in WebAssembly is slower than the native program, as described in [WebAssembly](performance.md#webassembly).
+
+## Could BLAST+ do the same?
+
+Yes, every change on this page could be made in BLAST+ as well. C and C++, the languages of BLAST+, can express each of them. The program was also designed so that parts of it can be replaced. The [BLAST+ paper](https://doi.org/10.1186/1471-2105-10-421) notes that another design can take the place of the lookup table, and that a new module can supply the database sequences without changing the BLAST algorithm code.
+
+Others have used NCBI's BLAST code to build separate tools that give the same results faster: [GPU-BLAST](https://doi.org/10.1093/bioinformatics/btq644) for protein searches and [G-BLASTN](https://doi.org/10.1093/bioinformatics/btu047) for nucleotide searches. Both move part of the work to a graphics processor, while LOSAT uses only the CPU.
 
 ## How we know
 

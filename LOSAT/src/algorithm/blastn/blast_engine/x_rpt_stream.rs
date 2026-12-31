@@ -300,6 +300,8 @@ pub(super) struct Stream {
     queries: usize,
     one_batch: bool,
     check_seconds: f64,
+    /// The batches whose reports were written beside a search (LOSAT_X_BNRPTPIPE).
+    piped: u64,
 }
 
 impl Stream {
@@ -373,7 +375,14 @@ impl Stream {
             queries: 0,
             one_batch,
             check_seconds,
+            piped: 0,
         }
+    }
+
+    // No NCBI counterpart: a counter of the summary lines.
+    /// Counts a batch whose report is written beside the next one's search (`x_rpt_pipe`).
+    pub(super) fn note_piped(&mut self) {
+        self.piped += 1;
     }
 
     /// Whether the batch loop writes each batch's reports.
@@ -576,6 +585,9 @@ impl Drop for Stream {
                 u8::from(self.one_batch),
                 self.check_seconds
             );
+            if self.piped > 0 {
+                crate::report::ostream::diag_line!("[X_STATS] RPTPIPE batches={}", self.piped);
+            }
         }
     }
 }

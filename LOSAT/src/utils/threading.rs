@@ -84,6 +84,24 @@ impl SearchPool<'_> {
     }
 
     // No NCBI counterpart: scheduling only. NCBI runs its batches one after the other; the two
+    // works given here share no state that either changes, so their results are those of `side()`
+    // then `main()` on one thread, which is how a pool without threads runs them.
+    /// EXPERIMENT (LOSAT_X_BNRPTPIPE): `main` on this thread of the pool and `side` on the first
+    /// thread of it that is idle, else on this one after `main` (`rayon::join`).
+    pub fn x_join<RM: Send, RS: Send>(
+        &self,
+        main: impl FnOnce() -> RM + Send,
+        side: impl FnOnce() -> RS + Send,
+    ) -> (RM, RS) {
+        #[cfg(feature = "parallel")]
+        if let Some(pool) = self.pool {
+            return pool.join(main, side);
+        }
+        let side = side();
+        (main(), side)
+    }
+
+    // No NCBI counterpart: scheduling only. NCBI runs its batches one after the other; the two
     // works given here share no state that either changes, so their results are those of
     // `side()` then `main()` on one thread, which is how a pool without threads runs them.
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): `side` on another thread of this pool while `main` runs on

@@ -150,6 +150,10 @@ mod x_query_drop;
 #[path = "x_rpt_stream.rs"]
 mod x_rpt_stream;
 
+// EXPERIMENT (LOSAT_X_BNRPTPIPE): a batch's tabular report written beside the next one's search.
+#[path = "x_rpt_pipe.rs"]
+mod x_rpt_pipe;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2472-2476
 // The search of an NCBI BLAST database (`-db`): its reading and its drivers of the
 // per-subject kernel of this file (a child module, so that it uses the kernel's private
@@ -11427,6 +11431,33 @@ fn run_in_pool(
     // The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
     // item X7-6): resolved at each batch once a read met one (`SubjectFindRun`), none else.
     let mut subject_finds = SubjectFindRun::default();
+    // EXPERIMENT (LOSAT_X_BNRPTPIPE): the report of the batch before, written beside this batch's
+    // search (`x_rpt_pipe`), or before anything else that needs it (`write_pending!`).
+    let pipes = stream.acting()
+        && x_rpt_pipe::acts(
+            &args,
+            outputs,
+            &output_formats,
+            query_scopes.is_some(),
+            queries.is_live(),
+            parallel_pool,
+        );
+    let mut pending: Option<x_rpt_pipe::PendingReport<'_>> = None;
+    macro_rules! write_pending {
+        () => {
+            if let Some(report) = pending.take() {
+                report.write(
+                    &args,
+                    report_subjects!(Default::default()),
+                    subject_ranges,
+                    &mut stream,
+                    outputs,
+                    &output_formats,
+                    parallel_pool,
+                )?;
+            }
+        };
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
     // The reader is at the end of its input after the last record, unless an `eEOF` or an
     // error ends the reading there; that comes in the batch being read when the records
@@ -11461,7 +11492,7 @@ fn run_in_pool(
             live_placements,
             error: batch_read_error,
             last,
-        } = next_loop_batch(
+        } = match next_loop_batch(
             queries,
             query_input,
             &lengths,
@@ -11472,7 +11503,13 @@ fn run_in_pool(
             input_start,
             batching.batch_size,
             parallel_pool,
-        )?;
+        ) {
+            Ok(batch) => batch,
+            Err(error) => {
+                write_pending!();
+                return Err(error);
+            }
+        };
         let ranged = live_placements
             .as_ref()
             .map_or(query_input.placements.ranged(), Placements::ranged);
@@ -11510,6 +11547,7 @@ fn run_in_pool(
                 write_reports_before!(SamAtStop::Written, None)
             };
             ($sam:expr, $ends:expr) => {{
+                write_pending!();
                 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the loop builds no table after this, so its keep
                 // frees the `qs` it holds before the reports are written (`Keep::close_qs`;
                 // nothing with the switch off). No NCBI counterpart (memory only).
@@ -11761,7 +11799,11 @@ fn run_in_pool(
                 .any(|&format| prolog_with_report(format)),
             _ => stream.acting(),
         };
-        if written_before {
+        if pending.is_some() && batch_title_warnings.is_empty() {
+            // Nothing is posted: only the report's writes so far are asked for their error
+            // (`ostream::sync_report`), after the pending report (below).
+        } else if written_before {
+            write_pending!();
             // The batch's posts are written where the run waits; a later batch's may first
             // write the start of a `-subject` XML2 or JSON document (`posts_before_wait`).
             stream.posts_before_wait(
@@ -11815,6 +11857,7 @@ fn run_in_pool(
         // BLASTN's formats have no failure of a matrix name (`QueryScopes::with_xml_matrix_failure`):
         // every refusal stops its batch.
         if let Some(refusal) = scope_refusal.take() {
+            write_pending!();
             let mut setup_ran = false;
             if let Err(error) =
                 crate::blastinput::query_batch::refused_batch_error(refusal, false, |first| {
@@ -11856,52 +11899,82 @@ fn run_in_pool(
         // its megablast table from batch to batch.
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:929
         // The instance of the batch search is chosen here, once for the batch.
-        let searched = if args.ungapped {
-            search_query_batch::<true>(
-                &args,
-                batch_records.batch_queries(subject_finds.kept_letters()),
-                source,
-                &subject_metadata,
-                Some((&mut *outputs, &output_formats)),
-                parallel_pool,
-                batching,
-                input_start == 0,
-                BatchStage::Search {
-                    query_offsets: &batch_offsets,
-                    query_masks: window_masker_masks.as_deref(),
-                    lower_case_before: &lower_case_before,
-                    masks_outside: &masks_outside,
-                    last,
-                    setup_only: SetupOnly::No,
-                    repeats: &repeats,
-                },
-                &mut search_posts,
-                x_lut_keep.as_ref(),
-                &mut query_keep,
-            )
-        } else {
-            search_query_batch::<false>(
-                &args,
-                batch_records.batch_queries(subject_finds.kept_letters()),
-                source,
-                &subject_metadata,
-                Some((&mut *outputs, &output_formats)),
-                parallel_pool,
-                batching,
-                input_start == 0,
-                BatchStage::Search {
-                    query_offsets: &batch_offsets,
-                    query_masks: window_masker_masks.as_deref(),
-                    lower_case_before: &lower_case_before,
-                    masks_outside: &masks_outside,
-                    last,
-                    setup_only: SetupOnly::No,
-                    repeats: &repeats,
-                },
-                &mut search_posts,
-                x_lut_keep.as_ref(),
-                &mut query_keep,
-            )
+        let batch_queries = batch_records.batch_queries(subject_finds.kept_letters());
+        let search = |batch_outputs: BatchOutputs<'_, '_>| {
+            if args.ungapped {
+                search_query_batch::<true>(
+                    &args,
+                    batch_queries,
+                    source,
+                    &subject_metadata,
+                    batch_outputs,
+                    parallel_pool,
+                    batching,
+                    input_start == 0,
+                    BatchStage::Search {
+                        query_offsets: &batch_offsets,
+                        query_masks: window_masker_masks.as_deref(),
+                        lower_case_before: &lower_case_before,
+                        masks_outside: &masks_outside,
+                        last,
+                        setup_only: SetupOnly::No,
+                        repeats: &repeats,
+                    },
+                    &mut search_posts,
+                    x_lut_keep.as_ref(),
+                    &mut query_keep,
+                )
+            } else {
+                search_query_batch::<false>(
+                    &args,
+                    batch_queries,
+                    source,
+                    &subject_metadata,
+                    batch_outputs,
+                    parallel_pool,
+                    batching,
+                    input_start == 0,
+                    BatchStage::Search {
+                        query_offsets: &batch_offsets,
+                        query_masks: window_masker_masks.as_deref(),
+                        lower_case_before: &lower_case_before,
+                        masks_outside: &masks_outside,
+                        last,
+                        setup_only: SetupOnly::No,
+                        repeats: &repeats,
+                    },
+                    &mut search_posts,
+                    x_lut_keep.as_ref(),
+                    &mut query_keep,
+                )
+            }
+        };
+        let searched = match pending.take() {
+            None => search(Some((&mut *outputs, &output_formats))),
+            // EXPERIMENT (LOSAT_X_BNRPTPIPE): the report of the batch before beside the search,
+            // which writes to the outputs in the run's first batch alone (`BatchOutputs`). Its
+            // error ends the run as it does without the switch, before this batch.
+            Some(report) => {
+                let subjects = report_subjects!(Default::default());
+                stream.note_piped();
+                let (searched, written) = parallel_pool.x_join(
+                    || search(None),
+                    || {
+                        report.write(
+                            &args,
+                            subjects,
+                            subject_ranges,
+                            &mut stream,
+                            outputs,
+                            &output_formats,
+                            parallel_pool,
+                        )?;
+                        anyhow::Ok(crate::report::ostream::sync_report()?)
+                    },
+                );
+                written?;
+                searched
+            }
         };
         // After the wait, before the posts of the batch's search: the search start's posts.
         let search_start = batch_search_start(source, &searched);
@@ -12473,6 +12546,32 @@ fn run_in_pool(
                 },
                 None => x_rpt_stream::batch_input(query_input, start..end),
             };
+            // EXPERIMENT (LOSAT_X_BNRPTPIPE): another batch follows, whose search the report is
+            // written beside. The rest of this turn of the loop is done here, as below (outfmt 5
+            // alone keeps `earlier`; the stream keeps no records, `keep`).
+            if pipes && !last {
+                subject_finds.note_taken(
+                    batch_records.input(),
+                    input_start,
+                    (&queries, args.id_scope.as_deref()),
+                );
+                pending = Some(x_rpt_pipe::PendingReport {
+                    records: batch_records,
+                    first: input_start,
+                    input: batch_input,
+                    lengths: batch_lengths,
+                    hit_lists: batch_hit_lists,
+                    warnings: std::mem::take(&mut streamed_warnings),
+                    reads: std::mem::take(&mut streamed_reads),
+                    searched: batch.searched,
+                    query_masks: batch.query_masks,
+                    context_karlin: batch.context_karlin,
+                    query_eff_searchsp: batch.query_eff_searchsp,
+                });
+                queries.done(input_end);
+                input_start = input_end;
+                continue;
+            }
             let batch_ranges = ReportRanges {
                 queries: &batch_input,
                 subjects: subject_ranges,
@@ -12573,6 +12672,8 @@ fn run_in_pool(
         queries.done(input_end);
         input_start = input_end;
     }
+    // None is left: the last batch's report is written in its turn.
+    write_pending!();
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): the loop's kept table is freed with the loop.
     drop(x_lut_keep);
     // So is its query buffer (the reports below do not read it).

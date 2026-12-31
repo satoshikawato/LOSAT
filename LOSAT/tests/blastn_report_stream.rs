@@ -1835,3 +1835,59 @@ fn a_taxonomy_cache_collision_ends_as_ncbis_where_no_read_takes_its_slot() {
         );
     }
 }
+
+/// LOSAT_X_BNRPTPIPE: a batch's tabular report written beside the next batch's search gives the
+/// bytes of the reports written before it, on whole runs and where a batch after a pending report
+/// ends the run (its reader's error, a batch without letters).
+#[test]
+fn reports_beside_the_next_search_give_the_same_bytes() {
+    let dir = TempDir::new("pipe");
+    let subject = fasta("LC738868.fasta");
+    let db = database(&dir, "set", |_| ());
+    let whole = queries(&dir, "q.fa", b"");
+    // Two batches with hits (4,500 letters each), then the batch that ends the run.
+    let third = |name: &str, tail: &[u8]| {
+        let mut text = Vec::new();
+        let from = letters("LC738874.fasta");
+        for (title, start) in [(b"a", 200_000), (b"b", 210_000)] {
+            record(&mut text, title, &from[start..start + 4_500]);
+        }
+        text.extend_from_slice(tail);
+        let path = dir.path(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let bad = third("bad.fa", b">bad\n@@@@\n");
+    let empty = third("empty.fa", b">e1\n>e2\n");
+    let fields = "7 delim=, qaccver saccver evalue bitscore qcovs sseq";
+    for (query, status) in [(&whole, 0), (&bad, 1), (&empty, 3)] {
+        for source in [["-db", &db], ["-subject", subject.to_str().unwrap()]] {
+            for (task, outfmt) in [
+                ("megablast", "6"),
+                ("blastn", "7"),
+                ("dc-megablast", fields),
+            ] {
+                let mut args = vec!["-task", task, "-query", query.to_str().unwrap()];
+                args.extend(source);
+                args.extend(["-outfmt", outfmt]);
+                for threads in [1, 2, 4] {
+                    let what = format!("{args:?} threads {threads}");
+                    let run = |pipe| {
+                        let switches = [SWITCH, STATS, ("LOSAT_X_BNRPTPIPE", pipe)];
+                        let mut run = blastn(&args, threads, &switches, None);
+                        let piped = String::from_utf8_lossy(&run.stderr)
+                            .contains("[X_STATS] RPTPIPE batches=");
+                        take_stats_lines(&mut run);
+                        (run, piped)
+                    };
+                    let (off, off_piped) = run("0");
+                    let (on, on_piped) = run("1");
+                    assert!(on == off, "{what}\n{on:?}\n{off:?}");
+                    assert_eq!(off.status, Some(status), "{what}");
+                    assert!(!off.report.is_empty(), "{what}");
+                    assert_eq!((off_piped, on_piped), (false, threads > 1), "{what}");
+                }
+            }
+        }
+    }
+}

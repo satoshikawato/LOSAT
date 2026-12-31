@@ -50,7 +50,7 @@ pub(crate) mod smith_waterman;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1614-1646
 //
-// LOSAT diagnostics count the corresponding query/subject range copies and
+// LOSAT diagnostics count the corresponding subject range copies and
 // SEG range scans without changing the redo-alignment control flow.
 static BLASTP_KAPPA_RANGE_COUNTERS_ENABLED: AtomicBool = AtomicBool::new(false);
 static BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED: AtomicU64 = AtomicU64::new(0);

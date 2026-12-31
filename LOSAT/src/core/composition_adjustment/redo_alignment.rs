@@ -177,8 +177,8 @@ pub struct BlastCompoSequenceRange {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:131-139
-/// A range the redo builds owns its buffer (the default); a whole query's is
-/// [`BlastCompoQuerySequence`].
+/// A subject range owns its buffer (the default); a query is a [`BlastCompoQuerySequence`], its
+/// range in the redo a [`BlastCompoQueryRange`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlastCompoSequenceData<B = Vec<u8>> {
     pub buffer: B,

@@ -25,53 +25,17 @@
 //! can differ from one thread.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod reach_support;
-
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `blastn_db_search.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+use crate::support::{argument, losat, makeblastdb, scratch, LosatCommand, Reach, RunDir};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/db_soft_order")
-        .join(name)
-}
-
-/// A directory of its own per test and process.
-fn test_dir(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("losat-soft-order-{test}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    crate::support::fixture("db_soft_order").join(name)
 }
 
 /// `losat makeblastdb` of `fasta` with the masks of `masks` (algorithm 11) as `dir/<case>`.
 fn make_db(dir: &Path, case: &str, fasta: &Path, masks: &Path) -> PathBuf {
     let db = dir.join(case);
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fasta)
-        .args(["-dbtype", "nucl", "-out"])
-        .arg(&db)
-        .arg("-mask_data")
-        .arg(masks)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb {case}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    makeblastdb(fasta, "nucl", &db, &["-mask_data", &argument(masks)]);
     db
 }
 
@@ -86,20 +50,14 @@ fn search(query: &Path, db: &Path, args: &[&str], threads: &str, vars: &[(&str, 
         .args(["-db_soft_mask", "11", "-dust", "no", "-evalue", "1000"])
         .args(args)
         .args(["-outfmt", "6", "-num_threads", threads])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run losat blastn");
-    assert!(
-        output.status.success() && output.stderr.is_empty(),
-        "{args:?} at {threads} threads: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .vars(vars)
+        .silent();
     output.stdout
 }
 
 /// Each search of `(rows file, options)` of a frozen case at one thread against NCBI's rows.
 fn check(case: &str, searches: &[(&str, &str)]) {
-    let dir = test_dir(case);
+    let dir = scratch(&format!("losat-soft-order-{case}"));
     let fasta = fixture(&format!("{case}.fna"));
     let db = make_db(&dir, case, &fasta, &fixture(&format!("{case}.asnt")));
     let query = fixture(&format!("{case}.q.fna"));
@@ -113,7 +71,6 @@ fn check(case: &str, searches: &[(&str, &str)]) {
             failed.push(format!("{options}:\n{}", String::from_utf8_lossy(&report)));
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(
         failed.is_empty(),
         "{case}: rows differ from NCBI's: {failed:#?}"
@@ -173,7 +130,7 @@ fn a_window_below_the_word_size_takes_over_cells_as_ncbi() {
 /// The sides of `LOSAT_X_DCLATEST` (the maps, the chains) in a dc-megablast search of
 /// `two_subjects`' query, and its report.
 fn dc_sides(db: &Path, threads: &str) -> ((bool, bool), Vec<u8>) {
-    let reach = reach_support::Reach::new("soft-order");
+    let reach = Reach::new("soft-order");
     let query = fixture("two_subjects.q.fna");
     let task = ["-task", "dc-megablast"];
     let report = search(&query, db, &task, threads, &[reach.var()]);
@@ -182,7 +139,7 @@ fn dc_sides(db: &Path, threads: &str) -> ((bool, bool), Vec<u8>) {
 
 #[test]
 fn masks_in_order_stay_on_the_maps() {
-    let dir = test_dir("in_order");
+    let dir = scratch("losat-soft-order-in_order");
     let fasta = fixture("two_subjects.fna");
     let db = make_db(&dir, "in_order", &fasta, &fixture("in_order.asnt"));
     let expected = std::fs::read(fixture("in_order.dc.6.out")).unwrap();
@@ -194,14 +151,13 @@ fn masks_in_order_stay_on_the_maps() {
         "rows differ from NCBI's"
     );
     assert_eq!(sides, (true, false), "a chunk left the maps");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `two_subjects` as two databases, `volume_1` with its masks in order and `volume_2` with the masks
 /// that step back.
 #[test]
 fn one_sequence_out_of_order_in_the_last_volume_moves_every_chunk_to_the_chains() {
-    let dir = test_dir("volumes");
+    let dir = scratch("losat-soft-order-volumes");
     let text = std::fs::read_to_string(fixture("two_subjects.fna")).unwrap();
     let second = text[1..].find('>').unwrap() + 1;
     let names: Vec<String> = [("volume_1", &text[..second]), ("volume_2", &text[second..])]
@@ -222,7 +178,6 @@ fn one_sequence_out_of_order_in_the_last_volume_moves_every_chunk_to_the_chains(
         String::from_utf8_lossy(&expected),
         "rows differ from NCBI's"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Writes `one_long.fna` and `one_long.asnt` into `dir`: 200,000 letters of a fixed generator with
@@ -273,16 +228,15 @@ fn write_one_long(dir: &Path) {
 /// `DB_SOFT_ORDER_DIR=<dir>` keeps the generated inputs there.
 #[test]
 fn the_partitions_keep_the_cells_of_one_long_sequence() {
-    let keep = std::env::var_os("DB_SOFT_ORDER_DIR").map(PathBuf::from);
-    let dir = keep.clone().unwrap_or_else(|| test_dir("one_long"));
-    std::fs::create_dir_all(&dir).unwrap();
-    write_one_long(&dir);
+    let run_dir = RunDir::new("DB_SOFT_ORDER_DIR", "losat-soft-order-one_long");
+    let dir: &Path = &run_dir;
+    write_one_long(dir);
     let fasta = dir.join("one_long.fna");
-    let db = make_db(&dir, "one_long", &fasta, &dir.join("one_long.asnt"));
+    let db = make_db(dir, "one_long", &fasta, &dir.join("one_long.asnt"));
     let query = fixture("two_subjects.q.fna");
     let expected = std::fs::read(fixture("one_long.dc.6.out")).unwrap();
     for threads in ["1", "4"] {
-        let reach = reach_support::Reach::new("soft-order");
+        let reach = Reach::new("soft-order");
         let report = search(
             &query,
             &db,
@@ -305,8 +259,5 @@ fn the_partitions_keep_the_cells_of_one_long_sequence() {
             threads == "4",
             "{threads} threads: the partitioned stage"
         );
-    }
-    if keep.is_none() {
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

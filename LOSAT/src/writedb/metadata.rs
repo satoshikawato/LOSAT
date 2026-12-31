@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::build_db::VOLUME_EXTENSIONS;
 use super::ofstream::{BasicStream, FileStreamBuf, IoState, StreamBuf, TextOfStream};
+use crate::blastinput::ncbi_environment::PathRules;
 use crate::ncbi_app::files::LineEnds;
 use crate::report::ostream::StreamEnd;
 
@@ -201,17 +202,6 @@ impl DbMetadata {
     }
 }
 
-/// `GetName` of a `CDirEntry` of `path`: the part after the last path separator.
-fn file_name(path: &[u8]) -> &[u8] {
-    match path
-        .iter()
-        .rposition(|&c| crate::blastinput::ncbi_environment::PathRules::HOST.is_separator(c))
-    {
-        Some(at) => &path[at + 1..],
-        None => path,
-    }
-}
-
 // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4039-4042
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
 // `IsFile` follows links. Between `Exists` and `GetLength` NCBI posts an error when
@@ -248,7 +238,7 @@ pub(crate) fn db_files_metadata(
     let mut db_files = Vec::new();
     let mut disk_bytes = 0i64;
     let mut cached_bytes = 0i64;
-    let listed = |name: &[u8]| [user_path, file_name(name)].concat();
+    let listed = |name: &[u8]| [user_path, PathRules::HOST.name(name)].concat();
     for alias in alias_files {
         if let Some(length) = file_length(path_of_bytes(alias)) {
             db_files.push(listed(alias));
@@ -312,7 +302,7 @@ pub(crate) fn db_files_metadata(
 /// string), and an empty value adds nothing (line RG item D3a probes `P_*`).
 pub(crate) fn metadata_user_path(prefix: Option<&[u8]>) -> Vec<u8> {
     let mut user_path = prefix.unwrap_or_default().to_vec();
-    let separator = std::path::MAIN_SEPARATOR as u8;
+    let separator = PathRules::HOST.separator();
     if !user_path.is_empty() && user_path.last() != Some(&separator) {
         user_path.push(separator);
     }

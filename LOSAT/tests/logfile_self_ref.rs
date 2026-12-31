@@ -1874,7 +1874,6 @@ fn a_logfile_that_only_the_argument_reader_finds_is_refused_where_it_is_an_input
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:490-491
-// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1388
 // A working directory below a folder that the user may not search: its absolute path, which the
 // application puts before the name, opens nothing, and the name as written opens the input. (As
 // root the folder is not closed; the runs are refused by either name.)
@@ -1889,15 +1888,13 @@ fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_se
     fs::copy(&profile, cwd.join("b.smp")).unwrap();
     fs::write(cwd.join("l.lst"), b"b.smp\n").unwrap();
     fs::write(cwd.join("p.fa"), PROT_FASTA).unwrap();
-    let words = "makeblastdb -in p.fa -dbtype prot -out db -logfile mk.log";
-    let built = run_in(&cwd, &words.split(' ').collect::<Vec<_>>(), &[]);
-    assert_eq!(built.status.code(), Some(0));
 
+    // blastdbcheck has no row: it looks for its database by the working directory's path, finds none
+    // there and reads no file of it.
     #[rustfmt::skip]
     let rows = [
         ("makeblastdb -in p.fa -dbtype prot -out o -logfile p.fa", "p.fa"),
         ("makeprofiledb -in l.lst -out o -logfile b.smp", "b.smp"),
-        ("blastdbcheck -db db -dbtype prot -logfile db.psq", "db.psq"),
     ];
     for (words, input) in rows {
         let input = cwd.join(input);

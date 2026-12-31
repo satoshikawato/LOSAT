@@ -610,15 +610,15 @@ impl Batches<'_> {
 
     /// Makes the values of `columns` too, for each batch searched from here on:
     /// [`take_columns`](Self::take_columns) gives those that the batch's records do not hold
-    /// ([`Column::in_record`](super::Column::in_record)). The batches are otherwise the same,
-    /// except for two things that the report of the columns brings. `Batch::diagnostics` is the
-    /// standard error of the command line with `-outfmt "6 std <columns>"`: a taxonomy name
-    /// without a taxonomy database (`taxdb`) adds NCBI's warning. And a batch fails where that
-    /// report fails.
+    /// ([`Column::in_record`](super::Column::in_record)). The search writes the columns as a
+    /// tabular report, so two things can differ from a batch without columns.
+    /// `Batch::diagnostics` is the standard error of the command line with
+    /// `-outfmt "6 std <columns>"`: a taxonomy name without a taxonomy database (`taxdb`) adds
+    /// NCBI's warning. And a batch fails where that report fails.
     ///
-    /// A value is the text or the number of its column in that report. Where `sscinames` or
-    /// `scomnames` is asked for, it is that of a report with `staxids` too, which has an entry
-    /// for each taxid without a name.
+    /// A value is the text or the number of its column in that report, whatever the other columns
+    /// are. Where `sscinames` or `scomnames` is asked for, it is that of a report with `staxids`
+    /// too, which has an entry for each taxid without a name.
     ///
     /// ```no_run
     /// use losat::api::{read_inputs, run_batches, validate, Column, ColumnData, Columns, Inputs};

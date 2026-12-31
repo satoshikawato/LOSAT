@@ -331,7 +331,7 @@ impl Columns {
             split_as(row.get(start..)?, commas()?, values)?;
         }
         // The row of a subject whose load throws has the length 0 (`failed_row`).
-        let length = std::str::from_utf8(values.first()?).ok()?.parse().ok()?;
+        let length: usize = std::str::from_utf8(values.first()?).ok()?.parse().ok()?;
         if values.len() != self.fields.len() || (length != hsp.length && length != 0) {
             return None;
         }

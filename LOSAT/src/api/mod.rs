@@ -203,6 +203,8 @@
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
 //!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],
 //!   [`QueryHits`], [`SubjectHits`], [`TableRow`], [`TableRowText`]
+//! - The columns of `-outfmt 6` that the records do not hold, with [`Batches::with_columns`]:
+//!   [`Columns`], [`Column`], [`ColumnValues`], [`ColumnData`], [`TextColumn`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
 //!   [`run_blast_formatter`]

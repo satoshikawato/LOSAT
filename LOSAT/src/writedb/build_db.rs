@@ -353,10 +353,7 @@ pub(crate) fn create_directories_in(dbname: &[u8], files: &OpenFiles) -> Result<
         return Ok(());
     };
     let d = PathRules::HOST.reset(&dir_entry[..=at]);
-    let name = d
-        .iter()
-        .rposition(|&c| PathRules::HOST.is_separator(c))
-        .map_or(d, |at| &d[at + 1..]);
+    let name = PathRules::HOST.name(d);
     let is_dir = files
         .folder_is_directory(d)
         .unwrap_or_else(|| path_of_bytes(d).is_dir());

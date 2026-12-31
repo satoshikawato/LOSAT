@@ -31,33 +31,15 @@
 //! (`LOSAT_X_BNCSRPACK`) built through the keep (their `offsets`), each allocating its own `qs`
 //! with the switch on as with `=0`.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::TempFile;
+use crate::support::{fasta, letters, losat, LosatCommand, Run, TempFile};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_CSRQSKEEP", "0");
 const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
 const BATCH: (&str, &str) = ("BATCH_SIZE", "4000");
 
 const KEEP: &str = "[TIMING] x_mb_lut_keep: ";
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The letters of a one-record FASTA fixture.
-fn letters(name: &str) -> String {
-    std::fs::read_to_string(fasta(&format!("{name}.fasta")))
-        .expect("read fixture")
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect()
-}
 
 /// A query file of these records in a temporary directory of its own, removed with the file when
 /// the value is dropped.
@@ -71,60 +53,19 @@ fn query_file(name: &str, records: &[(String, String)]) -> TempFile {
     path
 }
 
-/// One search of `query` against LC738868, `-outfmt 6` on standard output, with the given
-/// variables as its only `LOSAT_*` variables (and `BATCH_SIZE`). `LOSAT_BLASTX_WORKER_LOG` stays, or
-/// is set to a file of this test when the environment has none: a binary built with the
-/// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
-/// soon as a search has more than one thread, and it selects nothing. Returns the report and the
-/// standard error.
-fn search(task: &str, query: &Path, threads: u32, vars: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .is_none()
-        .then(|| {
-            let log = TempFile::keep_on_failure("losat_csrqskeep_worker", "worker.log");
-            command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-            log
-        });
-    let output = command
+/// One search of `query` against LC738868, `-outfmt 6` on standard output, with `BATCH_SIZE` and
+/// the given variables.
+fn search(task: &str, query: &Path, threads: u32, vars: &[(&str, &str)]) -> Run {
+    losat()
         .arg("blastn")
         .args(["-task", task])
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(fasta("LC738868.fasta"))
+        .query(query)
+        .subject(fasta("LC738868.fasta"))
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs([BATCH].into_iter().chain(vars.iter().copied()))
-        .output()
-        .expect("run LOSAT");
-    drop(log);
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{task} {vars:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
-}
-
-/// `name=<n>` of the line of `stderr` that starts with `prefix`.
-fn field(stderr: &str, prefix: &str, name: &str) -> u64 {
-    let line = stderr
-        .lines()
-        .find(|line| line.starts_with(prefix))
-        .unwrap_or_else(|| panic!("no {prefix} line:\n{stderr}"));
-    line.split_whitespace()
-        .find_map(|word| word.strip_prefix(name))
-        .and_then(|value| value.parse().ok())
-        .unwrap_or_else(|| panic!("no {name} in: {line}"))
+        .threads(threads)
+        .vars(&[BATCH])
+        .vars(vars)
+        .ok()
 }
 
 /// The standard error without its `[TIMING]` lines.
@@ -136,7 +77,7 @@ fn untimed(stderr: &str) -> Vec<&str> {
 }
 
 /// The counters of `[TIMING] x_mb_lut_keep:` that the switch adds, in this order.
-const QS_COUNTERS: [&str; 4] = ["qs_kept=", "qs_fresh=", "qs_idle=", "qs_last="];
+const QS_COUNTERS: [&str; 4] = ["qs_kept", "qs_fresh", "qs_idle", "qs_last"];
 
 /// At one thread and four, with LOSAT_TIMING: the default and `=0` give the same report and the
 /// same standard error but for the `[TIMING]` lines; the default and `=0` build `builds` CSR tables
@@ -146,32 +87,30 @@ const QS_COUNTERS: [&str; 4] = ["qs_kept=", "qs_fresh=", "qs_idle=", "qs_last="]
 fn check(task: &str, query: &Path, csr: &str, builds: u64, pooled: bool, qs: [u64; 4]) {
     for threads in [1, 4] {
         let what = format!("{task} threads {threads}");
-        let (expected, expected_stderr) = search(task, query, threads, &[SWITCH_OFF, TIMING]);
-        assert!(!expected.is_empty(), "{what}: no hits");
-        let (report, stderr) = search(task, query, threads, &[TIMING]);
-        assert!(report == expected, "{what}: the report differs");
-        assert_eq!(untimed(&stderr), untimed(&expected_stderr), "{what}");
-        for (side, stderr) in [("", &stderr), (" =0", &expected_stderr)] {
-            assert_eq!(
-                field(stderr, csr, "builds="),
-                builds,
-                "{what}{side}:\n{stderr}"
-            );
+        let expected = search(task, query, threads, &[SWITCH_OFF, TIMING]);
+        assert!(!expected.stdout.is_empty(), "{what}: no hits");
+        let run = search(task, query, threads, &[TIMING]);
+        assert!(run.stdout == expected.stdout, "{what}: the report differs");
+        assert_eq!(untimed(&run.stderr), untimed(&expected.stderr), "{what}");
+        for (side, run) in [("", &run), (" =0", &expected)] {
+            let stderr = &run.stderr;
+            assert_eq!(run.number(csr, "builds"), builds, "{what}{side}:\n{stderr}");
             if pooled {
                 let parallel = if threads > 1 { builds } else { 0 };
                 assert_eq!(
-                    field(stderr, csr, "parallel="),
+                    run.number(csr, "parallel"),
                     parallel,
                     "{what}{side}:\n{stderr}"
                 );
             }
         }
         for (name, count) in QS_COUNTERS.into_iter().zip(qs) {
-            assert_eq!(field(&stderr, KEEP, name), count, "{what}:\n{stderr}");
+            assert_eq!(run.number(KEEP, name), count, "{what}:\n{}", run.stderr);
             assert_eq!(
-                field(&expected_stderr, KEEP, name),
+                expected.number(KEEP, name),
                 0,
-                "{what} =0:\n{expected_stderr}"
+                "{what} =0:\n{}",
+                expected.stderr
             );
         }
     }
@@ -181,12 +120,13 @@ const DC_CSR: &str = "[TIMING] disc_lookup_csr: ";
 
 /// The dc-megablast query records of two genomes each, joined.
 fn joined(a: &str, b: &str) -> (String, String) {
-    (format!("{a}_{b}"), letters(a) + &letters(b))
+    let genome = |name: &str| letters(&fasta(&format!("{name}.fasta")));
+    (format!("{a}_{b}"), genome(a) + &genome(b))
 }
 
 /// A record of the 100,000 letters in the middle of a fixture genome.
 fn middle(name: &str) -> (String, String) {
-    let genome = letters(name);
+    let genome = letters(&fasta(&format!("{name}.fasta")));
     let start = genome.len() / 2 - 50_000;
     (
         format!("{name}_middle"),

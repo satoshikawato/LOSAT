@@ -1,3 +1,5 @@
+<!-- description: LOSAT makembindex builds MegaBLAST word indexes (.idx, .shd) for nucleotide BLAST databases used by blastn -use_index true, with -nmer and -db_mask. -->
+
 # makembindex
 
 `losat makembindex` (`makembindex` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) builds MegaBLAST word indexes for nucleotide BLAST databases (`blastn -task megablast -use_index true`), matching NCBI `makembindex` 2.17.0 byte for byte. LOSAT `blastn` searches with the index and gives NCBI's output (two-hit searches included), keeps using the index across all query batches when only some volumes are indexed, where NCBI BLAST+ loses some hits after its first query batch ([Differences](../differences.md#blastn--use_index-true-with-an-index-of-only-some-volumes)), and with `-db_hard_mask` reports unmasked alignments identically at every `-num_threads` ([Differences](../differences.md#blastn--use_index-true-with--db_hard_mask)).

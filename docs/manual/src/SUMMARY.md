@@ -9,6 +9,7 @@
 - [Common workflows](workflows.md)
 - [Coming from NCBI BLAST+](from-ncbi-blast.md)
 - [Coming from LOSAT v0.1.0](from-losat-v0-1.md)
+- [For AI agents](ai-agents.md)
 
 # Programs
 

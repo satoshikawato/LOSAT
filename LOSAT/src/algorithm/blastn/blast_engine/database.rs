@@ -2435,6 +2435,10 @@ where
                 shared::x_partial_ranges(kept_reads, length)
             });
             if let Some(again) = &again {
+                // After a stop the sequence is not decoded again.
+                if pool.stop().asked() {
+                    return Ok(None);
+                }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
                 // NCBI keeps the lists that it traced on its partial fetch before the first fenced
                 // one, where the fence of `ranges` silently stopped an extension. So with
@@ -2478,6 +2482,10 @@ where
                     }
                     if reach.is_some() {
                         return overrun();
+                    }
+                    // After a stop the sequence is not decoded whole.
+                    if pool.stop().asked() {
+                        return Ok(None);
                     }
                     // The slices are dropped before the whole sequence is decoded.
                     drop(std::mem::take(&mut blastna));

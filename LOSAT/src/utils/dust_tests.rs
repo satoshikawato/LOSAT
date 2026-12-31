@@ -15,7 +15,7 @@ impl DustMasker {
 
     /// `CSymDustMasker::operator()`, the oracle of `x_mask_range` and `x_mask_range_regs`.
     ///
-    /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:214-285
+    /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:229-284
     fn mask_range_reference(
         &self,
         seq: &[u8],

@@ -24,6 +24,8 @@ pub(crate) trait Sum: Copy + Ord {
     fn of(sum: i64) -> Self;
     fn wide(self) -> i64;
     fn below(self, best: Self) -> Self::Fall;
+    /// NCBI's test of the X-drop, for sums that stay in `Int4`.
+    fn dropped(self, best: Self, dropoff: i32) -> bool;
     /// The fall that ends a walk of the X-drop `dropoff`: a sum is never above the best one, so an
     /// X-drop below 0 stops where 0 does.
     fn limit(dropoff: i32) -> Self::Fall;
@@ -59,6 +61,10 @@ impl Sum for i32 {
         best.wrapping_sub(self) as u32
     }
     #[inline(always)]
+    fn dropped(self, best: i32, dropoff: i32) -> bool {
+        best.wrapping_sub(self) >= dropoff
+    }
+    #[inline(always)]
     fn limit(dropoff: i32) -> u32 {
         dropoff.max(0) as u32
     }
@@ -88,12 +94,28 @@ impl Sum for i64 {
         best - self
     }
     #[inline(always)]
+    fn dropped(self, best: i64, dropoff: i32) -> bool {
+        best - self >= i64::from(dropoff)
+    }
+    #[inline(always)]
     fn limit(dropoff: i32) -> i64 {
         i64::from(dropoff.max(0))
     }
     #[inline(always)]
     fn held(_best: i64, _fall: i64, _limit: i64) -> bool {
         true
+    }
+}
+
+/// Whether a walk over `R` ends at the sum `score` by the X-drop `dropoff`, whose `Sum::limit` is
+/// `limit`: rows of ordinary scores need no more than NCBI's test (the one on `Sum::Fall` compiles
+/// to two instructions a letter more there).
+#[inline(always)]
+fn ends<S: Sum, R: PssmRows>(score: S, best: S, dropoff: i32, limit: S::Fall) -> bool {
+    if R::ANY_SCORE {
+        score.below(best) >= limit
+    } else {
+        score.dropped(best, dropoff)
     }
 }
 
@@ -121,7 +143,7 @@ pub(crate) fn pssm_extend_right<S: Sum, R: PssmRows>(
             maxscore = score;
             best_i = i;
         }
-        if score <= S::ZERO || score.below(maxscore) >= limit {
+        if score <= S::ZERO || ends::<S, R>(score, maxscore, dropoff, limit) {
             break;
         }
         i += 1;
@@ -141,7 +163,7 @@ pub(crate) fn pssm_extend_right<S: Sum, R: PssmRows>(
             if R::ANY_SCORE && !S::held(maxscore, score.below(maxscore), limit) {
                 return None;
             }
-            if !(score <= S::ZERO || score.below(maxscore) >= limit) {
+            if !(score <= S::ZERO || ends::<S, R>(score, maxscore, dropoff, limit)) {
                 i += 1;
                 rows.past_end_continues(q_off + i, s_off + i < subject.len() as i32);
             }
@@ -175,7 +197,7 @@ fn pssm_extend_left<S: Sum, R: PssmRows>(
             maxscore = score;
             best_i = i;
         }
-        if score.below(maxscore) >= limit {
+        if ends::<S, R>(score, maxscore, dropoff, limit) {
             break;
         }
         i -= 1;

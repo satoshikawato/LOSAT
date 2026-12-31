@@ -2220,7 +2220,8 @@ Rebuilding less:
   and blastn inside the spread of a second dev binary; one thread: megablast x0.925 (1,500 cDNAs) and x0.920 (20,000
   reads), `-ungapped` x0.852, dc-megablast x0.991, EDL933 x Sakai x0.997. Median max RSS at 16 threads: megablast of
   all cDNAs x seven chromosome arms 744 to 434 MiB (NCBI 734), blastn of 20,000 reads 114 to 71, dc-megablast 112 to
-  85, `-ungapped` 138 to 108; one thread, exact, 6 to 16 environments: equal to dev or below in the eight cases.
+  85, `-ungapped` 138 to 108; one thread, exact, median over 6 to 16 environments,
+  eight cases: below dev in four, 0 to 0.4 % above in four, inside the spread of dev's runs.
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume

@@ -8,6 +8,8 @@ pub mod dust;
 pub mod entry_names;
 // NCBI reference (598d8ae6): c++/src/util/format_guess.cpp (`CFormatGuess`, cited in the module).
 pub(crate) mod format_guess;
+// No NCBI counterpart: the files that a library session's open database was made from.
+pub(crate) mod files_read;
 pub mod genetic_code;
 pub mod glibc_fma_libm;
 // NCBI reference (598d8ae6): c++/include/util/range_coll.hpp:331-334 (and the other calls of

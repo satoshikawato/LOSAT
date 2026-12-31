@@ -147,7 +147,7 @@ with search.open_session(pylosat.Database("db")) as session:
         query = pylosat.Sequences.from_pairs([(hit.subject_id, seq)])
 ```
 
-When all queries are known at the start, make one call with all of them. For short queries it is much faster: 1,000 `blastp` queries of 50 to 150 letters on a 10 MB database at 1 thread took 7.8 s in one call and 30 s one by one, with a session or without. The longer the queries, the smaller the gain. A session saves only the opening: about 0.1 ms a call for a database of one volume, and about 7 ms for one of 256 volumes. It does not make the search itself faster and does not keep threads between calls.
+When all queries are known at the start, make one call with all of them. For short queries it is much faster: 1,000 `blastp` queries of 50 to 150 letters on a 10 MB database at 1 thread took 7.8 s in one call and 30 s one by one, with a session or without. The longer the queries, the smaller the gain. A session saves only the opening (about 0.1 ms a call for a database of one volume, and about 7 ms for one of 256 volumes) and, in `rpsblast`, the check of the profile files, which each call without a session makes again. It does not make the search itself faster and does not keep threads between calls.
 
 The options, the database, the configuration files, `BLASTDB`, and the working directory in which the name is looked up are fixed at the opening. Messages about configuration files come once, with the opening (`session.diagnostics`), not with the calls. If `BLASTDB` holds a relative directory, it follows the working directory, so after `os.chdir` a call may not find its files.
 
@@ -270,7 +270,7 @@ reformatted = pylosat.blast_formatter(
 print(reformatted.text)
 ```
 
-Reformatting an archive to `-outfmt 6` produces the same bytes as writing `-outfmt 6` during the search, except in `psiblast` with rounds, whose search report also holds `Search has CONVERGED!` lines that `blast_formatter` does not write. A `-subject` archive reformats on its own; a `-db` archive requires the same local database to be available when `blast_formatter` runs.
+Reformatting an archive to `-outfmt 6` produces the same bytes as writing `-outfmt 6` during the search, except in `psiblast` with rounds, whose search report also holds `Search has CONVERGED!` lines that `blast_formatter` does not write. In `rpsblast`, `positive` and `ppos` count positive scores after reformatting an archive, and identities in the search's own tables, as in NCBI BLAST+. A `-subject` archive reformats on its own; a `-db` archive requires the same local database to be available when `blast_formatter` runs.
 
 ### Comparing with an earlier run byte for byte
 

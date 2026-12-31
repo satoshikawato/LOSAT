@@ -209,6 +209,23 @@ impl BlastpHsp {
             .map(PhiOccurrenceIndex)
     }
 
+    /// Replaces the engine's `num_ident` by `shown`, the reports' count
+    /// (`rps_search::traceback::formatter_identities`). The engine's stays with the HSP until
+    /// `EngineCounts::take_replaced` takes it: as `num_ident + 1` in `subject_frame`, which a
+    /// profile leaves at 0 and which nothing reads of a traced HSP on the way
+    /// ([`Self::with_phi_occurrence`]).
+    pub(crate) fn replace_num_ident(&mut self, shown: usize) {
+        self.subject_frame = i32::try_from(self.num_ident + 1).unwrap_or(0);
+        self.num_ident = shown;
+    }
+
+    /// The engine's `num_ident` that [`Self::replace_num_ident`] replaced, once.
+    pub(crate) fn take_replaced_num_ident(&mut self) -> Option<usize> {
+        usize::try_from(std::mem::replace(&mut self.subject_frame, 0))
+            .ok()
+            .and_then(|kept| kept.checked_sub(1))
+    }
+
     // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:478-478
     /// The gap columns: the alignment's columns that are neither identities nor mismatches, as
     /// the default report's mismatches are the columns of neither (`Hit::gap_letters`).

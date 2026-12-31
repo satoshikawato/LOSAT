@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use losat::api::{
     open_session, read_input_records, run, run_batches, run_collect, run_collect_written,
     run_to_file, validate, Error, HspRecord, InputRecords, Inputs, Program, Search, Session,
+    TableRow,
 };
 
 use crate::library_api::{check_columns, check_statistics, command, failure_rule, rows, COLUMNS};
@@ -931,5 +932,59 @@ fn the_subject_rows_are_the_description_table() {
         }
         assert!(!table.is_empty());
         assert_eq!(ours, table, "{}", case.context());
+    }
+}
+
+/// The rows of the subjects are one search's or another's alike: their identity is the
+/// Seq-align's, which a masked query's reports count again (`rps_counts_again`).
+#[test]
+fn a_subject_row_does_not_depend_on_the_formats() {
+    let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
+    for db in ["rps_mini", "rps_mini3v"] {
+        let case = Case::new("mask.faa", databases.name(db), &["-lcase_masking"]);
+        let (records, search) = case.read();
+        let inputs = records.database(&case.db).subject_rows(true);
+        let of = |formats: &[&str]| {
+            let outcome = run_collect(&search, inputs, formats).unwrap();
+            let rows: Vec<TableRow> = outcome
+                .queries()
+                .flat_map(|query| query.subjects())
+                .map(|subject| {
+                    *outcome
+                        .subject_row(&subject)
+                        .expect("a row of each subject")
+                })
+                .collect();
+            (outcome, rows)
+        };
+        let (outcome, expected) = of(&["8"]);
+        for formats in [&["6"][..], &["11"], &["0"], &["5"], &[COLUMNS], &["6", "8"]] {
+            assert_eq!(of(formats).1, expected, "{} {formats:?}", case.context());
+        }
+        let mut batched = Vec::new();
+        for batch in run_batches(&search, inputs).unwrap() {
+            let batch = batch.unwrap();
+            for subject in batch.queries().flat_map(|query| query.subjects()) {
+                batched.push(*batch.subject_row(&subject).unwrap());
+            }
+        }
+        assert_eq!(batched, expected, "{}", case.context());
+        // 130 identities in the Seq-align, 190 on the rows
+        // (`a_masked_query_has_the_identities_of_the_rows`).
+        let (row, hsp) = expected
+            .iter()
+            .zip(
+                outcome
+                    .queries()
+                    .flat_map(|query| query.subjects())
+                    .map(|subject| &subject.hsps[0]),
+            )
+            .find(|(_, hsp)| {
+                hsp.query_id.as_bytes() == b"tk_lc" && hsp.subject_id.as_bytes().ends_with(b"101")
+            })
+            .expect("the hit of tk_lc in CDD|101");
+        assert_eq!(hsp.num_ident, 190);
+        let percent = 130.0 * 100.0 / hsp.length as f64;
+        assert!((row.percent_identity - percent).abs() < 1e-9, "{row:?}");
     }
 }

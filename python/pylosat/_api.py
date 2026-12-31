@@ -329,10 +329,12 @@ class SubjectHits:
     whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
     them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
-    `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. psiblast's
-    table has no such columns, and its report sorts nothing (`sorthits` and `sorthsps` change no
-    order): a subject of each round has the values of that round's HSPs, and of two HSPs of one bit score
-    the row shows the first in the hit list's order. The PHI-BLAST round of a
+    `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. The tables
+    of psiblast and rpsblast have no such columns, and their reports sort nothing (`sorthits` and
+    `sorthsps` change no order): of two HSPs of one bit score the row shows the first in the hit
+    list's order, and a subject of each psiblast round has the values of that round's HSPs.
+    `percent_identity` is of the Seq-align's identities, which in rpsblast leave out the masked
+    letters of the query that `Hsp.num_ident` counts. The PHI-BLAST round of a
     `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
     its occurrence's table (`Hsp.occurrence`), also where `outfmt` 0 writes `No hits found` and no
     table because the query's first occurrence has no hits. In that round `percent_identity` is 0:

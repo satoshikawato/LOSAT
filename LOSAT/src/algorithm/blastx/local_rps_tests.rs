@@ -111,12 +111,12 @@ type Extras<'a> = (
 
 /// The call of the command line of `row` on the databases of `dir` at `threads` threads, with the
 /// formats and the sinks of `formats` in place of its own.
-fn call(
+fn call<'a>(
     dir: &Path,
     row: &Row,
     threads: &str,
-    formats: Vec<(&[u8], OutputSink<'_>)>,
-    extras: Option<Extras<'_>>,
+    formats: Vec<(&'a [u8], OutputSink<'a>)>,
+    extras: Option<Extras<'a>>,
 ) -> Result<(), String> {
     let query = engine().join(&row.query);
     let mut argv = vec!["losat", "rpstblastn", "-db", &row.db, "-query"];
@@ -139,8 +139,9 @@ fn call(
         blastdb: Some(dir.to_str().unwrap().as_bytes().to_vec()),
         ..ApplicationSettings::default()
     };
-    let mut diagnostics = Vec::new();
-    let mut outputs = ReportOutputs::alone(formats, &mut diagnostics, None);
+    // It has no bytes to leak, and lives as long as the caller's sinks.
+    let diagnostics = Box::leak(Box::new(io::sink()));
+    let mut outputs = ReportOutputs::alone(formats, diagnostics, None);
     if let Some((hits, observer)) = extras {
         outputs.hits = Some(hits);
         outputs.observer = Some(observer);

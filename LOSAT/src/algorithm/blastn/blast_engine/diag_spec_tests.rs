@@ -330,6 +330,46 @@ fn runs_of_a_bucket_count_only_past_the_cells_before_them() {
     assert_eq!(settled, [Again, Again, AgainAlike, AgainAlike, AgainAlike]);
 }
 
+/// The notes of the one bucket of `hits`, a chunk of 8,000 letters.
+fn notes_of(hits: &[Hit]) -> Vec<u32> {
+    let mut worker = DiagHashTable::new(0);
+    worker.begin_spec();
+    search(&mut worker, &[(8000, hits.to_vec())]);
+    let HandOver::Searched(found) = worker.hand_over(false) else {
+        panic!("a table without the history hands over chunks");
+    };
+    let [history] = histories(found.chunks())[..] else {
+        panic!("one bucket");
+    };
+    history.notes.to_vec()
+}
+
+/// A run after one with notes has none itself when it looks no further than the cells that the
+/// one-thread chain has for sure: only the most cells that such runs wrote are kept.
+#[test]
+fn a_run_without_a_question_keeps_no_notes() {
+    let at = |start: i32| {
+        let moved = move |h: Hit| hit(h.diag, h.s_off + start, h.end + start);
+        order_case(7).into_iter().map(moved)
+    };
+    // Its third hit may write the first cell or the second.
+    let one = notes_of(&order_case(7));
+    assert_eq!(
+        one.len(),
+        1 + 4 * 6,
+        "the word's length, the start and the hits"
+    );
+    // Again, and a run that writes five cells with no choice between them.
+    let wide = (0..5).map(|k| hit(7 + 512 * (10 + k), 6000 + k, 7000));
+    let more: Vec<Hit> = at(0).chain(at(2000)).chain(at(4000)).chain(wide).collect();
+    let notes = notes_of(&more);
+    assert_eq!(notes[..one.len()], one);
+    assert_eq!(notes[one.len()..], [5, 0, 0, RUN]);
+    let (record, settled) = against_old_cells(7, &more);
+    assert_eq!(record, (5, 2));
+    assert_eq!(settled[2..], [Settled::Passed; 3]);
+}
+
 /// A run ends past the levels of all its cells, the first one's too, which was written before the
 /// bucket had a state; the cells made before it do not count in the runs after it.
 #[test]
@@ -629,7 +669,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     let (mut passed, mut replayed, mut repaired, mut again) = (0, 0, 0, 0);
     let (mut resets, mut later_differences, mut alike) = (0, 0, 0);
-    let (mut stepped_again, mut long_replays) = (0, 0);
+    let (mut stepped_again, mut long_replays, mut short_runs) = (0, 0, 0);
     let mut worker = DiagHashTable::new(0);
     for _pass in 0..20 {
         let mut ncbi = DiagHashTable::new(0);
@@ -668,9 +708,14 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                     assert_eq!(chunks_in(searched), chunks.len(), "one record per chunk");
                     let expected = counts_of(&chunks, &got);
                     assert_eq!(searched.counts(), expected, "the worker's extensions");
-                    histories(searched.chunks())
-                        .iter()
-                        .any(|b| b.reach == u32::MAX)
+                    let buckets = histories(searched.chunks());
+                    let notes = |b: &BucketHistory| match b.notes.split_first() {
+                        Some((_, notes)) => notes.as_chunks::<4>().0.to_vec(),
+                        None => Vec::new(),
+                    };
+                    let mut runs = buckets.iter().flat_map(|b| notes(b).into_iter().skip(1));
+                    short_runs += usize::from(runs.any(|n| n[3] == RUN && n[0] > 0));
+                    buckets.iter().any(|b| b.reach == u32::MAX)
                 }
                 HandOver::Nothing | HandOver::Later | HandOver::Quiet { .. } => {
                     panic!("a sequence has hits")
@@ -704,8 +749,8 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
         }
     }
     eprintln!(
-        "passed {passed}, replayed {replayed} ({long_replays} of several chunks), repaired \
-         {repaired}, searched again {again} ({later_differences} at a later chunk, {stepped_again} stepped back), alike \
+        "passed {passed}, replayed {replayed} ({long_replays} of several chunks), runs without \
+         notes after others {short_runs}, repaired {repaired}, searched again {again} ({later_differences} at a later chunk, {stepped_again} stepped back), alike \
          {alike}, emptied {resets}"
     );
     for reached in [
@@ -713,6 +758,7 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
         replayed,
         repaired,
         long_replays,
+        short_runs,
         again,
         later_differences,
         stepped_again,

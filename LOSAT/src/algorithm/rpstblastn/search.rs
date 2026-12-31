@@ -1049,8 +1049,8 @@ fn unsearched_batch(
 /// (`mask_unsupported_letters`); `segs` the SEG intervals of each context. `-qcov_hsp_perc` reads
 /// the batch's first query's frames.
 /// `recount_identities` is false for the Seq-aligns as they are (outfmt 8, 9, 11, 12:
-/// `ReportFormat::counts_identities_again`), which show the traceback's counts on the searched letters,
-/// not the formatter's counts on the letters as read (`traceback::formatter_identities`).
+/// `ReportFormat::counts_identities_again`), which show the traceback's counts on the searched
+/// letters, not the formatter's counts on the letters as read (`traceback::formatter_identities`).
 pub(crate) fn frame_queries<'a>(
     prepared: &'a PreparedQueryBatch,
     parameters: &[ContextParameters],

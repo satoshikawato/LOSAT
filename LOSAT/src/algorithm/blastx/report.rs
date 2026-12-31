@@ -1406,7 +1406,8 @@ fn found_records(
 
 /// The hits of the HSPs that the reports of `batches` show (`has_seqalign`), in the order of the
 /// reports (the lists sorted by e-value, `sort_lists`), of the lists that the report of `options`
-/// shows (`BatchResults::hit_lists`: the formatter's cut of RPSTBLASTN's merged lists); `q_idx` is the query's index in `queries`.
+/// shows (`BatchResults::hit_lists`: the formatter's cut of RPSTBLASTN's merged lists); `q_idx` is
+/// the query's index in `queries`.
 /// Outfmt 0 writes them (`write_pairwise`), and LOSAT Web's `run_local` hands them to its caller.
 /// Under `-html` (`html_masks`) each hit's rows' masks are added to `html_masks` in the same order
 /// (`report::pairwise::HtmlRowMasks`).

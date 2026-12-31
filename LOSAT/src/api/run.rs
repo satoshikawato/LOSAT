@@ -711,9 +711,9 @@ pub(crate) fn report_counts_of(
 /// The cuts by which the output formats `numbers` (the formats of one hit list size, in the order
 /// in which their search writes them) are searched with others (`BlastpApp::search_cuts`:
 /// psiblast's, rpsblast's and rpstblastn's lists; the other programs' are not cut), the archive's
-/// join decided by the options of `command` (`BlastpArgs::archive_joins`; options that do not convert keep the
-/// archive's own search, which then fails as the formats' searches do) where it may join
-/// (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
+/// join decided by the options of `command` (`BlastpArgs::archive_joins`; options that do not
+/// convert keep the archive's own search, which then fails as the formats' searches do) where it
+/// may join (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
 fn cuts_of(
     command: &Commands,
     numbers: &[i32],
@@ -746,8 +746,8 @@ fn cuts_of(
 /// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise formats (0
 /// to 4) and the tabular ones, and on how the format's formatter cuts the hit lists (`cuts_of`):
 /// psiblast's XML, XML2 and JSON cut each round's results before its PSSM (so its rounds can
-/// differ from the other formats'), and the archive and organism report of psiblast, rpsblast and rpstblastn keep
-/// the uncut lists; an archive after a format that cuts a copy of the lists after the round's PSSM
+/// differ from the other formats'), and the archive and organism report of psiblast, rpsblast and
+/// rpstblastn keep the uncut lists; an archive after a format that cuts a copy of the lists after the round's PSSM
 /// shares that format's search, which keeps the uncut lists for it, where the options allow it
 /// (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`). Each format's hit list size is the one that its
 /// run alone takes (`report_counts_of`): an imported strategy's `HitlistSize` above 500 stays that

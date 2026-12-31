@@ -1,6 +1,6 @@
 //! The library's searches of a profile database (`Inputs::database` of `Program::Rpsblast` and
-//! `Program::Rpstblastn`) against the `losat` binary of the same build: reports, diagnostics, errors, HSP records,
-//! statistics, batches, threads. The databases are the `.gz` files of `tests/db_search/rps`,
+//! `Program::Rpstblastn`) against the `losat` binary of the same build: reports, diagnostics,
+//! errors, HSP records, statistics, batches, threads. The databases are the `.gz` files of `tests/db_search/rps`,
 //! inflated into a directory of each test. NCBI's own bytes of these programs, through the
 //! library, are `tests/db_search_fixtures.py check --library`.
 

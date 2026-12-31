@@ -6484,9 +6484,9 @@ Scheduling (each value computed by one thread with the original function; order 
   stage is ordered strip by strip: a partition's keys ascend (it folds the strips in order and a strip's seeds of the partition in their scan order, the
   counting sort of the strip being stable; one hit per seed at most) and a key is (strip, position in the strip's scan
   order), so the hits of strip i are one run per partition after those of the strips before i; each strip's runs are
-  gathered and its few hits sorted (`hits_of_strips`). The strips are cut into ranges of about equal hits
-  (`range_bounds`, from a sample of the keys): `MERGE_RANGES_PER_THREAD` (2) per thread of the pool, or one per
-  `MERGE_BACK` (4,096) hits where that is more. One job per thread of the pool takes them in order (`rayon::scope`), and
+  gathered and its few hits sorted (`hits_of_strips`). The strips are cut into ranges of equal strip
+  counts, `MERGE_RANGES_PER_THREAD` (2) per thread of the pool or one per `MERGE_BACK` (4,096) hits where that is more,
+  and a range with more than twice the mean hits is cut again (`range_bounds`). One job per thread of the pool takes them in order (`rayon::scope`), and
   the pages of the partitions' lists go back when every range before a point has ended (`RangesRead`, only where the
   lists are mapped, LOSAT_X_BNMAPPED); a range starts each partition's cursor at its
   first key of the range (binary search) and writes its hits into its own slice of the list's spare capacity, after the

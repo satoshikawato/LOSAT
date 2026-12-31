@@ -146,9 +146,9 @@ fn merge_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_PAIRPARMERGE"))
 }
 
-/// No NCBI counterpart (scheduling only, LOSAT_X_PAIRPARMERGE): the least number of ranges of strips
-/// per thread of the pool in `hits_by_strips` (more ranges than threads, so that a range with many
-/// hits does not hold the others back); a stage of many hits has more, one per `MERGE_BACK` hits.
+/// No NCBI counterpart (scheduling only, LOSAT_X_PAIRPARMERGE): the ranges of strips per thread of
+/// the pool that `hits_by_strips` asks for (more ranges than threads, so that a range with many hits
+/// does not hold the others back); a stage of many hits asks for more, one per `MERGE_BACK` hits.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1968,7 +1968,7 @@ fn hits_by_strips_here(
 }
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): `hits_by_strips` on the current pool with the
-/// strips cut into about `ranges` ranges of equal hits (`range_bounds`). A range starts
+/// strips cut into about `ranges` ranges (`range_bounds`). A range starts
 /// each partition's cursor at its first key of the range's first strip (binary search) and
 /// writes its hits into its own slice of the spare capacity of `hits`. A job per thread takes the
 /// ranges in order, and the pages of the partitions' lists go back when every range before a point
@@ -1984,19 +1984,9 @@ fn hits_by_strips_on_pool(
     strips: usize,
     ranges: usize,
 ) {
-    let bounds = range_bounds(lists, strips, ranges);
-    let ranges = bounds.len() - 1;
     // per range boundary, each partition's first hit at or after it, and the hits before it
-    let starts: Vec<Vec<usize>> = bounds
-        .iter()
-        .map(|&b| {
-            let key = (b as u64) << 32;
-            lists
-                .iter()
-                .map(|list| list.all_keys().partition_point(|&k| k < key))
-                .collect()
-        })
-        .collect();
+    let (bounds, starts) = range_bounds(lists, strips, ranges);
+    let ranges = bounds.len() - 1;
     let before: Vec<usize> = starts.iter().map(|c| c.iter().sum()).collect();
     let total = before[ranges];
     // every key is of one of the stage's strips
@@ -2059,37 +2049,49 @@ fn hits_by_strips_on_pool(
 }
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the first strips of the ranges of
-/// `hits_by_strips_on_pool`, ascending, and `strips` after them: at most `ranges` ranges of about
-/// equal hits, cut at the quantiles of a sample of the lists' keys (every n-th of each list,
-/// `RANGE_SAMPLES` per range). With equal strips, a stage with a repeat had a range of many times the
-/// hits of the others, behind which the ranges that ended waited to give their pages back.
+/// `hits_by_strips_on_pool`, ascending, and `strips` after them, each with every partition's first hit
+/// at or after it. The strips are cut into `ranges` ranges of equal strip counts (at most one per
+/// strip), and a range with more than twice the mean hits of `ranges` ranges is cut again in the same
+/// way, down to one strip: a repeat gives a few strips most of a stage's hits, and the ranges that
+/// end after such a range wait for it to give their pages back (`RangesRead`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn range_bounds(lists: &[PartHits], strips: usize, ranges: usize) -> Vec<usize> {
-    const RANGE_SAMPLES: usize = 8;
-    let ranges = ranges.max(1);
+fn range_bounds(lists: &[PartHits], strips: usize, ranges: usize) -> (Vec<usize>, Vec<Vec<usize>>) {
+    let first_hits = |strip: usize| -> Vec<usize> {
+        let key = (strip as u64) << 32;
+        lists
+            .iter()
+            .map(|list| list.all_keys().partition_point(|&k| k < key))
+            .collect()
+    };
+    let ranges = ranges.clamp(1, strips.max(1));
     let total: usize = lists.iter().map(|list| list.n).sum();
-    let every = (total / (ranges * RANGE_SAMPLES)).max(1);
-    let mut sample: Vec<usize> = lists
-        .iter()
-        .flat_map(|list| list.all_keys().iter().skip(every / 2).step_by(every))
-        .map(|&key| (key >> 32) as usize)
+    let most = 2 * total.div_ceil(ranges);
+    let (mut bounds, mut starts) = (vec![0], vec![first_hits(0)]);
+    // (the ends of the ranges to come, the next one last)
+    let mut ends: Vec<(usize, Vec<usize>)> = (1..=ranges)
+        .rev()
+        .map(|r| r * strips / ranges)
+        .map(|end| (end, first_hits(end)))
         .collect();
-    sample.sort_unstable();
-    let mut bounds = vec![0];
-    for r in 1..ranges {
-        // (a strip whose sample passes a quantile ends its range)
-        match sample.get(r * sample.len() / ranges) {
-            Some(&strip) if strip > bounds[bounds.len() - 1] && strip < strips => {
-                bounds.push(strip)
-            }
-            _ => {}
+    while let Some((end, end_hits)) = ends.pop() {
+        let (from, from_hits) = (bounds[bounds.len() - 1], &starts[starts.len() - 1]);
+        let hits = end_hits.iter().sum::<usize>() - from_hits.iter().sum::<usize>();
+        if hits <= most || end - from <= 1 {
+            bounds.push(end);
+            starts.push(end_hits);
+            continue;
+        }
+        let (width, pieces) = (end - from, (2 * hits).div_ceil(most).min(end - from));
+        ends.push((end, end_hits));
+        for piece in (1..pieces).rev() {
+            let end = from + piece * width / pieces;
+            ends.push((end, first_hits(end)));
         }
     }
-    bounds.push(strips);
-    bounds
+    (bounds, starts)
 }
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): which ranges of `hits_by_strips_on_pool` have ended,

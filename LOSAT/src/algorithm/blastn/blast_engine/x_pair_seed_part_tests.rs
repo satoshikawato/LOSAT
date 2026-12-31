@@ -277,7 +277,7 @@ fn the_merge_gives_the_partitions_pages_back_as_it_reads_them() {
 
 // No NCBI counterpart (LOSAT_X_PAIRPARMERGE, LOSAT_X_BNMAPPED): the pages that hold the hits of two
 // ranges go back too, on a pool and on one thread: 16 partitions of 20,000 hits in mapped lists, cut into
-// 200 ranges, so that a range has 100 hits of a partition, less than a page of 4 KiB. After the
+// 200 ranges of a strip each, so that a range has 100 hits of a partition, less than a page of 4 KiB. After the
 // merge no page of the lists is held but for the 64 KiB at both ends of each, which the test leaves
 // out (a list's first and last pages may stay). On the pool, ranges that gave back only the pages
 // whole inside them left all of these.
@@ -339,44 +339,56 @@ fn the_pages_between_two_ranges_of_the_merge_go_back() {
     assert_eq!(held(&lists), 0, "on one thread");
 }
 
-// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge on the pool have about equal hits
-// also where the strips do not (`range_bounds`): 4 partitions of 25,000 hits, half of them in the 10
-// strips from 200 on of 1,000, 50 ranges: none has more than the hits of one of those strips and twice
-// the mean. Ranges of equal strips had one of half the hits. The bounds ascend from 0 to the strips,
-// also for more ranges than strips and for no list.
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge on the pool (`range_bounds`).
+// Where the strips have equal hits the ranges have as many strips each (32 partitions of 3,125 hits, 2,048 strips, 64
+// ranges). Where half of the hits of 4 partitions of 25,000 lie in 10 strips of 1,000, no range of 50
+// has more than twice the mean or, if that is more, one strip's hits (ranges of equal strips had one of half the
+// hits). The bounds ascend from 0 to the strips, each with the lists' first hits at or after it, also
+// for more ranges than strips, for lists without hits and for no list.
 #[test]
-fn the_ranges_of_the_merge_have_equal_hits() {
-    let (parts, n, strips, ranges) = (4usize, 25_000usize, 1_000usize, 50usize);
-    let strip_of = |j: usize| {
-        if j < n / 4 {
-            j * 200 / (n / 4)
-        } else if j < 3 * n / 4 {
-            200 + (j - n / 4) * 10 / (n / 2)
-        } else {
-            210 + (j - 3 * n / 4) * 790 / (n / 4)
-        }
-    };
-    let list = || {
-        let keys: Vec<u64> = (0..n)
-            .map(|j| ((strip_of(j) as u64) << 32) | j as u64)
+fn the_ranges_of_the_merge_have_about_equal_hits() {
+    let check = |of_list: &[usize], parts: usize, strips: usize, ranges: usize| -> Vec<usize> {
+        let lists: Vec<PartHits> = (0..parts)
+            .map(|_| {
+                let keys = of_list
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &strip)| ((strip as u64) << 32) | j as u64);
+                PartHits::of((0..of_list.len()).map(hit_of).collect(), keys.collect())
+            })
             .collect();
-        PartHits::of((0..n).map(hit_of).collect(), keys)
+        let (bounds, starts) = range_bounds(&lists, strips, ranges);
+        assert_eq!((bounds[0], bounds[bounds.len() - 1]), (0, strips));
+        assert!(bounds.windows(2).all(|w| w[0] < w[1]), "the bounds ascend");
+        let before = |bound: usize| of_list.iter().filter(|&&strip| strip < bound).count();
+        for (&bound, first) in bounds.iter().zip(&starts) {
+            assert_eq!(first, &vec![before(bound); parts], "strip {bound}");
+        }
+        assert_eq!(starts.len(), bounds.len());
+        bounds
+            .windows(2)
+            .map(|w| parts * (before(w[1]) - before(w[0])))
+            .collect()
     };
-    let lists: Vec<PartHits> = (0..parts).map(|_| list()).collect();
-    let bounds = range_bounds(&lists, strips, ranges);
-    assert!(bounds.windows(2).all(|w| w[0] < w[1]));
-    assert!(bounds.len() <= ranges + 1 && bounds.len() > ranges / 2);
-    assert_eq!((bounds[0], bounds[bounds.len() - 1]), (0, strips));
-    let mut most = 0;
-    for w in bounds.windows(2) {
-        let hits = (0..n).filter(|&j| (w[0]..w[1]).contains(&strip_of(j)));
-        most = most.max(parts * hits.count());
-    }
-    let (mean, strip) = (parts * n / ranges, parts * n / 20);
-    assert!(most <= strip + 2 * mean, "{most} hits in a range");
-    assert_eq!(range_bounds(&[], strips, ranges), [0, strips]);
-    let few = range_bounds(&lists, 3, 1_000);
-    assert!(few.windows(2).all(|w| w[0] < w[1]) && few[few.len() - 1] == 3);
+    let even: Vec<usize> = (0..3_125).map(|j| j * 2_048 / 3_125).collect();
+    let hits = check(&even, 32, 2_048, 64);
+    assert_eq!(hits.len(), 64);
+    assert!(hits.iter().all(|&n| n.abs_diff(100_000 / 64) <= 32));
+    let skewed: Vec<usize> = (0..25_000)
+        .map(|j| match j {
+            0..6_250 => j * 200 / 6_250,
+            6_250..18_750 => 200 + (j - 6_250) * 10 / 12_500,
+            _ => 210 + (j - 18_750) * 790 / 6_250,
+        })
+        .collect();
+    let hits = check(&skewed, 4, 1_000, 50);
+    let (mean, strip) = (100_000 / 50, 50_000 / 10);
+    let most = *hits.iter().max().unwrap();
+    assert!(most <= strip.max(2 * mean), "{most} hits in a range");
+    assert!(hits.len() <= 100, "{} ranges", hits.len());
+    check(&skewed, 4, 1_000, 5_000);
+    check(&[], 3, 1_000, 50);
+    check(&[], 0, 7, 50);
 }
 
 // No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge whose pages go back

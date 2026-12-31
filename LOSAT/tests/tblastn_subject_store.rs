@@ -18,58 +18,30 @@
 //! without letters (its warning comes from the length the store keeps). The queries are proteins
 //! of `tests/fasta/PemoMJNVA.faa`: ten of them (one query batch), or all 115 (four batches).
 
-mod run_local_support;
-
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
 
+use crate::support::run_local::Files;
+use crate::support::{fasta, losat, records, scratch, write_fasta, LosatCommand, Run, TempPath};
 use losat::api::Program;
 
 const PIECE: usize = 6_000;
 
-/// The records of a FASTA file as (title line, letters).
-fn records(path: &Path) -> Vec<(String, String)> {
-    let text = std::fs::read_to_string(path).expect("fixture");
-    let mut out: Vec<(String, String)> = Vec::new();
-    for line in text.lines() {
-        match line.strip_prefix('>') {
-            Some(title) => out.push((title.to_string(), String::new())),
-            None => out
-                .last_mut()
-                .expect("title line first")
-                .1
-                .push_str(line.trim()),
-        }
-    }
-    out
+/// The files of one test, in a directory of its own: ten proteins, all proteins, the subjects
+/// (and, next to them, the four pieces alone).
+struct Inputs {
+    ten: PathBuf,
+    all: PathBuf,
+    subjects: PathBuf,
+    _dir: TempPath,
 }
 
-/// The files of the tests, written once: ten proteins, all proteins, the subjects.
-fn inputs() -> &'static (PathBuf, PathBuf, PathBuf) {
-    static FILES: OnceLock<(PathBuf, PathBuf, PathBuf)> = OnceLock::new();
-    FILES.get_or_init(|| {
-        let fasta = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta");
-        // One directory per process: nextest runs each test in a process of its own, and a
-        // process that wrote these files again while another one's search read them cut its input.
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join("tblastn_subject_store")
-            .join(std::process::id().to_string());
-        std::fs::create_dir_all(&dir).expect("work directory");
-        let proteins = records(&fasta.join("PemoMJNVA.faa"));
-        let mut ten = String::new();
-        let mut all = String::new();
-        for (index, (title, letters)) in proteins.iter().enumerate() {
-            let record = format!(">{title}\n{letters}\n");
-            if index < 10 {
-                ten.push_str(&record);
-            }
-            all.push_str(&record);
-        }
-        let genome = records(&fasta.join("MelaMJNV.fasta"))[0]
-            .1
-            .clone()
-            .into_bytes();
+impl Inputs {
+    fn new() -> Self {
+        let dir = scratch("tblastn-subject-store");
+        let proteins = records(&fasta("PemoMJNVA.faa"));
+        let ten = write_fasta(dir.join("ten.faa"), &proteins[..10], usize::MAX);
+        let all = write_fasta(dir.join("all.faa"), &proteins, usize::MAX);
+        let genome = records(&fasta("MelaMJNV.fasta")).swap_remove(0).1;
         assert!(genome.len() >= 4 * 60_000 + PIECE, "genome too short");
         let piece = |index: usize| genome[index * 60_000..index * 60_000 + PIECE].to_vec();
         let lowercase = |letters: &mut [u8], from: usize, to: usize| {
@@ -111,17 +83,16 @@ fn inputs() -> &'static (PathBuf, PathBuf, PathBuf) {
             }
             subjects.push_str(&record);
         }
-        let files = (
-            dir.join("ten.faa"),
-            dir.join("all.faa"),
-            dir.join("subjects.fna"),
-        );
-        std::fs::write(&files.0, ten).expect("query file");
-        std::fs::write(&files.1, all).expect("query file");
-        std::fs::write(&files.2, subjects).expect("subject file");
-        std::fs::write(long_subjects(&files.2), long).expect("subject file");
-        files
-    })
+        let subject_file = dir.join("subjects.fna");
+        std::fs::write(&subject_file, subjects).expect("subject file");
+        std::fs::write(long_subjects(&subject_file), long).expect("subject file");
+        Self {
+            ten,
+            all,
+            subjects: subject_file,
+            _dir: dir,
+        }
+    }
 }
 
 /// The subject file of the four pieces alone (a subject range must lie in every subject).
@@ -129,23 +100,21 @@ fn long_subjects(subjects: &Path) -> PathBuf {
     subjects.with_file_name("long.fna")
 }
 
-/// One TBLASTN run (report on standard output) with `options` and with `variables` and
-/// `LOSAT_X_STATS` as its only `LOSAT_*` variables, except `LOSAT_BLASTX_WORKER_LOG`: a build
-/// with the worker probe (`--all-features`) writes to that file as soon as a pool starts, so
-/// the caller's value is kept, or a file of the tests is named. Returns the report, the standard
-/// error without the `[X_STATS]` lines, and the `[X_STATS] TBNSTORE` line.
+/// One TBLASTN run (report on standard output) with `options`, `variables` and `LOSAT_X_STATS`.
+/// Returns the report, the standard error without the `[X_STATS]` lines, and the
+/// `[X_STATS] TBNSTORE` line.
 fn tblastn(
     query: &Path,
     subjects: &Path,
     options: &[&str],
     variables: &[(&str, &str)],
 ) -> (Vec<u8>, String, String) {
-    let output = run(query, subjects, options, variables);
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{options:?} {variables:?}: {stderr}"
-    );
+    let Run {
+        code,
+        stdout,
+        stderr,
+    } = run(query, subjects, options, variables);
+    assert_eq!(code, Some(0), "{options:?} {variables:?}: {stderr}");
     let messages: String = stderr
         .lines()
         .filter(|line| !line.starts_with("[X_STATS]"))
@@ -156,38 +125,19 @@ fn tblastn(
         .filter(|line| line.starts_with("[X_STATS] TBNSTORE"))
         .collect();
     assert_eq!(stats.len(), 1, "one TBNSTORE line:\n{stderr}");
-    (output.stdout, messages, stats[0].to_string())
+    (stdout, messages, stats[0].to_string())
 }
 
 /// The process of one TBLASTN run (see `tblastn`).
-fn run(
-    query: &Path,
-    subjects: &Path,
-    options: &[&str],
-    variables: &[(&str, &str)],
-) -> std::process::Output {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os(WORKER_LOG).is_none() {
-        command.env(WORKER_LOG, query.with_file_name("worker.log"));
-    }
-    command
+fn run(query: &Path, subjects: &Path, options: &[&str], variables: &[(&str, &str)]) -> Run {
+    losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subjects)
+        .query(query)
+        .subject(subjects)
         .args(options)
         .env("LOSAT_X_STATS", "1")
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT")
+        .vars(variables)
+        .run()
 }
 
 /// One `run_local` search (LOSAT Web's and the library's entry, which `losat::api` calls) in this
@@ -195,8 +145,8 @@ fn run(
 /// `-outfmt <n>` first. Returns the report and the messages.
 fn run_local(query: &Path, subjects: &Path, options: &[&str]) -> (Vec<u8>, String) {
     assert_eq!(options[0], "-outfmt", "{options:?}");
-    let mut run = run_local_support::Files::new(Program::Tblastn, query, subjects)
-        .collect(&[options[1]], &options[2..]);
+    let mut run =
+        Files::new(Program::Tblastn, query, subjects).collect(&[options[1]], &options[2..]);
     (
         run.reports.remove(0).bytes,
         String::from_utf8_lossy(&run.diagnostics).into_owned(),
@@ -232,7 +182,8 @@ const NO_STORE: (&str, &str) = ("LOSAT_X_TBNSTORE", "0");
 // reads the case; the traceback of composition mode 0 reads windows); with it off none.
 #[test]
 fn the_report_and_the_messages_are_the_same_with_the_subjects_held_packed() {
-    let (ten, all, subjects) = inputs();
+    let files = Inputs::new();
+    let (ten, all, subjects) = (&files.ten, &files.all, &files.subjects);
     let searches: [(&Path, &[&str]); 8] = [
         (ten, &["-outfmt", "6", "-num_threads", "1"]),
         (ten, &["-outfmt", "6", "-num_threads", "3"]),
@@ -330,7 +281,8 @@ fn the_report_and_the_messages_are_the_same_with_the_subjects_held_packed() {
 // starts past the ends (the error, its exit code and the messages before it).
 #[test]
 fn a_subject_range_is_cut_and_held_packed() {
-    let (ten, _, subjects) = inputs();
+    let files = Inputs::new();
+    let (ten, subjects) = (&files.ten, &files.subjects);
     let long = long_subjects(subjects);
     for ranged in [
         &["-outfmt", "6", "-subject_loc", "100-5000"][..],
@@ -369,7 +321,7 @@ fn a_subject_range_is_cut_and_held_packed() {
     // without letters, whose warning the pairwise report writes
     let shortest = records(&long)
         .iter()
-        .map(|(_, letters)| letters.bytes().filter(|&letter| letter != b'-').count())
+        .map(|(_, letters)| letters.iter().filter(|&&letter| letter != b'-').count())
         .min()
         .expect("pieces");
     let empty = format!("{}-6000", shortest + 1);
@@ -388,8 +340,8 @@ fn a_subject_range_is_cut_and_held_packed() {
     let past_end = ["-outfmt", "6", "-subject_loc", "6001-7000"];
     let expected = run(ten, &long, &past_end, &[NO_STORE]);
     let output = run(ten, &long, &past_end, &[]);
-    assert!(!expected.status.success());
-    assert_eq!(output.status.code(), expected.status.code());
+    assert_ne!(expected.code, Some(0));
+    assert_eq!(output.code, expected.code);
     assert_eq!(output.stdout, expected.stdout);
     assert_eq!(output.stderr, expected.stderr);
 }
@@ -406,7 +358,8 @@ fn a_subject_range_is_cut_and_held_packed() {
 // the letters are packed.
 #[test]
 fn run_local_packs_the_callers_letters_for_the_plans_and_reports_as_the_letters() {
-    let (ten, _, subjects) = inputs();
+    let files = Inputs::new();
+    let (ten, subjects) = (&files.ten, &files.subjects);
     let long = long_subjects(subjects);
     let cases: [(&Path, &[&str]); 5] = [
         (subjects, &["-outfmt", "6"]),

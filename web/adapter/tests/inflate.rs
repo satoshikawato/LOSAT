@@ -228,13 +228,6 @@ fn intact_files_inflate_as_the_reader_reads_them() {
             Ok(&small)
         );
     }
-    // A bzip2 stream cut short inside its third block (level 6: blocks of 600,000 bytes before
-    // their run-length coding) gives the bytes of the two blocks before it, as makeblastdb reads
-    // it (the engine's `bzip2_files_cut_short_give_what_makeblastdb_reads`).
-    let packed = bzip2(&big);
-    let cut = &packed[..packed.len() / 2];
-    let given = alike(Compression::Bzip2, "cut.fa.bz2", "cut.fa", cut).unwrap();
-    assert_eq!(given, &big[..1_191_408]);
     let cli = zstd_cli_frame();
     let text = alike(
         Compression::Zstd,
@@ -297,6 +290,23 @@ fn damaged_files_fail_with_the_command_line_sentence() {
             alike(compression, name, plain, bytes),
             Err(sentence),
             "{name}"
+        );
+    }
+    // Cut short in their data: a bzip2 stream of several blocks, a zstd frame after a whole one.
+    let big = bzip2(&fasta(40, 60_000));
+    let frame = zstd_cli_frame();
+    let frames = [&frame[..], &frame[..frame.len() / 2]].concat();
+    for (compression, name, bytes) in [
+        (Compression::Bzip2, "cut.fa.bz2", &big[..big.len() / 2]),
+        (Compression::Zstd, "cut.fa.zst", &frames[..]),
+    ] {
+        let (suffix, format) = (compression.suffix(), compression.format());
+        assert_eq!(
+            alike(compression, name, "cut.fa", bytes),
+            Err(format!(
+                "'{name}' is named {suffix} but ends too early: its {format} data is cut short; \
+                 get the file again, or compress it again"
+            ))
         );
     }
 }

@@ -1,0 +1,79 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: pig_abs
+           3 sequences; 89 total letters
+
+
+
+Query= q1 t
+
+Length=89
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BBB:bb unnamed protein product                                        72.8    3e-24
+PIG:abc Unknown                                                       65.1    3e-21
+AAB00011.1 unnamed protein product                                    58.9    8e-19
+
+
+>BBB:bb unnamed protein product
+Length=35
+
+ Score = 72.8 bits (177),  Expect = 3e-24, Method: Compositional matrix adjust.
+ Identities = 35/35 (100%), Positives = 35/35 (100%), Gaps = 0/35 (0%)
+
+Query  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP  35
+           MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP
+Sbjct  1   MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP  35
+
+
+>AAB00011.1 unnamed protein product
+ PIG:abc unnamed protein product
+Length=28
+
+ Score = 65.1 bits (157),  Expect = 3e-21, Method: Compositional matrix adjust.
+ Identities = 28/28 (100%), Positives = 28/28 (100%), Gaps = 0/28 (0%)
+
+Query  36  KTPAIRLLDKAKIPYELHWCNMFPYQRS  63
+           KTPAIRLLDKAKIPYELHWCNMFPYQRS
+Sbjct  1   KTPAIRLLDKAKIPYELHWCNMFPYQRS  28
+
+
+
+Lambda      K        H
+   0.321    0.133    0.403 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 5265
+
+
+  Database: pig_abs
+    Posted date:  Dec 27, 2026  10:44 AM
+  Number of letters in database: 89
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

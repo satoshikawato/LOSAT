@@ -34,8 +34,15 @@ use crate::utils::format_guess::FormatGuess;
 /// and all other formats are disabled, so the answer is `TestFormatFasta` on the test buffer (false when there is none).
 /// A read error counts as end of data.
 pub fn appears_fasta<R: Read>(input: R) -> bool {
+    guess_fasta(input).0
+}
+
+/// The answer of `appears_fasta`, the bytes it read, and `input` after them.
+pub(super) fn guess_fasta<R: Read>(input: R) -> (bool, Vec<u8>, R) {
     let mut guess = FormatGuess::new(input);
-    guess.ensure_test_buffer() && guess.test_format_fasta().unwrap_or(false)
+    let fasta = guess.ensure_test_buffer() && guess.test_format_fasta().unwrap_or(false);
+    let (bytes, input) = guess.into_parts();
+    (fasta, bytes, input)
 }
 
 #[cfg(test)]

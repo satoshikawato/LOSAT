@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "j",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "j",
+  "number-of-letters": 460,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-27T10:45:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50128,
+  "bytes-to-cache": 559,
+  "files": [
+    "j.pdb",
+    "j.phr",
+    "j.pin",
+    "j.pnd",
+    "j.pni",
+    "j.pog",
+    "j.pos",
+    "j.pot",
+    "j.psq",
+    "j.ptf",
+    "j.pto"
+  ]
+}

@@ -1,0 +1,83 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nsort_ab (two databases, parsed Seq-ids)
+           4 sequences; 3,690 total letters
+
+
+
+Query= psq1 query one
+
+Length=320
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+JHS00002.1 two-piece record two                                       216      353    61%    2e-72  82%       
+JHS00003.1 other record three                                         253      269    84%    1e-87  54%       
+JHS00001.1 copied record one                                          216      465    40%    2e-72  82%       
+
+
+
+Query_1     14   MYGSIDC-QEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTAS  72
+JHS00002.1  757  .WIVVQ.M..Q....WG..........E......WF........................  936
+JHS00002.1  788                                          .S.IH...I             762
+JHS00003.1  7                        ..G...DPF..A...DY...R.V..S..CQE..F.E....  126
+JHS00003.1  404                                   E..S.K.TSLS..                366
+
+Query_1     73   ARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWF  132
+JHS00002.1  937  ......                                                        954
+JHS00003.1  127  V.K.MM..QK...N..A.......A..T.PSAC...FD.M...EM.SW..E.C..NWA..  306
+
+Query_1     133  HVRIGHMTHVWFWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDC  192
+JHS00002.1  1                      ........................................K.  126
+JHS00002.1  163             M..KML.LRPWM..QQSSKPQLTTKIN.C.-L.YK------.ML..Q..  288
+JHS00003.1  307  A.T.Y..QET..D..HL.E.QADS.VT.W..I.R..N.I...WDG..YG.V.SSYH.IA.  486
+JHS00001.1  1                      ........................................K.  126
+JHS00001.1  1                      ........................................K.  126
+JHS00001.1  163             M..KML.LRPWM..QQSSKPQLTTKIN.C.-L.YK------.ML..Q..  288
+JHS00001.1  163             M..KML.LRPWM..QQSSKPQLTTKIN.C.-L.YK------.ML..Q..  288
+
+Query_1     193  LNKSNSFTSPRSMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYC  252
+JHS00002.1  127  ..R.....M.....N.......W...............N..........PL........L  306
+JHS00002.1  289  MRNA                                                          300
+JHS00003.1  487  ...A.KDWWDG.....LM..V..P.F.V.......CR.C.N.ER.MQ.....SYFY..HL  666
+JHS00001.1  127  ..R.....M.....N.......W...............N..........PL........L  306
+JHS00001.1  127  ..R.....M.....N.......W...............N..........PL........L  306
+JHS00001.1  289  MRNA                                                          300
+JHS00001.1  289  MRNA                                                          300
+
+Query_1     253  IVQMANHH-------IVVNWLTISDLIDYMWGVMQYEVNIWWVMDKSVGKYRCES  300
+JHS00002.1  307  H.......GDYCPER..F.YY.NGL..                              387
+JHS00003.1  667  ..SPYC..-------.NT.V.E.Y..VC..FL..RR.L.C....P.AC..I..R.  810
+JHS00001.1  307  H.......GDYCPER..F.YY.NGL..                              387
+JHS00001.1  307  H.......GDYCPER..F.YY.NGL..                              387
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 306206
+
+
+  Database: nsort_ab (two databases, parsed Seq-ids)
+    Posted date:  Dec 22, 2026  7:15 AM
+  Number of letters in database: 3,690
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

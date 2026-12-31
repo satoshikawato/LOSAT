@@ -30,6 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ncbi_windows_paths::{
     alias_list_path_on_windows, blastdbcmd_bytes_on_platform, canonical,
+    mapped_file_paths_on_platform,
 };
 
 fn run_dir() -> PathBuf {
@@ -93,7 +94,8 @@ fn frozen(name: &str) -> Vec<u8> {
 }
 
 /// `text` with `{R}` and `{T}` placed, in LOSAT's words (NCBI's bytes through `losat::wording`,
-/// AGENTS.md rule 8).
+/// AGENTS.md rule 8), the path of a mapped file that is missing as on the platform of the run
+/// (`mapped_file_paths_on_platform`).
 fn placed(text: &[u8]) -> Vec<u8> {
     let root = run_dir();
     let tests = root.parent().unwrap().to_str().unwrap().as_bytes().to_vec();
@@ -109,7 +111,7 @@ fn placed(text: &[u8]) -> Vec<u8> {
         rest = &rest[at + 3..];
     }
     placed.extend_from_slice(rest);
-    losat::wording::losat_output_bytes(&placed).into_owned()
+    mapped_file_paths_on_platform(losat::wording::losat_output_bytes(&placed).into_owned())
 }
 
 /// The cases whose messages quote the path of an alias file's list key: the ids, the directory

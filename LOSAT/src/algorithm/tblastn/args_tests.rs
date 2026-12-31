@@ -294,13 +294,11 @@ fn ncbi_checks_and_losat_limits_are_explicit() {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:606-620: the matrix's suggested threshold replaces tblastn's 13
     // only, not the compressed table's 19.3, 21 or 20.25 (nor tblastn-fast's 20); the
     // window is the matrix's (BLOSUM45's 60).
-    let settings = search_settings(
-        &parse(&["-matrix", "BLOSUM45", "-word_size", "6"])
-            .unwrap()
-            .resolve()
-            .unwrap(),
-    )
-    .unwrap();
+    let resolved = parse(&["-matrix", "BLOSUM45", "-word_size", "6"])
+        .unwrap()
+        .resolve()
+        .unwrap();
+    let settings = search_settings(&resolved).unwrap();
     assert_eq!(
         (
             settings.scoring.word_size,
@@ -318,13 +316,11 @@ fn ncbi_checks_and_losat_limits_are_explicit() {
         ("T", BlastCompoAdjustMode::CompositionMatrixAdjust),
         ("3", BlastCompoAdjustMode::ForceFullMatrixAdjust),
     ] {
-        let settings = search_settings(
-            &parse(&["-comp_based_stats", value])
-                .unwrap()
-                .resolve()
-                .unwrap(),
-        )
-        .unwrap();
+        let resolved = parse(&["-comp_based_stats", value])
+            .unwrap()
+            .resolve()
+            .unwrap();
+        let settings = search_settings(&resolved).unwrap();
         assert_eq!(settings.compo_adjust_mode, mode, "{value}");
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:143-155: IDENTITY is searched in mode 0 with a warning (for the
@@ -336,7 +332,8 @@ fn ncbi_checks_and_losat_limits_are_explicit() {
         (&["-matrix", "IDENTITY", "-comp_based_stats", "0"], false),
         (&["-matrix", "BLOSUM62"], false),
     ] {
-        let settings = search_settings(&parse(extra).unwrap().resolve().unwrap()).unwrap();
+        let resolved = parse(extra).unwrap().resolve().unwrap();
+        let settings = search_settings(&resolved).unwrap();
         assert_eq!(
             (
                 settings.identity_cbs_reset,
@@ -379,8 +376,8 @@ fn ncbi_checks_and_losat_limits_are_explicit() {
     ] {
         check_options(&parse(extra).unwrap()).unwrap();
     }
-    let settings =
-        search_settings(&parse(&["-word_size", "7"]).unwrap().resolve().unwrap()).unwrap();
+    let resolved = parse(&["-word_size", "7"]).unwrap().resolve().unwrap();
+    let settings = search_settings(&resolved).unwrap();
     assert_eq!(
         (settings.scoring.word_size, settings.scoring.threshold),
         (7, 20.25)
@@ -637,12 +634,12 @@ fn the_x_drops_reach_the_search_or_ncbis_errors() {
 
 // NCBI BLAST+ 2.17.0 with `-ungapped -comp_based_stats 0` (line O4c): a `-matrix` name that
 // NCBI's tables do not have reaches the setup of the first batch, which fails with NCBI's
-// engine error (`SetupEngineError::unknown_matrix`); one that the matrix loader reads as
-// IDENTITY without a table aborts there, which LOSAT refuses; a gapped search refuses both
-// with NCBI's options error first.
+// engine error; one that the matrix loader reads as IDENTITY without a table is refused there where
+// the batch has a valid context (`common::unknown_matrix::batch_error`), not at the options; a
+// gapped search refuses both with NCBI's options error first.
 #[test]
 fn an_ungapped_search_keeps_a_matrix_of_no_table_for_its_setup() {
-    use crate::algorithm::tblastx::args::TblastxMatrix;
+    use crate::algorithm::common::unknown_matrix::UngappedMatrix;
     let ungapped = |matrix: &str| {
         parse(&["-ungapped", "-comp_based_stats", "0", "-matrix", matrix])
             .unwrap()
@@ -650,23 +647,24 @@ fn an_ungapped_search_keeps_a_matrix_of_no_table_for_its_setup() {
             .unwrap()
     };
     let resolved = ungapped("FOO");
-    assert_eq!(resolved.unknown_matrix, Some(TblastxMatrix::Unknown));
+    assert_eq!(resolved.unknown_matrix, Some(UngappedMatrix::Unknown));
     assert!(check_search_limits(&resolved).is_ok());
     let scoring = search_settings(&resolved).unwrap().scoring;
-    assert!(scoring.unknown_matrix);
-    assert_eq!(scoring.matrix, ScoringMatrix::Blosum62);
+    assert_eq!(scoring.unlisted_matrix.unwrap().name, b"FOO");
     for matrix in ["BLOSUM62", "pam30", "IDENTITY"] {
         let resolved = ungapped(matrix);
         assert_eq!(resolved.unknown_matrix, None, "{matrix}");
-        assert!(!search_settings(&resolved).unwrap().scoring.unknown_matrix);
+        assert!(search_settings(&resolved)
+            .unwrap()
+            .scoring
+            .unlisted_matrix
+            .is_none());
     }
     let resolved = ungapped("identityx");
-    assert_eq!(resolved.unknown_matrix, Some(TblastxMatrix::Aborts));
-    let error = check_search_limits(&resolved).unwrap_err().to_string();
-    assert!(
-        error.contains("-matrix identityx is read as IDENTITY") && error.contains("TBLASTN"),
-        "{error}"
-    );
+    assert_eq!(resolved.unknown_matrix, Some(UngappedMatrix::IdentityNamed));
+    assert!(check_search_limits(&resolved).is_ok());
+    let scoring = search_settings(&resolved).unwrap().scoring;
+    assert_eq!(scoring.unlisted_matrix.unwrap().name, b"identityx");
     for matrix in ["FOO", "IDENTITYX"] {
         assert!(
             parse(&["-matrix", matrix]).unwrap().resolve().is_err(),

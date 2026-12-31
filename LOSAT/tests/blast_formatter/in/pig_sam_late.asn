@@ -1,0 +1,193 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q1 t"
+                  }
+                }
+              },
+              title "q1 t"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 162,
+              seq-data ncbi2na '3B78104DEE80BCF8EB1DBCE759E8004378C3BDB0075A73
+DB79E8C09C03D6CE0793EBB0CEFD6CD06F70'H
+            }
+          }
+        }
+      },
+      subject database "db/pig_rn",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -3 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "DustFiltering",
+          value boolean FALSE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 23562
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 168
+          },
+          {
+            id str "blast_score",
+            value int 168
+          },
+          {
+            id str "e_value",
+            value real { 242144945755334, 10, -56 }
+          },
+          {
+            id str "bit_score",
+            value real { 152769283478498, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 84
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 523518518518519, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            general {
+              db "PIG",
+              tag str "abc"
+            }
+          },
+          starts {
+            78,
+            0
+          },
+          lens {
+            84
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 156
+          },
+          {
+            id str "blast_score",
+            value int 156
+          },
+          {
+            id str "e_value",
+            value real { 437808332371807, 10, -53 }
+          },
+          {
+            id str "bit_score",
+            value real { 141949070671831, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 78
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 486481481481481, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            genbank {
+              accession "AAB00012",
+              version 1
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            78
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 633731443099174, 10, -15 },
+        k { 408145662544724, 10, -15 },
+        h { 91243839227971, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 625, 10, -3 },
+        k { 41, 10, -2 },
+        h { 78, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 23562",
+      "Effective search space used: 23562",
+      "Length adjustment: 9"
+    }
+  }
+}

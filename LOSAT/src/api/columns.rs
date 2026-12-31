@@ -21,12 +21,13 @@ use std::sync::Arc;
 
 use super::error::Error;
 use super::local_blast::{
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink,
+    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, PhiOccurrence,
     ReportedSubject,
 };
 use super::run::{CountingWriter, HspRecord};
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::query_warnings::SearchMessage;
 use crate::report::subject_scores::SubjectScores;
 use crate::report::tabular::TabularField::{self, *};
 use crate::report::tabular::STD_FIELDS;
@@ -463,6 +464,8 @@ pub(super) struct RowRanges {
     open: Vec<Option<(HspIndex, usize)>>,
     /// By part of the search (`Parts`), report and HSP of the part: the row.
     parts: Vec<Vec<Vec<Option<Range<usize>>>>>,
+    /// The part that the events now belong to.
+    current: usize,
     /// The first event that does not fit `FormatObserver`'s contract.
     fault: Option<String>,
 }
@@ -476,14 +479,18 @@ impl RowRanges {
                 .collect(),
             open: vec![None; writers.len()],
             parts: vec![vec![Vec::new(); writers.len()]],
+            current: 0,
             fault: None,
         }
     }
 
-    /// The search's next events belong to part `part`.
+    /// The search's next events belong to part `part`, a new one or one that began before.
     fn part_begin(&mut self, part: usize) {
-        self.parts
-            .resize(part + 1, vec![Vec::new(); self.positions.len()]);
+        if self.parts.len() <= part {
+            self.parts
+                .resize(part + 1, vec![Vec::new(); self.positions.len()]);
+        }
+        self.current = part;
     }
 
     fn row_begin(&mut self, format: usize, hsp: HspIndex) {
@@ -497,7 +504,7 @@ impl RowRanges {
     fn row_end(&mut self, format: usize, hsp: HspIndex) {
         let end = self.positions[format].load(Ordering::SeqCst);
         let begun = self.open[format].take();
-        let rows = &mut self.parts.last_mut().expect("a search has a part")[format];
+        let rows = &mut self.parts[self.current][format];
         if rows.len() <= hsp {
             rows.resize(hsp + 1, None);
         }
@@ -545,6 +552,10 @@ impl<O: FormatObserver> FormatObserver for ColumnObserver<'_, O> {
         self.batch.query_stats(q_idx, stats);
     }
 
+    fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
+        self.batch.search_messages(q_idx, messages);
+    }
+
     fn queries_begin(&mut self) {
         self.batch.queries_begin();
     }
@@ -553,8 +564,8 @@ impl<O: FormatObserver> FormatObserver for ColumnObserver<'_, O> {
         self.batch.batch_extensions(extensions);
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
-        self.batch.database_subjects(subjects);
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
+        self.batch.database_subjects(subjects, listed);
     }
 
     fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
@@ -578,12 +589,21 @@ impl<O: FormatObserver> FormatObserver for ColumnObserver<'_, O> {
         self.rows.part_begin((self.part)(self.batch));
     }
 
+    fn round_again(&mut self, nth: usize) {
+        self.batch.round_again(nth);
+        self.rows.part_begin((self.part)(self.batch));
+    }
+
     fn rounds_converged(&mut self, query: usize) {
         self.batch.rounds_converged(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.batch.phi_occurrences(occurrences);
+    }
+
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.batch.phi_pattern_positions(query, positions);
     }
 }
 

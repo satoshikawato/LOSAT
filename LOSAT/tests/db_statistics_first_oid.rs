@@ -14,7 +14,11 @@
 //!   program reports the refusal of that read as its database error, before the first byte
 //!   (BLASTN, TBLASTN, TBLASTX, BLASTP, BLASTX). Not RPSBLAST and RPSTBLASTN: NCBI opens the RPS
 //!   files before its setup reads OID 0, so on `pp0` (no RPS files) it exits with status 3 after
-//!   the prolog, `Cannot open RPS-BLAST auxiliary file` (line RG item T8o).
+//!   the prolog, `Cannot open RPS-BLAST auxiliary file` (line RG item T8o), where LOSAT's two
+//!   programs still report the refusal before the first byte.
+//! - An empty query: `Query is Empty!` comes before that read in every program, RPSBLAST's search
+//!   units included, which read the statistics at the formatter (line WQA-LOG item D35-RPSOID0;
+//!   before it, where the database opened: the refusal of `pp0` in place of `Query is Empty!`).
 //! - `-outfmt 13` or `14` without a file `-out`: NCBI's XInclude error comes before that read, so
 //!   those databases end as one whose read succeeds (NCBI BLAST+ 2.17.0 opens no `.nsq` there:
 //!   probe c7 of line D35-E1). Before line D35-E1, LOSAT's open made the read: its refusal.
@@ -213,6 +217,74 @@ fn the_xinclude_error_comes_before_the_read_of_oid_0() {
                 output.stdout.is_empty() && other.stdout.is_empty(),
                 "{case}"
             );
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// RPSBLAST and RPSTBLASTN over `pp0`, whose read of OID 0's length LOSAT refuses, as over `p0`:
+/// an empty query ends with `Query is Empty!` (exit status 0), a query at `-outfmt 13` or `14`
+/// without a file `-out` with the XInclude error (exit status 1), after rpsblast's warning of the
+/// missing `.freq` at its default composition-based statistics. NCBI BLAST+ 2.17.0 writes these
+/// bytes on both databases (probe of line WQA-LOG item D35-RPSOID0, 2026-12-25), with
+/// `BLAST query/options error:` and `Please refer to the BLAST+ user manual.` where LOSAT writes
+/// its own words. Before that item, rpsblast's search units read OID 0 where its database opened:
+/// each rpsblast run over `pp0` ended at the refusal of that read.
+#[test]
+fn the_rps_searches_read_oid_0_after_query_is_empty_and_the_xinclude_error() {
+    let dir = databases("rps");
+    fs::write(dir.join("empty.fa"), b"").unwrap();
+    for (program, query) in [("rpsblast", "q.faa"), ("rpstblastn", "q.fna")] {
+        for db in ["pp0", "p0"] {
+            // rpsblast checks the database's frequency ratios before it opens the database.
+            let freq = if program == "rpsblast" {
+                format!(
+                    "Warning: [rpsblast] {db} contain(s) no freq ratios needed for \
+                     composition-based statistics.\nRPSBLAST will be run without \
+                     composition-based statistics.\n"
+                )
+            } else {
+                String::new()
+            };
+            let empty = format!("Warning: [{program}] Query is Empty!\n");
+            let xinclude = |outfmt| {
+                format!(
+                    "{freq}LOSAT query/options error: Please provide a file name for outfmt \
+                     {outfmt}.\nPlease refer to the LOSAT user manual.\n"
+                )
+            };
+            for (words, status, stderr) in [
+                (
+                    &["empty.fa", "-outfmt", "0"][..],
+                    0,
+                    format!("{freq}{empty}"),
+                ),
+                (
+                    &["empty.fa", "-outfmt", "0", "-comp_based_stats", "0"][..],
+                    0,
+                    empty.clone(),
+                ),
+                (
+                    &["empty.fa", "-outfmt", "13"][..],
+                    0,
+                    format!("{freq}{empty}"),
+                ),
+                (
+                    &["empty.fa", "-outfmt", "14"][..],
+                    0,
+                    format!("{freq}{empty}"),
+                ),
+                (&[query, "-outfmt", "13"][..], 1, xinclude(13)),
+                (&[query, "-outfmt", "14"][..], 1, xinclude(14)),
+            ] {
+                let mut line = vec![program, "-db", db, "-query"];
+                line.extend_from_slice(words);
+                let output = losat(&dir, &line);
+                let case = format!("{}: {output:?}", line.join(" "));
+                assert_eq!(output.status.code(), Some(status), "{case}");
+                assert_eq!(String::from_utf8_lossy(&output.stderr), stderr, "{case}");
+                assert!(output.stdout.is_empty(), "{case}");
+            }
         }
     }
     fs::remove_dir_all(&dir).unwrap();

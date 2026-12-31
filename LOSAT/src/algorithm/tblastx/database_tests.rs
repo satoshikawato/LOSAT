@@ -163,7 +163,14 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     let text = |database: &TblastxDatabase, ordinals: &[u32]| -> String {
         let ordered: Vec<TblastxHsp> = ordinals.iter().map(|&ordinal| hit_on(ordinal)).collect();
         let mut titles = DatabaseTitles::new();
-        read_titles(database, &ordered, 0, Default::default(), &mut titles).unwrap();
+        read_titles(
+            database,
+            &ordered,
+            0,
+            Default::default(),
+            (&mut titles, &mut Default::default()),
+        )
+        .unwrap();
         String::from_utf8(prefetch_messages(database, &ordered, &titles).unwrap()).unwrap()
     };
     let database = open_with_taxdb("x16_ntaxid_99990", Some("offset_last_past_end"), &cwd);
@@ -248,6 +255,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &queries,
         &subjects,
         SubjectLetters::Records(&subjects),
+        Default::default(),
         &[super::super::blast_engine::TblastxQueryStats::default()],
         &code,
         &code,
@@ -265,14 +273,13 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
     // Seq-align ids match, which the writer joins in one hit (`db_subject::joins_in_hit`), and so
     // does the model; two hits where it joined copies of one record only.
     let parsed = crate::report::db_subject::records_joined_in_hit();
-    let in_hit = |previous: u32, ordinal: u32| {
-        crate::report::db_subject::rank_joins_in_hit(&parsed, previous as usize, ordinal as usize)
-    };
+    let in_hit = crate::report::db_subject::rank_search_joins(&parsed);
     for hits in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
         for hsps in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
             for (descriptions, alignments) in [(0, 0), (1, 2), (2, 1), (500, 500)] {
                 let reading = crate::report::pairwise::PairwiseReading {
                     sort: crate::report::hit_sort::ReportSort { hits, hsps },
+                    joining_sorts: [None; 2],
                     shown: crate::report::db_subject::Shown {
                         descriptions,
                         alignments,
@@ -286,7 +293,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     ),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
-                        |_, _| false,
+                        (|_, _| false, |_, _| false),
                         reading,
                         true,
                         None
@@ -303,8 +310,169 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     crate::report::x_pairwise_par::writer_reads(&rows, in_hit, reading, true, None),
                     "{reading:?}"
                 );
-                assert!(joined.hits.contains(&vec![0, 1]), "{reading:?}");
+                // One hit, its subjects in the order of its HSPs, in which the alignments load
+                // their ids.
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3085-3097
+                // 1's HSP has the best score and the best E-value: it is first by score
+                // (`-sorthsps 1`, and `-sorthits 1`, whose comparison sorts the HSPs too, :1303)
+                // and, of the HSPs of one query and subject start, by those starts (2 and 4,
+                // whose ties the E-value decides, :1426, :1453); it has the lowest percent
+                // identity (3).
+                let hit = match (hits, hsps) {
+                    (_, Some(1 | 2 | 4)) | (Some(1), None | Some(0)) => [1, 0],
+                    _ => [0, 1],
+                };
+                assert!(joined.hits.iter().any(|s| s[..] == hit), "{reading:?}");
             }
         }
     }
+}
+
+// Line WPUB SORT22 (review 3 of #2167, B2 and S7): TBLASTX's walk gives one report per query of
+// the call, a query without hits one without entries, so that the number by which the writer asks
+// a query-anchored section's rows (`report::pairwise`'s `HitRows`: the call's query index)
+// names that query's report, as BLASTP's, BLASTN's and TBLASTN's walks do. `ids/nsort_so` holds
+// gb|JHT00001.1| (0) and the held gb|JHT00001| (1); the call's queries are [q0 without hits, q1,
+// q2], each with hits on both, one batch each: q0's and q1's prefetch (0 and 2 Seq-aligns at
+// limit 2), q2's reads one by one (3, as if a third were reported). The held sequence is a Bioseq
+// of its own in q1's report, whose prefetch loaded the subjects, and the hit's in q2's (NCBI
+// 2.17.0, `-db nsort_so` with `PRE_FETCH_SEQS_LIMIT=3`, outfmt 1 and `-out`: two Bioseqs where
+// the batch was prefetched, one where it was read one by one). With the reports of the queries
+// with hits alone ([q1, q2]), report 1 was q2's: q1's held sequence took the hit's row (0).
+#[test]
+fn a_query_without_hits_keeps_the_numbers_of_the_reports_after_it() {
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-tblastx-db-numbers-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let database = open_with_taxdb("ids/nsort_so", None, &cwd);
+    let ordered: Vec<TblastxHsp> = [(1, 0), (1, 1), (2, 0), (2, 1)]
+        .into_iter()
+        .map(|(query, ordinal)| {
+            let mut hsp = hit_on(ordinal);
+            hsp.hit.q_idx = query;
+            hsp
+        })
+        .collect();
+    let mut titles = DatabaseTitles::new();
+    let mut subjects = shared::BatchSubjects::default();
+    let read = (&mut titles, &mut subjects);
+    read_titles(&database, &ordered, 0, Default::default(), read).unwrap();
+    let counts: [usize; 3] = [0, 2, 3];
+    let prefetch = shared::BatchPrefetch::at(
+        Some(2),
+        shared::PrefetchFormat::of(1, false),
+        counts.len(),
+        0,
+        &[0..1, 1..2, 2..3],
+        (
+            |span: std::ops::Range<usize>| counts[span].iter().sum(),
+            |_| false,
+        ),
+    );
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort {
+            hits: None,
+            hsps: None,
+        },
+        joining_sorts: [None; 2],
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let (loads, _) = hit_loads(
+        &database.db,
+        &ordered,
+        (&prefetch, Default::default()),
+        (
+            after_throw(["1"], &[], false),
+            Some(reading),
+            crate::report::db_subject::LoadsBefore::none(),
+            (counts.len(), 0),
+        ),
+        &titles,
+        &|hsp| hsp.hit.num_ident,
+    );
+    // The row that each report's loads note for the held sequence, its own where they note none.
+    let row = |report| loads.anchored_row_in(report, 1).flatten().unwrap_or(1);
+    assert_eq!([row(1), row(2)], [1, 0]);
+    std::fs::remove_dir_all(&cwd).unwrap();
+}
+
+// The number of a report in the walk of the call's loads is its query in the call: of three
+// queries, each a batch, the first has no hit, the second's report throws at `npig1`'s sequence,
+// whose Seq-id's lookup throws, and the scope of the third's batch finds it as that query.
+#[test]
+fn the_number_of_a_report_is_its_query() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let cwd = crate::utils::test_dir::temp_dir();
+    let database = open_with_taxdb("t5/npig1", None, &cwd);
+    let ordered: &[TblastxHsp] = &[1, 2].map(|query| {
+        let mut hsp = hit_on(0);
+        hsp.hit.q_idx = query;
+        hsp
+    });
+    let mut titles = DatabaseTitles::new();
+    let read = (&mut titles, &mut shared::BatchSubjects::default());
+    read_titles(&database, ordered, 0, Default::default(), read).unwrap();
+    let id = crate::seqid::parse::parse_ids(b"gnl|PIG|x001", 0, &mut |_| {})
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let mut own = Vec::new();
+    for id in &id {
+        crate::seqid::defline_set::scope_keys(id, &mut own);
+    }
+    let query = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
+    let record = |holder: usize| {
+        (holder == 2).then_some(QueryRecordRef {
+            believed: Some(&query),
+            local_id: "",
+            title: b"other query",
+            length: 360,
+            letters: &[],
+            source: None,
+        })
+    };
+    let keys = crate::seqid::relation::ReportedKeys {
+        own,
+        ..Default::default()
+    };
+    let mut found = FoundShown::default();
+    found
+        .note(2, 0, (&keys, &query.ids[0]), 2..3, 2..3, record, false)
+        .unwrap();
+    let seen = found.numbered_from(0);
+    let prefetch = batches_prefetch(
+        shared::PrefetchFormat::of(6, false),
+        (ordered, &titles, seen),
+        3,
+        &[0..1, 1..2, 2..3],
+    );
+    let (loads, _) = hit_loads(
+        &database.db,
+        ordered,
+        (&prefetch, seen),
+        (
+            after_throw(["6 qseqid slen"], &[], false),
+            None,
+            crate::report::db_subject::LoadsBefore::none(),
+            (3, 0),
+        ),
+        &titles,
+        &|hsp| hsp.hit.num_ident,
+    );
+    for query in 0..3 {
+        let read = loads.prefetch_of_report(query).unwrap();
+        assert_eq!(read.batch, Some(query));
+    }
+    assert!(loads.prefetch_of_report(3).is_none());
+    assert!(loads.thrown_in(1, 0).is_some());
+    assert!(loads.found(2, 0) && !loads.found(1, 0));
+    assert!(loads.thrown_in(2, 0).is_none());
 }

@@ -42,7 +42,7 @@ use crate::report::blast_xml::{
     XmlRun, XmlStats, XmlSubjects, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{Xml2Run, Xml2Target};
-use crate::report::query_warnings::{QueryWarnings, EMPTY_DATABASE_MESSAGE, INVALID_QUERY_MESSAGE};
+use crate::report::query_warnings::{messages_of, QueryRead, QueryWarnings};
 use crate::report::serial::seqalign::{read_num_ident, seqalign_evalue};
 use crate::utils::genetic_code::GeneticCode;
 
@@ -67,27 +67,24 @@ fn gap_costs(matrix: Option<&std::ffi::OsStr>) -> (i32, i32) {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:85-101
 /// The messages of a query's result (the warnings the other formats write to standard error,
-/// `report::query_warning`; `run_batch_loop` makes them for both): those of its set-up
-/// (`setup_messages`; `past_first`: the query's read past its earlier record), the
-/// Karlin-Altschul message of a batch NCBI did not search (a translated query posts it only when
-/// no context of the batch is valid, for every query of the batch, the query read past its
-/// earlier record too) and the message of a list that left the database empty. TBLASTX posts
-/// nothing for an invalid query of a searched batch (blast_stat.c:2783-2790), the query read past
-/// its earlier record included.
+/// `report::query_warning`; `run_batch_loop` makes them for both), in `messages_of`'s order: the
+/// Karlin-Altschul message of a batch NCBI did not search, for every query of the batch, the
+/// message of its set-up (`setup_messages`; `past_first`: the query's read past its earlier
+/// record) and that of a list that left the database empty.
 pub(super) fn query_messages(
     query: &FastaRecord,
     past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
     searched: bool,
     filtered_empty: bool,
 ) -> Vec<String> {
-    let mut messages = setup_messages(query, past_first);
-    if !searched {
-        messages.push(INVALID_QUERY_MESSAGE.to_string());
-    }
-    if filtered_empty && searched {
-        messages.push(EMPTY_DATABASE_MESSAGE.to_string());
-    }
-    messages
+    messages_of(
+        query.seq(),
+        QueryRead::Translated,
+        past_first,
+        searched,
+        None,
+        filtered_empty && searched,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
@@ -99,13 +96,12 @@ pub(super) fn setup_messages(
     query: &FastaRecord,
     repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> Vec<String> {
-    use crate::report::query_warnings::{messages_of, QueryRead};
     messages_of(
         query.seq(),
         QueryRead::Translated,
         repeat,
         true,
-        false,
+        None,
         false,
     )
 }
@@ -307,7 +303,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         Some(database) => XmlSubjects::Database {
             ordinals: &database.reported.ordinals,
             oids: database.oids,
-            titles: crate::report::blast_xml::XmlTitles::Records(run.subjects),
+            titles: crate::report::subject_titles::SubjectTitles::Records(run.subjects),
             // Only XML2 shows the taxid (`taxa` is empty for outfmt 5).
             taxids: &taxa.taxids,
             taxonomy: &taxa.taxonomy,
@@ -437,21 +433,17 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
             while first < query_hits.len() {
                 let s_idx = query_hits[first].hit.s_idx;
                 // The subject's HSPs and those of the copies of one record that follow it
-                // (`XmlSubjects::joins`, as `hit_ranges`).
+                // (`XmlSubjects::joins` with the `Hit`'s first subject, as `hit_ranges`).
                 let mut end = first + 1;
                 while end < query_hits.len() {
-                    let (previous, next) =
-                        (query_hits[end - 1].hit.s_idx, query_hits[end].hit.s_idx);
-                    if previous != next && !subjects.joins(previous as usize, next as usize) {
+                    let next = query_hits[end].hit.s_idx;
+                    if s_idx != next && !subjects.joins(s_idx as usize, next as usize) {
                         break;
                     }
                     end += 1;
                 }
                 let (subject, subject_record_length) =
                     cache.hit(Some(q_idx), s_idx as usize, program)?;
-                // The rows of a sequence whose Bioseq the scope finds as a query read that
-                // query's letters (line RG item X7-2c, `XmlSubjects::found`).
-                let found = subjects.found(q_idx, s_idx as usize);
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
@@ -464,7 +456,19 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                 })?;
                 sink.hit(&hit, |hsps| {
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:142-165
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-153
+                    // Each HSP's rows are read by its own Seq-align's ids. The rows of a sequence
+                    // whose Bioseq the scope finds as a query read that query's letters
+                    // (`XmlSubjects::found`), asked again where the `Hit` goes on with another
+                    // subject's HSPs (`XmlSubjects::joins`).
+                    let mut own = s_idx;
+                    let mut found = subjects.found(q_idx, own as usize);
                     for (index, hsp) in (first..end).zip(&query_hits[first..end]) {
+                        if hsp.hit.s_idx != own {
+                            own = hsp.hit.s_idx;
+                            found = subjects.found(q_idx, own as usize);
+                        }
                         let identities = read_num_ident(
                             identities.map_or(hsp.hit.num_ident as i64, |identities| {
                                 i64::from(identities[query_start + index])

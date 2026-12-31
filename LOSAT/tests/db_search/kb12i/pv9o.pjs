@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "pv9o",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pv9o",
+  "number-of-letters": 550,
+  "number-of-sequences": 4,
+  "last-updated": "2026-12-27T05:07:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 2,
+  "bytes-total": 50331,
+  "bytes-to-cache": 675,
+  "files": [
+    "pv9o.pdb",
+    "pv9o.phr",
+    "pv9o.pin",
+    "pv9o.pog",
+    "pv9o.pos",
+    "pv9o.pot",
+    "pv9o.psq",
+    "pv9o.ptf",
+    "pv9o.pto"
+  ]
+}

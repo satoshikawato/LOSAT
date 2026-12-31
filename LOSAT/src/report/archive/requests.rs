@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use super::bioseq::BioseqInput;
+use super::bioseq::{BioseqInput, BioseqLetters};
 use super::masks::{Frame, MaskEntry};
 use super::strategy::StrategyExport;
 use super::writer::{RequestInputs, RequestQueries};
@@ -43,8 +43,9 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
             seq_loc: self.archive_seq_loc(),
             defline: super::defline_of(self),
             title: &self.title,
-            letters: self.archive_letters(),
+            letters: BioseqLetters::Ascii(self.archive_letters()),
             protein,
+            hist: self.archive_hist(),
         }
     }
 
@@ -217,18 +218,24 @@ impl<'a> RunRequests<'a> {
     /// The requests of a run of `policy`, with the `-subject` records `subjects` (`None` for `-db`),
     /// whose Bioseqs are made here once for every request.
     pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
+        let subjects = subjects
+            .unwrap_or_default()
+            .iter()
+            .map(|record| BioseqInput {
+                seq_loc: None,
+                ..record.bioseq(policy.subject_protein)
+            })
+            .collect();
+        Self::of_bioseqs(policy, subjects)
+    }
+
+    /// `new` of the Bioseqs `subjects` of the `-subject` records (none for `-db`).
+    pub(crate) fn of_bioseqs(policy: RequestPolicy, subjects: Vec<BioseqInput<'a>>) -> Self {
         RunRequests {
             policy,
             listed: crate::report::db_subject::ArchiveListing::own(),
             found: Vec::new(),
-            subjects: subjects
-                .unwrap_or_default()
-                .iter()
-                .map(|record| BioseqInput {
-                    seq_loc: None,
-                    ..record.bioseq(policy.subject_protein)
-                })
-                .collect(),
+            subjects,
             pssm: None,
         }
     }

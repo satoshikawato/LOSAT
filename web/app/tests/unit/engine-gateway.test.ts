@@ -4,6 +4,7 @@
 // runs in the browsers (tests/e2e/engine.spec.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type EngineAssets, type LifeLocks, type WasmEngineOptions } from 'losat';
+import { recordKeys } from 'losat/domain';
 import {
   InputMismatchError,
   RunCancelledError,
@@ -12,6 +13,7 @@ import {
   type RunOutputSink,
   type RuntimeInfo,
 } from 'losat/ports';
+import { DOWNLOAD_STALL_MS } from '../../../packages/losat/src/infra/reactor/download';
 import { INPUT_PIECE_BYTES } from '../../../packages/losat/src/infra/engine-worker/input-pieces';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineSignals } from '../../../packages/losat/src/infra/engine-worker/signals';
@@ -102,7 +104,7 @@ function setup(renewal?: { maxRuns?: number; highWaterBytes?: number }, extra: P
   const engine = new WasmEngine({
     ...extra,
     assets: ASSETS,
-    control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
+    control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')), strategyInputs: () => Promise.reject(new Error('unused')) },
     hardwareConcurrency: 8,
     ...(renewal === undefined ? {} : { renewal }),
     createWorker: () => {
@@ -116,7 +118,7 @@ function setup(renewal?: { maxRuns?: number; highWaterBytes?: number }, extra: P
 }
 
 function request(runId: string, threads: number | 'auto' = 1): EngineRunRequest {
-  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
+  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: recordKeys([{ id: 's', length: 1 }]) };
   return { runId, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'], query: input, subject: input, requestedThreads: threads };
 }
 
@@ -384,6 +386,22 @@ describe('WasmEngine', () => {
     keeper.close();
   });
 
+  // Item WPUB-DBREAD-MSGERR (2026-12-27): the worker never answers a command that it could not read, and the page never got an
+  // answer that it could not read: the search waited for good. `unread` names no generation: it may have been `init`.
+  it.each([
+    ['command the worker could not read', 'to', (worker: FakeWorker) => worker.send({ type: 'unread' })],
+    ['answer the page could not read (Chromium)', 'from', (worker: FakeWorker) => worker.send(null as unknown as EngineEvent)],
+    ['answer the page could not read (WebKit)', 'from', (worker: FakeWorker) => worker.onmessageerror!()],
+  ])('fails a search whose %s, and starts another worker for the next', async (_what, way, lose) => {
+    const { engine, workers } = setup();
+    const run = engine.run(request('r1'), output(), () => undefined);
+    const worker = await posted(() => workers[0], 1);
+    lose(worker);
+    await expect(run).rejects.toThrow(`The browser could not pass a message ${way} the part of LOSAT that runs searches, which can happen when memory runs out`);
+    void engine.run(request('r2'), output(), () => undefined).catch(() => undefined);
+    await posted(() => workers[1], 1);
+  });
+
   it('a thread fault during a threaded search ends the worker once the keeper grew the memory', async () => {
     const { engine, workers } = setup();
     const run = engine.run(request('r1', 4), output(), () => undefined);
@@ -579,7 +597,7 @@ describe('WasmEngine', () => {
     const postedRun = worker.posted.find((m) => m.type === 'run')!;
     expect(postedRun.type === 'run' && postedRun.query?.assembled).toBe(true);
     expect(postedRun.type === 'run' && postedRun.subject?.assembled).toBeUndefined();
-    const readRecords = { query: [{ id: 'q1', length: 120 }] };
+    const readRecords = { query: recordKeys([{ id: 'q1', length: 120 }]) };
     worker.send({ type: 'done', generation: 1, runId: 'r1', ok: true, result: { ...RESULT, readRecords } });
     expect((await run).readRecords).toEqual(readRecords);
   });
@@ -638,6 +656,50 @@ describe('WasmEngine', () => {
     await posted(() => workers[1], 1);
     workers[1]!.send({ type: 'done', generation: 2, runId: 'r2', ok: true, result: RESULT });
     expect((await next).runtimeGeneration).toBe(2);
+  });
+
+  // A request for the worker's script that gets no answer gives no error event: the run stayed "Preparing" for good.
+  it('fails the search when the worker does not start in time, and gives the next one a worker and a limit of its own', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { engine, workers } = setup();
+      const failure = engine.run(request('r1'), output(), () => undefined).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      const worker = workers[0]!;
+      expect(worker.runs).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS - 1);
+      expect(worker.terminated).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminated).toBe(true);
+      expect(await failure).toMatchObject({ name: 'UnavailableError', message: ENGINE_NOT_STARTED });
+      const next = engine.run(request('r2'), output(), () => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      const second = workers[1]!;
+      second.send({ type: 'started', generation: 2 });
+      // A search has no limit.
+      await vi.advanceTimersByTimeAsync(10 * DOWNLOAD_STALL_MS);
+      expect(second.terminated).toBe(false);
+      second.send({ type: 'done', generation: 2, runId: 'r2', ok: true, result: RESULT });
+      expect((await next).runtimeGeneration).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves no limit of a worker that a cancel ended before it started', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { engine, workers } = setup();
+      const cancelled = engine.run(request('r1'), output(), () => undefined).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      engine.cancel('r1');
+      expect(await cancelled).toMatchObject({ name: 'RunCancelledError' });
+      expect(workers[0]!.terminated).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Line WQA's sweep, D2 (2026-11-19): a worker that ends without an error event (Worker.terminate(), self.close(), a
@@ -805,7 +867,7 @@ describe('WasmEngine', () => {
     const run = engine.run(request('r1'), output(received), () => undefined);
     const worker = await posted(() => workers[0], 1);
     const chunk: RunOutputMessage = { type: 'chunk', stream: 1, bytes: new Uint8Array([1, 2, 3]) };
-    const end: RunOutputMessage = { type: 'end', chunks: 1, bytes: 3 };
+    const end: RunOutputMessage = { type: 'end', chunks: 1, bytes: 3, discards: 0 };
     worker.send({ type: 'output', generation: 1, runId: 'r1', message: chunk });
     worker.send({ type: 'output', generation: 1, runId: 'other', message: chunk });
     worker.send({ type: 'output', generation: 1, runId: 'r1', message: end });

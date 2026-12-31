@@ -193,6 +193,21 @@ class BinaryCountTests(unittest.TestCase):
         self.assertIn("losat::stats::karlin::lambda: 1 reference(s) to fma", errors[0])
         self.assertIn("the mul_add site was not found", errors[1])
 
+    def test_a_got_use_rewritten_by_the_linker_counts(self) -> None:
+        for insn in ("lea    0x637465(%rip),%r14        # 76d350 <fma>",
+                     "leaq   0x637465(%rip),%r14        # 76d350 <fma>", "addr32 call 76d350 <fma>"):
+            for function, failures in (("losat::stats::spouge::erf_impl_ncbi", 0), ("losat::stats::karlin::lambda", 2)):
+                with self.subTest(insn=insn, function=function):
+                    dump = f"0000000000135b80 <{function}>:\n  135ee4:\t{insn}\n  135f3f:\tcall   *%r14\n"
+                    counts = fp.count_fma(dump.splitlines(), "x86_64")
+                    self.assertEqual((counts[function].instructions, counts[function].refs), (0, 1))
+                    self.assertEqual(len(fp.judge(counts)), failures)
+
+    def test_the_address_of_another_symbol_is_not_a_reference(self) -> None:
+        dump = ("0000000000000010 <f>:\n   10:\tlea    0x10(%rip),%rax        # 30 <fmax>\n"
+                "   17:\tlea    0x10(%rip),%rax        # 40 <fma+0x10>\n   1e:\taddr32 call 30 <fmax>\n")
+        self.assertEqual(fp.count_fma(dump.splitlines(), "x86_64"), {})
+
     def test_only_the_sites_pass(self) -> None:
         self.assertEqual(fp.judge(fp.count_fma(ARM_DUMP.splitlines(), "aarch64")), [])
 

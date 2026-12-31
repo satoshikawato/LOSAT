@@ -1,0 +1,80 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: ndo_same; nds
+           2 sequences; 720 total letters
+
+
+
+Query= q0
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+DUP00001.1 subject record                                             665     0.0  
+
+
+>DUP00001.1 subject record
+Length=360
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  1    TGTTTTAATAAACCGGATATTATGGGTCATCAGAATGCTAGCCAGCAGTGGACCTGTAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TGTTTTAATAAACCGGATATTATGGGTCATCAGAATGCTAGCCAGCAGTGGACCTGTAAT  60
+
+Query  61   CAGCGTCTGATTTATGATATGATGTTTCCGTATTGGGATCGTCAGTGTTTTTATCAGGCT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CAGCGTCTGATTTATGATATGATGTTTCCGTATTGGGATCGTCAGTGTTTTTATCAGGCT  120
+
+Query  121  TGGACCAGCATGAGCCGTTATATTTTTGTGGGTAATCCGGCTGTGAAAACCTGTGTGCGT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TGGACCAGCATGAGCCGTTATATTTTTGTGGGTAATCCGGCTGTGAAAACCTGTGTGCGT  180
+
+Query  181  AAAGTGCGTCATTTTTATAAAGTGGCTCTGGATCGTGGTATGATTTGGATTCGTAATATG  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  AAAGTGCGTCATTTTTATAAAGTGGCTCTGGATCGTGGTATGATTTGGATTCGTAATATG  240
+
+Query  241  ACCGCTAAAAGCTGGCCGCTGCAGAAAGGTCAGTGTATGCAGGAAAATCGTAGCCGTAGC  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  ACCGCTAAAAGCTGGCCGCTGCAGAAAGGTCAGTGTATGCAGGAAAATCGTAGCCGTAGC  300
+
+Query  301  TATGGTCGTGCTACCCATGGTCATTGTGATGAAATTGAAAATTTTACCACCTATATTCTG  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  TATGGTCGTGCTACCCATGGTCATTGTGATGAAATTGAAAATTTTACCACCTATATTCTG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 243602
+
+
+  Database: ndo_same
+    Posted date:  Nov 17, 2026  1:26 PM
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+  Database: nds
+    Posted date:  Nov 17, 2026  1:26 PM
+  Number of letters in database: 360
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

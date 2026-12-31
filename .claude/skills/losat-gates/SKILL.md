@@ -45,11 +45,11 @@ cd .. && python3 docs/evidence/losat_web_e2a/check_losat.py --losat "$N" --threa
 ```
 
 plus the one focused fixture from the stage's `AUTHORITY.md`. Adapter: `cargo fmt --check` and
-`cargo test --locked` in `web/adapter` (1-2 min). App: `cd web/app && npm run check` (median
+`cargo test --locked` in `web/adapter` (tests about 2 min, after a cold build of about 7 min on 4 CPUs). App: `cd web/app && npm run check` (median
 77 s); `npm ci` only when `package-lock.json` changed.
 
 - A bare `cargo test <filter>` builds and links every test binary before it filters: the lib tests, the bin, and the eight under `LOSAT/tests/` (the suites blastn, blastp, blastx, tblastn, tblastx and common in `tests/suites/`, plus blastn_report_stream_api and thread_memory). A plain `cargo test --test <suite>` runs all of that suite's files' tests at once, up to the CPU count, so a timing gate passes `-- --test-threads N`.
-- `LOSAT/Cargo.toml` sets `[profile.test] opt-level = 1`, so a local test build needs no `CARGO_PROFILE_TEST_OPT_LEVEL`. CI builds the test profile at opt-level 3 with line tables only (`CARGO_PROFILE_TEST_*` in `.github/workflows/ci.yml`).
+- `LOSAT/Cargo.toml` and `web/adapter/Cargo.toml` set `[profile.test] opt-level = 1`, so a local test build needs no `CARGO_PROFILE_TEST_OPT_LEVEL`. CI builds with the same profile (`LOSAT/Cargo.toml`: no line tables, which `~/.cargo/config.toml` keeps in local builds).
 
 ## Standard (end of a step and before every push; 10-25 minutes)
 
@@ -101,8 +101,9 @@ A PR runs `ci.yml` (`rust` 10-12 min: lint, the test build in two parts, the uni
 6 min and the rest in about 4, then six cargo-nextest shards of 3-5 min; `fast output regressions`
 9-13 min with all programs; runs of 2026-11-13 after #1088, 15-18 min before #1082, #1083 and #1088)
 and, when a changed path matches the `pattern` of the `changes` job of `web.yml` (`web/**`, the engine's
-sources and build inputs among them), the jobs of `web.yml` (12-14 min: reactors and native, then V-ABI
-quick, one process per reactor, and seven browser-engine shards, beside the FakeEngine application's
+sources and build inputs among them), the jobs of `web.yml` (42 min, the median of 35 runs of 2026-12-29/30 with seven
+browser-engine shards: reactors and native, then V-ABI
+quick, one process per reactor, and ten browser-engine shards, beside the FakeEngine application's
 tests in three browser jobs; 17 min p50 of 69 runs of 2026-11-12/13 before V-ABI's two processes,
 #1075). A push to a branch without a PR starts none. Nightly runs `--all-cases` and the WASI
 matrix (median 120 min). Do not rerun locally what CI runs for the same commit.

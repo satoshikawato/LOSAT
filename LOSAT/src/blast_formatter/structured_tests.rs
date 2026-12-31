@@ -550,6 +550,11 @@ fn swapped(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 /// run in tests/blast_formatter, so the archive's database `db` (and every byte that names it) is
 /// made absolute here (an archive of a `-subject` search names none: `db` is empty).
 fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
+    assert_database_row_with(archive, db, format, &[], row);
+}
+
+/// `assert_database_row` of a run with the further options `options`.
+fn assert_database_row_with(archive: &str, db: &str, format: &str, options: &[&str], row: &str) {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/");
     let absolute = format!("{dir}{db}");
     // A JSON report (`-outfmt 13`, `15`) writes the name as a JSON string, where each `\` of the
@@ -572,6 +577,7 @@ fn assert_database_row(archive: &str, db: &str, format: &str, row: &str) {
     let input = swap(read(format!("{dir}in/{archive}.asn")));
     let line: Vec<std::ffi::OsString> = ["-archive", "-", "-outfmt", format]
         .iter()
+        .chain(options)
         .map(std::ffi::OsString::from)
         .collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -665,8 +671,8 @@ fn xml2_and_json_name_subject_bioseqs_by_their_best_rank_id() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
 /// A psiblast archive of a PSSM query of the molecule `other` (in/ps_other.asn), whose protein
-/// letters NCBI's alignment display reads in IUPACna and cannot convert (`SeqMap::
-/// reads_no_letter`): the display catches the throw at each alignment, so the pairwise report
+/// letters NCBI's alignment display reads in IUPACna and cannot convert (`LetterCache::
+/// display_end`): the display catches the throw at each alignment, so the pairwise report
 /// writes one line in place of each (row `psother_0`) and each query-anchored section is a line
 /// feed (`psother_1` to `psother_4`); without hits (in/ps_other_none.asn) the query-anchored
 /// report reads none of the query's letters (`psothern_1`). LOSAT refused them before.
@@ -677,4 +683,28 @@ fn a_pssm_query_of_the_molecule_other_is_reported_without_its_letters() {
         assert_database_row("ps_other", "../db_search/paja", format, &row);
     }
     assert_database_row("ps_other_none", "../db_search/paja", "1", "psothern_1");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:251-258
+/// A blastp archive whose query rows are of two query Bioseqs, one of the molecule `other` and one
+/// a protein (in/mix_oa.asn, in/mix_ao1.asn: AAA00001 and AAA00001.1), the first Bioseq the
+/// block's query. `CAlnMix` reads the `other` one as not a protein, whichever row it is: the merge
+/// of the three HSPs throws (`Proper row not found for the match`, exit status 255), which LOSAT
+/// refused. With `-num_alignments 1` the section has one query row: another query's of the
+/// molecule `other`, whose letters do not read (`mix_ao1_1a1`, a line feed), and one whose
+/// letters are nucleotides, a row of the width 3 (`mix_na_1a1`).
+#[test]
+fn a_query_row_of_the_molecule_other_is_no_protein_whichever_query_it_is() {
+    for (archive, one) in [("mix_oa", false), ("mix_ao1", true), ("mix_na", true)] {
+        assert_database_row(archive, "../db_search/paja", "1", &format!("{archive}_1"));
+        if one {
+            assert_database_row_with(
+                archive,
+                "../db_search/paja",
+                "1",
+                &["-num_alignments", "1"],
+                &format!("{archive}_1a1"),
+            );
+        }
+    }
 }

@@ -1,7 +1,6 @@
 use super::*;
 use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
-#[cfg(target_arch = "x86_64")]
-use crate::algorithm::tblastx::x_scan_byte::avx2_detected;
+use crate::algorithm::tblastx::x_scan_byte::vector_detected;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-174
 // The frozen pinned-NCBI INIT rows of the session F fixture (one-hit and two-hit windows,
@@ -17,14 +16,10 @@ fn entry(last_hit: i32) -> DiagStruct {
 
 /// The direct loop's arms: (the scan on presence bytes, the branch-free two-hit test).
 /// EXPERIMENT (LOSAT_X_BXSCANBYTE): its plain loops for every table and for sparse ones, and
-/// its AVX2 forms where the CPU has AVX2 and POPCNT (`avx2_detected`); the arms with it off scan
+/// its vector forms where the CPU has them (`vector_detected`); the arms with it off scan
 /// with the branch-free candidate loop.
 fn arms() -> Vec<(XScanByte, bool)> {
-    let plain = XScanByte::On { avx2: false };
-    #[cfg_attr(
-        not(target_arch = "x86_64"),
-        expect(unused_mut, reason = "the AVX2 arms are pushed on x86_64 only")
-    )]
+    let plain = XScanByte::On { vector: false };
     let mut arms = vec![
         (XScanByte::Off, false),
         (XScanByte::Off, true),
@@ -32,10 +27,9 @@ fn arms() -> Vec<(XScanByte, bool)> {
         (plain, true),
         (XScanByte::Sparse, true),
     ];
-    #[cfg(target_arch = "x86_64")]
-    if avx2_detected() {
-        arms.push((XScanByte::On { avx2: true }, false));
-        arms.push((XScanByte::On { avx2: true }, true));
+    if vector_detected() {
+        arms.push((XScanByte::On { vector: true }, false));
+        arms.push((XScanByte::On { vector: true }, true));
     }
     arms
 }
@@ -89,6 +83,13 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
         )
         .unwrap();
         let lookup = Lookup::new(&batch, &params, &options).unwrap();
+        // A table keeps the presence bytes of the first mode that asks, so the `Sparse` arm has its
+        // own.
+        let sparse_lookup = Lookup::new(&batch, &params, &options).unwrap();
+        let table_for = |mode: XScanByte| match mode {
+            XScanByte::Sparse => &sparse_lookup,
+            _ => &lookup,
+        };
         parameters::subject_parameters(
             &batch,
             &mut params,
@@ -117,8 +118,8 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
         let mut reference = Diagonals::new(length, window).unwrap();
         // EXPERIMENT (LOSAT_X_BXSCANBYTE, LOSAT_X_BXHITBF): the direct loop with and without
         // the scan on presence bytes and the branch-free two-hit test (the other arms scan
-        // with the branch-free candidate loop), each on its own table, compared alike. (This fixture
-        // never fills the offset array, and its `Sparse` arm scans on presence bytes only if
+        // with the branch-free candidate loop), each on its own diagonal table, compared alike. (This
+        // fixture never fills the offset array, and its `Sparse` arm scans on presence bytes only if
         // its table is sparse: `x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables` takes the
         // capacity stops, `the_byte_scan_takes_sparse_tables_...` the rule.)
         let arms = arms();
@@ -173,7 +174,14 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
             assert_eq!(plain, initial, "window={window} state={state}");
             for (&(scan_byte, hit_bf), d) in arms.iter().zip(&mut tables) {
                 let hits = x_word_finder_direct(
-                    &batch, &params, &options, &subject, &lookup, d, scan_byte, hit_bf,
+                    &batch,
+                    &params,
+                    &options,
+                    &subject,
+                    table_for(scan_byte),
+                    d,
+                    scan_byte,
+                    hit_bf,
                 )
                 .unwrap();
                 assert_eq!(
@@ -194,7 +202,7 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
                             &params,
                             &options,
                             &subject,
-                            &lookup,
+                            table_for(scan_byte),
                             d,
                             scan_byte,
                             hit_bf,
@@ -243,7 +251,14 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
                 assert_eq!(plain, initial, "window={window} offset={offset}");
                 for (&(scan_byte, hit_bf), d) in arms.iter().zip(&mut tables) {
                     let hits = x_word_finder_direct(
-                        &batch, &params, &options, &subject, &lookup, d, scan_byte, hit_bf,
+                        &batch,
+                        &params,
+                        &options,
+                        &subject,
+                        table_for(scan_byte),
+                        d,
+                        scan_byte,
+                        hit_bf,
                     )
                     .unwrap();
                     let what = format!(
@@ -279,7 +294,14 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
             for &(scan_byte, hit_bf) in &arms {
                 let mut d = Diagonals::new(length, window).unwrap();
                 let hits = x_word_finder_direct(
-                    &batch, &params, &options, &short, &lookup, &mut d, scan_byte, hit_bf,
+                    &batch,
+                    &params,
+                    &options,
+                    &short,
+                    table_for(scan_byte),
+                    &mut d,
+                    scan_byte,
+                    hit_bf,
                 )
                 .unwrap();
                 assert_eq!(
@@ -316,7 +338,14 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
         .unwrap();
         for (&(scan_byte, hit_bf), d) in arms.iter().zip(&mut tables) {
             let hits = x_word_finder_direct(
-                &batch, &params, &options, &subject, &lookup, d, scan_byte, hit_bf,
+                &batch,
+                &params,
+                &options,
+                &subject,
+                table_for(scan_byte),
+                d,
+                scan_byte,
+                hit_bf,
             )
             .unwrap();
             assert_eq!(
@@ -554,14 +583,9 @@ fn x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables() {
         state ^= state << 17;
         (state % n as u64) as usize
     };
-    #[cfg_attr(
-        not(target_arch = "x86_64"),
-        expect(unused_mut, reason = "the AVX2 form is pushed on x86_64 only")
-    )]
-    let mut forms = vec![XScanByte::On { avx2: false }];
-    #[cfg(target_arch = "x86_64")]
-    if avx2_detected() {
-        forms.push(XScanByte::On { avx2: true });
+    let mut forms = vec![XScanByte::On { vector: false }];
+    if vector_detected() {
+        forms.push(XScanByte::On { vector: true });
     }
     let (mut compared, mut stops) = (0usize, 0usize);
     for (case, query_len) in [300usize, 1_200, 6_000].into_iter().enumerate() {
@@ -610,7 +634,7 @@ fn the_byte_scan_takes_sparse_tables_where_asked_and_only_standard_ones() {
     };
     let short: Vec<u8> = (0..300).map(|_| base()).collect();
     let long: Vec<u8> = (0..6_000).map(|_| base()).collect();
-    let plain = XScanByte::On { avx2: false };
+    let plain = XScanByte::On { vector: false };
     for (letters, sparse) in [(&short, true), (&long, false)] {
         let lookup = blastx_lookup(letters, &[]);
         let Lookup::Standard(table, kept) = &lookup else {
@@ -631,12 +655,15 @@ fn the_byte_scan_takes_sparse_tables_where_asked_and_only_standard_ones() {
             let inside = index < table.backbone.len();
             assert_eq!(byte as u32, bit * inside as u32, "index {index}");
         }
-        assert_eq!(
-            lookup.x_scan_presence(XScanByte::Sparse).is_some(),
-            sparse,
-            "{} letters",
-            letters.len()
-        );
+        // The sparse rule, on a table of its own (a table keeps its first answer): no bytes are
+        // built for a table it refuses.
+        let asked = blastx_lookup(letters, &[]);
+        let Lookup::Standard(_, kept) = &asked else {
+            unreachable!()
+        };
+        let taken = asked.x_scan_presence(XScanByte::Sparse).is_some();
+        assert_eq!(taken, sparse, "{} letters", letters.len());
+        assert_eq!(kept.presence.get().map(Option::is_some), Some(sparse));
     }
     let compressed = blastx_lookup(&short, &["-word_size", "5"]);
     assert!(matches!(compressed, Lookup::Compressed(_)));

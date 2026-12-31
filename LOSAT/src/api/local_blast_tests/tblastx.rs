@@ -4,8 +4,8 @@
 
 use super::support::{
     assert_all_failed_call_ends_run, assert_formats_as_alone, assert_later_batch_find_as_alone,
-    assert_observer_ranges, assert_tabular_ranges, fixture_sequence, reader_records, run_formats,
-    Run, TempFasta,
+    assert_later_receivers_as_alone, assert_observer_ranges, assert_tabular_ranges,
+    db_search_volumes, fixture_sequence, reader_records, run_formats, Run, TempFasta,
 };
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
@@ -833,15 +833,45 @@ fn a_find_of_a_later_batchs_generated_query_id_beside_outfmt_5_leaves_each_forma
     );
 }
 
-// The refusals of outfmt 0 to 4 that TBLASTX's writers make before any format of a `-db` call is
-// written (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review
-// RV2H-1 A-F5): the query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's scope finds as
-// the record lcl|kcd8 that `-query_loc` skips (rows db.x73.tx.disp.skip.ql.*;
-// `common::database::refuse_display_ids_in_run_scopes`): outfmt 0 refuses it alone and outfmt 6
-// and 7 write it, also in one call (LOSAT Web's outfmt 0 beside the argv's 6).
+// The refusals of outfmt 0 to 4 that TBLASTX's writers make for a `-db` call
+// (`anchored::refuse_pairwise_reports`) are each format's (line RG item X7-2h, review RV2H-1
+// A-F5): a query whose own record is a reported database sequence, whose query-anchored section's
+// merge NCBI BLAST+ 2.17.0 ends with an exception, which LOSAT writes too (rows
+// db.x73.tbx.own_lcl.mp2d.*), fails outfmt 1 and 3 alone, and outfmt 0 and 6 write it. The query lcl|kcz2 hits gi|91008|lcl|kcd8, whose display id NCBI's
+// scope finds as the record lcl|kcd8 that `-query_loc` skips: outfmt 0 writes that record's title
+// (rows db.x73.tx.disp.skip.ql.*), so no format refuses. The other formats of a call write as
+// their command lines alone (LOSAT Web's outfmt 0 beside the argv's 6), in the engine's own call
+// and in the library's, which gives a format that ends part-way its run alone.
 #[test]
 fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as_alone() {
-    let argv = [
+    let own = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/kb12c/kcn",
+        "-query",
+        "tests/db_search/kb12c/qnn_own_lcl_2.fna",
+        "-evalue",
+        "1e-10",
+        "-parse_deflines",
+    ];
+    assert_formats_as_alone(
+        &own,
+        &[("6", false), ("1", true), ("0", false), ("3", true)],
+    );
+    super::support::assert_owned_formats_as_alone(
+        &own,
+        &[
+            ("11", false),
+            ("1", true),
+            ("0", false),
+            ("3", true),
+            ("8", false),
+            ("6", false),
+            ("5", false),
+        ],
+    );
+    let skipped = [
         "losat",
         "tblastx",
         "-db",
@@ -854,7 +884,7 @@ fn a_pairwise_format_that_refuses_a_database_sequence_alone_leaves_the_others_as
         "-query_loc",
         "41-400",
     ];
-    assert_formats_as_alone(&argv, &[("6", false), ("0", true), ("7", false)]);
+    assert_formats_as_alone(&skipped, &[("6", false), ("0", false), ("7", false)]);
 }
 
 // A plus-strand HSP of a sequence that NCBI's scope finds as a query, which straddles the found
@@ -962,6 +992,58 @@ fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
     super::support::assert_all_failed_web_call_ends_run("tblastx", (b'N', 10_002));
 }
 
+// TBLASTX: a call whose format fails alone at the load that ends NCBI's run in the reports of the
+// batches before a refused batch (`BatchReports::write_before_refusal` of the one call after the
+// loop, `report_stream::Writes::Whole`) ends there, as the format's run alone, not with the later
+// batch's refusal (`assert_failed_alone_as_alone`; line RG-XT item X7-2h-U12, review RVU12C N9).
+// The cell `tblastx mz.fna` of `tests/run_end_batch_refusals.rs` (NCBI BLAST+ 2.17.0's rows and
+// error, exit status 2): `BATCH_SIZE=1` and `PRE_FETCH_SEQS_LIMIT=0`, `-outfmt "6 qseqid slen"`,
+// queries mix2_u, ENST00000320868.9 and z1's `qz` on `multidb/na multidb/nnp tchar/tc_v5z_n`; the
+// second query's report loads `na`'s subject, whose lookup walks `nnp` (no accession table) and
+// throws, so z1's batch, which LOSAT refuses, is never reached. The call returned z1's refusal.
+#[test]
+fn a_format_that_fails_alone_where_the_run_ends_before_a_refused_batch_ends_the_call_there() {
+    let test =
+        "a_format_that_fails_alone_where_the_run_ends_before_a_refused_batch_ends_the_call_there";
+    let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if !crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let mut text = std::fs::read_to_string(fixtures.join("multidb/mix2_q.fna")).expect("mix2_q");
+    let qv5z = std::fs::read_to_string(fixtures.join("tchar/tc_qv5z.fna")).expect("tc_qv5z");
+    text.push_str(&qv5z[qv5z.find(">qz ").expect("z1's query")..]);
+    let file = TempFasta(super::support::temp_path("run_end_refused_batch.fna"));
+    std::fs::write(&file.0, text).expect("the query file");
+    let query = file.0.display().to_string();
+    let database = ["multidb/na", "multidb/nnp", "tchar/tc_v5z_n"]
+        .map(|name| fixtures.join(name).display().to_string())
+        .join(" ");
+    let argv = [
+        "losat",
+        "tblastx",
+        "-query",
+        query.as_str(),
+        "-db",
+        database.as_str(),
+        "-num_threads",
+        "1",
+        "-evalue",
+        "1e-10",
+        "-max_hsps",
+        "1",
+    ];
+    let outfmt = "6 qseqid slen";
+    let alone = super::support::search_refusing(&argv, &[(outfmt, false)])
+        .0
+        .expect_err("the run alone ends at the load");
+    assert!(
+        alone.contains("DB contains no accession info."),
+        "the run alone: {alone}"
+    );
+    super::support::assert_failed_alone_as_alone(&argv, outfmt, &[]);
+}
+
 // TBLASTX under `-subject_loc 13-300`: `-subject`'s record `gb|KCW91004|`, which NCBI's scope finds
 // weakly as the query `gb|KCW91004.1|`, keeps its Seq-align at the searched coordinates (the
 // remap's mapper names the query on that row, `seqid::relation::subject_remap_kept`), so its rows
@@ -1014,7 +1096,9 @@ fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() 
 // the pair `gb|KCW91004.1|` / `gb|KCW91004|` that it keeps at the searched coordinates (line WUX
 // item D-59-3, review 6 open point; `assert_hit_records_as_table`). The moved pair's records read
 // the found query at the searched coordinates, 12 letters before the table's, and counted their
-// identities there (`report::set_found_rows`, before `found_rows_at_records`).
+// identities there (`report::set_found_rows`, before `found_rows_at_records`). Since review rvM70
+// L1 the rows themselves read the found query at the record coordinates (`report::PairwiseRows::
+// hit`, the one producer for the reports and these records); nothing overwrites them after.
 #[test]
 fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
     super::support::assert_hit_records_as_table(
@@ -1026,4 +1110,120 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
         "tests/db_search/x76/kcn.fa",
         "13-300",
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1452
+// Each format's receiver holds what its command line's run alone writes beside the lines that the
+// run of every format writes, the texts of its reads of the subjects too: the diagnostics without
+// the first format's receiver, with a later format's receiver, are the lines of that format's run
+// alone, as LOSAT Web counts them (stream 3; line WQA's walk F2, open point (ii), 2026-12-24).
+// tblastx, q0 (`t5/hd_q0.fna`) hits nds's `gb|DUP00001.1|`, whose lookup reads ndo_same's copy, of
+// a UTF8String title (the warning, at the batch's prefetch, which outfmt 6, 7, 0 and 5 make alike;
+// no frozen tblastx row of these volumes, whose tblastn rows show the warning there: each format's
+// run alone is LOSAT's; tests/db_search/README.md, item T5d fix 3).
+#[test]
+fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
+    let database = db_search_volumes(&["t5/ndo_same", "t5/nds"]);
+    let argv = later_reads_argv(&database);
+    for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+/// tblastx's command line of q0 (`t5/hd_q0.fna`) on `database` with NCBI's rows' `-evalue 1e-5
+/// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
+fn later_reads_argv(database: &str) -> [&str; 10] {
+    [
+        "losat",
+        "tblastx",
+        "-query",
+        "tests/db_search/t5/hd_q0.fna",
+        "-db",
+        database,
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
+    ]
+}
+
+// Review rvM70 L1 (line RG-KB item X7-3 PR-D, Decision C of the merge of line RG-XT item X7-6):
+// the caller's hit records of a `-subject` record that NCBI's scope finds as the query show the
+// subject frame that the custom tabular report of the same call writes (`sframe`: in the found
+// query's Bioseq, whose length the frame of a minus-strand row reads), as a database sequence's
+// found pair does; before the merge the records' frame read the `-subject` record's own length.
+// With and without `-subject_loc`. The found queries are 961 and 962 letters long and the
+// records 360 (288 searched under `-subject_loc`), so a minus-strand row's frame in the found
+// query differs from the one in the record (review rv70f LOW-1; NCBI BLAST+ 2.17.0's `sframe` of
+// these runs is the found query's, probed on the local oracle); the rows of the found pairs show
+// the query's Seq-id as `sseqid`.
+#[test]
+fn the_hit_records_of_a_found_subject_show_the_tables_subject_frame() {
+    const FIELDS: &str = "6 qseqid sseqid sstart send sframe";
+    const RECORD_LENGTH: usize = 360;
+    for query in [
+        "tests/db_search/x76/qnn_weak_name_2l.fna",
+        "tests/db_search/x76/qnn_weak_unver_2l.fna",
+    ] {
+        for loc in [None, Some("13-300")] {
+            let mut argv = vec![
+                "losat",
+                "tblastx",
+                "-query",
+                query,
+                "-subject",
+                "tests/db_search/x76/kcn.fa",
+                "-parse_deflines",
+                "-evalue",
+                "1e-10",
+            ];
+            argv.extend(loc.map(|loc| ["-subject_loc", loc]).into_iter().flatten());
+            let super::support::Called {
+                result,
+                sinks,
+                hit_records: records,
+                ..
+            } = super::support::search_called(&argv, &[(FIELDS, false)], true, None, None);
+            assert_eq!(result, Ok(()), "{argv:?}");
+            let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
+            let found_minus: Vec<(usize, i32)> = table
+                .lines()
+                .filter_map(|row| {
+                    let cells: Vec<&str> = row.split('\t').collect();
+                    let frame: i32 = cells[4].parse().expect("sframe");
+                    let high = cells[2]
+                        .parse::<usize>()
+                        .expect("sstart")
+                        .max(cells[3].parse().expect("send"));
+                    (cells[0] == cells[1] && frame < 0).then_some((high, frame))
+                })
+                .collect();
+            assert!(
+                !found_minus.is_empty(),
+                "{argv:?}: no minus-strand row of the found pair"
+            );
+            for (high, frame) in found_minus {
+                let in_record =
+                    crate::blastinput::seq_range::record_frame(false, high - 1, RECORD_LENGTH);
+                assert_ne!(frame, in_record, "{argv:?}: high end {high}");
+            }
+            let mut rows: Vec<String> = table
+                .lines()
+                .map(|row| row.splitn(3, '\t').nth(2).unwrap_or_default().to_owned())
+                .collect();
+            let mut shown: Vec<String> = records
+                .iter()
+                .map(|record| {
+                    let frame = record
+                        .shown_subject_frame()
+                        .expect("a translated subject row");
+                    format!("{}\t{}\t{frame}", record.hit.s_start, record.hit.s_end)
+                })
+                .collect();
+            assert!(!rows.is_empty(), "{argv:?}: no rows");
+            rows.sort();
+            shown.sort();
+            assert_eq!(shown, rows, "{argv:?}");
+        }
+    }
 }

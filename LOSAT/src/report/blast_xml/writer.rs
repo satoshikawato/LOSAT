@@ -11,11 +11,12 @@
 
 use anyhow::Result;
 
+use crate::report::row_letters::RowSide;
 use crate::report::serial::encoder::Encoder;
 use crate::report::serial::seqalign::AlignRow;
 use crate::report::serial::xml::{XmlEncoder, XmlPost, XmlThrow};
 
-use super::hsp::{mask_query_row, recount, round6, MaskLetter};
+use super::hsp::{mask_query_row, recount, round6, MaskLetter, Segment};
 use super::names::NO_DEFINITION_LINE;
 use super::records::{QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::common::GapEditOp;
@@ -126,6 +127,31 @@ pub(crate) fn run_ending_exception(
     crate::cli::NativeError::exception(exception).into()
 }
 
+/// The exception that ends the run after a document's posts (`DocumentPosts::ends_run`), and
+/// whether the run of the format alone ends with it alike (`own`): NCBI's object stream's throw at
+/// a string of the query or of the run (outfmt 5's header; a report of outfmt 14 outside its
+/// `Hit`s, `serial::xml::XmlThrow::in_hit`), which every run of the format meets at the same byte
+/// (`api::local_blast::AloneExact`); not a `Hit`'s strings, which a call reads as its model of the
+/// subjects does, nor an exception of the making of a report.
+#[derive(Clone, Debug)]
+pub struct RunEnding {
+    pub exception: crate::ncbi_exception::NcbiException,
+    pub own: bool,
+}
+
+impl RunEnding {
+    /// The run's error (`run_ending_exception`), marked as the format's own where it is
+    /// (`AloneExact`).
+    pub(crate) fn error(&self) -> anyhow::Error {
+        match self.own {
+            true => crate::api::local_blast::AloneExact::error(crate::cli::NativeError::exception(
+                &self.exception,
+            )),
+            false => run_ending_exception(&self.exception),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778,877-886 (cited at
 // `blast_xml2::Xml2Document::failed`), 877-888
 /// The outcome `written` of one query's structured report (`StructuredXml::query` of
@@ -177,7 +203,7 @@ pub struct DocumentPosts {
     /// The exception that ends the run after these posts: of NCBI's XML stream (the BLAST XML
     /// header, a 14 side file) or of the making of a 13 or 14 side file's report
     /// (`Xml2Document::failed`) (`run_ending_exception`).
-    pub ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+    pub ends_run: Option<Box<RunEnding>>,
     /// A write of a side file of outfmt 13 or 14 that failed while its report was written in parts
     /// (`blast_xml2::framing::Xml2Document::report_part`): these posts are those NCBI made before
     /// the failing write, and the run ends with this error after them, at any part of the report
@@ -314,7 +340,7 @@ pub(crate) struct Scratch {
     pub(crate) hseq: Vec<u8>,
     pub(crate) midline: Vec<u8>,
     pub(crate) columns: Vec<usize>,
-    pub(crate) segments: Vec<(usize, usize)>,
+    pub(crate) segments: Vec<Segment>,
     hit: Vec<u8>,
     /// The `Iteration`'s part after `</Iteration_query-len>` (`BlastXmlWriter::query`).
     tail: Vec<u8>,
@@ -719,7 +745,12 @@ impl StructuredXml for BlastXmlWriter {
             let header = out.len();
             if let Some(thrown) = write_header(out, run, query, &mut self.posts.posts)? {
                 // No `Iteration` and no `Hit` of the query is made: the run ends after the posts.
-                self.posts.ends_run = Some(Box::new(thrown.exception()));
+                // The header's strings are the query's and the run's: the format's own
+                // (`RunEnding::own`).
+                self.posts.ends_run = Some(Box::new(RunEnding {
+                    exception: thrown.exception(),
+                    own: true,
+                }));
                 return Ok(());
             }
             // `serial_xml_start`, then the `<BlastOutput_iterations>` line: two insertions into
@@ -1137,11 +1168,11 @@ pub(crate) fn write_caught_hsp<E: Encoder>(enc: &mut E, number: i32, hsp: &XmlHs
     enc.end_sequence();
 }
 
-/// The Dense-seg segments of an edit script as inclusive column ranges (`GetAlnStart` /
-/// `GetAlnStop`); without a script, or with an empty one, one segment over the row (the whole
-/// HSP as one substitution, as OF3's Seq-align writer does for an empty script,
+/// The Dense-seg segments of an edit script (`XmlHsp::ops`); without a script, or with an empty
+/// one, one segment over the row (the whole HSP as one substitution, as OF3's Seq-align writer
+/// does for an empty script,
 /// `collect_seq_align_data`: `GapEditScript::Sub(q_end - q_offset)`).
-fn fill_segments(segments: &mut Vec<(usize, usize)>, ops: Option<&[GapEditOp]>, width: usize) {
+fn fill_segments(segments: &mut Vec<Segment>, ops: Option<&[GapEditOp]>, width: usize) {
     segments.clear();
     match ops {
         Some(ops) if !ops.is_empty() => {
@@ -1151,13 +1182,21 @@ fn fill_segments(segments: &mut Vec<(usize, usize)>, ops: Option<&[GapEditOp]>, 
                 if length == 0 {
                     continue;
                 }
-                segments.push((start, start + length - 1));
+                segments.push(Segment {
+                    start,
+                    stop: start + length - 1,
+                    query: RowSide::Query.reads(op),
+                });
                 start += length;
             }
         }
         _ => {
             if width > 0 {
-                segments.push((0, width - 1));
+                segments.push(Segment {
+                    start: 0,
+                    stop: width - 1,
+                    query: true,
+                });
             }
         }
     }
@@ -1257,7 +1296,7 @@ pub(crate) fn count_hsp(
 /// (`serial::seqalign::row_end_gaps`: a Smith-Waterman alignment of `-use_sw_tback`) the end
 /// character of `GetWholeAlnSeqString`, a space, as `Hsp_qseq` and `Hsp_hseq` show them. The
 /// query row's masking and the midline read the row before (the masking counts the residues by
-/// their `-`); the midline already has a space there. NCBI masks the row with its spaces and
+/// their segments); the midline already has a space there. NCBI masks the row with its spaces and
 /// skips only `-`, a mask that runs past the query's last letter reaching the row's last column;
 /// the order is the same here because a Smith-Waterman alignment ends at its maximum, never with
 /// a gap, and a mask starts at a letter, after the leading gaps.

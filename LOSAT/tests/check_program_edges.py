@@ -21,7 +21,8 @@ to an absolute module path through the real module tree (from `lib.rs` through `
 expanded (`{a, b::{c, d}}` gives one site per leaf). Comments, string literals and char literals
 are blanked first; the `pub(in ...)` visibility is not a reference. A site is test code when it
 is inside an item, statement or field under a `cfg` that requires `test` (`all(test, x)`;
-`any(test, x)` is code), inside a `#[test]` fn, or in a file reached through a
+`any(test, x)` is code) or `losat_fuzz`, the cfg of the fuzz targets' build (LOSAT/fuzz),
+inside a `#[test]` fn, or in a file reached through a
 `#[cfg(test)] mod x;` (transitively) or under an inner `#![cfg(test)]`. An edge's scope is `code`
 when it has a site outside test code, else `test`.
 
@@ -218,8 +219,9 @@ def match_brackets(masked: str) -> dict[int, int]:
 
 def cfg_requires_test(predicate: str) -> bool:
     """Whether the cfg predicate (the inside of `cfg(...)`, no spaces, string values blanked) can
-    hold only when `test` does: `test`, `all(test, x)`, `any(test, all(test, y))`; not
-    `any(test, x)`."""
+    hold only when `test` or `losat_fuzz` does: `test`, `all(test, x)`, `any(test, all(test, y))`,
+    `any(test, losat_fuzz)`; not `any(test, x)`. `losat_fuzz` is the cfg of the fuzz targets' build
+    (LOSAT/fuzz), which no build of the product sets."""
 
     def term(i: int) -> tuple[bool, int]:
         m = WORD_RE.match(predicate, i)
@@ -246,7 +248,7 @@ def cfg_requires_test(predicate: str) -> bool:
             while i < len(predicate) and predicate[i] not in ",)":
                 i += 1
             return False, i
-        return name == "test", i
+        return name in ("test", "losat_fuzz"), i
 
     return term(0)[0]
 
@@ -793,9 +795,14 @@ def scan(root: Path) -> Graph:
 
 
 def load_listed(path: Path) -> dict[tuple[str, str], str]:
-    """The rows of the edge list: (src, dst) -> scope."""
+    """The rows of the edge list `path`."""
+    return parse_listed(read_utf8(path), str(path))
+
+
+def parse_listed(text: str, path: str) -> dict[tuple[str, str], str]:
+    """The rows of an edge list (`path` names it in an error): (src, dst) -> scope."""
     rows: list[tuple[int, list[str]]] = []
-    for number, line in enumerate(read_utf8(path).splitlines(), start=1):
+    for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip() or line.startswith("#"):
             continue
         rows.append((number, line.split("\t")))

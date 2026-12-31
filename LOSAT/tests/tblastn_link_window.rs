@@ -33,11 +33,10 @@ fn queries() -> &'static [PathBuf; 2] {
     })
 }
 
-/// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables`
-/// and `LOSAT_X_STATS` as its only `LOSAT_*` variables, except `LOSAT_BLASTX_WORKER_LOG`: a build
-/// with the worker probe (`--all-features`) writes to that file as soon as a pool starts, so the
-/// caller's value is kept, or a file of the tests is named. Returns the report and the standard
-/// error.
+/// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables` and
+/// `LOSAT_X_STATS` as its only `LOSAT_*` variables, except the caller's `LOSAT_BLASTX_WORKER_LOG`,
+/// which names the log of a build with the worker probe (`--all-features`). Returns the report and
+/// the standard error.
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
     const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
@@ -46,9 +45,6 @@ fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>
         if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
             command.env_remove(name);
         }
-    }
-    if std::env::var_os(WORKER_LOG).is_none() {
-        command.env(WORKER_LOG, query.with_file_name("worker.log"));
     }
     let output = command
         .arg("tblastn")

@@ -276,6 +276,11 @@ printf '%s\n' x101.smp x102.smp x103.smp > listhx.txt
 mkdir hx
 "$N/makeprofiledb" -in listhx.txt -out hx/rps_mini -title rps_mini -dbtype rps
 for ext in phr pin pdb pos; do cp "hx/rps_mini.$ext" "$O/hx.$ext"; done
+# s531 (line RL4 item rps-late-lambda-reproduce): rps_mini at the scale 531, whose .aux and .rps the rows put in rps_mini's place
+# (0.267 / 531 * 531 is not 0.267); the .loo, the other file that differs, stays at the scale 100 in the rows.
+mkdir s531
+"$N/makeprofiledb" -in list.txt -out s531/rps_mini -title rps_mini -dbtype rps -scale 531
+for ext in aux rps; do cp "s531/rps_mini.$ext" "$O/rps_mini_s531.$ext"; done
 # rps_wide and its table with ungrouped cells.
 python3 "$HERE/build_wide.py" tile f101.smp 700 wide.smp
 echo wide.smp > wide.txt

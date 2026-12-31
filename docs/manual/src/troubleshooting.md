@@ -2,6 +2,92 @@
 
 Common issues in LOSAT v0.2.0. For unlisted problems, see [Where to report a problem](#where-to-report-a-problem).
 
+## `losat` does not start
+
+See [System requirements](installation.md#system-requirements) for the OS and runtime libraries each download needs.
+
+### Linux: `GLIBC_2.34` not found
+
+```text
+losat: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.34' not found (required by losat)
+```
+
+This message comes from the pre-built v0.2.0 Linux archive, which requires glibc 2.34 or later (for example, Rocky Linux 9 or Debian 12), or from a `losat` that was built from source on a newer Linux system than this one. On older systems such as Rocky Linux 8, Ubuntu 20.04 and Debian 11, `losat` prints one such line for each glibc version that is missing (`GLIBC_2.32`, `GLIBC_2.33`, ...) and exits with status 1.
+
+Use one of these instead ([System requirements](installation.md#system-requirements) gives the glibc version each download needs):
+
+- Use the Linux archive of v0.3.0 or later, which needs glibc 2.17 or later (for example, CentOS 7, Rocky Linux 8, Ubuntu 20.04 and Debian 11; [Pre-built release files](installation.md#pre-built-release-files)).
+- Install `losat` from [Bioconda](installation.md#bioconda).
+- Install from crates.io with `cargo install --locked losat`, using Rust 1.92 or later (not 1.97.0) and a linker ([Build from source](installation.md#build-from-source)).
+- With Python 3.10 or later, run `pip install pylosat` if you only need the Python library ([Python (`pylosat`)](libraries/python.md)); it does not provide the `losat` command. The system Python of Rocky Linux 8, Ubuntu 20.04 and Debian 11 is older: see [Python older than 3.10](#python-older-than-310).
+
+### Alpine Linux: `sh: losat: not found`
+
+```text
+sh: losat: not found
+```
+
+Although the `losat` file is there, Alpine Linux does not have the glibc loader that the release binary expects.
+
+On Alpine 3, install `gcompat` and `libgcc`, then run `losat` again:
+
+```bash
+apk add gcompat libgcc
+```
+
+### Windows: missing `VCRUNTIME140.dll`
+
+The v0.2.0 Windows release archive and a `losat.exe` built by `cargo install losat` or from a v0.2.0 checkout of the repository need `VCRUNTIME140.dll`, which the Microsoft Visual C++ Redistributable installs; without that file Windows cannot start `losat.exe`. A build from a checkout of v0.3.0 or later (`cargo build --release` in `LOSAT/`, `x86_64` MSVC toolchain) does not need that file.
+
+If you downloaded the v0.2.0 archive, use the Windows archive of v0.3.0 or later ([Pre-built release files](installation.md#pre-built-release-files)), or install the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) and run `losat.exe` again. If you built `losat.exe` yourself, install that redistributable and run `losat.exe` again.
+
+## `pip install pylosat` fails
+
+### Python older than 3.10
+
+```text
+ERROR: Could not find a version that satisfies the requirement pylosat (from versions: none)
+ERROR: No matching distribution found for pylosat
+```
+
+`pylosat` requires Python 3.10 or later ([System requirements](installation.md#system-requirements)), so `pip` finds no version for an older one, such as the system Python of Rocky Linux 8 (3.6), Ubuntu 20.04 (3.8) or Debian 11 (3.9). Newer versions of `pip` first print `ERROR: Ignored the following versions that require a different python version: 0.2.0 Requires-Python >=3.10`.
+
+Create an environment with CPython 3.10 or later and install into it, for example with conda:
+
+```bash
+conda create -n pylosat -c conda-forge python=3.12 pip
+conda activate pylosat
+pip install pylosat
+```
+
+### Debian 12: `externally-managed-environment`
+
+```text
+error: externally-managed-environment
+```
+
+Debian's own `pip` does not install packages into the system's Python. Install `pylosat` into a virtual environment (first `sudo apt install python3-venv`) and run your scripts with its `python`:
+
+```bash
+python3 -m venv ~/pylosat-env
+~/pylosat-env/bin/pip install pylosat
+~/pylosat-env/bin/python -c "import pylosat; print(pylosat.__version__)"
+```
+
+### Alpine Linux and other systems without a wheel
+
+```text
+error: metadata-generation-failed
+```
+
+PyPI has no musl wheel for Alpine Linux (or wheels for platforms outside [System requirements](installation.md#system-requirements)), so `pip` falls back to building the source distribution; on Alpine without Rust, its build tool downloads Rust, which does not start there because `libgcc` is missing.
+
+To install a pre-built wheel instead, use a glibc-based Linux with CPython 3.10 or later rather than Alpine, for example Debian 12 with a [virtual environment](#debian-12-externally-managed-environment). On other platforms without a wheel, follow the source-build instructions on [Python (`pylosat`)](libraries/python.md#installation).
+
+### Free-threaded Python
+
+PyPI has no `pylosat` wheel for free-threaded CPython, so `pip` starts to build the source distribution. To install a pre-built wheel, use a standard (not free-threaded) CPython 3.10 or later.
+
 ## LOSAT says an option is not supported
 
 ```text
@@ -40,6 +126,8 @@ Text `-seqidlist` or `-negative_seqidlist` files print `Warning: [blastp] To obt
 
 `-query`, `-subject` and `makeblastdb -in` files named `.gz`, `.bz2` or `.zst` inflate by suffix alone. A file with those suffixes that is not really compressed fails before searching (`-query: 'x.fa.gz' is named .gz but is not gzip data`, exit status 1); rename or decompress it. Search programs write the inflated copy next to the input; if that folder refuses it or has no room, they use `TMPDIR`, so point it to a folder with room (`makeblastdb` streams without a copy; [Environment variables](environment.md#temporary-files)); WASI has no `TMPDIR` ([below](#wasi-host-problems)).
 
+A `.bz2` or `.zst` file cut short is read without an error up to what its decoder gave out before the cut (which can end well before the cut, since bzip2 emits nothing for an incomplete block): if a database or query looks shorter than expected, test the file (`bzip2 -t`, `zstd -t`) or fetch it again. A `.gz` file cut inside a member's header, right after it or inside its compressed data fails (`is named .gz but is not gzip data (...)`), except for the short-cut and trailing-8-byte cases that `makeblastdb` accepts ([Compressed inputs](differences.md#compressed--query--subject-and--in)).
+
 ## macOS blocks the downloaded program
 
 A browser download can carry a quarantine mark; Gatekeeper can then refuse to start the unsigned `losat`, saying it cannot be opened because it comes from an unidentified developer. This is the standard macOS step, not something LOSAT checks (the maintainers cannot test on Apple hardware). If you trust the file, first [check it](installation.md#check-a-download) against `SHA256SUMS`, then clear the mark:
@@ -53,7 +141,7 @@ xattr -d com.apple.quarantine ./losat
 ## Windows
 
 - **Security prompt on `losat.exe`:** binaries are unsigned; check `SHA256SUMS` first.
-- **Not found or stale shims:** unzip, add `losat.exe`'s folder to `PATH` (or run it by its full path), and re-run `losat --install-shims` after upgrades to refresh `.exe` copies ([Platforms](platforms.md#windows) covers `;` in `BLASTDB` and local times).
+- **Not found or stale shims:** unzip, add `losat.exe`'s folder to `PATH` (or run it by its full path), and re-run `losat --install-shims` after upgrades, so that the names run the new `losat.exe` ([Platforms](platforms.md#windows) covers `;` in `BLASTDB` and local times).
 
 ## WASI host problems
 
@@ -89,7 +177,7 @@ Both take `-db` only; `-subject` prints usage and `Unknown argument: "subject"` 
 
 ## `blastn -use_index true` stops with an error
 
-`losat blastn -use_index true` refuses damaged or mismatched `makembindex` volumes ([What LOSAT refuses](refusals.md#blastn)); omit `-use_index true` to search unindexed.
+On damaged or mismatched `makembindex` volumes, `losat blastn -use_index true` stops with NCBI's error—`LOSAT indexed database error: Database index: could not load index<path>: ...` (exit status 2) for a later old-style volume that cannot be opened or has a damaged or wrong-endian header, or any old-style volume of an index version other than 5 and 6, and `LOSAT engine error:` (exit status 3) for a wrong-version new-style volume, one after the first with a bad header, or a short old-style index across multiple query batches or chunks—while other damaged or mismatched volumes are refused with exit status 1 ([What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search unindexed.
 
 ## `deltablast`, `rpsblast`, `rpstblastn`, or `rpsbproc` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 

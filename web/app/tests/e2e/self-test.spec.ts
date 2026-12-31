@@ -11,6 +11,8 @@ import type { Release } from '../../src/domain/release';
 import { NCBI_BLAST_VERSION, SMALL_EXAMPLE_DIGESTS } from '../../src/domain/small-example-digests';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { fakeEngineOnly } from './support/fake-engine';
+import { tabBack, tabForward } from './support/keyboard';
 import { focused, forget, listen, told } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { reportProcessors } from './support/processors';
@@ -315,8 +317,7 @@ test.describe('the self-test on the engine', () => {
   });
 });
 
-test('a build without the engine says that the self-test cannot run', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, 'this build has the engine');
+test('a build without the engine says that the self-test cannot run', fakeEngineOnly('only a build without the engine says so'), async ({ page }) => {
   await listen(page);
   await openSearch(page);
   await openSelfTest(page);
@@ -445,17 +446,17 @@ test('the headings of "Getting started" and "Test this browser" hold the focus a
     await open.focus();
     await page.keyboard.press('Enter');
     await expect(heading).toBeFocused();
-    await page.keyboard.press('Shift+Tab');
+    await tabBack(page);
     const before = await focused(page);
     expect.soft(before, `${name}: Shift+Tab from the heading`).not.toBe('BODY');
     await expect.soft(heading, `${name}: the heading once the focus moved on`).not.toHaveAttribute('tabindex');
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     expect.soft(await focused(page), `${name}: Tab from the control before the heading`).toBe(next);
     await heading.scrollIntoViewIfNeeded();
     const box = (await heading.boundingBox())!;
     await page.mouse.click(box.x + 10, box.y + box.height / 2);
     expect.soft(await focused(page), `${name}: the heading clicked`).toBe('BODY');
-    await page.keyboard.press('Shift+Tab');
+    await tabBack(page);
     expect.soft(await focused(page), `${name}: Shift+Tab after the heading clicked`).toBe(before);
   }
 });

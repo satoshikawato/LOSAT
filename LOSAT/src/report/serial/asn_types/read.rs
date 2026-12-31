@@ -396,6 +396,32 @@ fn update<I: Input>(inp: I, class: u16, member: &'static Member) -> Read<Value> 
     (value.map_err(ReadError::from), reader.posts)
 }
 
+/// What the reader saw of the Seq-ids that it kept in an object (`ObjectStream::seq_ids_read`): a
+/// reader of the object that looks for a Seq-id of one kind among those of a part of it asks this
+/// first, and walks that part only where the object holds one of that kind. Its one producer is
+/// the reader of the Seq-id (`seq_id::read_seq_id_into`, in the alternatives of that kind alone,
+/// `TypedReader::note_pir_or_prf`, so that another Seq-id costs nothing), which reads every Seq-id
+/// value of the object: an object read in another way, or made, has [`SeqIdsRead::ANY`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SeqIdsRead {
+    /// Whether a Seq-id kept is a `pir` or `prf` Seq-id (`ParsedSeqId::Pir`, `ParsedSeqId::Prf`).
+    pir_or_prf: bool,
+}
+
+impl SeqIdsRead {
+    /// The fact of an object whose Seq-ids no reader saw: any kind may be there.
+    pub(crate) const ANY: SeqIdsRead = SeqIdsRead { pir_or_prf: true };
+    /// The fact of an object without Seq-ids, before its first one is read.
+    const NONE: SeqIdsRead = SeqIdsRead { pir_or_prf: false };
+
+    /// Whether a Seq-id of the object can be a `pir` or `prf` Seq-id: when not, none is (a lookup
+    /// of the object's ids that only such an id makes, `seqid::relation::asks_name_blockers`,
+    /// needs no walk of them).
+    pub(crate) fn pir_or_prf(self) -> bool {
+        self.pir_or_prf
+    }
+}
+
 /// Objects one after another from one input (`ObjectStream::read_object`), each read by a new
 /// state of NCBI's stream at the byte after the last one the object before it took (NCBI gives the
 /// bytes its stream did not use back when an object ends, `CIStreamBuffer::Close`,
@@ -604,6 +630,11 @@ impl<I: Input, C: Classes> ObjectStream<I, Vec<Post>, C> {
         self.reader.null_element
     }
 
+    /// What the reader saw of the Seq-ids kept in the last object read (`read_object`).
+    pub(crate) fn seq_ids_read(&self) -> SeqIdsRead {
+        self.reader.seq_ids
+    }
+
     /// Enables single-pass detection of `AutodefOptions` `User-object` descriptors inside
     /// `CSeq_descr::PostRead` for subsequent [`read_object`](Self::read_object) calls.
     ///
@@ -746,6 +777,9 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
     /// element stated as `NULL`, `next_element`): when not, no part of it holds one
     /// (`view::V::holds_null_element` is false for each, `ObjectStream::null_element_read`).
     null_element: bool,
+    /// What the reader saw of the Seq-ids kept in the object being read (`note_pir_or_prf`,
+    /// `ObjectStream::seq_ids_read`).
+    seq_ids: SeqIdsRead,
     /// Whether `CSeq_descr::PostRead` notes any `AutodefOptions` `User-object` in the object being
     /// read (`ObjectStream::track_autodef` / `ObjectStream::saw_autodef`).
     track_autodef: bool,
@@ -801,6 +835,8 @@ pub(crate) trait Classes {
     fn missing(&mut self, member: &Member);
     /// [`Built::class_named`].
     fn class_named(&self, name: &[u8]) -> Option<u16>;
+    /// [`Built::ask_unsure`].
+    fn ask_unsure(&mut self, _name: &[u8]) {}
 }
 
 /// The registry of a reader that keeps none ([`Classes`]).
@@ -883,6 +919,9 @@ impl<C: Classes + ?Sized> Classes for &mut C {
     fn class_named(&self, name: &[u8]) -> Option<u16> {
         (**self).class_named(name)
     }
+    fn ask_unsure(&mut self, name: &[u8]) {
+        (**self).ask_unsure(name);
+    }
 }
 
 impl Classes for Built {
@@ -901,6 +940,9 @@ impl Classes for Built {
     }
     fn class_named(&self, name: &[u8]) -> Option<u16> {
         Built::class_named(self, name)
+    }
+    fn ask_unsure(&mut self, name: &[u8]) {
+        Built::ask_unsure(self, name);
     }
 }
 
@@ -952,6 +994,11 @@ pub(crate) struct Built {
     /// its end, each OPTIONAL and its type asked for ([`missing`](Self::missing)): an end after
     /// it passes nothing new (`asn_text_reader::Reader::next_member`).
     passed: [u8; TYPE_COUNT],
+    /// The classes that the process may have built, or not ([`note_unsure`](Self::note_unsure)).
+    unsure: ClassSet,
+    /// Whether a `:name` asked for one of them while no read had built it
+    /// ([`asked_unsure`](Self::asked_unsure)).
+    asked_unsure: bool,
     /// The classes noted where NCBI's reader asks for them (debug builds).
     #[cfg(debug_assertions)]
     shadow: [u64; BUILT_WORDS],
@@ -979,6 +1026,8 @@ impl Default for Built {
         Built {
             classes: [0; BUILT_WORDS],
             passed: MEMBER_COUNTS,
+            unsure: ClassSet::EMPTY,
+            asked_unsure: false,
             #[cfg(debug_assertions)]
             shadow: [0; BUILT_WORDS],
         }
@@ -1062,6 +1111,28 @@ impl Built {
             let info = super::type_info(ty);
             self.has(ty) && !info.name().is_empty() && info.name().as_bytes() == name
         })
+    }
+
+    /// The classes of `set` that the program may have built, or not, between two objects
+    /// (blast_formatter after a prefetch that a lookup's throw ended: the definition lines' where
+    /// it loaded a database sequence first).
+    pub(crate) fn note_unsure(&mut self, set: &ClassSet) {
+        self.unsure = self.unsure.union(*set);
+    }
+
+    /// The registry holds no class named `name`: noted where it may hold one
+    /// ([`note_unsure`](Self::note_unsure)), so that the read's result is not NCBI's for sure.
+    fn ask_unsure(&mut self, name: &[u8]) {
+        self.asked_unsure |= (0..TYPE_COUNT as u16).any(|ty| {
+            self.unsure.0[usize::from(ty) / 64] & (1 << (ty % 64)) != 0
+                && super::type_info(ty).name().as_bytes() == name
+        });
+    }
+
+    /// Whether a read asked for a class that the process may have built, or not
+    /// ([`note_unsure`](Self::note_unsure)).
+    pub(crate) fn asked_unsure(&self) -> bool {
+        self.asked_unsure
     }
 
     /// The start of a value of the type `TY` that a hand grammar reads: [`resolve`](Self::resolve)
@@ -1816,6 +1887,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
             outer: None,
             open: Vec::new(),
             null_element: false,
+            seq_ids: SeqIdsRead::NONE,
             track_autodef: false,
             saw_autodef: false,
             utf8_once: Utf8TagOnce::default(),
@@ -1863,6 +1935,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         self.held_elements.clear();
         self.recent_ids = [None, None];
         self.null_element = false;
+        self.seq_ids = SeqIdsRead::NONE;
         self.saw_autodef = false;
         self.root = NO_TYPE;
     }
@@ -2040,6 +2113,14 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         id
     }
 
+    /// Notes in the object's [`SeqIdsRead`] a `pir` or `prf` Seq-id that the Seq-id reader read
+    /// (`seq_id::read_seq_id_into`), where the object keeps it (`keep`: the generic value's Seq-id,
+    /// `read_value`, is kept where `keep` holds, and its reader does not change `keep`).
+    #[inline(always)]
+    pub(super) fn note_pir_or_prf(&mut self) {
+        self.seq_ids.pir_or_prf |= self.keep;
+    }
+
     /// `SkipFileHeader` of the type: the type name of a text document must be the root's.
     fn file_header(&mut self, name: &'static str) -> R<()> {
         match self.inp.read_file_header()? {
@@ -2187,6 +2268,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     #[inline(never)]
     fn registered_other(&mut self, name: &[u8], skip: bool) -> R<Pointee> {
         let Some(class) = self.built.class_named(name) else {
+            self.built.ask_unsure(name);
             return Err(Fail::serial(NcbiException::new(
                 CLASS_NOT_FOUND,
                 format!("class not found: {}", String::from_utf8_lossy(name)),
@@ -3175,7 +3257,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     /// `CEnumeratedTypeInfo::ReadEnum` / `SkipEnum` over `ReadEnum` of the stream: an exception
     /// gets the line of the type's `NCBI_RETHROW_SAME` (an end of the input stays one).
     // NCBI reference (598d8ae6): c++/src/serial/enumerated.cpp:416-432
-    // (`SkipEnum`, 468-484, reads the value the same way and rethrows at 478.)
+    // (`SkipEnum`, 468-484, reads the value the same way and rethrows at :478.)
     pub(super) fn enum_number(
         &mut self,
         values: &'static [EnumValue],

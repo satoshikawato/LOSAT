@@ -1,7 +1,7 @@
 //! The setup of a BLASTP call before its search (`run_call`, from its requested formats to the
 //! shape of its scan): the reports that the call's formats ask for (`requested_reports`), the
 //! queries' IDs, titles and lengths (`query_meta`), the query frames (`query_frames_of`), the
-//! encoded subjects and their titles (`call_subjects`), the scoring values and X-drops
+//! encoded subjects (`call_subjects`), the scoring values and X-drops
 //! (`call_scoring`), the query batches, the lookup table and the query contexts (`call_lookup`),
 //! the database's extent (`db_extent`), the search spaces (`call_search_spaces`), the cutoffs
 //! (`prelim_cutoffs`), the statistics of each subject (`subject_parameters`), the hit lists
@@ -41,11 +41,11 @@ use super::{
     blastp_query_frames_marked, blastp_seqalign_format, blastp_text_format,
     blastp_x_dropoff_init_for_context, blastp_xml2_kind, build_blastp_concatenated_query,
     build_redone_match_heaps, compute_blosum62_ideal_karlin_params, compute_diag_table_shape,
-    database, prepare_blastp_subjects_preserving_order, psi_round, pssm_hooks, rps_hooks,
-    split_option_space, x_blocks_contexts, x_ih_pool, x_lookup_ahead, x_prelim_block_plan,
-    x_soft_subject, BlastpContextLookupBounds, BlastpPrelimCutoffs, BlastpRanges, BlastpReport,
-    BlastpReports, BlastpRuntimeLookup, BlastpSubjectParameters, BlastpSumStats, CallTableWords,
-    PrelimFilter, PrelimOnly,
+    database, psi_round, pssm_hooks, rps_hooks, split_option_space, x_blocks_contexts, x_ih_pool,
+    x_lookup_ahead, x_prelim_block_plan, x_soft_subject, BlastpContextLookupBounds,
+    BlastpPrelimCutoffs, BlastpRanges, BlastpReport, BlastpReports, BlastpRuntimeLookup,
+    BlastpSubjectParameters, BlastpSubjectSource, BlastpSumStats, CallTableWords, PrelimFilter,
+    PrelimOnly,
 };
 use crate::algorithm::blastp::args::{
     BlastpCompositionMode, BlastpLookupTableType, ResolvedBlastpArgs,
@@ -54,7 +54,6 @@ use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHitList};
 use crate::algorithm::blastp::x_prelim_compact::{x_expanded_lists, XPrelimHsp};
 use crate::algorithm::blastp::{tabular, x_query_blocks, x_seed_fused, x_ungapped_sent};
-use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_bpclut_on;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::api::local_blast::ReportOutputs;
@@ -72,9 +71,8 @@ use crate::stats::{
 use crate::utils::threading::SearchPool;
 
 /// What `query_frames_of`, `call_subjects` and `call_lookup` read of `search_call`: each field is
-/// `search_call`'s value of the same name, by reference where it is not `Copy` (`subject_records`
-/// are those of a FASTA subject set, none for a database; `x_block_inputs` are a query block's
-/// subjects, query frames and subject scan ranges, LOSAT_X_BPQBLOCK). `'a` is the lifetime of
+/// `search_call`'s value of the same name, by reference where it is not `Copy` (`x_block_inputs` are
+/// a query block's subjects, query frames and subject scan ranges, LOSAT_X_BPQBLOCK). `'a` is the lifetime of
 /// what the query frames and the subjects borrow, which the search hands on (`SearchedCall`); `'s`
 /// that of what the search reads only (`args`, `prelim`, `ranges`, `reports`), whose borrow ends
 /// with the last call.
@@ -83,7 +81,7 @@ use crate::utils::threading::SearchPool;
 pub(super) struct CallSetup<'s, 'a> {
     pub(super) args: &'s ResolvedBlastpArgs,
     pub(super) query_records: &'a [FastaRecord],
-    pub(super) subject_records: &'a [FastaRecord],
+    pub(super) subject_source: BlastpSubjectSource<'a>,
     pub(super) prelim: &'s Option<PrelimOnly<'a>>,
     pub(super) query_chunk: bool,
     #[allow(clippy::type_complexity)]
@@ -93,11 +91,6 @@ pub(super) struct CallSetup<'s, 'a> {
         Option<&'a [Vec<(i32, i32)>]>,
     )>,
     pub(super) blastp_parallel_pool: &'s SearchPool<'a>,
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(super) blastp_num_threads: usize,
     pub(super) ranges: &'s BlastpRanges<'s>,
     pub(super) reports: &'s BlastpReports<'s>,
 }
@@ -256,90 +249,38 @@ pub(super) fn query_frames_of<'a>(
     }
 }
 
-/// The call's encoded subjects by subject index, the block search's subject IDs and titles
-/// (`x_meta`, LOSAT_X_BPQBLOCK) and the subjects' titles as the reports write them
-/// (`call_subjects`).
+/// The set's coded subjects by subject index (borrowed), and the block search's subject IDs
+/// (`x_meta`, LOSAT_X_BPQBLOCK): `call_subjects`.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/api/setup_factory.hpp:337-338
 pub(super) struct BlastpCallSubjects<'a> {
-    pub(super) subjects: Cow<'a, [EncodedProtein]>,
+    pub(super) subjects: &'a [EncodedProtein],
     pub(super) x_meta: Option<&'a XSubjectMeta>,
-    pub(super) subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
 }
 
-/// The subjects of a FASTA subject set encoded once, owned where the call encodes them (none for a
-/// database, whose sequences are read in blocks; the block search's encoded once for all blocks,
-/// LOSAT_X_BPQBLOCK, borrowed), the block search's subject IDs and titles, and the subjects'
-/// titles (none for a call of the preliminary stage only).
+/// The coded subjects of a FASTA subject set, which the set holds once for all calls (coded here
+/// where nothing has coded them yet: a library caller's records; none for a database, whose
+/// sequences are read in blocks), and the block search's subject IDs.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_query_factory.cpp:101-102
 pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallSubjects<'a>> {
     let CallSetup {
-        args,
-        subject_records,
-        prelim,
-        x_block_inputs,
+        subject_source,
         blastp_parallel_pool,
-        #[cfg(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        ))]
-        blastp_num_threads,
         ..
     } = *setup;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
-    // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search encodes the subjects once
-    // (`x_query_blocks::XBlockSubjects`), and so does the search of all queries whose preliminary
-    // stage runs in blocks (`PrelimOnly::Block`); the same values.
-    let subjects: Cow<'a, [EncodedProtein]> = if let Some(encoded) = x_block_inputs
-        .map(|(subjects, _, _)| subjects)
-        .or_else(|| x_query_blocks::x_block_subjects(blastp_parallel_pool, subject_records))
-    {
-        Cow::Borrowed(encoded)
-    } else {
-        #[cfg(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        ))]
-        let prepared_subjects = prepare_blastp_subjects_preserving_order(
-            subject_records,
-            args.num_threads,
-            blastp_num_threads,
-            blastp_parallel_pool,
-        )?;
-        #[cfg(any(
-            not(feature = "parallel"),
-            all(target_arch = "wasm32", not(feature = "wasm-threads"))
-        ))]
-        let prepared_subjects =
-            prepare_blastp_subjects_preserving_order(subject_records, args.num_threads)?;
-        Cow::Owned(
-            prepared_subjects
-                .into_iter()
-                .map(|prepared_subject| prepared_subject.encoded)
-                .collect(),
-        )
+    let subject_records = subject_source.fasta_records();
+    let subjects = match subject_source.fasta() {
+        Some(set) => {
+            set.code_on(blastp_parallel_pool);
+            set.encoded()
+        }
+        None => &[],
     };
-    // The subjects' titles by subject index, as the reports write them. EXPERIMENT
-    // (LOSAT_X_BPQBLOCK): the block search's titles and tabular IDs, made once for all blocks
-    // (`blast_engine/x_subject_meta.rs`); the same values, borrowed.
+    // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search's tabular IDs, made once for all blocks
+    // (`blast_engine/x_subject_meta.rs`).
     let x_meta = x_query_blocks::x_block_subject_meta(blastp_parallel_pool, subject_records);
-    let subject_titles: std::borrow::Cow<'_, [Arc<[u8]>]> = match x_meta {
-        // A call of the preliminary stage only (`PrelimOnly`) writes no report.
-        _ if prelim.is_some() => std::borrow::Cow::Owned(Vec::new()),
-        Some(meta) => std::borrow::Cow::Borrowed(meta.titles()),
-        None => std::borrow::Cow::Owned(
-            subject_records
-                .iter()
-                .map(|record| Arc::from(record.title()))
-                .collect(),
-        ),
-    };
-    Ok(BlastpCallSubjects {
-        subjects,
-        x_meta,
-        subject_titles,
-    })
+    Ok(BlastpCallSubjects { subjects, x_meta })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:766-769
@@ -536,11 +477,6 @@ pub(super) fn call_lookup(
     } else {
         None
     };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
-    // Exact blastp (`AaLookupTable`) builds no compressed table: LOSAT_X_BPCLUT does not act.
-    if matches!(args.lookup_table_type, BlastpLookupTableType::AaLookupTable) && x_bpclut_on() {
-        crate::utils::xreach::x_reach!("LOSAT_X_BPCLUT", false);
-    }
     let (lookup, mut contexts) = match args.lookup_table_type {
         // rpsblast: the queries' contexts; the search scans with the database's prebuilt table
         // (`rps_hooks::rps_contexts`).
@@ -651,8 +587,10 @@ pub(super) fn call_lookup(
     // A query without letters (`Sequence contains no data`, blast_setup.hpp:190-198) is
     // invalidated when the queries are set up, before its Karlin-Altschul parameters would
     // be computed: it is never searched and has no message of its own about them.
+    // Nor is a query searched with a `-matrix` that NCBI's tables do not have: its batch fails, or
+    // has no valid context (`ungapped_setup_failure`).
     for context in &mut contexts {
-        if context.aa_len == 0 {
+        if context.aa_len == 0 || args.unknown_matrix {
             context.is_valid = false;
         }
     }
@@ -712,8 +650,9 @@ pub(super) struct BlastpDbExtent<'a> {
     /// (`BLAST_GapAlignSetUp`): `total_db_len` and `num_subjects`, or an RPS search's first unit's
     /// without `x_AdjustDbSize`'s `DbSeqNum`.
     pub(super) setup_numbers: (i64, i32),
-    /// rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
-    /// first unit's numbers these are (`rps_hooks::RpsSetup`) and whose search reads each unit's.
+    /// rpsblast: the search units of the database (built at `BlastpDatabase::read_at_formatter`,
+    /// line RG D1a-4), whose first unit's numbers these are (`rps_hooks::RpsSetup`) and whose
+    /// search reads each unit's.
     pub(super) rps_units: Option<&'a crate::algorithm::rps_search::volumes::RpsUnits>,
 }
 
@@ -740,8 +679,9 @@ pub(super) fn db_extent<'a>(
             .sum::<i64>(),
         Some(database) => database.total_letters(),
     };
-    // rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
-    // first unit's numbers the set-up reads in place of the database's (`rps_hooks::RpsSetup`).
+    // rpsblast: the search units of the database (built at `BlastpDatabase::read_at_formatter`,
+    // line RG D1a-4), whose first unit's numbers the set-up reads in place of the database's
+    // (`rps_hooks::RpsSetup`).
     let rps_units = database
         .filter(|_| args.rps_search.is_some())
         .and_then(BlastpDatabase::rps_units);
@@ -843,7 +783,7 @@ pub(super) fn db_extent<'a>(
 // `BlastScoreBlkCheck`, core/blast_stat.c:853-877: 1 where no context has a Karlin block, so a
 // batch without a valid query never reaches `BLAST_GapAlignSetUp`, core/blast_setup.c:969-975,
 // whose average divides by the count.)
-/// Whether LOSAT refuses a setup that divides by 0 sequences (`check_setup_count`): without the
+/// LOSAT's refusal of a setup that divides by 0 sequences: without the
 /// Gumbel block (`!has_gumbel`: `-searchsp`, `OLD_FSC`, an ungapped search) NCBI's shortest subject
 /// length is the statistics' average (blast_setup.c:975, cited at `setup_fails`), whose division
 /// by a count of 0 crashes (SIGFPE, DECISIONS 14 of line RG; the one test of every program,
@@ -859,22 +799,13 @@ pub(super) fn db_extent<'a>(
 /// so only a database search reaches 0 (review E of D1a-4, N2). The one test of the refusal:
 /// `check_setup_count` makes it in the call, after the reports of the batches before the call's
 /// first searched batch, where NCBI crashes (`split_steps::first_batch_setup`, line RG item
-/// bp-SF1), and the block search (`x_query_block_plan`) leaves a search it would refuse to the call
-/// of all queries, the one place of the refusal (review D of D1a-4, SF1).
-pub(super) fn setup_count_refused(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> bool {
-    let (setup_total, setup_count) = setup_numbers;
-    crate::algorithm::common::database::setup_count_refused(
-        setup_total,
-        setup_count,
-        args.has_gumbel(),
-    )
-}
-
-/// LOSAT's refusal of `setup_count_refused`. `setup_fails` makes it only where a query of the call
+/// bp-SF1); in blastp's block search the first block that holds a valid query makes it, after the
+/// reports of the blocks before (`run_one_block`, as the call of all queries; review D of D1a-4,
+/// SF1). `setup_fails` makes it only where a query of the call
 /// is valid: a call of invalid queries only is reported as NCBI reports such a batch (exit 0;
 /// review C of line RG D1a-4, MF1: probes e1 and e6). A call is NCBI's query batches of the run
-/// (blastp and rpsblast; blastp's block search runs a block of them as a call only where this
-/// test passes) or one query's round (psiblast, which searches one query per batch). blastp's,
+/// (blastp and rpsblast; a block of them in blastp's block search) or one query's round
+/// (psiblast, which searches one query per batch). blastp's,
 /// psiblast's and rpsblast's call of every program's refusal (`common::database::check_setup_count`;
 /// rpstblastn: `RpsUnit::check_setup_count` per unit in its batches, the same gate).
 fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Result<()> {
@@ -891,12 +822,14 @@ fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Re
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:982-987 (cited at
 // `RpsUnit::setup_error`)
 /// NCBI's engine error of the setup of the call's first searched batch, where it fails:
-/// `stats::setup::SUBJECT_LENGTH_TOO_SHORT` (`setup_subject_length` of the extent's setup
-/// numbers), or rpsblast's error of a unit (`RpsUnits::setup_error`, one owner with rpstblastn's:
-/// that length, then the hit-saving parameters of `-sum_stats true`, `RpsSearch::sum_stats`; the
-/// first unit's numbers are the set-up's), after LOSAT's refusal of its division by a count of 0
-/// (`check_setup_count`): all only where a query of the call is valid (`any_valid`), as NCBI meets
-/// them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read the
+/// `stats::setup::subject_length_error` of the extent's setup numbers (their length, then the
+/// hit-saving parameters of psiblast's and deltablast's `-sum_stats true`,
+/// `ResolvedBlastpArgs::sum_stats`), or rpsblast's error of a unit (`RpsUnits::setup_error`, one
+/// owner with rpstblastn's: that length, then the hit-saving parameters of `-sum_stats true`,
+/// `RpsSearch::sum_stats`; the first unit's numbers are the set-up's), after LOSAT's refusal of its
+/// division by a count of 0 (`check_setup_count`): all only where a query of the call is valid
+/// (`any_valid`; PHI-BLAST: and its first batch is searched, `phi_hooks::first_batch`), as NCBI
+/// meets them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read the
 /// subjects alone.
 pub(super) fn setup_fails(
     args: &ResolvedBlastpArgs,
@@ -915,13 +848,15 @@ pub(super) fn setup_fails(
             args.rps_search.as_ref().is_some_and(|rps| rps.sum_stats),
             true,
         ),
-        None => crate::stats::setup::setup_subject_length(
-            setup_total,
-            setup_count,
-            gumbel.then_some((extent.cutoff_subject_length, false)),
-        )
-        .is_none()
-        .then_some(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT),
+        None => crate::stats::setup::subject_length_error(
+            crate::stats::setup::setup_subject_length(
+                setup_total,
+                setup_count,
+                gumbel.then_some((extent.cutoff_subject_length, false)),
+            ),
+            args.sum_stats,
+            !args.ungapped,
+        ),
     })
 }
 
@@ -1535,9 +1470,9 @@ pub(super) fn prelim_sinks(
 }
 
 /// The shape of the call's scan (`scan_shape`): the X-drop of each context's ungapped extensions,
-/// the window, the word size, the query of the inlined two-hit extension (LOSAT_X_BPUNGAPSENT),
-/// the offset array's and the diagonal table's sizes, the interval tree's query span, and the
-/// subjects' scan ranges of `-lcase_masking`.
+/// the window, the word size, the query of the inlined two-hit extension (LOSAT_X_BPUNGAPSENT,
+/// for every lookup table), the offset array's and the diagonal table's sizes, the interval
+/// tree's query span, and the subjects' scan ranges of `-lcase_masking`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:110-112
 pub(super) struct BlastpScanShape<'a> {
@@ -1607,7 +1542,7 @@ pub(super) fn scan_shape<'a>(
 ) -> Result<BlastpScanShape<'a>> {
     let CallSetup {
         args,
-        subject_records,
+        subject_source,
         x_block_inputs,
         query_chunk,
         ranges,
@@ -1626,25 +1561,22 @@ pub(super) fn scan_shape<'a>(
     let window = args.window_size;
     let word_size = lookup.word_length();
     // EXPERIMENT (LOSAT_X_BPUNGAPSENT): this block made ready for the inlined two-hit extension of
-    // the fused loop (`x_ungapped_sent.rs`); None when the switch is off or a check fails. Another
-    // matrix than BLOSUM62 scores with its own byte table (`XSentQuery::new_of`, item SC2c).
+    // the fused loops of every lookup table and word size and of the scans of ranges
+    // (`x_ungapped_sent.rs`); None when the switch is off or a correctness check fails (a code >=
+    // 32, an X-drop outside 1..=127, a block over `i32::MAX / 16` letters). Another matrix than
+    // BLOSUM62 scores with its own byte table (`XSentQuery::new_of`, item SC2c), with a block bound
+    // of `i32::MAX / 32` letters and a word no longer than the table takes.
     // EXPERIMENT (LOSAT_X_BPQBLOCK): none where the preliminary stage runs in blocks (`x_blocks`):
     // each block's call makes its own.
     let x_ungap_sent = if x_blocks.is_some() {
         None
     } else if args.scoring.matrix == ScoringMatrix::Blosum62 {
-        x_ungapped_sent::XSentQuery::new(
-            concatenated_query,
-            &x_dropoff_per_context,
-            word_size,
-            args.word_size,
-        )
+        x_ungapped_sent::XSentQuery::new(concatenated_query, &x_dropoff_per_context, args.word_size)
     } else {
         x_ungapped_sent::XSentQuery::new_of(
             args.scoring.matrix,
             concatenated_query,
             &x_dropoff_per_context,
-            word_size,
             args.word_size,
         )
     };
@@ -1683,9 +1615,10 @@ pub(super) fn scan_shape<'a>(
     let x_soft_subjects: Option<&[Vec<(i32, i32)>]> = match x_block_inputs {
         Some((_, _, soft_subjects)) => soft_subjects,
         None => {
-            *x_owned_soft_subjects = args
-                .lcase_masking
-                .then(|| x_soft_subject::x_subject_scan_ranges(subject_records));
+            *x_owned_soft_subjects = args.lcase_masking.then(|| {
+                (subject_source.fasta())
+                    .map_or_else(Vec::new, x_soft_subject::x_subject_scan_ranges)
+            });
             x_owned_soft_subjects.as_deref()
         }
     };

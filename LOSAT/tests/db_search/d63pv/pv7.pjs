@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pv7",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pv7",
+  "number-of-letters": 966,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-22T22:42:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50587,
+  "bytes-to-cache": 1074,
+  "files": [
+    "pv7.pdb",
+    "pv7.phr",
+    "pv7.pin",
+    "pv7.pog",
+    "pv7.pos",
+    "pv7.pot",
+    "pv7.psq",
+    "pv7.ptf",
+    "pv7.pto"
+  ]
+}

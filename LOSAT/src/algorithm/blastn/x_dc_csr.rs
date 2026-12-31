@@ -62,7 +62,7 @@
 //! words and leaves it, unchanged and in order, `RING` words later. Every `GROUP` words, the
 //! group that just entered gets its `offsets[cell]` brought in, and the group `RING / 2` places
 //! back reads its offsets and gets the first and the last cache line of each run brought in
-//! (`x_ahead`: a prefetch on x86_64; on wasm32, which has no prefetch instruction, a load whose
+//! (`x_ahead`: a prefetch; on wasm32, which has no prefetch instruction, a load whose
 //! value is dropped, so the group's misses are waited for together and not one after another
 //! where `emit` reads them; elsewhere nothing). The words, and so every pair and its order, are
 //! the scan's own. A ring is made
@@ -155,14 +155,9 @@ pub struct Csr {
     x_bits: Vec<u64>,
     qs: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's keep that takes `offsets` back when the CSR
-    /// is dropped, with `Keep::take_buffer`'s length and written elements (`x_kept`), and
-    /// whether it is offered `qs` too (LOSAT_X_CSRQSKEEP, `x_kept_with_qs`).
-    x_keep: Option<(
-        std::sync::Arc<super::x_mb_lut_keep::Keep>,
-        usize,
-        usize,
-        bool,
-    )>,
+    /// is dropped (`x_kept`), and whether it is offered `qs` too (LOSAT_X_CSRQSKEEP,
+    /// `x_kept_with_qs`).
+    x_keep: Option<(std::sync::Arc<super::x_mb_lut_keep::Keep>, bool)>,
 }
 
 // EXPERIMENT (LOSAT_X_MBLUTKEEP): `offsets` goes back to the batch loop's keep when the build
@@ -172,8 +167,8 @@ pub struct Csr {
 // No NCBI counterpart (memory only): where the CSR's arrays go when its batch drops it.
 impl Drop for Csr {
     fn drop(&mut self) {
-        if let Some((keep, length, dirty, qs_back)) = self.x_keep.take() {
-            keep.give_back_buffer(std::mem::take(&mut self.offsets), length, dirty);
+        if let Some((keep, qs_back)) = self.x_keep.take() {
+            keep.give_back(std::mem::take(&mut self.offsets));
             if qs_back {
                 keep.give_back_qs(&mut self.qs);
             }
@@ -183,14 +178,9 @@ impl Drop for Csr {
 
 impl Csr {
     /// EXPERIMENT (LOSAT_X_MBLUTKEEP): the CSR whose `offsets` goes back to `keep` when it is
-    /// dropped (`take` = `Keep::take_buffer`'s length and written elements). Its `qs` is freed
-    /// with it (a contiguous build, `x_bn_csr`).
-    pub(super) fn x_kept(
-        mut self,
-        keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>,
-        take: (usize, usize),
-    ) -> Self {
-        self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1, false));
+    /// dropped. Its `qs` is freed with it (a contiguous build, `x_bn_csr`).
+    pub(super) fn x_kept(mut self, keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>) -> Self {
+        self.x_keep = Some((std::sync::Arc::clone(keep), false));
         self
     }
 
@@ -200,9 +190,8 @@ impl Csr {
     pub(super) fn x_kept_with_qs(
         mut self,
         keep: &std::sync::Arc<super::x_mb_lut_keep::Keep>,
-        take: (usize, usize),
     ) -> Self {
-        self.x_keep = Some((std::sync::Arc::clone(keep), take.0, take.1, true));
+        self.x_keep = Some((std::sync::Arc::clone(keep), true));
         self
     }
 
@@ -314,9 +303,7 @@ pub(crate) trait XHead {
     type Ring<'a, T: Copy + Default>: XRing<T>
     where
         Self: 'a;
-    /// The 1-based query offsets of the cell's chain, in its order.
-    fn run(&self, cell: usize) -> &[u32];
-    /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the head's element `e` (`offsets[e] ..
+    /// No NCBI counterpart: the run of the head's element `e` (`offsets[e] ..
     /// offsets[e + 1]`): a cell of a head of one element per cell, a rank of a packed head; the
     /// element the head's ring hands `emit` with each word (`XRing::push`).
     fn run_at(&self, e: usize) -> &[u32];
@@ -324,8 +311,9 @@ pub(crate) trait XHead {
 }
 
 /// EXPERIMENT (LOSAT_X_BNCSRPACK): `Ring`'s `push` and `flush`, for a scan generic over `XHead`.
-/// EXPERIMENT (LOSAT_X_BNRANKONCE): `emit` gets each word with its run's element of the head
-/// (`XHead::run_at`), so a packed head's word is ranked once, where it enters.
+/// `emit` gets each word with its run's element of the head (`XHead::run_at`), so a packed head's
+/// word is ranked once, where it enters (LOSAT_X_BNRANKONCE before #2294, now the scans' one
+/// form).
 pub(crate) trait XRing<T> {
     /// `Ring::push`: whether a word left through `emit`.
     fn push(&mut self, w: T, cell: impl Fn(&T) -> usize, emit: &mut impl FnMut(T, usize)) -> bool;
@@ -334,11 +322,6 @@ pub(crate) trait XRing<T> {
 
 impl XHead for Csr {
     type Ring<'a, T: Copy + Default> = Ring<'a, T>;
-
-    #[inline(always)]
-    fn run(&self, cell: usize) -> &[u32] {
-        Csr::run(self, cell)
-    }
 
     #[inline(always)]
     fn run_at(&self, e: usize) -> &[u32] {
@@ -369,6 +352,14 @@ impl<'a> XPacked<'a> {
         std::mem::size_of_val(self.bits)
     }
 
+    /// The words of presence bits (even elements, one for 64 cells: `cell`'s is bit `cell % 64` of
+    /// element `(cell >> 6) << 1`) with their ranks between them, for the tile scan, which reads a
+    /// tile's bits in one loop (`two_stage_scan`'s `XTileReads::bits`).
+    #[inline(always)]
+    pub(crate) fn x_bits(self) -> &'a [u64] {
+        self.bits
+    }
+
     /// Whether `cell` has a run: its presence bit, `x_rank`'s test without the count. For a scan
     /// that drops a word without hits before it calls out (`two_stage_scan`'s `x_scan_csr!`).
     #[inline(always)]
@@ -385,7 +376,7 @@ impl<'a> XPacked<'a> {
         }
     }
 
-    /// EXPERIMENT (LOSAT_X_BNRANKONCE): the run of the non-empty cell of rank `r`.
+    /// No NCBI counterpart: the run of the non-empty cell of rank `r`.
     #[inline(always)]
     pub(crate) fn run_at(self, r: usize) -> &'a [u32] {
         &self.qs[self.offsets[r] as usize..self.offsets[r + 1] as usize]
@@ -397,11 +388,6 @@ impl XHead for XPacked<'_> {
         = XRingPacked<'a, T>
     where
         Self: 'a;
-
-    #[inline(always)]
-    fn run(&self, cell: usize) -> &[u32] {
-        XPacked::run(*self, cell)
-    }
 
     #[inline(always)]
     fn run_at(&self, r: usize) -> &[u32] {
@@ -738,34 +724,19 @@ fn each_word(words: &DiscWords<'_>, mut f: impl FnMut(usize, u32)) {
     }
 }
 
-/// No NCBI counterpart (scheduling only): a hint to bring the line of `p` into the cache; no
-/// architectural access, so any address is allowed (x86_64 only).
-#[inline(always)]
-pub(crate) fn prefetch<T>(p: *const T) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch does not access memory architecturally; any address is allowed.
-    unsafe {
-        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(p as *const i8);
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = p;
-}
-
 /// No NCBI counterpart (scheduling only): bring the line of `s[i]` toward the core ahead of its
-/// use (`Ring`): a prefetch on x86_64; on wasm32, which has no prefetch instruction, a load of
+/// use (`Ring`): a prefetch (`x_hint`); on wasm32, which has no prefetch instruction, a load of
 /// the element whose value is dropped (nothing when `i` is out of range), so the loads of a group
-/// wait for memory together instead of one after another in the scan; elsewhere nothing.
+/// wait for memory together instead of one after another in the scan.
 #[inline(always)]
 pub(crate) fn x_ahead<T: Copy>(s: &[T], i: usize) {
-    #[cfg(target_arch = "x86_64")]
-    prefetch(s.as_ptr().wrapping_add(i));
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::utils::x_hint::prefetch(s.as_ptr().wrapping_add(i));
     #[cfg(target_arch = "wasm32")]
     if let Some(e) = s.get(i) {
         // SAFETY: `e` refers to an element of `s`.
         let _ = unsafe { core::ptr::read_volatile(e) };
     }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "wasm32")))]
-    let _ = (s, i);
 }
 
 /// The sum pass over the cells `c0 .. c1` (`c0` a multiple of 2048, `pv_array_bts >= 5`):
@@ -885,8 +856,10 @@ pub(super) unsafe fn x_assemble_packed(
 }
 
 /// EXPERIMENT (LOSAT_X_MBLUTKEEP): `buffer` emptied, with room for `len` elements (the buffer
-/// of a build's `offsets`: the batch loop's kept table, `x_mb_lut_keep::Keep::take_buffer`, or an
-/// empty vector). A build writes every element it uses before it reads one.
+/// of a build's `offsets`: the batch loop's kept table or a fresh one, `x_mb_lut_keep::Keep::take_buffer`,
+/// or an empty vector). A build writes every element it uses before it reads one. A buffer of the keep has
+/// the room already (`take_buffer` is asked for the most its builds ask here), so it keeps its
+/// allocation.
 pub(super) fn x_offsets_buffer(mut buffer: Vec<u32>, len: usize) -> Vec<u32> {
     buffer.clear();
     buffer.reserve_exact(len);
@@ -915,7 +888,8 @@ pub(super) fn build(
     // Once per table: the bounds the unchecked writes below rely on.
     assert!(!words.two_templates && cells.is_multiple_of(2048) && pv_array_bts >= 5);
     assert_eq!(helper_array.len(), cells >> 11);
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut offsets = x_offsets_buffer(x_offsets, cells + 1);
     let ob = offsets.as_mut_ptr();
     // SAFETY: `cells + 1` elements of the capacity, written here before anything reads them.
@@ -925,7 +899,7 @@ pub(super) fn build(
     let mut seen = 0usize;
     each_word(words, |cell, _| {
         assert!(cell < cells);
-        prefetch(ob.wrapping_add(cell));
+        crate::utils::x_hint::prefetch(ob.wrapping_add(cell));
         let slot = seen % AHEAD;
         if seen >= AHEAD {
             // SAFETY: `ring[slot] < cells` (asserted when it entered), an initialized element.
@@ -1183,9 +1157,9 @@ pub(super) fn barrier_broadcast<F: Fn(usize, &SpinBarrier) + Sync>(parts: usize,
 pub(crate) const RING: usize = 32;
 
 /// No NCBI counterpart (scheduling only): the words of a scan's FIFO get their lines brought in
-/// in groups of this many (module comment). Where `x_ahead` is a prefetch (x86_64), which does
+/// in groups of this many (module comment). Where `x_ahead` is a prefetch, which does
 /// not hold the core, each word as it enters (one word per group; 8 per group cost dc-megablast
-/// 1.4 % more cycles there); where it is a load (wasm32), 8 words together, so their misses are
+/// 1.4 % more cycles on x86_64); where it is a load (wasm32), 8 words together, so their misses are
 /// waited for at once.
 pub(crate) const GROUP: usize = if cfg!(target_arch = "wasm32") { 8 } else { 1 };
 

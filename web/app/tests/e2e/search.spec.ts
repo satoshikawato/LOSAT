@@ -1,9 +1,9 @@
 // The search screen (S12, W3; plan §7): research work and boundaries through the real
-// application. The tests run with the FakeEngine build and with the engine build
+// application. The tests can run with the FakeEngine build and with the engine build
 // (LOSAT_WEB_REACTORS); what only the engine can show (its messages, the kept subject, a
 // search long enough to edit or cancel while it runs) is checked in the engine build.
 import { expect, type Page } from '@playwright/test';
-import { tabForward } from './support/keyboard';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { constants as zlib, gzipSync, zstdCompressSync } from 'node:zlib';
 import { COMPOSITION_MODES, MATRICES, PROTEIN_GAP_COSTS, PROTEIN_WORD_SIZES } from '../../src/domain/programs';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
@@ -37,6 +37,7 @@ import {
   task,
   waitStatus,
 } from './support/search';
+import { hideWhenARunStarts, removeStored, showPage, storedRuns } from './support/stored-results';
 
 /**
  * A BLASTP search of a proteome, ten times over, against itself (about 200,000 residues once). Every test that starts it
@@ -924,80 +925,6 @@ test("a run after the browser removed the tab's storage still completes", async 
   await expect(page.getByTestId('results-status')).toHaveText(`The results of run 1 could not be read: ${RESULTS_REMOVED_MESSAGE}`);
 });
 
-/**
- * Hides the page (visibilityState and its event, as the browsers do for a tab in the background) as soon as a run is in
- * progress: a FakeEngine run lasts a fraction of a second. The check on return is made only for a page that was hidden
- * with runs in progress.
- */
-async function hideWhenARunStarts(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const busy = ['queued', 'preparing', 'running', 'finalizing'].map((status) => `[data-testid^="run-"][data-status="${status}"]`).join(', ');
-    const observer = new MutationObserver(() => {
-      if (document.querySelector(busy) === null) return;
-      observer.disconnect();
-      Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-status'] });
-  });
-}
-
-async function showPage(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe('hidden');
-  // Shorter hides (a quick switch of tabs) make no report (application/attention.ts).
-  await page.waitForTimeout(1100);
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-}
-
-/** The tokens of the runs stored in OPFS under tmp/<session>/runs/, sorted. */
-async function storedRuns(page: Page): Promise<string[]> {
-  const tokens = new Set<string>();
-  for (const session of await sessionDirectories(page)) {
-    for (const path of await sessionFiles(page, session)) if (path.startsWith('runs/')) tokens.add(path.split('/')[1]!);
-  }
-  return [...tokens].sort();
-}
-
-/** Removes the stored blocks of runs (by token) from OPFS, or all of tmp/, as the browser can under an open tab. */
-async function removeStored(page: Page, tokens: readonly string[] | 'all'): Promise<void> {
-  // A synchronous access handle holds its file for a moment after it is closed: the removal is tried again.
-  await expect
-    .poll(
-      () =>
-        page.evaluate(
-          async ({ tmpName, tokens }) => {
-            try {
-              const root = await navigator.storage.getDirectory();
-              if (tokens === 'all') {
-                await root.removeEntry(tmpName, { recursive: true });
-                return 'removed';
-              }
-              const tmp = await root.getDirectoryHandle(tmpName);
-              const sessions = (tmp as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries();
-              for await (const [, session] of sessions) {
-                if (session.kind !== 'directory') continue;
-                const runs = await (session as FileSystemDirectoryHandle).getDirectoryHandle('runs').catch(() => undefined);
-                for (const token of tokens) {
-                  await runs?.removeEntry(token, { recursive: true }).catch((error: Error) => {
-                    if (error.name !== 'NotFoundError') throw error;
-                  });
-                }
-              }
-              return 'removed';
-            } catch (error) {
-              return (error as Error).name;
-            }
-          },
-          { tmpName: TMP_DIRECTORY, tokens },
-        ),
-      { timeout: 10_000 },
-    )
-    .toBe('removed');
-}
-
 // The browser can also remove the stored results by itself: Chromium did in an off-the-record context after about
 // half an hour, and the notice on return said "The stored results are available." while no run could be opened
 // (WA2-SC-05). The check on return reads back a byte of each run's stored HSP records.
@@ -1086,14 +1013,14 @@ test('"Add the line" keeps the focus on the card, not the page\'s body (WA2-AX-0
   // The card can take the focus only while it holds it: Shift+Tab goes on to the control before it, and once the focus
   // has moved on, a click on its text focuses nothing, and Shift+Tab after the click goes to the control before it
   // (Firefox went to the page's body from a card that a click focused).
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect.soft(await focused(page), 'Shift+Tab from the card').toBe('job-title');
   await expect.soft(card, 'the card once the focus moved on').not.toHaveAttribute('tabindex');
   const name = card.locator('.source-name');
   const box = (await name.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   expect.soft(await focused(page), "the card's name clicked").toBe('BODY');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect.soft(await focused(page), "Shift+Tab after the card's name clicked").toBe('job-title');
 });
 
@@ -1216,7 +1143,8 @@ test.describe('leaving and returning', () => {
     await expect(page.getByTestId('resume-notice')).toHaveCount(0);
     // A click on Dismiss, as Enter (announce.spec.ts), leaves the focus on the tab shown (WA2-AX-04): what the click
     // does is not held as the press is (ui/press-hold.ts).
-    expect(await focused(page)).toMatch(/^tab-/);
+    // WebKit on macOS gives the focus to no button that is clicked, so there was none to leave: it stays on the page.
+    expect(await focused(page)).toMatch(browserName === 'webkit' && process.platform === 'darwin' ? /^BODY$/ : /^tab-/);
     const log = await page.evaluate(() => (window as unknown as { __wakeLog: string[] }).__wakeLog);
     expect(log[0]).toBe('request');
     expect(log.at(-1)).toBe('release');

@@ -2,7 +2,7 @@ use super::*;
 use crate::algorithm::blastp::x_seed_fused::XDiagMode;
 use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
 
-/// The cell tests this machine can run (the masked AVX2 batch, with LOSAT_X_BXCROSS its
+/// The cell tests this machine can run (blastp's AVX2 batches, with LOSAT_X_BXCROSS its
 /// batches, their calls deferred with LOSAT_X_BXCROSSDEFER and not, and LOSAT_X_BXCROSS128's
 /// 128-bit batches, which `2` runs where the AVX2 ones would), each with the branch-free scan
 /// (BXSCANBF, graduated).
@@ -753,7 +753,7 @@ fn the_table_of_four_letters_is_the_reference_table() {
             4,
             concat.clone(),
             batch.lookup_segments.clone(),
-            lookup_contexts(&batch, &params, &concat),
+            lookup_contexts(&batch, &params),
             crate::core::blast_util::ncbi_int4_from_double(options.threshold),
         );
         let check = |parts: usize| {

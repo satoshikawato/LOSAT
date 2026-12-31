@@ -7,38 +7,35 @@
 //! that did not end before the fix; now each is an error.
 //!
 //! The sweeps after them damage, in the form of `damaged_files_tests.rs` (whose generator, cases
-//! and temporary directory they share), the string (`.?si`, `.?sd`) and numeric (`.?ni`, `.?nd`)
-//! ISAM files of version 4, the lookup files of two LMDB databases of version 5 (`.?db`, `.?tf`,
-//! `.?to`, `.?ot`, `.?os`) and the taxonomy name files (`taxdb.bti`, `taxdb.btd`). After each damage
-//! the files are read through the lookups of `-seqidlist`, `-negative_seqidlist`, `-taxids`,
-//! `-negative_taxids`, `blastdbcmd -entry` and `-entry_batch`, the search's lookup of the reported
-//! Seq-ids and the taxonomy columns: directly and, where a database is needed, through [`SeqDb`].
-//! Any result but a panic or a hang is accepted. Every value read (header fields included) and
-//! every error text goes into a digest; each target must have seeded rounds in which every reader
-//! opened and the digest differs from the intact copy's (the damage reached a reader that did not
-//! refuse it at opening), and the restored files must read as the intact ones did. The loops over
-//! OIDs and ordinal ids stop at `MAX_OIDS`. The taxonomy SQLite file is swept by
-//! `damaged_files_never_panic` (`tax_sqlite.rs`), and the LMDB pages themselves by
-//! `corrupt_files_give_errors_not_panics` (`lmdb_read.rs`).
+//! and temporary directory they share; the reading functions are in `exercise_tests.rs`), the id
+//! list files (text and binary), the string (`.?si`, `.?sd`) and numeric (`.?ni`, `.?nd`) ISAM
+//! files of version 4, the PIG ISAM (`.ppi`, `.ppd`), the lookup files of two LMDB databases of
+//! version 5 (`.?db`, `.?tf`, `.?to`, `.?ot`, `.?os`) and the taxonomy name files (`taxdb.bti`,
+//! `taxdb.btd`). After each damage the files are read through the lookups of `-seqidlist`,
+//! `-negative_seqidlist`, `-taxids`, `-negative_taxids`, `blastdbcmd -entry` and `-entry_batch`,
+//! the search's lookup of the reported Seq-ids and the taxonomy columns: directly and, where a
+//! database is needed, through [`SeqDb`]. Any result but a panic or a hang is accepted. Every
+//! value read (header fields included) and every error text goes into a digest; each target must
+//! have seeded rounds in which every reader opened and the digest differs from the intact copy's
+//! (the damage reached a reader that did not refuse it at opening), and the restored files must
+//! read as the intact ones did. The loops over OIDs and ordinal ids stop at `MAX_OIDS`. The
+//! taxonomy SQLite file is swept by `damaged_files_never_panic` (`tax_sqlite.rs`), and the LMDB
+//! pages themselves by `corrupt_files_give_errors_not_panics` (`lmdb_read.rs`).
 
-use std::collections::BTreeSet;
-use std::fmt::Debug;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
-use super::alias::SearchPath;
-use super::damaged_files_tests::{cases, copy_fixtures, name, Rng};
-use super::filter::{DbList, SeqidList, TaxidList};
-use super::isam::{seqdb_simplify_accession, NegativeOids, SiOid, StringIsam};
-use super::isam_num::NumericIsam;
+use super::damaged_files_tests::{cases, cases_of, copy_fixtures, name, Rng, ROUNDS};
+use super::exercise_tests::{
+    file_gis, read_isams, read_lists, read_lmdb_files, read_pigs, read_taxdb, read_tx, string_keys,
+    taxsqlite_dir, IsamQueries, ID_LIST_FILES,
+};
+use super::isam::{NegativeOids, SiOid, StringIsam};
 use super::lmdb_read::Env;
-use super::lmdb_read::ReadError;
-use super::seqidlist::{parse_list_id, read_si_list};
-use super::tax_files::{self, OidSeqIds, OidTaxIds, TaxError};
+use super::tax_files;
 use super::tax_sqlite::TaxonomySqlite;
-use super::taxdb::TaxDb;
-use super::{SeqDb, SeqDbError, SeqType};
+use super::{SeqDb, SeqType};
+use crate::read_trace_tests::Trace;
 use crate::utils::test_dir::TempDir;
 
 fn lmdb_dir() -> PathBuf {
@@ -47,10 +44,6 @@ fn lmdb_dir() -> PathBuf {
 
 fn ids_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids")
-}
-
-fn taxsqlite_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxsqlite")
 }
 
 /// Sets `md_entries` (offset 32 of the 48-byte `MDB_db` record) of the named database `name`
@@ -161,8 +154,15 @@ fn branching_sqlite() -> Vec<u8> {
         b[base + h..base + ps].fill(0);
         let page = &mut b[base..base + ps];
         if pg == 7 {
+            // One row: a page below the root without cells is corrupt by itself. Its columns are
+            // NULL, only `rootpage` is 2: a row without a root page is corrupt too.
+            let row = [7, 1, 6, 0, 0, 0, 1, 0, 2];
+            let content = ps - row.len();
             page[h] = 0x0d;
-            page[h + 5..h + 7].copy_from_slice(&(ps as u16).to_be_bytes());
+            page[h + 3..h + 5].copy_from_slice(&1u16.to_be_bytes());
+            page[h + 5..h + 7].copy_from_slice(&(content as u16).to_be_bytes());
+            page[h + 8..h + 10].copy_from_slice(&(content as u16).to_be_bytes());
+            page[content..].copy_from_slice(&row);
             continue;
         }
         page[h] = 0x05;
@@ -192,7 +192,10 @@ fn sqlite_header_page_count_past_the_file_is_an_error() {
         .err()
         .expect("must not open")
         .to_string();
-    assert!(error.contains("malformed"), "{error}");
+    assert!(
+        error.contains("the header gives more pages than the file holds"),
+        "{error}"
+    );
     // The header's count alone, as SQLite 3.51.1 reads it: 248 pages on a file of 247 pages is
     // malformed; on 247 pages and 100 bytes (248 pages rounded up) the file opens.
     let mut file = std::fs::read(taxsqlite_dir().join("p512.sqlite3")).unwrap();
@@ -211,104 +214,48 @@ fn sqlite_header_page_count_past_the_file_is_an_error() {
     assert!(TaxonomySqlite::open(&file).is_ok());
 }
 
-/// The most OIDs read from a damaged OID-to-taxids or OID-to-seqids file (besides its last OID,
-/// the one past it and `u32::MAX`), and the most ordinal ids of a restricted database listed. The
-/// fixtures hold at most 14 OIDs (`tx`).
-const MAX_OIDS: u64 = 16;
-
-/// The text of an error, with the forms in which LOSAT reports it.
-trait ErrorText {
-    fn text(&self) -> String;
-}
-
-impl ErrorText for SeqDbError {
-    fn text(&self) -> String {
-        format!(
-            "{self} {:?} {:?}",
-            self.ncbi_message(),
-            self.ncbi_search_message()
-        )
-    }
-}
-
-impl ErrorText for String {
-    fn text(&self) -> String {
-        self.clone()
-    }
-}
-
-impl ErrorText for ReadError {
-    fn text(&self) -> String {
-        self.to_string()
-    }
-}
-
-impl ErrorText for TaxError {
-    fn text(&self) -> String {
-        format!(
-            "{self} {} {}",
-            String::from_utf8_lossy(&self.message(b"db")),
-            self.detail()
-        )
-    }
-}
-
-/// What the readers of one case gave: how many opened, and a digest (`DefaultHasher::new`, whose
-/// keys are fixed) of every value read and every error text.
-#[derive(Default)]
-struct Trace {
-    opened: usize,
-    digest: DefaultHasher,
-}
-
-impl Trace {
-    /// An opened reader, or `None` after adding the error to the digest.
-    fn open<T, E: ErrorText>(&mut self, result: Result<T, E>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                self.opened += 1;
-                Some(value)
-            }
-            Err(error) => {
-                error.text().hash(&mut self.digest);
-                None
-            }
-        }
-    }
-
-    /// A reader that may be absent (`Ok(None)`, which is not counted as opened).
-    fn open_some<T, E: ErrorText>(&mut self, result: Result<Option<T>, E>) -> Option<T> {
-        match result {
-            Ok(None) => {
-                "absent".hash(&mut self.digest);
-                None
-            }
-            result => self.open(result).flatten(),
-        }
-    }
-
-    /// A value read, or the error, added to the digest.
-    fn read<T: Debug, E: ErrorText>(&mut self, result: Result<T, E>) {
-        match result {
-            Ok(value) => self.note(&value),
-            Err(error) => error.text().hash(&mut self.digest),
-        }
-    }
-
-    fn note<T: Debug + ?Sized>(&mut self, value: &T) {
-        format!("{value:?}").hash(&mut self.digest);
-    }
-
-    fn finish(&self) -> (usize, u64) {
-        (self.opened, self.digest.finish())
-    }
-}
-
 /// Damages each file of `targets` in `dir` in turn (the others intact) and runs `read` on the
 /// directory after each damage. Fails listing every case that panicked, every target with no
 /// seeded round in which all `opens` readers opened and gave something other than the intact
 /// files, and every target whose restored file reads otherwise than the intact one.
-fn sweep(
+pub(super) fn sweep(
+    tag: &str,
+    dir: &TempDir,
+    targets: &[&str],
+    opens: usize,
+    read: impl Fn(&Path, &mut Trace),
+) {
+    sweep_with((256, ROUNDS), tag, dir, targets, opens, read);
+}
+
+/// Ends the test process, naming the case, when one case of the sweep `tag` takes 5 minutes: a
+/// reading that does not end cannot be stopped from outside its thread. The sweep sends each case's
+/// name when it starts, and drops the sender when it ends.
+fn watch_for_hangs(tag: &str) -> std::sync::mpsc::Sender<String> {
+    use std::sync::mpsc::RecvTimeoutError;
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+    let (started, cases) = std::sync::mpsc::channel();
+    let tag = tag.to_owned();
+    std::thread::spawn(move || {
+        let mut running = "the intact files".to_owned();
+        loop {
+            match cases.recv_timeout(LIMIT) {
+                Ok(case) => running = case,
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {
+                    eprintln!("{tag}: {running}: the reading did not end in {LIMIT:?}");
+                    std::process::abort();
+                }
+            }
+        }
+    });
+    started
+}
+
+/// [`sweep`] with at most `cuts` cut lengths and `rounds` seeded rounds of each target
+/// ([`cases_of`]), for large files.
+pub(crate) fn sweep_with(
+    (cuts, rounds): (usize, usize),
     tag: &str,
     dir: &TempDir,
     targets: &[&str],
@@ -320,6 +267,7 @@ fn sweep(
         read(dir, &mut trace);
         trace.finish()
     };
+    let started = watch_for_hangs(tag);
     let intact = read_all();
     assert_eq!(
         intact.0, opens,
@@ -331,8 +279,11 @@ fn sweep(
         let orig = std::fs::read(&path).unwrap();
         let mut rng = Rng::seeded(&format!("{tag}/{target}"));
         let (mut seeded_opened, mut seeded_reached) = (0, 0);
-        for case in cases(&orig, &mut rng) {
+        for case in cases_of(&orig, &mut rng, cuts, rounds) {
             std::fs::write(&path, &case.bytes).unwrap();
+            started
+                .send(format!("{target}: {}", case.describe()))
+                .unwrap();
             match catch_unwind(AssertUnwindSafe(&read_all)) {
                 Err(_) => problems.push(format!("{target}: {} panicked", case.describe())),
                 Ok((opened, digest)) if case.round.is_some() && opened == opens => {
@@ -359,176 +310,6 @@ fn sweep(
         problems.len(),
         problems.join("\n")
     );
-}
-
-/// The ids of the lines of a string ISAM data file (`key 0x02 oid 0x0a`): about eight spread over
-/// the file and the last, then ids before the first and after the last line, an accession with a
-/// version the file does not hold, and one (of `prot_v4`) with and without its version.
-fn string_keys(data: &[u8]) -> Vec<Vec<u8>> {
-    let lines: Vec<&[u8]> = data
-        .split(|&byte| byte == b'\n')
-        .filter_map(|line| line.split(|&byte| byte == 2).next())
-        .filter(|key| !key.is_empty())
-        .collect();
-    let step = lines.len().div_ceil(8).max(1);
-    let mut keys: Vec<Vec<u8>> = lines.iter().step_by(step).map(|key| key.to_vec()).collect();
-    keys.push(lines.last().unwrap().to_vec());
-    for key in [
-        &b"0"[..],
-        b"zzzz",
-        b"aaa00001.9",
-        b"xp_000011.2",
-        b"xp_000011",
-    ] {
-        keys.push(key.to_vec());
-    }
-    keys
-}
-
-/// The GIs of a numeric ISAM data file of 4-byte keys (big-endian pairs of an unsigned GI and an
-/// OID).
-fn file_gis(data: &[u8]) -> Vec<i64> {
-    data.chunks_exact(8)
-        .map(|pair| i64::from(u32::from_be_bytes(pair[..4].try_into().unwrap())))
-        .collect()
-}
-
-/// What the ISAM sweep of a database looks up.
-struct IsamQueries {
-    /// Ids of the string ISAM ([`string_keys`]).
-    keys: Vec<Vec<u8>>,
-    /// The GIs of the numeric ISAM, each with its neighbours, and numbers outside every file.
-    gis: Vec<i64>,
-    /// Up to 5 of the `keys`, two ids that neither file holds and 4 of the file's GIs (as `gi|N`),
-    /// of those that parse as the ids of a seqid list.
-    list: Vec<Vec<u8>>,
-    /// The OID count of the volume, for the negative scan.
-    vol_end: u32,
-}
-
-impl IsamQueries {
-    fn new(keys: Vec<Vec<u8>>, file_gis: &[i64], vol_end: u32) -> Self {
-        let mut gis = vec![0, -5, i64::from(u32::MAX) + 1, i64::MAX];
-        gis.extend(file_gis.iter().flat_map(|&gi| [gi - 1, gi, gi + 1]));
-        let parses = |id: &Vec<u8>| parse_list_id(id).is_ok();
-        let mut list: Vec<Vec<u8>> = keys
-            .iter()
-            .filter(|id| parses(id))
-            .take(5)
-            .cloned()
-            .collect();
-        let absent = [&b"zzzz"[..], b"aaa00001.9"].map(<[u8]>::to_vec);
-        list.extend(absent.into_iter().filter(parses));
-        let gi_ids = file_gis.iter().map(|gi| format!("gi|{gi}").into_bytes());
-        list.extend(gi_ids.filter(parses).take(4));
-        Self {
-            keys,
-            gis,
-            list,
-            vol_end,
-        }
-    }
-}
-
-/// The string and numeric ISAMs of the version 4 database `stem` in `dir`, read directly and
-/// through the lookups of [`SeqDb`]: `blastdbcmd -entry` with a GI or an accession, the search's
-/// lookup of the reported Seq-ids, and `-seqidlist` and `-negative_seqidlist` (`restrict`).
-fn read_isams(dir: &Path, stem: &str, seqtype: SeqType, queries: &IsamQueries, trace: &mut Trace) {
-    let IsamQueries {
-        keys,
-        gis,
-        list,
-        vol_end,
-    } = queries;
-    let letter = match seqtype {
-        SeqType::Protein => 'p',
-        SeqType::Nucleotide => 'n',
-    };
-    let file = |ext: &str| dir.join(format!("{stem}.{letter}{ext}"));
-    if let Some(isam) = trace.open(StringIsam::open(&file("si"), &file("sd"))) {
-        trace.note(&isam.id_bounds());
-        for key in keys {
-            trace.read(isam.string_search(key));
-            trace.read(isam.string_to_oids(key, false, true));
-            trace.read(isam.string_to_oids(key, true, false));
-        }
-        let mut ids: Vec<SiOid> = keys.iter().map(|key| SiOid::new(key.clone())).collect();
-        trace.read(isam.ids_to_oids(0, &mut ids, &mut false));
-        trace.note(&ids);
-        let mut negative_ids = keys.to_vec();
-        let mut negative = NegativeOids::new();
-        trace.read(isam.negative_scan(
-            0,
-            i32::try_from(*vol_end).unwrap(),
-            &mut negative_ids,
-            &mut negative,
-        ));
-        trace.note(&negative);
-        // The search programs look ids up in the index kept in memory (`lookup.rs`).
-        if let Some(kept) = trace.open(isam.keep_index()) {
-            for key in keys {
-                trace.read(kept.string_search(key));
-            }
-        }
-    }
-    if let Some(isam) = trace.open_some(NumericIsam::open_volume(&dir.join(stem), seqtype)) {
-        for &gi in gis {
-            trace.read(isam.id_to_oid(gi));
-        }
-    }
-    let name = dir.join(stem);
-    let Some(db) = trace.open(SeqDb::open(name.to_str().unwrap(), seqtype)) else {
-        return;
-    };
-    let Some(lookup) = trace.open(db.id_lookup()) else {
-        return;
-    };
-    for &gi in gis {
-        trace.read(lookup.gi_to_oid(gi));
-    }
-    for key in keys {
-        if let Ok(simplified) = seqdb_simplify_accession(key) {
-            trace.read(lookup.accession_to_oids_v4(key, &simplified));
-        }
-    }
-    read_seqid_lookups(&db, list, trace);
-    read_seqid_lists(name.to_str().unwrap(), seqtype, list, trace);
-}
-
-/// The search's lookup of the Seq-ids of the reported sequences (`seqid_to_oids`).
-fn read_seqid_lookups(db: &SeqDb, ids: &[Vec<u8>], trace: &mut Trace) {
-    let Some(lookup) = trace.open(db.seqid_lookup()) else {
-        return;
-    };
-    for id in ids {
-        if let Ok(id) = parse_list_id(id) {
-            trace.read(lookup.seqid_to_oids(&id, true));
-        }
-    }
-}
-
-/// `-seqidlist` and `-negative_seqidlist`: the database `name` restricted to a text list of `ids`,
-/// and the OIDs of its first ordinal ids.
-fn read_seqid_lists(name: &str, seqtype: SeqType, ids: &[Vec<u8>], trace: &mut Trace) {
-    let mut text = Vec::new();
-    for id in ids {
-        text.extend_from_slice(id);
-        text.push(b'\n');
-    }
-    for negative in [false, true] {
-        let mut warnings = Vec::new();
-        let file = read_si_list(&text, &mut warnings).unwrap();
-        let list = DbList::Seqids(SeqidList { negative, file });
-        let Ok(mut db) = SeqDb::open(name, seqtype) else {
-            continue;
-        };
-        let mut warnings = Vec::new();
-        trace.read(db.restrict(&list, &mut warnings));
-        trace.note(&warnings);
-        let ordinals = db.num_seqs().min(MAX_OIDS as u32);
-        let oids: Vec<u32> = (0..ordinals).map(|ordinal| db.oid(ordinal).get()).collect();
-        trace.note(&oids);
-    }
 }
 
 fn sweep_isams(stem: &str, seqtype: SeqType) {
@@ -563,87 +344,13 @@ fn damaged_isam_files_never_panic() {
     sweep_isams("nucl_v4", SeqType::Nucleotide);
 }
 
-/// The accessions of `p5.pdb` (`tests/seqdb/lmdb/expected/p5.pdb.txt`) with and without their
-/// versions, a key of other case and keys it does not hold.
-const P5_ACCESSIONS: [&[u8]; 12] = [
-    b"AAA00001",
-    b"AAA00001.1",
-    b"AAA00001.2",
-    b"BBB00001.1",
-    b"CCC00001",
-    b"myprot9",
-    b"MYPROT9",
-    b"NP_000002",
-    b"P12345.2",
-    b"XP_000009.1",
-    b"aaa00001",
-    b"ZZZ00001",
-];
-
-/// Sets of the taxids of `p5` (`expected/p5.tax.txt`: 0, 7227, 9606, 10090), with a taxid it
-/// does not hold.
-fn p5_tax_sets() -> Vec<BTreeSet<i32>> {
-    [
-        &[9606][..],
-        &[10090],
-        &[7227, 9606],
-        &[0],
-        &[1],
-        &[0, 7227, 9606, 10090],
-    ]
-    .iter()
-    .map(|set| set.iter().copied().collect())
-    .collect()
-}
-
-/// The first `MAX_OIDS` OIDs of a file that claims `num_oids`, its last OID, the one past it and
-/// `u32::MAX`.
-fn oids_to_read(num_oids: u64) -> impl Iterator<Item = u32> {
-    let past = u32::try_from(num_oids).unwrap_or(u32::MAX);
-    (0..num_oids.min(MAX_OIDS) as u32).chain([past.saturating_sub(1), past, u32::MAX])
-}
-
-/// The lookup files of the LMDB database `p5`, read by the `tax_files` functions on bytes:
-/// accessions to OIDs (`.pdb`), taxids to OIDs (`.ptf`, `.pto`, and `.pot` for a negative list),
-/// OIDs to taxids (`.pot`) and OIDs to seqids (`.pos`). `num_oids` is the intact count (a damaged
-/// volume table can claim 2^32 OIDs, whose bitmap `get_oids_for_tax_ids` would allocate).
-fn read_lmdb_files(dir: &Path, num_oids: u32, trace: &mut Trace) {
-    let file = |ext: &str| std::fs::read(dir.join(format!("p5.{ext}"))).unwrap();
-    let (pdb, ptf, pto, pot, pos) = (
-        file("pdb"),
-        file("ptf"),
-        file("pto"),
-        file("pot"),
-        file("pos"),
-    );
-    if let Some(env) = trace.open(Env::open(&pdb)) {
-        trace.read(tax_files::volumes(&env));
-        for acc in P5_ACCESSIONS {
-            trace.read(tax_files::acc_first_oid(&env, acc));
-            trace.read(tax_files::acc_oids(&env, acc));
-        }
-    }
-    if let Some(ntf) = trace.open(Env::open(&ptf)) {
-        trace.read(tax_files::get_db_tax_ids(&ntf));
-        for set in p5_tax_sets() {
-            trace.read(tax_files::get_oids_for_tax_ids(&ntf, &pto, num_oids, &set));
-            trace.read(tax_files::negative_tax_ids_to_oids(
-                &ntf, &pto, &pot, num_oids, &set,
-            ));
-        }
-    }
-    if let Some(lookup) = trace.open(OidTaxIds::open(&pot)) {
-        trace.note(&lookup.num_oids());
-        for oid in oids_to_read(lookup.num_oids()) {
-            trace.read(lookup.taxids(oid));
-        }
-    }
-    if let Some(lookup) = trace.open(OidSeqIds::open(&pos)) {
-        trace.note(&lookup.num_oids());
-        for oid in oids_to_read(lookup.num_oids()) {
-            trace.read(lookup.seqids(oid));
-        }
-    }
+#[test]
+fn damaged_pig_isam_files_never_panic() {
+    let dir = TempDir::unique("damaged-ids-gp");
+    let idlist = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    copy_fixtures(&dir, &idlist, &["gp"]);
+    // The PIG ISAM, the database and its lookup.
+    sweep("gp", &dir, &["gp.ppi", "gp.ppd"], 3, read_pigs);
 }
 
 #[test]
@@ -661,65 +368,6 @@ fn damaged_lmdb_lookup_files_never_panic() {
     });
 }
 
-/// The accessions of `tx` (`tests/seqdb/lmdb/tx.map`), with and without versions, and one it
-/// does not hold.
-const TX_ACCESSIONS: [&[u8]; 5] = [
-    b"AAA00001.1",
-    b"AAA00002",
-    b"BBB00001.1",
-    b"aaa00003.1",
-    b"ZZZ00001",
-];
-
-/// The taxids of `tx` (100 to 500), with one it does not hold.
-fn tx_tax_sets() -> Vec<BTreeSet<i32>> {
-    [&[100][..], &[200], &[100, 200], &[500], &[999]]
-        .iter()
-        .map(|set| set.iter().copied().collect())
-        .collect()
-}
-
-/// The database `tx` (version 5) opened by [`SeqDb`] and read through the lookups of
-/// `blastdbcmd -entry` and `-entry_batch` (`accession_to_oids`, `accessions_to_oids`),
-/// `blastdbcmd -tax_info` (`db_tax_ids`), the search's lookup of the reported Seq-ids,
-/// `-seqidlist` and `-negative_seqidlist` (`restrict`, which reads `tx.pos` for a negative list),
-/// and `-taxids` and `-negative_taxids` (`restrict_taxids`).
-fn read_tx(dir: &Path, trace: &mut Trace) {
-    let name = dir.join("tx");
-    let name = name.to_str().unwrap();
-    let ids: Vec<Vec<u8>> = TX_ACCESSIONS.iter().map(|acc| acc.to_vec()).collect();
-    if let Some(db) = trace.open(SeqDb::open(name, SeqType::Protein)) {
-        if let Some(lookup) = trace.open(db.id_lookup()) {
-            for acc in TX_ACCESSIONS {
-                trace.read(lookup.accession_to_oids(acc));
-            }
-            let mut oids = Vec::new();
-            trace.read(lookup.accessions_to_oids(&ids, &mut oids));
-            trace.note(&oids);
-        }
-        if let Some(lookup) = trace.open(db.tax_id_lookup()) {
-            trace.read(lookup.db_tax_ids());
-            for set in tx_tax_sets() {
-                trace.read(lookup.tax_ids_to_oids(&set));
-            }
-        }
-        read_seqid_lookups(&db, &ids, trace);
-    }
-    read_seqid_lists(name, SeqType::Protein, &ids, trace);
-    for set in [&[100][..], &[100, 200], &[999]] {
-        let set: BTreeSet<i32> = set.iter().copied().collect();
-        for list in [TaxidList::Positive(set.clone()), TaxidList::Negative(set)] {
-            let Ok(mut db) = SeqDb::open(name, SeqType::Protein) else {
-                continue;
-            };
-            trace.read(db.restrict_taxids(&list));
-            let ordinals = db.num_seqs().min(MAX_OIDS as u32);
-            let oids: Vec<u32> = (0..ordinals).map(|ordinal| db.oid(ordinal).get()).collect();
-            trace.note(&oids);
-        }
-    }
-}
-
 #[test]
 fn damaged_lookup_files_of_a_database_never_panic() {
     let dir = TempDir::unique("damaged-lmdb-tx");
@@ -727,45 +375,6 @@ fn damaged_lookup_files_of_a_database_never_panic() {
     let targets = ["tx.pdb", "tx.ptf", "tx.pto", "tx.pot", "tx.pos"];
     // The database and its three lookups.
     sweep("tx", &dir, &targets, 4, read_tx);
-}
-
-/// The taxids of `taxdb/good` (`taxdb.bti`) and taxids it does not hold.
-const TAXDB_TAXIDS: [i32; 11] = [
-    562,
-    7777,
-    9606,
-    10090,
-    12908,
-    32630,
-    99990,
-    0,
-    1,
-    -1,
-    i32::MAX,
-];
-
-/// The taxonomy name files on the search path, read by the lookups of the taxonomy columns
-/// (`names`) and of the checks before a search (`offset_error_taxid`, `any_lookup_may_fail`).
-fn read_taxdb(dir: &Path, trace: &mut Trace) {
-    let search = SearchPath::new(dir, Some(dir.as_os_str()), None);
-    match TaxDb::open(&search) {
-        // A database that NCBI treats as missing.
-        Ok(db) if db.is_missing() => trace.note(db.open_messages()),
-        result => {
-            let Some(db) = trace.open(result) else {
-                return;
-            };
-            trace.note(db.open_messages());
-            trace.note(&db.entry_count());
-            trace.read(db.offset_error_taxid());
-            trace.read(db.any_lookup_may_fail());
-            for tax_id in TAXDB_TAXIDS {
-                let mut messages = Vec::new();
-                trace.read(db.names(tax_id, &mut messages));
-                trace.note(&messages);
-            }
-        }
-    }
 }
 
 #[test]
@@ -777,4 +386,32 @@ fn damaged_taxdb_files_never_panic() {
         &["taxdb"],
     );
     sweep("taxdb", &dir, &["taxdb.bti", "taxdb.btd"], 1, read_taxdb);
+}
+
+/// The id list files of every kind (text and binary; GIs, TIs, IPGs, taxids and Seq-ids), each
+/// damaged copy read as each kind.
+#[test]
+fn damaged_id_list_files_never_panic() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let mut problems = Vec::new();
+    let digest = |bytes: &[u8]| {
+        let mut trace = Trace::default();
+        read_lists(bytes, &mut trace);
+        trace.finish().1
+    };
+    for list in ID_LIST_FILES {
+        let orig = std::fs::read(dir.join(list)).unwrap();
+        let intact = digest(&orig);
+        let mut reached = false;
+        for case in cases(&orig, &mut Rng::seeded(list)) {
+            match catch_unwind(|| digest(&case.bytes)) {
+                Ok(read) => reached |= case.round.is_some() && read != intact,
+                Err(_) => problems.push(format!("{list}: {} panicked", case.describe())),
+            }
+        }
+        if !reached {
+            problems.push(format!("{list}: the seeded damage did not reach a reader"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

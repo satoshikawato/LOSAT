@@ -36,8 +36,8 @@ fn the_reader_parses_the_date_the_writer_formats() {
     let earlier = at(3, 9, 9, 5).index_date();
     let later = at(10, 12, 15, 22).index_date();
     assert_eq!(
-        crate::seqdb::date::database_date(&[earlier.as_str(), later.as_str()]).unwrap(),
-        later
+        crate::seqdb::date::database_date([earlier.as_bytes(), later.as_bytes()]),
+        Ok(later.as_bytes())
     );
 }
 

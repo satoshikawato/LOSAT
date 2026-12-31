@@ -957,9 +957,8 @@ impl<'a> XExpandAhead<'a> {
 /// The query workspace of the one-thread loop for query `q_idx`.
 fn x_query_workspace<P>(search: &XRedoParSearch<'_, P>, q_idx: usize) -> BlastpKappaQueryWorkspace {
     let ctx = &search.contexts[q_idx];
-    let query_raw = &ctx.aa_seq[1..ctx.aa_seq.len() - 1];
     build_query_workspace(
-        query_raw,
+        &ctx.aa_seq,
         ctx.aa_len as i32,
         search.search_spaces[q_idx].length_adjustment as i32,
         search.search_spaces[q_idx].effective_space,

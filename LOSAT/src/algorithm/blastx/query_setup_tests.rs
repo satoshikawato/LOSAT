@@ -121,6 +121,9 @@ fn a_reader_batch_is_one_unit_only_where_a_unit_cannot_give_its_rows() {
             key: None,
             shown: Vec::new(),
             starts: Default::default(),
+            before: Default::default(),
+            out_of_order: Default::default(),
+            unread: Default::default(),
         });
         options
     };
@@ -197,12 +200,14 @@ fn a_query_read_past_its_earlier_record_keeps_its_read_failure_in_the_matrix_err
         }),
         skipped: None,
     };
-    let message = unknown_matrix_message(&[
+    let errors = [crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX.to_vec()];
+    let records = [
         record(90, None),
         record(120, Some(Some(90))),
         record(30, Some(None)),
         record(0, None),
-    ]);
+    ];
+    let message = String::from_utf8(score_block_message(&errors, &records)).unwrap();
     let error = "Error: Unknown error code -1 ";
     assert_eq!(
         message,

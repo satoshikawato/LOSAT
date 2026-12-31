@@ -33,13 +33,13 @@
 //! and of the reference frame loop (`blast_engine/word_finder.rs`).
 
 use super::blast_aascan::{
-    assert_scan_range_bounds, determine_scanning_offsets, s_blast_aa_scan_subject, BlastOffsetPair,
-    XScanCells,
+    assert_scan_range_bounds, determine_scanning_offsets, s_blast_aa_scan_subject_at,
+    BlastOffsetPair, XScanBase, XScanCells,
 };
 use super::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
-use super::x_aascan_bf::{x_block_candidates, x_scan_one_range_bf, X_BLOCK, X_SCAN_BF_SLACK};
+use super::x_aascan_bf::{x_block_candidates, x_scan_one_range_bf_at, X_BLOCK, X_SCAN_BF_SLACK};
 use std::mem::MaybeUninit;
 
 // No NCBI counterpart: reads LOSAT_X_TBXSCANBF once (a switch of the strict set).
@@ -65,13 +65,19 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
     array_size.max(0) as usize + slack
 }
 
-// No NCBI counterpart: reads LOSAT_X_TBXSCANBYTE once (a switch of the strict set) and detects AVX2.
+// No NCBI counterpart: reads LOSAT_X_TBXSCANBYTE once (a switch of the strict set) and detects CPU
+// features.
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): how the unit path scans a group table of the full backbone
-/// (the tables NCBI's loop scanned): tblastn's scan on presence bytes (`x_scan_byte::x_mode`).
+/// (the tables NCBI's loop scanned): tblastn's scan on presence bytes (`x_scan_byte::x_mode`). Not
+/// its vector forms on aarch64: nearly every word of these tables is a candidate, and searches took
+/// x1.01-1.03 of the time with NCBI's loop, which stays (`Sparse`: no such table is sparse).
 pub(crate) fn x_tbx_scan_byte() -> crate::algorithm::tblastx::x_scan_byte::XScanByte {
-    static MODE: std::sync::OnceLock<crate::algorithm::tblastx::x_scan_byte::XScanByte> =
-        std::sync::OnceLock::new();
-    *MODE.get_or_init(|| crate::algorithm::tblastx::x_scan_byte::x_mode("LOSAT_X_TBXSCANBYTE"))
+    use crate::algorithm::tblastx::x_scan_byte::{x_mode, XScanByte};
+    static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match x_mode("LOSAT_X_TBXSCANBYTE") {
+        XScanByte::On { vector: true } if cfg!(target_arch = "aarch64") => XScanByte::Sparse,
+        mode => mode,
+    })
 }
 
 // No NCBI counterpart: chooses LOSAT's scan for a table, once per table.
@@ -122,13 +128,14 @@ pub(crate) fn x_scan_subject_byte(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+    base: u32,
 ) -> i32 {
     let mode = x_tbx_scan_byte();
     let word_length = lookup.word_length;
     let mut totalhits: i32 = 0;
     while determine_scanning_offsets(seq_ranges, word_length, word_length, s_range) {
         let s_last = s_range[2];
-        totalhits += crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_byte(
+        totalhits += crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_byte_at(
             mode,
             lookup,
             presence,
@@ -136,6 +143,7 @@ pub(crate) fn x_scan_subject_byte(
             &mut offset_pairs[totalhits as usize..],
             array_size - totalhits,
             s_range,
+            base,
         );
         if s_range[1] <= s_last {
             return totalhits;
@@ -195,7 +203,7 @@ fn x_table_sparse(lookup: &BlastAaLookupTable) -> bool {
 /// EXPERIMENT (LOSAT_X_TBXSCANBF): `s_blast_aa_scan_subject`, or `x_scan_subject_bf` when
 /// `branch_free` (`x_scan_bf_for` of the table; the offset array then from `x_offset_pairs_len`).
 #[inline]
-pub(crate) fn x_scan_subject(
+pub(crate) fn x_scan_subject<B: XScanBase>(
     branch_free: bool,
     lookup: &BlastAaLookupTable,
     subject: &[u8],
@@ -203,6 +211,7 @@ pub(crate) fn x_scan_subject(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+    base: B,
 ) -> i32 {
     if branch_free {
         x_scan_subject_bf(
@@ -212,15 +221,17 @@ pub(crate) fn x_scan_subject(
             offset_pairs,
             array_size,
             s_range,
+            base,
         )
     } else {
-        s_blast_aa_scan_subject(
+        s_blast_aa_scan_subject_at(
             lookup,
             subject,
             seq_ranges,
             offset_pairs,
             array_size,
             s_range,
+            base,
         )
     }
 }
@@ -229,13 +240,14 @@ pub(crate) fn x_scan_subject(
 /// EXPERIMENT (LOSAT_X_TBXSCANBF): `s_blast_aa_scan_subject` with each range scanned by
 /// `x_scan_one_range_bf`. Same arguments, same result, same `s_range`; `offset_pairs` must hold
 /// `array_size + X_SCAN_BF_SLACK` entries.
-pub(crate) fn x_scan_subject_bf(
+pub(crate) fn x_scan_subject_bf<B: XScanBase>(
     lookup: &BlastAaLookupTable,
     subject: &[u8],
     seq_ranges: &[(i32, i32)],
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+    base: B,
 ) -> i32 {
     let word_length = lookup.word_length;
     let mut totalhits: i32 = 0;
@@ -243,12 +255,13 @@ pub(crate) fn x_scan_subject_bf(
         let s_last = s_range[2];
         // The room left after the earlier ranges, at the first free entry (blast_aascan.c:95-97:
         // `numhits <= (array_size - totalhits)`, `offset_pairs[i + totalhits]`).
-        totalhits += x_scan_one_range_bf(
+        totalhits += x_scan_one_range_bf_at(
             lookup,
             subject,
             &mut offset_pairs[totalhits as usize..],
             array_size - totalhits,
             s_range,
+            base,
         );
         if s_range[1] <= s_last {
             // Stopped for room at word `s_range[1]` (blast_aascan.c:118-123).
@@ -325,6 +338,7 @@ pub(crate) fn x_scan_subject_compact(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+    base: u32,
 ) -> i32 {
     #[cfg(target_arch = "x86_64")]
     if x_popcnt() {
@@ -338,6 +352,7 @@ pub(crate) fn x_scan_subject_compact(
                 offset_pairs,
                 array_size,
                 s_range,
+                base,
             )
         };
     }
@@ -349,6 +364,7 @@ pub(crate) fn x_scan_subject_compact(
         offset_pairs,
         array_size,
         s_range,
+        base,
     )
 }
 
@@ -363,6 +379,7 @@ unsafe fn x_scan_subject_compact_popcnt(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+    base: u32,
 ) -> i32 {
     x_scan_subject_compact_in(
         lookup,
@@ -372,6 +389,7 @@ unsafe fn x_scan_subject_compact_popcnt(
         offset_pairs,
         array_size,
         s_range,
+        base,
     )
 }
 
@@ -385,6 +403,7 @@ fn x_scan_subject_compact_in(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+    base: u32,
 ) -> i32 {
     let word_length = lookup.word_length;
     let mut totalhits: i32 = 0;
@@ -397,6 +416,7 @@ fn x_scan_subject_compact_in(
             &mut offset_pairs[totalhits as usize..],
             array_size - totalhits,
             s_range,
+            base,
         );
         if s_range[1] <= s_last {
             return totalhits;
@@ -418,6 +438,7 @@ fn x_scan_one_range_compact(
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
+    base: u32,
 ) -> i32 {
     if s_range[1] > s_range[2] {
         return 0;
@@ -463,6 +484,7 @@ fn x_scan_one_range_compact(
                 (block_first, block_last),
                 &mut index,
                 &mut cand,
+                base,
             )
         };
         for c in &cand[..n] {
@@ -485,7 +507,7 @@ fn x_scan_one_range_compact(
             let numhits = cell.num_used;
             if numhits > array_size - totalhits {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
-                s_range[1] = s_off as i32;
+                s_range[1] = (s_off - base) as i32;
                 return totalhits;
             }
             // SAFETY: `totalhits + numhits <= array_size` and the array has `X_SCAN_BF_SLACK`

@@ -40,20 +40,31 @@ export interface BlockWriter {
   discard(): Promise<void>;
 }
 
+/** Bytes `offset` to `offset + length` of a block. */
+export interface BlockRange {
+  readonly offset: number;
+  readonly length: number;
+}
+
 export interface BlockStore {
   readonly backend: StorageBackend;
   /** Starts a new, empty block. `path` is `/`-separated names; it must not exist yet. */
   create(path: string): Promise<BlockWriter>;
   /** Reads `length` bytes at `offset` of a sealed block, as a new buffer. */
   read(path: string, offset: number, length: number): Promise<Uint8Array>;
-  /** Returns a `File` backed by a sealed block without copying its bytes into JS heap when OPFS is used. */
-  readFile(path: string, name: string, type?: string): Promise<File>;
+  /**
+   * Returns a `File` of a sealed block, or of `range` of it. OPFS: backed by the stored file, without copying its bytes into
+   * the JS heap. Memory: a copy of the bytes asked for, and of no others.
+   */
+  readFile(path: string, name: string, type?: string, range?: BlockRange): Promise<File>;
   /** The length of a sealed block. */
   size(path: string): Promise<number>;
   /** Removes every block under the directory `prefix`, sealed or not. */
   removeAll(prefix: string): Promise<void>;
   /** Bytes held in blocks, sealed or not. */
   usage(): number;
+  /** The most bytes that the blocks may hold together; absent where the browser decides (OPFS). */
+  capacityBytes?(): number;
 }
 
 export const STORAGE_FULL_MESSAGE =

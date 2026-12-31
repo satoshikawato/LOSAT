@@ -23,7 +23,7 @@ Download your archive from GitHub Releases ([Installation](installation.md)).
 
 ### Linux
 
-Built for glibc with no extra dependencies; see [Threads, speed and memory](performance.md) for `-num_threads`.
+The v0.3.0 release archives need glibc 2.17 or later and do not need `libgcc_s.so.1`; v0.2.0 needs glibc 2.34 or later and `libgcc_s.so.1` ([System requirements](installation.md#system-requirements)). For older glibc or Alpine Linux, see [Troubleshooting](troubleshooting.md#losat-does-not-start). See [Threads, speed and memory](performance.md) for `-num_threads`.
 
 ### macOS
 
@@ -31,7 +31,7 @@ LOSAT computes `exp`, `log`, `log10` and `pow` on its cross-platform path and wr
 
 ### Windows
 
-`.zip` archive with `losat.exe`. `makeblastdb` uses local time like Windows NCBI BLAST+, `losat --install-shims` copies `losat.exe` instead of linking, and `BLASTDB` uses `;`.
+The v0.3.0 `.zip` archive with `losat.exe` needs Windows 10 or Windows Server 2016, or later, and no other software ([System requirements](installation.md#system-requirements)); v0.2.0 also needs `VCRUNTIME140.dll` ([Troubleshooting](troubleshooting.md#windows-missing-vcruntime140dll)). `makeblastdb` uses local time like Windows NCBI BLAST+, `losat --install-shims` makes hard links to `losat.exe` (v0.2.0: copies), and `BLASTDB` uses `;`.
 
 ### Output differences between platforms
 

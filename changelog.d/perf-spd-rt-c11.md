@@ -1,0 +1,1 @@
+- RPS-BLAST, RPSTBLASTN and DELTA-BLAST: the two-hit word extension of the domain search is faster (it reads each word's scores once and reuses them); the reports do not change.

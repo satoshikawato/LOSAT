@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "pdbdualnorm",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pdbdualnorm",
+  "number-of-letters": 880,
+  "number-of-sequences": 4,
+  "last-updated": "2026-12-23T06:45:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1460,
+  "bytes-to-cache": 989,
+  "files": [
+    "pdbdualnorm.phr",
+    "pdbdualnorm.pin",
+    "pdbdualnorm.pog",
+    "pdbdualnorm.psd",
+    "pdbdualnorm.psi",
+    "pdbdualnorm.psq"
+  ]
+}

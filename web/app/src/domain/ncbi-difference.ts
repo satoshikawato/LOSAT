@@ -1,5 +1,5 @@
 import type { ProgramId } from 'losat/domain';
-import { inputsRenamedIn, namesDiffer, optionValue, twoFilesOfOneName, type CommandInputs } from './argv';
+import { argvParts, inputsRenamedIn, namesDiffer, optionValue, twoFilesOfOneName, type CommandInputs } from './argv';
 
 /**
  * Whether NCBI BLAST+ refuses the argv of a search that LOSAT runs, so that no command of BLAST+ can be shown for it: the
@@ -57,7 +57,8 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
     const inAll = file.commands.size === shown;
     const whose = file.commands.has('losat') ? 'the losat command' : "NCBI BLAST+'s command";
     if (file.role === 'subject' && twoFiles) {
-      const [query, subject] = [argv[2]!, argv[4]!];
+      const parts = argvParts(argv);
+      const [query, subject] = [parts.query![1], parts.subject![1]];
       // Names that are one only where case is ignored (`X.fa`, `x.fa`; `ß.fa`, `ss.fa`: Unicode's caseless match), or once
       // the dots and spaces at their end are dropped (`x.fa`, `x.fa.`), are said, with what makes them one (REV-NCBICMD6 F1).
       // Windows is named for the dropping alone, never as taking the two for one name: NTFS maps case one character to one
@@ -78,14 +79,17 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
 
 /** What the note calls the input of `role`: the query, the subject, or the query's option (`-in_pssm`). */
 function roleWord(argv: readonly string[], role: 'query' | 'subject'): string {
-  return role === 'query' && argv[1] !== '-query' ? argv[1]! : role;
+  const flag = argvParts(argv).query?.[0] ?? '-query';
+  return role === 'query' && flag !== '-query' ? flag : role;
 }
 
 /**
  * What Run details say of one approved difference from NCBI BLAST+ (AGENTS.md, its approved exceptions): local subjects
  * searched with a non-default subject genetic code (TBLASTN `PD-TLOSAN-LOCAL-GENCODE-32`, TBLASTX), and a genetic code that
- * BLAST+ refuses (`refusedByNcbi`). Undefined for every other search, a search of a database (`-db`) included. The other
- * approved differences that a search can meet (docs/manual/src/differences.md) are not said here.
+ * BLAST+ refuses (`refusedByNcbi`), with a search strategy file too: it refuses the words before it reads the file. Undefined
+ * for every other search, a search of a database (`-db`) included, and one with a search strategy file, whose genetic code
+ * the argv does not say (its `-db_gencode` is not used). The other approved differences that a search can meet
+ * (docs/manual/src/differences.md) are not said here.
  */
 export function approvedDifference(program: ProgramId, argv: readonly string[]): string | undefined {
   if (program !== 'tblastn' && program !== 'tblastx') return undefined;
@@ -95,7 +99,7 @@ export function approvedDifference(program: ProgramId, argv: readonly string[]):
       'genetic code, so it has no command for this search.'
     );
   }
-  if (optionValue(argv, '-db') !== undefined) return undefined;
+  if (optionValue(argv, '-db') !== undefined || optionValue(argv, '-import_search_strategy') !== undefined) return undefined;
   const code = optionValue(argv, '-db_gencode')?.trim();
   if (code === undefined || code === '1') return undefined;
   const decision = program === 'tblastn' ? ' (PD-TLOSAN-LOCAL-GENCODE-32)' : '';

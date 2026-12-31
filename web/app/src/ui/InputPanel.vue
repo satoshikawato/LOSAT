@@ -6,7 +6,7 @@
 // opened.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
-import { subjectForDatabase, type DraftState, type SearchDraft } from '../application/draft';
+import { readingProgram, subjectForDatabase, type DraftState, type SearchDraft } from '../application/draft';
 import { groupSite, raceChoice } from '../application/source-race';
 import type { SubjectDatabase } from '../application/subject-database';
 import {
@@ -52,6 +52,7 @@ import ParameterField from './ParameterField.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
 import RegionPicker from './RegionPicker.vue';
 import SourceCard from './SourceCard.vue';
+import { strategyInputText } from './strategy-input';
 import { holdFocus, rowControl, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ draft: SearchDraft; state: DraftState; role: InputRole; subjectDatabase: SubjectDatabase }>();
@@ -59,7 +60,8 @@ const formModel = computed(() => searchFormModel(props.draft, props.state));
 const title = computed(() => (props.role === 'query' ? 'Query' : 'Subject'));
 const roleState = computed(() => props.state[props.role]);
 const program = computed(() => programById(props.state.program));
-const kind = computed(() => sequenceKind(program.value, props.role));
+/** The kind of the sequences, as the program that reads them does. */
+const kind = computed(() => sequenceKind(programById(readingProgram(props.state)), props.role));
 const dragging = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const openButton = ref<HTMLButtonElement>();
@@ -206,6 +208,11 @@ const fetchHelp = computed(() => {
   );
 });
 
+/** The inputs that have a card: not a box of spaces, where the search strategy file's input is searched. */
+const shownSources = computed(() => {
+  void props.state;
+  return props.draft.ownSources(props.role);
+});
 const readySources = computed(() => roleState.value.sources.filter((source) => source.status === 'ready'));
 /** The Subject FASTA that `Make database` is offered for: on its card for one input, under the cards for several (Combined). */
 const databaseOffer = computed(() => (props.role === 'subject' ? subjectForDatabase(props.state) : undefined));
@@ -218,6 +225,8 @@ const region = computed(() => {
   return props.draft.region(props.role);
 });
 
+/** What the search takes from its search strategy file for the role, or searches in its place (`state` for its changes). */
+const strategyInput = computed(() => (props.state.supply === undefined ? undefined : strategyInputText(props.draft, props.role)));
 /** Whether this panel is showing the local BLAST database picker (`-db`) instead of FASTA inputs. */
 const isDatabase = computed(() => props.role === 'subject' && props.state.subjectSource === 'database');
 /** Query input sources supported by the current program (`fasta`, plus `msa`/`pssm` for psiblast, `pssm` for tblastn). */
@@ -302,6 +311,10 @@ const taxidListConflicts = computed(() =>
 function dbFilterId(flag: string): string {
   return `db-filter-${flag.slice(1)}`;
 }
+/** The name of the option's file that "Edit Search" asks for. */
+function askedFilterFile(flag: string): string | undefined {
+  return props.state.database.filterFilesAsked?.[flag];
+}
 /** The message of a filter that cannot stay as it is: the engine's refusal of the argv, or the note under the filter. */
 function dbRefusalId(flag: string): string | undefined {
   if (formModel.value.refusal?.flags.has(flag) === true) return REFUSAL_ID;
@@ -336,6 +349,14 @@ watch(
   hasDbFilterRefusal,
   (refused) => {
     if (refused) dbFiltersOpen.value = true;
+  },
+  { immediate: true },
+);
+// A file to choose again is in the section.
+watch(
+  () => isDatabase.value && Object.keys(props.state.database.filterFilesAsked ?? {}).length > 0,
+  (asked) => {
+    if (asked) dbFiltersOpen.value = true;
   },
   { immediate: true },
 );
@@ -490,6 +511,8 @@ function onDrop(event: DragEvent): void {
       </label>
     </div>
 
+    <p v-if="strategyInput !== undefined" class="note" role="status" :data-testid="`${role}-strategy`">{{ strategyInput }}</p>
+
     <template v-if="isQueryFile">
       <div class="subject-db-block" data-testid="query-file-block">
         <div class="entry-label">
@@ -601,12 +624,12 @@ function onDrop(event: DragEvent): void {
       <div class="subject-db-block" data-testid="subject-db-block">
         <div class="entry-label">
           <span>Local BLAST database</span>
-          <span class="kind">{{ kind }}</span>
+          <span class="kind">{{ program.subject }}</span>
         </div>
         <DatabasePicker
           :pick="state.database"
           flag="-db"
-          :molecule-kind="kind"
+          :molecule-kind="program.subject"
           :context-label="program.label"
           test-id-prefix="subject-db"
           @files="draft.setSubjectDatabaseFiles($event)"
@@ -656,7 +679,7 @@ function onDrop(event: DragEvent): void {
                       autocomplete="off"
                       spellcheck="false"
                       :aria-label="dbMaskAlgorithmLabel"
-                      :placeholder="dbMaskPlaceholder(kind)"
+                      :placeholder="dbMaskPlaceholder(program.subject)"
                       :value="dbMask.value"
                       v-bind="dbRefusedMark(dbMask.flag!)"
                       data-testid="db-mask-algorithm"
@@ -697,17 +720,20 @@ function onDrop(event: DragEvent): void {
               </component>
               <div class="param-control">
                 <span v-if="field.kind === 'file'" class="file-pick">
-                  <template v-if="state.database.filterFiles[field.flag]">
+                  <template v-if="isDatabaseFilterSet(field, state.database)">
                     <button
                       type="button"
                       v-bind="dbFileButtonAria(field.flag)"
                       :data-testid="`${dbFilterId(field.flag)}-choose`"
                       @click="dbFilterFileInputs[field.flag]?.click()"
                     >
-                      Change file…
+                      {{ state.database.filterFiles[field.flag] ? 'Change file…' : 'Choose file…' }}
                     </button>
                     <span :class="dbOptionHelp(field.flag) ? 'hint-line' : 'text-line'">
-                      <span class="file-name" :data-testid="`${dbFilterId(field.flag)}-name`">
+                      <span v-if="askedFilterFile(field.flag) !== undefined" :data-testid="`${dbFilterId(field.flag)}-asked`">
+                        Choose <span class="file-name">{{ askedFilterFile(field.flag) }}</span> again.
+                      </span>
+                      <span v-else class="file-name" :data-testid="`${dbFilterId(field.flag)}-name`">
                         {{ state.database.filterFiles[field.flag]!.name }} ({{ formatBytes(state.database.filterFiles[field.flag]!.size) }})
                       </span><wbr />
                       <button
@@ -967,9 +993,9 @@ function onDrop(event: DragEvent): void {
       </div>
     </div>
 
-    <ul v-if="roleState.sources.length > 0" ref="sourceItems" class="sources">
+    <ul v-if="shownSources.length > 0" ref="sourceItems" class="sources">
       <SourceCard
-        v-for="source in roleState.sources"
+        v-for="source in shownSources"
         :key="source.key"
         :draft="draft"
         :state="state"

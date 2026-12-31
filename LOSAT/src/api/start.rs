@@ -21,6 +21,7 @@ use crate::cli::Commands;
 use crate::ncbi_app::args::Reading;
 use crate::report::log_inputs::Supplied;
 use crate::report::run_files::RunFiles;
+use crate::utils::os_bytes::os_str_bytes;
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
@@ -172,6 +173,13 @@ pub(crate) struct CallStart {
     /// The diagnostic stream of NCBI's main thread of the call's run (`ncbi_exception::MainDiag`),
     /// which the call's code reads where it runs (`CallStart::enter`).
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
+    /// The call's databases (line LIB-SESSION `Held`, `api::held`): opened by the call's first
+    /// search of a `-db` and read by its later ones (`run`'s groups and reruns, its formats' runs
+    /// alone, the batches of `run_batches`), as the command line's run opens its database once for
+    /// all its batches. `AssertUnwindSafe`: a search takes its database out of its slot and gives it
+    /// back after it (`common::held_database::HeldDatabase::open`, `give_back`), so a search that
+    /// panics drops the database it read and the slot holds only one that no search was reading.
+    databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
     /// not keep the target (`log`).
@@ -195,36 +203,23 @@ pub(crate) struct CallStart {
 /// gets them (BLASTP, TBLASTN and BLASTX ungapped, TBLASTX); a search of `-db` looks the file up
 /// with its database entry's settings, which are the same.
 pub fn give_subject_matrix_search(command: &mut Commands, settings: &ApplicationSettings) {
-    use crate::algorithm::tblastx::args::TblastxMatrix;
-    let search = || Some(settings.matrix_search.clone());
-    match command {
-        Commands::Blastp(args) => {
-            if args.unknown_matrix_name() {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Tblastn(args) => {
-            if args.unknown_matrix_name() == Some(TblastxMatrix::Unknown) {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Tblastx(args) => {
-            if args.scoring_matrix() == TblastxMatrix::Unknown {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Blastx(args) => {
-            if args.unknown_matrix_name() {
-                args.matrix_search = search();
-            }
-        }
+    use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
+    let (matrix, ungapped, search) = match command {
+        Commands::Blastp(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Blastx(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Tblastn(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Tblastx(args) => (&args.matrix, true, &mut args.matrix_search),
         Commands::Blastn(_)
         | Commands::Psiblast(_)
         | Commands::Rpsblast(_)
         | Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {}
+        | Commands::Rpsbproc(_) => return,
+    };
+    let is_file = |name| ungapped_matrix(os_str_bytes(name)) == UngappedMatrix::Unknown;
+    if ungapped && matrix.as_deref().is_some_and(is_file) {
+        *search = Some(settings.matrix_search.clone());
     }
 }
 
@@ -235,6 +230,21 @@ impl CallStart {
         crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone()))
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6395-6398
+    // NCBI keeps one diagnostic stream per thread; what LOSAT's workers post is its main thread's.
+    /// `with_run_pool` for the searches of the call that `entered` runs (`CallStart::enter`): the
+    /// pool's workers post to the stream of the thread that builds it (`with_search_pool`), so the
+    /// call is entered before its pool is built.
+    pub(super) fn with_pool<R>(
+        entered: crate::ncbi_exception::MainDiagGuard,
+        threads: usize,
+        program: &str,
+        work: impl FnOnce() -> R,
+    ) -> R {
+        let _run = entered;
+        crate::utils::threading::with_run_pool(threads, program, work)
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at
     // `cli::main_entry`: the BLAST programs keep the default `DryRun`, which returns 0 after the
     // arguments have passed their definitions)
@@ -243,10 +253,13 @@ impl CallStart {
     /// with the kind of the call's subject (`Search::command`: `-subject_loc` with a database fails
     /// here, dry run or not; it reads no record); then the settings that LOSAT refuses
     /// (`ApplicationStart::settings`), the call's error, as the command line refuses them after its
-    /// parse (`start.settings()?`).
+    /// parse (`start.settings()?`). `formats` are the `-outfmt` values of the call's reports, by
+    /// which the refusal of a `-logfile` that names a file the run reads knows whether the search
+    /// looks its subjects' names up (`Supplied::formats`; none for a call that writes no report).
     pub(super) fn new(
         search: &Search,
         inputs: Inputs<'_>,
+        formats: &[&str],
         diagnostics: &mut dyn Write,
     ) -> Result<CallStart, Error> {
         // The call is a run of its own: NCBI's application of it starts with a diagnostic stream
@@ -258,7 +271,11 @@ impl CallStart {
         // the inputs' words), so that the reader takes the reading of the start's `-logfile` check
         // (`Started::reading`) and the call reads its arguments once, as the command line does.
         let words = search.words(&inputs);
-        let started = begin(program, &words, inputs.supplied(), diagnostics)?;
+        let supplied = Supplied {
+            formats,
+            ..inputs.supplied()
+        };
+        let started = begin(program, &words, supplied, diagnostics)?;
         let command = search.command(inputs, words, &started.target, started.reading)?;
         let settings = started
             .settings
@@ -272,6 +289,7 @@ impl CallStart {
             dry_run: search.dry_run(),
             command: std::panic::AssertUnwindSafe(command),
             diag,
+            databases: Default::default(),
         })
     }
 
@@ -306,6 +324,25 @@ impl CallStart {
     /// without them.
     pub(crate) fn settings(&self) -> ApplicationSettings {
         self.settings.clone()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
+    // NCBI's `Run` holds the database's adapter in a local variable, which goes at the
+    // run's end, after its last batch; here a caller can hold the iterator of the batches longer.
+    /// No search of the call follows: its databases are closed.
+    pub(super) fn end_searches(&mut self) {
+        self.databases = Default::default();
+    }
+
+    /// The call's databases, which every search of the call reads (`api::held`).
+    pub(crate) fn databases(&mut self) -> &mut super::held::HeldDatabases {
+        &mut self.databases
+    }
+
+    /// The call's parsed argv (`command_ref`) with its databases (`databases`), for a reading of
+    /// the command that reads the call's database (`batches::batch_sizes`).
+    pub(super) fn command_and_databases(&mut self) -> (&Commands, &mut super::held::HeldDatabases) {
+        (&self.command.0, &mut self.databases)
     }
 
     /// Gives the search of records `command` the call's settings for the file of its `-matrix`

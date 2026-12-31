@@ -62,6 +62,14 @@ fn snapshot(path: &Path) -> (Vec<u8>, SystemTime) {
     (bytes, mtime)
 }
 
+/// The run `named`, whose log has a name to test, ended well and wrote what `other` wrote.
+fn assert_same_run(named: &Output, other: &Output, label: &str) {
+    let stderr = String::from_utf8_lossy(&named.stderr);
+    assert_eq!(named.status.code(), Some(0), "{label}: {stderr}");
+    assert_eq!(other.status.code(), Some(0), "{label}: the other log");
+    assert_eq!(named.stdout, other.stdout, "{label}");
+}
+
 fn assert_refused_and_unchanged(
     out: &Output,
     watched: &[(&Path, &(Vec<u8>, SystemTime))],
@@ -963,10 +971,11 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
 
 // Line WQA D35 (WQA DECISIONS 62): the taxonomy files that a run looks for along its search path
 // (the working directory first, then `BLASTDB`) are files it reads, as the native open trace shows
-// them: `taxdb.bti` up to the first found, for every search of a database whatever its format and
-// for a `-subject` search whose report looks every taxid up, and the `taxdb.btd` beside it where
-// the run looks names up (a database's subjects, the organism report; not the plural names of
-// `-subject`'s subjects, which carry no taxid: WQA DECISIONS 190); `taxonomy4blast.sqlite3`
+// them: `taxdb.bti` up to the first found, for every search that loads the subjects of a database
+// (the next test has those that load none) and for a `-subject` search whose report looks every
+// taxid up, and the `taxdb.btd` beside it where the run looks names up (a database's subjects, the
+// organism report; not the plural names of `-subject`'s subjects, which carry no taxid: WQA
+// DECISIONS 190); `taxonomy4blast.sqlite3`
 // likewise for a taxonomy filter that is widened. A `-logfile` of such a
 // name would be found by the run in place of the user's file (the names of outfmt 18 lost), so it
 // is refused, before the file is made; a name that the run does not look at is the run's log.
@@ -1012,17 +1021,9 @@ fn taxonomy_files_that_the_run_looks_for_are_refused() {
         out.stdout
     };
     let db = ["-db", "protdb/tfp"];
-    // A search of a database: every format looks for `taxdb.bti` in the working directory first.
-    for fmt in [
-        "0",
-        "6",
-        "7",
-        "6 qseqid evalue",
-        "8",
-        "11",
-        "18",
-        "6 std sscinames",
-    ] {
+    // A search of a database whose report loads the subjects looks for `taxdb.bti` in the working
+    // directory first.
+    for fmt in ["0", "6", "7", "6 qseqid evalue", "18", "6 std sscinames"] {
         let args = search(&[&db[..], &["-outfmt", fmt]].concat(), "taxdb.bti");
         refused(&args, "taxdb.bti", &format!("-db outfmt {fmt}: taxdb.bti"));
     }
@@ -1101,12 +1102,84 @@ fn taxonomy_files_that_the_run_looks_for_are_refused() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// Line WQA D35, item E2: a `-db` search at `-outfmt` 8, 9, 11 and 12 loads no subject, so it looks
+// for no taxonomy name database and a log of its name is the run's log, unless the batches'
+// prefetch (`PRE_FETCH_SEQS_LIMIT` of `INT_MAX`; not before blastp's archive) or psiblast's PSSM
+// loads the subjects. NCBI BLAST+ 2.17.0's open traces: `bp-8`, `bp-9`, `bp-11`, `bp-12`,
+// `psi-11-it1` (no look-up); `bp-8-max`, `psi-11-it2` (a look-up); `bp-11-max` (none).
+#[test]
+fn a_log_named_as_the_taxonomy_names_is_written_where_the_search_loads_no_subject() {
+    let dir = fresh_dir("d35e2-no-subject");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let folder = dir.join("protdb");
+    fs::create_dir_all(&folder).unwrap();
+    for entry in fs::read_dir(tests.join("db_search/taxfilter")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        if name.starts_with("tfp.") {
+            fs::copy(&path, folder.join(&name)).unwrap();
+        }
+    }
+    for name in ["taxdb.bti", "taxdb.btd"] {
+        fs::copy(tests.join("seqdb/taxdb/good").join(name), folder.join(name)).unwrap();
+    }
+    fs::copy(tests.join("db_search/taxfilter/q.faa"), dir.join("q.faa")).unwrap();
+    const PREFETCHED: Option<&str> = Some("2147483647");
+    for (program, fmt, extra, limit, looks_up) in [
+        ("blastp", "8", &[] as &[&str], None, false),
+        ("blastp", "9", &[], None, false),
+        ("blastp", "11", &[], None, false),
+        ("blastp", "12", &[], None, false),
+        ("psiblast", "11", &[], None, false),
+        ("blastp", "11", &[], PREFETCHED, false),
+        ("blastp", "8", &[], PREFETCHED, true),
+        ("psiblast", "11", &["-num_iterations", "2"], None, true),
+    ] {
+        let label = format!("{program} -outfmt {fmt} {extra:?} {limit:?}");
+        let mut env = vec![("BLASTDB", "protdb")];
+        env.extend(limit.map(|limit| ("PRE_FETCH_SEQS_LIMIT", limit)));
+        let run = |log: &str| {
+            let search = [program, "-query", "q.faa", "-db", "protdb/tfp"];
+            let words = [&search[..], &["-outfmt", fmt], extra, &["-logfile", log]].concat();
+            run_in(&dir, &words, &env)
+        };
+        let named = run("taxdb.bti");
+        if looks_up {
+            assert_refused_and_unchanged(&named, &[], &label);
+            assert!(!dir.join("taxdb.bti").exists(), "{label}: made");
+            continue;
+        }
+        assert_same_run(&named, &run("run.log"), &label);
+        fs::remove_file(dir.join("taxdb.bti")).unwrap();
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Line WQA D35, item E2: BLASTN's repeat search of `-filtering_db` looks no name up, so a
+// `-subject` search with it runs with a log named `taxdb.bti` (NCBI BLAST+ 2.17.0's open trace of
+// `-subject ... -filtering_db ... -outfmt 6` touches no taxonomy file).
+#[test]
+fn a_log_named_as_the_taxonomy_names_is_written_by_a_repeat_filtered_subject_search() {
+    let dir = fresh_dir("d35e2-filtering-db");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let repeats = tests.join("x16_ntaxid");
+    fs::copy(tests.join("x16_ntaxid_qwarn.fna"), dir.join("q.fna")).unwrap();
+    let run = |log: &str| {
+        let mut words = vec!["blastn", "-query", "q.fna", "-subject", "q.fna"];
+        words.extend(["-filtering_db", repeats.to_str().unwrap(), "-outfmt", "6"]);
+        words.extend(["-logfile", log]);
+        run_in(&dir, &words, &[])
+    };
+    assert_same_run(&run("taxdb.bti"), &run("run.log"), "-filtering_db");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // Line WQA D35 on D26's databases (WQA DECISIONS 62, 63): the taxonomy name database is looked
 // for where reading a database looks its subjects up, as the native open trace shows it: the
 // database of an imported strategy (a strategy of `-subject` records only with a report that
 // looks every taxid up), blast_formatter's database objects in the reports that it writes (not in
 // the formats 8, 9, 11 and 12) and its `-subject` objects with the plural names, deltablast's
-// `-db` but not its domain database (`-rpsdb`).
+// `-db` but not its domain database (`-rpsdb`) without `-show_domain_hits`.
 #[test]
 fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
     let dir = fresh_dir("d35-taxonomy-reported");
@@ -1293,6 +1366,25 @@ fn taxonomy_name_database_follows_the_databases_whose_subjects_are_reported() {
         &[&delta[..], &["-db", "protdb/dbs", "-outfmt", "6"]].concat(),
         "deltablast -db",
     );
+    // `-show_domain_hits`: the domain database is in the run's scope, and looks names up where
+    // `-db`'s does (item E2).
+    let shown = [&delta[..], &["-db", "protdb/dbs", "-show_domain_hits"]].concat();
+    for (more, refuses) in [
+        (&["-outfmt", "6"][..], true),
+        (&["-outfmt", "8", "-num_iterations", "2"], true),
+        (&["-outfmt", "8"], false),
+        (&["-outfmt", "9"], false),
+        (&["-outfmt", "11"], false),
+        (&["-outfmt", "12"], false),
+    ] {
+        let args = [&shown[..], more].concat();
+        let label = format!("deltablast -db -show_domain_hits {more:?}");
+        if refuses {
+            refused(&args, &label);
+        } else {
+            runs(&args, &label);
+        }
+    }
     let delta_subject = [&delta[..], &["-subject", "subj_serpin.faa"]].concat();
     refused(
         &[&delta_subject[..], &["-outfmt", "18"]].concat(),
@@ -3259,6 +3351,205 @@ fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
         names.sort();
         assert_eq!(names, ["X.pal", "d", "q.fa"], "{args:?}");
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The names in `dir`, sorted.
+fn dir_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+// Row D35-ARGSTOP (NCBI 2.17.0): a search that stops at an error of its options before it reads
+// the files that they name (S1: `blastn -window_masker_taxid` with a taxid list reads the excluded
+// `-no_taxid_expansion`; S3: an `-outfmt` out of range) reads none of them, so a -logfile that
+// names one is the run's log: made where it is not there, opened to append where it is (the query
+// here; WQA DECISIONS 269 (4)); NCBI's exit status, nothing on the standard output, nothing else
+// made. NCBI's error goes where the program's run messages go
+// (`ncbi_environment::run_messages_follow_log`; NCBI BLAST+ 2.17.0, line RG `E/SURVEY_E1.md` and
+// line WQA-LOG's probe of these command lines, 2026-12-24): BLASTN writes it on the standard error
+// (the frozen bytes of the case `winmask_blastn` with these arguments) and leaves the log as it
+// was; TBLASTX writes it into the log, after what the file held (the frozen bytes of the
+// `strategy` case `tblastx.sub.f99.out`), and nothing on the standard error.
+#[test]
+fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
+    let dir = fresh_dir("d35-argstop");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tfn = tests.join("db_search/taxfilter/tfn");
+    let frozen = |case: &str| {
+        temp_support::expected_losat_bytes(
+            fs::read(tests.join(format!("fixtures/{case}.err"))).unwrap(),
+        )
+    };
+    let query = tests.join("db_search/taxfilter/q.fna");
+    let window_masker: &[&str] = &["-taxids", "9606", "-window_masker_taxid", "562"];
+    let nothing: &[u8] = b"";
+    for (program, case, options, outfmt, rc, into_log) in [
+        (
+            "blastn",
+            "winmask_blastn/taxlist_taxids",
+            window_masker,
+            "6",
+            1,
+            false,
+        ),
+        (
+            "blastn",
+            "winmask_blastn/taxlist_bad_outfmt_first",
+            window_masker,
+            "99",
+            255,
+            false,
+        ),
+        (
+            "tblastx",
+            "strategy/tblastx.sub.f99.out",
+            &[][..],
+            "99",
+            255,
+            true,
+        ),
+    ] {
+        let error = frozen(case);
+        let (in_log, on_stderr) = if into_log {
+            (&error[..], nothing)
+        } else {
+            (nothing, &error[..])
+        };
+        for (log, there) in [
+            ("taxonomy4blast.sqlite3", false),
+            ("taxdb.bti", false),
+            ("q.fna", true),
+        ] {
+            fs::copy(&query, dir.join("q.fna")).unwrap();
+            let before = if there {
+                fs::read(dir.join(log)).unwrap()
+            } else {
+                Vec::new()
+            };
+            let mut args = vec![program, "-query", "q.fna", "-db", tfn.to_str().unwrap()];
+            args.extend_from_slice(options);
+            args.extend_from_slice(&["-outfmt", outfmt, "-logfile", log]);
+            let out = run_in(&dir, &args, &[]);
+            let label = format!("{case} -logfile {log}");
+            assert_eq!(
+                (
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+                (Some(rc), "".into(), String::from_utf8_lossy(on_stderr)),
+                "{label}"
+            );
+            let mut expected = before;
+            expected.extend_from_slice(in_log);
+            assert_eq!(
+                String::from_utf8_lossy(&fs::read(dir.join(log)).unwrap()),
+                String::from_utf8_lossy(&expected),
+                "{label}"
+            );
+            let mut names = vec![log.to_string(), "q.fna".to_string()];
+            names.sort();
+            names.dedup();
+            assert_eq!(dir_names(&dir), names, "{label}");
+            if !there {
+                fs::remove_file(dir.join(log)).unwrap();
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Row D35-ORD0 (NCBI 2.17.0, I-D35f): `blastdbcmd` on a version 4 volume stops at the lookup of
+// `gnl|BL_ORD_ID|0` (`CObject_id::GetId()`, rc 1) before it writes a sequence where the id comes
+// first or the batch is looked up whole (`-entry_batch` without `-get_dups`), and opens no
+// `taxdb.bti`: a -logfile of that name is the run's log, with NCBI's error in LOSAT's words. The
+// batch file, which the run reads, is still refused.
+#[test]
+fn a_logfile_of_blastdbcmd_stopped_at_ordinal_id_zero_is_the_run_s_log() {
+    let dir = fresh_dir("d35-ord0");
+    let g4 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist/g4");
+    let g4 = g4.to_str().unwrap();
+    let ord0 = "gnl|BL_ORD_ID|0";
+    let want = "Error: [blastdbcmd] Invalid choice selection: NCBI-General::Object-id.str \
+                (expected id)\n";
+    let rows: [(String, &[&str]); 4] = [
+        (format!("{ord0}\nP20106\n"), &["-entry_batch", "ids.txt"]),
+        (format!("P20106\n{ord0}\n"), &["-entry_batch", "ids.txt"]),
+        (
+            format!("{ord0}\nP20106\n"),
+            &["-entry_batch", "ids.txt", "-get_dups"],
+        ),
+        (String::new(), &["-entry", "gnl|BL_ORD_ID|0,P20106"]),
+    ];
+    for (ids, options) in rows {
+        fs::write(dir.join("ids.txt"), &ids).unwrap();
+        let args = [
+            &["blastdbcmd", "-db", g4][..],
+            options,
+            &["-logfile", "taxdb.bti"],
+        ]
+        .concat();
+        let out = run_in(&dir, &args, &[]);
+        assert_eq!(
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            (Some(1), "".into(), "".into()),
+            "{args:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&fs::read(dir.join("taxdb.bti")).unwrap()),
+            want,
+            "{args:?}"
+        );
+        assert_eq!(dir_names(&dir), ["ids.txt", "taxdb.bti"], "{args:?}");
+        fs::remove_file(dir.join("taxdb.bti")).unwrap();
+    }
+    fs::write(dir.join("ids.txt"), format!("{ord0}\nP20106\n")).unwrap();
+    let batch = dir.join("ids.txt");
+    let before = snapshot(&batch);
+    let out = run_in(
+        &dir,
+        &[
+            "blastdbcmd",
+            "-db",
+            g4,
+            "-entry_batch",
+            "ids.txt",
+            "-logfile",
+            "ids.txt",
+        ],
+        &[],
+    );
+    assert_refused_and_unchanged(&out, &[(&batch, &before)], "-logfile ids.txt");
+    // Review r1 M-1 of PR #2317: with `-get_dups` a line whose format names a mask algorithm that
+    // g4 lacks is skipped before its id is looked up ("Invalid filtering algorithm ID: 7", then
+    // "Skipped gnl|BL_ORD_ID|0"; blastdbcmd.cpp:456-460), so the run goes on and writes P10102.1,
+    // whose names open `taxdb.bti`: that -logfile is refused.
+    fs::write(dir.join("ids.txt"), format!("{ord0} 7\nP10102.1\n")).unwrap();
+    let out = run_in(
+        &dir,
+        &[
+            "blastdbcmd",
+            "-db",
+            g4,
+            "-entry_batch",
+            "ids.txt",
+            "-get_dups",
+            "-logfile",
+            "taxdb.bti",
+        ],
+        &[],
+    );
+    assert_refused_and_unchanged(&out, &[], "-get_dups, a skipped line: -logfile taxdb.bti");
+    assert_eq!(dir_names(&dir), ["ids.txt"], "-get_dups, a skipped line");
     let _ = fs::remove_dir_all(&dir);
 }
 

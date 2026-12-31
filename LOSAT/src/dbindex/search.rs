@@ -142,9 +142,12 @@ pub(crate) struct IndexedVolume {
 pub(crate) struct LoadedIndex {
     pub(crate) old_style: bool,
     pub(crate) volumes: Vec<IndexedVolume>,
-    /// The searches of the index so far (`DoPreSearch` calls: one a query batch or query chunk
-    /// with a valid context).
+    /// The searches of the index so far ([`LoadedIndex::next_search`]).
     pub(crate) searches: AtomicU32,
+    /// Of an old-style index with a volume that `CDbIndex::Load` does not load: the exception that
+    /// `CIndexedDb_Old::PreSearch` throws at the index's first search, which ends the run
+    /// (`volumes` then holds the volumes before that one, which the search reads first).
+    pub(crate) load_failure: Option<crate::ncbi_exception::NcbiException>,
 }
 
 impl LoadedIndex {
@@ -155,7 +158,17 @@ impl LoadedIndex {
             old_style,
             volumes,
             searches: AtomicU32::new(0),
+            load_failure: None,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:233-306
+    /// Counts a `PreSearch` of the index (one for a query batch with a valid context searched
+    /// whole and one for every query chunk, valid or not) and gives its number, from 1.
+    pub(crate) fn next_search(&self) -> u32 {
+        self.searches
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1)
     }
 
     /// Whether some database volume has no index (NCBI's `partial` of a new-style index: the
@@ -187,6 +200,13 @@ impl LoadedIndex {
                 .saturating_sub(1);
             (at, oid.wrapping_sub(self.volumes[at].start_oid))
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1727-1734
+    /// Whether the sequence of OID `oid` is in an index volume (`check_oid` is not
+    /// `eNotIndexed`): it has the indexed word finder, which reads no scan range, else the scan.
+    pub(crate) fn covers(&self, oid: u32) -> bool {
+        self.volumes[self.locate(oid).0].has_index
     }
 }
 
@@ -443,6 +463,23 @@ impl Pass {
     }
 }
 
+/// The largest pass that `OffsetIter` leaves for the next smaller one, as NCBI does: the passes of a
+/// usual index are fewer, and the divisions of `pass_below` cost more than these few steps.
+const LAST_COUNTED_PASS: u64 = 64;
+
+// NCBI reference (598d8ae6): c++/include/algo/blast/dbindex/dbindex_sp.hpp:214-276
+/// The next pass to try after a pass `d` above 1 at an offset `n` that `d` does not divide. A pass
+/// below `d` that divides `n` has a quotient of at least `k` = ⌈`n` / (`d` - 1)⌉, so it is at most
+/// `n / k`: NCBI's count down from `d - 1` reaches `n / k` at the same offset without a root. From any
+/// first pass (a damaged `ws_hint` gives up to 2^64 / `stride`) about `2 * sqrt(n)` steps reach a
+/// divisor.
+#[cold]
+#[inline(never)]
+fn pass_below(d: u64, n: Word) -> u64 {
+    let n = u64::from(n);
+    n / n.div_ceil(d - 1)
+}
+
 /// `CPreOrderedOffsetIterator`: the offsets of one Nmer's list, pass by pass.
 struct OffsetIter {
     /// The index in the offset lists of the word read last (`curr_`), `None` for an empty list.
@@ -502,8 +539,10 @@ impl OffsetIter {
         } else {
             self.more = Pass::new(if self.more.d <= self.modulus {
                 0
-            } else {
+            } else if self.more.d <= LAST_COUNTED_PASS {
                 self.more.d - 1
+            } else {
+                pass_below(self.more.d, self.offset).max(self.modulus)
             });
             self.curr = Some(curr - 1);
             Ok(false)
@@ -886,20 +925,11 @@ fn search_rounds(
 /// [`collect_roots`] before their lists are read.
 const BLOCK: usize = 64;
 
-/// A hint that the word `at` of `words` will be read (x86_64; nothing elsewhere). The address is
+/// A hint that the word `at` of `words` will be read. The address is
 /// not read, so it need not be in `words`.
 #[inline(always)]
 fn prefetch(words: &[Word], at: usize) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch does not fault, and reads nothing that the program sees.
-    unsafe {
-        core::arch::x86_64::_mm_prefetch(
-            words.as_ptr().wrapping_add(at).cast::<i8>(),
-            core::arch::x86_64::_MM_HINT_T0,
-        );
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = (words, at);
+    crate::utils::x_hint::prefetch(words.as_ptr().wrapping_add(at));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_search.cpp:99-180

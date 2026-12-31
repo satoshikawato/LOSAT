@@ -12,12 +12,13 @@ import functools
 import numbers
 import operator
 import os
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, overload
 
 from . import _pylosat
-from ._pylosat import HspTable
+from ._pylosat import HspTable, TableRow
 
 if TYPE_CHECKING:
     from typing_extensions import Self, Unpack
@@ -269,14 +270,89 @@ def _rounds(rows: Iterable[_RoundsRow]) -> list[QueryRounds]:
 
 
 @dataclass(frozen=True)
+class QueryMessage:
+    """A message that the search keeps with one query's result (NCBI's `TQueryMessages`): why the
+    query was not searched, or what the search changed for it.
+
+    The command line writes the messages of a query as one warning, `Warning: [PROGRAM] ID TITLE: `
+    and each text with a space after it, and outfmt 5 and 13 to 16 show the same texts for the
+    query. A structured report writes no such warning; the messages are here all the same.
+    """
+
+    q_idx: int
+    """0-based index of the query record in the inputs, as `Hsp.q_idx`."""
+    round: int
+    """psiblast's round whose result has the message, as `Hsp.round`: a query has its messages again
+    in each round. 1 in a search without rounds."""
+    severity: Literal["Warning", "Error"]
+    """`"Warning"` in every result of LOSAT, as NCBI ends the search at an error, or LOSAT refuses
+    it."""
+    text: str
+    """The text, in the words of LOSAT's warning, without the query's id."""
+
+
+def _messages_of(messages: list[QueryMessage], query: QueryHits) -> list[QueryMessage]:
+    """Those of `query` in `messages`, which are by query and round: of its round, or of all."""
+    if query.round is None:
+        start = bisect_left(messages, query.q_idx, key=lambda message: message.q_idx)
+        end = bisect_right(messages, query.q_idx, start, key=lambda message: message.q_idx)
+    else:
+        place = (query.q_idx, query.round)
+        start = bisect_left(messages, place, key=lambda message: (message.q_idx, message.round))
+        end = bisect_right(
+            messages, place, start, key=lambda message: (message.q_idx, message.round)
+        )
+    return messages[start:end]
+
+
+@dataclass(frozen=True)
 class SubjectHits:
-    """The HSPs of one query against one subject in one round."""
+    """The consecutive HSPs of one query against one subject in one round (`QueryHits.subjects`):
+    with `phi_pattern`, round 1 gives a subject one entry for each pattern occurrence that found
+    it."""
 
     q_idx: int
     s_idx: int
     hsps: HspTable
     round: int = 1
     """The round of the HSPs (`Hsp.round`): 1 in a search without rounds."""
+    row: TableRow | None = None
+    """The values of the subject's row in NCBI's description table of this query and round (the
+    columns Max Score, Total Score, Query Cover, E value and Per. Ident; `-outfmt 0 -sorthits`
+    writes them as Score (Bits), Total Score, Query cover, E Value and Max Ident), where the
+    search was asked for them (`subject_rows=True` of `Search.run` and `Search.batches`): those of
+    the table that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit
+    list of these HSPs, whatever `outfmt` and `num_descriptions` are. In blastn, blastp, blastx,
+    tblastn and tblastx, `sorthits` and `sorthsps` of the search choose which of two HSPs of one
+    bit score the row shows. Subjects that the table shows in one row each have that row's values,
+    whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
+    them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
+    takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
+    `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. psiblast's
+    table has no such columns, and its report sorts nothing (`sorthits` and `sorthsps` change no
+    order): a subject of each round has the values of that round's HSPs, and of two HSPs of one bit score
+    the row shows the first in the hit list's order. The PHI-BLAST round of a
+    `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
+    its occurrence's table (`Hsp.occurrence`), also where `outfmt` 0 writes `No hits found` and no
+    table because the query's first occurrence has no hits. In that round `percent_identity` is 0:
+    NCBI's PHI-BLAST search counts no identities for the table to read (the `Hsp`s count those of
+    the alignment).
+
+    Query Cover is the table's: in percent of the query record's length (the report's `Length=`
+    line; for a query id repeated under `parse_deflines`, its first record's), not of the
+    `query_loc` range that `qcovs` and `Hsp.query_length` take; rounded to a whole percent, 99
+    where that is above 100. It is `None` (its text `N/A`) for a query record without letters,
+    which the PHI-BLAST round names where such records come before the query it searched. The
+    `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
+    there. Where the table shows in one row subjects whose Seq-ids match but which are not one
+    FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`), each of
+    them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that
+    cover on the rows of the first and `N/A` on those of the later ones.
+
+    `None`: where the search was not asked for them, and where NCBI's table has no row for the
+    subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is
+    empty or starts with a gap, TBLASTN's HSP whose Std-segs have no accurate lengths, BLASTN's
+    gapped HSP whose query row lies left of the record)."""
 
 
 @dataclass(frozen=True)
@@ -294,15 +370,26 @@ class QueryHits:
     """The statistics of the rounds of the view, from its first round (`rounds`)."""
 
     def subjects(self) -> list[SubjectHits]:
-        """The subjects with HSPs for this query, in the order of the hit list, round after round
-        (a subject found again in a later round comes again there)."""
+        """Consecutive HSPs of this query grouped by subject and round (and pattern occurrence),
+        in hit-list order.
+
+        In multi-round `psiblast`, a subject found again in a later round comes back as another
+        entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
+        (`Hsp.occurrence`), so a subject found for several occurrences comes back as one entry
+        for each.
+        """
         return [
-            SubjectHits(self.q_idx, s_idx, hsps, round)
-            for s_idx, round, hsps in self.hsps._subjects()
+            SubjectHits(self.q_idx, s_idx, hsps, round, row)
+            for s_idx, round, hsps, row in self.hsps._subjects()
         ]
 
     def subject(self, s_idx: int) -> SubjectHits | None:
-        """The HSPs of this query against subject `s_idx` in the first round where it has any."""
+        """The first entry from `subjects()` for subject `s_idx`, or `None` if it has no HSPs.
+
+        In multi-round `psiblast`, its round is the first round in this view with hits for
+        `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
+        is 1, this one holds the HSPs of the first pattern occurrence that found it.
+        """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
 
     def rounds(self) -> list[QueryHits]:
@@ -355,6 +442,22 @@ class Outcome:
     1's (`rounds`)."""
     rounds: list[QueryRounds] = field(repr=False)
     """By query record: the statistics of each of its rounds and whether they converged."""
+    query_messages: list[QueryMessage] = field(repr=False)
+    """The search messages of the queries, by query and round, those of one query and round in the
+    order of its warning (`messages_of` gives them); from the search that `hsps` come from,
+    whichever formats were asked for (a call of outfmt 5 alone can have others with a database and
+    `parse_deflines`, where a query repeats the id of one in an earlier query batch). A warning
+    that belongs to no query (of the reader, an option or the database) is in `diagnostics` only.
+    The pattern round of a `phi_pattern` search writes its queries' messages in the report (outfmt 0
+    to 4, 6, 7 and 10), not in `diagnostics`; they are here all the same.
+
+    With `query_stats` they tell a query that was not searched from one searched without a hit: the
+    first has no statistics (`None`), and its message, where NCBI has one, says why; the second has
+    statistics. A message alone does not tell it: a query that was searched can have one too (an `O`
+    that the search replaced by `X`). Two cases of a completed search have neither statistics nor a
+    message: a translated query without a valid frame (all `N`, shorter than 3 letters, or masked
+    whole) in a query batch that has a query to search, and a query that ends two letters or more
+    before its `query_loc` interval starts."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
 
@@ -374,6 +477,13 @@ class Outcome:
     def query(self, q_idx: int) -> QueryHits:
         """The results of query record `q_idx`."""
         return _query_hits(self.hsps, q_idx, self.query_stats[q_idx], self.rounds[q_idx])
+
+    def messages_of(self, query: QueryHits) -> list[QueryMessage]:
+        """The search messages of a query of this outcome (`query_messages`): of all its rounds, or
+        of the round that `query` shows (`QueryHits.rounds`). Empty for a query without messages. The
+        query is found by `q_idx` and `round`, so the view of another search gives the messages that
+        this one has at that place."""
+        return _messages_of(self.query_messages, query)
 
 
 @dataclass(frozen=True)
@@ -402,6 +512,9 @@ class Batch:
     """One entry per query of `query_indices`."""
     rounds: list[QueryRounds] = field(repr=False)
     """One entry per query of `query_indices`, as in `Outcome.rounds`."""
+    query_messages: list[QueryMessage] = field(repr=False)
+    """The search messages of the batch's queries, as in `Outcome.query_messages`; `q_idx` counts in
+    the inputs."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this batch: its bytes."""
 
@@ -417,12 +530,24 @@ class Batch:
             for q_idx, stats, rounds in zip(self.query_indices, self.query_stats, self.rounds)
         ]
 
+    def messages_of(self, query: QueryHits) -> list[QueryMessage]:
+        """The search messages of a query of this batch, as `Outcome.messages_of`."""
+        return _messages_of(self.query_messages, query)
+
 
 class Batches(Iterator[Batch]):
     """A search of one query batch at a time; each step searches one batch.
 
-    Leaving the loop stops the search, and Ctrl-C does so between two batches. The GIL is released
-    while a batch runs.
+    Leaving the loop stops the search, and Ctrl-C does so between two batches: its
+    `KeyboardInterrupt` carries nothing, and the batches before keep their diagnostics. A step that
+    fails raises `LosatError` with what the failing batch wrote before the failure in
+    `diagnostics_bytes`, and its queries' messages given before it in `query_messages`; the batches
+    before hold theirs in `Batch.diagnostics_bytes` and `Batch.query_messages`, so that the
+    call's diagnostics up to the failure are `b"".join(b.diagnostics_bytes for b in seen) +
+    error.diagnostics_bytes`. The GIL is released while a batch runs.
+
+    Between two steps the search keeps its database open, until the last batch, a failure or the end
+    of this object.
     """
 
     def __init__(self, running: _pylosat.Batches) -> None:
@@ -437,8 +562,10 @@ class Batches(Iterator[Batch]):
         return self
 
     def __next__(self) -> Batch:
-        start, end, hsps, stats, rounds, diagnostics = next(self._running)
-        return Batch(range(start, end), hsps, _stats(stats), _rounds(rounds), diagnostics)
+        start, end, hsps, stats, rounds, messages, diagnostics = next(self._running)
+        return Batch(
+            range(start, end), hsps, _stats(stats), _rounds(rounds), messages, diagnostics
+        )
 
 
 class Search:
@@ -539,24 +666,38 @@ class Search:
         *,
         outfmt: str | Sequence[str] = (),
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
     ) -> Outcome:
         """Runs the search; `outfmt` names the reports, as the values of `-outfmt`.
 
         `phi_pattern` is psiblast's PHI-BLAST pattern file (`-phi_pattern`): its bytes, or its
-        path. The GIL is released. Without reports, Ctrl-C stops the search between two query
-        batches. With reports the engine runs in one call, and Ctrl-C takes effect when it returns.
+        path. `subject_rows=True` asks the search for the values of each subject's row in NCBI's
+        description table (`SubjectHits.row`); without it the search makes none. The GIL is
+        released. Without reports, Ctrl-C stops the search between two query batches; its
+        `KeyboardInterrupt` carries nothing. With reports the engine runs in one call, and Ctrl-C
+        takes effect when it returns. A failure raises `LosatError` with what the call wrote before
+        it: `diagnostics_bytes`, the queries' messages given before it (`query_messages`), and with
+        reports `reports`, the bytes of each requested report up to
+        the failure (a search that fails in a later query batch has written the reports of the
+        batches before, as the command line has; a format whose search did not start has `b""`).
         """
         formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
-        reports, hsps, stats, rounds, diagnostics = _pylosat.run(
+        reports, hsps, stats, rounds, messages, diagnostics = _pylosat.run(
             self._program,
             list(self._argv),
             _query(query),
             _subject(subject),
             formats,
             _pattern(phi_pattern),
+            subject_rows,
         )
         return Outcome(
-            [Report(*report) for report in reports], hsps, _stats(stats), _rounds(rounds), diagnostics
+            [Report(*report) for report in reports],
+            hsps,
+            _stats(stats),
+            _rounds(rounds),
+            messages,
+            diagnostics,
         )
 
     def run_to_file(
@@ -572,7 +713,10 @@ class Search:
 
         Outfmt 13 and 14 come through here: their side files lie next to `path`. Returns what the
         command line writes to its standard error (`FileOutcome`). `phi_pattern` as `run`'s. The
-        GIL is released.
+        GIL is released. A failure raises `LosatError` with the diagnostics written before it in
+        `diagnostics_bytes`; the report written before it is in the file, as `-out` leaves it.
+        Neither the result nor the exception has the queries' messages as values
+        (`error.query_messages` is `[]`).
         """
         return FileOutcome(
             _pylosat.run_to_file(
@@ -592,9 +736,14 @@ class Search:
         subject: Sequences | Database,
         *,
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
     ) -> Batches:
         """The search as an iterator of `Batch`, one of NCBI's query batches at a time;
-        `phi_pattern` as `run`'s."""
+        `phi_pattern` and `subject_rows` as `run`'s. A failure of the inputs or of the search's
+        start raises `LosatError` here (a start's with the messages it wrote in
+        `diagnostics_bytes`), one of a batch from the step that meets it (`Batches`).
+        An `out_ascii_pssm` file that cannot be written does not stop the search: the step after
+        the last batch raises its error."""
         return Batches(
             _pylosat.Batches(
                 self._program,
@@ -602,13 +751,18 @@ class Search:
                 _query(query),
                 _subject(subject),
                 _pattern(phi_pattern),
+                subject_rows,
             )
         )
 
 
 @dataclass(frozen=True)
 class ToolOutput:
-    """What a database program writes: its standard output and its standard error."""
+    """What a database program writes: its standard output and its standard error.
+
+    A program that fails writes them too: its exception holds them in `output_bytes` and
+    `diagnostics_bytes` (`LosatError`).
+    """
 
     bytes: bytes
     """The standard output's bytes."""
@@ -644,7 +798,9 @@ def blastdbcmd(*words: str, input: bytes | str = b"") -> ToolOutput:
 
     `input` is what the command line reads as standard input (`-entry_batch -`, `-ipg_batch -`,
     `-taxidlist -`), so a batch of ids can be given from memory. A failure raises `SearchError`
-    with what the command line writes to its standard error. The GIL is released.
+    with what the command line writes to its standard error; an id of a batch that is not found
+    fails so (`Skipped`, exit status 1 on the command line) after the records of the others are
+    written, which the exception's `output_bytes` holds. The GIL is released.
     """
     data = input.encode() if isinstance(input, str) else bytes(input)
     return ToolOutput(*_pylosat.blastdbcmd(list(words), data))

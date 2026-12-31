@@ -23,6 +23,7 @@ from ._api import (
     Parameter,
     Pssm,
     QueryHits,
+    QueryMessage,
     QueryRounds,
     QueryStats,
     Report,
@@ -48,6 +49,8 @@ from ._pylosat import (
     InputError,
     LosatError,
     SearchError,
+    TableRow,
+    TableRowText,
 )
 
 try:
@@ -73,6 +76,7 @@ __all__ = [
     "Parameter",
     "Pssm",
     "QueryHits",
+    "QueryMessage",
     "QueryRounds",
     "QueryStats",
     "Report",
@@ -80,6 +84,8 @@ __all__ = [
     "SearchError",
     "Sequences",
     "SubjectHits",
+    "TableRow",
+    "TableRowText",
     "ToolOutput",
     "__version__",
     "blast_formatter",

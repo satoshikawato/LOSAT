@@ -1,6 +1,6 @@
-# cargo-deny (https://github.com/EmbarkStudios/cargo-deny) for the three Cargo projects with a lock
-# file: LOSAT, web/adapter and python. No NCBI counterpart: supply-chain checks of LOSAT's own
-# dependencies (SWEBOK 2026-11-04 audit, KA13/KA15: C15b, C15e).
+# cargo-deny (https://github.com/EmbarkStudios/cargo-deny) for the Cargo projects with a lock file:
+# LOSAT, web/adapter, python and LOSAT/fuzz (the fuzz targets). No NCBI counterpart: supply-chain
+# checks of LOSAT's own dependencies (SWEBOK 2026-11-04 audit, KA13/KA15: C15b, C15e).
 #
 # - ci.yml, job `rust lint`: `check bans licenses sources`, on every pull request. Their result
 #   changes only with the lock files, so they fail only on a pull request that changes one: a new
@@ -9,8 +9,8 @@
 #   changes from day to day, so this stays off pull requests (as cargo audit did before it).
 #
 # Run from the repository root, without --locked (whether each lock file is current is checked
-# where it is built: clippy in `rust lint`, web.yml's `adapter`, python.yml):
-#   cargo deny --manifest-path <LOSAT|web/adapter|python>/Cargo.toml --config deny.toml check
+# where it is built: clippy in `rust lint`, web.yml's `adapter`, python.yml, fuzz.yml):
+#   cargo deny --manifest-path <LOSAT|web/adapter|python|LOSAT/fuzz>/Cargo.toml --config deny.toml check
 
 [graph]
 # Every target and every feature: the Wasm, Windows and macOS dependencies and the optional ones
@@ -32,9 +32,9 @@ ignore = [
 ]
 
 [licenses]
-# The licenses the three graphs need, each one satisfying at least one crate's expression
+# The licenses the four graphs need, each one satisfying at least one crate's expression
 # (2026-11-08). A crate whose expression no license here satisfies fails the check. One file serves
-# three graphs, so a license that one graph does not use is not reported.
+# four graphs, so a license that one graph does not use is not reported.
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception", # target-lexicon (python, through PyO3's build)
@@ -45,6 +45,10 @@ allow = [
     "Zlib", # zlib-rs
 ]
 unused-allowed-license = "allow"
+# libfuzzer-sys is "(MIT OR Apache-2.0) AND NCSA": it holds LLVM's libFuzzer, whose license is that
+# of the University of Illinois (permissive). Only LOSAT/fuzz depends on it, which is not published.
+exceptions = [{ crate = "libfuzzer-sys", allow = ["NCSA"] }]
+unused-license-exception = "allow"
 
 [bans]
 # A second version of a crate is reported, not failed. The ones on 2026-11-08 are build-time

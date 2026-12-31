@@ -75,7 +75,7 @@
 //! `next_pos` entries were written by different workers (a cache line moving between cores for
 //! most writes): at 4 threads that build was no faster than the loop (ws, `logs/disclutpar_report.md`).
 //! Here each position is read once, each owner reads only its own words, and `next_pos` is
-//! written by spans; phase B prefetches the cells 16 entries ahead on x86_64.
+//! written by spans; phase B gives a cache hint for the cell 16 entries ahead.
 //!
 //! Why padded bucket headers and private counters (scheduling only). In the version of #252 the
 //! jobs' summed time was 3.8 times (4 threads) and 4.9 times (16) the loop's fill, and the cause
@@ -703,16 +703,18 @@ impl PageBits {
     }
 }
 
-/// No NCBI counterpart (scheduling only): `PageBits` shared by the jobs: in phase A each reader
-/// writes only its own bits; in the prefault round the jobs only read them.
+/// No NCBI counterpart (scheduling only): `PageBits` shared by the jobs: in phase A, and where a
+/// fill marks its later chunks after it (`x_mb_lookup_once.rs`, `Fill::mark`), each reader writes
+/// only its own bits; between those phases and in the prefault round the jobs only read them.
 #[derive(Clone, Copy)]
 pub(super) struct SharedBits {
     ptr: *mut u64,
     stride: usize,
 }
 
-// SAFETY: in phase A each job writes only its own reader's bits, in the prefault round they are
-// only read, the phases are separated by joins, and the bits outlive the phases.
+// SAFETY: in phase A and in a marking of later chunks each job writes only its own reader's bits,
+// in the ORs of the marks and the prefault round they are only read, the phases are separated by
+// joins or barriers, and the bits outlive the phases.
 unsafe impl Send for SharedBits {}
 // SAFETY: as above.
 unsafe impl Sync for SharedBits {}
@@ -728,7 +730,7 @@ impl SharedBits {
 
     /// Sets reader `r`'s bit of page `page`.
     ///
-    /// SAFETY: phase A, job `r`; `page < 64 * stride`.
+    /// SAFETY: phase A or a marking of a later chunk, job `r`; `page < 64 * stride`.
     #[inline(always)]
     pub(super) unsafe fn mark(self, r: usize, page: usize) {
         debug_assert!(page < 64 * self.stride);
@@ -1197,9 +1199,8 @@ impl Fill<'_, '_> {
     }
 }
 
-/// No NCBI counterpart (scheduling only): how far ahead phase B prefetches the cells of a bucket
-/// on x86_64 (as the delay of `x_mb_lookup_par`'s fill).
-#[cfg(target_arch = "x86_64")]
+/// No NCBI counterpart (scheduling only): how far ahead phase B gives the cache hints for the
+/// cells of a bucket (as the delay of `x_mb_lookup_par`'s fill).
 const X_AHEAD: usize = 16;
 
 /// The updates of the entries of one bucket, in order, counting into `counters`; each entry's
@@ -1208,23 +1209,15 @@ const X_AHEAD: usize = 16;
 /// copy of the template's counters.
 #[inline]
 unsafe fn update_all(t: SharedTables, second: bool, counters: Shared<u32>, entries: &mut [Entry]) {
-    #[cfg(target_arch = "x86_64")]
     let cells = if second {
         t.second.hashtable
     } else {
         t.first.hashtable
     };
     for j in 0..entries.len() {
-        #[cfg(target_arch = "x86_64")]
         if let Some(ahead) = entries.get(j + X_AHEAD) {
             debug_assert!((ahead.value as usize) < cells.len);
-            // SAFETY: a cell index < the table size; a prefetch does not fault.
-            unsafe {
-                core::arch::x86_64::_mm_prefetch(
-                    cells.ptr.add(ahead.value as usize) as *const i8,
-                    core::arch::x86_64::_MM_HINT_T0,
-                );
-            }
+            crate::utils::x_hint::prefetch(cells.ptr.wrapping_add(ahead.value as usize));
         }
         let e = entries[j];
         // SAFETY: the cell is in the caller's blocks; `counters` is the caller's.
@@ -1478,7 +1471,8 @@ fn csr_on_pool(
     x_offsets: Vec<u32>,
     x_qs: Option<Vec<u32>>,
 ) -> super::x_dc_csr::Csr {
-    use super::x_dc_csr::{assemble, barrier_broadcast, prefetch, sum_cells};
+    use super::x_dc_csr::{assemble, barrier_broadcast, sum_cells};
+    use crate::utils::x_hint::prefetch;
     let chunk = chunk.max(1);
     let (block_shift, mut owner) = plan(cells, pv_array_bts, parts);
     debug_assert!(
@@ -1540,7 +1534,8 @@ fn csr_on_pool(
     };
     // `offsets` is written in full by its owners (zeroed, then counted, summed and placed) and
     // `offsets[cells]` below; `qs` gets one element per word (`total` positions bound them).
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 1);
     // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs`, taken when it has room
     // for `total` elements, or `None`. No NCBI counterpart (memory only). The owners' place phase
@@ -1861,7 +1856,8 @@ fn csr_on_pool_steps(
     x_qs: Option<Vec<u32>>,
     qs_ahead: bool,
 ) -> super::x_dc_csr::Csr {
-    use super::x_dc_csr::{assemble, barrier_broadcast, prefetch, sum_cells, QS_AHEAD};
+    use super::x_dc_csr::{assemble, barrier_broadcast, sum_cells, QS_AHEAD};
+    use crate::utils::x_hint::prefetch;
     let chunk = chunk.max(1);
     let (block_shift, mut owner) = plan(cells, pv_array_bts, parts);
     debug_assert!(
@@ -1896,10 +1892,11 @@ fn csr_on_pool_steps(
         SharedBuckets::new(&mut set0, parts),
         SharedBuckets::new(&mut set1, parts),
     ];
-    // As `csr_on_pool`'s (EXPERIMENT LOSAT_X_MBLUTKEEP: `x_offsets` is the batch loop's kept table
-    // or an empty vector; EXPERIMENT LOSAT_X_CSRQSKEEP: `x_qs` its kept `qs` or `None`, no NCBI
-    // counterpart: the place steps write each of the places `0 .. n_words` once, as there, and
-    // LOSAT_X_DCQSAHEAD's ahead reads only bring lines in, so a kept `qs` needs no zeroing).
+    // As `csr_on_pool`'s (EXPERIMENT LOSAT_X_MBLUTKEEP: `x_offsets` is the batch loop's kept table,
+    // a fresh buffer of the keep or an empty vector; EXPERIMENT LOSAT_X_CSRQSKEEP: `x_qs` its kept
+    // `qs` or `None`, no NCBI counterpart: the place steps write each of the places `0 .. n_words`
+    // once, as there, and LOSAT_X_DCQSAHEAD's ahead reads only bring lines in, so a kept `qs` needs
+    // no zeroing).
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 1);
     let mut qs: Vec<u32> = super::x_mb_lut_keep::qs_buffer(x_qs, total);
     let ob = Shared {
@@ -2009,9 +2006,9 @@ fn csr_on_pool_steps(
 /// region), and only the marked pages of the regions of `2^region_shift` pages (by address) whose
 /// pages in the array the first chunk all writes (`select_pages`).
 #[derive(Clone, Copy, Debug)]
-struct PrefaultRule {
+pub(super) struct PrefaultRule {
     min_words_per_page: usize,
-    region_shift: u32,
+    pub(super) region_shift: u32,
 }
 
 /// No NCBI counterpart (scheduling only): the rule of `fill`. Regions of 512 pages, the 2 MiB of a
@@ -2023,8 +2020,15 @@ struct PrefaultRule {
 /// size 12 with 160 positions per page; with these regions max RSS was #263's at every size
 /// measured. And at least `PREFAULT_MIN_WORDS_PER_PAGE` positions per page of the cells in the
 /// first chunk: below 8 no region was complete in any case measured (the round touched nothing),
-/// and the marks and the round's own allocations are skipped there.
-const PREFAULT_RULE: PrefaultRule = PrefaultRule {
+/// and the marks and the round's own allocations are skipped there. LOSAT_X_MBLUTPREFAULT's round
+/// (`x_mb_lookup_once.rs`) takes these regions (`region_shift`, `each_region`), the ones at the
+/// table's ends too, on marks taken until each region whole inside the table has half of its pages
+/// marked or no chunk is left, and touches every marked page after advising off huge pages the
+/// regions marked below half (`select_advice`). In a fresh table that LOSAT_X_MBLUTKEEP may give a
+/// later build of the batch loop (`x_mb_lookup_once::Kept::Later`) it advises none, takes the first
+/// chunk's marks alone, and touches the regions they leave below half only where that chunk has
+/// `PREFAULT_MIN_WORDS_PER_PAGE` positions per page (`later_pages`).
+pub(super) const PREFAULT_RULE: PrefaultRule = PrefaultRule {
     min_words_per_page: PREFAULT_MIN_WORDS_PER_PAGE,
     region_shift: 9,
 };
@@ -2056,23 +2060,44 @@ unsafe fn select_pages(faults: &Faults, parts: usize, bases: [usize; 3], region_
             }
         }
         let marked = |p: usize| all[p >> 6] & (1u64 << (p & 63)) != 0;
-        let base = bases[k] / PAGE_BYTES;
-        let mut p0 = 0;
-        while p0 < pages {
-            let region = (base + p0) >> region_shift;
-            let p1 = (((region + 1) << region_shift) - base).min(pages);
-            // A region qualifies when all its pages are pages of the array (none beyond its first
-            // or last page, which may be another allocation's) and all are marked.
-            let inside =
-                region << region_shift >= base && (region + 1) << region_shift <= base + pages;
-            if inside && (p0..p1).all(marked) {
-                for p in p0..p1 {
-                    // SAFETY: no job is running; row 0 of the fill's own bits.
-                    unsafe { faults.touch[k].mark(0, p) };
+        each_region(
+            pages,
+            bases[k] / PAGE_BYTES,
+            region_shift,
+            |p0, p1, inside| {
+                // A region qualifies when all its pages are pages of the array (none beyond its
+                // first or last page, which may be another allocation's) and all are marked.
+                if inside && (p0..p1).all(marked) {
+                    for p in p0..p1 {
+                        // SAFETY: no job is running; row 0 of the fill's own bits.
+                        unsafe { faults.touch[k].mark(0, p) };
+                    }
                 }
-            }
-            p0 = p1;
-        }
+            },
+        );
+    }
+}
+
+/// No NCBI counterpart (scheduling only): the regions of `2^region_shift` pages (by address: the
+/// page number of an address, shifted) that hold a page of an array of `pages` pages whose first
+/// page is the address's page `base`: calls `each(p0, p1, inside)`, in rising order, for the
+/// array's pages `p0 .. p1` of each, with `inside` when all the region's pages are pages of the
+/// array (the region at either end of the array may reach beyond it, into pages that may be another
+/// allocation's). (`select_pages`, and LOSAT_X_MBLUTPREFAULT's round in `x_mb_lookup_once.rs`,
+/// which also takes the regions at the ends.)
+pub(super) fn each_region(
+    pages: usize,
+    base: usize,
+    region_shift: u32,
+    mut each: impl FnMut(usize, usize, bool),
+) {
+    let mut p0 = 0;
+    while p0 < pages {
+        let region = (base + p0) >> region_shift;
+        let p1 = (((region + 1) << region_shift) - base).min(pages);
+        let inside = region << region_shift >= base && (region + 1) << region_shift <= base + pages;
+        each(p0, p1, inside);
+        p0 = p1;
     }
 }
 

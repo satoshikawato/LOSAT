@@ -317,7 +317,7 @@ impl TaxError {
     }
 
     /// Detail of the failure for logs (no NCBI counterpart).
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn detail(&self) -> &str {
         match self {
             TaxError::NoTaxInfo => "no taxid2offset table",
@@ -375,7 +375,7 @@ pub fn get_db_tax_ids<R: ReadAt + ?Sized>(ntf: &Env<R>) -> Result<Vec<i32>, TaxE
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:591-672
 /// `CSeqDBLMDB::GetOidsForTaxIds` in one call, for the tests: [`tax_id_offsets`], then
 /// [`TaxIdOffsets::oids`].
-#[cfg(test)]
+#[cfg(any(test, losat_fuzz))]
 pub fn get_oids_for_tax_ids<R1: ReadAt + ?Sized, R2: ReadAt + ?Sized>(
     ntf: &Env<R1>,
     nto: &R2,
@@ -619,7 +619,7 @@ impl<'r, R: ReadAt + ?Sized> OidTaxIds<'r, R> {
     }
 
     /// Number of OIDs in the file.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn num_oids(&self) -> u64 {
         self.idx.n_oids
     }
@@ -662,7 +662,7 @@ pub fn taxids_of_oid<R: ReadAt + ?Sized>(not: &R, oid: u32) -> Result<Vec<i32>, 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:708-735
 /// `CSeqDBLMDB::NegativeTaxIdsToOids` in one call, for the tests: `get_oids_for_tax_ids`, then
 /// [`negative_oids`].
-#[cfg(test)]
+#[cfg(any(test, losat_fuzz))]
 pub fn negative_tax_ids_to_oids<R1: ReadAt + ?Sized, R2: ReadAt + ?Sized, R3: ReadAt + ?Sized>(
     ntf: &Env<R1>,
     nto: &R2,
@@ -725,7 +725,7 @@ impl<'r, R: ReadAt + ?Sized> OidSeqIds<'r, R> {
     }
 
     /// Number of OIDs in the file.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub fn num_oids(&self) -> u64 {
         self.idx.n_oids
     }

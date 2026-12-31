@@ -803,7 +803,7 @@ fn test_blast_redo_one_match_keeps_distinct_alignments_per_query_index() {
     fn test_get_range<'seq>(
         _matching_seq: &BlastCompoMatchingSequence<'seq>,
         subject_range: &BlastCompoSequenceRange,
-        orig_query: &BlastCompoSequenceData,
+        orig_query: &BlastCompoQuerySequence,
         query_range: &BlastCompoSequenceRange,
         _query_words: Option<&[u64]>,
         _align: &BlastCompoAlignment,
@@ -979,20 +979,62 @@ fn test_test_near_identical_keeps_fraction_check_when_middle_slice_has_no_words(
     // A short unresolved middle slice still flows to the final fraction
     // check; NCBI does not return FALSE just because there are no 8-mer
     // hashes left to inspect.
-    let mut query_residues = vec![1u8; 48];
-    query_residues.extend_from_slice(&[3, 4, 5, 6]);
-    query_residues.extend_from_slice(&[1u8; 48]);
-
-    let mut subject_residues = vec![1u8; 48];
-    subject_residues.extend_from_slice(&[7, 8, 9, 10]);
-    subject_residues.extend_from_slice(&[1u8; 48]);
-
-    let query = BlastCompoSequenceData::from_ncbistdaa(&query_residues);
-    let subject = BlastCompoSequenceData::from_ncbistdaa(&subject_residues);
-    let align = make_align(96, 0, 100, 0, 100, 0);
+    // The middle is the 4 letters HHHH against 12 W: 96 of 100 identical.
+    let right = "KYQMVEFAGPRHSNITDLWCPRHSNITDLWCKYQMVEFAGWCKYQMVEFAGPRHSN";
+    let query = ncbistdaa(&format!("{WALK_LEFT}HHHH{right}"));
+    let subject = ncbistdaa(&format!("{WALK_LEFT}WWWWWWWWWWWW{right}"));
+    let query = BlastCompoSequenceData::from_ncbistdaa(&query);
+    let subject = BlastCompoSequenceData::from_ncbistdaa(&subject);
+    let align = make_align(96, 0, 100, 0, 108, 0);
 
     assert!(test_near_identical(&subject, 0, &query, 0, None, &align));
 }
+
+/// The part of the walk's test sequences that the right extension covers.
+const WALK_LEFT: &str = "AGPRHSNITDLWCKYQMVEFDLWCKYQMVEFAGPRHSNIT";
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1339
+// The part between the two extensions: its place in the query and in the subject, its count, and
+// the final fraction (0.95 itself is not near-identical), in the walk's three callers.
+#[test]
+fn the_middle_of_the_near_identical_walk_counts_in_every_caller() {
+    let middle = "DLWCKYQMVEFAGPRHSNITEFAGPRHSNI";
+    let right = "KYQMVEFAGPRHSNITDLWCPRHSNITDLW";
+    let gap = "WWWWWWWWWW";
+    let other = "H".repeat(30);
+    for (query_middle, subject_middle, want) in [
+        // 70 at the ends + 26 of 100, then + 25.
+        (middle, "DLWCKYQMVEFAXPRHSXITEXAGPXHSNI", true),
+        (middle, "DLWCKYQMVEFAXPRXSNXTEXAGPXHSNI", false),
+        // The letters of the right end, in the middle of one sequence only.
+        (right, other.as_str(), false),
+        (other.as_str(), right, false),
+    ] {
+        let query_letters = ncbistdaa(&format!("{WALK_LEFT}{query_middle}{right}"));
+        let subject_letters = ncbistdaa(&format!("{WALK_LEFT}{gap}{subject_middle}{gap}{right}"));
+        let align = make_align(100, 0, 100, 0, 120, 0);
+        let query = BlastCompoSequenceData::from_ncbistdaa(&query_letters);
+        let subject = BlastCompoSequenceData::from_ncbistdaa(&subject_letters);
+        let words = build_query_word_hashes(&query_letters);
+        let case = format!("{query_middle} {subject_middle}");
+        assert_eq!(
+            test_near_identical(&subject, 0, &query, 0, Some(&words), &align),
+            want,
+            "table: {case}"
+        );
+        assert_eq!(
+            x_test_near_identical_on_residues(&subject, 0, &query, 0, &query_letters, &align),
+            want,
+            "residues: {case}"
+        );
+        assert_eq!(
+            walk_on_copy(&query_letters, &subject_letters, &align),
+            (want, false),
+            "copy: {case}"
+        );
+    }
+}
+
 // LOSAT_X_BXENDMEM: the test on the residues gives the table's answer: letters from small
 // alphabets (so that words repeat), ranges not starting at 0 (the table is read at the range's
 // offsets, as NCBI reads it), and subjects with runs of letter 0 (the table's last entry).
@@ -1014,7 +1056,7 @@ fn near_identical_on_residues_equals_the_table() {
         if end == begin {
             continue;
         }
-        let orig = BlastCompoSequenceData::from_ncbistdaa(&context);
+        let orig: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&context);
         let query = BlastCompoSequenceData::from_ncbistdaa(&context[begin..end]);
         let mut subject: Vec<u8> = (0..4 + next(120))
             .map(|_| {
@@ -1166,4 +1208,44 @@ fn the_copy_letters_end_after_their_zero_byte() {
     assert!(!read_past.get());
     assert_eq!(window.at(5), 0);
     assert!(read_past.get());
+}
+
+// The list of a repetitive subject is as long as its HSPs are many: freeing and cloning it take the
+// same stack for one alignment as for 200,000 (a WebKit Worker on macOS has 512 kB in all).
+#[test]
+fn a_long_alignment_list_is_cloned_and_freed_on_a_small_stack() {
+    let run = || {
+        let mut list: Option<Box<BlastCompoAlignment>> = None;
+        for score in 0..200_000 {
+            let mut align = blast_compo_alignment_new(
+                score,
+                EMatrixAdjustRule::DontAdjustMatrix,
+                0,
+                1,
+                0,
+                0,
+                1,
+                0,
+                Some(PreliminaryHspIndex(score as usize)),
+            );
+            align.next = list;
+            list = Some(align);
+        }
+        let copy = list.clone();
+        drop(list);
+        let mut current = copy.as_deref();
+        for score in (0..200_000).rev() {
+            let align = current.expect("an alignment of the copy");
+            assert_eq!(align.score, score);
+            assert_eq!(align.context, Some(PreliminaryHspIndex(score as usize)));
+            current = align.next.as_deref();
+        }
+        assert!(current.is_none());
+    };
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(run)
+        .expect("a thread of 256 kB")
+        .join()
+        .expect("the list was cloned and freed");
 }

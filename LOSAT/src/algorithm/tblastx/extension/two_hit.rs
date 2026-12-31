@@ -9,7 +9,7 @@ use super::query_batch::InBatch;
 // The letters around a chunk that NCBI's extensions read for a hit before it or past its end.
 use crate::algorithm::common::translated_chunks::ChunkLetters;
 // The table walks of the two-hit extension (x_two_hit_fast.rs).
-use super::x_two_hit_fast;
+use super::x_two_hit_fast::{self, XSentFrame};
 
 // Import the internal extension functions from ungapped module
 // These are used for left/right extension
@@ -565,19 +565,21 @@ pub(crate) fn extend_hit_two_hit_with<S: TbxScore>(
 }
 
 /// EXPERIMENT (LOSAT_X_TBXUNGAPSENT): `extend_hit_two_hit_fitting(&q_full[1..q_full.len() - 1],
-/// &s_full[1..s_full.len() - 1], s_left_off, s_right_off, q_right_off, x_drop, false)` with the
-/// walks that the sentinels of the two buffers stop (x_two_hit_fast.rs).
+/// &s[1..s.len() - 1], s_left_off, s_right_off, q_right_off, x_drop, false)`, `s` the buffer of
+/// `s_full` and the subject offsets with its base (`XSentFrame`), with the walks that the sentinels
+/// of the two buffers stop (x_two_hit_fast.rs).
 ///
 /// SAFETY: `q_full` is the buffer of a context of a batch `x_two_hit_fast::sent_contexts`
-/// accepted, and `s_full` the buffer of a subject frame `x_two_hit_fast::sent_subject` accepted.
-/// The word at `q_right_off` and `s_right_off` lies in the letters (the buffers without their
-/// sentinels), as for `extend_hit_two_hit_fitting`.
+/// accepted, and `s_full` has the buffer of a subject frame `x_two_hit_fast::sent_subject` accepted
+/// and a base that `s_right_off` is not below. The word at `q_right_off` and `s_right_off` less the
+/// base lies in the letters (the buffers without their sentinels), as for
+/// `extend_hit_two_hit_fitting`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
 #[inline(always)]
 pub(crate) unsafe fn extend_hit_two_hit_sent(
     q_full: &[u8],
     qb: InBatch<'_>,
-    s_full: &[u8],
+    s_full: XSentFrame<'_>,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
@@ -591,7 +593,8 @@ pub(crate) unsafe fn extend_hit_two_hit_sent(
         None => extend_hit_two_hit_sent_refused(
             q_full,
             qb,
-            s_full,
+            s_full.full,
+            s_full.base,
             s_left_off,
             s_right_off,
             q_right_off,
@@ -600,31 +603,39 @@ pub(crate) unsafe fn extend_hit_two_hit_sent(
     }
 }
 
-/// The calls `extend_hit_two_hit_sent` leaves to `extend_hit_two_hit_fitting` (an X-drop outside
-/// 1..=127; `two_hit_sent` also refuses a word past the letters, which a lookup hit's is not), out
-/// of the callers' code.
+/// The calls `extend_hit_two_hit_sent` and the unit path's walks (`TbxScore::sent_two_hit_of`)
+/// leave to `extend_hit_two_hit_fitting` (an X-drop outside 1..=127; `two_hit_sent` also refuses a
+/// word past the letters, which a lookup hit's is not), out of the callers' code. `s_buf` and
+/// `s_base` are the two parts of the subject's `XSentFrame` (`TbxScore::x_sent_refused`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158 `s_BlastAaExtendTwoHit`.
 #[cold]
 #[inline(never)]
-fn extend_hit_two_hit_sent_refused(
+pub(crate) fn extend_hit_two_hit_sent_refused(
     q_full: &[u8],
     qb: InBatch<'_>,
-    s_full: &[u8],
+    s_buf: &[u8],
+    s_base: usize,
     s_left_off: usize,
     s_right_off: usize,
     q_right_off: usize,
     x_drop: i32,
 ) -> (usize, usize, usize, usize, i32, bool, usize) {
-    extend_hit_two_hit_fitting(
-        &q_full[1..q_full.len() - 1],
-        qb,
-        &s_full[1..s_full.len() - 1],
-        s_left_off,
-        s_right_off,
-        q_right_off,
-        x_drop,
-        false,
-    )
+    XSentFrame {
+        full: s_buf,
+        base: s_base,
+    }
+    .on_letters(s_left_off, s_right_off, |s_seq, s_left_off, s_right_off| {
+        extend_hit_two_hit_fitting(
+            &q_full[1..q_full.len() - 1],
+            qb,
+            s_seq,
+            s_left_off,
+            s_right_off,
+            q_right_off,
+            x_drop,
+            false,
+        )
+    })
 }
 
 /// The two-hit extension as written before the table walks: the calls they do not cover (an X-drop

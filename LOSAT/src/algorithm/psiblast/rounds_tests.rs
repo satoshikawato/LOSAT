@@ -53,6 +53,84 @@ fn the_rounds_run_out_and_number_from_one() {
     assert!(state.has_converged(), "converged on the last allowed round");
 }
 
+// psi_pssm_input.cpp:442-446 (cited at `ever_found`): the sets of every round before, joined,
+// where the previous set is the last one alone.
+#[test]
+fn every_earlier_set_joins_the_ever_found_ones() {
+    let mut state = IterationState::new(0);
+    assert!(state.ever_found().is_empty());
+    state.advance(set(&[1, 2]));
+    state.advance(set(&[3]));
+    state.advance(set(&[2, 3, 4]));
+    assert_eq!(state.previously_found(), &set(&[2, 3, 4]));
+    assert_eq!(state.ever_found(), &set(&[1, 2, 3, 4]));
+}
+
+// The union's one reader is a round that follows (`ever_found`): a run of one round gathers no
+// union, and the set of the plan's last round adds nothing to it, while the previous set is still
+// the last one.
+#[test]
+fn a_set_after_which_no_round_follows_joins_no_union() {
+    let mut state = IterationState::new(1);
+    state.advance(set(&[1, 2]));
+    assert!(!state.go());
+    assert!(state.ever_found().is_empty(), "one round");
+    assert_eq!(state.previously_found(), &set(&[1, 2]));
+    let mut state = IterationState::new(2);
+    state.advance(set(&[1]));
+    state.advance(set(&[2, 3]));
+    assert!(!state.go());
+    assert_eq!(state.ever_found(), &set(&[1]), "the plan's last round");
+    assert_eq!(state.previously_found(), &set(&[2, 3]));
+}
+
+// psiblast_iteration.cpp:68-131 (cited at `IterationState`): whether a round follows the
+// `Advance` of a set, read on the state before it, is `go` of the state that `advance` makes, for
+// plans of 0 to 3 rounds, 0 to 2 rounds done and sets that converge or not; a copy of the state
+// shares the union of the sets until either grows it.
+#[test]
+fn goes_after_is_go_of_the_advanced_state() {
+    let sets = [set(&[]), set(&[1]), set(&[1, 2]), set(&[3])];
+    let histories: Vec<Vec<&InclusionSet>> = std::iter::once(Vec::new())
+        .chain(sets.iter().map(|first| vec![first]))
+        .chain(
+            sets.iter()
+                .flat_map(|first| sets.iter().map(move |second| vec![first, second])),
+        )
+        .collect();
+    let mut checked = 0;
+    for total in 0..=3 {
+        for history in &histories {
+            let mut state = IterationState::new(total);
+            for &earlier in history {
+                if state.go() {
+                    state.advance(earlier.clone());
+                }
+            }
+            if !state.go() {
+                continue;
+            }
+            for next in &sets {
+                let mut after = state.clone();
+                after.advance(next.clone());
+                assert_eq!(
+                    state.goes_after(next),
+                    after.go(),
+                    "total {total}, history {history:?}, next {next:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0);
+    let mut state = IterationState::new(0);
+    state.advance(set(&[1, 2]));
+    let copy = state.clone();
+    state.advance(set(&[2, 3]));
+    assert_eq!(copy.ever_found(), &set(&[1, 2]));
+    assert_eq!(state.ever_found(), &set(&[1, 2, 3]));
+}
+
 // The round io of a plan of `total` rounds (0: until convergence) with `done` rounds done; the one
 // literal of `PsiRoundIo` that the tests of this file build.
 fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {
@@ -67,20 +145,23 @@ fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {
         state.advance(set(&[round]));
     }
     PsiRoundIo {
-        state,
-        save_last: plan.save_last,
-        request: plan.request,
-        query_id: None,
-        fasta_query: true,
-        silent: false,
+        shared: std::sync::Arc::new(PsiRoundShared {
+            state,
+            save_last: plan.save_last,
+            request: plan.request,
+            query_id: None,
+            fasta_query: true,
+            silent: false,
+            pssm_letters: None,
+            first_round_ancillary: None,
+        }),
         extra_result: false,
         later_subject: false,
-        pssm_letters: None,
         scope_letters: None,
-        first_round_ancillary: None,
         outcome: std::sync::Mutex::new(None),
         follows_query: false,
         follows_section: false,
+        domain_loads: None,
         phi_handle: None,
         archive_keys: false,
     }
@@ -118,7 +199,7 @@ fn id(text: &str) -> SetKey {
     )
     .unwrap();
     assert_eq!(ids.len(), 1, "{text}");
-    SetKey::Id(ids.into_iter().next().unwrap().unwrap())
+    SetKey::of_id(ids.into_iter().next().unwrap().unwrap())
 }
 
 #[test]
@@ -146,7 +227,7 @@ fn a_pssm_row_joins_following_hits_whose_seq_align_ids_match() {
         let subject =
             crate::report::db_subject::ParsedSubject::new(db.defline_set(ordinal).unwrap())
                 .unwrap();
-        SetKey::Id(subject.alignment_id().clone())
+        SetKey::of_id(subject.alignment_id().clone())
     };
     // Two handles whose ids `Match`: two keys, one row where they follow each other.
     assert_ne!(key(8), key(7));
@@ -169,70 +250,56 @@ fn keys_match_as_their_seq_align_ids() {
     assert!(!id("gnl|BL_ORD_ID|5").matches(&SetKey::Index(6)));
 }
 
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 (cited at
-// `seqid::defline_set::handle_superset_key`): a handle compares a text id's accession
-// without case.
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 and 1161-1185 (cited at
+// `seqid::mask_handle`): an accession that packs is one handle under gb, emb and dbj, without
+// case; a name alone, and an accession that does not pack, are one handle in one alternative only.
 #[test]
-fn keys_that_ncbis_handles_can_take_for_one_are_refused() {
-    let keys = [
-        id("gb|X1|"),
-        id("gb|X1.1|"),
-        id("gb|X1.1|"),
-        id("sp||NAMEY"),
-    ];
-    SetKey::check_handles(&keys, BlastpApp::Psiblast).unwrap();
-    SetKey::check_handles(
-        &[id("pdb|1ABC|A"), id("pdb|1ABC|a"), id("pdb|1ABC|B")],
-        BlastpApp::Psiblast,
-    )
-    .unwrap();
+fn keys_are_equal_where_ncbis_handles_are_one() {
     for (a, b) in [
-        ("gb|ABC12.1|", "gb|abc12.1|"),
-        ("gb|ABC12.1|", "emb|ABC12.1|"),
+        ("gb|ABC00001.1|", "gb|abc00001.1|"),
+        ("gb|ABC00001.1|", "emb|ABC00001.1|"),
+        ("gb|ABC00001.1|", "dbj|abc00001.1|"),
+        ("gb||NAMEY", "gb||namey"),
         ("lcl|seqA", "lcl|SEQA"),
         ("gnl|MyDb|tagX", "gnl|MYDB|TAGX"),
     ] {
-        let error = SetKey::check_handles(&[id(a), id("gb|X1.1|"), id(b)], BlastpApp::Psiblast)
-            .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!("the Seq-align ids {a} and {b} of two database sequences that psiblast compares (in its inclusion sets, the rows of its PSSM or its two-part description table), which NCBI BLAST+'s Seq-id handles can take for one sequence (ids that differ only in letter case, one accession under gb, emb and dbj, and other ids that LOSAT does not tell apart as NCBI's handles do), are not supported by LOSAT's PSIBLAST")
-        );
+        assert_eq!(id(a), id(b), "{a} {b}");
+        assert_eq!(InclusionSet::from([id(a), id(b)]).len(), 1, "{a} {b}");
     }
-    let error = SetKey::check_handles(
-        &[SetKey::Index(5), id("gnl|BL_ORD_ID|5")],
-        BlastpApp::Psiblast,
-    )
-    .unwrap_err();
+    for (a, b) in [
+        ("emb||NAMEY", "gb||NAMEY"),
+        ("gb|ABC00001|", "gb|ABC00001.1|"),
+        ("sp|P00042.1|", "gb|P00042.1|"),
+        ("sp|P00042.1|NAMEY", "sp|P00042.1|"),
+        ("pdb|1ABC|A", "pdb|1ABC|a"),
+        ("pdb|1ABC|A", "pdb|1ABC|B"),
+    ] {
+        assert_ne!(id(a), id(b), "{a} {b}");
+        assert_eq!(InclusionSet::from([id(a), id(b)]).len(), 2, "{a} {b}");
+    }
+    assert_eq!(SetKey::Index(5), id("gnl|BL_ORD_ID|5"));
+    assert_eq!(SetKey::Index(5), id("gnl|bl_ord_id|5"));
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2938 and 1187-1198 (cited at
+// `SetKey::check_handles`): a giim id and a text id without accession and name are never one
+// handle with an equal one.
+#[test]
+fn a_key_whose_id_has_no_lasting_handle_is_refused() {
+    use crate::seqid::model::TextseqId;
+    let app = BlastpApp::Psiblast;
+    SetKey::check_handles(&[id("gb|X1.1|"), SetKey::Index(3), id("sp||NAMEY")], app).unwrap();
+    let error = SetKey::check_handles(&[id("gb|X1.1|"), id("gim|123")], app).unwrap_err();
+    assert!(error.to_string().contains("gim|123"), "{error}");
+    assert!(error.to_string().contains("a giim id"), "{error}");
+    let empty = SetKey::of_id(ParsedSeqId::Genbank(TextseqId::default()));
+    let error = SetKey::check_handles(&[empty], app).unwrap_err();
     assert!(
         error
             .to_string()
-            .contains("gnl|BL_ORD_ID|5 (a sequence without parsed Seq-ids) and gnl|BL_ORD_ID|5 of"),
+            .contains("a text id without accession and name"),
         "{error}"
     );
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2926-2938 (cited at
-// `HandleIndex`): a giim id is never one handle with an equal one.
-#[test]
-fn a_giim_key_is_refused() {
-    let error =
-        SetKey::check_handles(&[id("gb|X1.1|"), id("gim|123")], BlastpApp::Psiblast).unwrap_err();
-    assert!(error.to_string().contains("gim|123"), "{error}");
-    assert!(error.to_string().contains("a giim id"), "{error}");
-}
-
-// Review 1 of line DBID pssmrows, M1: a key outside the index is unsure only where it shares
-// its superset key with an indexed key that differs.
-#[test]
-fn a_key_is_unsure_against_a_previous_set_only_where_the_handles_can_be_one() {
-    let previous = [id("gb|ABC12.1|"), id("gb|X1.1|")];
-    let index = HandleIndex::new(&previous, BlastpApp::Psiblast).unwrap();
-    assert_eq!(index.unsure(&id("gb|abc12.1|")), Some(&previous[0]));
-    assert_eq!(index.unsure(&id("emb|ABC12.1|")), Some(&previous[0]));
-    assert_eq!(index.unsure(&id("gb|ABC12.1|")), None);
-    assert_eq!(index.unsure(&id("gb|X1|")), None);
-    assert_eq!(index.unsure(&id("gb|Y1.1|")), None);
 }
 
 // deltablast.cpp:150-166 and psiblast_impl.cpp:114-119,172-181 (cited at `searched_letters`): a
@@ -242,9 +309,11 @@ fn a_key_is_unsure_against_a_previous_set_only_where_the_handles_can_be_one() {
 #[test]
 fn a_deltablast_round_has_no_o_message_of_its_record() {
     let record = b"MKOLAo";
-    let io = |pssm_letters: Option<&[u8]>| PsiRoundIo {
-        pssm_letters: pssm_letters.map(<[u8]>::to_vec),
-        ..round_io(1, 0, false)
+    let io = |pssm_letters: Option<&[u8]>| {
+        let mut io = round_io(1, 0, false);
+        let shared = std::sync::Arc::get_mut(&mut io.shared).expect("a new round io");
+        shared.pssm_letters = pssm_letters.map(std::sync::Arc::from);
+        io
     };
     let messages =
         |letters: &[u8]| crate::report::query_warnings::query_messages(letters, true, false, false);

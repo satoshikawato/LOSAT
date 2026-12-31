@@ -22,10 +22,13 @@ import { FILTERING_DB_FLAG } from './blast-db';
  * - `filter`: a low complexity filter (`no`, `yes` or the filter's arguments): NCBI's "Low
  *   complexity regions" checkbox, with the value in a text box while it is checked.
  * - `file`: an option whose value is the name of a file that the user chooses (BLASTN's
- *   WindowMasker counts): a checkbox, as NCBI's "Species-specific repeats" has, with the file
- *   chosen beside it. The value is `true` while the box is checked and no file is chosen
- *   (the argv writes nothing, and the search cannot start), and the file's name once it is.
- *   The same row may offer the other way to name the counts, a taxonomy ID (`file.taxid`, line WW2).
+ *   WindowMasker counts, PSIBLAST's PHI pattern): a checkbox, as NCBI's "Species-specific
+ *   repeats" has, with the file chosen beside it. The value is `true` while the box is checked
+ *   and no file is chosen (the argv writes nothing, and the search cannot start), and the file's
+ *   name once it is. The run reads the file under the name that the argv gives it: the counts
+ *   through their own path (the counts that LOSAT keeps), every other file in the run's directory
+ *   (`assembleSearchDirectory`). The counts' row may offer the other way to name the counts, a
+ *   taxonomy ID (`file.taxid`, line WW2).
  * - `taxid`: the taxonomy ID of a `file` field's row (BLASTN's `-window_masker_taxid`), shown in
  *   the row of its `file` field and not as a field of its own. The value is `true` while the
  *   box is checked and the ID is not typed (the argv writes nothing, and the search cannot start),
@@ -655,7 +658,22 @@ export const PROGRAMS: readonly ProgramDescriptor[] = Object.freeze([
       // Algorithm radios, not in the closed "Algorithm parameters" (one round is an ordinary BLASTP search).
       // The placement decides where it is drawn; this order is the command line's, -num_iterations
       // after the scoring and masking options and before the other PSI-BLAST options.
-      { title: 'Task Selection', placement: 'program', fields: [{ flag: '-num_iterations', label: 'Iterations', ...integer }] },
+      // The PHI pattern makes the search a PHI-BLAST search, so it sits there too: NCBI's page has the pattern box at
+      // BLASTP's Algorithm radios ("PHI-BLAST"). The engine reads the file of -phi_pattern from the run's directory.
+      {
+        title: 'Task Selection',
+        placement: 'program',
+        fields: [
+          { flag: '-num_iterations', label: 'Iterations', ...integer },
+          {
+            flag: '-phi_pattern',
+            label: 'PHI pattern',
+            kind: 'file',
+            file: { label: 'PHI pattern file', missing: 'Choose the PHI pattern file.' },
+            hint: 'A file whose line starting with PA holds the pattern, as in PA  [AG]-x(4)-G-K-[ST]',
+          },
+        ],
+      },
       {
         title: 'PSI-BLAST Parameters',
         placement: 'algorithm',
@@ -727,6 +745,15 @@ export function querySourcesOf(program: ProgramId): readonly QuerySource[] {
   return ['fasta'];
 }
 
+/**
+ * The program that a report of a search names at its start: outfmt 7 in its first line (`# TBLASTX (LOSAT 0.2.0)`), outfmt 0
+ * in a line of its own (`TBLASTX (LOSAT 0.2.0)`, with `<b>` around it under -html). Undefined where the text names none.
+ */
+export function programOfReport(start: string): ProgramId | undefined {
+  const name = /^(?:# |<b>)?(BLASTN|BLASTP|BLASTX|TBLASTN|TBLASTX|PSIBLAST) /m.exec(start)?.[1]?.toLowerCase();
+  return PROGRAMS.find((program) => program.id === name)?.id;
+}
+
 export function programById(id: ProgramId): ProgramDescriptor {
   const program = PROGRAMS.find((p) => p.id === id);
   if (program === undefined) throw new Error(`unknown program: ${id}`);
@@ -759,8 +786,11 @@ export function fastaParser(program: ProgramDescriptor, role: InputRole): FastaP
   return sequenceKind(program, role) === 'nucleotide' ? 1 : 2;
 }
 
+/** The unit of a record's letters and of every position on it. */
+export type ResidueUnit = 'nt' | 'aa';
+
 /** The unit of a position in an input of this kind. */
-export function residueUnit(kind: SequenceKind): string {
+export function residueUnit(kind: SequenceKind): ResidueUnit {
   return kind === 'nucleotide' ? 'nt' : 'aa';
 }
 
@@ -800,9 +830,22 @@ export function printSummaryParts(
 export function searchSummaryParts(
   program: ProgramDescriptor,
   task: string | undefined,
-  database?: { readonly name?: string },
-  queryFile?: { readonly flag: '-in_pssm' | '-in_msa'; readonly name?: string },
-): ReadonlyArray<{ readonly text: string; readonly strong?: true }> {
+  database?: SummaryDatabase,
+  queryFile?: SummaryQueryFile,
+): SummaryParts {
+  return [...summaryStart(program, task, database, queryFile), { text: '.' }];
+}
+
+/** The same line for a search with a search strategy file, whose `program` it is, with the file's options, the task among them. */
+export function strategySummaryParts(program: ProgramDescriptor, database?: SummaryDatabase, queryFile?: SummaryQueryFile): SummaryParts {
+  return [...summaryStart(program, undefined, database, queryFile), { text: ', the program of the search strategy file.' }];
+}
+
+type SummaryDatabase = { readonly name?: string };
+type SummaryQueryFile = { readonly flag: '-in_pssm' | '-in_msa'; readonly name?: string };
+type SummaryParts = ReadonlyArray<{ readonly text: string; readonly strong?: true }>;
+
+function summaryStart(program: ProgramDescriptor, task: string | undefined, database?: SummaryDatabase, queryFile?: SummaryQueryFile): SummaryParts {
   const queryLabel =
     queryFile === undefined
       ? program.queryNote
@@ -821,6 +864,5 @@ export function searchSummaryParts(
     { text: target, strong: true },
     { text: ' with ' },
     { text: `${program.label}${query}${taskText}`, strong: true },
-    { text: '.' },
   ];
 }

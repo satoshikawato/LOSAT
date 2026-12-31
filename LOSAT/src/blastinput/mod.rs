@@ -32,6 +32,8 @@ pub mod input_files;
 pub mod ncbi_environment;
 // NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp (IRWRegistry::x_Read): the reader of the registry files.
 pub(crate) mod ncbi_registry;
+// No NCBI counterpart: the nucleotide records that a library caller holds with packed letters.
+pub(crate) mod packed_records;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c BLAST_ValidateOptions: the protein option checks of blastp, tblastn
 // and psiblast.
 pub mod protein_options_check;
@@ -47,6 +49,8 @@ pub mod seq_range;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:332-349: shared string-valued filtering arguments.
 pub mod value_parsers;
+// No NCBI counterpart: the letters of a protein `-subject` set, coded once.
+pub(crate) mod coded_subjects;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:515-520 (`GetCompressedPlusStrand`): EXPERIMENT (LOSAT_X_TBNSTORE,
 // LOSAT_X_TBXSTORE), the records of `-subject` packed as read.
 pub(crate) mod x_packed_subjects;

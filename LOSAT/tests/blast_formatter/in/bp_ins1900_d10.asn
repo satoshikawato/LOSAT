@@ -1,0 +1,249 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "q1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q1 cut query"
+                  }
+                }
+              },
+              title "cut query"
+            },
+            inst {
+              repr delta,
+              mol aa,
+              length 3200,
+              ext delta {
+                literal {
+                  length 1000,
+                  seq-data ncbieaa "VTDVEEEGVKTAMCLTCDSTTVCLMDGKQLTAESDRAARHWN
+QLKECAWLDTWEWYFRPSVIPPPGLKYSGQMVAKQICRFDCWFSGIGTMMPARTQSVGRAAYMKCQHRCHQDMKMEYD
+YFKDYLAGEATLIGQDDKDVEQLTSGGRHVMINREKINYDFGAIYIILCHSMGNFGPLEMPNDKLCMVQLVCTASACS
+HQCIKARFQIDFPGLDKGGAWVMSDATGDLYYIIWKTPIIMHMFILTAYRDAKSATWWLFRWHGVFNEMEPCAVNYIT
+EEHAITNYQGPLFRAMHDRWWVSAQGVPQSGHHTSDIYYGFVLWCYDLCISSFDGNAFEDSMCITTFTMLWSIFYNMQ
+LGWIEIAACFQATYLEFHFMMANVVSGLWKIRYARMQLDPNAWIYRKVSRYNLYVKMHKNRPWYSVGDGTPDTEWYIS
+CECIQIPVSFQHHWNTWLQSSHGKKHARIYNDRQNFYEMLSVDQNINCQIWPEDCKYRVHHPASKHNDYDATDFAAPL
+DKWALMVPLSQQRMGMNLPRATYKCWPVVPMGVFLDNFNEYAYPFAPMKDHLHMYNLKRRRINYAHSLVHFTPTGMAG
+ALLSFDDGRIYDCNLDNHLWNALYMVTHWWRQESPDHEEHYPRCRVYRNAEMMWFNYFYSHWEQNMVPHTIQHVFMIM
+PASHICETNWHSDVVTNRQTQHKNIEDWQIYGFWTLHFGKWCWPCMMAHNIRLYQKEYAICLMCAERWHAEQRAGAEP
+CWNCLQEGGRHHNGILGSPWHKIDGDMMCCAGKDSSWGKIQKMRNINTRFPAANDTSYKCLPRCKQNHACTDMADKDW
+GWHGTQRDQESGCEKMKVWMAGMKSMEKAYYIDFAYWSSFKSYTFPKFGAGPVWAEAMIFNLDGDRVQCSYRNMECNM
+AISYSSQPGEQERERQSGELFHFLSYPSCITNVYAMKTHFTAVVREFNFVCHFWPHFVWWWFKTFYICRYLCVPSKAS
+GYCGCYDVSAGYKFSQDCHLLE"
+                },
+                literal {
+                  length 100,
+                  seq-data ncbieaa "ECHENMLRKH"
+                },
+                literal {
+                  length 2100,
+                  seq-data ncbieaa "DEEHCHIVHSAQKFYEAEYLIHNDVVGFVLPYADEQTANPVT
+FVPQAPKSLGGCNWNLWVIHCFPYTHGIQCYHDNYRDHVDNNMRSCKQMNKEKHCHWCTRCPYGCHATGNRHNICECR
+MHCIREVDYSGWFVYIHTHWWFASRFTDTPRTMPAFDYQQCRFEWRTGNMHRFTMNGSDEWSQKSDNYRDAWIEPHWY
+PTCHLGYDLEVNSEHMRISCKCVQHWENYTGVNARTLTDMTQLAAKFDSNKLTLQHIVHMLNTVDRLIRCMWQCYCAA
+TATTAWMTHDRVTSIIGTDTLSFLNCWIYDLWVYVAFDENCVDWRLRKHQMNFISRGRYKIHNAKLEHETIEVAQPEP
+MTDDVIQPIREGWNIKHPHVYFPCTQHFATMKTNMLMTTFTSYSHDKCAMICRTVWQSCIYTKSDGLTGGKNIVWDAC
+GCCQEYVMEEASFVSEREFPAACYLSNGDCWIFAWVVTNPPEAACEDYSCNVEPQFCFDQDRMKRAPKREFVNWWQSK
+RITGFEWQAWNNLAVFKGDLWQRQQEWWMSQLIFPKEMAVVNCDFKGRSIGEQDGILFNDSRESVKDTKLENDASWKD
+KVVCWALRDDSWTNMMVWFSQWRWMWDHTDFLIIMFLTVGLNFTLWYLGGMIGELYAAIRLTRWYQFWFNNRCYPEDM
+MWIAMDHANIGVPNLPDGGIGHYPRNCMAHKWNFWAYGQVIQADTCQDQRINPSEPTSMTKQGTGIKAQDIKTDDFFM
+MCLTFKEWDPMLMPGSLDQKRKFTHLRVPEMFIPYYEDKLASDVFCYMFDQSAPFRNNVVWMTLQLAMAVPAGDRNVH
+CHKAHEGETRLTCPHNCNMHWEHCHRCVLPQECNWHIVFFLWRYMRNGRSANEEFCSHSIMTCKCDQLGKAKLPLLMV
+DYSGQTFTIAVRTEYKLGVGACCRMDFKDKALAIMHCRPNCQANPWVEYLFIGGFHMYWMRPFGNVGKFELQQFRHEL
+IDDVKIIVPLWHWEINVHKLCDGHHSFEADHWSEHVMNEHCPCISCYYQLNMGPLQGTTVMWQWWAAKLEFQSPIVDV
+TEPSIVAGKLFNKGWAKHQGCFHFFPCAYRKMYWSHWAWFMGNDRYYTETWGNPVDFTLDMNSTMTGTPTVPRFGWQC
+EGQHFQHWHVIKRMYHFMVPVGIVVASSSNQKCMMWANVSRPCWYDNTRDAWYRFCRDDGEFQCYSHGRDVCWLDFYW
+TQHCPCEQIFCQSFALQIHGALNGMMCFCNARAWGYFFQFKAAHPKNICYIEQNEGKGALYQWYECHIGSFLHCQARG
+TSHSSWLVCQATHDHAIRIFMWHDYLLRVIFRRLGNAIYDDLVNCVKMFIRYPKVSGMDICCELLDHCRRLFYRFWVC
+WSWYADAPNEIIEKPWAMPGASSIECNGSHNSRVCMVIDHQCKDEMVGKIHHRDDEFMFLDYHESYQCKHVTQLHCEK
+WTQVLNHSRQHHGPYASDFCRPSAYFEIHHEANGPWIGVEFHMTMQVKPNALRSKEFTDFTDCGILKIVPVRYFTDTK
+FDVAFQEYPTDRAIWMPWVQCKTKLGIIVYFPWFYWEDLVGPQASENMGVAGQIFNEKLDTMSDFCQSWTNMAMQFPS
+NGKSEPAHLIVYKMWEDEHNCRPFCFWEEAVGQQAPNVRMCKHRKQEDAGMLYDCDIPVYIQCWGKAMEGNIRKQEKT
+CPHIYVIESKQAKRKVVEIYQCAPHHTEGRDGRCWQMGGVFRNWKYKDLECYGVIMICPCFPSHDEGKCIGFIACCHC
+WTNDAEMYPRHFWGARYSIKRCSAIGMFDETTTGVRAYSRIQEPMHHQRTIVMVTDDNSQQIEECAPAKMAHYDRTKK
+YDNWFWISFGYECFNRMARECCTGYINNRRLWHLSSRDWKYIKHPFACCYYQFEVPTRLSDMEPYPTDRWYLHPMLIQ
+CGKEWEKLKWFIYWDYTITIFQSWYDKCPPCVSTQVEFSKRTNQGLAPINQRPNEEAKYFLAVAWCNNDENNMARKEI
+GTPINTQHKQLFQSFHWTCQKKWQRRTSLYFYKLLRPKYPEFMMQVIKPPNLSGPSSSKVHSMTDCRMYWLKDKGSKL
+DCLLESSHVRTFEDSMRTYSEYEQKWGGVC"
+                }
+              }
+            }
+          },
+          seq {
+            id {
+              local str "q2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">q2 probe query"
+                  }
+                }
+              },
+              title "probe query"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 200,
+              seq-data ncbieaa "VTDVEEEGVKTAMCLTCDSTTVCLMDGKQLTAESDRAARHWNQLKE
+CAWLDTWEWYFRPSVIPPPGLKYSGQMVAKQICRFDCWFSGIGTMMPARTQSVGDYSGQTFTIAVRTEYKLGVGACCR
+MDFKDKALAIMHCRPNCQANPWVEYLFIGGFHMYWMRPFGNVGKFELQQFRHELIDDVKIIVPLWHWEINVHKLCD"
+            }
+          }
+        }
+      },
+      subject database "../db_search/bf_ins",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 9853321
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 551
+          },
+          {
+            id str "blast_score",
+            value int 551
+          },
+          {
+            id str "e_value",
+            value real { 105536405620836, 10, -82 }
+          },
+          {
+            id str "bit_score",
+            value real { 216853198610506, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 100
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 100
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 505, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 3,
+          ids {
+            local str "q2",
+            local str "q1"
+          },
+          starts {
+            0,
+            0,
+            -1,
+            100,
+            100,
+            2000
+          },
+          lens {
+            100,
+            1900,
+            100
+          },
+          strands {
+            plus,
+            plus,
+            plus,
+            plus,
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 325948537151425, 10, -15 },
+        k { 137412990337696, 10, -15 },
+        h { 494447265134884, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 9853321",
+      "Effective search space used: 9853321",
+      "Length adjustment: 61"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 // Search conditions are represented only as a LOSAT CLI argv (plan §5.3). The same argv
 // is validated and run by the engine, shown as the CLI command, and stored in sessions.
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type ProgramId, type RunOutput, type StoredOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type InputRole, type ProgramId, type RunOutput, type StoredOutput } from 'losat/domain';
 import { seqdbNameList } from './list-flags';
 import { FILES_OUT, isFilesOutput, OUTFMT_FLAG, outfmtOption, sideFileExtension } from './output-format';
 
@@ -22,7 +22,7 @@ const MT_MODE_PROGRAMS: readonly ProgramId[] = Object.freeze(['blastn', 'blastp'
  * etc.) and BLASTN's `-filtering_db` are no longer refused here (WQA D12b + RG-D4 W2); `-remote`
  * and `-entrez_query` remain refused by the engine.
  */
-function refusedWord(program: ProgramId, word: string): string | undefined {
+export function refusedWord(program: ProgramId, word: string): string | undefined {
   // -flag=value is the command line's form of -flag value too.
   const flag = word.split('=', 1)[0]!;
   if (flag === '-num_threads') return '-num_threads is set in the form: Threads';
@@ -54,6 +54,11 @@ export interface ArgvInput {
    * over `subjectName` when present.
    */
   readonly databaseName?: string;
+  /**
+   * The inputs that the file of `-import_search_strategy` supplies (`losat/ports`, `StrategyInputs`): the argv does not name
+   * them, as an input that it names takes the place of the file's.
+   */
+  readonly supplied?: readonly InputRole[];
   /** Parameters the user set explicitly, in display order. `true` means a bare flag. */
   readonly parameters: ReadonlyArray<readonly [flag: string, value: string | true]>;
   /** Words of other options, as on a command line ("Additional options", `splitOptions`), after the parameters. */
@@ -67,21 +72,50 @@ export interface ArgvInput {
  * D20, 2026-11-23).
  */
 export function userArgv(run: { readonly argv: readonly string[]; readonly prints?: unknown }): readonly string[] {
-  // buildArgv's layout: [program, '-query'|'-in_pssm'|'-in_msa', name, '-subject' | '-db', name, ...].
-  return run.prints === undefined ? run.argv : [run.argv[0]!, ...run.argv.slice(5)];
+  return run.prints === undefined ? run.argv : [run.argv[0]!, ...argvParts(run.argv).options];
+}
+
+/** The options by which `buildArgv` names an input, of each role. */
+const INPUT_OPTIONS: Readonly<Record<InputRole, readonly string[]>> = { query: ['-query', '-in_pssm', '-in_msa'], subject: ['-subject', '-db'] };
+
+/** The parts of an argv of `buildArgv`. */
+export interface ArgvParts {
+  /** The option of the role's input and its value; none for an input that the search strategy file supplies (`ArgvInput.supplied`). */
+  readonly query?: readonly [flag: string, name: string];
+  readonly subject?: readonly [flag: string, name: string];
+  /** The words after the inputs. */
+  readonly options: readonly string[];
+}
+
+export function argvParts(argv: readonly string[]): ArgvParts {
+  const pair = (role: InputRole) => {
+    const at = nameAt(argv, role);
+    return at === undefined ? {} : { [role]: [argv[at - 1]!, argv[at]!] as const };
+  };
+  return { ...pair('query'), ...pair('subject'), options: argv.slice(Math.max(nameAt(argv, 'query') ?? 0, nameAt(argv, 'subject') ?? 0) + 1) };
+}
+
+/** Where the name of the role's input is in an argv of `buildArgv`; undefined for an input that the argv does not name. */
+function nameAt(argv: readonly string[], role: InputRole): number | undefined {
+  const at = role === 'subject' && nameAt(argv, 'query') !== undefined ? 4 : 2;
+  return at < argv.length && INPUT_OPTIONS[role].includes(argv[at - 1]!) ? at : undefined;
 }
 
 /**
- * Builds `[program, -query|-in_pssm|-in_msa, name, -subject|-db, name, ...parameters]`.
+ * Builds `[program, -query|-in_pssm|-in_msa, name, -subject|-db, name, ...parameters]`, without the pair of an input that
+ * the search strategy file supplies (`argvParts` reads it back).
  * Engine defaults are never written out, so the CLI command stays minimal.
  */
 export function buildArgv(input: ArgvInput): readonly string[] {
-  const queryPair: readonly [string, string] =
-    input.queryFile !== undefined
+  const supplies = (role: InputRole) => input.supplied?.includes(role) === true;
+  const queryPair: readonly string[] = supplies('query')
+    ? []
+    : input.queryFile !== undefined
       ? [input.queryFile.flag, input.queryFile.name]
       : ['-query', input.queryName ?? PASTED_NAMES.query];
-  const subjectPair: readonly [string, string] =
-    input.databaseName !== undefined
+  const subjectPair: readonly string[] = supplies('subject')
+    ? []
+    : input.databaseName !== undefined
       ? ['-db', seqdbNameList('-db', [input.databaseName])]
       : ['-subject', input.subjectName ?? PASTED_NAMES.subject];
   const argv = [input.program, ...queryPair, ...subjectPair];
@@ -268,11 +302,6 @@ export interface RenamedInput {
   readonly decompress: boolean;
 }
 
-/** buildArgv's layout: [program, '-query'|'-in_pssm'|'-in_msa', name, '-subject'|'-db', name, ...]. */
-const NAME_AT = { query: 2, subject: 4 } as const;
-/** The options before those words that name a file (a database is no file of its name). */
-const INPUT_FLAGS: Readonly<Record<'query' | 'subject', readonly string[]>> = { query: ['-query', '-in_pssm', '-in_msa'], subject: ['-subject'] };
-
 /**
  * The inputs that the command of one output of a search reads under a name of its own (`commandWords`, `ncbiCommandWords`),
  * so that each name of the command is one file. The one rule of both commands; `reader` says whose.
@@ -300,20 +329,22 @@ export function renamedInputs(argv: readonly string[], output: StoredOutput, inp
  */
 function inputNames(words: readonly string[], after: readonly string[], inputs: CommandInputs): Readonly<Record<CommandReader, readonly RenamedInput[]>> {
   const names: Record<CommandReader, RenamedInput[]> = { losat: [], ncbi: [] };
-  const oneName = isInputAt(words, 'subject') && fileNameKey(words[NAME_AT.query]!) === fileNameKey(words[NAME_AT.subject]!);
+  const at = { query: fileAt(words, 'query'), subject: fileAt(words, 'subject') };
+  const oneName = isOneName(words);
   const twoFiles = oneName && twoFilesOfOneName(words, inputs);
   const writes = writesName([words, after]);
   const made: string[] = [];
   /** The free name for a file of `role` that is `base` as given: the role's own word is no other file. */
   const free = (role: 'query' | 'subject', base: string) => {
-    const taken = new Set([...commandNames([...words.filter((_, index) => index !== NAME_AT[role]), ...after]), ...made].map(fileNameKey));
+    const taken = new Set([...commandNames([...words.filter((_, index) => index !== at[role]), ...after]), ...made].map(fileNameKey));
     const name = freeName(base, (candidate) => taken.has(fileNameKey(candidate)) || writes(candidate));
     made.push(name);
     return name;
   };
   for (const role of ['query', 'subject'] as const) {
-    if (!isInputAt(words, role)) continue;
-    const name = words[NAME_AT[role]]!;
+    const place = at[role];
+    if (place === undefined) continue;
+    const name = words[place]!;
     if (role === 'subject' && oneName && !twoFiles) {
       for (const reader of ['losat', 'ncbi'] as const) {
         const same = names[reader].find((other) => other.role === 'query');
@@ -332,9 +363,16 @@ function inputNames(words: readonly string[], after: readonly string[], inputs: 
   return names;
 }
 
-/** Whether the word of `role` (`NAME_AT`) names an input file. */
-function isInputAt(words: readonly string[], role: 'query' | 'subject'): boolean {
-  return INPUT_FLAGS[role].includes(words[NAME_AT[role] - 1] ?? '');
+/** Where the words name the input file of `role` (`nameAt`); undefined for a database, which is no file of its name. */
+function fileAt(words: readonly string[], role: InputRole): number | undefined {
+  const at = nameAt(words, role);
+  return at === undefined || words[at - 1] === '-db' ? undefined : at;
+}
+
+/** Whether the words name a query file and a subject file of one name (`fileNameKey`). */
+function isOneName(words: readonly string[]): boolean {
+  const [query, subject] = [fileAt(words, 'query'), fileAt(words, 'subject')];
+  return query !== undefined && subject !== undefined && fileNameKey(words[query]!) === fileNameKey(words[subject]!);
 }
 
 /**
@@ -345,8 +383,7 @@ export function twoFilesOfOneName(argv: readonly string[], inputs: CommandInputs
   const query = inputs.query?.sha256;
   const subject = inputs.subject?.sha256;
   return (
-    isInputAt(argv, 'subject') &&
-    fileNameKey(argv[NAME_AT.query]!) === fileNameKey(argv[NAME_AT.subject]!) &&
+    isOneName(argv) &&
     query !== undefined &&
     subject !== undefined &&
     query !== subject
@@ -421,8 +458,10 @@ export function inputsRenamedIn(argv: readonly string[], command: readonly strin
   const start = command.indexOf(argv[0]!);
   if (start < 0) return [];
   return (['query', 'subject'] as const)
-    .filter((role) => isInputAt(argv, role))
-    .map((role) => ({ role, name: argv[NAME_AT[role]]!, to: command[start + NAME_AT[role]]! }))
+    .flatMap((role) => {
+      const at = fileAt(argv, role);
+      return at === undefined ? [] : [{ role, name: argv[at]!, to: command[start + at]! }];
+    })
     .filter(({ name, to }) => to !== undefined && to !== name);
 }
 
@@ -474,7 +513,7 @@ function freeName(name: string, taken: (name: string) => boolean): string {
  */
 function withInputNames(words: readonly string[], inputs: CommandInputs, reader: CommandReader, after: readonly string[] = []): readonly string[] {
   const named = [...words];
-  for (const { role, to } of inputNames(words, after, inputs)[reader]) named[NAME_AT[role]] = to;
+  for (const { role, to } of inputNames(words, after, inputs)[reader]) named[fileAt(words, role)!] = to;
   return named;
 }
 

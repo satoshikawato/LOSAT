@@ -205,7 +205,7 @@ impl<'a> TracebackProfile<'a> {
     }
 
     /// The refusal of the first read that left NCBI's data, after recording `read`.
-    fn refuse(&self, read: ProfileRead) -> Result<()> {
+    fn refuse<T>(&self, read: ProfileRead) -> Result<T> {
         self.record(read);
         Err(anyhow::anyhow!(self.refusal(self.fault().unwrap_or(read))))
     }
@@ -239,37 +239,31 @@ impl<'a> TracebackProfile<'a> {
                 owned.push(after);
                 Ok(Cow::Owned(owned))
             }
-            _ => self
-                .refuse(ProfileRead::Rows)
-                .map(|()| Cow::Borrowed(&[][..])),
+            _ => self.refuse(ProfileRead::Rows),
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:985-1006
     /// The `L_pin` frequency-ratio rows from the profile's offset that the redo reads
-    /// (`s_RPSFillFreqRatiosInPsiMatrix`, read A) into `out` (`RpsVolumeFiles::freq_ratios`, row
-    /// `R` from the file's last page).
-    pub(crate) fn freq_rows(
+    /// (`s_RPSFillFreqRatiosInPsiMatrix`, read A), read from their bytes in `bytes`
+    /// (`RpsVolumeFiles::freq_ratios`, row `R` from the file's last page).
+    pub(crate) fn freq_rows<'b>(
         &self,
         files: &RpsVolumeFiles,
-        bytes: &mut Vec<u8>,
-        out: &mut Vec<[f64; BLASTAA_SIZE]>,
-    ) -> Result<()> {
+        bytes: &'b mut Vec<u8>,
+    ) -> Result<impl ExactSizeIterator<Item = [f64; BLASTAA_SIZE]> + 'b> {
         if !self.rows_in_pointers() {
             return self.refuse(ProfileRead::Rows);
         }
-        let mapped = files
-            .freq_ratios(self.start, self.length(), bytes, out)
+        files
+            .freq_ratios(self.start, self.length(), bytes)
             .map_err(|error| {
                 anyhow::anyhow!(
                     "a profile database whose .freq file cannot be read ({error}) is not supported by LOSAT's {}",
                     self.program
                 )
-            })?;
-        if !mapped {
-            return self.refuse(ProfileRead::Rows);
-        }
-        Ok(())
+            })?
+            .map_or_else(|| self.refuse(ProfileRead::Rows), Ok)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2340

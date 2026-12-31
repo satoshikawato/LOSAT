@@ -6,17 +6,19 @@ driver measures LOSAT's own library call (`api::run` with several `(outfmt, writ
 `library_command_line -outfmt A -outfmt B -out F`, which writes the n-th report to `F.<n>`) against the same
 formats one call each (`-outfmt A`, standard output). It reads and writes nothing of the repository.
 
-Cells. The rows of the families x7, x72, x72c, x73 and x76 of `db_search_manifest` (`db_search_fixtures.
+Cells. The rows of the families x7, x72, x72c, x73, x76 and hlb of `db_search_manifest` (`db_search_fixtures.
 read_manifest`; `--families`: these by default, `all` or others by name; the completion matrix's `--matrix-prepare`
 takes every family by default, `families_for`), kind `ncbi`, are cells by (program, db, query, extra_args): the cell
 stem is a row's id without its `.f<N>` suffix. A row the library cannot run (rpsblast, rpstblastn, deltablast, a PSSM or
 alignment query with `-query`, strategy files, standard input, a run directory `cwd=` or other process
 settings, devices, side files) is not run (`not_run`) and counted by reason in the summary; the deltablast cells
 are not run at all (`api::Program` refuses it). Each cell runs the lists of `LISTS` whose formats all apply to
-it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11. Two
-scope cases of the line's item (a) are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
-(both orders, lists with outfmt 5 beside another format) and queries that repeat an id across batches, with
-and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx.
+it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11; the cells
+of the family hlb also run `RECORD_SET_LISTS` and `NO_PREFETCH_FIRST_LISTS`. Three
+scope cases are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
+(both orders, lists with outfmt 5 beside another format), queries that repeat an id across batches, with
+and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx (both of the line's item (a)), and the
+split records of two databases for blastn, tblastx and blastx (`SPLIT_DATABASES`).
 
 Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in one call):
   EQUAL           alone rc 0, multi rc 0, the multi stream equals the alone stream (SAM: but for the @PG CL tag)
@@ -25,7 +27,10 @@ Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in on
   COLLATERAL      the format passes alone, the multi call fails and another format of the list fails alone
                   (one call error of the library, `FailsCall`: not an over-refusal)
   BOTH-REFUSE     the format fails alone and the multi call fails; if it is the list's first format (in list
-                  order) to fail alone, the call's standard error is that format's alone standard error
+                  order) to fail alone, the call's standard error is that format's alone standard error (after the posts
+                  of the call's first format where that is another one: the call's diagnostics are its, and the
+                  failing format's own warnings may be missing: `fails_as_alone`; the call's first format is the
+                  list's, or with -num_descriptions or -num_alignments its first above 4: `lead_format`)
   ERROR-TEXT      the list's first format to fail alone, the multi call fails with another standard error: the
                   call error of a library call that refuses (`FailsCall`) is the first refused format's own
                   error, the one its run alone gives (X7-2h, lead answer Q1); a blocker
@@ -78,8 +83,12 @@ A row of EQUAL or BOTH-REFUSE is so only where the call also posts for the forma
   diagnostics (the example's standard error) and what its receiver adds to them; for a later format, the lines that
   its run alone's standard error adds to the call's diagnostics against what LOSAT Web adds for it after them
   (`search_all`): the formatting handler's warnings that web_calls gives for it (`WebFormat.handler`) and its receiver
-  (`<out>.<n>.posts`, `ReportOutputs::later_warnings`), each line kept once as LOSAT Web keeps it (`added`, with the
-  diagnostics alone held: stricter than stream 3, which holds the earlier formats' lines too);
+  (`<out>.<n>.posts`, `ReportOutputs::later_warnings`), counted as LOSAT Web counts them on top of the lines that the
+  run of every format of the call writes (`added`, `shared_lines`; with the diagnostics alone held: stricter than
+  stream 3, which holds the earlier formats' lines too); for a format whose whole standard error the caller
+  has (`<out>.<n>.rerun`, `LaterPosts::alone`: its run alone ended it, or the call's first format's did), all of it in
+  place of its receiver, counted on top of the lines that it did not write itself (`unwritten_lines`), then the lines
+  of its handler's warnings that are not held yet;
 - a format refused in a call that completes: the same, of its run alone's posts before its error (LOSAT Web writes
   the refusal after them). A first format refused so (`[6,7]/own=5`) is compared by owner, not by place (`lead_posts`):
   its posts that the diagnostics hold, against the start of the diagnostics that is its own (`diagnostics_split`: as
@@ -125,10 +134,12 @@ import concurrent.futures
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -138,12 +149,54 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import db_search_fixtures as fixtures  # noqa: E402
 
 ENGINE = fixtures.ENGINE
-FAMILIES = ("x7", "x72", "x72c", "x73", "x76")
+FAMILIES = ("x7", "x72", "x72c", "x73", "x76", "hlb")
 # The programs of the library call (deltablast is refused by `api::Program`).
 PROGRAMS = ("blastp", "blastn", "tblastx", "tblastn", "blastx", "psiblast")
 LISTS = [("0", "6", "7"), ("0", "6", "7", "11"), ("5", "6"), ("0", "5"), ("6", "7", "18"), ("0", "17")]
 # The formats every program of PROGRAMS has a report for.
 COMMON_FORMATS = frozenset({"0", "5", "6", "7", "18"})
+# A table of fields that read nothing of the subject (`db_subject::FormatThrow::Unread`): its throw answer is another
+# than that of a format that reads the subject, and its walk loads no subject.
+UNREAD_TABLE = "6 qseqid evalue bitscore"
+# Tables that read the subject's ids, titles and lengths, and its taxids, by (query, rank) (rows db.hlb.ps.o2.q12.c6 and
+# .tx).
+IDS_TABLE = "6 qseqid sseqid sacc saccver stitle slen sgi sallseqid"
+TAXIDS_TABLE = "6 qseqid sseqid slen staxid staxids"
+# The lists of the cells of the family hlb (line DBID hlb 2c, review rv2c3 N1): the split records of a subject whose
+# Seq-align id another database sequence holds in some query batches only, with prefetch off, in a call whose throw
+# answers give two record sets or more (`blastp::report_prep::ReportedPrefetch::record_sets`). A table of a later set
+# reads that set's records (`ReportedPrefetch::records_of`): its subject ids, refused where a holder's ids throw
+# (`SetWrites::tabular_ids`, `ListedTitles::tabular_subject_ids`), and its taxids (`report_call`'s view of each
+# format's answer, `ListedTitles::tabular_taxonomy`). `UNREAD_TABLE` first makes its answer, which writes no record,
+# the first set, and the table after it a later set's.
+RECORD_SET_LISTS = [
+    ("0", "6"),
+    ("6", "15"),
+    (UNREAD_TABLE, "6"),
+    (UNREAD_TABLE, "7"),
+    (UNREAD_TABLE, "10"),
+    (UNREAD_TABLE, IDS_TABLE),
+    (UNREAD_TABLE, TAXIDS_TABLE),
+    (TAXIDS_TABLE, UNREAD_TABLE),
+    ("0", TAXIDS_TABLE),
+    ("15", "7", TAXIDS_TABLE),
+]
+# The lists of the cells of the family hlb and of `SPLIT_DATABASES` whose first format prefetches no sequence and reads
+# none (`blastdb::PrefetchFormat`), before one that does both (line DBID hlb-mix5-scope): the later format reads the
+# records of its own run's loads, with the prefetch.
+NO_PREFETCH_FIRST_LISTS = [("8", "6"), ("11", "6"), ("8", "5")]
+# Outfmt 5, whose scope is the run's, beside a table, whose scope is a query batch's.
+RUN_SCOPE_LISTS = [("5", "6"), ("6", "5"), ("5", "7")]
+# Two databases of one accession, by program: the record that a query batch writes for the second one's sequence is the
+# first one's where that batch loads it (the shape O2 of the family hlb, whose rows have no cell of these programs).
+SPLIT_DATABASES = {"blastn": ("xnN", "vnN"), "tblastx": ("xnN", "vnN"), "blastx": ("xpP", "vpP")}
+# Lines of warnings that a program posts, each whole.
+OWN_WARNINGS = re.compile(rb"(?:Warning: (?:\(\d+\.\d+\) )?\[[a-z]+\] [^\n]*\n)+")
+# Lines of warnings and of numbered error posts (`Error: (803.7) ...`) before a run's own error, which follows them.
+# Each line matches in one way only (a numbered warning by its number, with or without `[program]` after it), so that a
+# match cannot try two ways for every line (CodeQL py/redos).
+POSTS_BEFORE_ERROR = re.compile(
+    rb"(?:(?:Warning: \[[a-z]+\]|(?:Warning|Error): \(\d+\.\d+\)) [^\n]*\n)+(?=[^\n])")
 TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
 STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
@@ -153,16 +206,10 @@ WEB_STOP_CLASSES = (*STOP_CLASSES, "OVER-REFUSAL", "POSTS-DIFFER")
 CLASSES = ("EQUAL", "OVER-REFUSAL", "COLLATERAL", "BOTH-REFUSE", "ERROR-TEXT-KEPT", "POSTS-DIFFER", "BYTES-DIFFER",
            "ERROR-TEXT", "MULTI-ONLY-WRITE")
 # The calls whose error is kept other than the first refused format's alone error, each (cell stem, list) with the
-# format whose alone error the call gives. PR #2098's body, "What stays", row 5, a known difference (v0.2.1).
-# There a tblastn or blastx `-subject` call of outfmt 5 and then 0, where both refuse alone
-# because a subject record has a query's Seq-id under -parse_deflines, fails with outfmt 0's alone error. By cell,
-# not by count: any other call that fails with another format's error is ERROR-TEXT, and so is one of these whose
-# error becomes a third text.
-KEPT_ERROR_TEXT = {
-    ("scope.repeat.tblastn.find.batches", "[5,0]"): "0",
-    ("scope.repeat.tblastn.find.onebatch", "[5,0]"): "0",
-    ("scope.repeat.blastx.find.onebatch", "[5,0]"): "0",
-}
+# format whose alone error the call gives. Empty since PR #2285, whose calls give the first refused format's error: the
+# three calls of PR #2098's body, "What stays", row 5 (a tblastn or blastx `-subject` call of outfmt 5 and then 0) did
+# not. By cell, not by count: a call that fails with another format's error is ERROR-TEXT.
+KEPT_ERROR_TEXT: dict[tuple[str, str], str] = {}
 # The stop rows the summary lists (the table has every row).
 STOP_SHOWN = 200
 COLUMNS = ["stem", "list", "format", "class", "program", "alone_rc", "multi_rc", "alone_bytes", "multi_bytes",
@@ -178,7 +225,7 @@ class Case:
     argv: list[str]
     env: dict[str, str]
     lists: list[tuple[str, ...]]
-    group: str = "manifest"  # `manifest`, or `scope` for the two cases of item (a)
+    group: str = "manifest"  # `manifest`, or `scope` for the cells of `scope_cases`
     # The cell's own formats (`--dump-web-argvs`, `--calls`): every format its rows have.
     owns: list[str] = field(default_factory=list)
     # LOSAT Web's calls to run (`--calls`, `web_calls`): (own format, call, list text).
@@ -261,6 +308,8 @@ def manifest_cases(env: dict[str, str], programs: set[str],
         if stems[stem] > 1:
             stem = f"{stem}#{stems[stem]}"
         lists = lists_of(program, cell["formats"])
+        if fixtures.row_family(row["row_id"]) == "hlb":
+            lists += [one for one in (*RECORD_SET_LISTS, *NO_PREFETCH_FIRST_LISTS) if one not in lists]
         if lists:
             argv = fixtures.search_argv(row)[:-2]
             cases.append(Case(stem, program, argv, fixtures.row_env(row, env), lists,
@@ -303,9 +352,33 @@ def formats_of(lists: list[tuple[str, ...]]) -> list[str]:
     return list(dict.fromkeys(format for one in lists for format in one))
 
 
+def split_cases(env: dict[str, str], work: Path, programs: set[str]) -> list[Case]:
+    """The cells of `SPLIT_DATABASES`: the letters of the two nucleotide databases' records as queries, in both orders,
+    in one batch with the prefetch, and in batches of one query with it and without (their files in `work`)."""
+    letters = ["".join((ENGINE / f"tests/db_search/multidb/{name}.fa").read_text().splitlines()[1:])
+               for name in SPLIT_DATABASES["blastn"]]
+    queries = [("nq1", letters[0]), ("nq2", letters[1])]
+    cases: list[Case] = []
+    for order, records in (("q12", queries), ("q21", queries[::-1])):
+        path = work / f"split_{order}.fna"
+        path.write_text(fasta(records))
+        for program, names in SPLIT_DATABASES.items():
+            if program not in programs:
+                continue
+            argv = ["-db", " ".join(f"tests/db_search/multidb/{name}" for name in names), "-query", str(path)]
+            batches = {"BATCH_SIZE": "1"}
+            for name, settings, lists in (
+                    ("onebatch", {}, NO_PREFETCH_FIRST_LISTS),
+                    ("batches", batches, NO_PREFETCH_FIRST_LISTS + RUN_SCOPE_LISTS),
+                    ("noprefetch", {**batches, "PRE_FETCH_SEQS_LIMIT": "1"}, RUN_SCOPE_LISTS)):
+                cases.append(Case(f"scope.split.{program}.{order}.{name}", program, argv, {**env, **settings},
+                                  lists, "scope", formats_of(lists)))
+    return cases
+
+
 def scope_cases(env: dict[str, str], work: Path, programs: set[str], mkdir: bool = False) -> list[Case]:
-    """The probe of x72c/r32/probe_before_bs60.log and the repeated-id queries (their files in `work`, made where
-    `mkdir`)."""
+    """The probe of x72c/r32/probe_before_bs60.log, the repeated-id queries and `split_cases` (their files in `work`,
+    made where `mkdir`)."""
     if mkdir:
         work.mkdir(parents=True, exist_ok=True)
     cases: list[Case] = []
@@ -342,7 +415,7 @@ def scope_cases(env: dict[str, str], work: Path, programs: set[str], mkdir: bool
             for batches, size in (("batches", {"BATCH_SIZE": "1"}), ("onebatch", {})):
                 cases.append(Case(f"scope.repeat.{program}.{find}.{batches}", program, argv, {**env, **size},
                                   repeat_lists, "scope", formats_of(repeat_lists)))
-    return cases
+    return cases + split_cases(env, work, programs)
 
 
 # --- runs -------------------------------------------------------------------------------------------
@@ -418,9 +491,10 @@ def list_text(formats: tuple[str, ...]) -> str:
 
 
 def classify(format: str, position: int, formats: tuple[str, ...], alone: dict[str, Result], multi: Result,
-             kept: str | None = None) -> str:
+             kept: str | None = None, argv: Sequence[str] = ()) -> str:
     """The class of `format` at `position` of the call `formats` (module docstring). `kept`: the format whose
-    alone error the call keeps (`KEPT_ERROR_TEXT` of the cell and list), or None."""
+    alone error the call keeps (`KEPT_ERROR_TEXT` of the cell and list), or None. `argv`: the cell's words, which
+    decide the format whose posts are the call's (`lead_format`)."""
     one = alone[format]
     if one.rc == 0:
         if multi.rc == 0:
@@ -429,11 +503,49 @@ def classify(format: str, position: int, formats: tuple[str, ...], alone: dict[s
     if multi.rc == 0:
         return "MULTI-ONLY-WRITE"
     first_refused = next(other for other in formats if alone[other].rc != 0)
-    if format != first_refused or multi.stderr == one.stderr:
+    first = lead_format(formats, argv)
+    lead = None if position == first else posts_before_error(alone[formats[first]])
+    if format != first_refused or fails_as_alone(one.stderr, multi.stderr, lead):
         return "BOTH-REFUSE"
     if kept is not None and multi.stderr == alone[kept].stderr:
         return "ERROR-TEXT-KEPT"
     return "ERROR-TEXT"
+
+
+def lead_format(formats: tuple[str, ...], argv: Sequence[str]) -> int:
+    """The position of the format whose posts are the call's diagnostics (`api::run_collect`): the first above 4 where
+    `-num_descriptions` or `-num_alignments` is given and the call has one (its search comes first), else the first."""
+    if "-num_descriptions" in argv or "-num_alignments" in argv:
+        return next((at for at, format in enumerate(formats) if int(format.split()[0]) > 4), 0)
+    return 0
+
+
+def posts_before_error(lead: Result) -> bytes:
+    """What the call's first format (`lead_format`), of the run alone `lead`, posts before a failing format's error: its
+    whole standard error where it writes alone, else its posts before its own error (`POSTS_BEFORE_ERROR`)."""
+    if lead.rc == 0:
+        return lead.stderr
+    posts = POSTS_BEFORE_ERROR.match(lead.stderr)
+    return posts.group() if posts else b""
+
+
+def fails_as_alone(alone: bytes, multi: bytes, lead: bytes | None) -> bool:
+    """Whether the standard error `multi` of a failed library call is that of its first refused format's run alone,
+    `alone`. `lead`: the posts of the call's first format (`posts_before_error`), where that one is not the refused
+    format: they are the call's, and what the refused format alone posts before its error goes to no one: its own
+    warnings (`OWN_WARNINGS`; `-sorthits` beside a format above 4) and lines that `lead` has, which the call posts
+    once; None where it is the refused format."""
+    if lead is None:
+        return multi == alone
+    if not multi.startswith(lead):
+        return False
+    error = multi[len(lead):]
+    if alone == error:
+        return True
+    if not error or not alone.endswith(error):
+        return False
+    lost = alone[:-len(error)].splitlines(keepends=True)
+    return all(OWN_WARNINGS.fullmatch(line) or line in lead.splitlines(keepends=True) for line in lost)
 
 
 def first_line(data: bytes) -> str:
@@ -447,7 +559,7 @@ def table_rows(case: Case, alone: dict[str, Result], multis: dict[tuple[str, ...
         kept = KEPT_ERROR_TEXT.get((case.stem, list_text(formats)))
         for position, format in enumerate(formats):
             one = alone[format]
-            cls = classify(format, position, formats, alone, multi, kept)
+            cls = classify(format, position, formats, alone, multi, kept, case.argv)
             note = ("timeout; " if multi.timeout or one.timeout else "") + (first_line(multi.stderr) if multi.rc else "")
             rows.append([case.stem, list_text(formats), format, cls, case.program, str(one.rc),
                          str(multi.rc), str(len(one.streams[0])), str(len(multi.streams[position])),
@@ -473,9 +585,9 @@ def run_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]], co
 
 
 class WebFormat(NamedTuple):
-    """A format of a call of LOSAT Web: its outfmt, whether it fails the call (`FailsCall`), and the formatting
-    handler's warnings that LOSAT Web adds to stream 3 for it after the call's diagnostics where it is not the call's
-    first format (`run::handler_warnings`, web_calls' `handler`): the search does not write them."""
+    """A format of a call of LOSAT Web: its outfmt, whether it fails the call (`FailsCall`), and its formatting
+    handler's warnings (`run::handler_warnings`, web_calls' `handler`): the search writes those of the call's first
+    format, and LOSAT Web adds a later format's to stream 3 after the call's diagnostics."""
 
     outfmt: str
     fails: bool
@@ -507,10 +619,12 @@ class WebResult:
     """A call of LOSAT Web's form: its status, each format's report, each format's refusal (failing alone) or None,
     the call's error (`<out>.error`, else its standard error), whether it ended without a post, its standard error
     (the call's diagnostics: what it posts for its first format), each format's receiver (`<out>.<n>.posts`,
-    `ReportOutputs::later_warnings`: what it posts for the format besides the diagnostics), and, for a failed call of
-    the other search (`own_needed`), whether the argv's own format fails alone (an error, or a timeout): LOSAT Web's run
-    then does not complete and shows nothing of this call (set by the runner, `run_web_case` and the matrix's
-    `run_variant`)."""
+    `ReportOutputs::later_warnings`: what it posts for the format besides the diagnostics) and the lines of it that
+    the diagnostics hold too (`<out>.<n>.copied`, `LaterPosts::copies`), by position the whole standard error of a
+    format that the caller has in place of its receiver, with the lines of it that its reports write
+    (`LaterPosts::alone`: `<out>.<n>.rerun`, `.rerun_posts`), and, for a failed call of the other search
+    (`own_needed`), whether the argv's own format fails alone (an error, or a timeout): LOSAT Web's run then does not
+    complete and shows nothing of this call (set by the runner, `run_web_case` and the matrix's `run_variant`)."""
 
     rc: int
     streams: list[bytes]
@@ -520,6 +634,8 @@ class WebResult:
     timeout: bool = False
     diagnostics: bytes = b""
     posts: list[bytes] = field(default_factory=list)
+    copied: list[bytes] = field(default_factory=list)
+    reruns: dict[int, tuple[bytes, bytes]] = field(default_factory=dict)
     own_fails: bool = False
 
 
@@ -608,9 +724,12 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
     error = read(".error")
     streams = [files_stream(Path(f"{out}.{number}"), out) if format.outfmt.split()[0] in FILE_FORMATS
                else read(f".{number}") or b"" for number, format in zip(numbers, call)]
+    reruns = {number - 1: (posted, read(f".{number}.rerun_posts") or b"") for number in numbers
+              if (posted := read(f".{number}.rerun")) is not None}
     return WebResult(done.returncode, streams, [read(f".{number}.refused") for number in numbers],
                      done.stderr if error is None else error, read(".silent") is not None,
-                     diagnostics=done.stderr, posts=[read(f".{number}.posts") or b"" for number in numbers])
+                     diagnostics=done.stderr, posts=[read(f".{number}.posts") or b"" for number in numbers],
+                     copied=[read(f".{number}.copied") or b"" for number in numbers], reruns=reruns)
 
 
 def same_error(alone: bytes, error: bytes) -> bool:
@@ -642,20 +761,18 @@ def post_lines(text: bytes) -> list[bytes]:
     return [line for line in lines if line]
 
 
-def added(texts: list[bytes], held: bytes) -> bytes:
-    """What LOSAT Web adds to stream 3 for `texts`, one after another, after the text `held` (`Diagnostics::after`,
-    `hold` and `warnings` of web/adapter/src/run.rs, which test_multi_format_diff.AdapterRuleTests pins): a line of a
-    text where its copies so far in that text outnumber the copies held, which become the most of either."""
+def added(texts: list[bytes], held: bytes, shared: collections.Counter | None = None) -> bytes:
+    """What LOSAT Web adds for a format to a stream 3 that holds the text `held` (`Diagnostics::added` of
+    web/adapter/src/run.rs, which test_multi_format_diff.AdapterRuleTests pins): the lines of `texts`, the parts of
+    one run's standard error beside the lines `shared` of it (`shared_lines`; None: `texts` is all of it), whose
+    copies so far, counted on top of `shared`, outnumber the copies held."""
     held_copies = collections.Counter(post_lines(held))
+    copies = collections.Counter(shared or ())
     kept: list[bytes] = []
-    for text in texts:
-        copies: collections.Counter = collections.Counter()
-        for line in post_lines(text):
-            copies[line] += 1
-            if copies[line] > held_copies[line]:
-                kept.append(line)
-        for line, count in copies.items():
-            held_copies[line] = max(held_copies[line], count)
+    for line in (line for text in texts for line in post_lines(text)):
+        copies[line] += 1
+        if copies[line] > held_copies[line]:
+            kept.append(line)
     return b"".join(kept)
 
 
@@ -679,10 +796,37 @@ def receiver_of(position: int, multi: WebResult) -> bytes:
     return multi.posts[position] if position < len(multi.posts) else b""
 
 
-def first_posts(multi: WebResult) -> bytes:
+def shared_lines(call: Call, multi: WebResult) -> collections.Counter:
+    """The lines that the run of every format of a call that completes writes, with their copies
+    (`Diagnostics::shared`): the call's diagnostics without its first format's formatting handler's warnings and
+    without what its formats' reports wrote there, which their receivers note (`WebResult.copied`)."""
+    shared = collections.Counter(post_lines(multi.diagnostics))
+    for text in (call[0].handler, *multi.copied):
+        shared -= collections.Counter(post_lines(text))
+    return shared
+
+
+def unwritten_lines(position: int, call: Call, multi: WebResult) -> collections.Counter:
+    """The lines of `shared_lines` beyond those that the whole standard error of the format at `position`
+    (`WebResult.reruns`) holds itself (`Diagnostics::unwritten`): without the format's formatting handler's warnings
+    and without what its reports wrote there."""
+    posted, receiver = multi.reruns[position]
+    own = collections.Counter(post_lines(posted))
+    for text in (call[position].handler, receiver):
+        own -= collections.Counter(post_lines(text))
+    return shared_lines(call, multi) - own
+
+
+def first_added(call: Call, multi: WebResult) -> bytes:
+    """The lines that the receiver of the call's first format adds to the call's diagnostics, which hold its formatting
+    handler's warnings (`later_added`)."""
+    return later_added(0, call, multi)
+
+
+def first_posts(call: Call, multi: WebResult) -> bytes:
     """What a call that completes posts for its first format: its diagnostics (its standard error) and the lines that
-    the first format's receiver adds to them."""
-    return multi.diagnostics + added([receiver_of(0, multi)], multi.diagnostics)
+    the first format's receiver adds to them (`first_added`)."""
+    return multi.diagnostics + first_added(call, multi)
 
 
 def format_posts(position: int, call: Call, posted: bytes, multi: WebResult) -> tuple[bytes, bytes]:
@@ -691,19 +835,26 @@ def format_posts(position: int, call: Call, posted: bytes, multi: WebResult) -> 
     error) and the lines that its receiver adds to them (`first_posts`; a first format refused in the call:
     `lead_posts`). A later format: the lines that `posted` adds to the call's diagnostics, against what LOSAT Web
     adds for it after them (`search_all`): its formatting handler's warnings (`WebFormat.handler`) and its receiver
-    (`<out>.<n>.posts`), each as LOSAT Web keeps a line once (`added`), with the diagnostics alone held (`later_added`).
+    (`<out>.<n>.posts`), as LOSAT Web counts them (`added`), with the diagnostics alone held (`later_added`).
     `search_all` holds by then also what the call's earlier formats added and their refusals, so it adds less for a
     format whose line an earlier format added: a row of a receiver that lacks such a line is the library's, not one
     of stream 3."""
     if position == 0:
-        return posted, first_posts(multi)
+        return posted, first_posts(call, multi)
     return added([posted], multi.diagnostics), later_added(position, call, multi)
 
 
 def later_added(position: int, call: Call, multi: WebResult) -> bytes:
-    """What LOSAT Web adds to the call's diagnostics for its format at `position` after the first (`search_all`): the
-    formatting handler's warnings (`WebFormat.handler`), then its receiver, each line kept once (`added`)."""
-    return added([call[position].handler, receiver_of(position, multi)], multi.diagnostics)
+    """What LOSAT Web adds to the call's diagnostics for its format at `position` (`search_all`): the formatting
+    handler's warnings (`WebFormat.handler`; the search writes its first format's), then its receiver, counted on top of
+    the lines that the run of every format writes (`added`, `shared_lines`); for a format whose whole standard error
+    the caller has (`WebResult.reruns`), all of it, in its order, counted on top of the lines that it did not write
+    itself (`Diagnostics::alone`, `unwritten_lines`), then the lines of its handler's warnings not held then."""
+    handler = call[position].handler if position else b""
+    if position in multi.reruns:
+        whole = added([multi.reruns[position][0]], multi.diagnostics, unwritten_lines(position, call, multi))
+        return whole + added([handler], multi.diagnostics + whole)
+    return added([handler, receiver_of(position, multi)], multi.diagnostics, shared_lines(call, multi))
 
 
 def web_posts(position: int, call: Call, alone: Result, multi: WebResult) -> tuple[bytes, bytes]:
@@ -721,9 +872,11 @@ def refused_posts(position: int, call: Call, alone: dict[str, Result], multi: We
     return before_error(one.stderr, refusal)
 
 
-def first_written(multi: WebResult) -> int | None:
-    """The position of the first format that a call that completes writes (not refused in it), or None."""
-    return next((position for position, refusal in enumerate(multi.refused) if refusal is None), None)
+def first_served(multi: WebResult) -> int | None:
+    """The position of the first format that the search of a call that completes writes to its end (not refused in it,
+    and not ended by a run alone, `WebResult.reruns`): what its reports post is in the call's diagnostics; or None."""
+    return next((position for position, refusal in enumerate(multi.refused)
+                 if refusal is None and position not in multi.reruns), None)
 
 
 def unposted(text: bytes, posts: list[bytes]) -> bytes:
@@ -776,12 +929,12 @@ def in_order(text: bytes, rest: bytes) -> bytes:
     return b"".join(kept)
 
 
-def diagnostics_split(lead: bytes, multi: WebResult) -> tuple[bytes, bytes]:
+def diagnostics_split(call: Call, lead: bytes, multi: WebResult) -> tuple[bytes, bytes]:
     """The call's diagnostics, where its first format was refused with its alone error after posting `lead`
     (`refused_posts`), as the start that is that format's and the rest, which the search wrote on for the formats
     after it: the start has as many lines as `lead`, but those of `lead` that the format's receiver adds (LOSAT Web
     adds them after the diagnostics, `search_all`)."""
-    receiver = added([receiver_of(0, multi)], multi.diagnostics)
+    receiver = first_added(call, multi)
     return split_lines(multi.diagnostics, len(post_lines(unposted(lead, [receiver]))))
 
 
@@ -794,10 +947,10 @@ def lead_posts(call: Call, alone: dict[str, Result], lead: bytes, multi: WebResu
     one that a later format's run alone posts after the start (`later_held`), and one that none posts is added to the
     call's side (`unposted`); the order of each later format's lines in the rest is checked on its row
     (`refused_rest_posts`)."""
-    head, rest = diagnostics_split(lead, multi)
+    head, rest = diagnostics_split(call, lead, multi)
     posts = (owned_posts(lead, b"", multi.diagnostics),
-             head + added([receiver_of(0, multi)], multi.diagnostics))
-    if first_written(multi) is not None:
+             head + first_added(call, multi))
+    if first_served(multi) is not None:
         return posts
     laters = [later_held(position, call, alone, head, multi) for position in range(1, len(call))]
     return posts[0], posts[1] + unposted(rest, laters)
@@ -812,14 +965,14 @@ def later_held(position: int, call: Call, alone: dict[str, Result], head: bytes,
 
 
 def rest_posts(position: int, call: Call, lead: bytes, posted: bytes, multi: WebResult) -> tuple[bytes, bytes]:
-    """The call's first written format at `position` (`first_written`) after a first format refused in the call with
+    """The call's first written format at `position` (`first_served`) after a first format refused in the call with
     its alone error, whose run alone posts `lead` before it (`refused_posts`; LOSAT Web's call of the other search,
     `[6,7]/own=5`), as (alone, call), by owner (`owned_posts`): the lines of its run alone's standard error `posted`
     that the diagnostics hold after the refused format's start (`diagnostics_split`), in their order, against that
     rest of the diagnostics, which the search wrote on for the formats after the refused one and stream 3 shows (its
     run alone runs to the end, so it posts each line of it); then its lines beyond the diagnostics against what LOSAT
     Web adds for it after them, as for a later format (`later_added`)."""
-    head, rest = diagnostics_split(lead, multi)
+    head, rest = diagnostics_split(call, lead, multi)
     return owned_posts(posted, head, multi.diagnostics), rest + later_added(position, call, multi)
 
 
@@ -831,7 +984,7 @@ def refused_rest_posts(position: int, call: Call, lead: bytes, posted: bytes, mu
     come in that rest in their order (`in_order`; the rest also holds the other later formats' lines, and each of its
     lines is accounted for on the first format's row, `lead_posts`), then its lines beyond the diagnostics against what
     LOSAT Web adds for it after them (`later_added`)."""
-    head, rest = diagnostics_split(lead, multi)
+    head, rest = diagnostics_split(call, lead, multi)
     held = held_lines(posted, head, multi.diagnostics)
     return owned_posts(posted, head, multi.diagnostics), in_order(held, rest) + later_added(position, call, multi)
 
@@ -891,7 +1044,7 @@ def compared_posts(position: int, call: Call, alone: dict[str, Result], multi: W
     if refused is None:
         if one.rc != 0:
             return None
-        if lead is not None and position == first_written(multi):
+        if lead is not None and position == first_served(multi):
             return rest_posts(position, call, lead, one.stderr, multi)
         return web_posts(position, call, one, multi)
     posted = refused_posts(position, call, alone, multi)
@@ -899,7 +1052,7 @@ def compared_posts(position: int, call: Call, alone: dict[str, Result], multi: W
         return None
     if position == 0:
         return lead_posts(call, alone, posted, multi)
-    if lead is not None and first_written(multi) is None:
+    if lead is not None and first_served(multi) is None:
         return refused_rest_posts(position, call, lead, posted, multi)
     return format_posts(position, call, posted, multi)
 

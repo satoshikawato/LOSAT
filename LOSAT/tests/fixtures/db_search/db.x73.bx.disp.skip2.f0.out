@@ -1,0 +1,122 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: skv_p
+           1 sequences; 120 total letters
+
+
+
+Query= AAQ00001.1 one
+
+Length=960
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAQ00001 skipped                                                      17.3    0.044
+
+
+>AAQ00001 subject_title
+Length=120
+
+ Score = 17.3 bits (33),  Expect = 0.044, Method: Compositional matrix adjust.
+ Identities = 6/12 (50%), Positives = 8/12 (67%), Gaps = 0/12 (0%)
+ Frame = +1
+
+Query  76   SVCQCKDKLDRV  111
+             +CQ K K DR+
+Sbjct  83   GLCQVKQKRDRL  94
+
+
+ Score = 16.9 bits (32),  Expect = 0.081, Method: Compositional matrix adjust.
+ Identities = 5/17 (29%), Positives = 10/17 (59%), Gaps = 0/17 (0%)
+ Frame = -3
+
+Query  112  RHGPICLCTGRPRRKKI  62
+            R+ P  LC  + +R ++
+Sbjct  78   RNNPWGLCQVKQKRDRL  94
+
+
+ Score = 14.6 bits (26),  Expect = 0.42, Method: Compositional matrix adjust.
+ Identities = 10/44 (23%), Positives = 18/44 (41%), Gaps = 10/44 (23%)
+ Frame = -3
+
+Query  313  ASGVGKEIHARLGHANHAMAIPTVVATIAK-----DALRNPYEV  197
+            ++G+  E H R      +M  PT+           +A+   YE+
+Sbjct  11   SNGIATEDHTRF-----SMYGPTLCGWYGTGMADTNAVNGFYEM  49
+
+
+ Score = 13.5 bits (23),  Expect = 1.1, Method: Compositional matrix adjust.
+ Identities = 5/8 (63%), Positives = 5/8 (63%), Gaps = 0/8 (0%)
+ Frame = +2
+
+Query  302  HTRSHRYG  325
+            HTR   YG
+Sbjct  19   HTRFSMYG  26
+
+
+ Score = 12.3 bits (20),  Expect = 2.5, Method: Compositional matrix adjust.
+ Identities = 6/15 (40%), Positives = 7/15 (47%), Gaps = 0/15 (0%)
+ Frame = +2
+
+Query  296  FAHTRSHRYGNLTHT  340
+            F HT S+      HT
+Sbjct  6    FHHTHSNGIATEDHT  20
+
+
+ Score = 11.5 bits (18),  Expect = 4.2, Method: Compositional matrix adjust.
+ Identities = 5/16 (31%), Positives = 8/16 (50%), Gaps = 0/16 (0%)
+ Frame = -2
+
+Query  134  KRHCWAPQTRSNLSLH  87
+            KR   AP++     +H
+Sbjct  90   KRDRLAPRSSIYEGMH  105
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 11449
+
+
+Query= qh hits
+
+Length=960
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 11449
+
+
+  Database: skv_p
+    Posted date:  Dec 26, 2026  10:34 PM
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

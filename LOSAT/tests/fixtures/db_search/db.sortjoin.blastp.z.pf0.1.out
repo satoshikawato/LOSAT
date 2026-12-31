@@ -1,0 +1,72 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: psort_z0; psort_z1; psort_z2
+           3 sequences; 400 total letters
+
+
+
+Query= sp|P12345.8| query 0
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P12345.1 title 0 line 0                                               217     2e-75
+P12345.3 Unknown                                                      80.9    5e-24
+
+
+
+Query_1   2    SHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTL  61
+P12345.1  34   VPYLEEDMEAWMLWKEHLTFQWCNYFWTDVVKSEVRGARKHWPDPGSDVP.MLHEGEVWC  93
+
+Query_1   62   GTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPM  102
+P12345.1  94   ASWKKAGESPESPQ.RMWVNVYTCYCNLWTQ.LSPAKSNTS  134
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 92272
+
+
+  Database: psort_z0
+    Posted date:  Dec 29, 2026  1:48 PM
+  Number of letters in database: 159
+  Number of sequences in database:  1
+
+  Database: psort_z1
+    Posted date:  Dec 29, 2026  1:48 PM
+  Number of letters in database: 68
+  Number of sequences in database:  1
+
+  Database: psort_z2
+    Posted date:  Dec 29, 2026  1:48 PM
+  Number of letters in database: 173
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 20
+Window for multiple hits: 40

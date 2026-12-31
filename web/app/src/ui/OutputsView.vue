@@ -9,22 +9,23 @@
 // A binary output (outfmt 9, and the ZIP archive of the files of 13 and 14) is exported, not shown. An output that cannot be read, or an export that is not
 // saved, says why (application/outputs.ts), and so does an output that the run could not write, which is empty, with
 // where its error is (`ResultSetRef.failed`; line WQA's sweep, D7, 2026-11-19 and 2026-11-20), and a run whose archive is
-// lost, for the formats made from it (`archiveOf`, `archiveLostParts`). After the formats, the files that the run made besides
+// lost or cannot be read by blast_formatter, for the formats made from it (`formatProblem`, `archiveProblemParts`). After the formats, the files that the run made besides
 // its outputs (the file of -logfile; line RG E1w-3b) are a tab of their own (RunFiles). A run that printed the command line's help or
 // version in place of a search has that text as its one output, "Help" or "Version" (PrintedText; line WQA's D14, 2026-11-20).
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { runFileOption, type ToolDescription } from 'losat/domain';
-import { formatCommand, madeFormat, runCommandInputs, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
+import { isSupplied, searchedProgram } from '../domain/run';
+import { formatCommand, madeFormat, outfmtsOfRun, runCommandInputs, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
 import { formatChoices } from '../application/format-choices';
 import { OutputReader, OutputSaver } from '../application/outputs';
-import { archiveOf, failedOutput, keptOutputOf } from '../application/run-kept';
+import { archiveOf, failedOutput, formatProblem, keptOutputOf } from '../application/run-kept';
 import { fromText } from '../domain/input-parts';
 import { commandInputsNote } from '../domain/ncbi-difference';
 import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, SAM_TAGS, storedOutputOf, tickedTags, type OutfmtWords } from '../domain/output-format';
 import ColumnPicker from './ColumnPicker.vue';
 import CommandText from './CommandText.vue';
 import FormatProgress from './FormatProgress.vue';
-import { archiveLostParts, placeParts } from './message-place-text';
+import { archiveProblemParts, placeParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
 import OptionName from './OptionName.vue';
 import OutputText from './OutputText.vue';
@@ -58,7 +59,7 @@ const app = useStore(props.coordinator.state);
  * What the engine's *describe* of the run's program says of its -outfmt (`AppState.outfmts`), once read: the formats offered,
  * the columns that it knows (a word that names none is no column) and whether a format takes a delimiter.
  */
-const described = computed(() => app.value.outfmts?.[props.run.snapshot.program]);
+const described = computed(() => outfmtsOfRun(app.value.outfmts, props.run));
 const fields = computed(() => described.value?.fields);
 
 /** The formats offered (`formatChoices`), the run's own value first; none for a run that printed. */
@@ -68,7 +69,15 @@ const chosenKey = ref<string>();
 const choice = computed(() => choices.value.find((option) => option.key === chosenKey.value) ?? choices.value[0]);
 /** The words chosen for the format (columns, delimiter, SAM's tags); undefined while they are the choice's own. */
 const edited = ref<OutfmtWords>();
-watch([() => props.run.snapshot.runId, () => choice.value?.key], () => (edited.value = undefined));
+/**
+ * What is typed in the Delimiter box, until the box is left or its text is taken (`change`): the page is drawn again while it
+ * is typed (an output made or read), and Vue then writes the box's `:value` into it, in place of a text that it was not told of.
+ */
+const typedDelimiter = ref<string>();
+watch([() => props.run.snapshot.runId, () => choice.value?.key], () => {
+  edited.value = undefined;
+  typedDelimiter.value = undefined;
+});
 /** The -outfmt value shown: the choice's own, or the one that the words chosen make. */
 const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.value) : (choice.value?.value ?? '')));
 /**
@@ -78,13 +87,18 @@ const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.va
  */
 const words = computed(() => outfmtWords(value.value, fields.value));
 /**
- * The words that can be chosen for the format: only where the run keeps an archive to make the value from (`archiveOf`; a
- * lost one says why). A run with none (a failed run, a run whose engine wrote no archive: line WUX's D-33-1, 2026-12-09)
+ * The words that can be chosen for the format: only where the run keeps an archive to make the value from (`archiveOf`; one
+ * that is lost or cannot be read says why). A run with none (a failed run, a run whose engine wrote no archive: line WUX's D-33-1, 2026-12-09)
  * offers its kept outputs as written.
  */
 const configure = computed(() => (archiveOf(props.run) === undefined ? outfmtChoices(-1) : outfmtChoices(words.value?.number ?? -1)));
 function change(next: Partial<OutfmtWords>): void {
   if (words.value !== undefined) edited.value = { ...words.value, ...next };
+}
+/** The text of the Delimiter box becomes the format's delimiter: the box then shows it as the value has it. */
+function takeDelimiter(text: string): void {
+  typedDelimiter.value = undefined;
+  change({ delimiter: text.trim() });
 }
 /** SAM's tags of the run's own -outfmt value (the `own` choice, `formatChoices`) as the engine reads them (`outfmtWords`), in its order. */
 const ownTags = computed(() => outfmtWords(choices.value.find((option) => option.own)?.value ?? '')?.tags ?? []);
@@ -101,7 +115,7 @@ onMounted(() => {
     () => undefined,
   );
   // The program's formats and columns (`described`), where its queueing did not read them (they are recorded once read).
-  void props.coordinator.programOutfmts(props.run.snapshot.program);
+  void props.coordinator.programOutfmts(searchedProgram(props.run) ?? props.run.snapshot.program);
 });
 const ids = useId();
 
@@ -113,11 +127,8 @@ const known = computed(() => {
   void props.run.result;
   return props.coordinator.formatted(props.run.snapshot.runId, value.value);
 });
-/** Why the value cannot be had: the run's archive is lost (`archiveOf`) and the value is not a kept output. */
-const lost = computed(() => {
-  const archive = archiveOf(props.run);
-  return kept.value === undefined && archive !== undefined && 'lost' in archive ? archiveLostParts(archive.lost, props.run) : undefined;
-});
+/** Why the value cannot be had (`formatProblem`): it is no kept output, and the run's archive is lost or cannot be read. */
+const problem = computed(() => formatProblem(props.run, value.value, fields.value));
 /** The output of the value being made, or waiting to be (not the results screen's alignments, `FormatJobView.alignments`, which is no output). */
 const job = computed(() =>
   app.value.formats?.find((format) => format.alignments !== true && format.runId === props.run.snapshot.runId && format.value === value.value),
@@ -127,25 +138,28 @@ const formatSelect = ref<HTMLSelectElement>();
 const exportButton = ref<HTMLButtonElement>();
 /**
  * The line of the output being made leaves with its Cancel (`FormatProgress`): the focus goes to Download, which made it,
- * or to the format's select where Download cannot be pressed (the archive lost, or the output refused as it was made).
+ * or to the format's select where Download cannot be pressed (the archive lost or unreadable, or the output refused as it was made).
  * The line leaves as the page is patched, before Download's `disabled`: its state decides. Download itself, made disabled
  * under the focus as blast_formatter refuses the format that its press made, gives it to the select too, where another
  * format is picked (useKeepFocus: the browser takes the focus of a disabled button to the page's body).
  */
 function keepFocus(): void {
-  if (lost.value === undefined && !refused.value) exportButton.value?.focus();
+  if (problem.value === undefined && !refused.value) exportButton.value?.focus();
   else formatSelect.value?.focus();
 }
 useKeepFocus(exportButton, keepFocus);
 /** The value is made from the archive and is not made yet, nor being made: Download makes it (line WUX's D-33-2, 2026-12-09). */
-const notMade = computed(() => known.value === undefined && kept.value === undefined && lost.value === undefined && job.value === undefined);
+const notMade = computed(() => known.value === undefined && kept.value === undefined && problem.value === undefined && job.value === undefined);
 const binary = computed(() => isBinaryFormat(value.value));
-/** The steps of the command of the value (`formatCommand`): one for an output that the run stored, two for one made from its archive (`madeFormat`). */
+/**
+ * The steps of the command of the value (`formatCommand`): one for an output that the run stored, two for one made from its
+ * archive (`madeFormat`); none where blast_formatter cannot read the archive, as the command line's cannot either.
+ */
 const command = computed(() => {
   const served = known.value;
   if (served !== undefined && served.kind !== 'refused') return formatCommand(props.run.snapshot, served);
   if (kept.value !== undefined) return formatCommand(props.run.snapshot, { kind: 'stored', output: kept.value });
-  return description.value === undefined ? [] : madeFormat(props.run.snapshot, value.value, description.value).command;
+  return description.value === undefined || (problem.value !== undefined && 'unreadable' in problem.value) ? [] : madeFormat(props.run.snapshot, value.value, description.value).command;
 });
 /** What to do before the command where it reads an input under a name of its own (`commandInputsNote`). */
 const inputsNote = computed(() => {
@@ -186,7 +200,7 @@ const tabs = computed(() => [
 const panel = computed(() => (tabbed.value ? { id: `${ids}-panel`, role: 'tabpanel', 'aria-labelledby': `${ids}-tab-${shown.value}` } : {}));
 /**
  * The archive that "Format archive…" opens in Format Archive: the run's archive when it is the value shown (11, whichever
- * output holds it, `archiveOutput`; a lost one is not offered, `sessionArchiveOf`).
+ * output holds it, `archiveOutput`; one that is lost or cannot be read is not offered, `sessionArchiveOf`).
  */
 const archive = computed(() =>
   storedOutputOf(props.run.snapshot.argv, value.value, fields.value) === archiveOutput(props.run.snapshot.argv) ? sessionArchiveOf(props.run) : undefined,
@@ -201,7 +215,8 @@ const reader = new OutputReader(props.coordinator);
 const madeInputs = computed(() =>
   (['query', 'subject'] as const).flatMap((role) => {
     const input = props.run.snapshot[role];
-    return input.from !== undefined ? [{ role, name: input.name, from: fromText(input.from) }] : [];
+    // The command does not name an input that the search strategy file supplies.
+    return input.from !== undefined && !isSupplied(props.run.snapshot, role) ? [{ role, name: input.name, from: fromText(input.from) }] : [];
   }),
 );
 const inputSaver = new OutputSaver(props.coordinator);
@@ -254,9 +269,11 @@ watch(
           type="text"
           spellcheck="false"
           autocomplete="off"
-          :value="words.delimiter"
+          :value="typedDelimiter ?? words.delimiter"
           data-testid="output-delimiter"
-          @change="change({ delimiter: ($event.target as HTMLInputElement).value.trim() })"
+          @input="typedDelimiter = ($event.target as HTMLInputElement).value"
+          @change="takeDelimiter(($event.target as HTMLInputElement).value)"
+          @blur="typedDelimiter = undefined"
         />
       </div>
       <div v-if="configure.tags && words" class="outputs-format" role="group" :aria-labelledby="`${ids}-tags`">
@@ -287,9 +304,9 @@ watch(
       <p v-if="notWritten !== undefined" class="results-message" data-testid="outputs-not-written">
         outfmt {{ value }} could not be written: its error is <PlaceWords :parts="notWritten" />.
       </p>
-      <p v-if="lost !== undefined" class="results-message" data-testid="outputs-archive-lost"><PlaceWords :parts="lost" /></p>
+      <p v-if="problem !== undefined" class="results-message" data-testid="outputs-archive-problem"><PlaceWords :parts="archiveProblemParts(problem, run)" /></p>
       <OutputText
-        v-if="lost === undefined && !output.failed && !binary && output.shown !== ''"
+        v-if="problem === undefined && !output.failed && !binary && output.shown !== ''"
         :text="output.text"
         :label="`outfmt ${value} output`"
         data-testid="result-output"
@@ -297,9 +314,9 @@ watch(
       />
       <p v-if="notMade" class="results-message" data-testid="outputs-not-made">Download makes this format from the search's archive.</p>
       <!-- Next to Download, whose failure it also tells; where the text would be when the text could not be read. -->
-      <p v-if="lost === undefined && output.problem" class="results-message error" role="alert" data-testid="outputs-problem" :data-failed="output.failed">{{ output.problem }}</p>
+      <p v-if="problem === undefined && output.problem" class="results-message error" role="alert" data-testid="outputs-problem" :data-failed="output.failed">{{ output.problem }}</p>
       <FormatProgress v-if="job" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" @focus-lost="keepFocus" />
-      <button ref="exportButton" data-testid="export-output" :disabled="lost !== undefined || refused" @click="reader.export(run, value)">Download</button>
+      <button ref="exportButton" data-testid="export-output" :disabled="problem !== undefined || refused" @click="reader.export(run, value)">Download</button>
       <button v-if="archive" type="button" class="primary-action" data-testid="format-archive-action" @click="emit('format-archive', archive)">
         Format archive…
       </button>

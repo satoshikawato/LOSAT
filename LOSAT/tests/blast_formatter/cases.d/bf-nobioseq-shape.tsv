@@ -1,0 +1,88 @@
+# Rows nbs_* (line RG-KB item bf-nobioseq-shape, agents nbs1-nbs3 of ad-RG-KB-79/-80, 2026-12-23): BLASTX HSPs whose subject no database or Bioseq holds (local str "nowhere", as in in/6h_tn.asn) and whose rows are stored out of the usual order. in/nbs_bx0.asn is in/bfsh_bx.asn with the subject of its alignment 3 (Query_2, the first HSP of BL_ORD_ID 24) named "nowhere" (its query row keeps bfsh's shape: control); in/nbs_bx1.asn also makes that query row nucleotides 41-91, a gap, 2-10 of strand unknown (a jump back), in/nbs_bx1p.asn the same of strand plus, in/nbs_bx2.asn 2-10, a gap, 41-91 of strand minus (ascending); in/nbs_bx3.asn makes it 0-80 and then 81-97 (17 nucleotides, not whole codons) facing a gap of the subject; in/nbs_bx4.asn names alignments 3 and 4 "nowhere" and makes alignment 3's protein subject row descend (1400-1419, then 1362-1371) (remaining-gaps-20261112/K/kb/m80/nbs2/mk/mk.py). NCBI's HSP sorts and the description table's Query cover read such a row's range of the Seq-align as stored (CSeq_align::GetSeqRange of its Std-seg: its least and greatest position), not the ends of the Dense-seg that it converts to, which LOSAT read before for an HSP whose subject is not loaded: it differed on 114 of the 216 rows probed (the Query cover under every -sorthits and the hit order under -sorthits 4 of in/nbs_bx1.asn to in/nbs_bx3.asn, the HSP order of in/nbs_bx4.asn under -sorthsps 4, which its description line's E-value shows). Here 15 of them, with -outfmt 0 of each archive, the tabular qcovs and qcovhsp (which LOSAT read as stored before too), -sorthsps 2 of in/nbs_bx4.asn and in/nbs_bx0.asn under -sorthits 4 -sorthsps 4 as controls. NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false.
+nbs_bx0_0	-archive in/nbs_bx0.asn
+nbs_bx0_h4s4	-archive in/nbs_bx0.asn -sorthits 4 -sorthsps 4
+nbs_bx1_0	-archive in/nbs_bx1.asn
+nbs_bx1_h0s0	-archive in/nbs_bx1.asn -sorthits 0 -sorthsps 0
+nbs_bx1_h4s0	-archive in/nbs_bx1.asn -sorthits 4 -sorthsps 0
+nbs_bx1_0h4h	-archive in/nbs_bx1.asn -sorthits 4 -html
+nbs_bx1_1h4	-archive in/nbs_bx1.asn -outfmt 1 -sorthits 4
+nbs_bx1_7	-archive in/nbs_bx1.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bx1p_0	-archive in/nbs_bx1p.asn
+nbs_bx1p_h0s0	-archive in/nbs_bx1p.asn -sorthits 0 -sorthsps 0
+nbs_bx1p_h4s0	-archive in/nbs_bx1p.asn -sorthits 4 -sorthsps 0
+nbs_bx2_0	-archive in/nbs_bx2.asn
+nbs_bx2_h0s0	-archive in/nbs_bx2.asn -sorthits 0 -sorthsps 0
+nbs_bx2_h4s0	-archive in/nbs_bx2.asn -sorthits 4 -sorthsps 0
+nbs_bx2_1h4	-archive in/nbs_bx2.asn -outfmt 1 -sorthits 4
+nbs_bx3_0	-archive in/nbs_bx3.asn
+nbs_bx3_h0s0	-archive in/nbs_bx3.asn -sorthits 0 -sorthsps 0
+nbs_bx3_h4s0	-archive in/nbs_bx3.asn -sorthits 4 -sorthsps 0
+nbs_bx3_0h4h	-archive in/nbs_bx3.asn -sorthits 4 -html
+nbs_bx3_1h4	-archive in/nbs_bx3.asn -outfmt 1 -sorthits 4
+nbs_bx3_7	-archive in/nbs_bx3.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bx4_0	-archive in/nbs_bx4.asn
+nbs_bx4_h4s4	-archive in/nbs_bx4.asn -sorthits 4 -sorthsps 4
+nbs_bx4_s2	-archive in/nbs_bx4.asn -sorthsps 2
+nbs_bx4_s4	-archive in/nbs_bx4.asn -sorthsps 4
+# Rows nbs_bx5*, nbs_bn1_*, nbs_tn* (line RG-KB item bf-nobioseq-shape, agents nbs6-nbs7 of ad-RG-KB-81/-83, 2026-12-24; review rvnbs1 F1, I1, I2): in/nbs_bx5.asn is in/nbs_bx3.asn with its "nowhere" subject named BL_ORD_ID 1 (a subject the database holds; the query row 0-80 and then 81-97, 17 nucleotides, not whole codons, facing a gap of the subject), in/nbs_bx5c.asn the same with 81-95 (whole codons: control). NCBI's sorts and the description table's Query cover read that row's range as stored (1-98), where LOSAT read the ends of the converted alignment (1-96): LOSAT (dev 95200971f8) differed on 32 of the 39 rows of in/nbs_bx5.asn (the Query cover 64% for NCBI's 65% under every -sorthits, the hit order under -sorthits 4) and on none of in/nbs_bx5c.asn. in/nbs_bn1.asn is in/bn_ungapped.asn whose alignment 3 (Query_2) names its subject "nowhere" and holds two Dense-diags out of order (query 60-89, then 10-29), followed by a second HSP of "nowhere" (query 20-34, E-value 1e-5), and whose alignment 4 is 50 long; in/nbs_tn1.asn is in/6h_tn.asn whose "nowhere" alignment 5 has a query row that jumps back (60-73, then 26-35; subject minus); in/nbs_tn3.asn gives its "nowhere" alignment 4 the shape of in/nbs_bx3.asn on the subject row (plus 209-253, then 254-270 facing a gap of the query) (remaining-gaps-20261112/K/kb/m81/nbs6/mk/mk6.py). LOSAT differed on none of the 39 rows of each of these three: NCBI shows no HSP of a subject that it does not hold ("alignment skipped"), so no HSP order shows, and an ungapped search counts each Dense-diag as its own HSP (Query cover 55%, three HSPs). Here 22 of the 195 rows probed: -outfmt 0, -sorthits 0 to 4, -sorthits 4 -html and -outfmt 1 -sorthits 4 of in/nbs_bx5.asn, -outfmt 0 and the tabular qcovs and qcovhsp of every archive, -sorthits 4 of every archive but in/nbs_tn3.asn, -sorthsps 2 of in/nbs_bn1.asn and in/nbs_tn1.asn. NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false.
+nbs_bx5_0	-archive in/nbs_bx5.asn
+nbs_bx5_h0	-archive in/nbs_bx5.asn -sorthits 0
+nbs_bx5_h1	-archive in/nbs_bx5.asn -sorthits 1
+nbs_bx5_h2	-archive in/nbs_bx5.asn -sorthits 2
+nbs_bx5_h3	-archive in/nbs_bx5.asn -sorthits 3
+nbs_bx5_h4	-archive in/nbs_bx5.asn -sorthits 4
+nbs_bx5_0h4h	-archive in/nbs_bx5.asn -sorthits 4 -html
+nbs_bx5_1h4	-archive in/nbs_bx5.asn -outfmt 1 -sorthits 4
+nbs_bx5_7	-archive in/nbs_bx5.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bx5c_0	-archive in/nbs_bx5c.asn
+nbs_bx5c_h4	-archive in/nbs_bx5c.asn -sorthits 4
+nbs_bx5c_7	-archive in/nbs_bx5c.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bn1_0	-archive in/nbs_bn1.asn
+nbs_bn1_h4	-archive in/nbs_bn1.asn -sorthits 4
+nbs_bn1_s2	-archive in/nbs_bn1.asn -sorthsps 2
+nbs_bn1_7	-archive in/nbs_bn1.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_tn1_0	-archive in/nbs_tn1.asn
+nbs_tn1_h4	-archive in/nbs_tn1.asn -sorthits 4
+nbs_tn1_s2	-archive in/nbs_tn1.asn -sorthsps 2
+nbs_tn1_7	-archive in/nbs_tn1.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_tn3_0	-archive in/nbs_tn3.asn
+nbs_tn3_7	-archive in/nbs_tn3.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+# Rows nbs_bn2_* (line RG-KB item bf-nobioseq-shape, agents nbs7-nbs8 of ad-RG-KB-83, 2026-12-24; review rvnbs1 I1): in/nbs_bn2.asn is in/nbs_bn1.asn with UngappedMode FALSE (remaining-gaps-20261112/K/kb/m83/nbs7/mk/mk7.py), so its "nowhere" alignment 3 (Query_2), two Dense-diags stored out of order (query 60-89, then 10-29), is ONE HSP of a gapped search and NCBI's sorts and Query cover read the diagonals' combined range (query 10-89: Query cover 80%). LOSAT (dev 95200971f8) differed on 33 of the 39 rows probed (Query cover 41% for NCBI's 80% under every -sorthits, the hit order under -sorthits 4, the description line's E-value under -sorthsps 2); this branch on none. Here 7 of them: -outfmt 0, -sorthits 0 and 4, -sorthsps 2, -sorthits 4 -html, -outfmt 1 -sorthits 4 and the tabular qcovs and qcovhsp. NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false.
+nbs_bn2_0	-archive in/nbs_bn2.asn
+nbs_bn2_h0	-archive in/nbs_bn2.asn -sorthits 0
+nbs_bn2_h4	-archive in/nbs_bn2.asn -sorthits 4
+nbs_bn2_s2	-archive in/nbs_bn2.asn -sorthsps 2
+nbs_bn2_0h4h	-archive in/nbs_bn2.asn -sorthits 4 -html
+nbs_bn2_1h4	-archive in/nbs_bn2.asn -outfmt 1 -sorthits 4
+nbs_bn2_7	-archive in/nbs_bn2.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+# Rows nbs_bp*, nbs_bn3_*, nbs_bn4_* (line RG-KB item bf-nobioseq-shape, agents fxnbs7-fxnbs12 of ad-RG-KB-94/-96, 2026-12-25; review rvnbs4 F1, F2): hand-made archives (remaining-gaps-20261112/K/kb/m93/fxnbs7/mk/mk.py; in/nbs_bp5.asn and in/nbs_bn4.asn by agent fxnbs12) whose HSPs have query rows of no letters. in/nbs_bp1.asn is in/6h_bp.asn whose "nowhere" alignment 1 is a Dense-seg of one segment of length 0 at 0 (NCBI reads its query range from 0 to 2^32 - 1, an empty range) and whose alignment 2 names its subject "nowhere2"; in/nbs_bp2.asn is the same with a query of 250 letters; in/nbs_bp3.asn is in/6h_bp.asn with "nowhere" of three HSPs, A (query 0-39), E (length 0 at 0) and B (query 20-59), and "nowhere2" of E, A and B (NCBI keeps the empty range in its merge of the query ranges, so where A precedes E, B does not merge with A: Query cover 80%); in/nbs_bp4.asn is in/6h_bp.asn whose alignment 4 (subjA, which in/db/6h_p holds) is that Dense-seg; in/nbs_bn3.asn is in/nbs_bn2.asn whose "nowhere" alignment 3 has both Dense-diags of length 0 (NCBI's empty range, from 2^32 - 1 to 2^32 - 2, which -sorthsps 4 sorts first); in/nbs_bp5.asn is in/nbs_bp1.asn and in/nbs_bn4.asn is in/nbs_bn3.asn with num_ident 0 in those rows (0 identities over a length of 0: Max ident 100%). LOSAT (dev af3fe6039b) differed on 6 of the 20 older rows here (the Query cover under -sorthits, the tabular qcovs); this branch on none. Not frozen: the -sorthits rows of in/nbs_bp1.asn, in/nbs_bp2.asn and in/nbs_bn3.asn, whose best HSP has identities other than 0 over a length of 0 (an infinite identity, whose conversion to an int NCBI does not define: LOSAT refuses them, rule 3 of PD-LOSAT-NCBI-DEFECTS). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false; each archive is byte-identical to NCBI's -outfmt 11 write-back of it.
+nbs_bp1_0	-archive in/nbs_bp1.asn
+nbs_bp1_s2	-archive in/nbs_bp1.asn -sorthsps 2
+nbs_bp1_s4	-archive in/nbs_bp1.asn -sorthsps 4
+nbs_bp1_7	-archive in/nbs_bp1.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bp2_0	-archive in/nbs_bp2.asn
+nbs_bp2_7	-archive in/nbs_bp2.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bp3_0	-archive in/nbs_bp3.asn
+nbs_bp3_h0	-archive in/nbs_bp3.asn -sorthits 0
+nbs_bp3_h4	-archive in/nbs_bp3.asn -sorthits 4
+nbs_bp3_s2	-archive in/nbs_bp3.asn -sorthsps 2
+nbs_bp3_7	-archive in/nbs_bp3.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bp4_0	-archive in/nbs_bp4.asn
+nbs_bp4_h0	-archive in/nbs_bp4.asn -sorthits 0
+nbs_bp4_h4	-archive in/nbs_bp4.asn -sorthits 4
+nbs_bp4_7	-archive in/nbs_bp4.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bn3_0	-archive in/nbs_bn3.asn
+nbs_bn3_s2	-archive in/nbs_bn3.asn -sorthsps 2
+nbs_bn3_s4	-archive in/nbs_bn3.asn -sorthsps 4
+nbs_bn3_7	-archive in/nbs_bn3.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+nbs_bp3_1h4	-archive in/nbs_bp3.asn -outfmt 1 -sorthits 4
+nbs_bp5_0	-archive in/nbs_bp5.asn
+nbs_bp5_h0	-archive in/nbs_bp5.asn -sorthits 0
+nbs_bp5_h4	-archive in/nbs_bp5.asn -sorthits 4
+nbs_bn4_0	-archive in/nbs_bn4.asn
+nbs_bn4_h0	-archive in/nbs_bn4.asn -sorthits 0
+nbs_bn4_h4	-archive in/nbs_bn4.asn -sorthits 4
+nbs_bn4_s4	-archive in/nbs_bn4.asn -sorthsps 4
+nbs_bn4_7	-archive in/nbs_bn4.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+# Rows nbs_idw_* (line RG-KB item bf-nobioseq-shape, agent fxnbs15 of ad-RG-KB-98, 2026-12-25; review rvnbs5 L5): in/nbs_idw.asn is in/d43_idm100000001.asn whose subject p1's best HSP has num_ident -80000000 over its 40 columns. Under -sorthits NCBI computes that identity as -199999999 (10 characters, an int), which widens the description table's Max ident column from 9 to 10 characters, so the given identity of p3 (seq_percent_identity -100000001, shown -100000000, 10 characters) fits it; without the wide row that given identity is refused (refused_d43_idm100000001_sh1). NCBI BLAST+ 2.17.0 blast_formatter on ws, run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false; the archive is byte-identical to NCBI's -outfmt 11 write-back of it.
+nbs_idw_h1	-archive in/nbs_idw.asn -sorthits 1

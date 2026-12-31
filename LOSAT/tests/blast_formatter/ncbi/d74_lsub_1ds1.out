@@ -1,0 +1,109 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: d74l
+           2 sequences; 560 total letters
+
+
+
+Query= Q1 one
+
+Length=500
+
+
+
+Query_1     1    GGATCACAGTCTACACTGCTCACTCCAACCCCGGCCCCTGAGTCCGAGGAGAGGGTGCTT  60
+AB000002.1  1    ............................................................  60
+
+Query_1     61   CAGAGTATGTATACCACTGGGTAGGATACGGCGGAGGGCACGTCAATACGGTTCAATGCC  120
+AB000002.1  61   ............................................................  120
+
+Query_1     121  CTACTGCATGCTCTTGTGGTTCATCTGCATCCATTCTTCGTGAGCTACAGCTCGAGAATC  180
+AB000002.1  121  ...............................                               151
+
+Query_1     181  AGCTTCTAACCAAGCGATGCAGAACCGGCTACTTTAAGCATTGATGAATGCGTCGTAAGT  240
+
+Query_1     241  GATACTCGACGATTCTCATGCAACGAAGTTAACCTATAGTAACTTACATTTTACGCGCTA  300
+
+Query_1     301  GCTTCGCTGGAACTAATATCCATGTCTCAGAACTAGCGGCCGAGAATGGGGGAGAGGGTG  360
+AB000002.1  211                                                    ..........  220
+
+Query_1     361  GGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTCATTGTACCGA  420
+AB000002.1  221  ............................................................  280
+
+Query_1     421  GTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGGTGCTAATCGA  480
+AB000002.1  281  ............................................................  340
+
+Query_1     481  CTATGCTACTGCGGTTAACG  500
+AB000002.1  341  ....................  360
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+Query= Q2 two
+
+Length=150
+
+
+
+Query_2     1    GGAGAGGGTGGGCATGGGTGGGGGTGCTGGCCCGTGATCTGGACCTCCCATCCACAGCTC  60
+AB000002.1  211  ............................................................  270
+
+Query_2     61   ATTGTACCGAGTGTAGAGAGGGGCTTGTCCTTCCAGATAGCGTTTCTGTTTCGGTGTAGG  120
+AB000002.1  271  ............................................................  330
+
+Query_2     121  TGCTAATCGACTATGCTACTGCGGTTAACG  150
+AB000002.1  331  ..............................  360
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+Query= Q3 three
+
+Length=200
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 171500
+
+
+  Database: d74l
+    Posted date:  Dec 26, 2026  9:30 AM
+  Number of letters in database: 560
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2

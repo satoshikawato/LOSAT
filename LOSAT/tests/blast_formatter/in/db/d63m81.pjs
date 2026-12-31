@@ -1,0 +1,25 @@
+{
+  "version": "1.2",
+  "dbname": "d63m81",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "d63m81.fa",
+  "number-of-letters": 320,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-25T03:49:00",
+  "number-of-volumes": 1,
+  "number-of-taxids": 1,
+  "bytes-total": 49837,
+  "bytes-to-cache": 427,
+  "files": [
+    "d63m81.pdb",
+    "d63m81.phr",
+    "d63m81.pin",
+    "d63m81.pog",
+    "d63m81.pos",
+    "d63m81.pot",
+    "d63m81.psq",
+    "d63m81.ptf",
+    "d63m81.pto"
+  ]
+}

@@ -1,0 +1,141 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/x7s7/ns_xy_t.fa).
+           2 sequences; 600 total letters
+
+
+
+Query= qry
+
+Length=870
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value   N
+
+LOCUSY t                                                              352     7e-102  1
+
+
+
+For reading frame +1 of query sequence:
+
+qry     1    SANDHGETVHNGVMANDWNGPWARTVPHAWLKGSCWHDAKWWHPHYVIFADCRIISKYSG  180
+LOCUSY  1    .....W...........A...........A...........A...........W......  180
+
+qry     181  AINGTMGIECWENYFCSLWVWTIAKIHQKVWIQKIGGCQETPMLLRYDEVQPNQKQRQND  360
+LOCUSY  181  .....W...........W...........W...........W...........W......  360
+
+qry     361  SYMQYAMDFLIGRATHSVNHDQMAPRHYGVSPWMYTMKWALTPSDIFNAPKSTGHLGKDL  540
+LOCUSY  361  .....W...........W...........                                 447
+
+qry     541  HIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPAETFLANVM  720
+
+qry     721  EWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC  870
+LOCUSY  1    ..................................................  150
+
+For reading frame +2 of query sequence:
+
+qry     2    LLTTTVKPFTTVLWLTTGTVRGLVPFRTLG*KVLAgttlnggtrttlssltavsslntlv  181
+LOCUSY  2    .....G...........L...........L*....                           106
+
+qry     182  lstvPWVSNAGKTTSALCGFGPSLKSTRKFGSRKSVVARKPRCCCVTTKFSRTRNSvrtt  361
+LOCUSY  194      .G...........G..........NG...........G...........G..      349
+
+qry     362  ltcstlwts*svvlptlltttrwlrvttvFLRGCTP*NGL*PRLTSSTLRNLPVTWVKTC  541
+
+qry     542  tsntslavssaavvvvltvswlNACCSSTCRRPGLCTLGNAsslrvl*slrlKPSWLTLW  721
+
+qry     722  NGTSGPTWLPTARCRTRGGCWKLTSGCVCSCGLLRVTFVKWTPKTGSTR  868
+LOCUSY  2    .................................................  148
+
+For reading frame +3 of query sequence:
+
+qry     3    C*RPR*NRSQRCYG*RLERSVGSYrsarlaerfllarr*MVapalrylr*lpyHL*ILWC  182
+LOCUSY  165                                                        .*....  182
+LOCUSY  3    .*..LG........*.R*......                                      74
+
+qry     183  YQRYHGYRMlgkllllsvglDHR*NPPESLDPENRWLPGNPDAAALRRSSAEPETASERL  362
+LOCUSY  183  ....L...........L......*....MV..........L...........L.......  362
+
+qry     363  LHAVRYGLPDRSCYPLC*PRPDGSASLRCFSVDVHHEMGSDPV*HLQRSEIYRSPG*RPA  542
+LOCUSY  363  ....LD..........LE..........                                  446
+
+qry     543  HQTHLLRFLLLPSSWC*PFHG*MPAVHRPAADLVYVRLGMHHRSGCSDRSG*NLPG*RYG  722
+
+qry     723  MGLLDLPGYRLPDAAPVVAAGS*HLAASVPVVFSG*RS*NGHQRLDLPV  869
+LOCUSY  3    ......................*............*..*..........  149
+
+For reading frame -1 of query sequence:
+
+qry     870  ARVDPVFGVHFTNVTRRRPQEQTQPDVSFQQPPRVRHRAVGSQVGPEVPFHNVSQEGFSR  691
+LOCUSY  150  ..................................................            1
+
+qry     690  SDQSTLSDDAFPSVHRPGRRQVDEQQAFSHetvnttttaaeetARDVFDVQVFTQVTGRF  511
+
+qry     510  RSVEDVRRGQSPFHGVHPRRNTVVTRSHLVVVNRVGSTTDQEVHSvlhvrvvltlflvrl  331
+LOCUSY  447                       ...........P...........                  379
+
+qry     330  nfvvTQQHRGFLATTDFLDPNFLVDFSDGPNPQRAEVVFPAFDTHGTVDSTRVFRDDTAV  151
+LOCUSY  315       ...P...........P...........P...........P...........P...  151
+
+qry     150  SEDNVVRVPPFSVVPARTFQPSVRNGTSPRTVPVVSHNTVVNGFTVVVSR  1
+LOCUSY  150  ........S...........S...........S...........P.....  1
+
+For reading frame -2 of query sequence:
+
+qry     869  HG*IQSLVSISRTLPGEDHRNRRSQMSASSSHHGCGIGQSVAR*VQKSHSITLARKVSAG  690
+LOCUSY  149  ..*........................................*.....             3
+
+qry     689  AIRAP*AMMHSQAYIDQVGGRSMNSRHLAMKRSTPRRRQQKKPQEMCLMCRSLPR*PVDF  510
+
+qry     509  GALKMSDGVRAHFMVYIHGETP**RGAIWSWLTEWVARPIRKSIAYCM*ESF*RCFWFG*  330
+LOCUSY  446                       .**.......FQ...........Q...*...*...Q..*  330
+
+qry     329  Tss*rsSIGVSWQPPIFWIQTFWWILAMVQTHREQK*FSQHSIPMVPLIAPEYLEMIRQS  150
+LOCUSY  329  ...*....Q..........HH...........Q...*.......Q..........IQ...  150
+
+qry     149  AKIT*CGCHHLASCQQEPFSQACGTVRAHGPFQSLAITPL*TVSPWSLA  3
+LOCUSY  149  ....*..*A..........RA..........LA.......*...Q....  3
+
+For reading frame -3 of query sequence:
+
+qry     868  TGRSSLWCPFHERYPEKTTGTDAARCQLpaattgaasgsr*pgrsrspip*r*pgRFQPE  689
+LOCUSY  148  ............................                                  65
+
+qry     688  RSEHPER*CIPKrt*trsaagr*taGI*P*NGQHHDDGSRRNRKRCV*CAGLYPGDR*IS  509
+
+qry     508  ER*RCQTGSEPISWCTSTEKHRSDAEPSGRG*QSG*HDRSGSP*RTACKSRSDAVSGSAE  329
+LOCUSY  448                      N..........SK..*.......SS...........S...  329
+
+qry     328  LRRNAAASGFPGNHRFSGSKLSGGF*RWSKPTESRSSFPSIRYPWYR**HQSI*R*YGSQ  149
+LOCUSY  328  ........R..........TI....*......K...........R..**....*.SN...  149
+
+qry     148  RR*RSAGATI*RRASKNLSAKRAERYEPTDRSSR*P*HRCERFHRGR*Q  2
+LOCUSY  148  ..*....EP.*........EQ..........*R.*.*......PS..*.  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 44608
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/x7s7/ns_xy_t.fa).
+    Posted date:  Unknown
+  Number of letters in database: 600
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

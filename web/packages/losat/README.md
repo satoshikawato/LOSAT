@@ -12,8 +12,8 @@ TypeScript host that runs them. LOSAT Web runs its searches through this package
   needs memory that is shared between threads, which a browser allows only on a cross-origin
   isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 21, `docs/web/abi_v2.md` in the repository). A search
-gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory). It writes outfmt 0, 6 and 7 byte for byte
+The two builds speak the same ABI (ABI v2 at version 25, `docs/web/abi_v2.md` in the repository). A search
+gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory; a `-phi_pattern` file, used with a FASTA query, goes there too). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, the search's BLAST archive (its `-outfmt 11`, unless that is the argv's own format), and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
 
@@ -29,7 +29,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 21 |
+| 0.3.0 | 0.3.0 | 25 |
 
 The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
 package and engine version and speak the ABI version of the row above; it refuses modules of any other.
@@ -44,9 +44,22 @@ added around its shared-memory operations, so its own SHA-256 is the one in `ENG
 SHA-256 of the module (`artifactSha256` is the record's, and `transform` names the guard of the threaded
 one). The package carries each module compressed with gzip, and the URLs are
 `new URL('./losat-web-<serial|threads>.wasm.gzip', import.meta.url)`, a form that bundlers follow: Vite's
-production build, for one, copies both files and the three worker modules of the host into its output.
+production build, for one, copies both files and the five worker modules of the host into its output.
 `loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
 Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it.
+When the download gives no data for 30 seconds, or its connection breaks or ends before the end of the file,
+`loadReactor` asks for the rest of the file (with a `Range` request; the whole file where the server has no
+ranges), until three requests in a row have brought nothing new. After the first such request the next one
+starts no earlier than 2 seconds after its start, and after the second no earlier than 8 seconds. Then it
+fails with an `UnavailableError` that names the file. After an HTTP error status it asks once more, past the
+browser's HTTP cache, which may have kept the error, and fails when that is refused too.
+
+While a download takes longer than a second, `loadReactor(asset, { onProgress })` says how many bytes came
+(`bytes`, also 0), how many the file has where the server says so (`total`), and
+`askedAgain` while the file was asked again and nothing came since. A run that waits for the download says
+the same to the `onDownload` of `engine.run` (its fourth argument) and of `engine.runTool` (an option). The
+`onDownload(module, progress)` option of `WasmEngine` says it for each module, whatever waits for it, and
+gives `undefined` once the module is loaded or could not be.
 
 Serve the files as stored: with any type (`application/gzip` or `application/octet-stream`, for
 example) and without `Content-Encoding`.
@@ -94,15 +107,15 @@ engine's worker; no port is moved between threads.
 Two streams hold JSON Lines, which the host joins before it reads them. Stream 1 (`HITS_STREAM`)
 holds one object per HSP (`HspRecord`; `parseHitLines` reads the text). Stream 15
 (`SUBJECT_SCORES_STREAM`) holds one object per subject of a query (`SubjectScores`;
-`parseSubjectScores`), and per round of `psiblast`: the Max Score, Total Score, Query Cover, E value
+`parseSubjectScores`), per round of `psiblast` and per pattern occurrence of its PHI-BLAST round
+(`occurrence`): the Max Score, Total Score, Query Cover, E value
 and Per. Ident of NCBI's description table, as numbers to sort by and, in `text`, as NCBI writes
-them. A host shows `text` and calculates none of them from the HSPs. One case is not NCBI's: with
-`-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the sort
-brings next to each other keep a row each, where NCBI joins them into one row (`docs/web/abi_v2.md`
-§8).
+them. A host shows `text` and calculates none of them from the HSPs (`docs/web/abi_v2.md` §8).
 
 `EngineInput.records`
-holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
+holds the ID and length of every record of the input as columns (`RecordKeys`: the IDs' UTF-8 bytes, each followed by LF,
+where each ID ends, and the lengths; `recordKeyAt` and `recordId` read one record, `recordKeys` makes the columns of a list).
+`ReactorScanner` produces them (its `RecordColumns` add the offsets and the letter counts), and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset
 of that record, and whether it starts with a defline (`defline`). Pass the query's bytes from that
@@ -129,8 +142,8 @@ standard error. The signal comes for each output that fails on its own,
 whether or not some of its chunks were sent, and for each output of a search that fails in a run of
 two searches, and the run goes on with the other outputs. These signals are the only sign of an
 output that could not be written: an empty stream is not one (outfmt 6 of a search without hits is
-empty). `RunOutputReceiver` reports each signal through `onDiscard`, its required third argument
-(`new RunOutputReceiver(port, onChunk, onDiscard)`; `onDiscard(stream, error)` drops what arrived
+empty). `RunOutputReceiver` reports each signal through `onDiscard`, its required second argument
+(`new RunOutputReceiver(onChunk, onDiscard)`; `onDiscard(stream, error)` drops what arrived
 of that output, whose error is at `error`: `'diagnostics'`, `'logfile'` or `'nowhere'`), and
 `RunOutputMessage` has a `discard` variant for it.
 
@@ -141,8 +154,12 @@ A host that keeps every chunk would keep output that the command line does not w
 name `StartInfo.logFileName`), the search strategy file that
 `-export_search_strategy` names (`StartInfo.strategyFile`), and whether the argv has `-dryrun`. Give the
 file of `-conffile` under that name to `engine.validate(argv, registry)` and as
-`EngineRunRequest.conffile`; `reactorControl` validates it on an instance of its own, opened with its
-second argument. A run returns the `-logfile` file and the search strategy file in
+`EngineRunRequest.conffile`. The file of `-import_search_strategy` goes the same way: under the name that the argv
+gives, to `engine.validate(argv, registry, strategy)` and as `EngineRunRequest.strategy`. `engine.strategyInputs(argv, strategy)` tells before
+the run what that file supplies to it: the program that searches, and, where the argv does not give them itself, the query and the subject
+as FASTA, the range of the query that is searched (`queryRange`, to be shown: the run takes it from the file) or the name of the
+database. Where it gives nothing (`ok` false), `message` is the command line's error for the file, or says why the argv reads no
+such file. `reactorControl` opens an instance of its own, with its second argument, for each call that gets one of these files. A run returns the `-logfile` file and the search strategy file in
 `RuntimeInfo.runFiles`, each `RunFile` with the option that names it (`runFileOption(file)`:
 `'logfile'` or `'export_search_strategy'`). When a run fails, `runFilesOf(error)` returns them. A run that the engine failed after it began to write ends
 its output with `fail` in place of `end` (`runOutputFailedOf(error)` is then true): the stream 3 that
@@ -150,7 +167,7 @@ arrived holds the warnings that the command line writes to its standard error be
 Linux reads it in a working directory holding the run's files (the run directory's files, plus a
 search's `-query`, `-subject`, `-conffile` and `-window_masker_db` names): a name in a folder that
 is missing (`logs/run.log` without `logs`) or naming a folder gives no file and keeps its messages
-on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, the taxonomy files that the run looks for along its search path, the working directory first (`taxdb.bti` for a search of a database, a tool's `-infmt blastdb` database, a `blast_formatter` report of a database archive that reads its subjects (every report but `-outfmt` 8, 9, 11 and 12, and 17 of an archive that is not `blastn`'s) and a `-subject` search or archive whose `-outfmt` looks every taxid up (plural names, 18), with the `taxdb.btd` beside it where the run looks names up (not for those plural names, nor for `-filtering_db` without `-db`); `taxonomy4blast.sqlite3` for a widened taxonomy filter), an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
+on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, the taxonomy files that the shown command looks for along its search path, the working directory first (`taxdb.bti` for a search of a database (at `-outfmt` 8, 9, 11 and 12 of the shown command only where `psiblast` makes a PSSM of the subjects or `psiblast -phi_pattern` writes its `-outfmt` 11 report; a Web run always writes 0, 6 and 7 too, so the engine itself looks for the file in every `-db` search; the log is kept apart from the run's files, so nothing reads it), a tool's `-infmt blastdb` database, a `blast_formatter` report of a database archive that reads its subjects (every report but `-outfmt` 8, 9, 11 and 12, and 17 of an archive that is not `blastn`'s) and a `-subject` search or archive whose `-outfmt` looks every taxid up (plural names, 18), with the `taxdb.btd` beside it where the shown command looks names up (not for those plural names; `-filtering_db` looks for neither); `taxonomy4blast.sqlite3` for a widened taxonomy filter), an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
 made, its name is the command line's file name (`run.log` for ` run.log` and `./run.log`, `logs` for
 `logs/`, `sub/run.log` when `sub` is a folder of the run, `/tmp/run.log` outside the working
 directory, and `/dev/stdout` for a search's `/dev/stdout`); show and save it as a name, not as a
@@ -269,6 +286,30 @@ abi.release(subject.handle);
 
 The package's tests run this example on one of the repository's fixtures (`tests/package.test.ts`):
 its outfmt 6 is byte for byte what NCBI BLAST+ 2.17.0 writes for the same search.
+
+In a page, `WorkerInputChecker` checks an input as `register` does, in a worker of its own, so a large input does not hold the
+page up. A `BlobSource` gives it the input's bytes, and the verdict has the number of records:
+
+```ts
+import { BlobRanges, BlobSource, loadReactor, WorkerInputChecker } from 'losat';
+import { ENGINE_ASSETS } from 'losat/reactors';
+
+const loaded = loadReactor(ENGINE_ASSETS.serial);
+const checker = new WorkerInputChecker(async () => (await loaded).module);
+const file = new File(['>q1\nMKVLAAGIVGLLLA\n'], 'query.faa');
+const reader = { program: 'blastp', role: 'query', dataLoaders: false, parseDeflines: false } as const;
+const verdict = await checker.check(reader, new BlobSource(new BlobRanges([{ blob: file, start: 0, end: file.size }])));
+console.log(verdict.ok ? verdict.records.count : verdict.message);
+checker.end();
+```
+
+The thread that asks for the check reads the input in windows of 16 MiB into memory that it shares with the worker (32 MiB at
+most, and no more than the input), the next window while the engine works on the one before. Where the page is not cross-origin
+isolated, the worker reads the windows itself, one at a time. The verdict is the same, and a file that cannot be read rejects
+the check with the error of that read.
+
+It keeps one worker with its engine ready for the next check. `end()` ends every worker: the checks that still run or wait, and
+those asked for later, reject with an `UnavailableError`.
 
 ## Running CLI tools (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`, `blastdbcmd`)
 

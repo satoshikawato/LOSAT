@@ -238,6 +238,14 @@ pub struct XmlThrow {
 }
 
 impl XmlThrow {
+    /// Whether the stream threw inside a `Hit` (an XML2 report's subject strings, which a call
+    /// reads as its model of the subjects does: `report::blast_xml::writer::RunEnding::own`).
+    pub fn in_hit(&self) -> bool {
+        self.frames
+            .iter()
+            .any(|frame| matches!(frame, ThrowFrame::Class(name) if name == "Hit"))
+    }
+
     /// The exception as it leaves the stream: thrown by `CUtf8`, rethrown by each frame.
     pub fn exception(&self) -> NcbiException {
         self.frames

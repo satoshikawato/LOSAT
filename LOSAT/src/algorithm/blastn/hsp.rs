@@ -1,11 +1,11 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::{self, Write};
-use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
 use crate::common::{evalue_comp, GapEditOp, Hit};
-use crate::report::outfmt6::write_hit_fields_bytes;
+use crate::report::outfmt6::{write_hit_row, HitFields};
 use crate::report::OutputConfig;
 
 use super::tracing as blastn_trace;
@@ -1029,11 +1029,11 @@ impl<L: HitListEntry> HitList<L> {
 pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportWrite>(
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
@@ -1115,11 +1115,11 @@ pub(crate) fn write_query_rows<W: Write>(
     writer: &mut W,
     q_idx: usize,
     hit_list_opt: Option<&BlastnHitList>,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
     config: &OutputConfig,
@@ -1222,7 +1222,7 @@ pub(crate) fn write_query_header<W: Write>(
     q_idx: usize,
     hit_list_opt: Option<&BlastnHitList>,
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
 ) -> io::Result<()> {
@@ -1248,7 +1248,7 @@ pub(crate) fn write_query_header<W: Write>(
 pub(crate) fn write_hsp_rows<W: Write>(
     writer: &mut W,
     hsps: &[BlastnHsp],
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &OutputConfig,
     hsp_index: &mut HspIndex,
@@ -1313,31 +1313,22 @@ pub(crate) fn write_hsp_rows<W: Write>(
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
         // One printed row is one HSP; the probe marks it without changing it.
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.begin(*hsp_index);
-        }
-        write_hit_fields_bytes(
-            writer,
+        let marks = probe.as_deref_mut().map(|probe| (probe, *hsp_index));
+        write_hit_row(writer, marks, config, || HitFields {
             query_id,
             subject_id,
-            hsp.identity,
-            hsp.num_ident,
-            hsp.length,
-            hsp.mismatch as i64,
-            hsp.gapopen,
-            hsp.q_start,
-            hsp.q_end,
-            hsp.s_start,
-            hsp.s_end,
-            hsp.e_value,
-            hsp.bit_score,
-            config,
-        )?;
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.end(*hsp_index);
-        }
+            identity: hsp.identity,
+            num_ident: hsp.num_ident,
+            length: hsp.length,
+            mismatch: hsp.mismatch as i64,
+            gapopen: hsp.gapopen,
+            q_start: hsp.q_start,
+            q_end: hsp.q_end,
+            s_start: hsp.s_start,
+            s_end: hsp.s_end,
+            e_value: hsp.e_value,
+            bit_score: hsp.bit_score,
+        })?;
         *hsp_index += 1;
     }
     Ok(())

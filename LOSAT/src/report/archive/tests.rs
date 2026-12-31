@@ -383,19 +383,14 @@ fn the_archive_saves_the_held_posts_of_its_queries_once_in_their_batch() {
         seen,
         b"c\nq0 line\nown result\nc\nq1 line\nown result\nc\nq2 line\nown result\nafter\nown\n"
     );
-    // Unmuted (the archive is the first format), the first format's own posts are saved, as any.
+    // In the archive's turn (unmuted), where the first format was refused before it wrote its
+    // posts, its own are not saved either.
     let mut posts = Posts::of_lines(b"q4 line\n".to_vec());
     posts.first_format_lines(b"own result\n");
     let mut sink = std::io::sink();
     let mut tee = DiagTee::new(&mut sink, handle.clone());
     handle.at_query(4, || posts.write(&mut tee, Some(&handle)).unwrap());
-    assert_eq!(
-        handle.take_messages(),
-        vec![
-            (WARNING, b"q4 line".to_vec()),
-            (WARNING, b"own result".to_vec())
-        ]
-    );
+    assert_eq!(handle.take_messages(), vec![(WARNING, b"q4 line".to_vec())]);
 }
 
 /// The archives of a call with several archive formats each take the messages of a run of that
@@ -833,8 +828,9 @@ fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_i
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
         title: b"q1 bad x\x81y title",
-        letters: b"ACGTACGTACGT",
+        letters: bioseq::BioseqLetters::Ascii(b"ACGTACGTACGT"),
         protein: false,
+        hist: false,
     }];
     let batch = BatchArchive {
         request: writer::RequestInputs {
@@ -948,8 +944,9 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
         title: b"q1 bad x\x81y title",
-        letters: b"ACDEFGHIKLMNPQRSTVWY",
+        letters: bioseq::BioseqLetters::Ascii(b"ACDEFGHIKLMNPQRSTVWY"),
         protein: true,
+        hist: false,
     }];
     let make_batch = |number: i32, takes_messages: bool| BatchArchive {
         request: writer::RequestInputs {
@@ -1084,8 +1081,9 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
         title: b"q1 bad x\x81y title",
-        letters: b"ACGTACGTACGT",
+        letters: bioseq::BioseqLetters::Ascii(b"ACGTACGTACGT"),
         protein: false,
+        hist: false,
     }];
     let batch = BatchArchive {
         request: writer::RequestInputs {

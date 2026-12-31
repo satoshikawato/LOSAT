@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pig_up",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pig_up",
+  "number-of-letters": 26,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-27T00:41:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49428,
+  "bytes-to-cache": 124,
+  "files": [
+    "pig_up.pdb",
+    "pig_up.phr",
+    "pig_up.pin",
+    "pig_up.pog",
+    "pig_up.pos",
+    "pig_up.pot",
+    "pig_up.psq",
+    "pig_up.ptf",
+    "pig_up.pto"
+  ]
+}

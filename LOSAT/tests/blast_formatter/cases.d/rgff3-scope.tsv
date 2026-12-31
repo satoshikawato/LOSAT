@@ -1,0 +1,23 @@
+# -subject Bioseqs of which several hold one Seq-id, or ids that one Seq-id matches, looked up in the order of NCBI's scope (line RG-F3 item WKF-L3, part of #2021; ad-RG-F3-141, 2026-12-29): NCBI BLAST+ 2.17.0, the official release build under unshare -rn, five runs each (two with the default allocator, one each with tcache_count=0, mmap_threshold=65536, and tcache_count=0 with mxfast=0), one answer. A handle once found keeps its Bioseq; a new one asks the Bioseqs found before, then all.
+# first: of two holders of an id the first added. before: the prefetch asks all the Bioseqs before the query location finds one, so a hit's id takes the one that holds it (dev: the location's own, which it matches too: identity 100.000, exit status 0). location: a hit's id that two Bioseqs hold takes the first added (dev: the query location's own, which holds it too). later: object 2 follows its own order. later_tie: object 2 of two holders, where NCBI copies the Bioseqs in the order of their addresses: refused.
+# Pa: with the prefetch the hit's id is asked of all the Bioseqs, without it (p0) of the one found before. Rn: a row that reads letters alone looks its subject up in its own turn (dev: identity 100.000). Ql: the subject that outfmt 7's header names is looked up before the rows. S_gp: the query Bioseqs gb||AB12 and prf||AB12 for pir|AB12|: the one whose record was made last. slen (p: no prefetch): `slen` without another field of the subject asks all the Bioseqs, whatever was found before. unread: the hit's id is a name of several Bioseqs, which no field shows. qlen: `qlen` the same, for the query's id of a row whose result set is of another query location (sp|P12341| and tr|P12341|AB12). release: sp|, tr| and gb| ids of one name, and a hit id that is that name alone (archives of slen, unread, qlen and release: NCBI's own, of blastp and blastn). family (2026-12-30): the prefetch asks the first of two ids that it takes as one, `gb|AB000001.1|NAMEX` and `gb|AB000001.1|`, so the rows look up the other. local (2026-12-30): local str "5" and local id 5 are two handles that match each other, so the prefetch finds the second by its own Bioseq, which the query location then takes too. order (2026-12-30): two ids of one query Bioseq, whose records NCBI puts into memory in the other order (with tcache_count=0 in the order made, another answer): refused. dated: the query has a PDB chain with a release date and the -subject Bioseq without; NCBI finds the query for the hit (dev wrote the -subject: identity 96.190, exit status 0): refused. located (2026-12-30): NCBI's own archive of a query location, whose id matches two ids of the first -subject Bioseq and one of the second: the records lie in the order made. giim (2026-12-30, the archive d75_pa211 of #2182): a -subject Bioseq whose id is a giim id, which has a new handle at each lookup: NCBI's search setup does not find it and ends with exit status 3: refused.
+scope_first_6	-archive in/scope_first.asn -outfmt 6
+scope_before_6	-archive in/scope_before.asn -outfmt "6 std stitle"
+scope_location_10	-archive in/scope_location.asn -outfmt 10
+scope_later_6	-archive in/scope_later.asn -outfmt "6 std stitle"
+scope_later_tie_6	-archive in/scope_later_tie.asn -outfmt 6
+scope_Pa_6	-archive in/scope_Pa.asn -outfmt "6 qseqid sseqid"
+scope_Pa_6p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/scope_Pa.asn -outfmt "6 qseqid sseqid"
+scope_Rn_6p	-archive in/scope_Rn.asn -outfmt "6 qseqid pident"
+scope_Ql_L7	BL2SEQ_LEGACY=1 -archive in/scope_Ql.asn -outfmt 7
+scope_S_gp_6	-archive in/scope_S_gp.asn -outfmt "6 std stitle"
+scope_slen_6p	PRE_FETCH_SEQS_LIMIT=2 -archive in/scope_slen.asn -outfmt "6 qseqid slen pident"
+scope_unread_6	-archive in/scope_unread.asn -outfmt "6 qseqid pident"
+scope_qlen_6	-archive in/scope_qlen.asn -outfmt "6 qlen slen"
+scope_release_6	-archive in/scope_release.asn -outfmt 6
+scope_family_6	-archive in/scope_family.asn -outfmt "6 qseqid slen"
+scope_local_6	-archive in/scope_local.asn -outfmt "6 qseqid sseqid slen"
+scope_order_6	-archive in/scope_order.asn -outfmt "6 sseqid slen pident"
+scope_dated_6	-archive in/scope_dated.asn -outfmt "6 sseqid slen pident"
+scope_located_6	-archive in/scope_located.asn -outfmt "6 qseqid sseqid slen"
+scope_giim_6	-archive in/scope_giim.asn -outfmt "6 qseqid sseqid stitle sseq"

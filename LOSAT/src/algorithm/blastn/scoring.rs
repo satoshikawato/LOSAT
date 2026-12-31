@@ -320,18 +320,17 @@ pub(crate) fn context_blocks(
         return Ok((vec![None; ungapped.len()], false));
     }
     let values = NuclValues::new(spec.reward, spec.penalty)?;
-    let blocks = ungapped
-        .iter()
-        .map(|block| {
-            block
-                .map(|ungapped| {
-                    values
-                        .gapped(spec, &ungapped)
-                        .map(|gapped| ContextKarlin { ungapped, gapped })
-                })
-                .transpose()
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    // One reservation: a `collect` into a `Result` does not know the length and grows by doubling.
+    let mut blocks = Vec::with_capacity(ungapped.len());
+    for block in ungapped {
+        blocks.push(match *block {
+            Some(ungapped) => Some(ContextKarlin {
+                ungapped,
+                gapped: values.gapped(spec, &ungapped)?,
+            }),
+            None => None,
+        });
+    }
     Ok((blocks, values.round_down))
 }
 

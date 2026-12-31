@@ -38,7 +38,9 @@
 
 use super::*;
 #[cfg(target_arch = "x86_64")]
-use crate::algorithm::tblastx::x_scan_byte::{X_LIST_STEP, X_MASK_POS};
+use crate::algorithm::tblastx::x_scan_byte::vector::{X_LIST_STEP, X_MASK_POS};
+#[cfg(target_arch = "x86_64")]
+use crate::utils::x_hint::prefetch;
 #[cfg(target_arch = "x86_64")]
 use std::cell::RefCell;
 
@@ -255,8 +257,8 @@ fn x_scan_digits<const W: usize>(scaled: &[i32; 256], alphabet: u32) -> Option<[
 /// A start is skipped when a letter of its word is outside the alphabet (the letters' mask moved by
 /// 0 to `W - 1`), the digits of such letters clamped to `A - 1` so that every index is below `A^W`.
 /// The presence bits are read by eight loads; the starts with their bit are compacted in order
-/// (`X_MASK_POS` of `x_scan_byte`, `vpermd`) and stored with one store each for the indexes and
-/// the offsets, and the list's end moves by the mask's population count.
+/// (`X_MASK_POS` of `x_scan_byte_vector.rs`, `vpermd`) and stored with one store each for the
+/// indexes and the offsets, and the list's end moves by the mask's population count.
 ///
 /// # Safety
 ///
@@ -508,13 +510,13 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                         .zip(&s_off[..listed])
                     {
                         // Cache hints only (as in `for_each_cell`).
-                        x_prefetch(
+                        prefetch(
                             starts
                                 .as_ptr()
                                 .wrapping_add(window[X_STARTS_AHEAD] as usize),
                         );
                         let later = starts[window[X_HITS_AHEAD] as usize] as usize;
-                        x_prefetch(self.hits.as_ptr().wrapping_add(later));
+                        prefetch(self.hits.as_ptr().wrapping_add(later));
                         if !x_copy_cell(
                             self.cell(window[0] as usize),
                             s as usize,

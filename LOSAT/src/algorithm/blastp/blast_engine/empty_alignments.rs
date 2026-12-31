@@ -12,7 +12,6 @@
 //!   after the reports of the batches before it, or with the formats' prologs before it in the
 //!   call's first batch (`write_exception_prolog`).
 
-use std::collections::BTreeSet;
 use std::io::Write;
 use std::ops::Range;
 use std::sync::Arc;
@@ -28,6 +27,7 @@ use crate::blastinput::seq_range::Placements;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::pairwise::{PairwiseHit, PairwiseView};
 use crate::report::query_warnings::QueryWarnings;
+use crate::report::subject_titles::SubjectTitles;
 
 /// The refusal of outfmt 1 to 4 with an ungapped HSP of length 0 among the alignments shown where
 /// NCBI BLAST+ crashes (`refuse_merge_frees`).
@@ -142,27 +142,18 @@ fn remap_converts(
 /// document is the run's own (`write_run_error_archive`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:244-248
-#[allow(clippy::too_many_arguments)]
 pub(super) fn write_exception_prolog(
     view: &ReportView<'_>,
     outfmt: BlastpReport,
     format: &mut FormatOutput<'_>,
     warnings: &mut Option<QueryWarnings<'_>>,
     probe: &mut Option<FormatProbe<'_>>,
-    pairwise_shown: &Option<BTreeSet<usize>>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
 ) -> Result<()> {
     match outfmt {
-        BlastpReport::Pairwise(pairwise) => write_pairwise(
-            view,
-            pairwise,
-            format,
-            warnings,
-            probe,
-            pairwise_shown,
-            rows_of,
-            None,
-        ),
+        BlastpReport::Pairwise(pairwise) => {
+            write_pairwise(view, pairwise, format, warnings, probe, rows_of, None)
+        }
         BlastpReport::Xml2(kind) => {
             let mut writer = format.sink.open()?;
             if view.reports.x_prolog {
@@ -196,7 +187,7 @@ pub(super) fn refuse_merge_frees(
     hit_lists: &[Option<BlastpHitList>],
     pairwise_hits: Option<&[PairwiseHit]>,
     rows_of: &impl Fn(Range<usize>) -> Result<Vec<PairwiseHit>>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     (parsed, found_records): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
         &dyn Fn(usize) -> Vec<crate::report::pairwise::FoundRecord>,
@@ -221,7 +212,11 @@ pub(super) fn refuse_merge_frees(
             sort,
             num_alignments,
             q_idx,
-            (&rows, &[]),
+            (
+                &rows,
+                crate::report::hit_sort::GivenScores::NONE,
+                crate::report::x_pairwise_par::SortReread::BY_SUBJECTS,
+            ),
             subject_titles,
             (parsed, crate::report::pairwise::FoundRecords::new(&found)),
         )? {

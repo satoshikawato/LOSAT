@@ -57,14 +57,9 @@ impl<'a> SeqMap<'a> {
         self.protein
     }
 
-    /// The coding that `CAlnVec`'s vector of the Bioseq reads its letters in: ncbieaa for a
-    /// protein, else IUPACna (`SeqVector::target`).
-    fn vector_coding(&self) -> u32 {
-        if self.protein {
-            NCBIEAA
-        } else {
-            IUPACNA
-        }
+    /// The map's segments, in order.
+    pub(super) fn pieces(&self) -> &[Piece<'a>] {
+        &self.pieces
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
@@ -74,13 +69,11 @@ impl<'a> SeqMap<'a> {
     /// `SeqVector::fill_cache`), such as the protein letters of psiblast's PSSM query of the
     /// molecule `other` (a Bioseq that is not a protein, read in IUPACna). A gap's letters read.
     pub(crate) fn reads_no_letter(&self) -> bool {
-        let target = self.vector_coding();
+        let target = if self.protein { NCBIEAA } else { IUPACNA };
         self.first_invalid.is_none()
             && self.starts.last().is_some_and(|&end| end > 0)
             && self.pieces.iter().all(|piece| match *piece {
-                Piece::Data(data, length) => {
-                    length == 0 || incompatible(coding(data.choice().0), target)
-                }
+                Piece::Data(data, length) => length == 0 || incompatible(coding(data), target),
                 Piece::Gap(length) => length == 0,
             })
     }
@@ -152,12 +145,11 @@ impl<'a> SeqMap<'a> {
         }
         let protein = bioseq.molecule() == MOL_AA;
         // A protein's letters can be `-` whatever their coding: only a nucleotide map's data are
-        // tested (by the variant's index, `iupacna`).
+        // tested.
         let gap_letters = protein
-            || pieces.iter().any(|piece| {
-                matches!(piece, Piece::Data(data, _)
-                    if data.choice_index().0 == member::seq_data::IUPACNA.at)
-            });
+            || pieces
+                .iter()
+                .any(|piece| matches!(*piece, Piece::Data(data, _) if coding(data) == IUPACNA));
         Ok(SeqMap {
             gap_letters,
             pieces,
@@ -360,7 +352,7 @@ pub(super) fn convertible(source: u32, target: u32) -> bool {
 /// `CSeqVector` converts them to IUPACna or ncbieaa (`queries::data_letters`).
 pub(super) fn data_range_letters(data: V<'_>, from: usize, to: usize, out: &mut Vec<u8>) {
     let (bytes, _) = data_bytes(data);
-    match coding(data.choice().0) {
+    match coding(data) {
         IUPACNA | IUPACAA | NCBIEAA => out.extend_from_slice(&bytes[from..to]),
         NCBISTDAA => out.extend_from_slice(&protein_fasta_letters(&bytes[from..to])),
         NCBI4NA => out.extend((from..to).map(|i| {
@@ -439,7 +431,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
             map,
             size: map.length()?,
             minus,
-            target: map.vector_coding(),
+            target: if map.protein { NCBIEAA } else { IUPACNA },
             iter: None,
         })
     }
@@ -571,7 +563,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
         it.cache.size = count;
         let seg = it.seg.expect("a segment found");
         if let Piece::Data(data, _) = map.pieces[seg.idx - 1] {
-            let source = coding(data.choice().0);
+            let source = coding(data);
             if incompatible(source, target) {
                 return Err(RenderError::Exception(NcbiException::new(
                     INCOMPATIBLE_CODINGS,
@@ -869,6 +861,12 @@ impl<'m, 'a> RowVector<'m, 'a> {
         } else {
             vector.get_seq_data(seq_from, seq_to.wrapping_add(1))
         }
+    }
+
+    /// `m_Size` of the row's vector (the map's length when the first read made it), which bounds
+    /// what a read gives (`row_letters::seq_string_range`); `None` before the first read.
+    pub(crate) fn size(&self) -> Option<u32> {
+        self.vector.as_ref().map(|vector| vector.size)
     }
 }
 

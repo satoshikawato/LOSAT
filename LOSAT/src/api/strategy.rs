@@ -261,9 +261,7 @@ fn import_run(command: &Commands) -> Option<&crate::report::archive::read::impor
 
 /// The query range that the strategy gives (`-query_loc` of the command line's import comes from
 /// the strategy's `QueryRange`, `Start::run`): the search's range where the argv has none.
-pub(crate) fn query_range(
-    command: &Commands,
-) -> Option<crate::blastinput::seq_range::SequenceRange> {
+pub fn query_range(command: &Commands) -> Option<crate::blastinput::seq_range::SequenceRange> {
     import_run(command).and_then(|run| run.query_range)
 }
 
@@ -410,8 +408,8 @@ impl Search {
             &applied.command,
             None,
             true,
-            &applied.queries,
-            &applied.subjects,
+            &applied.queries[..],
+            &applied.subjects[..],
         )
         .map_err(|error| match import_run(&applied.command) {
             // The command line's run checks the thread count and `-query_loc` before it reads the

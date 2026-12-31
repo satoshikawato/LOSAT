@@ -1,0 +1,6 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:AAB00012.1	LN:94
+@SQ	SN:PIG:abc	LN:94
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/pig_sam_ac.asn -outfmt 17 SR 	PN:blastn
+Query_1	0	AAB00012.1	1	255	78H84M	*	0	0	*	*	AS:i:168	EV:f:2.42145e-42	NM:i:0	PI:f:100.00	BS:f:152.769
+Query_1	0	PIG:abc	1	255	78M84H	*	0	0	*	*	AS:i:156	EV:f:4.37808e-39	NM:i:0	PI:f:100.00	BS:f:141.949

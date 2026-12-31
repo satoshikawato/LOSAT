@@ -85,11 +85,12 @@
 //! times are in `[TIMING] x_mb_lookup_build`; LOSAT_X_BNPOPCNT, `x_dc_csr::XPop`).
 
 use super::x_dc_csr::{
-    assemble, prefetch, sum_cells, x_assemble_packed, x_count8, x_presence8, x_rank,
-    x_rank_counts8, x_sum_packed, Csr, XPop,
+    assemble, sum_cells, x_assemble_packed, x_count8, x_presence8, x_rank, x_rank_counts8,
+    x_sum_packed, Csr, XPop,
 };
 use super::x_mb_lookup_par::Words;
 use super::{build_unmasked_ranges, x_range_words, PvArrayType};
+use crate::utils::x_hint::prefetch;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -163,12 +164,10 @@ const MAX_LUT: usize = 11;
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_MBCSR, in the strict set: on unless it is `0`) megablast's
 /// tables of 4^12 cells are laid out as CSR too, with a packed head, when the search scans at least
 /// `X_MB12_LETTERS_PER_POSITION` subject letters per position of the word loop and one per cell. It
-/// chooses between two LOSAT layouts of the same chains and changes no value NCBI computes. Not on
-/// wasm32: `prefetch` does nothing there, and the untouched pages of the table's offsets are still
-/// linear memory.
+/// chooses between two LOSAT layouts of the same chains and changes no value NCBI computes.
 pub(super) fn x_mb12_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !cfg!(target_arch = "wasm32") && crate::utils::xswitch::on("LOSAT_X_MBCSR"))
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBCSR"))
 }
 
 /// No NCBI counterpart: LOSAT_X_MBCSR's size rule. At one thread on the workstation the CSR's build
@@ -177,7 +176,8 @@ pub(super) fn x_mb12_on() -> bool {
 /// 1.5 Gnt of plasmids, x0.74), so the two meet at about 6 letters per position. A build also costs
 /// about 40 ms whatever its positions (its cells, and the batch loop's kept table it frees: draft200's
 /// batch of 832,276 positions x an 8.7 MB database, x1.06 without this term), the gain of 12.5 M
-/// letters; the rule asks for one letter per cell, 16.8 M.
+/// letters; the rule asks for one letter per cell, 16.8 M. WebAssembly (Node) gains 5-7 % of
+/// the time at one thread just above the rule too (160 and 416 kb x 25 Mb), so it has no rule of its own.
 const X_MB12_LETTERS_PER_POSITION: u64 = 8;
 
 /// No NCBI counterpart: whether a table of `lut_word_length` is in the scope (`MIN_LUT`, `MAX_LUT`;
@@ -382,7 +382,8 @@ pub(super) fn x_serial_unpacked(
     assert!(cells.is_multiple_of(2048) && pv_array_bts >= 5);
     assert_eq!(helper_array.len(), cells >> 11);
     let ascending = words.ascending_cells;
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 2);
     let ob = offsets.as_mut_ptr();
     // SAFETY: `cells + 2` elements of the capacity, written here before anything reads them.
@@ -507,7 +508,8 @@ pub(super) fn x_serial_packed(
     // SAFETY: `blocks` blocks of 64 cells: the `cells` bytes of the counts, the `2 blocks` words of
     // `bits`.
     let present = unsafe { x_presence8(bits.as_mut_ptr(), cb, 0, blocks, pop) };
-    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
+    // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table, a fresh buffer of the
+    // keep or an empty vector.
     let mut starts = super::x_dc_csr::x_offsets_buffer(x_offsets, present + 1);
     let sb = starts.as_mut_ptr();
     // SAFETY: as above, and the ranks `0 .. present` of the capacity's `present + 1` elements.

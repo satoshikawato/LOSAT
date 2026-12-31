@@ -11,7 +11,8 @@
 //    on the request of the service worker's script (Service-Worker, and a Referer of the site or of the script), on that
 //    file alone; and If-None-Match or If-Modified-Since, with which a browser asks whether a file that it has has changed,
 //    on any file, with exactly the ETag or date that the site gave that file. It does not depend on how a leak would be
-//    written.
+//    written. Left out is what Microsoft Edge itself asks, whatever the page is: its own tunnels at the proxy (network-log.ts,
+//    BROWSERS_OWN) and the parts of its `edge:` pages in the events.
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in the texts of a page that Google's tag
 //    reads: document.title, the address, history, a link's address, text, file name, id and classes, and a form's name, id,
@@ -38,7 +39,9 @@
 // - opening the page, its tabs, and a reload of the empty page, which the site's service worker answers; "Getting started"
 //   and a whole self-test: this file.
 // - a search completed, cancelled, failed; files and options that are refused, `-remote` among them; the regions; a database
-//   made from the subject; the results' filters and every download; a reload after a run: privacy-search.spec.ts.
+//   made from the subject; the results' filters and every download; "Save settings", "Load settings" and "Edit Search"; the
+//   file of -export_search_strategy and of -import_search_strategy; a reload after a run; the
+//   sequences of a database's subjects: privacy-search.spec.ts.
 // - the tools, their downloads, a tool run that fails, `-rid` refused, and PSI-BLAST's PSSM files: privacy-tools.spec.ts.
 // - every text box and file picker of each tab and mode, and a file dropped on it; a database's files, a list of its filters,
 //   the repeats, the file of -conffile, the files of a tool's run directory: privacy-inputs.spec.ts.

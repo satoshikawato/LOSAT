@@ -10,11 +10,12 @@
 
 use std::io::Write;
 
-use super::support::{fixture_sequence, reader_records, temp_path, TempFasta};
+use super::support::{
+    fixture_sequence, reader_records, search_database_alone, temp_path, TempFasta,
+};
 use crate::api::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastp,
-    run_local_tblastn, run_local_tblastx, FormatOutput, FormatRefusal, KeptFile, OutputSink,
-    ReportOutputs,
+    run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
+    FormatOutput, FormatRefusal, KeptFile, OutputSink, ReportOutputs,
 };
 use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
@@ -309,7 +310,7 @@ fn two_outputs_naming_one_file_write_it_in_turn() {
 
 // psiblast's rounds write one file (each round's report and the round lines after the first open
 // of the file append to it; before the kept file, each `open` created the file again), and a
-// database search writes its `File` sink as a writer (`run_local_database`, here BLASTP's with
+// database search writes its `File` sink as a writer (`search_database`, here BLASTP's with
 // psiblast's arguments): the file gets the writer's bytes (the case of the rows
 // `db.ps15b.pk.mts2.*`).
 #[test]
@@ -338,11 +339,10 @@ fn psiblast_rounds_of_a_database_search_write_one_file() {
         let Commands::Psiblast(args) = cli.command else {
             unreachable!("psiblast's arguments")
         };
-        run_local_database_blastp(
-            args.into_blastp_args()?,
+        search_database_alone(
+            Commands::Blastp(args.into_blastp_args()?),
             &records,
             &QueryEnd::Input,
-            crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             outputs,
         )
     };

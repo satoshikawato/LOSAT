@@ -1,0 +1,1 @@
+- Manual: [Python (`pylosat`)](docs/manual/src/libraries/python.md#top-subjects-of-each-query) and `pylosat` docstrings state that `QueryHits.subjects()` groups consecutive HSPs per subject and round. With `phi_pattern`, a subject found for several pattern occurrences in round 1 can appear as several entries, and `QueryHits.subject()` returns only the first entry.

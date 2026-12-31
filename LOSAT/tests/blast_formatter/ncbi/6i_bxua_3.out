@@ -1,0 +1,58 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: p.fa
+           3 sequences; 370 total letters
+
+
+
+Query= XP_000001.1 protein record of the query id
+
+Length=60
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+m1 minus frame protein                                                291     2e-107
+f1 plus protein                                                       179     5e-63 
+XP_000001.1 protein record of the query id                            57.4    3e-16 
+
+
+
+XP_000001.1  21   GYVDCWWCMWMFHRKRELHYIFFEWGGKLLQFEIPKPPNI--------------------  80
+m1           1    RERQV.CRRVPSTSNWAPLSSTDNTRRISCLAQGNNTASDFANCRSQGIXLDAGGPDAND  60
+
+XP_000001.1  81   ------------------------------------------------------------  140
+m1           61   NRSSRRIXLGSXQNNXEDKRHGRRMPYRGGPYERNXGVLVFRIEVTSPTIRSGCNVAPFS  120
+
+XP_000001.1  141  ------------------------------  170
+m1           121  CETCSGACFQGAVGPQSFNEPEECCQGTAM  150
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 43043
+
+
+  Database: p.fa
+    Posted date:  Dec 23, 2026  2:37 PM
+  Number of letters in database: 370
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

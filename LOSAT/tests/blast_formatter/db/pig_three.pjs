@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pig_three",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pig_three",
+  "number-of-letters": 76,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-27T03:42:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49765,
+  "bytes-to-cache": 200,
+  "files": [
+    "pig_three.pdb",
+    "pig_three.phr",
+    "pig_three.pin",
+    "pig_three.pog",
+    "pig_three.pos",
+    "pig_three.pot",
+    "pig_three.psq",
+    "pig_three.ptf",
+    "pig_three.pto"
+  ]
+}

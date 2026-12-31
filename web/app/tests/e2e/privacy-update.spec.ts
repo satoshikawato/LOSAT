@@ -16,7 +16,7 @@ import { navigate, reload } from './support/navigate';
 import type { Problem } from './support/network-log';
 import { KEEP_MS, notice, offered, offlineReady, opened, releaseOf, update, workers } from './support/offline';
 import { downloaded, jobTitle, MARKER, nucleotides, record, test as base } from './support/privacy';
-import { openProfile } from './support/profile';
+import { openProfile, removeProfile } from './support/profile';
 import { chooseRun, described, openFiles, paste, program, showOutput, submit, waitStatus } from './support/search';
 import { buildNextRelease, releaseIn } from './support/site';
 import { standInWakeLock, withStepTime } from './support/test';
@@ -60,7 +60,7 @@ const test = base.extend<{ leaky: string }, { next: string }>({
     await net.watch(context, false);
     await use(context);
     await context.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeProfile(dir);
   },
 });
 test.use({ serviceWorkers: 'allow' });
@@ -152,6 +152,14 @@ test('without a network: LOSAT opens from what this browser keeps, searches, and
   const tab = await context.newPage();
   await keep(tab);
   await search(tab, 1);
+  expect(net.take()).toEqual([]);
+
+  // The Download of the hit sequences, whose code loads at its first press.
+  await tab.getByTestId('subject-mark-all').check();
+  for (const item of ['complete', 'aligned', 'flanking']) {
+    await tab.getByTestId('subject-download').click();
+    expect(await downloaded(tab, tab.getByTestId(`subject-download-${item}`))).toContain(`>${MARKER.word}_s1`);
+  }
   expect(net.take()).toEqual([]);
 
   // Each format of the Outputs, the input file that LOSAT made, and each item of "Download All".

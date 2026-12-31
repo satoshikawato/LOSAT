@@ -1106,3 +1106,45 @@ fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_writ
         );
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:399-407
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
+// A request Bioseq whose definition lines NCBI's reader throws on has the names of each
+// document's `catch`, of the `Hit`'s Seq-align id (not of the Bioseq's ids); a set that LOSAT
+// refuses stays refused.
+#[test]
+fn request_deflines_throw_has_the_catch_names_of_the_seq_align_id() {
+    use super::subjects::SubjectNames;
+    use crate::seqid::model::ObjectId;
+    use crate::seqid::ParsedSeqId;
+    use crate::writedb::deflines::RequestDeflinesError;
+
+    let ids = [ParsedSeqId::Local(ObjectId::Str(b"s1".to_vec()))];
+    let (names, stopped) = SubjectNames::of_bioseq_deflines(
+        Err(RequestDeflinesError::Throws),
+        &ids,
+        b"lcl|Subject_1".to_vec(),
+        &[],
+    )
+    .expect("the catch's names");
+    assert!(!stopped);
+    assert_eq!(names.id, b"lcl|Subject_1");
+    assert_eq!(names.title, b"Unknown");
+    assert_eq!(names.accession, b"Unknown");
+    assert!(names.defline_thrown && !names.unloaded && names.lookup_throws.is_none());
+    assert_eq!(names.descriptions.len(), 1);
+    let only = &names.descriptions[0];
+    assert_eq!(only.id, b"lcl|Subject_1");
+    assert!(only.title.is_none() && only.accession.is_empty() && only.taxid == 0);
+
+    let refused = SubjectNames::of_bioseq_deflines(
+        Err(RequestDeflinesError::Refused("whose lines are refused")),
+        &ids,
+        Vec::new(),
+        &[],
+    );
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("a subject Bioseq whose lines are refused")
+    );
+}

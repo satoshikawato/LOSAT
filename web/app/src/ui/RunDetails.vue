@@ -13,13 +13,14 @@ import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
-import { programById } from '../domain/programs';
-import { runInputRecords } from '../domain/run';
+import { inputSize, runInputRecords } from '../domain/run';
+import { rangeText } from './strategy-input';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
 import { NO_WARNINGS, sentenceParts, warningsPlaceParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
+import { runProgramText } from './run-phase';
 import { vScrollFocus } from './scroll-focus';
 
 const props = defineProps<{ run: RunView; loaded: LoadedRun }>();
@@ -97,7 +98,7 @@ const inputs = computed(() => {
   return roles.map(({ key, label }) => {
     const input = snapshot.value[key];
     const records = runInputRecords(props.run, key);
-    const readDiff = readDifferenceText(input.records, record.value.readRecords?.[key], input.from?.length ?? 1);
+    const readDiff = readDifferenceText(input.records, record.value.readRecords?.[key], input.from?.length ?? 1, snapshot.value.strategy === undefined ? undefined : runProgramText(props.run));
     return { key, role: label, input, records, readDiff };
   });
 });
@@ -112,12 +113,16 @@ const inputs = computed(() => {
       <!-- A printed run is a command, not a search (line WQA's D20, 2026-11-23). -->
       <h3>{{ searched ? 'Search' : 'Command' }}</h3>
       <dl class="details-list" data-testid="run-snapshot">
+        <template v-if="run.opened">
+          <dt>Opened from</dt>
+          <dd data-testid="run-opened">{{ run.opened.name }}, saved {{ time(run.opened.savedAt) }}</dd>
+        </template>
         <dt>Run</dt>
         <dd>
           {{ snapshot.number }}<template v-if="snapshot.group">, group run {{ snapshot.group.position }} of {{ snapshot.group.size }}</template>
         </dd>
         <dt>Mode</dt>
-        <dd>{{ programById(snapshot.program).label }}</dd>
+        <dd><span data-testid="run-program">{{ runProgramText(run) }}</span></dd>
         <dt>Arguments</dt>
         <dd><code data-testid="run-argv"><CommandText :words="userArgv(snapshot)" :takes-value="takesValue" /></code></dd>
         <template v-if="searched && snapshot.queryFile">
@@ -130,8 +135,8 @@ const inputs = computed(() => {
         <template v-for="{ key, role, input, records, readDiff } in searched ? inputs : []" :key="key">
           <dt>{{ role }}</dt>
           <dd :data-testid="`run-input-${key}`">
-            {{ input.name }}: {{ formatCount(records.length) }} {{ records.length === 1 ? 'record' : 'records' }},
-            {{ formatBytes(input.bytes.length) }}
+            {{ input.name }}: {{ formatCount(records.count) }} {{ records.count === 1 ? 'record' : 'records' }},
+            {{ formatBytes(inputSize(input)) }}{{ key === 'query' ? rangeText(snapshot.supplied?.queryRange, records.count) : '' }}
             <!-- The file of the command is not the user's as given: what it is made of, and which records it leaves out (line WQA's D22, 2026-11-23). -->
             <template v-if="worthSaying(input.from)"><br /><span :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span></template>
             <!-- Reading an assembled input as one file differed from the per-file tables (line WQA's D17). -->
@@ -146,7 +151,8 @@ const inputs = computed(() => {
               v-if="snapshot.database.taxdb || snapshot.database.sqlite"
             >,
               {{ [snapshot.database.taxdb ? 'taxdb' : '', snapshot.database.sqlite ? 'taxonomy4blast.sqlite3' : ''].filter(Boolean).join(' + ') }}</template
-            ><template v-if="snapshot.database.madeBy !== undefined">, made by run {{ snapshot.database.madeBy }}</template>)
+            ><template v-if="snapshot.database.madeBy !== undefined">, made by run {{ snapshot.database.madeBy }}</template
+            ><template v-if="snapshot.database.notHeld">, not in the session file</template>)
             <template v-if="snapshot.database.filterFiles && snapshot.database.filterFiles.length > 0">
               <br />
               <span class="muted small" data-testid="run-database-filters">
@@ -163,6 +169,7 @@ const inputs = computed(() => {
             {{ snapshot.filteringDb.fileCount === 1 ? 'file' : 'files' }}, {{ formatBytes(snapshot.filteringDb.totalBytes) }}<template
               v-if="snapshot.filteringDb.madeBy !== undefined"
             >, made by run {{ snapshot.filteringDb.madeBy }}</template
+            ><template v-if="snapshot.filteringDb.notHeld">, not in the session file</template
             >)
           </dd>
         </template>
@@ -171,6 +178,13 @@ const inputs = computed(() => {
           <dt>-conffile</dt>
           <dd>
             <span data-testid="run-conffile">{{ snapshot.conffile.name }}: {{ snapshot.conffile.fileName }}, {{ formatBytes(snapshot.conffile.size) }}</span>
+          </dd>
+        </template>
+        <template v-if="snapshot.strategy">
+          <!-- The search strategy file of -import_search_strategy, in the same way: the search's options are the file's. -->
+          <dt>-import_search_strategy</dt>
+          <dd>
+            <span data-testid="run-strategy">{{ snapshot.strategy.name }}: {{ snapshot.strategy.fileName }}, {{ formatBytes(snapshot.strategy.size) }}</span>
           </dd>
         </template>
         <template v-if="snapshot.dryRun">
@@ -217,7 +231,7 @@ const inputs = computed(() => {
               {{ record.windowMasker.origin.taxid }}: {{ countsFile }} from {{ countsHost }}<template v-if="countsDate"> ({{ countsDate }})</template>,
             </template>
             <template v-else-if="record.windowMasker.origin?.kind === 'made'">
-              {{ record.windowMasker.origin.taxid }}: {{ countsFile }} made in this browser by run {{ record.windowMasker.origin.made.run }} ({{ countsDate }}),
+              {{ record.windowMasker.origin.taxid }}: {{ countsFile }} made in {{ run.opened ? 'the browser that ran the search' : 'this browser' }} by run {{ record.windowMasker.origin.made.run }} ({{ countsDate }}),
             </template>
             <template v-else>{{ record.windowMasker.name }},</template>
             {{ formatBytes(record.windowMasker.size) }}

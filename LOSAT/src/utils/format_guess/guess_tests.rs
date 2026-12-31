@@ -148,7 +148,7 @@ fn stats_line_by_line(data: &[u8]) -> Stats {
 #[test]
 fn the_counts_and_splits_are_ncbis() {
     for seed in 0..200 {
-        let data = mixed_bytes(seed, (seed as usize * 37) % 400);
+        let data = mixed_bytes(seed, (seed as usize * 37) % 1400);
         let (want, got) = (stats_line_by_line(&data), stats_of(&data));
         assert_eq!(
             (

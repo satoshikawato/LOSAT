@@ -175,6 +175,10 @@ pub(crate) struct ErrorAfterBatchReports {
     /// reports, `run_call`; line RG item X7-1r), written after the posts of `title_reads`;
     /// empty elsewhere.
     pub(crate) prefetch_posts: crate::report::diag_log::Posts,
+    /// deltablast's walk of `-db` that the failing call made before it failed, where it makes the
+    /// report that a domain section formatted before the failure made
+    /// (`blastp::MadeFirstWalk`, `with_made_first_walk`); `None` elsewhere.
+    pub(crate) made_first_walk: Option<crate::algorithm::blastp::MadeFirstWalk>,
 }
 
 impl ErrorAfterBatchReports {
@@ -187,6 +191,7 @@ impl ErrorAfterBatchReports {
             utf8: None,
             title_reads: Vec::new(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         }
     }
 
@@ -199,12 +204,26 @@ impl ErrorAfterBatchReports {
             utf8: None,
             title_reads: Vec::new(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         }
+    }
+
+    /// The failure of a search call whose first query is the run's query `start` (BLASTP's block
+    /// search, `blastp::blast_engine::x_search_block_again`), in the run's numbering: the first
+    /// query of the failing batch (`query`) and that of the batch of its UTF8String read (`utf8`),
+    /// so that a step of the run asks both against the run's queries.
+    #[cold]
+    pub(crate) fn in_run_from(mut self, start: usize) -> Self {
+        self.query = self.query.map(|query| start + query);
+        if let Some(read) = self.utf8.as_mut() {
+            read.query += start;
+        }
+        self
     }
 
     /// `error` of a batch whose Seq-aligns NCBI makes from the reads `reads` (as
     /// `common::database::batch_title_posts` takes them: the ordinal ids of the subjects of its
-    /// final hit lists that get a Seq-align, query by query in the order of each list), where it
+    /// final hit lists, query by query in the order of each list), where it
     /// is an `ErrorAfterBatchReports` of the read of one of them (`title_reads`): with the reads
     /// before the first of that one, which NCBI made before it failed.
     pub(crate) fn after_seq_aligns(
@@ -300,6 +319,26 @@ impl ErrorAfterBatchReports {
                 {
                     failure.prefetch_posts = posts.remove(at).1;
                 }
+                anyhow::Error::new(failure)
+            }
+            Err(error) => error,
+        }
+    }
+
+    /// `error` with deltablast's walk `walk` of `-db` that its call made before it failed
+    /// (`made_first_walk`), where it is an `ErrorAfterBatchReports` and the call made one.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn with_made_first_walk(
+        error: anyhow::Error,
+        walk: Option<crate::algorithm::blastp::MadeFirstWalk>,
+    ) -> anyhow::Error {
+        let Some(walk) = walk else {
+            return error;
+        };
+        match error.downcast::<ErrorAfterBatchReports>() {
+            Ok(mut failure) => {
+                failure.made_first_walk = Some(walk);
                 anyhow::Error::new(failure)
             }
             Err(error) => error,

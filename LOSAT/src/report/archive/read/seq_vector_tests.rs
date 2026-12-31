@@ -213,6 +213,34 @@ fn a_length_of_k_invalid_seq_pos_throws_where_the_read_resolves_it() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+/// The protein letters of a Bioseq of the molecule `other` (psiblast's PSSM query, rows
+/// `psother_*`) are read in IUPACna, which no protein coding converts to; nucleotide letters under
+/// that molecule read.
+#[test]
+fn a_bioseq_of_the_molecule_other_is_read_as_nucleotides() {
+    for (data, coding) in [("iupacaa \"ACDE\"", 2), ("ncbistdaa '01020304'H", 10)] {
+        assert_eq!(
+            outcome(
+                &format!("repr raw, mol other, length 4, seq-data {data}"),
+                true,
+                0,
+                3
+            ),
+            format!("Incompatible sequence codings: {coding} -> 1")
+        );
+    }
+    assert_eq!(
+        outcome(
+            "repr raw, mol other, length 4, seq-data iupacna \"ACGT\"",
+            true,
+            0,
+            3
+        ),
+        "ok"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
 /// Every read of a letter throws (`SeqMap::reads_no_letter`) where each segment with letters is
 /// a Seq-data that the vector does not convert to its coding: the protein letters of a Bioseq of
 /// the molecule `other` (psiblast's PSSM query, rows `psother_*`), read in IUPACna (`Incompatible
@@ -244,4 +272,45 @@ fn a_bioseq_reads_no_letter_where_every_segment_has_an_incompatible_coding() {
         assert!(!reads_no_letter(reads), "{reads}");
     }
     assert!(!reads_no_letter(&raw(8, 8)));
+}
+
+/// Every coding of a Seq-data has its `CSeq_data::E_Choice` number, the one NCBI's messages print,
+/// and only a nucleotide Bioseq's IUPACna data (in any of its segments) or a protein's letters can
+/// be the gap character.
+#[test]
+fn a_coding_is_its_e_choice_number_and_only_iupacna_or_a_protein_has_gap_letters() {
+    for (data, number) in [
+        ("iupacna \"ACGT\"", 1),
+        ("iupacaa \"ACDE\"", 2),
+        ("ncbi2na '1B'H", 3),
+        ("ncbi4na '1248'H", 4),
+        ("ncbi8na '01020408'H", 5),
+        ("ncbipna '0000000000'H", 6),
+        ("ncbi8aa '01030405'H", 7),
+        ("ncbieaa \"ACDE\"", 8),
+        ("ncbipaa '00'H", 9),
+        ("ncbistdaa '01030405'H", 10),
+    ] {
+        let raw = format!("length 4, seq-data {data}");
+        with_map(&format!("repr raw, mol na, {raw}"), |map| {
+            let Piece::Data(data, _) = map.pieces[0] else {
+                panic!("a Seq-data")
+            };
+            assert_eq!(coding(data), number, "{raw}");
+            assert_eq!(map.gap_letters(), number == 1, "{raw}");
+        });
+        with_map(&format!("repr raw, mol aa, {raw}"), |map| {
+            assert!(map.gap_letters(), "{raw}")
+        });
+    }
+    let two = |second: &str| {
+        format!(
+            "repr delta, mol na, length 8, ext delta {{ literal {{ length 4, seq-data ncbi2na '1B'H }}, \
+             literal {{ length 4{second} }} }}"
+        )
+    };
+    with_map(&two(", seq-data iupacna \"AC-T\""), |map| {
+        assert!(map.gap_letters())
+    });
+    with_map(&two(""), |map| assert!(!map.gap_letters()));
 }

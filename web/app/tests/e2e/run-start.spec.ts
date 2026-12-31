@@ -3,7 +3,7 @@
 // Additional options work as on the command line. The file of -logfile comes with the run, in the
 // Outputs of a completed run, in "Download All" and under the status of a failed run (TBLASTX writes
 // NCBI's error into it); the form asks for the file that -conffile names and the run reads it under
-// that name; a dry run says that it searched nothing. With LOSAT_WEB_NATIVE, the downloaded file of
+// that name, and the file of -import_search_strategy likewise; a dry run says that it searched nothing. With LOSAT_WEB_NATIVE, the downloaded file of
 // -logfile and the outputs of the -conffile run are the bytes of the native CLI of the same commit.
 // The FakeEngine does not imitate the start (its validate refuses the three words), so the tests run
 // in the engine build (LOSAT_WEB_REACTORS). With LOSAT_WEB_SCREENS=<directory>, the states are saved
@@ -12,11 +12,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
+import { axeViolations } from './support/axe';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { chooseRun, openFiles, openParameters, openSearch, paste, pickRun, program, storedOutputs, submit, waitStatus } from './support/search';
+import { chooseRun, openFiles, openParameters, openSearch, paste, pickRun, program, result, runInputNames, showDotPlot, storedOutputs, submit, waitStatus } from './support/search';
 
 const SCREENS = process.env['LOSAT_WEB_SCREENS'] || undefined;
 
@@ -31,6 +32,23 @@ async function shoot(target: Locator | Page, name: string, browserName: string):
   if (SCREENS === undefined) return;
   mkdirSync(join(SCREENS, browserName), { recursive: true });
   await target.screenshot({ path: join(SCREENS, browserName, `${name}.png`) });
+}
+
+/**
+ * `target` at 1280 and 390 px: the page is no wider than the window and axe finds nothing; a picture of each width. The results
+ * draw only what is near the view, so their pictures take a window of their `height`, once `drawn` settles.
+ */
+async function look(page: Page, target: Locator, name: string, browserName: string, height = 900, drawn: () => Promise<void> = async () => undefined): Promise<void> {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height });
+    // The results' canvases take the new width with the first frame after the change, which a busy machine draws late: until then
+    // the page is as wide as they were, and `drawn` would find them settled at their old size.
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width} px`).toBeLessThanOrEqual(0);
+    await drawn();
+    expect(await axeViolations(page, ['main']), `axe: ${name} at ${width} px`).toEqual([]);
+    await shoot(target, `${name}-${width}`, browserName);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
 }
 
 /** Pseudo-random nucleotides (a linear congruential generator): the same letters in every run. */
@@ -592,6 +610,172 @@ test('the file that -conffile names is chosen in the form and read under that na
   await expect(validation).toHaveText('Critical: (106.23) Registry file "" not found, aborting.');
   await expect(row).toHaveCount(0);
 });
+
+// -import_search_strategy: chosen in the form as the file of -conffile is, and read under the argv's name. The file gives the
+// search its program and its options; the query and the subject are the form's, and the warnings say what was not used.
+const STRATEGIES = join(REPOSITORY, 'LOSAT/tests/fixtures/strategy/import/ss');
+
+/** The files of a database of LOSAT/tests/db_search/multidb and its name: what -db searches in place of a -subject. */
+interface DatabaseFiles {
+  readonly db: string;
+  readonly files: ReadonlyArray<{ readonly name: string; readonly mimeType: string; readonly buffer: Buffer }>;
+}
+
+/** Outfmt 0, 6 and 7 of run `run` and its warnings are the native CLI's for `words` (program first), read in one directory with `strategy` as saved.ss. */
+async function sameAsNative(page: Page, run: number, words: readonly string[], query: string, subject: string | DatabaseFiles, strategy: Buffer): Promise<void> {
+  if (NATIVE === undefined) {
+    test.info().annotations.push({ type: 'skip', description: `The bytes of the outputs: ${NO_NATIVE_REASON}` });
+    return;
+  }
+  const { outputs, warnings } = await storedOutputs(page, run);
+  const names = await runInputNames(page, run);
+  const directory = nativeDirectory(query, typeof subject === 'string' ? subject : '');
+  writeFileSync(join(directory, names.query), query);
+  if (typeof subject === 'string') writeFileSync(join(directory, names.subject), subject);
+  else for (const { name, buffer } of subject.files) writeFileSync(join(directory, name), buffer);
+  const searched = typeof subject === 'string' ? ['-subject', names.subject] : ['-db', subject.db];
+  writeFileSync(join(directory, 'saved.ss'), strategy);
+  for (const format of [0, 6, 7] as const) {
+    const cli = spawnSync(NATIVE, [words[0]!, '-query', names.query, ...searched, ...words.slice(1), '-outfmt', String(format), '-num_threads', '1'], { cwd: directory });
+    expect(cli.status, String(cli.stderr)).toBe(0);
+    expect(outputs[format].toString(), `outfmt ${format}`).toBe(cli.stdout.toString());
+    // The warnings name each option of the command, -outfmt and -num_threads among them; the run gives the ones of the form's command.
+    for (const line of warnings.split('\n').filter(Boolean)) expect(String(cli.stderr), `outfmt ${format}`).toContain(line);
+  }
+}
+
+test('the file that -import_search_strategy names is chosen in the form and the search takes its options', async ({ page, browserName }) => {
+  const validation = page.getByTestId('argv-validation');
+  const row = page.getByTestId('param-strategy');
+  const strategy = readFileSync(join(STRATEGIES, 'blastn.evalue.ss'));
+  await program(page, 'blastn');
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
+  await openParameters(page);
+  await expect(row).toHaveCount(0);
+  await page.getByTestId('param-extra').fill('-import_search_strategy saved.ss');
+  await expect(page.getByTestId('param-strategy-argv')).toHaveText('saved.ss');
+  await expect(page.getByTestId('param-strategy-missing')).toHaveText('Choose the file that the search reads as saved.ss.');
+  await expect(page.getByTestId('param-strategy-note')).toHaveCount(0);
+  await expect(validation).toHaveAttribute('data-state', 'invalid');
+  await expect(validation).toContainText('Argument "import_search_strategy". File is not accessible:  `saved.ss\'');
+  await look(page, page.getByTestId('parameter-form'), '09-strategy-missing', browserName);
+
+  // A file that is no search strategy: the CLI's error.
+  await page.getByTestId('param-strategy-file').setInputFiles({ name: 'broken.ss', mimeType: 'text/plain', buffer: Buffer.from('not a strategy') });
+  await expect(page.getByTestId('param-strategy-name')).toHaveText('broken.ss (14 bytes)');
+  await expect(validation).toHaveAttribute('data-state', 'invalid');
+
+  // A strategy file of any name is read as saved.ss.
+  await page.getByTestId('param-strategy-file').setInputFiles({ name: 'my search.ss', mimeType: 'text/plain', buffer: strategy });
+  await expect(page.getByTestId('param-strategy-name')).toContainText('my search.ss (');
+  await expect(page.getByTestId('param-strategy-note')).toBeVisible();
+  await expect(validation).toHaveAttribute('data-state', 'ok');
+  await look(page, page.getByTestId('parameter-form'), '10-strategy-chosen', browserName);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await expect(page.getByTestId('results-program')).toHaveText('BLASTN (search strategy my search.ss)');
+  await expect(page.getByTestId('run-1-option')).toContainText('BLASTN (search strategy my search.ss)');
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+  await expect(page.getByTestId('detail-section')).toContainText('Identities = 245/247 (99%)');
+  await showDotPlot(page);
+  await expect(page.getByTestId('dotplot-canvas')).toHaveAttribute('data-segments', '1');
+  await look(page, page.getByTestId('results-panel'), '11-strategy-results', browserName, 3600, async () => {
+    for (const id of ['graphic-canvas', 'dotplot-canvas']) {
+      await expect.poll(() => page.getByTestId(id).evaluate((c: HTMLCanvasElement) => Math.abs(c.width - c.clientWidth * devicePixelRatio)), id).toBeLessThanOrEqual(1);
+    }
+  });
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-program')).toHaveText('BLASTN (search strategy my search.ss)');
+  await expect(page.getByTestId('run-strategy')).toContainText('saved.ss: my search.ss, ');
+  const warnings = page.getByTestId('run-diagnostics');
+  await expect(warnings).toContainText('Overriding query in saved strategy');
+  await expect(warnings).toContainText('Overriding database/subject in saved strategy');
+  await expect(warnings).toContainText('cannot be overridden when using a search strategy');
+  await sameAsNative(page, 1, ['blastn', '-import_search_strategy', 'saved.ss'], QUERY, SUBJECT, strategy);
+
+  // Removed, the file is asked for again; without the option the row goes.
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('param-strategy-remove').click();
+  await expect(page.getByTestId('param-strategy-missing')).toBeVisible();
+  await expect(validation).toHaveAttribute('data-state', 'invalid');
+  await page.getByTestId('param-extra').fill('');
+  await expect(row).toHaveCount(0);
+  await expect(validation).toHaveAttribute('data-state', 'ok');
+});
+
+// With -db the search reads the database of the form, not the one that the file names (tests/db_search/arch_sprot), with the file's
+// options: BLOSUM45 gives a second HSP that the form's BLOSUM62 does not.
+test('a search strategy searches the database of the form with the options of its file', async ({ page, browserName }) => {
+  const query = '>q1 first query\nLSCSNIGNSPWFGYNKCLVRRYRLLSVAVRWLTQRTLYGWIVTRAERKGYWQGEEVVMQQ\n';
+  const strategy = readFileSync(join(STRATEGIES, 'blastp.matrix.ss'));
+  const database: DatabaseFiles = {
+    db: 'cpXg',
+    files: ['phr', 'pin', 'psq', 'pdb', 'pog', 'pos', 'pot', 'ptf', 'pto'].map((extension) => ({
+      name: `cpXg.${extension}`,
+      mimeType: 'application/octet-stream',
+      buffer: readFileSync(join(REPOSITORY, 'LOSAT/tests/db_search/multidb', `cpXg.${extension}`)),
+    })),
+  };
+  await program(page, 'blastp');
+  await paste(page, 'query', query);
+  await page.getByTestId('subject-source-database').check();
+  await page.getByTestId('subject-db-files-input').setInputFiles(database.files);
+  await expect(page.getByTestId('subject-db-selected')).toContainText('cpXg');
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-import_search_strategy saved.ss');
+  await page.getByTestId('param-strategy-file').setInputFiles({ name: 'my search.ss', mimeType: 'text/plain', buffer: strategy });
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await expect(page.getByTestId('results-program')).toHaveText('BLASTP (search strategy my search.ss)');
+  const output = (await result(page, 1, 0)).output;
+  expect(output).toContain('Database: cpXg');
+  expect(output).toContain('Matrix: BLOSUM45');
+  expect((await result(page, 1, 6)).output.trimEnd().split('\n')).toHaveLength(2);
+  await chooseRun(page, 1);
+  await look(page, page.getByTestId('results-panel'), '13-strategy-database', browserName, 3600);
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-database')).toContainText('cpXg');
+  await expect(page.getByTestId('run-strategy')).toContainText('saved.ss: my search.ss, ');
+  await expect(page.getByTestId('run-diagnostics')).toContainText('Overriding database/subject in saved strategy');
+  await sameAsNative(page, 1, ['blastp', '-import_search_strategy', 'saved.ss'], query, database, strategy);
+});
+
+// The file's program searches, not the form's: the results name it, and count the sequences as it reads them.
+const CODING =
+  'ATGTTTCCTTGTGATGTTGAAAATTGGTGTACTCATTGTGATCAACAAGATATTGATGTTCAATGTTGGGAAATTTGGTGTTGGTGGCCTTGTATTTGTGTTTTTCTGCAATTTGTTGAATGGCTGGTTGGTGAATGGTGGCATAATGAAGTTGATTGGTGTTATCATTCTGTTCAAATG';
+const CODED = 'MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM';
+for (const { form, searched, file, subject, length } of [
+  { form: 'blastx', searched: 'TBLASTX', file: 'tblastx.sub.ss', subject: `>n1\n${CODING}\n`, length: '180 nt' },
+  { form: 'tblastx', searched: 'BLASTX', file: 'blastx.sub.ss', subject: `>p1\n${CODED}\n`, length: '60 aa' },
+]) {
+  test(`a ${form.toUpperCase()} search with a search strategy of ${searched} shows the results of ${searched}`, async ({ page, browserName }) => {
+    const query = `>q1\n${CODING}\n`;
+    const strategy = readFileSync(join(STRATEGIES, file));
+    await program(page, form);
+    await paste(page, 'query', query);
+    await paste(page, 'subject', subject);
+    await openParameters(page);
+    await page.getByTestId('param-extra').fill('-import_search_strategy saved.ss');
+    await page.getByTestId('param-strategy-file').setInputFiles({ name: 'other.ss', mimeType: 'text/plain', buffer: strategy });
+    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    await expect(page.getByTestId('results-program')).toHaveText(`${searched} (search strategy other.ss)`);
+    // The form reads the subject as the program of the file does.
+    await expect(page.getByTestId('results-subject-read-diff')).toHaveCount(0);
+    await expect(page.getByTestId('results-subject-length')).toHaveText(length);
+    await shoot(page, `12-strategy-${form}-${searched.toLowerCase()}`, browserName);
+    await page.getByTestId('results-view-details').click();
+    await expect(page.getByTestId('run-program')).toHaveText(`${searched} (search strategy other.ss)`);
+    await expect(page.getByTestId('run-diagnostics')).toContainText('in saved strategy');
+    await sameAsNative(page, 1, [form, '-import_search_strategy', 'saved.ss'], query, subject, strategy);
+  });
+}
 
 // -dryrun: the run reads the arguments and the settings and searches nothing (NCBI BLAST+ 2.17.0); the
 // results say so in place of "no hits", and a -logfile file of the run is made, empty.

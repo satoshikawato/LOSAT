@@ -820,7 +820,8 @@ What runs per target:
   everything else as on wasm32.
 - Any other target: no vector X-drop DP is compiled (the scalar port runs), the codons of packed subjects come eight at a
   time from one word, the Newton lanes stay four wide, and the scan on presence bytes runs its plain loops, for sparse
-  tables only (big-endian aarch64 too); otherwise as on aarch64.
+  tables only (big-endian aarch64 too); there is no cache hint, and the megablast lookup fill runs in batches as on
+  wasm32 (neither holds for big-endian aarch64, which has both as aarch64 does); otherwise as on aarch64.
 - One thread (`-num_threads 1`, a build without the `parallel` feature, wasm32 without
   `wasm-threads`): the scheduling switches (`AHEAD`, `GREEDYSPEC`, `PAIRPAR` for
   blastn/megablast, `BXPAR`,
@@ -4752,8 +4753,11 @@ Scheduling (each value computed by one thread with the original function; order 
   (`limit_lookup`, which the command line does not offer). wasm32 has no prefetch instruction, so there the queue is a
   batch (since 2026-10-24, perf/mb-fill-wasm): 64 words are collected, their cells read in one loop (the cache misses
   overlap), then the words applied in order, as the queued loop's `Batch` queue does; aarch64 took that batch from
-  2026-12-29 on and takes the prefetch since perf/spd-arm-hints. R10 (line R, megablast Sakai x MG1655 at one thread): the queued loop spent 0.190 s, about 87
-  instructions and 42 cycles a word, on 10.9 M words (NCBI 45.5 cycles); the loop shape of R10's probe (a closure and a
+  2026-12-29 on and takes the prefetch since perf/spd-arm-hints (Linux arm64, one core, wall against dev 0c0bd23bd4 with
+  every hint of that change, the same reports: megablast of Sakai x EDL933 x0.87-0.89 on Neoverse N2, x0.87 on V3;
+  dc-megablast x0.79-0.85 and x0.80; blastn x0.72-0.75 and x0.89).
+  R10 (line R, megablast Sakai x MG1655 at one thread): the queued loop spent 0.190 s, about 87 instructions
+  and 42 cycles a word, on 10.9 M words (NCBI 45.5 cycles); the loop shape of R10's probe (a closure and a
   queue 32 deep) gained 11 ms, and a branch-free update of the presence bit and helper counter lost here as in R10
   (megablast of the cDNAs below x1.004: about 21 more instructions a word for few saved misses).
   Measured 2026-10-23 on the workstation (node 1, one pinned core, HT sibling idle, warmed 3 s; 5 rounds, the arm order
@@ -5333,7 +5337,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_PAIRPARDISC` and of its diagonal-array stage, and the reference scan (one thread with `LOSAT_X_BNDCONE=0`, `-db` with
   subjects searched by several threads, and the cases outside those stages) put the words through a FIFO
   of 32 words that prefetches each word's `offsets` element on entry and the first and last cache line of
-  its run 16 words later (x86_64 and aarch64; elsewhere the FIFO only delays the words); the words, pairs and their
+  its run 16 words later (x86_64 and aarch64; on wasm32 loads bring them in, 8 words together; elsewhere the FIFO only
+  delays the words); the words, pairs and their
   order are the chain walk's. The masked-word test of `s_TypeOfWord` (`contains_hit`) searches the run.
   The `[TIMING] disc_lookup_build` interval includes the CSR builds (in `loop` or `pool_fill` of
   `disc_lookup_split`; its phase times count the chain fills only), and `[TIMING] disc_lookup_csr:
@@ -6773,6 +6778,10 @@ Scheduling (each value computed by one thread with the original function; order 
     8; Sakai's first 0.6 Mb x MG1655's first 2.0 Mb at 8 threads x0.981 (2.77 -> 2.71 s); Sakai x
     MG1655 at 8 threads (4 rounds, other sessions raised the load to 3-17 during the runs) 142.0 ->
     143.2 s, within the spread of the rounds (129-200 / 137-151 s; CPU time 968 -> 921 s).
+  - Linux arm64 runners (2026-12-31, one core, 5 or 6 rounds, wall against dev 0c0bd23bd4, which gave no hint there):
+    AP027131 x AP027133 x0.85-0.88 on Neoverse N2 and x0.99-1.00 on V3, AP027131 (code 4) x EDL933 x0.83-0.85 and x1.00.
+    32 entries ahead took x0.81-0.85 and x0.79-0.82 on N2, but x1.01-1.02 and x1.02 on V3; 64 was no faster on N2 and slower
+    on V3: the distance stays 16.
   - Again after `LOSAT_X_TBXSCANBF` joined the default set (origin/dev 9e05b829 with this change,
     built-in 1,536 KiB, workstation, `=0` against the default): AP027131 x AP027133 (1.65 MiB, now
     above the built-in) x0.968 at one thread (11.30 -> 10.94 s) and x0.978 at 8; Sakai x MG1655 at 8
@@ -8555,6 +8564,9 @@ Scheduling (each value computed by one thread with the original function; order 
   the span that lost and the first that gained. An 8 x i32 AVX2 lane kernel for the batch (the
   walks of 8 extensions side by side) was built and measured, and lost to this scalar resolution on
   every case (branch `exp/a5-lanes-kernel`; v4-A DESIGN_A5 §4.2).
+  Linux arm64 runners (2026-12-31, one core, wall against dev 0c0bd23bd4, with the hint of `LOSAT_X_TBXPREFETCH`; in
+  brackets the same with this switch at `0`): 0.9 Mb of Sakai x AP027133 x0.74-0.76 (x0.81-0.82) on Neoverse N2 and
+  x0.93-0.94 (x0.98) on V3; 3.6 Mb of Sakai x 40 kb of AP027133 x0.83-0.85 (x0.89-0.93) on N2.
 - `LOSAT_X_TBXQSLICE=1` (TBLASTX, speed; a value switch, in the strict set from the pull request that
   added it, 2026-10-19; x86-64 only; `=0` turns it off) the unit scan of the unit path
   (`tblastx/x_tbx_qslice.rs`, rule and exactness argument in its header) cuts a long query group into

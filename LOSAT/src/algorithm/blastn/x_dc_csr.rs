@@ -1159,7 +1159,7 @@ pub(crate) const RING: usize = 32;
 /// No NCBI counterpart (scheduling only): the words of a scan's FIFO get their lines brought in
 /// in groups of this many (module comment). Where `x_ahead` is a prefetch, which does
 /// not hold the core, each word as it enters (one word per group; 8 per group cost dc-megablast
-/// 1.4 % more cycles there); where it is a load (wasm32), 8 words together, so their misses are
+/// 1.4 % more cycles on x86_64); where it is a load (wasm32), 8 words together, so their misses are
 /// waited for at once.
 pub(crate) const GROUP: usize = if cfg!(target_arch = "wasm32") { 8 } else { 1 };
 

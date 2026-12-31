@@ -45,8 +45,8 @@
 //! queued loop's order and depth; the gain is the loop over a run and the checks made once. There,
 //! applying each word at once, or batching only the first `X_DELAY` words of a run, was faster on
 //! long runs on a server core but slower than the batch on a client CPU (short runs, long runs).
-//! On aarch64 (Neoverse-N2, one core) megablast of E. coli Sakai x EDL933 with the batch took x0.93
-//! of the cycles of the queued loop.
+//! On aarch64 (Neoverse N2 and V3, one core) megablast of E. coli Sakai x EDL933 with the hints (this
+//! one and the scan's) took x0.84 to x0.86 of the cycles it took with the batch.
 //!
 //! The variable is read once. `LOSAT_X_MBFILL` (a switch of the strict set,
 //! `utils/xswitch.rs`: on unless it is `0`) runs this module.

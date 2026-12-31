@@ -14,7 +14,10 @@
 //! against 150,000 of PemoMJNVA) has unit tables of about 0.4 MiB, below the built-in, so `=2`
 //! puts the hint on every unit and the default leaves it off: the tests compare `=2` with `=0` and
 //! with the default, through the unit functions without a probe, with `XStatsProbe` and with
-//! `XTimeProbe`.
+//! `XTimeProbe`. The reach rows of `=2` show that the scan with the hint ran (`LOSAT_X_REACH`,
+//! `tests/reach_support`).
+
+mod reach_support;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -161,8 +164,14 @@ fn the_hint_on_every_table_gives_the_same_report_and_probe_counts() {
     for threads in [1, 2] {
         let (off, _) = inputs.tblastx(threads, &[OFF]);
         assert!(!off.is_empty(), "threads {threads}: no hits");
-        let (every, _) = inputs.tblastx(threads, &[EVERY_TABLE]);
+        let reach = reach_support::Reach::new("prefetch");
+        let (every, _) = inputs.tblastx(threads, &[EVERY_TABLE, reach.var()]);
         assert_eq!(every, off, "threads {threads}: =2 against =0");
+        assert_eq!(
+            reach.sides("LOSAT_X_TBXPREFETCH").0,
+            cfg!(any(target_arch = "x86_64", target_arch = "aarch64")),
+            "threads {threads}: the scan with the hint"
+        );
         let (default, _) = inputs.tblastx(threads, &[]);
         assert_eq!(default, off, "threads {threads}: default against =0");
 

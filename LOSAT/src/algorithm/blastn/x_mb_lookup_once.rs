@@ -1033,7 +1033,7 @@ unsafe fn update_backward<const H24: bool>(
     entries: &mut [Entry],
 ) {
     for j in (0..entries.len()).rev() {
-        if j >= X_AHEAD {
+        if crate::utils::x_hint::X_HINT && j >= X_AHEAD {
             prefetch::<H24>(t.hashtable, entries[j - X_AHEAD].value as usize);
         }
         // SAFETY: the caller's guarantee.

@@ -3,8 +3,8 @@
 //! gives them.
 
 /// Whether this target has an instruction for a hint (x86-64 `prefetcht0`, aarch64
-/// `prfm pldl1keep`). Elsewhere (Wasm) `prefetch` does nothing, and a loop that delays its work only
-/// to give the hint time takes its other form.
+/// `prfm pldl1keep`). Elsewhere (Wasm) `prefetch` does nothing, and the megablast fills, whose delay
+/// costs time without the hint, take their other form.
 pub(crate) const X_HINT: bool = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
 
 /// Brings the line of `p` toward the core (`X_HINT`; else nothing). `p` may point anywhere: a

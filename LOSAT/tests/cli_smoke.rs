@@ -946,7 +946,8 @@ fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does()
 // database, a search writes no report. NCBI's makeblastdb builds the database of the bytes before
 // the cut, without a message (`PD-LOSAT-NCBI-DEFECTS`, exception 7). The files give whole records
 // before the cut: a stream of ten blocks cut in the fifth, a frame after a whole one cut in its
-// block, and, for the test of the format, which meets the cut, a frame that lacks its last byte.
+// block, and, for the test of the format, which meets the cut, a frame and a stream that lack their
+// last byte.
 #[test]
 fn a_bzip2_or_zstd_file_cut_short_is_refused() {
     let dir = temp_path("cut_compressed", "dir");

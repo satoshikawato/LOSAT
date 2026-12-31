@@ -30,7 +30,9 @@
 
 use std::process::{Command, Stdio};
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::{expected_short_btd, short_btd_warnings, SHORT_BTD};
 use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -618,7 +620,7 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
         for threads in ["1", "4"] {
             let merged = merged(case, threads);
             assert!(
-                merged == expected,
+                merged == expected_short_btd(&expected, &merged),
                 "{} at {threads} threads:\n{}",
                 case.0,
                 String::from_utf8_lossy(&merged)
@@ -812,5 +814,140 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
             lines[lines.len() - 1].contains("has the Seq-id lcl|Query_2"),
             "{program} ({outfmt}): {stderr}"
         );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:262-273
+// A query without a hit whose generated id `lcl|Query_1` the database holds (`x7r/ptax`, taxid
+// 9606): the XML2 and JSON report of psiblast and deltablast, made after NCBI dropped the query
+// from its scope, loads that sequence for the query's title, and NCBI BLAST+ 2.17.0 posts its
+// offset error there where that taxid is the last of a `taxdb.bti` past the end of `taxdb.btd`.
+// LOSAT writes its one warning; outfmt 0 loads nothing and writes none (review 1 of PR #2544, N1).
+#[test]
+fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let taxdb = temp_support::unique_dir("dropped-short-btd");
+    let source = tests.join("seqdb/taxdb/index_one_entry");
+    let mut index = std::fs::read(source.join("taxdb.bti")).unwrap();
+    let data = std::fs::read(source.join("taxdb.btd")).unwrap();
+    // The offset of the one entry (9606).
+    let offset = index.len() - 4;
+    index[offset..].copy_from_slice(&(data.len() as u32 + 10).to_be_bytes());
+    std::fs::write(taxdb.path().join("taxdb.bti"), index).unwrap();
+    std::fs::write(taxdb.path().join("taxdb.btd"), data).unwrap();
+    for (program, options) in [
+        ("psiblast", &[][..]),
+        ("deltablast", &["-rpsdb", "x7r/domqid"][..]),
+    ] {
+        for (outfmt, warnings) in [("15", 1), ("16", 1), ("0", 0)] {
+            let mut command = Command::new(BIN);
+            command
+                .current_dir(tests.join("db_search"))
+                .args([program, "-db", "x7r/ptax", "-query", "x7r/dom_q1.fa"])
+                .args(["-outfmt", outfmt])
+                .args(options);
+            for variable in ["BATCH_SIZE", "PRE_FETCH_SEQS_LIMIT"] {
+                command.env_remove(variable);
+            }
+            empty_home(&mut command, taxdb.path());
+            let output = command
+                .env("BLASTDB", taxdb.path())
+                .output()
+                .expect("run LOSAT CLI");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{program} {outfmt}: {stderr}");
+            assert_eq!(
+                (stderr.lines().count(), short_btd_warnings(&output.stderr)),
+                (warnings, warnings),
+                "{program} {outfmt}: {stderr}"
+            );
+            let prefix = format!("Warning: [{program}] ");
+            assert!(stderr.lines().all(|line| line.starts_with(&prefix)));
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:256-276
+// psiblast's archive (`-outfmt 11`) over a `taxdb.btd` shorter than its `taxdb.bti` says, where the
+// search looks the last taxid up before the archive is written: NCBI saves a post of each lookup
+// in the archive. LOSAT writes the archive with its one warning a run, in the archive of the round
+// whose load met it first (the first with a prefetch, else the second, whose PSSM reads the
+// sequence), and once on standard error (AGENTS.md rule 3, damaged files; it ended with an error at
+// first). blast_formatter reads the archives as those of a sound taxonomy database, and writes
+// psiblast's own table where the run has one archive.
+#[test]
+fn a_psiblast_archive_holds_the_one_warning_of_a_short_btd() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = temp_support::unique_dir("archive-short-btd");
+    let run = |taxdb: &str, limit: Option<&str>, arguments: &[&str]| {
+        let mut command = Command::new(BIN);
+        command
+            .current_dir(tests.join("db_search"))
+            .args(arguments)
+            .env_remove("BATCH_SIZE")
+            .env_remove("PRE_FETCH_SEQS_LIMIT")
+            .env("BLASTDB", tests.join("seqdb/taxdb").join(taxdb));
+        if let Some(limit) = limit {
+            command.env("PRE_FETCH_SEQS_LIMIT", limit);
+        }
+        empty_home(&mut command, dir.path());
+        let output = command.output().expect("run LOSAT CLI");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{arguments:?}: {stderr}");
+        output
+    };
+    let short = "offset_last_past_end";
+    for (query, rounds, limit, warned) in [
+        ("ids/txr_q.faa", "1", Some("2147483647"), 0),
+        ("ids/txr_q.faa", "2", None, 1),
+        ("ids/txr_q3.faa", "2", None, 1),
+    ] {
+        let case = format!("{query} {rounds} {limit:?}");
+        let search = |taxdb, outfmt| {
+            let options = ["-num_iterations", rounds, "-outfmt", outfmt];
+            let input = ["psiblast", "-db", "ids/txr_p", "-query", query];
+            run(taxdb, limit, &[&input[..], &options[..]].concat())
+        };
+        let output = search(short, "11");
+        assert_eq!(short_btd_warnings(&output.stderr), 1, "{case}");
+        // The archives' texts, which the writer breaks over lines.
+        let text = String::from_utf8(output.stdout.clone()).unwrap();
+        let archives: Vec<usize> = text
+            .split("Blast4-archive ::=")
+            .skip(1)
+            .map(|archive| short_btd_warnings(archive.replace('\n', "").as_bytes()))
+            .collect();
+        let mut expected = vec![0; archives.len()];
+        expected[warned] = 1;
+        assert_eq!(archives, expected, "{case}");
+        let coded = format!("code 1,      message \"Warning: [psiblast] {SHORT_BTD}");
+        assert_eq!(text.replace('\n', "").matches(&coded).count(), 1, "{case}");
+
+        let sound = search("good", "11");
+        let report = |name: &str, archive: &[u8], outfmt: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, archive).unwrap();
+            let path = path.to_str().unwrap();
+            run(
+                short,
+                None,
+                &["blast_formatter", "-archive", path, "-outfmt", outfmt],
+            )
+            .stdout
+        };
+        for outfmt in ["0", "6 std staxids sscinames"] {
+            let formatted = report("short", &output.stdout, outfmt);
+            assert!(!formatted.is_empty(), "{case} {outfmt}");
+            assert!(
+                formatted == report("sound", &sound.stdout, outfmt),
+                "{case} {outfmt}"
+            );
+            // The reports for reading differ, NCBI's too: psiblast's has the columns a, alpha and
+            // sigma, which the archive's report lacks.
+            if archives.len() == 1 && outfmt != "0" {
+                assert!(formatted == search(short, outfmt).stdout, "{case} {outfmt}");
+            }
+        }
     }
 }

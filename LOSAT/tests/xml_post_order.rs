@@ -21,7 +21,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::expected_short_btd;
 use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -564,6 +566,7 @@ fn the_xml_streams_post_where_ncbi_posts_in_a_merged_stream() {
         let (name, .., to_file, rc) = *case;
         let (query, expected) = merged_run(&fixtures, case);
         let (status, merged, files) = run(case, query.as_deref());
+        let expected = expected_short_btd(&expected, &merged);
         let first = merged
             .iter()
             .zip(&expected)

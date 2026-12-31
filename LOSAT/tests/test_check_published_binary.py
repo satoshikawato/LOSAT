@@ -235,6 +235,10 @@ class RunTests(unittest.TestCase):
         self.assertEqual(program(5, "FAILED: case a", 1), ["FAILED: case a"])
         self.assertEqual(len(program(5, "Traceback", 1)), 1)
         self.assertEqual(len(program(0, "selected programs: none", 0)), 1)
+        for all_cases in (False, True):
+            with mock.patch.object(checker.subprocess, "run", side_effect=RuntimeError) as run:
+                self.assertRaises(RuntimeError, checker.run_ci_regressions, self.tree, Path("losat"), self.out, 2, all_cases)
+            self.assertEqual("--all-cases" in run.call_args.args[0], all_cases)
 
 
     @unittest.skipIf(os.name == "nt", "the binary's place is taken by a shell script")

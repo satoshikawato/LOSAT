@@ -141,6 +141,39 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The calls of a session give what the one-shot entries give where a call's run ends without a
+/// post, and after it: the warning of the UTF8String comes with every call that reads it.
+#[cfg(unix)]
+#[test]
+fn a_session_goes_on_after_a_run_that_ends_without_a_post() {
+    let dir = crate::utils::test_dir::TempDir::unique("session-end");
+    let db = utf8_then_cut_database(&dir);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fasta = std::fs::read(path.join("tests/db_search/t5/hd_q.faa")).unwrap();
+    let queries = crate::api::read_fasta(Program::Blastp, crate::api::Role::Query, &fasta).unwrap();
+    let search = validate(Program::Blastp, &["-evalue", "1e-10"]).unwrap();
+    let mut session = crate::api::open_session(&search, &db, &mut Vec::<u8>::new()).unwrap();
+    // OID 1 (the warning), OID 2 (the end), both, then OID 1 and OID 0 again.
+    for call in [1..2, 2..3, 1..3, 1..2, 0..1] {
+        let query = &queries[call.clone()];
+        let inputs = Inputs::database(query, &db);
+        let asked = crate::api::Queries::new(query);
+        let over_session: Vec<_> = session.batches(asked).unwrap().collect();
+        let alone: Vec<_> = run_batches(&search, inputs).unwrap().collect();
+        assert_eq!(over_session, alone, "{call:?}");
+        let batch = alone[0].as_ref().unwrap();
+        assert_eq!(batch.hsps.is_empty(), call.contains(&2), "{call:?}");
+        assert_eq!(!batch.diagnostics.is_empty(), call.contains(&1), "{call:?}");
+        for outfmt in ["0", "6"] {
+            assert_eq!(
+                session.run_collect(asked, &[outfmt]),
+                run_collect(&search, inputs, &[outfmt]),
+                "{call:?}, -outfmt {outfmt}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_failure_ends_the_batches() {
     let query = vec![FastaRecord::new("Query_1", b"q", PROTEIN)];

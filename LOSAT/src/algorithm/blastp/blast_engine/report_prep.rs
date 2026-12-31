@@ -1078,11 +1078,178 @@ fn pairwise_reading(
     }
 }
 
+/// A value held only where it is not its resting state (its `Default`): the lists that are empty
+/// for most results of a deltablast `-subject` set, which holds one result for each query and
+/// record (480,000 at 20 queries and 24,000 records) from its prefetch to its report. Reads see
+/// the resting value where none is held; a write holds one.
+pub(super) trait Resting: Default + Sync + Send + 'static {
+    fn is_resting(&self) -> bool;
+    fn resting() -> &'static Self;
+}
+
+pub(super) struct Sparse<T: Resting>(Option<Box<T>>);
+
+impl<T: Resting> Sparse<T> {
+    pub(super) fn of(value: T) -> Self {
+        Self((!value.is_resting()).then(|| Box::new(value)))
+    }
+
+    pub(super) fn into_value(self) -> T {
+        self.0.map_or_else(T::default, |value| *value)
+    }
+}
+
+impl<T: Resting> std::ops::Deref for Sparse<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        match &self.0 {
+            Some(value) => value,
+            None => T::resting(),
+        }
+    }
+}
+
+impl<T: Resting> std::ops::DerefMut for Sparse<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.0.get_or_insert_with(Default::default)
+    }
+}
+
+/// A list whose entries are all the resting value (`Default`) held as its length, with no heap
+/// piece: the warning lines and record sets of a `-subject` set's results, one entry for each
+/// query or format, none of them with anything in it.
+#[expect(
+    clippy::box_collection,
+    reason = "held for each query and record of a `-subject` set, most of them blank: a boxed list \
+              keeps the blank ones at 16 bytes, not a list's 24"
+)]
+pub(super) enum Blanks<T> {
+    Blank(usize),
+    Held(Box<Vec<T>>),
+}
+
+impl<T: Default + Clone + PartialEq> Blanks<T> {
+    pub(super) fn of(list: Vec<T>) -> Self {
+        let blank = T::default();
+        match list.iter().all(|entry| *entry == blank) {
+            true => Self::Blank(list.len()),
+            false => Self::Held(Box::new(list)),
+        }
+    }
+
+    pub(super) fn into_vec(self) -> Vec<T> {
+        match self {
+            Self::Blank(len) => vec![T::default(); len],
+            Self::Held(list) => *list,
+        }
+    }
+}
+
+/// The walks of a call's throw answers (`ReportedPrefetch::walks`), each held only where it noted
+/// something: the walk of a call whose reports read no subject's record (a `-subject` set's) is
+/// `HitLoads::default()`, 1.3 KB of empty tables, which a deltablast batch of 20 queries and
+/// 24,000 records would hold 480,000 times between its prefetch and its reports.
+pub(super) enum Walks {
+    /// Every answer's walk is the empty one: held as their number, with no heap piece.
+    Resting(usize),
+    Held(Vec<Option<Box<crate::report::db_subject::HitLoads>>>),
+}
+
+impl Walks {
+    pub(super) fn of(walks: Vec<crate::report::db_subject::HitLoads>) -> Self {
+        if walks.iter().all(|walk| walk.is_resting()) {
+            return Self::Resting(walks.len());
+        }
+        Self::Held(
+            walks
+                .into_iter()
+                .map(|walk| (!walk.is_resting()).then(|| Box::new(walk)))
+                .collect(),
+        )
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &crate::report::db_subject::HitLoads> {
+        let count = match self {
+            Self::Resting(count) => *count,
+            Self::Held(walks) => walks.len(),
+        };
+        (0..count).map(move |answer| self.of_answer(answer))
+    }
+
+    /// The walk of the throw answer `answer` of the call.
+    pub(super) fn of_answer(&self, answer: usize) -> &crate::report::db_subject::HitLoads {
+        match self {
+            Self::Resting(count) => {
+                assert!(answer < *count, "a walk of an answer of the call");
+                Self::resting_walk()
+            }
+            Self::Held(walks) => match &walks[answer] {
+                Some(walk) => walk,
+                None => Self::resting_walk(),
+            },
+        }
+    }
+
+    fn resting_walk() -> &'static crate::report::db_subject::HitLoads {
+        static RESTING: std::sync::LazyLock<crate::report::db_subject::HitLoads> =
+            std::sync::LazyLock::new(Default::default);
+        &RESTING
+    }
+}
+
 /// What the prefetch of the reported subjects gives the reports (`prefetch_reported_subjects`).
 pub(super) struct ReportedPrefetch {
     /// The texts of the subjects that a query's report reads one by one where its batch's
     /// prefetch is off, where the first format places them (`ReportFormat::places_subject_reads`).
     pub(super) subject_reads: SubjectReads,
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+    /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
+    /// of `posts` (`query_warnings::query_posts`): psiblast calls the prefetch before it writes
+    /// the archive, and at `PRE_FETCH_SEQS_LIMIT` `INT_MAX` it runs for the archive as for any
+    /// format (`PrefetchFormat::reads_at` of the archive at the call's limit, read once for the
+    /// run, `BatchPrefetch::limit`); deltablast's are written as made (`posts_as_made`).
+    pub(super) archive_prefetches: bool,
+    /// What the reports do at each subject's `Hit` and row (`ListedTitles::hit_loads`), one walk
+    /// per throw answer of the call (`answers`, by answer), for the writers: each format reads
+    /// its answer's (`answers.answer_of`), the run-wide reads the first format's
+    /// ([`ReportedPrefetch::hit_loads`]).
+    pub(super) walks: Walks,
+    /// NCBI's posts of each read of a reported subject's definition line by the formatter of a
+    /// run whose reads LOSAT writes (`shared::TitleReads::Prefetched`; `ListedTitles::title_decodes`).
+    pub(super) title_decodes: crate::report::query_warnings::TitleDecodes,
+    /// Whether the call's walk of `-db` makes the report that a domain section's arrival made
+    /// before the call's prefetch (`CallReads::held_made_first`, `made_first_walk`).
+    makes_first: bool,
+    /// Whether the first format's held database reports make their lookups at their arrival
+    /// (`read_taxids`' `opens` off).
+    pub(super) held_reads: bool,
+    /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
+    /// whose records are its sequences' (`DomainRecords`); `None` where none is.
+    pub(super) domain: Option<DomainRecords>,
+    /// The call's throw answers (`call_answers`), whose checks of each answer's formats
+    /// `refuse_unreportable` makes apart (`query_bioseq::per_answer`).
+    pub(super) answers: crate::report::db_subject::FormatAnswers,
+    /// With more than one throw answer, each answer's records (`shown_records` and
+    /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
+    /// answer none of whose formats stays; with one answer the records are the call's
+    /// (`shown_records`). And what NCBI's run reads of each reported subject, by rank, for the
+    /// formats of each answer whose check made them (`check_answer_reports`' `RunReads`;
+    /// `AnswerRecords::reads_of`), which the pairwise reports' checks of their shown titles take
+    /// (line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTP and psiblast). Empty where the call has
+    /// one answer whose check made no reads (the default path).
+    pub(super) answer_records: AnswerRecords,
+    /// What is empty for most calls (`ReportedLists`).
+    pub(super) lists: Sparse<ReportedLists>,
+}
+
+/// The lists of a call's prefetch that its reports read and that are empty for most calls (a
+/// `-subject` set's among them): posts, texts of loads, holders' records (`ReportedPrefetch`'s
+/// fields of the same names, read through its `Deref`). Held only where one is not empty
+/// (`Sparse`).
+#[derive(Default)]
+pub(super) struct ReportedLists {
     /// NCBI's posts of the titles that each batch's Seq-aligns read (with those of its prefetch's
     /// loads where LOSAT writes the run's reads, `ListedTitles::title_posts`, a call of one format
     /// only), by the batch's first query, which go before the batch's prefetch posts (`posts`):
@@ -1105,25 +1272,9 @@ pub(super) struct ReportedPrefetch {
     /// answer's (`add_pssm_messages`). Those of a round's next PSSM come from the round's outcome
     /// (`RoundOutcome::read_messages`).
     pub(super) pssm_messages: Vec<(usize, FileReadMessages)>,
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
-    /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
-    /// of `posts` (`query_warnings::query_posts`): psiblast calls the prefetch before it writes
-    /// the archive, and at `PRE_FETCH_SEQS_LIMIT` `INT_MAX` it runs for the archive as for any
-    /// format (`PrefetchFormat::reads_at` of the archive at the call's limit, read once for the
-    /// run, `BatchPrefetch::limit`); deltablast's are written as made (`posts_as_made`).
-    pub(super) archive_prefetches: bool,
     /// rpsblast: the posts of each batch's search start, by the batch's first query, which go
     /// after the batch's request (`common::database::rps_batch_posts`); empty for the others.
     pub(super) search_posts: Vec<(usize, crate::report::diag_log::Posts)>,
-    /// What the reports do at each subject's `Hit` and row (`ListedTitles::hit_loads`), one walk
-    /// per throw answer of the call (`answers`, by answer), for the writers: each format reads
-    /// its answer's (`answers.answer_of`), the run-wide reads the first format's
-    /// ([`ReportedPrefetch::hit_loads`]).
-    pub(super) walks: Vec<crate::report::db_subject::HitLoads>,
-    /// NCBI's posts of each read of a reported subject's definition line by the formatter of a
-    /// run whose reads LOSAT writes (`shared::TitleReads::Prefetched`; `ListedTitles::title_decodes`).
-    pub(super) title_decodes: crate::report::query_warnings::TitleDecodes,
     /// The records of the holders that the reports write for subjects, by rank
     /// (`ListedTitles::check_parsed_reports`), which `run_call` puts in the subjects' places
     /// (`ListedTitles::show_holders`) before the writers read them.
@@ -1140,15 +1291,6 @@ pub(super) struct ReportedPrefetch {
     /// makes their report, other than those that the calls of their reports wrote
     /// (`BlastpDatabase::check_held_in`), for the writer (`held_report::KeptRecords`).
     pub(super) made_records: Vec<crate::algorithm::blastp::held_report::MadeRecord>,
-    /// Whether the call's walk of `-db` makes the report that a domain section's arrival made
-    /// before the call's prefetch (`CallReads::held_made_first`, `made_first_walk`).
-    makes_first: bool,
-    /// Whether the first format's held database reports make their lookups at their arrival
-    /// (`read_taxids`' `opens` off).
-    pub(super) held_reads: bool,
-    /// deltablast's `-show_domain_hits`: the domain database and the ranks of `shown_records`
-    /// whose records are its sequences' (`DomainRecords`); `None` where none is.
-    pub(super) domain: Option<DomainRecords>,
     /// The subjects, by rank, that `-db`'s data loader loads in this call for each of its batches
     /// that holds a query whose XML2 and JSON report NCBI makes after it dropped the query from
     /// its scope, by the run's searched queries of that batch (`BlastpReports::run_batch`), for
@@ -1159,18 +1301,53 @@ pub(super) struct ReportedPrefetch {
     /// (`DomainRecords`). Only the batches with a query whose record holds `-db`'s answer, of the
     /// calls of `-db` (not a domain section's).
     pub(super) dropped_loads: Vec<(Range<usize>, Vec<usize>)>,
-    /// The call's throw answers (`call_answers`), whose checks of each answer's formats
-    /// `refuse_unreportable` makes apart (`query_bioseq::per_answer`).
-    pub(super) answers: crate::report::db_subject::FormatAnswers,
-    /// With more than one throw answer, each answer's records (`shown_records` and
-    /// `scoped_records` of its formats' reports, `check_call_reports`), by answer; `None` for an
-    /// answer none of whose formats stays; with one answer the records are the call's
-    /// (`shown_records`). And what NCBI's run reads of each reported subject, by rank, for the
-    /// formats of each answer whose check made them (`check_answer_reports`' `RunReads`;
-    /// `AnswerRecords::reads_of`), which the pairwise reports' checks of their shown titles take
-    /// (line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTP and psiblast). Empty where the call has
-    /// one answer whose check made no reads (the default path).
-    pub(super) answer_records: AnswerRecords,
+}
+
+impl Resting for ReportedLists {
+    fn is_resting(&self) -> bool {
+        let ReportedLists {
+            title_posts,
+            posts,
+            other_posts,
+            pssm_messages,
+            search_posts,
+            shown_records,
+            scoped_records,
+            held_arrivals,
+            made_records,
+            dropped_loads,
+        } = self;
+        title_posts.is_empty()
+            && posts.is_empty()
+            && other_posts.is_empty()
+            && pssm_messages.is_empty()
+            && search_posts.is_empty()
+            && shown_records.is_empty()
+            && scoped_records.is_empty()
+            && held_arrivals.is_empty()
+            && made_records.is_empty()
+            && dropped_loads.is_empty()
+    }
+
+    fn resting() -> &'static Self {
+        static RESTING: std::sync::LazyLock<ReportedLists> =
+            std::sync::LazyLock::new(Default::default);
+        &RESTING
+    }
+}
+
+impl std::ops::Deref for ReportedPrefetch {
+    type Target = ReportedLists;
+
+    fn deref(&self) -> &ReportedLists {
+        &self.lists
+    }
+}
+
+impl std::ops::DerefMut for ReportedPrefetch {
+    fn deref_mut(&mut self) -> &mut ReportedLists {
+        &mut self.lists
+    }
 }
 
 /// The taxonomy texts of the loads of PSSMs (`ListedTitles::pssm_load_texts`), by query in the
@@ -1288,7 +1465,8 @@ impl ReportedPrefetch {
     /// The walk of the call's first format's throw answer (`db_subject::FormatAnswers::FIRST`),
     /// which the run-wide reads take (the posts and texts of the first format's own).
     pub(super) fn hit_loads(&self) -> &crate::report::db_subject::HitLoads {
-        &self.walks[crate::report::db_subject::FormatAnswers::FIRST]
+        self.walks
+            .of_answer(crate::report::db_subject::FormatAnswers::FIRST)
     }
 
     /// The throw answer whose records are `shown_records` and `scoped_records` (the first
@@ -1312,10 +1490,10 @@ impl ReportedPrefetch {
         let same = |reader: usize, answer: usize| {
             same_record_set(
                 (self.records_of(reader), &|scope: u32| {
-                    self.walks[reader].scope_reports(scope)
+                    self.walks.of_answer(reader).scope_reports(scope)
                 }),
                 (self.records_of(answer), &|scope: u32| {
-                    self.walks[answer].scope_reports(scope)
+                    self.walks.of_answer(answer).scope_reports(scope)
                 }),
             )
         };
@@ -2487,27 +2665,29 @@ pub(super) fn prefetch_reported_subjects(
     std::mem::forget(on_failure);
     Ok(ReportedPrefetch {
         subject_reads,
-        title_posts,
-        posts: prefetch_posts,
-        other_posts,
-        pssm_messages,
         archive_prefetches: args.archive_prefetches(batch_prefetch.limit()),
-        search_posts: search_posts
-            .into_iter()
-            .filter(|(_, posts)| !posts.is_empty())
-            .collect(),
-        walks,
+        walks: Walks::of(walks),
         title_decodes,
-        shown_records: shown_records.call,
-        scoped_records: shown_records.scoped,
         answer_records,
-        held_arrivals,
-        made_records,
         makes_first,
         held_reads,
         domain,
-        dropped_loads,
         answers,
+        lists: Sparse::of(ReportedLists {
+            title_posts,
+            posts: prefetch_posts,
+            other_posts,
+            pssm_messages,
+            search_posts: search_posts
+                .into_iter()
+                .filter(|(_, posts)| !posts.is_empty())
+                .collect(),
+            shown_records: shown_records.call,
+            scoped_records: shown_records.scoped,
+            held_arrivals,
+            made_records,
+            dropped_loads,
+        }),
     })
 }
 
@@ -3289,9 +3469,8 @@ fn other_answers_texts(
             .map(|(report, rows)| (report_reads, (report, rows, of.throw)));
         let held = answer_pssm_held(prep, (answers, walks, domain), answer)?;
         let held = held.as_ref().map(|(held, _)| held);
-        let own_run = (answer, answer_keeps_scope(prep.outputs, answers, answer));
         let reads = (other, &walks[answer], one_by_one);
-        let posts = database.as_answer_run(own_run, || {
+        let posts = database.as_answer_run(answer, || {
             other_answer_prefetch_posts(prep, reads, held, batch_seq_aligns, unchanged)
         });
         if let Some((posts, texts)) = posts_or_refusals(refusals, formats_of(answer), posts)? {
@@ -3503,23 +3682,6 @@ fn posts_or_refusals<T>(
         }
     }
     Ok(None)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-/// Whether the formatter of the run alone of the formats of the answer `answer` keeps its scope
-/// across the batches (`FormatThrow::outfmt_keeps_scope` of its first format).
-fn answer_keeps_scope(
-    outputs: &ReportOutputs<'_>,
-    answers: &crate::report::db_subject::FormatAnswers,
-    answer: usize,
-) -> bool {
-    answer_formats(answers, outputs.formats.len(), answer)
-        .next()
-        .is_some_and(|format| {
-            crate::report::db_subject::FormatThrow::outfmt_keeps_scope(
-                outputs.formats[format].outfmt,
-            )
-        })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
@@ -5958,6 +6120,24 @@ impl<'f, 't> CallFinds<'f, 't> {
                 Some((bioseq, own, id))
             }
         }
+    }
+}
+
+impl Resting for HeldLetters {
+    fn is_resting(&self) -> bool {
+        let HeldLetters {
+            held,
+            found,
+            found_records,
+            own,
+        } = self;
+        held.is_empty() && found.is_empty() && found_records.is_empty() && own.is_empty()
+    }
+
+    fn resting() -> &'static Self {
+        static RESTING: std::sync::LazyLock<HeldLetters> =
+            std::sync::LazyLock::new(Default::default);
+        &RESTING
     }
 }
 

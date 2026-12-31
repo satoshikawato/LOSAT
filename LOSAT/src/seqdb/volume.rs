@@ -333,7 +333,7 @@ impl Volume {
     pub(super) fn has_seqid_index(&self) -> bool {
         ["og", "os", "si", "ni"]
             .iter()
-            .any(|ext| with_extension(&self.base, self.index.seqtype, ext).is_file())
+            .any(|ext| super::alias::exists(&with_extension(&self.base, self.index.seqtype, ext)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
@@ -2851,37 +2851,6 @@ impl Volume {
             &|oid, record, path| {
                 self.kept_lines(oid, record, path, decode_defline_taxids(record, path, oid))
             },
-            visit,
-        )
-    }
-
-    /// `visit_defline_taxids` with the decoder of `defline_set` (`header::decode_full`), which
-    /// reads the definition lines of any Seq-ids, parsed ones too: the taxid of every definition
-    /// line, 0 for none (item T: the check of NCBI's taxonomy cache,
-    /// `algorithm::common::database::TaxdbRun::cache_collision`).
-    pub(super) fn visit_defline_set_taxids(
-        &self,
-        first: u32,
-        end: u32,
-        piece_bytes: u64,
-        visit: &mut dyn FnMut(u32, Result<Vec<i32>, SeqDbError>) -> bool,
-    ) -> bool {
-        let taxids = |set: crate::seqid::DeflineSet| -> Vec<i32> {
-            set.deflines
-                .iter()
-                .map(|defline| defline.taxid.unwrap_or(0))
-                .collect()
-        };
-        self.visit_headers(
-            first,
-            end,
-            piece_bytes,
-            &|oid| {
-                self.read_header_record(oid, &self.hdr, |record, path| {
-                    self.decode_kept_set(oid, record, path).map(taxids)
-                })
-            },
-            &|oid, record, path| self.decode_kept_set(oid, record, path).map(taxids),
             visit,
         )
     }

@@ -5,6 +5,7 @@
 //! not have, Arrow and pickle, stays here and out of `LOSAT/`.
 
 mod search;
+mod session;
 mod table;
 mod table_row;
 
@@ -57,17 +58,18 @@ pub(crate) struct Written {
     pub(crate) query_messages: Vec<api::QueryMessage>,
 }
 
-/// An API error and what its call wrote before it (`Written`).
+/// An API error and what its call wrote before it (`Written`, boxed: a `Result` of a call that
+/// succeeds is not larger for it).
 pub(crate) struct Failure {
     pub(crate) error: api::Error,
-    pub(crate) written: Written,
+    pub(crate) written: Box<Written>,
 }
 
 impl From<api::Error> for Failure {
     fn from(error: api::Error) -> Self {
         Failure {
             error,
-            written: Written::default(),
+            written: Box::default(),
         }
     }
 }
@@ -83,12 +85,12 @@ impl From<api::Failed> for Failure {
             .collect();
         Failure {
             error: failed.error,
-            written: Written {
+            written: Box::new(Written {
                 diagnostics: failed.diagnostics,
                 output: Vec::new(),
                 reports,
                 query_messages: failed.query_messages,
-            },
+            }),
         }
     }
 }
@@ -224,6 +226,7 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<table_row::TableRow>()?;
     module.add_class::<table_row::TableRowText>()?;
     module.add_class::<search::Batches>()?;
+    module.add_class::<session::Session>()?;
     module.add_function(wrap_pyfunction!(describe, module)?)?;
     module.add_function(wrap_pyfunction!(validate, module)?)?;
     module.add_function(wrap_pyfunction!(dry_run, module)?)?;
@@ -236,6 +239,10 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(search::windowmasker, module)?)?;
     module.add_function(wrap_pyfunction!(search::convert2blastmask, module)?)?;
     module.add_function(wrap_pyfunction!(search::makembindex, module)?)?;
+    module.add_function(wrap_pyfunction!(search::makeprofiledb, module)?)?;
+    module.add_function(wrap_pyfunction!(search::blastdb_aliastool, module)?)?;
+    module.add_function(wrap_pyfunction!(search::blastdbcheck, module)?)?;
     module.add_function(wrap_pyfunction!(search::blast_formatter, module)?)?;
+    module.add_function(wrap_pyfunction!(search::rpsbproc, module)?)?;
     Ok(())
 }

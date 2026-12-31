@@ -1181,7 +1181,7 @@ fn the_formats_say_what_loads_after_a_throw() {
     assert!(rows.loaded(0) && rows.loaded(2) && rows.loaded(4));
     assert_eq!(rows.load(1), HitLoad::Throws);
     assert_eq!(rows.load(3), HitLoad::Throws);
-    assert!(rows.any_throws());
+    assert!(!rows.throws.is_empty());
     let run = HitLoads::of(
         crate::report::db_subject::LoadsBefore::none(),
         every(AfterThrow::EndsRun),
@@ -13336,7 +13336,7 @@ fn a_held_reports_throw_in_a_later_scope_is_not_an_own_load() {
         .collect();
     assert_eq!(thrown, [(1, None), (3, Some(0)), (4, None)]);
     // W is shown (in batch 0's scope and at query 3's report), so `thrown` answers none for it.
-    assert!(loads.any_throws() && loads.thrown(0).is_none());
+    assert!(!loads.throws.is_empty() && loads.thrown(0).is_none());
     let h = DbSequence::of_unrestricted(5);
     for report in [0, 3] {
         assert!(

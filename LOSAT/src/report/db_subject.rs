@@ -15214,11 +15214,6 @@ impl HitLoads {
         self.stops_report(key) && !self.found(report, key)
     }
 
-    /// Whether the load of some subject throws (`HitLoad::Throws`).
-    pub fn any_throws(&self) -> bool {
-        !self.throws.is_empty()
-    }
-
     /// The held reports that NCBI made in the walk (`CallReads::held`), in order.
     pub fn made(&self) -> &[HeldMade] {
         &self.made

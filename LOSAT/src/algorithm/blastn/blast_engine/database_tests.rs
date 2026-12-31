@@ -2253,7 +2253,7 @@ fn database_rows_show_their_own_sequences_masks() {
             (hsp.q_idx, hsp.s_idx, range)
         });
     let shown = DbRowMasks::new(stored, ranges, |rank| {
-        super::super::run::own_mask_keys(rank, keys(rank))
+        super::super::own_mask_keys(rank, keys(rank))
     });
     assert_eq!(shown.kept_by_seq_id(), 0);
     let masks = DisplayMasks {

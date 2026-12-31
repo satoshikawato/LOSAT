@@ -101,7 +101,10 @@ pub struct ResolvedDatabase {
 ///   of the hits, which a search looks up in its database, are not looked up here.
 /// - The profile files of an `rpsblast` or `rpstblastn` database (`.aux`, `.loo`, `.rps`, `.freq`)
 ///   are neither checked nor in [`ResolvedDatabase::files`], and the warning of missing `.freq`
-///   files is the search's alone.
+///   files is the search's alone. `rpsblast` looks for its `.freq` files before it opens the
+///   database, unless `-comp_based_stats` is 0; so its error for a database that is not found is
+///   then "Cannot retrieve path to RPS database", as NCBI's rpsblast writes it. The error here
+///   says what was not found and where, as the search with `-comp_based_stats 0` does.
 /// - Errors and warnings of the other options (`-matrix`, `-word_size`, `-outfmt`), which `run`
 ///   may report before those of the database, the warnings of a search strategy's import, and
 ///   LOSAT's refusals after the opening (of a report's format, the word size, the data of the

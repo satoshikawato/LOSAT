@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 
 mod short_btd_support;
 use crate::support::{
-    fasta, losat, makeblastdb, meen_queries, mejo_database, records_between, scratch, test_file,
-    LosatCommand, TempPath,
+    fasta, losat, meen_queries, mejo_database, records_between, scratch, test_file, LosatCommand,
+    TempPath,
 };
 use short_btd_support::short_btd_warnings;
 

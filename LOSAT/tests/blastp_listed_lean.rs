@@ -109,7 +109,7 @@ fn lean_reports_are_the_records_reports() {
         assert_eq!(searches, expected, "{what}: {}", timing.stderr);
         assert_eq!(
             titles_held(&timing),
-            vec!["lean"; expected],
+            vec!["lean"; expected as usize],
             "{what}: {}",
             timing.stderr
         );

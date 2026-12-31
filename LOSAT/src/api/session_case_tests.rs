@@ -449,3 +449,64 @@ fn two_sessions_search_at_the_same_time() {
         assert_eq!(counts()[0] - before, 2, "an opening for each session");
     }
 }
+
+// A stop drops its call's result and nothing else: what the open database keeps from call to call
+// (the reads at the formatter, the taxonomy names) never holds a part that a stopped call made.
+/// The calls of a session of each program, stopped at looks spread over the whole call, end with
+/// `Stopped`, and the call after each is that of the search alone, over the database that the
+/// opening opened.
+#[test]
+fn a_call_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_after_a_stopped_one_is_as_alone";
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    for program in PROGRAMS {
+        let database = globins(program);
+        let database = text(&database);
+        let query = globin_queries(program);
+        for threads in ["1", "3"] {
+            let search = validate(program, &["-num_threads", threads]).unwrap();
+            let case = format!("{search:?}");
+            let whole =
+                run_collect_written(&search, Inputs::database(&query, database), &FORMATS).unwrap();
+            assert!(!whole.hsps.is_empty(), "{case}: hits");
+            let mut session = open_session(&search, database, &mut Vec::<u8>::new()).unwrap();
+            let counting = StopSignal::at_look(0);
+            let counted = session.run_collect(Queries::new(&query).stop(&counting), &FORMATS);
+            assert_eq!(counted.as_ref(), Ok(&whole), "{case}: nobody asks");
+            let looks = counting.looks();
+            // Every look of a small call, else 60 of them and the first two of each path.
+            let mut at: Vec<_> = (1..=looks).step_by(looks.div_ceil(60)).collect();
+            let took = counting.took();
+            at.extend(took.values().flat_map(|before| [before + 1, before + 2]));
+            let [opened, _] = counts();
+            let mut stopped = 0;
+            for at in at {
+                let signal = StopSignal::at_look(at);
+                let queries = Queries::new(&query).stop(&signal);
+                let call = session.run_collect(queries, &FORMATS);
+                // The number of looks may differ between two runs of several threads.
+                if signal.is_stopped() {
+                    assert_eq!(call, Err(Error::Stopped), "{case}: look {at}");
+                    stopped += 1;
+                }
+                let next = session.run_collect(Queries::new(&query), &FORMATS);
+                assert_eq!(next.as_ref(), Ok(&whole), "{case}: after look {at}");
+            }
+            assert!(stopped > 2, "{case}: {stopped} stops of {looks} looks");
+            assert_eq!(counts()[0], opened, "{case}: the database stays open");
+            // A batch that is stopped ends the batches; the session goes on.
+            let signal = StopSignal::new();
+            let mut batches = session
+                .batches(Queries::new(&query).stop(&signal))
+                .unwrap();
+            signal.stop();
+            assert_eq!(batches.next(), Some(Err(Error::Stopped)), "{case}");
+            assert_eq!(batches.next(), None, "{case}");
+            drop(batches);
+            let next = session.run_collect(Queries::new(&query), &FORMATS);
+            assert_eq!(next.as_ref(), Ok(&whole), "{case}: after the batches");
+        }
+    }
+}

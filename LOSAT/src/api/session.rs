@@ -61,7 +61,8 @@
 //!
 //! # A call that fails
 //!
-//! An error leaves the session usable, and the next call reads the open database, but where
+//! An error, a stop of the caller's ([`Queries::stop`]) too, leaves the session usable, and the next
+//! call reads the open database, but where
 //!
 //! - the call failed between the opening of the database and the search: a format that refuses the
 //!   database (outfmt 8 of a database named `SRA`), a diagnostics writer that fails as the
@@ -106,6 +107,7 @@ use super::run::{
 use super::search::Search;
 use super::start::{CallStart, HeldStart, Opening};
 use crate::record::FastaRecord;
+use crate::utils::stop::StopSignal;
 
 /// The queries of one call of a [`Session`], which holds the database: the query side of
 /// [`Inputs`].
@@ -174,6 +176,15 @@ impl<'a> Queries<'a> {
                 query_name,
                 ..self.inputs
             },
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
+    /// The same queries, whose call ends with [`Error::Stopped`] once `signal` is set
+    /// ([`Inputs::stop`]). The session can be used again, with a new signal.
+    pub fn stop(self, signal: &'a StopSignal) -> Self {
+        Self {
+            inputs: self.inputs.stop(signal),
         }
     }
 

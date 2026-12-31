@@ -512,6 +512,7 @@ pub fn losat::api::Queries<'a>::packed(&'a losat::api::PackedRecords) -> Self
 pub fn losat::api::Queries<'a>::phi_pattern(self, &'a [u8]) -> Self
 pub fn losat::api::Queries<'a>::pssm(&'a std::path::Path) -> Self
 pub fn losat::api::Queries<'a>::query_end(self, &'a losat::api::QueryEnd) -> Self
+pub fn losat::api::Queries<'a>::stop(self, &'a losat::api::StopSignal) -> Self
 pub fn losat::api::Queries<'a>::subject_rows(self, bool) -> Self
 impl<'a> core::clone::Clone for losat::api::Queries<'a>
 pub fn losat::api::Queries<'a>::clone(&self) -> losat::api::Queries<'a>

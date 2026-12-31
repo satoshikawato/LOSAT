@@ -136,10 +136,10 @@ fn a_buffer_moved_out_of_is_lent_again() {
     assert_eq!(v.capacity() > n, X_MAPPED_ALLOCATOR);
     v.push(Box::new(7));
     let addr = v.as_ptr() as usize;
-    let moved: Vec<Box<u64>> = v.drain(..).collect();
+    let moved = v.pop().expect("the element");
     assert_eq!(pool.x_give_touched(&mut v, n), X_MAPPED_ALLOCATOR);
     drop(v);
-    assert_eq!(*moved[0], 7);
+    assert_eq!(*moved, 7);
     if X_MAPPED_ALLOCATOR {
         assert_eq!(pool.x_idle()[0].2, X_MAPPED_FROM);
         let again = pool.x_with_room(n);

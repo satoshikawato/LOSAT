@@ -805,7 +805,8 @@ What runs per target:
 - wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels),
   the megablast lookup fill in batches (`LOSAT_X_MBFILL`) instead of the prefetch, the Dekker product in
   the ErfC emulation (`DEKKER`, graduated), the vector forms of the scan on presence bytes for every table, as with
-  AVX2 (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`); everything else is the same Rust as on
+  AVX2 (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`), and the block scan of tblastn's and
+  blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`); everything else is the same Rust as on
   x86_64 without AVX2.
 - aarch64: the NEON X-drop DP (blastn's score-only kernel `DPNTSO`, the two-register `DPNEON2` kernels, the
   `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the megablast lookup fill with the prefetch
@@ -2908,12 +2909,12 @@ Rebuilding less:
   environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
   KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
 - `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
-  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, and since 2026-12-31
-  little-endian aarch64 (NEON); `tblastx/lookup/x_clut_scan.rs`
-  `XFlatCompressedLookup::x_scan_by_blocks`, `x_clut_scan_blocks.rs` `x_list_avx2`, `x_list_neon`) scans the flat compressed
-  tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and `-word_size` 5 to 7 of
-  tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks of 4,096 word starts
-  instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
+  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, since 2026-12-31
+  little-endian aarch64 (NEON) and since 2027-01-01 wasm32 with simd128; `tblastx/lookup/x_clut_scan.rs`
+  `XFlatCompressedLookup::x_scan_by_blocks`, `x_clut_scan_blocks.rs` `x_list_avx2`, `x_list_neon`, `x_list_wasm`) scans
+  the flat compressed tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and
+  `-word_size` 5 to 7 of tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks
+  of 4,096 word starts instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
   table load of the next letter, a reciprocal multiply for the index, a presence-bit load and a branch on it, so every
   start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step (AVX2): the 16
   letters from the first start mapped to digits by two `pshufb` halves, each start's index formed from the digits
@@ -2933,7 +2934,7 @@ Rebuilding less:
   (`calls`: the calls of `x_scan_by_blocks`, the scans of those tables; `by_blocks`: the calls that ran by blocks, all
   of them on such CPUs by default, none with `=0` or on other CPUs; counted once per call);
   `the_default_scans_by_blocks_and_zero_does_not` reads it for `-task tblastn-fast` and `-task blastx-fast`. It holds
-  for every input of these tables on such CPUs. Other CPUs and WebAssembly run `scan_subject`: the portable
+  for every input of these tables on such CPUs. Other CPUs run `scan_subject`: the portable
   form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
   the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
   On aarch64 the lister takes sixteen starts a step: the block's letters are first mapped to digits and to marks of
@@ -2947,6 +2948,18 @@ Rebuilding less:
   to x0.647, 40 proteins x0.408 to x0.594; tblastn 4 proteins x the fly genome `-threshold 21`, `-word_size 6` x0.406
   to x0.436, `-word_size 7` x0.442 to x0.499; blastx-fast of 50 kb x0.606 to x0.714 and of 300 bases x0.855 to x0.876;
   max RSS x0.988 to x0.997.
+  On wasm32 the lister takes sixteen starts a step in the same way: the digits come from two byte shuffles of the
+  32-entry map, the pairs of digits are formed once for the block in an array of their own, and the presence bits are
+  read by scalar loads. A kept digit map is compared with the table's as machine words (`x_same_matrix`): wasm32
+  compiles `==` of two byte arrays to a loop over the bytes, which took more than the lister's gain on a 300-base query
+  x SwissProt (a scan call per short subject). Measured 2027-01-01 on the workstation (the threaded WASI command under
+  Node 26 with one search thread, one booked core, 3bd01c6b14 against its base 7fa0e376c2, a warm-up and 8 rounds,
+  arms rotated, medians of the per-round ratios of wall time, every output the same bytes): tblastn-fast one protein x
+  69 Mb of the fly genome x0.731, 20 proteins x0.704, 20 proteins x zebrafish cDNAs x0.715, 300 E. coli proteins x E.
+  coli x0.788; tblastn 20 proteins x the same 69 Mb `-word_size 6 -threshold 21` x0.649, `-word_size 7 -threshold 23`
+  x0.689; blastx-fast x SwissProt 300 bases x0.885, 2.1 kb x0.823, 10 kb x0.851, 400 resistance genes x
+  the 4,300 proteins of E. coli `-db` x0.946, `-subject` x0.951. A second base arm took x0.997 to x1.006, `=0` x0.997 to x1.019;
+  max RSS x0.976 to x1.016 (the second base arm x0.992 to x1.012).
   Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
   the forms as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5 rounds, arms
   rotated; every output the same bytes as dev's, 66 rows): cycles of dev's x0.816 on one protein x the human genome

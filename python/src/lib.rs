@@ -236,6 +236,9 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(search::windowmasker, module)?)?;
     module.add_function(wrap_pyfunction!(search::convert2blastmask, module)?)?;
     module.add_function(wrap_pyfunction!(search::makembindex, module)?)?;
+    module.add_function(wrap_pyfunction!(search::makeprofiledb, module)?)?;
+    module.add_function(wrap_pyfunction!(search::blastdb_aliastool, module)?)?;
+    module.add_function(wrap_pyfunction!(search::blastdbcheck, module)?)?;
     module.add_function(wrap_pyfunction!(search::blast_formatter, module)?)?;
     Ok(())
 }

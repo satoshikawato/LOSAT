@@ -681,6 +681,16 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 - engine を変える PR は、dev との時間とメモリの比較の表を本文に載せる。
 - ガイドの現行機能の部分のうち manual に無い手順（相互最上位、上位対象、`qcovs` による被覆、アーカイブの再整形、バイト比較、座標と長さの単位の表、「ヒットなし」と「検索していない」の区別、Biopython の `SeqRecord` からの入力、Biopython 1.86 で消えた `Bio.Blast.Applications` からの移行）は、事実確認の訂正を入れてから `docs/manual/src/libraries/python.md` に足す。
 
+### 18.7 コマンドラインにあって API に無いプログラム（2026-12-29）
+
+保守者は 2026-12-29 に、残りのプログラムを API に足すと決めた（`Q-API-GAPS=A`、`Q-API-DBTOOLS=A`）。2026-12-31 に、これを v0.3.0 の条件にした。§18.2 の先頭の規則が、ここの項目にも掛かる。これらを求める外部の利用者は見つかっていない。
+
+| 項目 | Rust（`losat::api`） | Python（`pylosat`） | NCBI の対応物 | 受け入れ条件 |
+|---|---|---|---|---|
+| DB の道具 3 つ | `run_makeprofiledb`、`run_blastdb_aliastool`、`run_blastdbcheck`。形は `run_makembindex` と同じ（引数の語、標準入力の代わりの reader、標準出力と標準エラーの代わりの writer） | `makeprofiledb`、`blastdb_aliastool`、`blastdbcheck` | `makeprofiledb.cpp:1920-1923`、`blastdb_aliastool.cpp:704-707`、`blastdbcheck.cpp:1555-1559` の `main` | 作る file、標準出力、標準エラー、失敗の文が、同じ commit のコマンドラインと一致する。`blastdbcheck` の無作為抽出は呼び出しごとに変わるので、抽出の無い検査で比べる |
+
+LOSAT Web には足さない。
+
 ## 19. 検索セッション（DB とスレッドを開いたままの検索、2026-12-25 の開発方針）
 
 ### 19.1 保守者の決定

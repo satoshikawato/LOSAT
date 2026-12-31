@@ -1,5 +1,5 @@
 import type { ProgramId } from 'losat/domain';
-import { inputsRenamedIn, namesDiffer, optionValue, shellWord, twoFilesOfOneName, type CommandInputs } from './argv';
+import { argvParts, inputsRenamedIn, namesDiffer, optionValue, shellWord, twoFilesOfOneName, type CommandInputs } from './argv';
 
 /**
  * Whether NCBI BLAST+ refuses the argv of a search that LOSAT runs, so that no command of BLAST+ can be shown for it: the
@@ -59,7 +59,8 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
     const inAll = file.commands.size === shown;
     const whose = file.commands.has('losat') ? 'the losat command' : "NCBI BLAST+'s command";
     if (file.role === 'subject' && twoFiles) {
-      const [query, subject] = [argv[2]!, argv[4]!];
+      const parts = argvParts(argv);
+      const [query, subject] = [parts.query![1], parts.subject![1]];
       // Names that are one only where case is ignored (`X.fa`, `x.fa`; `ß.fa`, `ss.fa`: Unicode's caseless match), or once
       // the dots and spaces at their end are dropped (`x.fa`, `x.fa.`), are said, with what makes them one (REV-NCBICMD6 F1).
       // Windows is named for the dropping alone, never as taking the two for one name: NTFS maps case one character to one
@@ -80,7 +81,8 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
 
 /** What the note calls the input of `role`: the query, the subject, or the query's option (`-in_pssm`). */
 function roleWord(argv: readonly string[], role: 'query' | 'subject'): string {
-  return role === 'query' && argv[1] !== '-query' ? argv[1]! : role;
+  const flag = argvParts(argv).query?.[0] ?? '-query';
+  return role === 'query' && flag !== '-query' ? flag : role;
 }
 
 /**

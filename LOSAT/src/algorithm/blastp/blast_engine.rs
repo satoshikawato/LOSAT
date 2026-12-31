@@ -7626,12 +7626,6 @@ fn held_query_id(record: &FastaRecord) -> std::borrow::Cow<'_, crate::seqid::Par
     }
 }
 
-/// Whether two queries' Seq-ids match as NCBI's formatter joins their results into one held report
-/// (`CSeq_id::Match`, `seqid::defline_set::compare`).
-fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
-    crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
 /// The searched query whose first result makes the held report of the searched query `query`,
@@ -7657,12 +7651,14 @@ fn held_report_maker(
     if query >= batches.searched_done {
         return None;
     }
+    use crate::blastinput::query_batch::QueryScopes;
+    let scopes = batches.query_scopes.as_ref();
     let id = held_query_id(searched.get(batches.held_lead(query))?);
     let after = batches.searched_span(query).end;
     let maker = searched
         .get(after..batches.searched_done.min(searched.len()))?
         .iter()
-        .position(|record| !same_held_id(&held_query_id(record), &id))?;
+        .position(|record| !QueryScopes::held_ids_match(scopes, &held_query_id(record), &id))?;
     Some(after + maker)
 }
 
@@ -7799,7 +7795,9 @@ fn refuse_rounds_join(
     span: std::ops::Range<usize>,
     program: &str,
 ) -> Result<()> {
-    let Some(next) = batches.query_scopes.as_ref().and(searched.get(span.end)) else {
+    use crate::blastinput::query_batch::QueryScopes;
+    let scopes = batches.query_scopes.as_ref();
+    let Some(next) = scopes.and(searched.get(span.end)) else {
         return Ok(());
     };
     if span.len() == 1 && batches.searched_span(span.end).len() == 1 {
@@ -7809,7 +7807,7 @@ fn refuse_rounds_join(
     let lead = batches.held_lead(span.end - 1);
     for query in [span.start, lead] {
         let id = held_query_id(&searched[query]);
-        if same_held_id(&id, &next_id) {
+        if QueryScopes::held_ids_match(scopes, &id, &next_id) {
             let mut label = Vec::new();
             crate::seqid::label::fasta(&id, &mut label);
             anyhow::bail!(
@@ -7877,6 +7875,18 @@ fn blastp_query_scopes(
         args.psi_search.is_some(),
         query_records,
     );
+    // The XML2 and JSON reports that NCBI makes after it drops their queries (psiblast's and
+    // deltablast's against a database).
+    let made_after_drop = outputs.formats.iter().any(|format| {
+        format
+            .report_format()
+            .and_then(crate::report::blast_xml2::Xml2Kind::of)
+            .is_some()
+    }) && report_write::xml2_query_dropped(
+        args,
+        database.is_some(),
+        (args.psi_search.is_none(), true),
+    );
     crate::blastinput::query_batch::QueryScopes::of_search(
         believed_queries,
         database.is_none(),
@@ -7893,25 +7903,20 @@ fn blastp_query_scopes(
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
+            // One rule for the run: a psiblast batch holds one query, so its other formats show no
+            // earlier query, and deltablast writes one format.
+            .with_held_by_match(made_after_drop)
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
             // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
             // scope (a psiblast library call), and so do the description lines beside outfmt 5 of
             // a database search (`common::database::DisplayIdScope`): the batches keep their keys
             // only in such calls.
             .with_batch_keys(
-                (outputs.formats.iter().any(|format| {
-                    format
-                        .report_format()
-                        .and_then(crate::report::blast_xml2::Xml2Kind::of)
-                        .is_some()
-                }) && report_write::xml2_query_dropped(
-                    args,
-                    database.is_some(),
-                    (args.psi_search.is_none(), true),
-                )) || (database.is_some()
-                    && crate::blastinput::query_batch::outfmts_describe_beside_xml(
-                        outputs.formats.iter().map(|format| format.outfmt),
-                    )),
+                made_after_drop
+                    || (database.is_some()
+                        && crate::blastinput::query_batch::outfmts_describe_beside_xml(
+                            outputs.formats.iter().map(|format| format.outfmt),
+                        )),
             )
     })
 }

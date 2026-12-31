@@ -51,3 +51,7 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
   `gb|X.1|KCNA` without a title, `gb|X.1|`, near: `untitlednames`, whose second record is `gb|X.1|KCNB`; `names` with one
   query a batch and `sp_keptfind.faa` (the letters of `s.faa`, those of `s_kcb9`, which the first query alone hits, as
   `gb|X.1|KCNB`), near: `keptnear`, the same queries against `s.faa`.
+- Added 2026-12-31, the joined reports of `psiblast` and `deltablast` with `-db` in 13 to 16, NCBI's bytes (also read by
+  `../../psiblast_query_names.rs`): `heldnext` and `heldthird` have the letters of `three`, the third query as `lcl|ppnnext`
+  and as `lcl|kcb9`, the id of a record of `../kb12c/kcp`; `heldown` is the first two records of `three` as `gb|KCW91010.1|`,
+  the id of a record of `kcp`, and `gb|KCW91010.1|KCNB`.

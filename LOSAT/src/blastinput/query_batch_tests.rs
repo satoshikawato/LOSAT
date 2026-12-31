@@ -554,9 +554,40 @@ fn a_query_of_another_handle_shows_itself() {
     }
 }
 
+/// The reports of psiblast and deltablast against a database in outfmt 13 to 16 head and join two
+/// queries where `CSeq_id::Match` takes them for one, in one batch and over batches
+/// (`QueryScopes::with_held_by_match`), and so do not tell the names apart as
+/// `a_query_of_another_handle_shows_itself` does.
+#[test]
+fn a_held_report_by_match_joins_queries_of_other_names() {
+    use super::{QueryScopeSpan, QueryScopes};
+    let shows = |fasta: &[u8], batch| {
+        let scopes = QueryScopes::new(QueryScopeSpan::Batch, "DELTABLAST").with_held_by_match(true);
+        xml_shows_of(scopes, fasta, batch)
+    };
+    for pair in [
+        &b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1|KCNB second\nMK\n"[..],
+        b">gb|KCW99999.1|KCNA first\nMKV\n>dbj|KCW99999.1| second\nMK\n",
+        b">gb||KCNA first\nMKV\n>emb||KCNA second\nMK\n",
+    ] {
+        assert_eq!(shows(pair, 2), (vec![(None, false), (Some(0), true)], 0));
+        assert_eq!(shows(pair, 1), (vec![(None, false), (None, true)], 0));
+    }
+    // `Match` tells `ref` from `gb`.
+    let other: &[u8] = b">gb|KCW99999.1| first\nMKV\n>ref|KCW99999.1| second\nMK\n";
+    for batch in [2, 1] {
+        assert_eq!(shows(other, batch), (vec![(None, false); 2], 1));
+    }
+    // A repeat of the second shows the first, which `Match` finds first.
+    let names: &[u8] = b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1|KCNB second\nMK\n\
+          >gb|KCW99999.1|KCNB third\nMK\n";
+    let first = vec![(None, false), (Some(0), true), (Some(0), true)];
+    assert_eq!(shows(names, 3), (first, 0));
+}
+
 /// The queries of a batch that outfmt 5 and 13 to 16 show as an earlier one are those that a walk
-/// over the batch finds (the first earlier query that `HeldIds::matches`), also where the scope's
-/// own answer spares the walk: every three of the ids of `handle_ids`.
+/// over the batch finds (the first earlier query that `HeldRule::matches`), also where the scope's
+/// own answer spares the walk: every three of the ids of `handle_ids`, by either rule.
 #[test]
 fn the_scopes_answer_shows_the_query_that_a_walk_finds() {
     use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -578,21 +609,26 @@ fn the_scopes_answer_shows_the_query_that_a_walk_finds() {
                 if (scopes.add_batch_ids(batch.map(|ids| (Some(ids), 3)), 0)).is_err() {
                     continue;
                 }
-                let shown =
-                    [0, 1, 2].map(|query| super::QueryScopes::xml_show(Some(&scopes), query).label);
-                let walk = [0, 1, 2].map(|query: usize| {
-                    (0..query).find(|&earlier| {
-                        super::HeldIds::matches(
-                            Some(&batch[earlier].best),
-                            Some(&batch[query].best),
-                        )
-                    })
-                });
-                if shown != walk {
-                    wrong.push(format!(
-                        "{:?} {shown:?} {walk:?}",
-                        batch.map(|ids| &ids.best)
-                    ));
+                let mut by_match = super::QueryScopes::new(super::QueryScopeSpan::Batch, "BLASTP")
+                    .with_held_by_match(true);
+                by_match
+                    .add_batch_ids(batch.map(|ids| (Some(ids), 3)), 0)
+                    .unwrap();
+                for scopes in [&scopes, &by_match] {
+                    let shown = [0, 1, 2]
+                        .map(|query| super::QueryScopes::xml_show(Some(scopes), query).label);
+                    let walk = [0, 1, 2].map(|query: usize| {
+                        (0..query).find(|&earlier| {
+                            let (earlier, query) = (&batch[earlier].best, &batch[query].best);
+                            scopes.held.rule.matches(earlier, query)
+                        })
+                    });
+                    if shown != walk {
+                        wrong.push(format!(
+                            "{:?} {shown:?} {walk:?}",
+                            batch.map(|ids| &ids.best)
+                        ));
+                    }
                 }
             }
         }
@@ -1833,8 +1869,16 @@ fn xml_shows(
     fasta: &[u8],
     batch: usize,
 ) -> (Vec<(Option<usize>, bool)>, usize) {
+    xml_shows_of(super::QueryScopes::new(span, "BLASTP"), fasta, batch)
+}
+
+/// `xml_shows` in the run's empty scopes `scopes`.
+fn xml_shows_of(
+    mut scopes: super::QueryScopes,
+    fasta: &[u8],
+    batch: usize,
+) -> (Vec<(Option<usize>, bool)>, usize) {
     let records = parsed_records(fasta);
-    let mut scopes = super::QueryScopes::new(span, "BLASTP");
     for (n, chunk) in records.chunks(batch).enumerate() {
         scopes
             .add_batch(chunk, &vec![false; chunk.len()], n * batch)

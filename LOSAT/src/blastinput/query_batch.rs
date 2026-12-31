@@ -2295,15 +2295,11 @@ impl RepeatQuery {
 // Seq-id: the best of its record's ids)
 /// The Seq-ids of a run's searched queries as NCBI's XML family formatter (outfmt 5, 13 to 16)
 /// meets them (`QueryScopes::xml_show`, `QueryScopes::xml_failing_query`). A query's Seq-id is the
-/// best of its record's ids (`BelievedIds::best`), and two match as `CSeq_id::Match` finds them
-/// (`seqid::defline_set::compare` gives `Sic::Yes`), whatever the scope holds: a record whose ids
-/// are all an earlier record's (`Meets::Repeat`) may still be of another Seq-id
-/// (`>emb|A1.1|ref|NP_1.1|` then `>ref|NP_1.1|`, review F2 of line RG-KB item 7), and two records
-/// that the scope tells apart may match (`ref|NP_1.1|` and `ref|NP_1|`, `pdb|1ABC|A` and
-/// `pdb|1ABC|`; line RG-KB item 7c). Two of one accession and version under other names or types
-/// (`gb|X.1|A` and `gb|X.1|B`), or of one name alone under other types (`gb||N` and `emb||N`), do not
-/// match here, though NCBI's `Match` does not tell them apart and so heads the later one's result with
-/// the earlier one's id, title and length: each heads its own (`PD-LOSAT-NCBI-DEFECTS #2558`).
+/// best of its record's ids (`BelievedIds::best`), and two match as `HeldRule` tells, whatever the
+/// scope holds: a record whose ids are all an earlier record's (`Meets::Repeat`) may still be of
+/// another Seq-id (`>emb|A1.1|ref|NP_1.1|` then `>ref|NP_1.1|`, review F2 of line RG-KB item 7), and
+/// two records that the scope tells apart may match (`ref|NP_1.1|` and `ref|NP_1|`, `pdb|1ABC|A` and
+/// `pdb|1ABC|`; line RG-KB item 7c).
 ///
 /// - The label: NCBI shows the result of a query with the id, title and length of the first query
 ///   of the result's batch whose Seq-id matches the result's (`labels`: where that is an earlier
@@ -2321,6 +2317,8 @@ impl RepeatQuery {
 /// a batch's.
 #[derive(Debug, Default)]
 struct HeldIds {
+    /// Which Seq-ids match.
+    rule: HeldRule,
     /// Once a batch added the run's first searched query: the first searched query of the held
     /// report of the last query noted, and its Seq-id (`None`: a query without ids of its own,
     /// whose local id no other query has).
@@ -2338,66 +2336,40 @@ struct HeldIds {
     rounds_joins: Vec<usize>,
 }
 
-/// A searched query whose result shows an earlier searched query of its batch (`HeldIds::labels`).
-#[derive(Debug)]
-struct Label {
-    query: usize,
-    /// The earlier query whose id, title and length the result shows.
-    shown: usize,
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:713-719, 2363-2413
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
+/// Which searched queries' Seq-ids match where NCBI's XML family formatter compares them, to head a
+/// result and to join it to the held report: the one test of the run's labels, joins, makers of held
+/// reports and refusals (`HeldIds`, `QueryScopes::held_ids_match`), chosen once for the run
+/// (`QueryScopes::with_held_by_match`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum HeldRule {
+    /// Those that NCBI's `CSeq_id::Match` takes for one, but for two of one accession and version
+    /// under other names or types (`gb|X.1|A` and `gb|X.1|B`), or of one name alone under other types
+    /// (`gb||N` and `emb||N`): each heads its own result, where NCBI heads the later one's with the
+    /// earlier one's id, title and length (`PD-LOSAT-NCBI-DEFECTS #2558`).
+    #[default]
+    OwnIds,
+    /// NCBI's `Match`: the reports of psiblast and deltablast against a database in outfmt 13 to 16,
+    /// which NCBI makes in the scope of a later batch, whose queries decide what the report's hits
+    /// are shown as (line RG-ID, row query-shown-as-itself).
+    NcbiMatch,
 }
 
-/// The lead of the held report as the queries of a batch meet it (`HeldIds::note`): `None` while
-/// it is the lead of an earlier batch (`HeldIds::lead`), then a query of the batch and its Seq-id,
-/// borrowed from the batch's records (`HeldIds::lead` takes it at the batch's end).
-type BatchLead<'r> = Option<(usize, Option<&'r crate::seqid::ParsedSeqId>)>;
-
-impl HeldIds {
-    /// Notes the searched query `query` with the Seq-id `id` (`None`: no ids of its own), which
-    /// an earlier searched query of its batch may match where `candidate` (its ids meet the scope
-    /// other than `Meets::New`, or `QueryScope::add_version_form`); `shown`: the first of its
-    /// batch that it matches (the run's number). Whether it is the run's first.
-    fn note<'r>(
-        &mut self,
-        lead: &mut BatchLead<'r>,
-        query: usize,
-        id: Option<&'r crate::seqid::ParsedSeqId>,
-        candidate: bool,
-        shown: Option<usize>,
-    ) -> bool {
-        let matches = Self::matches;
-        if let Some(shown) = shown {
-            self.labels.push(Label { query, shown });
-        }
-        let joins = match (&*lead, &self.lead) {
-            (Some((_, lead_id)), _) => candidate && matches(*lead_id, id),
-            (None, Some((_, lead_id))) => matches(lead_id.as_ref(), id),
-            (None, None) => {
-                *lead = Some((query, id));
-                return true;
-            }
-        };
-        if joins {
-            self.joins.push(query);
-        } else {
-            self.second.get_or_insert(query);
-            *lead = Some((query, id));
-        }
-        false
+impl HeldRule {
+    /// Whether two searched queries' Seq-ids match.
+    fn matches(self, a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
+        crate::seqid::relation::matches(a, b)
+            && (self == Self::NcbiMatch || !Self::two_handles(a, b))
     }
 
-    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
-    /// Whether two searched queries' Seq-ids (`None`: no ids of its own) match as NCBI's
-    /// formatter compares them (`CSeq_id::Match`, `seqid::defline_set::compare` gives `Sic::Yes`),
-    /// but for two of other names or types (`two_handles`): the one test of the labels, the joins and
-    /// `rounds_joins`.
-    fn matches(
+    /// `matches` of the Seq-ids of two queries that may have none of their own (`None`).
+    fn both_match(
+        self,
         a: Option<&crate::seqid::ParsedSeqId>,
         b: Option<&crate::seqid::ParsedSeqId>,
     ) -> bool {
-        a.zip(b).is_some_and(|(a, b)| {
-            crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
-                && !Self::two_handles(a, b)
-        })
+        a.zip(b).is_some_and(|(a, b)| self.matches(a, b))
     }
 
     /// Whether `a` and `b`, which `CSeq_id::Match` takes for one, are two handles of one own key (an
@@ -2418,6 +2390,61 @@ impl HeldIds {
             name_alone(a) && name_alone(b)
         }
     }
+}
+
+/// A searched query whose result shows an earlier searched query of its batch (`HeldIds::labels`).
+#[derive(Debug)]
+struct Label {
+    query: usize,
+    /// The earlier query whose id, title and length the result shows.
+    shown: usize,
+}
+
+/// The lead of the held report as the queries of a batch meet it (`HeldIds::note`): `None` while
+/// it is the lead of an earlier batch (`HeldIds::lead`), then a query of the batch and its Seq-id,
+/// borrowed from the batch's records (`HeldIds::lead` takes it at the batch's end).
+type BatchLead<'r> = Option<(usize, Option<&'r crate::seqid::ParsedSeqId>)>;
+
+impl HeldIds {
+    /// No query noted yet, of the rule `rule`.
+    fn of(rule: HeldRule) -> Self {
+        Self {
+            rule,
+            ..Self::default()
+        }
+    }
+
+    /// Notes the searched query `query` with the Seq-id `id` (`None`: no ids of its own), which
+    /// an earlier searched query of its batch may match where `candidate`; `shown`: the first of its
+    /// batch that it matches (the run's number). Whether it is the run's first.
+    fn note<'r>(
+        &mut self,
+        lead: &mut BatchLead<'r>,
+        query: usize,
+        id: Option<&'r crate::seqid::ParsedSeqId>,
+        candidate: bool,
+        shown: Option<usize>,
+    ) -> bool {
+        let rule = self.rule;
+        if let Some(shown) = shown {
+            self.labels.push(Label { query, shown });
+        }
+        let joins = match (&*lead, &self.lead) {
+            (Some((_, lead_id)), _) => candidate && rule.both_match(*lead_id, id),
+            (None, Some((_, lead_id))) => rule.both_match(lead_id.as_ref(), id),
+            (None, None) => {
+                *lead = Some((query, id));
+                return true;
+            }
+        };
+        if joins {
+            self.joins.push(query);
+        } else {
+            self.second.get_or_insert(query);
+            *lead = Some((query, id));
+        }
+        false
+    }
 
     /// Notes the end of the batch whose `searched` searched queries start at `batch_start`, of
     /// Seq-id `first` (`HeldIds::note`): the held report's lead as the batch's queries left it
@@ -2436,7 +2463,7 @@ impl HeldIds {
         let joins = self
             .lead
             .as_ref()
-            .is_some_and(|(_, lead_id)| Self::matches(lead_id.as_ref(), first));
+            .is_some_and(|(_, lead_id)| self.rule.both_match(lead_id.as_ref(), first));
         if searched > 1 && joins {
             self.rounds_joins.push(batch_start);
         }
@@ -3352,7 +3379,8 @@ impl QueryScopes {
         skipped: &[bool],
         first_searched: usize,
     ) {
-        let held = std::mem::take(&mut self.held);
+        let none = HeldIds::of(self.held.rule);
+        let held = std::mem::replace(&mut self.held, none);
         let refusal = self.add_batch(records, skipped, first_searched).err();
         self.held = held;
         if let Some(repeats) = refusal
@@ -3436,6 +3464,29 @@ impl QueryScopes {
             before: None,
             joins_held: held.joins.binary_search(&query).is_ok(),
         }
+    }
+
+    /// With `by_match`, NCBI's `CSeq_id::Match` alone tells which queries' results the XML family's
+    /// reports join and head as one (`HeldRule`); before the first batch is added.
+    pub(crate) fn with_held_by_match(mut self, by_match: bool) -> Self {
+        self.held.rule = match by_match {
+            true => HeldRule::NcbiMatch,
+            false => HeldRule::OwnIds,
+        };
+        self
+    }
+
+    /// Whether the Seq-ids `a` and `b` of two searched queries match in the run's held reports
+    /// (`HeldRule`; `scopes`: the run's scopes, `None` without `-parse_deflines`, where each query's
+    /// local id is its own, by either rule).
+    pub(crate) fn held_ids_match(
+        scopes: Option<&Self>,
+        a: &crate::seqid::ParsedSeqId,
+        b: &crate::seqid::ParsedSeqId,
+    ) -> bool {
+        scopes
+            .map_or(HeldRule::default(), |scopes| scopes.held.rule)
+            .matches(a, b)
     }
 
     /// Whether the batch of several searched queries that starts at the run's searched query
@@ -3648,16 +3699,20 @@ impl QueryScopes {
             }
             if is_searched {
                 let id = believed.map(|believed| &believed.best);
-                let candidate = other_form || (id.is_some() && meets != Some(Meets::New));
+                // By NCBI's rule an earlier query of another handle can match too.
+                let rule = self.held.rule;
+                let candidate = other_form
+                    || (id.is_some() && (meets != Some(Meets::New) || rule == HeldRule::NcbiMatch));
                 let query = first_searched + searched;
                 one_id &= believed.is_none_or(|believed| believed.ids.len() == 1);
                 // The first record of the scope with the handle of the query's Seq-id is the first
-                // query of the batch that it matches where the batch has that record, one handle
-                // means a match, every record of the batch is searched and has no other id, and no
-                // earlier id is this one in another form.
+                // query of the batch that it matches (`HeldRule::OwnIds`) where the batch has that
+                // record, one handle means a match, every record of the batch is searched and has
+                // no other id, and no earlier id is this one in another form.
                 let repeats = match meets {
                     Some(Meets::Repeat { first: (first, _) })
-                        if one_id
+                        if rule == HeldRule::OwnIds
+                            && one_id
                             && !other_form
                             && searched == place
                             && id.is_some_and(crate::seqid::relation::handle_implies_match) =>
@@ -3674,7 +3729,7 @@ impl QueryScopes {
                     let mut earlier = (batch_records.clone().take(place))
                         .filter(|&(_, _, searched)| searched)
                         .map(|(believed, _, _)| believed.map(|believed| &believed.best));
-                    earlier.position(|other| HeldIds::matches(other, id))
+                    earlier.position(|other| rule.both_match(other, id))
                 });
                 if searched == 0 {
                     first_id = id;

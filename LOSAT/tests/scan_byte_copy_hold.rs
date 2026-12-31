@@ -4,8 +4,8 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127
 //! The switch is in the strict set (on unless it is `0`) and acts in the vector forms of the scan,
-//! on x86-64 CPUs with AVX2 and POPCNT and on little-endian aarch64 (tblastn's units, blastx's
-//! direct seed loop, and on x86-64 only tblastx's group tables of the full backbone). Its copy gives the pairs, the
+//! on x86-64 CPUs with AVX2 and POPCNT, on little-endian aarch64 and on wasm32 (tblastn's units,
+//! blastx's direct seed loop, and but for aarch64 tblastx's group tables of the full backbone). Its copy gives the pairs, the
 //! return value and `s_range` of `=0` on every call (the lib tests
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit` and
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`), so the property under test is that the

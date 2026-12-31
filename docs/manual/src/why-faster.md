@@ -69,7 +69,7 @@ LOSAT uses no buffer. It tests the hits where they already stand, in the lookup 
 
 The result is the same because a hit changes only the record of its own diagonal. Hits that are tested together lie on different diagonals, and the hits that pass are extended in BLAST+'s order. In four `blastp` searches with a development build, this stage took LOSAT 3.0× to 3.4× fewer cycles than BLAST+.
 
-`tblastn` has to look up every word of the translated database. BLAST+ takes one word at a time, with a test for each. At the default word size of 3, with AVX2 on x86-64 or NEON on 64-bit ARM, LOSAT works out where 16 words stand in the lookup table at once, and it lists those that have hits without a guess for each word. Without either, as on older x86-64 or in WebAssembly, it lists them one word at a time, but also without a guess for each. In every case the words come out in BLAST+'s order, so the hits are the same.
+`tblastn` has to look up every word of the translated database. BLAST+ takes one word at a time, with a test for each. At the default word size of 3, with AVX2 on x86-64, with NEON on 64-bit ARM, or in WebAssembly, LOSAT works out where 16 words stand in the lookup table at once, and it lists those that have hits without a guess for each word. On other processors, such as older x86-64 without AVX2, it lists them one word at a time, but also without a guess for each. In every case the words come out in BLAST+'s order, so the hits are the same.
 
 We measured one human protein against the human genome (GRCh38) at 1 thread, with a development build. The search ran on an x86-64 processor with AVX2. This step took BLAST+ 82 billion cycles and LOSAT 20 billion. The whole search took BLAST+ 45.0 seconds and LOSAT 12.6 seconds.
 

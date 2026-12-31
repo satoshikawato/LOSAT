@@ -489,6 +489,7 @@ fn suite_members(root: &str) -> Vec<Member> {
     declarations(&tokenize(&read(&manifest_dir().join(root))))
         .into_iter()
         .filter(|decl| decl.inline.is_empty())
+        .filter(|decl| (decl.name.as_str(), decl.path.as_deref()) != (SUPPORT.0, Some(SUPPORT.1)))
         .map(|decl| Member {
             suite_root: root.to_string(),
             path_attr: decl.path,
@@ -496,6 +497,10 @@ fn suite_members(root: &str) -> Vec<Member> {
         })
         .collect()
 }
+
+/// The module with what the tests share (`tests/support/mod.rs`): a suite root declares it beside its
+/// members, once, and it holds no test.
+const SUPPORT: (&str, &str) = ("support", "../support/mod.rs");
 
 /// The file stem a member declares through `#[path = "../<file>.rs"]`, if it has that form.
 fn member_file(member: &Member) -> Option<String> {

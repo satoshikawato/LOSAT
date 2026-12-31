@@ -92,6 +92,12 @@ pub fn unique_dir(label: &str) -> TempPath {
     new_dir(label, false)
 }
 
+/// [`unique_dir`], but the directory is kept when the test panics: a failed test leaves its inputs and
+/// reports to be looked at.
+pub fn scratch(label: &str) -> TempPath {
+    new_dir(label, true)
+}
+
 fn new_dir(label: &str, keep_on_failure: bool) -> TempPath {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let base = std::env::temp_dir();

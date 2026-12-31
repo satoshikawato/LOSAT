@@ -9,62 +9,11 @@
 //! batches before); and that a range goes with every format but those NCBI's formatting handler
 //! refuses.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-fn fixture(path: &str) -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(path)
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn temp_path(name: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat-blastx-range-{}-{}-{name}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-struct Run {
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-    code: Option<i32>,
-}
+use crate::support::{argument, fasta, losat, scratch, test_file, LosatCommand, Run};
 
 /// One `losat blastx` run with `args` and `env` as its only variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` is a file of its own: a binary built with the `blastx-worker-probe`
-/// feature (`cargo test --all-features`) needs it as soon as a search has more than one thread.
 fn blastx(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let log = temp_path("worker.log");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .arg("blastx")
-        .args(args)
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let _ = std::fs::remove_file(&log);
-    Run {
-        stdout: output.stdout,
-        stderr: output.stderr,
-        code: output.status.code(),
-    }
+    losat().arg("blastx").args(args).vars(env).run()
 }
 
 /// Every ranged search below writes, at two to four threads, with and without the flow of query
@@ -75,12 +24,12 @@ fn blastx(args: &[&str], env: &[(&str, &str)]) -> Run {
 #[cfg(feature = "parallel")]
 #[test]
 fn ranged_runs_do_not_depend_on_the_threads_or_the_batch_flow() {
-    let many = fixture("tests/fasta/outfmt0/sxd_bx_many_q.fna");
-    let mje = fixture("tests/fasta/MjeNMV.faa");
-    let unsearched = fixture("tests/fasta/outfmt0/x16_bx_q_unsearched.fna");
-    let bslice = fixture("tests/db_search/bslice.faa");
-    let pd_query = fixture("tests/fasta/outfmt0/pd_sub_q.fna");
-    let pd_subject = fixture("tests/fasta/outfmt0/pd_sub_p.faa");
+    let many = argument(&fasta("outfmt0/sxd_bx_many_q.fna"));
+    let mje = argument(&fasta("MjeNMV.faa"));
+    let unsearched = argument(&fasta("outfmt0/x16_bx_q_unsearched.fna"));
+    let bslice = argument(&test_file("db_search/bslice.faa"));
+    let pd_query = argument(&fasta("outfmt0/pd_sub_q.fna"));
+    let pd_subject = argument(&fasta("outfmt0/pd_sub_p.faa"));
     let searches: [(&str, Vec<&str>, &str, bool); 7] = [
         (
             "many records, outfmt 7",
@@ -193,17 +142,9 @@ fn ranged_runs_do_not_depend_on_the_threads_or_the_batch_flow() {
         let reference = blastx(args, &[("BATCH_SIZE", batch_size)]);
         if *fails {
             assert_eq!(reference.code, Some(3), "{what}");
-            assert!(
-                String::from_utf8_lossy(&reference.stderr).contains("Empty sequence list"),
-                "{what}"
-            );
+            assert!(reference.stderr.contains("Empty sequence list"), "{what}");
         } else {
-            assert_eq!(
-                reference.code,
-                Some(0),
-                "{what}: {}",
-                String::from_utf8_lossy(&reference.stderr)
-            );
+            assert_eq!(reference.code, Some(0), "{what}: {}", reference.stderr);
         }
         assert!(!reference.stdout.is_empty(), "{what}: no report");
         for threads in ["2", "3", "4"] {
@@ -217,11 +158,7 @@ fn ranged_runs_do_not_depend_on_the_threads_or_the_batch_flow() {
                 let context = format!("{what}, {threads} threads, LOSAT_X_BXFLOW={flow}");
                 assert_eq!(run.code, reference.code, "{context}");
                 assert!(run.stdout == reference.stdout, "{context}: standard output");
-                assert_eq!(
-                    String::from_utf8_lossy(&run.stderr),
-                    String::from_utf8_lossy(&reference.stderr),
-                    "{context}"
-                );
+                assert_eq!(run.stderr, reference.stderr, "{context}");
             }
         }
     }
@@ -233,12 +170,13 @@ fn ranged_runs_do_not_depend_on_the_threads_or_the_batch_flow() {
 /// their side files).
 #[test]
 fn a_range_goes_with_every_format_but_ncbis_errors() {
-    let query = fixture("tests/db_search/bslice_q.fna");
-    let subject = fixture("tests/db_search/bslice.faa");
+    let query = argument(&test_file("db_search/bslice_q.fna"));
+    let subject = argument(&test_file("db_search/bslice.faa"));
     for format in ["5", "8", "9", "11", "12", "15", "16", "17", "19", "21"] {
         for range in ["-query_loc", "-subject_loc"] {
-            let out = temp_path("out");
-            let out_text = out.to_string_lossy().into_owned();
+            let dir = scratch("blastx-range-out");
+            let out = dir.join("out");
+            let out_text = argument(&out);
             let run = blastx(
                 &[
                     "-query", &query, "-subject", &subject, range, "1-100", "-outfmt", format,
@@ -246,7 +184,7 @@ fn a_range_goes_with_every_format_but_ncbis_errors() {
                 ],
                 &[],
             );
-            let stderr = String::from_utf8_lossy(&run.stderr);
+            let stderr = &run.stderr;
             let ncbi_error = match format {
                 "17" => Some("SAM format is only applicable to blastn"),
                 "19" => Some("AIRR rearrangement format is only applicable to igblastn"),
@@ -255,7 +193,6 @@ fn a_range_goes_with_every_format_but_ncbis_errors() {
             };
             assert!(run.stdout.is_empty(), "{format} {range}");
             let written = std::fs::read(&out).ok();
-            let _ = std::fs::remove_file(&out);
             if let Some(ncbi_error) = ncbi_error {
                 assert_eq!(run.code, Some(1), "{format} {range}: {stderr}");
                 assert!(stderr.contains(ncbi_error), "{format} {range}: {stderr}");

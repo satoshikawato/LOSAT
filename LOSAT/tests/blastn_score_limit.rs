@@ -176,13 +176,14 @@ fn a_score_that_two_subject_chunks_take_past_the_limit_is_the_error() {
     }
 }
 
-/// The same for two chunks of the query (`CHUNK_SIZE`): what the search without them writes.
+/// The same for two chunks of the query, 55,050 letters each (a query is cut where it holds
+/// `CHUNK_SIZE` less the overlap of 100 twice): what the search without them writes.
 #[test]
 fn a_score_that_two_query_chunks_take_past_the_limit_is_the_error() {
     let dir = temp_support::unique_dir("blastn_score_limit_query_chunks");
     write_fasta(&dir.path().join("q.fa"), &[("q", &sequence(110_000))]);
     for threads in [1, 4] {
-        let split = error_output(dir.path(), "q", "q", threads, "60000");
+        let split = error_output(dir.path(), "q", "q", threads, "50000");
         let whole = error_output(dir.path(), "q", "q", threads, "");
         assert_eq!((split.stdout, split.stderr), (whole.stdout, whole.stderr));
     }

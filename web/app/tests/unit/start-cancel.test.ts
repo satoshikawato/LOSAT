@@ -93,6 +93,7 @@ const strategyOfVersion = (disk: DiskFile) => ({
     draft.setExtra('-version -import_search_strategy s.ss');
     draft.setStrategy(disk);
   },
+  letGo: ({ draft }: SettingsForm) => draft.setExtra(''),
 });
 const conffileOfVersion = (disk: DiskFile) => ({
   ...conffile(disk),
@@ -486,6 +487,16 @@ it('a -conffile file is read once for changes of other options while its disk do
   draft.setConffile(new DiskFile('[BLAST]\n', 'local.ini'));
   await draft.idle();
   expect(draft.state.get().validation).toEqual({ state: 'ok' });
+});
+
+it('the check of the options beside -version answers once another search strategy file is chosen in place of a dead one', async () => {
+  const { draft } = await form();
+  draft.setExtra('-version -import_search_strategy s.ss');
+  draft.setStrategy(dead('s.ss'));
+  await settle();
+  expect(draft.state.get().validation.state).toBe('checking');
+  draft.setStrategy(new File(['x'], 's.ss'));
+  await until(() => draft.state.get().validation.state === 'ok');
 });
 
 it('a validation without a -conffile file is waited for when one is chosen meanwhile: only that file can take for ever', async () => {

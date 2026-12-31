@@ -3359,9 +3359,10 @@ export class SearchDraft {
   /**
    * One validation at a time, the latest winning: one that comes while another runs waits for it, and
    * then validates only if no newer change came meanwhile. So a validation with the file of -conffile
-   * or of -import_search_strategy, which the Data worker reads on an instance of its own, never runs beside
-   * another one that reads the file again, and none starts for an argv that is already out of date. Once the
-   * form lets that file go, its reading is waited for no more (`scheduleValidation`): a disk that does not answer never ends it.
+   * or of -import_search_strategy, which the Data worker reads on an instance of its own, runs beside
+   * another one that reads the file again only where the form's files changed, and none starts for an argv
+   * that is already out of date. Once the form lets that file go, its reading is waited for no more
+   * (`scheduleValidation`): a disk that does not answer never ends it.
    */
   /** Settles once no validation waits or runs; one that waits runs now, as idle runs it (askAgain). */
   private async validationSettled(): Promise<void> {

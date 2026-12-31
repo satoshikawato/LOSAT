@@ -661,7 +661,7 @@ function guardSharedMemory(bytes) {
 // ones), no memory.fill, memory.copy or atomic memory instruction anywhere else, and as many
 // direct calls of the helpers as the record counts. So no unguarded instruction remains; which
 // helper replaced which instruction is not checked (a build that needs that guards the input
-// again and compares: prepare_release_candidate_v020.py). A host trusts the record; the build
+// again and compares: prepare_release_candidate.py). A host trusts the record; the build
 // checks the artifact it ships with this.
 function verifyGuarded(bytes) {
   const record = guardRecord(bytes);

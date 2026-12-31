@@ -100,6 +100,24 @@ for batch in batches:
 
 The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports is one call of the engine, and Ctrl-C takes effect when it returns.
 
+## Searching one database many times
+
+Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
+
+```python
+seen = set()
+with search.open_session(pylosat.Database("db")) as session:
+    for _ in range(5):
+        outcome = session.run(query, outfmt="6")
+        print(outcome.reports[0].text, end="")
+        hit = next((h for h in outcome.hsps if h.s_idx not in seen and h.subject_aligned), None)
+        if hit is None:
+            break
+        seen.add(hit.s_idx)
+        seq = hit.subject_aligned.replace("-", "")
+        query = pylosat.Sequences.from_pairs([(hit.subject_id, seq)])
+```
+
 ## Tools
 
 ```python

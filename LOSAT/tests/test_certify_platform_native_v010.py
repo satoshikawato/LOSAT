@@ -83,7 +83,9 @@ class PlatformCertificationTests(unittest.TestCase):
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(payload)
-        subprocess.run(["git", "add", "--all"], cwd=root, check=True)
+        subprocess.run(
+            ["git", "-c", "core.autocrlf=false", "add", "--all"], cwd=root, check=True
+        )
         subprocess.run(
             [
                 "git",

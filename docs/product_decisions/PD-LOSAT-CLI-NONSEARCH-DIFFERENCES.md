@@ -431,7 +431,7 @@ BLAST+.
    `Error: -query: 'x.fa.gz' is named .gz but is not gzip data (...); LOSAT reads a file named
    .gz through gzip` (`.bz2` / bzip2, `.zst` / zstd alike; exit code 1; outfmt 11 writes the
    error archive it writes for a file that does not open); so does a `.bz2` or `.zst` file cut
-   short, wherever it is cut, with `Error: -query: 'x.fa.zst' is named .zst but ends too early:
+   short, wherever it is cut inside a stream or frame, with `Error: -query: 'x.fa.zst' is named .zst but ends too early:
    its zstd data is cut short; get the file again, or compress it again`
    (`PD-LOSAT-NCBI-DEFECTS #2595`). A plain file, or a compressed file
    read through `-query -`, is unchanged, so no search result that NCBI can produce differs.

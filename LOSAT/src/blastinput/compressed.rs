@@ -192,7 +192,7 @@ const STALLED: &str = "the decoder neither took input nor gave output";
 
 /// The error text of a `.bz2` or `.zst` file that ends inside a stream or frame (`cut_short`), for
 /// which `Compression::not_data` has a sentence of its own: the file is that format.
-const CUT_SHORT: &str = "the file is cut short";
+pub(crate) const CUT_SHORT: &str = "the file is cut short";
 
 /// The error of a `.bz2` or `.zst` file that ends inside a stream or frame, wherever the end falls:
 /// what was read is not the file, and nothing else would tell the user (Owner, 2026-12-31,
@@ -807,8 +807,8 @@ enum ZstdState {
     /// (`is_finished`, `can_collect`).
     OneBlock,
     /// After the first block of a frame that has more: ruzstd counts the frame as finished
-    /// (`FINISHED`), and the bytes are given out but the frame's window (`ZstdFrames::window`) up to
-    /// its last block.
+    /// (`FINISHED`), and the bytes are given out but the frame's window (`ZstdFrames::window`) up
+    /// to its last block.
     Blocks,
     /// A frame that its window does not hold as libzstd's one pass reads it (`reads_in_one_pass`):
     /// the frame is gathered in `ZstdFrames::unit` from its start, its header first, block by
@@ -1274,8 +1274,8 @@ pub(crate) const NCBI_CHUNK: usize = 16 * 1024;
 /// decoded size is the growth of `can_collect` (`ZstdFrames::check_decoded` needs it; a frame that
 /// is not finished hides the size while the frame's bytes fit in its window). ruzstd decodes the
 /// frame's real blocks after it as before, and the real last block, then the real checksum, end the
-/// frame again; LOSAT keeps the window's bytes in the decoder itself (`ZstdFrames::window`), as ruzstd
-/// does for a frame that is not finished.
+/// frame again; LOSAT keeps the window's bytes in the decoder itself (`ZstdFrames::window`), as
+/// ruzstd does for a frame that is not finished.
 ///
 /// ruzstd 0.9.1 reference: src/decoding/frame_decoder.rs:309-371 (`decode_blocks`: the last
 /// block sets `frame_finished`, then reads the checksum; nothing there reads `frame_finished`),

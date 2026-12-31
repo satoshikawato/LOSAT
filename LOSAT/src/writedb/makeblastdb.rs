@@ -20,7 +20,7 @@ use super::taxid_set::{TaxIdMapError, TaxIdSet};
 use super::time::LocalTime;
 use super::writer::{DbVersion, Indices};
 use super::WriteDbError;
-use crate::blastinput::compressed::{compression_of_name, Compression, NCBI_CHUNK};
+use crate::blastinput::compressed::{compression_of_name, Compression, CUT_SHORT, NCBI_CHUNK};
 use crate::blastinput::ncbi_environment::{ApplicationSettings, DiagTarget, PathRules, TextPlace};
 use crate::ncbi_str::string_to_uint8_data_size_bytes;
 use crate::report::ostream::{ends_like_sigpipe, StreamEnd};
@@ -682,7 +682,8 @@ impl<'a> CompressedInput<'a> {
     /// calls: 16 KiB of the file, room for 16 KiB of output, 1 byte less after the first output. A
     /// call that fails throws out of `istream::read`, whose `gcount()` is then 0 whatever the calls
     /// before it gave: not FASTA. (The zstd decoder does not make libzstd's calls: a `.zst` file is
-    /// judged by the bytes before the fault.)
+    /// judged by the bytes before the fault.) A `.bz2` or `.zst` file cut short gets no such
+    /// warning: it may well be FASTA, and the build says what is wrong with it.
     ///
     /// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441, 566-605
     /// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:650-657
@@ -697,8 +698,10 @@ impl<'a> CompressedInput<'a> {
         self.file.piece.set(usize::MAX);
         // The build meets a fault again where its reading comes to it.
         self.file.failed.set(false);
-        let failed = self.fault.take().is_some();
-        fasta && !(failed && compression != Compression::Zstd)
+        match self.fault.take() {
+            Some(fault) if fault == CUT_SHORT => true,
+            fault => fasta && (fault.is_none() || compression == Compression::Zstd),
+        }
     }
 
     /// The fault of the compressed data that ended the reading, if the file itself read without

@@ -1179,6 +1179,7 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
     let refused = [
         (s_run, damaged.clone()),
         (frame(&w10, &[(2, &run)]), damaged.clone()),
+        (frame(&w10, &[(2, &run), (0, b"\n")]), damaged.clone()),
         (sized_run(5460), damaged),
         (frame(&w10, &[(0, &a1), (2, &lb)]), says(1027, 1024)),
         (pad16385, says(1027, 1024)),
@@ -1237,9 +1238,9 @@ fn zstd_blocks_over_their_frames_largest_are_refused_outside_one_pass() {
 // zstd-block-size-over-window) a compressed block of 2,003 bytes that decodes to 2,000 (o_lit2k)
 // and the zstd CLI's block of 28 bytes that decodes to 3,220, with its checksum (o_cli3220). Where
 // libzstd streams the frame, exit status 6: the padded frame of 16,387 bytes (q_raw2k_pad16387) and
-// content sizes over 16 KiB (p_raw2k_over16k, p_rle20k). A match offset of 2,500 in the same window is read in one pass too
-// (rv2/probe t_offset, exit status 0). Each also after a frame of 114 bytes (L_p_raw2k), read from
-// its own start.
+// content sizes over 16 KiB (p_raw2k_over16k, p_rle20k). A match offset of 2,500 in the same window
+// is read in one pass too (rv2/probe t_offset, exit status 0). Each also after a frame of 114 bytes
+// (L_p_raw2k), read from its own start.
 #[test]
 fn zstd_frames_with_a_block_over_their_window_are_read_in_one_pass() {
     const WINDOW_LOG_10: u8 = 0;
@@ -1373,7 +1374,8 @@ fn with_checksum(frame: &[u8]) -> Vec<u8> {
 // frame or a skippable frame is a whole file. The units: bzip2 streams of one block, of two and
 // of none; zstd frames of a raw, an RLE and a compressed block, with and without a content size and
 // a checksum; one of more than its window, whose first bytes are given out before its end; frames
-// read in one pass (windows of 256 MiB and of 1 KiB); the zstd CLI's files; skippable frames.
+// read in one pass (windows of 256 MiB and of 1 KiB); the zstd CLI's files, one of them of five
+// compressed blocks; skippable frames.
 #[test]
 fn a_file_cut_short_anywhere_is_refused() {
     let mut two_blocks = Vec::new();
@@ -1460,6 +1462,10 @@ fn a_file_cut_short_anywhere_is_refused() {
         (
             fixture("compressed/prot.faa.zst"),
             fixture("seqdb/prot.faa"),
+        ),
+        (
+            fixture("compressed/blocks.fna.zst"),
+            fixture("db_search/bnqloc_q.fna"),
         ),
     ]);
 

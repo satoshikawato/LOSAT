@@ -945,13 +945,15 @@ fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does()
 // LOSAT: a `.bz2` or `.zst` file cut short is refused, with exit status 1: makeblastdb leaves no
 // database, a search writes no report. NCBI's makeblastdb builds the database of the bytes before
 // the cut, without a message (`PD-LOSAT-NCBI-DEFECTS`, exception 7). The files give whole records
-// before the cut: a stream of ten blocks cut in the fifth, a frame after a whole one cut in its block.
+// before the cut: a stream of ten blocks cut in the fifth, a frame after a whole one cut in its
+// block, and, for the test of the format, which meets the cut, a frame that lacks its last byte.
 #[test]
 fn a_bzip2_or_zstd_file_cut_short_is_refused() {
     let dir = temp_path("cut_compressed", "dir");
     fs::create_dir_all(&dir).unwrap();
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
     let blocks = fs::read(fixtures.join("cut_blocks.fa.bz2")).unwrap();
+    let one_block = fs::read(fixtures.join("one_block.fa.bz2")).unwrap();
     let frame = fs::read(fixtures.join("mask_nucl.fna.zst")).unwrap();
     for (name, suffix, format, cut) in [
         ("cut.fna.bz2", ".bz2", "bzip2", blocks[..9_050].to_vec()),
@@ -960,6 +962,18 @@ fn a_bzip2_or_zstd_file_cut_short_is_refused() {
             ".zst",
             "zstd",
             [&frame[..], &frame[..frame.len() / 2]].concat(),
+        ),
+        (
+            "last.fna.zst",
+            ".zst",
+            "zstd",
+            frame[..frame.len() - 1].to_vec(),
+        ),
+        (
+            "last.fna.bz2",
+            ".bz2",
+            "bzip2",
+            one_block[..one_block.len() - 1].to_vec(),
         ),
     ] {
         let input = dir.join(name);
@@ -978,7 +992,8 @@ fn a_bzip2_or_zstd_file_cut_short_is_refused() {
         let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
         assert_eq!(built.status.code(), Some(1), "{name}: {stderr}");
         assert!(
-            stderr.ends_with(&format!("losat makeblastdb: -in: {}", sentence(name))),
+            stderr.ends_with(&format!("losat makeblastdb: -in: {}", sentence(name)))
+                && !stderr.contains("does NOT appear to be FASTA"),
             "{stderr}"
         );
         let left: Vec<_> = fs::read_dir(&dir)

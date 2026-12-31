@@ -8,7 +8,9 @@
 - LOSAT Web: "Edit Search" keeps a file in the form only when the file is still the one that the run searched. Where the disk
   takes longer than 15 seconds and the time of a slow disk (50 MB/s) to tell, the form gets the text that the run searched, and
   says so: "The file q.fa could not be read in time, so the query is now the text that Run 1 searched. To use the file, remove
-  that text and choose it again."
+  that text and choose it again." A wait of more than a moment shows "Reading the files…" under the button, with Cancel, which
+  leaves the form as it is. Before it replaces a file that could not be read in time, it asks, and says that it is not known
+  whether a run searched it.
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it was read, also
   while its run waits or reads the file; the run is then a failed one in Results, with the same sentence. In Firefox the
   database was made without the sequences appended since, or of the edited text, without a word. A file over 2.1 GB, which is too
@@ -17,7 +19,9 @@
 - LOSAT Web: a list file of a database search (`-seqidlist`, `-taxidlist` and their like), a PSSM, an alignment or a PHI
   pattern file (`-phi_pattern`) is read whole as it is at "Run LOSAT", also when the search waits for another one, or the
   search stops with "Choose it again." where the browser refuses to read it. Firefox cut a list that had become longer at
-  its old size, so that IDs at its end were left out without a word.
+  its old size, so that IDs at its end were left out without a word. A search strategy file (`-import_search_strategy`) is
+  searched as it was when it was chosen, as the form shows it; where it is another one on the disk at "Run LOSAT", the search
+  stops in the same way.
 - npm package `losat`: a run can be told what the page read of a file (`DirectoryFile.blocks`, made with `blockMark`). `run`,
   `runTool` and `validateTool` then reject with a `RunFileChangedError`, whose `cause` is the browser's error where it gave
   one, when the file has other bytes or cannot be read any more.

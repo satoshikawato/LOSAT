@@ -140,13 +140,78 @@ it('Edit Search asks before a file goes that may hold what no run searched, when
   const editing = form.files.edit(first!);
   await vi.waitFor(() => expect(share.streams).toBe(1));
   limits[0]!.pass();
-  await vi.waitFor(() => expect(form.files.state.get().question?.text).toContain('share.fa'));
+  await vi.waitFor(() => expect(form.files.state.get().question).toBeDefined());
+  expect(form.files.state.get().question).toEqual({
+    title: 'Replace the subject with that of Run 1?',
+    text: 'The file share.fa could not be read in time to know whether a run searched it. This cannot be undone.',
+  });
   form.files.answer(false);
   expect(await editing).toBe(false);
   expect(form.sources('subject').map(({ file }) => file)).toEqual([share]);
   // Read in time, it is known as the text of the second run.
   share.hold = undefined;
   expect(await form.files.edit(first!)).toBe(true);
+});
+
+it('Edit Search asks about an input that was not searched and a file that was not read in time, each with what is known of it', async () => {
+  const limits = timeLimits();
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  form.draft.setPaste('subject', S);
+  await form.draft.idle();
+  const [first] = await form.search();
+  const text = `${S}>t\nACGTACGTAC\n`;
+  form.draft.setPaste('subject', text);
+  await form.draft.idle();
+  await form.search();
+  form.draft.setPaste('query', '>new\nACGTTTTTACGTACGTTTTTACGT\n');
+  form.draft.setPaste('subject', '');
+  const share = new DiskFile(text, 'share.fa');
+  form.draft.addFiles('subject', [share, new File(['>n\nACGTACG\n'], 'n.fa')]);
+  await form.draft.idle();
+  share.hold = new Promise(() => undefined);
+  const editing = form.files.edit(first!);
+  await vi.waitFor(() => expect(share.streams).toBe(1));
+  limits[0]!.pass();
+  await vi.waitFor(() => expect(form.files.state.get().question).toBeDefined());
+  expect(form.files.state.get().question).toEqual({
+    title: 'Replace the query and the subject with those of Run 1?',
+    text: 'The query (1 pasted sequence) and the subject (n.fa) in the form have not been searched. The file share.fa could not be read in time to know whether a run searched it. This cannot be undone.',
+  });
+  form.files.answer(false);
+  expect(await editing).toBe(false);
+});
+
+it.each([
+  ['the reading of a .gz', gzipSync(S), 'share.fa.gz'],
+  ['the text of a file, which no time limit ends', S, 'share.fa'],
+] as const)('Cancel ends an Edit Search that waits for %s, and leaves the form as it is', async (_name, content, name) => {
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  const share = new DiskFile(content, name);
+  form.draft.addFiles('subject', [share]);
+  await form.draft.idle();
+  const [run] = await form.search();
+  const before = form.draft.state.get();
+  const build = form.data.buildRunInput.bind(form.data);
+  const reads = vi.spyOn(form.data, 'buildRunInput').mockImplementation((ids) => (name.endsWith('.gz') ? build(ids) : new Promise(() => undefined)));
+  share.hold = new Promise(() => undefined);
+  const show = vi.fn();
+  const editing = form.files.edit(run!, show);
+  await settle();
+  expect(form.files.state.get()).toEqual({ busy: false, asking: true });
+  form.files.cancelEdit();
+  expect(await editing).toBe(false);
+  await settle();
+  expect(form.files.state.get()).toEqual({ busy: false });
+  expect(show).not.toHaveBeenCalled();
+  expect(form.draft.state.get()).toBe(before);
+  // The next one starts anew.
+  reads.mockRestore();
+  share.hold = undefined;
+  expect(await form.files.edit(run!, show)).toBe(true);
+  expect(show).toHaveBeenCalledOnce();
+  expect(form.sources('subject').map(({ file }) => file)).toEqual([share]);
 });
 
 it('Edit Search keeps a file that was not read in time where the run only names its input', async () => {

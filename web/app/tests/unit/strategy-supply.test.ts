@@ -798,11 +798,18 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     expect((await run()).snapshot.argv).not.toContain('-db');
   }, 60_000);
 
-  it('searches what the file held when it was chosen, though it changes on the disk', async () => {
+  it('searches the file that was chosen, and starts no search once it is another one on the disk', async () => {
     const [chosen, later] = ['blastn.sub', 'blastn.sub_range'].map((name) => new Uint8Array(readFileSync(join(STRATEGIES, `${name}.ss`))));
     const disk = new DiskFile('disk.ss', chosen);
     await form(disk);
+    const changed = { ok: false, message: 'The file disk.ss was changed, moved or deleted after it was chosen. Choose it again.' };
+    const before = runs().length;
     disk.content = later;
+    expect(await draft.submit()).toEqual(changed);
+    disk.content = undefined;
+    expect(await draft.submit()).toEqual(changed);
+    expect(runs()).toHaveLength(before);
+    disk.content = chosen;
     const { snapshot } = await run();
     expect(snapshot.strategy).toMatchObject({ fileName: 'disk.ss', size: chosen!.length, sha256: await sha256Hex(chosen!) });
     expect(snapshot.supplied).toEqual({ roles: ['query', 'subject'], program: 'blastn' });
@@ -811,6 +818,15 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     draft.setStrategy(new File([chosen!], 'disk.ss'));
     await draft.idle();
     expect(draft.state.get().strategies.blastn).toBe(held);
+    // "Edit Search" keeps to the file on the disk while it is the one of the run, and gives the run's back where it is not.
+    draft.setStrategy(disk);
+    await draft.idle();
+    await edit(snapshot);
+    disk.content = later;
+    expect(await draft.submit()).toEqual(changed);
+    await edit(snapshot);
+    expect(draft.state.get().strategies.blastn).toBe(held);
+    expect((await run()).snapshot.strategy).toEqual(snapshot.strategy);
     disk.content = undefined;
     draft.setStrategy(undefined);
     await edit(snapshot);
@@ -827,6 +843,23 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     const message = 'The file chosen for -import_search_strategy s.ss (gone.ss) could not be read: The file is gone. Choose it again.';
     expect(draft.readiness()).toBe(message);
     expect(await draft.submit()).toEqual({ ok: false, message });
+  }, 60_000);
+
+  it('gives the sequences of the file as text that the page holds, which no run reads again to look for changes', async () => {
+    await form('blastn.sub');
+    const { query, subject } = draft.supply()!;
+    expect([query, subject].map((input) => input!.source.inMemory)).toEqual([true, true]);
+    const streams = vi.spyOn(File.prototype, 'stream');
+    try {
+      // The second one has the bytes of the first, and would read a file of the disk for changes alone.
+      await run();
+      const { snapshot } = await run();
+      expect(snapshot.supplied?.roles).toEqual(['query', 'subject']);
+      expect(streams.mock.contexts).not.toContain(query!.source.file);
+      expect(streams.mock.contexts).not.toContain(subject!.source.file);
+    } finally {
+      streams.mockRestore();
+    }
   }, 60_000);
 
   it('reads the sequences of the form as its own program does beside a file that cannot be read', async () => {
@@ -950,7 +983,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       // What the page does as the state changes needs a document: the state as it is now.
       const results = Object.assign(Object.create(opened) as object, { state: new Store(opened.state.get()) });
       const view = runs().at(-1)!;
-      const html = await renderHtml(ResultsPanel, { coordinator: session.coordinator, results, session: new SessionFile(() => Promise.reject(new Error('not used'))), files: fastaFiles(session.files, shallowRef(session.files.state.get()), shallowRef(session.coordinator.state.get())), runs: runs(), marks: NO_MARKS, editBusy: false });
+      const html = await renderHtml(ResultsPanel, { coordinator: session.coordinator, results, session: new SessionFile(() => Promise.reject(new Error('not used'))), files: fastaFiles(session.files, shallowRef(session.files.state.get()), shallowRef(session.coordinator.state.get())), runs: runs(), marks: NO_MARKS, editBusy: false, editReading: false });
       expect(shownIn(html, 'results-run-options')).toBe('-outfmt 6 -import_search_strategy s.ss');
       expect(['query', 'subject'].map((role) => inputFileLabel(snapshot, role as 'query'))).toEqual([`${snapshot.query.name} (query)`, `${snapshot.subject.name} (subject)`]);
       expect(shownIn(await renderHtml(RunDetails, { run: view, loaded }), 'run-input-query')).toContain(`2 records, ${snapshot.query.bytes.length} bytes, letters ${from} to ${to} of each`);

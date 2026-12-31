@@ -5,10 +5,11 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFi
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page, type TestInfo } from '@playwright/test';
+import { axeViolations } from './support/axe';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { openSearch, paste, pickRun, program, result, runMessage, settled, submit, waitStatus, type Role } from './support/search';
+import { openParameters, openSearch, paste, pickRun, program, result, runMessage, settled, submit, waitStatus, type Role } from './support/search';
 
 test.setTimeout(120_000);
 
@@ -137,6 +138,69 @@ test('a list of -seqidlist that changed on the disk is read whole, or the search
   } else {
     await expect(message(page)).toHaveText(CHANGED('ids.txt', 'Choose it again.'));
   }
+});
+
+const STRATEGIES = join(REPOSITORY, 'LOSAT/tests/fixtures/strategy/import/ss');
+
+/** Chooses a search strategy file of the disk, with a query and a subject of its own, in an empty form. */
+async function chooseStrategy(page: Page, info: TestInfo): Promise<void> {
+  await openSearch(page);
+  await program(page, 'blastn');
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-import_search_strategy s.ss');
+  await page.getByTestId('param-strategy-file').setInputFiles(write(info, 's.ss', readFileSync(join(STRATEGIES, 'blastn.sub.ss')), 0));
+  await expect(page.getByTestId('query-strategy')).toHaveText(/^2 sequences from the search strategy file: /);
+}
+
+test('a search strategy file that changed on the disk is not searched, and is searched once it is chosen again', async ({ page }, info) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no search strategy file');
+  await chooseStrategy(page, info);
+  const path = write(info, 's.ss', readFileSync(join(STRATEGIES, 'blastn.sub_range.ss')), 10);
+  await submit(page);
+  await expect(message(page)).toHaveText(CHANGED('s.ss', 'Choose it again.'));
+  await page.getByTestId('param-strategy-file').setInputFiles(path);
+  await expect(message(page)).toHaveCount(0);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+});
+
+test('Edit Search says that it reads the files once that takes a moment, and Cancel leaves the form', async ({ page }, info) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no search strategy file');
+  await chooseStrategy(page, info);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await pickRun(page, 1);
+  // The page's readings of the file wait, as those of a share that does not answer, until the test lets them go.
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    const gate = new Promise<void>((resolve) => Object.assign(window, { answer: resolve }));
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      if (this instanceof File && this.name === 's.ss') await gate;
+      return read.call(this);
+    };
+  });
+  const edit = page.getByTestId('results-edit-search');
+  const line = page.getByTestId('results-edit-wait');
+  await edit.click();
+  await expect(line).toHaveText(/^Reading the files…\s*Cancel$/);
+  await expect(page.getByTestId('announce-status')).toHaveText('Reading the files…');
+  await expect(edit).toHaveAttribute('aria-disabled', 'true');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `overflow at ${width}`).toBe(false);
+    expect(await axeViolations(page, ['main']), `axe at ${width}`).toEqual([]);
+  }
+  await page.getByTestId('results-edit-cancel').focus();
+  await page.keyboard.press('Enter');
+  await expect(line).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  await expect(edit).not.toHaveAttribute('aria-disabled');
+  await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
+  await edit.click();
+  await expect(line).toBeVisible();
+  await page.evaluate(() => (window as unknown as { answer: () => void }).answer());
+  await expect(page.getByTestId('tab-search')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('query-strategy')).toHaveText(/^2 sequences from the search strategy file: /);
 });
 
 /** Starts a tblastx run that holds the queue until it is cancelled (`release`), and goes back to an empty Query on Search. */

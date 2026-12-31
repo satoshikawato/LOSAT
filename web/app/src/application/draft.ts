@@ -86,7 +86,7 @@ import { inputSize, isSupplied, type DatabaseSnapshot, type InputPart, type Inpu
 import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
-import { currentBytes } from '../domain/chosen-file';
+import { ChangedFileError, currentBytes } from '../domain/chosen-file';
 import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunName, isRunOrigin, markOf, markOfBytes, runOrigin, type FileMark } from '../domain/run-file';
 import {
   endsInput,
@@ -229,6 +229,8 @@ export interface UnsearchedInput {
   readonly role: InputRole | 'search strategy file';
   /** What it is, as the question about it says it: "2 pasted sequences", a file's name. */
   readonly parts: readonly string[];
+  /** The names of files that could not be read in time to know whether a run has searched them (`EDIT_READ_MS`). */
+  readonly unread?: readonly string[];
 }
 
 /** FASTA of the form that "Edit Search" replaces with the same text of the run, as its files were not read in time (`RunInputs.late`). */
@@ -248,6 +250,8 @@ export interface RunInputs {
   readonly late: readonly LateInput[];
   /** The files that the form has for the run's options (its lists too) and that are the ones that the run read. */
   readonly files: ReadonlySet<File>;
+  /** The user's file of the search strategy that the run read is another one on the disk now: the form gets the run's alone. */
+  readonly strategyChanged?: true;
   /**
    * The WindowMasker counts that the run read: those that the browser keeps for its taxonomy ID, with their origin, else the
    * form's counts file or the run's own; undefined where none of them has the run's bytes any more.
@@ -531,6 +535,7 @@ const ROLES: readonly InputRole[] = ['query', 'subject'];
  */
 const EDIT_READ_MS = 15_000;
 const SLOW_DISK_BYTES_PER_MS = 50_000;
+const editLimit = (size: number): AbortSignal => AbortSignal.timeout(EDIT_READ_MS + Math.ceil(size / SLOW_DISK_BYTES_PER_MS));
 
 /**
  * Why an input is too large to be searched as FASTA (`DraftSource.tooLarge`, its check's), and what to do with it unless it does not
@@ -628,6 +633,8 @@ export class SearchDraft {
   private readonly searchedStrategies = new Set<File>();
   /** The reading of each search strategy file that the user chose into the page's copy, which takes its place in the state. */
   private readonly strategyReads = new WeakMap<File, Promise<void>>();
+  /** The user's file on the disk behind each program's copy (`checkStrategy`); none for a copy that "Edit Search" gave back. */
+  private readonly strategyDisks = new Map<ProgramId, File>();
   /** The copies that the user chose, until the Subject shows what they supply (`showSubjectOf`). */
   private readonly strategiesToShow = new WeakSet<File>();
   /** The search strategy file for which, and not for the user, the Subject shows Database. */
@@ -1273,12 +1280,14 @@ export class SearchDraft {
   /**
    * Chooses the file of the `-import_search_strategy` that the program's Additional options give. It is read once, now, into a copy
    * that takes its place: what the form says of its sequences, the run and "Edit Search" all have the bytes that it had when it
-   * was chosen, whatever happens to it on the disk.
+   * was chosen. A search starts only while the file on the disk still has them (`checkStrategy`).
    */
   setStrategy(file: File | undefined): void {
     const { program } = this.state.get();
     this.leaveShownDatabase();
     this.setNamedFile('strategies', file);
+    if (file === undefined) this.strategyDisks.delete(program);
+    else this.strategyDisks.set(program, file);
     if (file === undefined) return;
     const read = this.copyOf(file).then((copy) => {
       if (this.state.get().strategies[program] !== file) return;
@@ -1298,6 +1307,16 @@ export class SearchDraft {
       if (searched.name === file.name && searched.size === bytes.length && isSameBytes(new Uint8Array(await searched.arrayBuffer()), bytes)) return searched;
     }
     return new File([bytes], file.name, { type: file.type, lastModified: file.lastModified });
+  }
+
+  /**
+   * Rejects with a ChangedFileError where the user's file on the disk is no longer the one that the program's `copy` was read
+   * from: the form shows what the copy supplies, and the user expects a search of the file.
+   */
+  private async checkStrategy(program: ProgramId, copy: File): Promise<void> {
+    const file = this.strategyDisks.get(program);
+    if (file === undefined || isSameBytes(await currentBytes(file), new Uint8Array(await copy.arrayBuffer()))) return;
+    throw new ChangedFileError(file.name, 'field');
   }
 
   private setNamedFile(of: 'conffiles' | 'strategies', file: File | undefined): void {
@@ -2008,6 +2027,7 @@ export class SearchDraft {
     if (plan.asksStrategy) this.setStrategy(undefined);
     else if (strategy !== undefined) {
       // A copy already, which does not change the Subject: that is the run's now (`showSubjectOf`).
+      if (strategy !== before.strategies[program] || options.inputs?.strategyChanged === true) this.strategyDisks.delete(program);
       this.setNamedFile('strategies', strategy);
     }
     const { values, files, extra, queryFile, subjectSource, database, editedStrategies } = this.state.get();
@@ -2105,22 +2125,22 @@ export class SearchDraft {
     const unsearched: UnsearchedInput[] = [];
     const late: LateInput[] = [];
     for (const role of ROLES) {
-      let parts: readonly string[];
+      let gone: Pick<UnsearchedInput, 'parts' | 'unread'>;
       // An input of the run's search strategy file: the form's own goes, which would take its place.
       // So does a box of white space where the run read a file of it: with the strategy file back, the box would give way to that file.
       const given = isSupplied(run, role) || (run.strategy !== undefined && isBlankBox(state[role]));
-      if (role === 'query' && run.queryFile !== undefined) parts = await this.unsearchedQueryFile(state, runs);
-      else if (role === 'subject' && run.database !== undefined) parts = unsearchedDatabase(state, runs);
-      else if (given) parts = await this.unsearchedSources(state[role], inputs);
+      if (role === 'query' && run.queryFile !== undefined) gone = { parts: await this.unsearchedQueryFile(state, runs) };
+      else if (role === 'subject' && run.database !== undefined) gone = { parts: unsearchedDatabase(state, runs) };
+      else if (given) gone = await this.unsearchedSources(state[role], inputs);
       else {
         const held = await this.holdsInput(state[role], run[role], fastaParser(programById(run[role].reader?.program ?? run.program), role));
         // A run that only names its input has no text for the place of a file that was not read in time.
         if (held === 'held' || (held === 'late' && run[role].notHeld !== undefined)) kept.push(role);
         else if (held === 'late') late.push({ role, files: state[role].sources.filter(({ origin, inMemory }) => origin === 'file' && inMemory !== true).map(({ file }) => file.name) });
         // What is held was searched, by this run.
-        parts = held === undefined ? await this.unsearchedSources(state[role], inputs) : [];
+        gone = held === undefined ? await this.unsearchedSources(state[role], inputs) : { parts: [] };
       }
-      if (parts.length > 0) unsearched.push({ role, parts });
+      if (gone.parts.length > 0) unsearched.push({ role, ...gone });
     }
     const files = await this.filesOf(run, counts);
     unsearched.push(...this.unsearchedStrategy(run, files.files));
@@ -2136,7 +2156,7 @@ export class SearchDraft {
   }
 
   /** The files that the form has for the options of a run's program and that are the ones that the run read, and its counts. */
-  private async filesOf(run: RunSnapshot, read: CountsUse | undefined): Promise<Pick<RunInputs, 'files' | 'counts' | 'countsOf'>> {
+  private async filesOf(run: RunSnapshot, read: CountsUse | undefined): Promise<Pick<RunInputs, 'files' | 'counts' | 'countsOf' | 'strategyChanged'>> {
     const { program, queryFile, optionFiles, conffile, strategy, database } = run;
     const state = this.state.get();
     const named = (of: NamedFileSnapshot | undefined) => of && { name: of.fileName, sha256: of.sha256 };
@@ -2155,7 +2175,10 @@ export class SearchDraft {
     );
     const counts = await this.countsOf(run, read);
     const countsOf = run.windowMasker === undefined ? undefined : runOrigin(run.windowMasker, read);
-    return { files: new Set(own.flat()), ...(counts === undefined ? {} : { counts }), ...(countsOf === undefined ? {} : { countsOf }) };
+    const files = new Set(own.flat());
+    const copy = state.strategies[program];
+    const changed = copy !== undefined && files.has(copy) && (await this.isStrategyChanged(program, copy));
+    return { files, ...(changed ? { strategyChanged: true } : {}), ...(counts === undefined ? {} : { counts }), ...(countsOf === undefined ? {} : { countsOf }) };
   }
 
   /** The WindowMasker counts of a run, where they are still to be had (`RunInputs.counts`). */
@@ -2222,7 +2245,7 @@ export class SearchDraft {
    */
   private async unchangedSoon(revisionIds: readonly string[], sources: readonly DraftSource[]): Promise<boolean> {
     const size = sources.reduce((sum, { file }) => sum + file.size, 0);
-    const limit = AbortSignal.timeout(EDIT_READ_MS + Math.ceil(size / SLOW_DISK_BYTES_PER_MS));
+    const limit = editLimit(size);
     try {
       await this.deps.data.unchanged(revisionIds, limit);
       return true;
@@ -2232,24 +2255,39 @@ export class SearchDraft {
     }
   }
 
+  /** `checkStrategy` for "Edit Search". False where the disk does not answer in time: the search asks it again. */
+  private isStrategyChanged(program: ProgramId, copy: File): Promise<boolean> {
+    const limit = editLimit(copy.size);
+    return Promise.race([
+      this.checkStrategy(program, copy).then(
+        () => false,
+        () => true,
+      ),
+      new Promise<boolean>((resolve) => limit.addEventListener('abort', () => resolve(false), { once: true })),
+    ]);
+  }
+
   /** What of a role's FASTA none of `inputs`, those of the searches of the session, has, as the question names it. */
-  private async unsearchedSources({ paste, sources }: RoleDraft, inputs: readonly InputSnapshot[]): Promise<readonly string[]> {
+  private async unsearchedSources({ paste, sources }: RoleDraft, inputs: readonly InputSnapshot[]): Promise<Pick<UnsearchedInput, 'parts' | 'unread'>> {
     const accessions = accessionLines(paste);
     const parts = accessions === undefined ? [] : [counted(accessions.length, 'accession')];
+    const unread: string[] = [];
     for (const source of sources) {
       if (source.origin === 'file') {
-        if (!(await this.isSearched(source, inputs))) parts.push(source.name);
+        const searched = await this.isSearched(source, inputs);
+        if (searched !== true) parts.push(source.name);
+        if (searched === 'late') unread.push(source.name);
       } else if (paste.trim() !== '') parts.push(...(await unsearchedText(source, inputs)));
     }
-    return parts;
+    return unread.length === 0 ? { parts } : { parts, unread };
   }
 
   /**
    * Whether one of `inputs` has a file, or what the form reads of it (the user can open the file again for the records left out):
    * a run read the file itself, under the reader of any program, or its input has the same text (a file opened again, one
-   * searched together with others, or the input that "Edit Search" gave back).
+   * searched together with others, or the input that "Edit Search" gave back). `late`: the file could not be read in time to know.
    */
-  private async isSearched(source: DraftSource, inputs: readonly InputSnapshot[]): Promise<boolean> {
+  private async isSearched(source: DraftSource, inputs: readonly InputSnapshot[]): Promise<boolean | 'late'> {
     const read = readings(source);
     const parts: Array<{ readonly id: string; readonly lengths: Float64Array }> = [];
     for (const reading of read) {
@@ -2268,9 +2306,10 @@ export class SearchDraft {
       if (alike.length === 0) continue;
       const input = await ifReadable(async () => {
         const read = await this.deps.runInput([id]);
-        return (await this.unchangedSoon([id], [source])) ? read : undefined;
+        return (await this.unchangedSoon([id], [source])) ? read : 'late';
       });
       if (input === undefined) return false;
+      if (input === 'late') return 'late';
       if (alike.some(({ bytes }) => recordsWithin(bytes, [input.bytes])[0])) return true;
     }
     return false;
@@ -2452,6 +2491,7 @@ export class SearchDraft {
     let queryFileNow: File | undefined;
     let queryFileMark: FileMark | undefined;
     try {
+      if (strategy !== undefined) await this.checkStrategy(program, strategy);
       optionFiles = await snapshotFiles(this.optionFiles(state));
       filterFiles = await snapshotFiles(this.activeDatabaseFilterFiles(state));
       if (querySource !== 'fasta' && queryFile.file !== undefined) {
@@ -3553,7 +3593,7 @@ export class SearchDraft {
       // The program that searches is the file's, which can read other letters than the form's (a BLASTX file in a TBLASTX form).
       const reader = { ...this.readerOf(role), program: searches };
       const file = new File([fasta], strategy.file.name);
-      const { sourceId, name, size } = await this.deps.data.addSource(file, reader);
+      const { sourceId, name, size } = await this.deps.data.addSource(file, reader, undefined, undefined, true);
       held.push(sourceId);
       this.refs.set(holder, held);
       const base = await this.deps.data.indexSource(sourceId, reader);
@@ -3563,6 +3603,7 @@ export class SearchDraft {
         name,
         size,
         file,
+        inMemory: true,
         sourceId,
         status: 'ready',
         base,

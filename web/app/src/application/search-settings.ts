@@ -89,6 +89,8 @@ export class SearchSettingsFiles {
   private loads = 0;
   /** Takes the answer to the question that the state shows. */
   private answered?: (replace: boolean) => void;
+  /** Ends the wait of an "Edit Search" that reads (`cancelEdit`). */
+  private reading?: AbortController;
 
   constructor(private readonly deps: SearchSettingsDeps) {
     deps.draft.state.subscribe(({ unavailable }) => {
@@ -135,16 +137,21 @@ export class SearchSettingsFiles {
     if (this.state.get().asking === true || this.state.get().busy) return false;
     const failed = `Run ${run.number} was not loaded: `;
     this.state.set({ ...this.state.get(), asking: true });
-    let inputs: RunInputs;
+    let inputs: RunInputs | undefined;
+    const reading = (this.reading = new AbortController());
+    const cancelled = new Promise<undefined>((resolve) => reading.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
     try {
       const runs = this.deps.runs();
       const counts = runs.find(({ snapshot }) => snapshot.runId === run.runId)?.record.windowMasker;
-      inputs = await this.deps.draft.inputsFor(run, runs.map(({ snapshot }) => snapshot), counts);
+      // What still reads after "Cancel" changes nothing of the form, and no one waits for it.
+      inputs = await Promise.race([this.deps.draft.inputsFor(run, runs.map(({ snapshot }) => snapshot), counts), cancelled]);
+      if (inputs === undefined) return false;
       if (inputs.unsearched.length > 0 && !(await this.ask(replaceQuestion(run, inputs.unsearched)))) return false;
     } catch (error) {
       show();
       return this.notLoaded('run', failed, error);
     } finally {
+      delete this.reading;
       const { asking, ...rest } = this.state.get();
       void asking;
       this.state.set(rest);
@@ -196,6 +203,11 @@ export class SearchSettingsFiles {
     if (message === undefined || message.kind === 'error' || message.saved === true) return;
     this.loaded = { ...this.loaded, stopped: `${this.loaded.stopped} What was saved stays for Continue.` };
     this.update(busy, loadedMessage(this.loaded));
+  }
+
+  /** Ends an "Edit Search" that still reads: the form stays as it is. Its question is answered with `answer`. */
+  cancelEdit(): void {
+    this.reading?.abort();
   }
 
   /** The user's answer to `question`: "Replace" or "Cancel". */
@@ -306,9 +318,20 @@ function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[
   const listed = (parts: readonly string[]) => (parts.length < 3 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}`);
   // A run of a search with a strategy file has the file's inputs, and one without has its own in their place.
   const by = unsearched.some(({ role }) => role === 'search strategy file') ? 'the search' : several ? 'those' : 'that';
+  const unread = unsearched.flatMap((input) => input.unread ?? []);
+  const known = unsearched.flatMap(({ role, parts, unread: late = [] }) => {
+    const rest = parts.filter((part) => !late.includes(part));
+    return rest.length === 0 ? [] : [{ role, parts: rest }];
+  });
   return {
     title: `Replace ${listed(unsearched.map(({ role }) => `the ${role}`))} with ${by} of Run ${run.number}?`,
-    text: `The ${listed(unsearched.map(({ role, parts }, at) => `${at === 0 ? '' : 'the '}${role} (${leftOutIds(parts)})`))} in the form ${several ? 'have' : 'has'} not been searched. This cannot be undone.`,
+    text: [
+      ...(known.length === 0
+        ? []
+        : [`The ${listed(known.map(({ role, parts }, at) => `${at === 0 ? '' : 'the '}${role} (${leftOutIds(parts)})`))} in the form ${known.length > 1 ? 'have' : 'has'} not been searched.`]),
+      ...(unread.length === 0 ? [] : [`The ${unread.length === 1 ? 'file' : 'files'} ${leftOutIds(unread)} could not be read in time to know whether a run searched ${unread.length === 1 ? 'it' : 'them'}.`]),
+      'This cannot be undone.',
+    ].join(' '),
   };
 }
 

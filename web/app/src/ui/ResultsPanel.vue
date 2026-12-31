@@ -35,6 +35,7 @@ import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import { runProgramText } from './run-phase';
+import EditWait from './EditWait.vue';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
 import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
@@ -67,6 +68,8 @@ const props = defineProps<{
   counts?: CountsLoader | undefined;
   /** The search form cannot take a run now (AppView). */
   editBusy: boolean;
+  /** "Edit Search" reads the files of the form (AppView). */
+  editReading: boolean;
 }>();
 /**
  * "Run a search" of the empty results page, "Edit Search" of a search run, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
@@ -75,6 +78,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   search: [];
   'edit-search': [run: RunSnapshot];
+  'cancel-edit': [];
   'use-in-blastn': [file: File];
   'use-taxid-in-blastn': [taxid: number];
   'mask-with-counts': [entry: SessionCountsEntry];
@@ -486,6 +490,7 @@ function clearFilters(): void {
             >
               Download All
             </button>
+            <EditWait :reading="editReading" @cancel="emit('cancel-edit')" @focus-lost="focusEditSearch" />
             <ul v-if="state.phase === 'ready' && loaded && downloadsOpen" :id="downloadsId" ref="downloadsList" class="download-list" data-testid="results-download-menu">
               <li v-for="item in downloads" :key="item.key">
                 <button type="button" :data-testid="item.testid" :disabled="item.disabled" @click="download(item)">{{ item.label }}</button>

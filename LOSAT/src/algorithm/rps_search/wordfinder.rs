@@ -149,6 +149,19 @@ impl RpsRangeSizes {
         section_words: 1 << 17,
     };
 
+    /// TRIAL: LOSAT_T_W buckets a range, LOSAT_T_P log2 of the hits a pass.
+    pub(crate) fn search() -> Self {
+        let read = |name: &str, usual: usize| match std::env::var(name) {
+            Ok(value) => value.parse().expect(name),
+            Err(_) => usual,
+        };
+        Self {
+            entries: read("LOSAT_T_W", 64) * RPS_BUCKET_SIZE,
+            pass_hits: 1 << read("LOSAT_T_P", 19),
+            ..Self::SEARCH
+        }
+    }
+
     /// The ranges of a table of `entries` entries (one for none).
     fn ranges(&self, entries: usize) -> usize {
         entries.div_ceil(self.entries).max(1)

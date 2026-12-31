@@ -2929,6 +2929,15 @@ Rebuilding less:
   for every input of these tables on such CPUs. Other CPUs and WebAssembly run `scan_subject`: the portable
   form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
   the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
+  On aarch64 the lister takes sixteen starts a step: the block's letters are first mapped to digits and to marks of the
+  letters outside the alphabet (`tbx`), in two arrays; a step forms the indexes from unaligned loads of the digits (the
+  pairs of digits in 8 bits), stores them at their starts' places, reads the sixteen presence bits by scalar loads and
+  stores the offsets of the listed starts by the same table of positions per mask; the listed indexes are moved
+  together after the block. A form with eight starts a step, as with AVX2, gave no time on one protein x a fly genome
+  on Neoverse V3 (x1.01). Measured 2026-12-31 on GitHub's arm64 runners (Neoverse N2 and V3, one core, one thread, two
+  dev arms, every output the same bytes as dev's), wall time of dev's: tblastn-fast one protein x the fly genome x0.655
+  to x0.697, 4 proteins x0.513 to x0.647, 40 proteins x0.408 to x0.594, `-word_size 6` x0.406 to x0.436, `-word_size 7`
+  x0.442 to x0.499; blastx-fast of 50 kb x0.606 to x0.714 and of 300 bases x0.855 to x0.876; max RSS x0.988 to x0.997.
   Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
   the forms as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5 rounds, arms
   rotated; every output the same bytes as dev's, 66 rows): cycles of dev's x0.816 on one protein x the human genome

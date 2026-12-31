@@ -11,8 +11,9 @@ use std::cell::RefCell;
 // value NCBI computes.
 /// EXPERIMENT (LOSAT_X_CLUTBLOCK): whether the scans of the compressed tables of tblastn and blastx
 /// run by blocks (module text): a switch of the strict set, on unless it is `0`, on CPUs with the
-/// vector forms (`vector_detected`: AVX2 and POPCNT on x86-64, always on aarch64) only.
-pub(super) fn x_block_scan_on() -> bool {
+/// vector forms (`vector_detected`: AVX2 and POPCNT on x86-64, always on aarch64 and on wasm32 built
+/// with simd128) only.
+pub(in crate::algorithm::tblastx) fn x_block_scan_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| vector_detected() && crate::utils::xswitch::on("LOSAT_X_CLUTBLOCK"))
 }
@@ -580,4 +581,4 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
 
 #[cfg(test)]
 #[path = "x_clut_scan_tests.rs"]
-mod tests;
+pub(in crate::algorithm::tblastx) mod tests;

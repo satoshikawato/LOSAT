@@ -163,7 +163,7 @@ pub(crate) use x_clut_par::{x_take_on_board, XBuildBoard};
 // EXPERIMENT (LOSAT_X_CLUTBLOCK): the scan of tblastn's and blastx's flat tables of word sizes 5
 // to 7 by blocks, `XFlatCompressedLookup::x_scan_by_blocks` (module text), and its line at exit.
 #[path = "x_clut_scan.rs"]
-mod x_clut_scan;
+pub(in crate::algorithm::tblastx) mod x_clut_scan;
 pub(crate) use x_clut_scan::x_clutblock_print_summary;
 
 // No NCBI counterpart: scheduling only. Without the pool's threads there is no board to post on: the
@@ -7021,7 +7021,7 @@ fn x_narrow_flat(table: XFlatCompressedLookup) -> XFlatCompressedLookup<u16> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:343-384
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:403-404
 /// The copy of a found cell of `XFlatCompressedLookup::scan_subject` and of its scan by blocks
-/// (`x_clut_scan.rs`): the cell's `numhits` hits go whole to `offset_pairs` from `totalhits`, each
+/// (`x_clut_scan_blocks.rs`): the cell's `numhits` hits go whole to `offset_pairs` from `totalhits`, each
 /// with subject offset `s`, when `numhits <= array_size - totalhits`; else the array is full:
 /// `s_range[1]` becomes `s` and it returns false (the call returns `totalhits`, and the next call
 /// starts at `s`). An empty cell copies nothing.

@@ -461,6 +461,19 @@ fn wasm_scans_with_the_vector_forms() {
     assert_eq!(tblastx, XScanByte::On { vector: true });
 }
 
+// No NCBI counterpart: which form of LOSAT's scan runs.
+/// The build for WebAssembly scans the compressed tables of word sizes 5 to 7 by blocks too
+/// (LOSAT_X_CLUTBLOCK), with NCBI's starts and `scan_subject`'s calls: the tests of
+/// `x_clut_scan_tests.rs`, called from this module, which CI's Wasm step runs.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[test]
+fn wasm_scans_compressed_tables_by_blocks() {
+    use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_clut_scan::blocks;
+    assert!(blocks::x_block_scan_on());
+    blocks::tests::the_listing_equals_the_starts_ncbi_tests();
+    blocks::tests::the_block_scan_equals_scan_subject_on_every_call();
+}
+
 /// `candidates_vector` (listing by masks when `step`) when `vector` (the caller asked
 /// `vector_detected`), else `candidates`, with the list entry `T` of the block that starts
 /// at `block_first`, after checking that every presence byte is 0 or 1 (the list forms'

@@ -303,7 +303,8 @@ fn the_full_versions_come_before_the_configuration() {
 }
 
 /// The library's tools (`api::run_makeblastdb`, `run_blastdbcmd`, `run_dustmasker`,
-/// `run_segmasker`, `run_windowmasker`, `run_convert2blastmask`, `run_makembindex`, `run_blast_formatter`) run NCBI's
+/// `run_segmasker`, `run_windowmasker`, `run_convert2blastmask`, `run_makembindex`, `run_makeprofiledb`,
+/// `run_blastdb_aliastool`, `run_blastdbcheck`, `run_blast_formatter`) run NCBI's
 /// application start as the command line does: they print the versions to their output (line RG item E1w-2 for makeblastdb). The search
 /// programs of the library return reports, and refuse the words (`cli::version_word_refusal`), which
 /// name the Web engine's ABI v2 among the places that print them where it runs the program (line
@@ -335,6 +336,9 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
                 | "windowmasker"
                 | "convert2blastmask"
                 | "makembindex"
+                | "makeprofiledb"
+                | "blastdb_aliastool"
+                | "blastdbcheck"
                 | "blast_formatter"
         );
         for word in [
@@ -366,15 +370,7 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
                         (Some(0), text.clone(), 0),
                         "{program} {words:?}"
                     );
-                } else if matches!(
-                    program,
-                    "rpsblast"
-                        | "rpstblastn"
-                        | "rpsbproc"
-                        | "makeprofiledb"
-                        | "blastdb_aliastool"
-                        | "blastdbcheck"
-                ) {
+                } else if matches!(program, "rpsblast" | "rpstblastn" | "rpsbproc") {
                     // Not in the library.
                 } else {
                     let stderr = String::from_utf8_lossy(&output.stderr);

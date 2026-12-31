@@ -1000,6 +1000,130 @@ describe('SearchDraft inputs', () => {
       expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query could not be read)']);
     });
 
+    describe('a region while the sequences are read again', () => {
+      const parses = (argv: readonly string[]): ValidationResult => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') });
+      const status = (draft: SearchDraft, index = 0) => sourceOf(draft, 'query', index).status;
+
+      /** Holds each reading of `data` from now on: `release(n)` lets the n-th go; `change` replaces what a reading gives. */
+      function holdReadings(data: DataService) {
+        const gates: Array<() => void> = [];
+        const indexSource = data.indexSource.bind(data);
+        const change: { reading?: (read: typeof indexSource, ...call: Parameters<typeof indexSource>) => ReturnType<typeof indexSource> } = {};
+        data.indexSource = async (...call) => {
+          await new Promise<void>((resolve) => gates.push(resolve));
+          return change.reading === undefined ? indexSource(...call) : change.reading(indexSource, ...call);
+        };
+        return { gates, change, release: (n: number) => gates[n]!() };
+      }
+
+      it('takes what is typed, and the search started meanwhile waits for the reading and uses it', async () => {
+        const { draft, data, requests } = setup({ validate: parses });
+        draft.setPaste('query', `>q1\n${'ACGT'.repeat(100)}\n`);
+        draft.setPaste('subject', '>s1\nACGTACGTAC\n');
+        await draft.idle();
+        const { gates, release } = holdReadings(data);
+        draft.setExtra('-parse_deflines');
+        draft.setRegion('query', { start: '1', stop: '' });
+        await until(() => gates.length === 2);
+        expect(status(draft)).toBe('indexing');
+        expect(draft.regionRecord('query')).toMatchObject({ id: 'q1', length: 400 });
+        expect(draft.region('query')).toEqual({ start: '1', stop: '' });
+        for (const [start, stop] of [['10', ''], ['10', '3'], ['10', '30'], ['10', '300']] as const) {
+          draft.setRegion('query', { start, stop });
+          expect(draft.region('query')).toEqual({ start, stop });
+        }
+        // The argv has it once the record is read.
+        expect(draft.parameters()).toEqual([]);
+        const submitted = draft.submit();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(requests).toEqual([]);
+        release(0);
+        release(1);
+        expect(await submitted).toMatchObject({ ok: true });
+        expect(requests[0]![0]!.parameters).toEqual([['-query_loc', '10-300']]);
+        expect(sourceOf(draft, 'query')).not.toHaveProperty('lastRead');
+      });
+
+      it('stays when another reading takes the place of one that runs, by the option cleared or by a program of the other kind', async () => {
+        const { draft, data } = setup({ validate: parses });
+        draft.setPaste('query', '>q1\nACGTACGTAC\n');
+        await draft.idle();
+        const { gates, release } = holdReadings(data);
+        draft.setExtra('-parse_deflines');
+        await until(() => gates.length === 1);
+        draft.setRegion('query', { start: '2', stop: '8' });
+        draft.setExtra('');
+        await until(() => gates.length === 2);
+        expect(draft.regionRecord('query')?.id).toBe('q1');
+        expect(draft.region('query')).toEqual({ start: '2', stop: '8' });
+        // BLASTP reads other records: their region is another one, and is typed as it is read.
+        draft.setProgram('blastp');
+        expect(status(draft)).toBe('indexing');
+        expect(draft.regionRecord('query')?.id).toBe('q1');
+        expect(draft.region('query')).toBeUndefined();
+        draft.setRegion('query', { start: '3', stop: '9' });
+        await until(() => gates.length === 3);
+        for (const n of [0, 1, 2]) release(n);
+        await draft.idle();
+        expect(draft.parameters()).toEqual([['-query_loc', '3-9']]);
+      });
+
+      it('goes when there is no single record any more', async () => {
+        const { draft, data } = setup({ validate: parses });
+        draft.setPaste('query', '>q1\nACGTACGTAC\n');
+        draft.setPaste('subject', '>s1\nACGTACGTAC\n>s2\nACGTACGTAC\n');
+        await draft.idle();
+        const { gates, change, release } = holdReadings(data);
+        // The reading finds more records.
+        change.reading = (read, _id, ...rest) => read(sourceOf(draft, 'subject').sourceId!, ...rest);
+        draft.setExtra('-parse_deflines');
+        await until(() => gates.length === 2);
+        expect(draft.regionRecord('subject')).toBeUndefined();
+        draft.setRegion('query', { start: '2', stop: '8' });
+        release(0);
+        release(1);
+        await draft.idle();
+        expect([draft.regionRecord('query'), draft.region('query'), draft.parameters()]).toEqual([undefined, undefined, []]);
+        // It cannot read the input.
+        delete change.reading;
+        draft.setExtra('');
+        await until(() => gates.length === 4);
+        release(2);
+        release(3);
+        await draft.idle();
+        expect(draft.region('query')).toEqual({ start: '2', stop: '8' });
+        change.reading = () => Promise.reject(new Error('changed on the disk'));
+        draft.setExtra('-parse_deflines');
+        await until(() => gates.length === 6);
+        expect(draft.regionRecord('query')?.id).toBe('q1');
+        release(4);
+        release(5);
+        await draft.idle();
+        expect(status(draft)).toBe('failed');
+        expect(draft.regionRecord('query')).toBeUndefined();
+        // Another text in the box is another source from its first letter.
+        delete change.reading;
+        draft.setPaste('query', '>q1\nACGTACGTAC\n');
+        expect(draft.regionRecord('query')).toBeUndefined();
+      });
+
+      it('is of no record while one of two files is read again and the other is read', async () => {
+        const { draft, data } = setup({ validate: parses });
+        draft.addFiles('query', [file('a.fa', '>a1\nACGTACGTAC\n'), file('b.fa', '>b1\nACGTACGTAC\n')]);
+        await draft.idle();
+        const { gates, release } = holdReadings(data);
+        draft.setExtra('-parse_deflines');
+        await until(() => gates.length === 2);
+        release(0);
+        await until(() => status(draft) === 'ready');
+        expect(status(draft, 1)).toBe('indexing');
+        expect(draft.regionRecord('query')).toBeUndefined();
+        release(1);
+        await draft.idle();
+        expect(draft.regionRecord('query')).toBeUndefined();
+      });
+    });
+
     it('keeps parseDeflines and triggers no rescan when a mid-edit argv fails to parse (Finding 3)', async () => {
       const { draft, data } = setup({
         validate: (argv) => {

@@ -282,6 +282,12 @@ export type SourceCheck =
    */
   | { readonly state: 'error'; readonly message: string; readonly unavailable?: true; readonly tooLarge?: true };
 
+/** The records of a source that are not left out: how many, and the record where it is one. */
+interface GivenRecords {
+  readonly count: number;
+  readonly record?: DatasetRecord;
+}
+
 /** A cached record table of a source under one FASTA reader kind. */
 export interface SourceTable {
   readonly base: DatasetRevision;
@@ -309,6 +315,11 @@ export interface DraftSource {
    * until the scan has taken its first range, and once the read has ended (updateSource).
    */
   readonly readPercent?: number;
+  /**
+   * While the source is read again (status 'indexing'): what it gave when that began (`recordsGiven`), which stands until
+   * the reading ends. Absent for a source that is read for the first time, and once the read has ended (updateSource).
+   */
+  readonly lastRead?: GivenRecords;
   /** The FASTA reader kind of the index (running, failed or its record table), the program's for the role (TD-8). */
   readonly parser: FastaParserKind;
   /** Why the source could not be indexed (the index scan's error). */
@@ -1646,9 +1657,18 @@ export class SearchDraft {
 
   // --- derived views ----------------------------------------------------------------------
 
-  /** The record that the role's region applies to: the role's only included record. */
+  /**
+   * The record that the role's region applies to: the role's only included record. While its source is read again, it is the
+   * record of the last reading, so that the fields of the region stay as they are typed in; a search takes `readRecord`.
+   */
   regionRecord(role: InputRole): DatasetRecord | undefined {
     return this.onlyRecord(role)?.record;
+  }
+
+  /** `regionRecord` once its source is read: what the argv and the saved settings go by. */
+  private readRecord(role: InputRole): DatasetRecord | undefined {
+    const only = this.onlyRecord(role);
+    return only?.source.status === 'ready' ? only.record : undefined;
   }
 
   /** The region of the role, if it was chosen on the record that `regionRecord` gives now. */
@@ -1658,17 +1678,15 @@ export class SearchDraft {
   }
 
   private onlyRecord(role: InputRole): { readonly source: DraftSource; readonly record: DatasetRecord } | undefined {
-    let only: DraftSource | undefined;
-    let count = 0;
+    let only: { readonly source: DraftSource; readonly record: DatasetRecord } | undefined;
+    let total = 0;
     for (const source of this.role(role).sources) {
-      if (source.status !== 'ready' || source.base === undefined) continue;
-      const included = includedCountOf(source);
-      count += included;
-      if (count > 1) return undefined;
-      if (included === 1) only = source;
+      const { count, record } = recordsGiven(source);
+      total += count;
+      if (total > 1) return undefined;
+      if (record !== undefined) only = { source, record };
     }
-    const record = only === undefined ? undefined : includedRecordOf(only, 0);
-    return only === undefined || record === undefined ? undefined : { source: only, record };
+    return only;
   }
 
   /**
@@ -1682,13 +1700,13 @@ export class SearchDraft {
   }
 
   /**
-   * The region that comes back once the role's source is read again, on the one record that has a region and is not left out, and
-   * whether that reading failed; undefined where another source gives a record already. Whether the source has more records is
-   * not known until it is read.
+   * The region that comes back once a source that could not be read is read again, on the one record that has a region and is not
+   * left out, and whether the source is still failed; undefined where a source gives a record (`recordsGiven`). Whether the
+   * source has more records is not known until it is read.
    */
   private unreadRegion(role: InputRole): { readonly region: RegionText; readonly failed: boolean } | undefined {
     const { sources, regions } = this.role(role);
-    if (sources.some((source) => source.status === 'ready' && includedCountOf(source) > 0)) return undefined;
+    if (sources.some((source) => recordsGiven(source).count > 0)) return undefined;
     const kept = sources
       .filter((source) => source.status !== 'ready')
       .flatMap((source) => {
@@ -1739,7 +1757,7 @@ export class SearchDraft {
       if (role === 'query' && querySource !== 'fasta') continue;
       if (role === 'subject' && subjectSource === 'database') continue;
       const region = this.region(role);
-      const record = this.regionRecord(role);
+      const record = this.readRecord(role);
       if (region === undefined || record === undefined) continue;
       if (regionProblem(region, record.length) === undefined) parameters.push([REGION_FLAG[role], regionValue(region)]);
     }
@@ -1896,7 +1914,7 @@ export class SearchDraft {
     }
     for (const role of ROLES) {
       if ((role === 'query' ? querySource : subjectSource) !== 'fasta') continue;
-      const record = this.regionRecord(role);
+      const record = this.readRecord(role);
       const unread = this.unreadRegion(role);
       const region = this.region(role) ?? unread?.region;
       if (region === undefined || (region.start.trim() === '' && region.stop.trim() === '')) continue;
@@ -3147,7 +3165,7 @@ export class SearchDraft {
         parser,
         tables,
         ...(kept === undefined
-          ? { status: 'indexing', excluded: [] }
+          ? { status: 'indexing', excluded: [], lastRead: recordsGiven(s) }
           : { status: 'ready', base: kept.base, excluded: excludedIndicesFor(kept.base.records, s.excludedKeys) }),
       };
       if (kept === undefined) delete (next as { base?: unknown }).base;
@@ -3925,7 +3943,7 @@ export class SearchDraft {
       sources: draft.sources.map((source) => {
         if (source.key !== key) return source;
         const next = change(source);
-        return next.status === 'indexing' ? next : withoutReadPercent(next);
+        return next.status === 'indexing' ? next : withoutLastRead(withoutReadPercent(next));
       }),
     }));
   }
@@ -4286,6 +4304,22 @@ function withoutReadPercent(source: DraftSource): DraftSource {
   const next = { ...source };
   delete (next as { readPercent?: unknown }).readPercent;
   return next;
+}
+
+/** The source without what it gave before it was read again (`DraftSource.lastRead`). */
+function withoutLastRead(source: DraftSource): DraftSource {
+  if (source.lastRead === undefined) return source;
+  const next = { ...source };
+  delete (next as { lastRead?: unknown }).lastRead;
+  return next;
+}
+
+/** The records that a source gives a search; while it is read again, those of its last reading. None of a source that could not be read. */
+function recordsGiven(source: DraftSource): GivenRecords {
+  if (source.status !== 'ready') return source.lastRead ?? { count: 0 };
+  const count = includedCountOf(source);
+  const record = count === 1 ? includedRecordOf(source, 0) : undefined;
+  return record === undefined ? { count } : { count, record };
 }
 
 /** The number of included records of a ready source. */

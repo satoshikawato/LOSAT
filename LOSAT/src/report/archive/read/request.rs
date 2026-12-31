@@ -575,7 +575,6 @@ impl<'a> Bioseq<'a> {
     }
 
     /// `inst.seq-data` as read (a `Seq-data` CHOICE of any coding).
-    #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn seq_data(self) -> Option<V<'a>> {
         self.0
             .field(member::bioseq::INST)

@@ -26,7 +26,7 @@ use rustc_hash::FxHashSet;
 use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
-use super::own_record::HitIds;
+use super::own_record::{HitIds, Hits};
 use super::refusals::{self, formats_of, FormatsName, Refusal};
 use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
@@ -1086,8 +1086,10 @@ impl<'r, 'o> Run<'r, 'o> {
             ..args
         };
         document.object(&args, &mut self.output, diag)?;
+        let queries = QueryKind::of(&request.queries);
+        document.keep_queries(search.request.queries);
         Ok(Formatted {
-            queries: QueryKind::of(&request.queries),
+            queries,
             outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
             has_alignments,
             shown: self.shown,
@@ -1286,7 +1288,8 @@ impl<'r, 'o> Run<'r, 'o> {
                     .results
                     .alignment_sets(&request.queries)
                     .map_err(stop_error)?;
-                own_hits(&inputs, request, &sets, &search.results.alignments())?;
+                let alignments = search.results.alignments();
+                own_hits(&inputs, request, &sets, &alignments, Hits::Copied)?;
             }
             if database.is_none() {
                 super::own_record::check_listed(request, self.loaders.first_object())?;
@@ -1343,12 +1346,14 @@ impl<'r, 'o> Run<'r, 'o> {
         }
         let alignments = search.results.alignments();
         let hit_ids = match database {
-            _ if structured || reported => own_hits(&inputs, request, &sets, &alignments)?,
+            _ if structured || reported => {
+                own_hits(&inputs, request, &sets, &alignments, Hits::Shown)?
+            }
             Some(_) => HitIds::default(),
             None => super::own_record::hit_ids(request, &alignments, self.loaders.first_object()),
         };
         if structured {
-            // The document can keep the queries of object 1 for the objects after it.
+            // The document keeps the object's queries for the rounds after it.
             let Request {
                 queries,
                 subject,
@@ -1391,7 +1396,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 hit_ids: &hit_ids,
             };
             let outcome = doc.object(&obj_args, &mut self.output, diag);
-            doc.keep_queries(queries, &service);
+            doc.keep_queries(queries);
             self.structured = Some(doc);
             return outcome;
         }
@@ -1747,7 +1752,8 @@ fn unwritable(error: SerialError, format: SerialFormat) -> anyhow::Error {
 /// `PruneSeqalign` of a Seq-align set to `number`, the hit list size (`m_HitlistSize`): the
 /// Seq-aligns of the first `number` subjects, a new subject where the subject's id (row 1) does
 /// not match the one before or names another record (`HitIds`); a `disc` Seq-align counts as one
-/// more and is kept without the check. NCBI writes the Seq-annot of a query with alignments also when nothing is left.
+/// more and is kept without the check. NCBI writes the Seq-annot of a query with alignments also
+/// when nothing is left.
 pub(super) fn prune_seqalign<'a, A: Pruned<'a>>(
     set: &[A],
     number: u32,
@@ -1763,6 +1769,7 @@ pub(super) fn own_hits(
     request: &Request,
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
+    hits: Hits,
 ) -> anyhow::Result<HitIds> {
     if inputs.database.is_some() {
         if inputs.seq_loc_list {
@@ -1770,7 +1777,7 @@ pub(super) fn own_hits(
         }
         return Ok(HitIds::default());
     }
-    super::own_record::prove(inputs, request, sets, alignments)
+    super::own_record::prove(inputs, request, sets, alignments, hits)
 }
 
 /// `prune_seqalign` as the number of Seq-aligns it keeps (the first ones of `set`), each of which

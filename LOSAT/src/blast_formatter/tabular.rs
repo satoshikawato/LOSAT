@@ -868,9 +868,10 @@ fn acknowledged_text<'i>(
 /// Bioseq added to the scope after an equal one of its ids. The scope takes one of the two for
 /// those ids (the one it resolved first, else the first added), whose names and letters are the
 /// same, so the later adds no ids to `index`. The test of the query Bioseqs' adds
-/// (`ScopeBioseqs::add_query_bioseq`), with the keys that its add makes. It asks the own keys alone (`ScopeIndex::finds_itself`), which is
-/// `ScopeIndex::finds` wherever an equal Bioseq is found: an index holds a Bioseq only by the ids
-/// of its add, so an equal one holds the id itself under each of its own keys, and an id with no
+/// (`ScopeBioseqs::add_query_bioseq`), with the keys that its add makes. It asks the own keys
+/// alone (`ScopeIndex::finds_itself`), which is `ScopeIndex::finds` wherever an equal Bioseq is
+/// found: an index holds a Bioseq only by the ids of its add, so an equal one holds the id itself
+/// under each of its own keys, and an id with no
 /// own key has no weak key (a text Seq-id with neither accession nor name, or none of a text
 /// tree: `relation::weak_keys`); where the own keys find nothing, the weak keys are not made.
 fn repeated_bioseq(

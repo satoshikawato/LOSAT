@@ -23,14 +23,14 @@ use super::archive::{
     psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
-use super::own_record::HitIds;
+use super::own_record::{HitIds, Hits, UserQueries};
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, BioseqKey, DeflinesField, LetterCache,
-    LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryLookups, ScopeBioseqs, ScopeInputs,
-    SubjectRead, SubjectSource, Subjects,
+    database_letters, object_queries, prefetch_object, prefetches, row_keys, BioseqKey,
+    DeflinesField, LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryLookups,
+    ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -69,8 +69,9 @@ use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_warnings::{HitPosts, PartCarry};
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::read::SeqIdsRead;
-use crate::report::serial::asn_types::table::member;
+use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::Value;
 use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular_seqalign::GeneticCodes;
@@ -412,8 +413,9 @@ pub(super) struct Document {
     writer: DocWriter,
     head: DocHead,
     stale_queries: Vec<StaleQuery>,
-    /// The queries of object 1, whose records the later rounds show (`own_record::round_query`).
-    first_queries: Option<Queries>,
+    /// The queries of the last object without a PSSM, whose letters the later rounds show
+    /// (`own_record::round_query`; XML2 and JSON).
+    user_queries: Option<UserQueries>,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
     buf: Vec<u8>,
@@ -529,9 +531,9 @@ fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
 /// The XML query id and title (`xml_query_identity`) of the query `query`: of its Bioseq (a query
 /// Bioseq, the `-subject` Bioseq of a location), of the Bioseq that the database's loader makes for
 /// a location (the ids and title of its definition line, `ParsedSubject::bioseq_title`), or for a
-/// location of a local id that no place holds the id in FASTA form and no title (`GetSeqIdString` and `GenerateDefline` of the null
-/// Bioseq handle are not reached: NCBI's report catches their throw; probe rows `l5_loc_lcl_c_*`
-/// of line RG-F3 item 5L).
+/// location of a local id that no place holds the id in FASTA form and no title (`GetSeqIdString`
+/// and `GenerateDefline` of the null Bioseq handle are not reached: NCBI's report catches their
+/// throw; probe rows `l5_loc_lcl_c_*` of line RG-F3 item 5L).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-596
 fn located_identity(query: &QueryEntry<'_>, protein: bool) -> Result<(Vec<u8>, Vec<u8>)> {
@@ -721,7 +723,7 @@ impl Document {
             writer,
             head,
             stale_queries: Vec::new(),
-            first_queries: None,
+            user_queries: None,
             held_iters: Vec::new(),
             buf,
             hit_data: HitData::default(),
@@ -736,17 +738,18 @@ impl Document {
             .map(|(name, protein)| (name.as_slice(), *protein))
     }
 
-    /// Keeps the queries `queries` of object 1 where a later round's object can show their records.
-    pub(super) fn keep_queries(&mut self, queries: Queries, service: &[u8]) {
-        if self.writer.is_xml2() && service == b"psi" {
-            self.first_queries = Some(queries);
+    /// Keeps the query records `queries` of the object just written for the rounds after it
+    /// (locations are kept by `object`, which finds their sequences).
+    pub(super) fn keep_queries(&mut self, queries: Queries) {
+        if self.writer.is_xml2() && matches!(queries, Queries::BioseqSet(_)) {
+            self.user_queries = Some(UserQueries::Records(queries));
         }
     }
 
     /// The proof of the hits of the object of `args` (`archive::own_hits`).
     pub(super) fn own_hits(&self, args: &ObjectArgs<'_>, request: &Request) -> Result<HitIds> {
         let inputs = self.head.inputs(args);
-        super::archive::own_hits(&inputs, request, args.sets, args.alignments)
+        super::archive::own_hits(&inputs, request, args.sets, args.alignments, Hits::Shown)
     }
 
     /// Formats one search object inside the open document (`blast_formatter.cpp:453-489`).
@@ -787,7 +790,23 @@ impl Document {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
-        // query Bioseqs are the request's, or object 1's (`own_record::round_query`).
+        // query Bioseqs are the request's, a PSSM's with the letters of the user's query
+        // (`own_record::round_query`).
+        let round_queries: Vec<Option<Value>> = match (&self.user_queries, request_queries) {
+            (Some(users), Queries::Pssm(_)) => {
+                let letters = |ordinal: u32, length: i64| {
+                    let db = args
+                        .database
+                        .filter(|db| db.seqtype() == SeqType::Protein)?;
+                    let of = db.protein_length(ordinal).ok()?;
+                    (i64::from(of) == length).then(|| database_letters(db, ordinal).ok())?
+                };
+                (request_queries.bioseqs().into_iter())
+                    .map(|bioseq| super::own_record::round_query(users, letters, bioseq))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         let queries: Vec<QueryEntry<'_>> = if inputs.seq_loc_list {
             object_queries(
                 &inputs,
@@ -797,10 +816,11 @@ impl Document {
             )?
         } else {
             (request_queries.bioseqs().into_iter())
-                .map(|bioseq| {
-                    let first = self.first_queries.as_ref();
-                    let shown = super::own_record::round_query(first, request_queries, bioseq);
-                    QueryEntry::new(shown, self.head.believe)
+                .enumerate()
+                .map(|(q, bioseq)| {
+                    let shown = round_queries.get(q).and_then(Option::as_ref);
+                    let shown = shown.map(|shown| Bioseq::of(V::new(named::BIOSEQ, shown)));
+                    QueryEntry::new(shown.unwrap_or(bioseq), self.head.believe)
                 })
                 .collect()
         };
@@ -1063,11 +1083,15 @@ impl Document {
         // Prepare query identities (and save stale queries for any following Error object, D3).
         let query_protein = !self.head.nucleotide;
         let mut stale = Vec::with_capacity(queries.len());
+        let mut located = Vec::new();
         let locs: Vec<_> = request_queries.seq_locs().collect();
         for (q, query) in queries.iter().enumerate() {
             // The query of the result, whose location's sequence is that of its block.
             let block = (blocks.get(q)).map_or(query, |&at| lookups.entry(&queries, at));
             let (id, title) = located_identity(block, query_protein)?;
+            if let (Some((ordinal, _)), Some(id)) = (block.database_sequence(), query.result_id()) {
+                located.push((id.clone(), ordinal));
+            }
             let len = match locs.get(q) {
                 Some(&loc) => location_length(loc, block),
                 None => block.length as i32,
@@ -1084,6 +1108,9 @@ impl Document {
             });
         }
         self.stale_queries = stale;
+        if is_xml2 && inputs.seq_loc_list {
+            self.user_queries = Some(UserQueries::Database(located));
+        }
 
         // Object-level statistics (D4 + R1: Ancillary::of_archive with psi_slots_read = false).
         let psi_task = self.head.program == EProgram::PsiBlast;

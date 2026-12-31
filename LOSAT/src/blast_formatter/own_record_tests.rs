@@ -237,6 +237,23 @@ fn one_record_in_the_places_of_two_is_proved() {
     assert_refused(&archive("own_h1"), &FORMATS, lost);
 }
 
+/// `own_h2` with the hit of its first query on itself alone.
+fn own_hit_alone() -> String {
+    let text = archive("own_h2");
+    let (before, second) = text.split_at(text.rfind("num_ident").unwrap());
+    let second = second.replacen("value int 130", "value int 150", 1);
+    before.to_owned() + &second.replacen("AAA00003", "AAA00001", 1)
+}
+
+/// The archive `text` with the `-query_loc` that ends at the place `end`.
+fn with_range(text: &str, end: i32) -> String {
+    let range = format!(
+        "algorithm-options {{ {{ name \"RequiredStart\", value integer 0 }}, \
+         {{ name \"RequiredEnd\", value integer {end} }},"
+    );
+    text.replacen("algorithm-options {", &range, 1)
+}
+
 // blastp -parse_deflines of gb|AAA00001.1| and gb|AAA00003.1| (no hit) against the first query and
 // another protein named gb|AAA00003.1|, in whose place the archive holds the second query.
 #[test]
@@ -246,25 +263,16 @@ fn a_query_without_hits_proves_no_record() {
     assert_refused(&text, &FORMATS, lost);
     // With the first query's own hit alone the second query has none, and its record is as long as
     // its location; a longer location is of another sequence.
-    let (before, second) = text.split_at(text.rfind("num_ident").unwrap());
-    let second = second.replacen("value int 130", "value int 150", 1);
-    let own_hit = before.to_owned() + &second.replacen("AAA00003", "AAA00001", 1);
+    let own_hit = own_hit_alone();
     assert_written(&own_hit, &FORMATS);
     assert_refused(&own_hit.replacen("to 199", "to 200", 1), &FORMATS, lost);
     // So is a shorter one, but where the archive holds the `-query_loc`.
     let shorter = own_hit.replacen("to 199", "to 189", 1);
     assert_refused(&shorter, &FORMATS, lost);
-    let ranged = |text: &str, end: i32| {
-        let range = format!(
-            "algorithm-options {{ {{ name \"RequiredStart\", value integer 0 }}, \
-             {{ name \"RequiredEnd\", value integer {end} }},"
-        );
-        text.replacen("algorithm-options {", &range, 1)
-    };
     // (As it cuts the first query, of 150 letters.)
-    assert_written(&ranged(&shorter, 189), &FORMATS);
-    assert_written(&ranged(&shorter, 149), &FORMATS);
-    assert_refused(&ranged(&shorter, 194), &FORMATS, lost);
+    assert_written(&with_range(&shorter, 189), &FORMATS);
+    assert_written(&with_range(&shorter, 149), &FORMATS);
+    assert_refused(&with_range(&shorter, 194), &FORMATS, lost);
 }
 
 const UNTOLD: &str = "does not tell which query each hit or mask is of";
@@ -302,24 +310,85 @@ fn unlike_records_of_one_id_in_a_later_object_are_not_written_as_an_archive() {
     assert!(err.contains("does not hold the sequence of "), "{err}");
 }
 
+// blastp -parse_deflines of one query against two records named gb|AAA00001.1| that differ from it by
+// one letter each, at two places: the archive holds the second in both places, and the counts agree
+// with it.
 #[test]
-fn a_later_round_shows_the_record_of_the_users_query() {
-    let queries = |letters: &str| Queries::BioseqSet(set(&[(B, letters)]));
-    let pssm = |letters: &str| {
-        let text = format!(
-            "PssmWithParameters ::= {{ pssm {{ numRows 28, numColumns 4, query seq {{ id {{ {B} \
-             }}, inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"{letters}\" }} }} }} }}"
-        );
-        Queries::Pssm(read(&text, named::PSSMWITHPARAMETERS))
+fn an_id_of_two_places_of_the_subject_list_is_refused_whatever_its_count() {
+    let lost = "does not hold the sequence of gb|AAA00001.1| ";
+    let text = archive("own_equal");
+    assert_refused(&text, &FORMATS, lost);
+    let uncounted = text.replace("\"num_ident\"", "\"no_count\"");
+    assert_refused(&uncounted, &FORMATS, lost);
+    // `-outfmt 11` copies the records and the hits, also of queries that are locations.
+    assert_written(&text, &["11"]);
+    let located = own_hit_alone();
+    assert_written(&located, &["0", "11"]);
+    let (before, records) = located.split_at(located.find("subject sequences {").unwrap() + 19);
+    let first = &records[..records.find("AAA00003").unwrap()];
+    let first = &first[..first.rfind('{').unwrap()];
+    let first = &first[..first.rfind("{\n          id {").unwrap()];
+    let twice = format!("{before}{first}{records}");
+    assert_refused(&twice, &FORMATS, lost);
+    assert_written(&twice, &["11"]);
+}
+
+// The range that a location may end at is its own object's, not the first object's.
+#[test]
+fn a_query_range_is_the_one_of_its_object() {
+    let whole = own_hit_alone();
+    let ranged = with_range(&whole.replacen("to 199", "to 189", 1), 149);
+    for (first, second) in [(&whole, &ranged), (&ranged, &whole)] {
+        assert_written(&format!("{first}{second}"), &FORMATS);
+    }
+    let lost = "does not hold the sequence of gb|AAA00003.1| ";
+    let shorter = whole.replacen("to 199", "to 189", 1);
+    let (_, _, err) = formatted(&format!("{ranged}{shorter}"), "6");
+    assert!(err.contains(lost), "{err}");
+}
+
+/// The letters that a later round shows for the PSSM's query `searched` of the id [`B`] and the
+/// user's queries `users`; `None` where the PSSM's record is shown as it is.
+fn round_letters(users: &UserQueries, searched: &str) -> Option<String> {
+    let inst = match searched {
+        "" => "repr virtual, mol aa, length 2147483647".to_owned(),
+        letters => format!(
+            "repr raw, mol aa, length {}, seq-data ncbieaa \"{letters}\"",
+            letters.len()
+        ),
     };
-    let (first, other) = (queries("MKOL"), queries("MKVL"));
-    let (round, set_round) = (pssm("MKXL"), queries("MKXL"));
-    let shown = |first: &Queries, round: &Queries| {
-        let bioseq = round.bioseqs()[0];
-        round_query(Some(first), round, bioseq).value().value == first.bioseqs()[0].value().value
-    };
-    assert!(shown(&first, &round));
-    // Another query of the id, and an object that is no later round.
-    assert!(!shown(&other, &round));
-    assert!(!shown(&first, &set_round));
+    let text = format!(
+        "PssmWithParameters ::= {{ pssm {{ numRows 28, numColumns 4, query seq {{ id {{ {B} }}, \
+         inst {{ {inst} }} }} }} }}"
+    );
+    let round = Queries::Pssm(read(&text, named::PSSMWITHPARAMETERS));
+    let bioseq = round.bioseqs()[0];
+    let database =
+        |ordinal, length| (length == 4).then(|| [b"MKVL", b"MKOL"][ordinal as usize].to_vec());
+    let shown = round_query(users, database, bioseq)?;
+    let shown = Bioseq::of(V::new(named::BIOSEQ, &shown));
+    assert_eq!(shown.best_id(), bioseq.best_id());
+    let (map, mut out) = (SeqMap::of(shown).unwrap(), Vec::new());
+    map.letters(0, map.length().unwrap(), &mut out);
+    Some(String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn a_later_round_shows_the_letters_of_the_users_query() {
+    let users =
+        |letters: &str| UserQueries::Records(Queries::BioseqSet(set(&[(C, "MKWL"), (B, letters)])));
+    let given = users("MKOL");
+    assert_eq!(round_letters(&given, "MKXL").as_deref(), Some("MKOL"));
+    // The same letters, and a sequence that is not the user's: only `X` stands for an `O`.
+    for searched in ["MKOL", "MKWL", "MRXL", "MKXLA", "MKX", ""] {
+        assert_eq!(round_letters(&given, searched), None, "{searched}");
+    }
+    assert_eq!(round_letters(&users("MKWL"), "MKXL"), None);
+    // A location's sequence is the database's.
+    let id = |id: &str| bioseqs(&set(&[(id, "M")]))[0].best_id().unwrap().clone();
+    let located = |ordinal| UserQueries::Database(vec![(id(C), 0), (id(B), ordinal)]);
+    assert_eq!(round_letters(&located(1), "MKXL").as_deref(), Some("MKOL"));
+    assert_eq!(round_letters(&located(0), "MKXL"), None);
+    assert_eq!(round_letters(&located(1), "MKXLA"), None);
+    assert_eq!(round_letters(&located(1), ""), None);
 }

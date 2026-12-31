@@ -1,10 +1,11 @@
-//! The record of the sequence that a hit aligned, in an archive object without a database.
+//! The records of the sequences that a hit aligned.
 //!
-//! The record is the one with exactly the hit's Seq-id. An archive can hold another sequence under
-//! that id (the writer of a `-subject` archive looks each record up by its id again, and a query
-//! location is an id alone), so where a record can stand in another's place the archive's own count
-//! of identical letters tells whether it is the aligned one ([`prove`]). What it does not tell is
-//! refused.
+//! In an archive object without a database the subject's record is the one with exactly the hit's
+//! Seq-id. An archive can hold another sequence under that id (the writer of a `-subject` archive
+//! looks each record up by its id again, and a query location is an id alone, also in an object
+//! with a database), so where a record can stand in another's place the archive's own count of
+//! identical letters tells whether it is the aligned one ([`prove`], [`prove_located`]). What it
+//! does not tell is refused.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -17,12 +18,13 @@ use super::tabular::{
     bioseq_aa, genetic_codes, map_sequence, object_queries, prefetch_object, prefetches,
     LetterCache, ObjectInputs, QueryLookups, ScopeBioseqs, SubjectSource, Subjects,
 };
-use crate::report::archive::read::options::{BuiltOptions, EProgram};
+use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::Value;
 use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{iter_set, PairDenseg, ReadAlign};
 use crate::report::tabular_seqalign::{pair_denseg, row_extent, GeneticCodes, RowLetters};
@@ -39,6 +41,8 @@ struct Records<'r> {
     unlike: FxHashMap<&'r ParsedSeqId, Vec<usize>>,
     /// The places whose record has an id that another place holds too.
     repeated: FxHashSet<usize>,
+    /// The ids that more than one place holds, by equal records or unlike ones.
+    held_twice: FxHashSet<&'r ParsedSeqId>,
 }
 
 fn equal(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
@@ -59,6 +63,7 @@ impl<'r> Records<'r> {
                     continue;
                 }
                 records.repeated.extend([first, at]);
+                records.held_twice.insert(id);
                 if held(first) {
                     continue;
                 }
@@ -266,6 +271,14 @@ impl HitIds {
     }
 }
 
+/// Whether the report shows the hits' sequences or what belongs to them (a title, a length), or
+/// copies the archive's records and hits as they stand (`-outfmt 11`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Hits {
+    Shown,
+    Copied,
+}
+
 /// The refusal of a hit of `id` whose sequence the archive does not hold.
 pub(super) fn lost(id: &ParsedSeqId) -> anyhow::Error {
     let mut text = Vec::new();
@@ -283,11 +296,15 @@ pub(super) fn lost(id: &ParsedSeqId) -> anyhow::Error {
 /// or an ambiguous one, may count or not (tblastn's counts leave out masked letters, which is not
 /// told here: refused). A row whose records can stand in no other's place
 /// ([`OwnRecords::shared`]) reads no letter; a Seq-align without a count is left to the formats.
+///
+/// A shown hit whose id two places of the `-subject` list hold is refused whatever its count:
+/// NCBI lists one of two unlike records in both places, and near variants have equal counts.
 pub(super) fn prove(
     inputs: &ObjectInputs<'_>,
     request: &Request,
     sets: &[Range<usize>],
     alignments: &[V<'_>],
+    hits: Hits,
 ) -> Result<HitIds> {
     let first_object = inputs.loaders.first_object();
     let (ungapped, codes) = (!inputs.formatter.gapped, genetic_codes(inputs.options));
@@ -317,7 +334,7 @@ pub(super) fn prove(
         records = records.with_queries(queries);
         for (loc, query) in request.queries.seq_locs().zip(&records.queries) {
             let length = query.and_then(Bioseq::length);
-            if let Some(id) = length.and_then(|length| other_end(&loc, inputs.options, length)) {
+            if let Some(id) = length.and_then(|length| other_end(&loc, request, length)) {
                 return Err(lost(id));
             }
         }
@@ -353,6 +370,9 @@ pub(super) fn prove(
             else {
                 continue;
             };
+            if hits == Hits::Shown && records.by_subject.held_twice.contains(id) {
+                return Err(lost(id));
+            }
             let query_id = align.seq_id(0).unwrap_or(id);
             // A record of the other molecule under the query's id is another sequence too.
             if nucleotide_query == bioseq_aa(query) {
@@ -422,11 +442,18 @@ fn whole_queries(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:586-607
 /// The id of the query location `loc` where it does not end as one of a record of `length` letters
-/// does, at the last letter or by a `-query_loc`: the record is not the query's. NCBI writes the
-/// `-query_loc` as it cuts the first query, which can be shorter than a later one, and none where
+/// does, at the last letter or by a `-query_loc`: the record is not the query's. The `-query_loc`
+/// is the object's own (`RequiredEnd` of `request`), not that of the file's first search, whose
+/// options NCBI's formatter keeps. NCBI writes it as it cuts the first query, which can be shorter than a later one, and none where
 /// it leaves that one whole (a later query that it cuts is refused then).
-fn other_end<'r>(loc: &V<'r>, options: &BuiltOptions, length: i64) -> Option<&'r ParsedSeqId> {
-    let ends = (length - 1).min(i64::from(options.query_range.to_open))..length;
+fn other_end<'r>(loc: &V<'r>, request: &Request, length: i64) -> Option<&'r ParsedSeqId> {
+    let required = (request.params().iter())
+        .filter(|param| param.name == b"RequiredEnd")
+        .find_map(|param| match param.value().choice() {
+            ("integer", end) => Some(i64::from(end.int() as u32)),
+            _ => None,
+        });
+    let ends = required.map_or(length - 1, |end| end.min(length - 1))..length;
     match loc.choice() {
         ("int", int) if !ends.contains(&int.field(member::seq_interval::TO).int()) => {
             Some(int.field(member::seq_interval::ID).seq_id())
@@ -460,37 +487,69 @@ fn subject_within(align: &ReadAlign<'_>, length: i64) -> bool {
     })
 }
 
-/// The query record that an XML2 or JSON document shows for the record `bioseq` of `queries`: in
-/// the later rounds of a search, whose object holds its PSSM's query, the record of the same query
-/// in the document's first object, `first`. The PSSM's has other letters where the search replaced
-/// one (`O`).
-pub(super) fn round_query<'r>(
-    first: Option<&'r Queries>,
-    queries: &Queries,
-    bioseq: Bioseq<'r>,
-) -> Bioseq<'r> {
-    let (Some(first), Queries::Pssm(_)) = (first, queries) else {
-        return bioseq;
-    };
+/// The queries of the last object of an XML2 or JSON document that holds no PSSM: those of the user,
+/// of the query that the rounds after it search for ([`round_query`]).
+pub(super) enum UserQueries {
+    /// The records of the object, as read.
+    Records(Queries),
+    /// The database sequences that the object's locations name: the Seq-id and the ordinal id.
+    Database(Vec<(ParsedSeqId, u32)>),
+}
+
+/// The query record `bioseq` of a later round's PSSM with the letters of the user's query, for an
+/// XML2 or JSON document: the PSSM's has `X` where the search replaced an `O`. `None` where
+/// the user's query has the same letters, or is another sequence (another id or length, another
+/// letter). `database` gives the letters of the database's sequence of an ordinal id that is
+/// as long as asked. No letter is read before the lengths agree, nor of a record that stores none.
+pub(super) fn round_query(
+    users: &UserQueries,
+    database: impl Fn(u32, i64) -> Option<Vec<u8>>,
+    bioseq: Bioseq<'_>,
+) -> Option<Value> {
+    let length = bioseq.length()?;
     let letters = |bioseq: Bioseq<'_>| {
+        bioseq.seq_data()?;
         let (map, mut out) = (SeqMap::of(bioseq).ok()?, Vec::new());
-        map.letters(0, map.length().ok()?, &mut out);
+        let end = map.length().ok().filter(|&end| i64::from(end) == length)?;
+        map.letters(0, end, &mut out);
         Some(out)
     };
-    let replaced = letters(bioseq);
-    let is_query = |record: &Bioseq<'_>| match (letters(*record), &replaced) {
-        (Some(given), Some(replaced)) => {
-            let mut pairs = given.iter().zip(replaced);
-            given.len() == replaced.len()
-                && pairs.all(|(a, b)| a == b || PROTEIN_KINDS[usize::from(*a)] == 1)
+    let given = match users {
+        UserQueries::Records(queries) => {
+            let mut records = queries.bioseqs().into_iter();
+            let record = records.find(|record| record.best_id() == bioseq.best_id())?;
+            (record.length() == Some(length)).then(|| letters(record))??
         }
-        _ => false,
+        UserQueries::Database(sequences) => {
+            let named = |(id, _): &&(ParsedSeqId, u32)| bioseq.ids().any(|held| held == id);
+            let &(_, ordinal) = sequences.iter().find(named)?;
+            bioseq.seq_data()?;
+            database(ordinal, length)?
+        }
     };
-    let mut records = first.bioseqs().into_iter();
-    records
-        .find(|record| record.best_id() == bioseq.best_id())
-        .filter(is_query)
-        .unwrap_or(bioseq)
+    let searched = letters(bioseq)?;
+    let replaced = |(&given, &searched): (&u8, &u8)| (given, searched) == (b'O', b'X');
+    let mut pairs = given.iter().zip(&searched);
+    if given == searched
+        || given.len() != searched.len()
+        || !pairs.all(|pair| pair.0 == pair.1 || replaced(pair))
+    {
+        return None;
+    }
+    let mut shown = bioseq.value().value.clone();
+    let inst = member_mut(&mut shown, member::bioseq::INST.at)?;
+    *member_mut(inst, member::seq_inst::SEQ_DATA.at)? =
+        Value::Choice(member::seq_data::NCBIEAA.at, Box::new(Value::Str(given)));
+    Some(shown)
+}
+
+/// The member at `at` of the SEQUENCE `value`, where set.
+fn member_mut(value: &mut Value, at: u16) -> Option<&mut Value> {
+    let Value::Sequence(members) = value else {
+        return None;
+    };
+    let mut members = members.iter_mut();
+    members.find(|(of, _)| *of == at).map(|(_, value)| value)
 }
 
 /// Refuses the unlike `-subject` records of one id in an object after the archive's first
@@ -564,7 +623,7 @@ pub(super) fn prove_located(
         };
         let block = lookups.entry(&queries, block);
         if let Some(loc) = locs.next().filter(|_| block.found()) {
-            if let Some(id) = other_end(&loc, inputs.options, block.length) {
+            if let Some(id) = other_end(&loc, request, block.length) {
                 return Err(lost(id));
             }
         }
@@ -659,7 +718,7 @@ fn database_whole(
         let length = super::tabular::location_id(loc)
             .and_then(only)
             .and_then(length_of);
-        length.is_some_and(|length| other_end(loc, inputs.options, length).is_none())
+        length.is_some_and(|length| other_end(loc, request, length).is_none())
     };
     let mut queries = sets.iter().zip(&locs).zip(whole);
     queries.all(|((set, loc), whole)| whole || (set.is_empty() && within(loc)))

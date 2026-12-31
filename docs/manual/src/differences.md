@@ -317,12 +317,11 @@ In `windowmasker` (masking or `-mk_counts`) with text-matched `-ids` or `-exclud
 
 NCBI BLAST+ looks sequences up by Seq-id alone. Its `blast_formatter` can show another sequence's letters, title, length and identity beside the right score. Example: 100.000 % (150 letters) where the search itself found 92.000 % (138 letters). This happens with shared Seq-ids (query and `-subject`, or two `-subject` sequences) or an archive naming a query only by id (`-parse_deflines` with a database).
 
-LOSAT shows the aligned sequence, or stops with an error if the archive lacks it or cannot tell a hit's query (see Limit; [What LOSAT refuses](refusals.md#blast_formatter)):
+For queries and the hits of `-subject` archives, LOSAT shows the aligned sequence, or stops with an error if the archive lacks it or cannot tell a hit's query (see Limits; [What LOSAT refuses](refusals.md#blast_formatter)). Database hits use NCBI's lookup, except in the PSI-BLAST case below.
 
-- **Covered.** Archives of `-subject` (queries and hits) and database searches (queries; database hits use NCBI's lookup except in the PSI-BLAST case below).
-- **PSI-BLAST.** In the later rounds of a `psiblast` archive, or in an archive of a search started with `-in_pssm`, NCBI can show the query's title (or `N/A` in tables) for a database hit with the query's id. LOSAT shows the database sequence's own title in every format.
+- **PSI-BLAST.** In later rounds of a `psiblast` or `deltablast` archive, or in an `-in_pssm` archive, NCBI can show the query's title (or `N/A` in tables), letters and identity for a database hit with the query's id. LOSAT shows those of the database sequence in every format.
 - **Masks.** Where query masks appear (lower case, XML2, JSON), NCBI can give a query's masks to an earlier unmasked query, even in ordinary archives with unique ids. LOSAT gives each query its own, as the search does.
-- **Limit.** A `-subject` sequence sharing the query's Seq-id and starting with the whole query gets the query's title and, if longer, length. The archive cannot tell them apart.
+- **Limits.** A `-subject` sequence with the query's Seq-id that equals the query in every aligned stretch, at the same positions, gets the query's title and length. The archive cannot tell them apart. Where database sequences share a Seq-id, or a query stored with its letters has a database sequence's Seq-id (outside the PSI-BLAST case above), a database hit can still show the other sequence, as in NCBI BLAST+.
 - **Advice.** Give a search's sequences different ids, or rerun the search with the wanted `-outfmt`.
 
 Record: [approved exception #2577](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2577.md).

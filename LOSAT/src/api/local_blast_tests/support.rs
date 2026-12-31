@@ -1884,8 +1884,10 @@ pub(super) fn assert_hit_records_as_table(
             table.lines().any(|row| {
                 let fields: Vec<&str> = row.split('\t').collect();
                 match program {
-                    // TBLASTX names the record itself (`ParsedSubject::into_own`).
-                    "tblastx" => ["gb|KCW91005.1|KCNAMEE", "gb|KCW91004|"].contains(&fields[1]),
+                    // The record's own name (`shows_own_records`).
+                    "blastx" | "tblastx" => {
+                        ["gb|KCW91005.1|KCNAMEE", "gb|KCW91004|"].contains(&fields[1])
+                    }
                     _ => fields[0] == fields[1],
                 }
             }),

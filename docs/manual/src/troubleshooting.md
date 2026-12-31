@@ -55,7 +55,7 @@ ERROR: No matching distribution found for losat
 `losat` on PyPI ships pre-built wheels only (no source distribution) for the platforms in [System requirements](installation.md#system-requirements).
 
 - **Older `pip`:** a `pip` older than 20.3 can stop with no matching version (for example, v0.2.0 on Linux). Upgrade `pip` (`python3 -m pip install -U pip`) and try again.
-- **Older glibc on Linux:** v0.2.0 needs glibc 2.34 or later, and v0.3.0 or later needs glibc 2.17 or later. On glibc 2.17 to 2.33, use v0.3.0 or later or [Bioconda](installation.md#bioconda); on older glibc, build from source ([Build from source](installation.md#build-from-source)).
+- **Older glibc on Linux:** v0.2.0 needs glibc 2.34 or later, and v0.3.0 or later needs glibc 2.17 or later. On glibc 2.17 to 2.33, use v0.3.0 or later or [Bioconda](installation.md#bioconda).
 - **Alpine Linux (musl):** PyPI has no musl wheel. Use the Linux release archive with `gcompat` and `libgcc` ([Alpine Linux: `sh: losat: not found`](#alpine-linux-sh-losat-not-found)), or build from source with `cargo install --locked losat` ([Build from source](installation.md#build-from-source)).
 - **Other platforms:** install from crates.io with `cargo install --locked losat` ([Build from source](installation.md#build-from-source)).
 

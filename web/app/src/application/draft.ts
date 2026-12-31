@@ -297,6 +297,8 @@ interface SettingsRegion {
   readonly region?: RegionText;
   /** The input that it is of (`fastaOf`), for the subrange of a run; that of a settings file is of any input. */
   readonly of?: readonly unknown[];
+  /** The FASTA reader kind of the settings' program for the role: a program of the other kind has regions of its own (`regions`). */
+  readonly parser: FastaParserKind;
 }
 
 /** A cached record table of a source under one FASTA reader kind. */
@@ -638,6 +640,8 @@ export class SearchDraft {
   private applying: Promise<unknown> = Promise.resolve();
   /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) wait for it. */
   private submission: Promise<unknown> = Promise.resolve();
+  /** Why the search that is being started does not run: settings came into the form meanwhile, and their subrange has no record. */
+  private lostRegion?: string | undefined;
   /** Ends the start of a search (`cancelSubmit`). */
   private starting?: AbortController;
 
@@ -1690,7 +1694,7 @@ export class SearchDraft {
     if (record === undefined) return undefined;
     const draft = this.role(role);
     const { settingsRegion: given } = draft;
-    if (given !== undefined && (given.of === undefined || isSame(given.of, fastaOf(draft)))) return given.region;
+    if (given !== undefined && given.parser === this.formParserOf(role) && (given.of === undefined || isSame(given.of, fastaOf(draft)))) return given.region;
     return draft.regions?.[record];
   }
 
@@ -1719,21 +1723,20 @@ export class SearchDraft {
   }
 
   /**
-   * The region that comes back once a source that could not be read is read again, on the one record that has a region and is not
-   * left out, and whether the source is still failed; undefined where a source gives a record (`recordsGiven`). Whether the
-   * source has more records is not known until it is read.
+   * The region that the fields show again once every source is read: that of the one record that has one and is not left out, and
+   * whether its source is failed. Undefined where no source is left to read, or the known ones give more than one record
+   * (`recordsGiven`). How many records the others have is not known until they are read.
    */
   private unreadRegion(role: InputRole): { readonly region: RegionText; readonly failed: boolean } | undefined {
     const { sources, regions } = this.role(role);
-    if (sources.some((source) => (recordsGiven(source)?.count ?? 0) > 0)) return undefined;
-    const kept = sources
-      .filter((source) => source.status !== 'ready')
-      .flatMap((source) => {
-        const from = regionSource(source);
-        return Object.entries(regions ?? {})
-          .filter(([key]) => key.startsWith(from) && !source.excludedKeys.has(key.slice(from.length)))
-          .map(([, region]) => ({ region, failed: source.status === 'failed' }));
-      });
+    const known = sources.reduce((total, source) => total + (recordsGiven(source)?.count ?? 0), 0);
+    if (known > 1 || (known === 1 && sources.every((source) => recordsGiven(source) !== undefined))) return undefined;
+    const kept = sources.flatMap((source) => {
+      const from = regionSource(source);
+      return Object.entries(regions ?? {})
+        .filter(([key]) => key.startsWith(from) && !source.excludedKeys.has(key.slice(from.length)))
+        .map(([, region]) => ({ region, failed: source.status === 'failed' }));
+    });
     return kept.length === 1 ? kept[0] : undefined;
   }
 
@@ -2053,7 +2056,7 @@ export class SearchDraft {
       const region = plan.regions[role];
       this.updateRole(role, (draft) => ({
         ...draft,
-        settingsRegion: { ...(region === undefined ? {} : { region }), ...(run === undefined ? {} : { of: fastaOf(draft) }) },
+        settingsRegion: { ...(region === undefined ? {} : { region }), ...(run === undefined ? {} : { of: fastaOf(draft) }), parser: this.formParserOf(role) },
       }));
     }
     this.scheduleValidation();
@@ -2074,17 +2077,24 @@ export class SearchDraft {
       const fasta = isFasta(role);
       // What the user put in the place of the run's input while it was read is not what the run's subrange is of.
       const replaced = run !== undefined && !isSame(fastaOf(loaded[role]), fastaOf(this.role(role)));
+      const { settingsRegion } = this.role(role);
+      const otherKind = settingsRegion !== undefined && settingsRegion.parser !== this.formParserOf(role);
       // The user has changed it: that one stays.
-      if (!replaced && this.role(role).settingsRegion === undefined) continue;
+      if (!replaced && settingsRegion === undefined) continue;
       const record = fasta ? this.regionRecord(role) : undefined;
       let problem = region && record && regionProblem(region, record.length)?.replace(/\.$/, '');
       // A search was started on it: it stays, and the search is refused for it (`problemOf`) rather than run on the whole record.
       if (!replaced && this.state.get().submitting) problem = undefined;
       if (record === undefined) problem = `the ${role} is not one sequence`;
       if (replaced) problem = `the ${role} was changed meanwhile`;
+      else if (otherKind) problem = 'the program was changed meanwhile';
+      // No field can show it then, so the search that was started on it says why it does not run (`prepareAndEnqueue`).
+      else if (region !== undefined && fasta && record === undefined && this.state.get().submitting) {
+        this.lostRegion = `The search was not started: ${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} was not applied (${problem}).`;
+      }
       if (region !== undefined && problem !== undefined) notApplied.push({ text: `${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})` });
-      if (fasta && !replaced) this.setRegion(role, problem === undefined ? region : undefined);
-      // Without a single record there is none to put it on.
+      if (fasta && !replaced && !otherKind) this.setRegion(role, problem === undefined ? region : undefined);
+      // Not put on a record: there is no single one, or another program reads the input.
       if (this.role(role).settingsRegion !== undefined) this.updateRole(role, withoutSettingsRegion);
     }
     // What the user chose while the inputs were read is not asked for any more.
@@ -2372,6 +2382,7 @@ export class SearchDraft {
   async submit(): Promise<SubmitResult> {
     if (this.state.get().submitting) return { ok: false, message: 'The search is being started already.' };
     const { signal } = (this.starting = new AbortController());
+    this.lostRegion = undefined;
     this.set({ submitting: true, message: undefined });
     try {
       let result: SubmitResult;
@@ -2497,6 +2508,7 @@ export class SearchDraft {
       if (problem?.unavailable !== undefined) throw new UnavailableError(problem.unavailable);
       if (problem !== undefined) return { ok: false, message: problem.message };
     }
+    if (this.lostRegion !== undefined) return { ok: false, message: this.lostRegion };
     const fileProblem = this.fileProblem();
     if (fileProblem !== undefined) return { ok: false, message: fileProblem };
     // Everything from one state, before any wait.
@@ -3131,6 +3143,11 @@ export class SearchDraft {
 
   private parserOf(role: InputRole): FastaParserKind {
     return fastaParser(programById(readingProgram(this.state.get())), role);
+  }
+
+  /** The reader kind of the form's own program, whatever a search strategy file has the input read as. */
+  private formParserOf(role: InputRole): FastaParserKind {
+    return fastaParser(programById(this.state.get().program), role);
   }
 
   private kindOf(role: InputRole): SequenceKind {

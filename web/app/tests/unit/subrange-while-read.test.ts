@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DatasetRecord } from '../../src/domain/dataset';
 import type { RegionText } from '../../src/domain/region';
+import InputPanel from '../../src/ui/InputPanel.vue';
 import RegionPicker from '../../src/ui/RegionPicker.vue';
 import { settingsForm, type SettingsForm } from './support/settings-form';
 import { renderHtml } from './support/ssr';
@@ -19,11 +20,11 @@ async function openForm() {
   form.draft.setPaste('query', record('q1'));
   form.draft.setPaste('subject', record('s1'));
   await form.draft.idle();
-  const gates: Array<{ readonly role: string; readonly open: () => void }> = [];
+  const gates: Array<{ readonly role: string; readonly open: () => void; readonly fail: () => void }> = [];
   const index = form.data.indexSource.bind(form.data);
   let held = false;
   form.data.indexSource = async (...call) => {
-    if (held) await new Promise<void>((open) => gates.push({ role: call[1].role, open }));
+    if (held) await new Promise<void>((open, no) => gates.push({ role: call[1].role, open, fail: () => no(new Error('cannot be read')) }));
     return index(...call);
   };
   return {
@@ -97,6 +98,70 @@ describe('the subrange fields while settings come into the form', () => {
     expect(await pressed).toEqual({ ok: false, message: 'Query region: The stop must be between 1 and 400, the length of the record.' });
     expect(shown(form)).toEqual({ start: '20', stop: '900' });
   });
+
+  it('refuses a search that was started on a subrange, once, where the input turns out to be several records', async () => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setPaste('query', '');
+    hold();
+    form.draft.addFiles('query', [fasta('two.fa', record('a1') + record('a2'))]);
+    await until(() => gates.length === 1);
+    const load = form.files.load(settings('-query_loc', '20-40'));
+    await until(() => form.draft.state.get().query.settingsRegion !== undefined);
+    const pressed = form.draft.submit();
+    release();
+    await load;
+    expect(await pressed).toEqual({ ok: false, message: 'The search was not started: -query_loc 20-40 was not applied (the query is not one sequence).' });
+    expect(await searchedWith(form)).not.toContain('-query_loc');
+  });
+
+  it('leaves nothing of the settings behind where a role has no single record', async () => {
+    const { form } = await openForm();
+    form.draft.setRegion('query', { start: '2', stop: '8' });
+    form.draft.addFiles('query', [fasta('b.fa', record('b1'))]);
+    await form.draft.idle();
+    await form.files.load(settings('-query_loc', '20-40'));
+    expect(form.files.state.get().message?.notApplied).toEqual(['-query_loc 20-40 (the query is not one sequence)']);
+    form.draft.removeSource('query', form.sources('query')[1]!.key);
+    expect(shown(form)).toEqual({ start: '2', stop: '8' });
+  });
+
+  it('shows the subrange of a run on no other text', async () => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setRegion('query', { start: '20', stop: '40' });
+    const [run] = await form.search();
+    form.draft.setPaste('subject', '');
+    await form.draft.idle();
+    hold();
+    const edit = form.files.edit(run!);
+    await until(() => gates.length === 1);
+    form.draft.setPaste('query', record('new'));
+    await until(() => gates.length === 2);
+    gates[1]!.open();
+    await until(() => form.sources('query')[0]!.status === 'ready');
+    expect([form.draft.regionRecord('query')?.id, shown(form)]).toEqual(['new', undefined]);
+    release();
+    await edit;
+  });
+
+  it('go to no program that reads the other kind of sequence, which keeps its own', async () => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setProgram('blastp');
+    await form.draft.idle();
+    form.draft.setRegion('query', { start: '5', stop: '30' });
+    form.draft.setProgram('blastn');
+    await form.draft.idle();
+    hold();
+    const load = form.files.load(settings('-parse_deflines', '-query_loc', '20-40'));
+    await until(() => gates.length === 2);
+    expect(shown(form)).toEqual({ start: '20', stop: '40' });
+    form.draft.setProgram('blastp');
+    expect([form.draft.regionRecord('query')?.id, shown(form)]).toEqual(['q1', { start: '5', stop: '30' }]);
+    release();
+    await load;
+    await form.draft.idle();
+    expect(shown(form)).toEqual({ start: '5', stop: '30' });
+    expect(form.files.state.get().message?.notApplied).toEqual(['-query_loc 20-40 (the program was changed meanwhile)']);
+  });
 });
 
 describe('the subrange fields while a second file is read', () => {
@@ -105,13 +170,33 @@ describe('the subrange fields while a second file is read', () => {
     form.draft.setRegion('query', { start: '10', stop: '300' });
     hold();
     form.draft.addFiles('query', [fasta('b.fa', record('b1', 40))]);
-    expect([form.draft.regionRecord('query'), form.draft.notInSettings()]).toEqual([undefined, []]);
+    expect([form.draft.regionRecord('query'), form.draft.notInSettings()]).toEqual([undefined, ['-query_loc 10-300 (the query is still being read)']]);
     await until(() => gates.length === 1);
     const search = searchedWith(form);
     release();
     expect(await search).not.toContain('-query_loc');
     form.draft.removeSource('query', form.sources('query')[1]!.key);
     expect(shown(form)).toEqual({ start: '10', stop: '300' });
+  });
+
+  it('go while a file that could not be read is read again, and "Save settings" names the subrange', async () => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setRegion('query', { start: '10', stop: '300' });
+    hold();
+    form.draft.addFiles('query', [fasta('b.fa', record('b1', 40))]);
+    await until(() => gates.length === 1);
+    gates.splice(0)[0]!.fail();
+    await until(() => form.sources('query')[1]!.status === 'failed');
+    expect([shown(form), form.draft.notInSettings()]).toEqual([{ start: '10', stop: '300' }, []]);
+    form.draft.setExtra('-parse_deflines');
+    await until(() => gates.length === 3);
+    expect(form.draft.regionRecord('query')).toBeUndefined();
+    expect(form.draft.settings().options).not.toContain('-query_loc');
+    expect(form.draft.notInSettings()).toEqual(['-query_loc 10-300 (the query is still being read)']);
+    release();
+    await form.draft.idle();
+    // Two records now: the subrange is of none, and there is nothing to name.
+    expect(form.draft.notInSettings()).toEqual([]);
   });
 
   it('stay away when it is known to have several records, and is read again', async () => {
@@ -147,4 +232,18 @@ it('refuses no subrange by the length of an earlier reading', async () => {
   expect(await html(false)).toContain('The stop must be between 1 and 84');
   expect(await html(false)).toContain('aria-invalid="true"');
   expect(await html(true)).not.toMatch(/must be between|aria-invalid="true"/);
+});
+
+it('refuses none in the query panel either while the query is read', async () => {
+  const { form, gates, hold, release } = await openForm();
+  form.draft.setRegion('query', { start: '1', stop: '900' });
+  const subjectDatabase = { state: { get: () => ({}), subscribe: () => () => undefined } };
+  const html = () => renderHtml(InputPanel, { draft: form.draft, state: form.draft.state.get(), role: 'query', subjectDatabase });
+  expect(await html()).toContain('must be between');
+  hold();
+  form.draft.setExtra('-parse_deflines');
+  await until(() => gates.length === 2);
+  expect(await html()).not.toContain('must be between');
+  release();
+  await form.draft.idle();
 });

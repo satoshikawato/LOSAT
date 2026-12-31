@@ -199,7 +199,8 @@ pub struct HspRecord {
     /// The composition-based statistics method that scored the HSP, where the program has one:
     /// 0 none, 1 `Composition-based stats`, 2 `Compositional matrix adjust`.
     pub comp_adjust_method: Option<u8>,
-    /// The aligned query row, `-` for gaps, where the search renders it.
+    /// The aligned query row, `-` for gaps, where the search renders it. In blastx, tblastx and
+    /// rpstblastn its masked letters are in lower case, as in outfmt 0.
     pub query_aligned: Option<String>,
     /// The aligned subject row, `-` for gaps, where the search renders it.
     pub subject_aligned: Option<String>,
@@ -2178,8 +2179,8 @@ pub(super) fn records(
             // fewer where the query is masked (rpsblast's in the searches that do not count them
             // again, `counts_identities_again`), and have the positives of outfmt 0: the record
             // counts both on the rows, as the tables do, whose positives are the identities. The
-            // query's row shows its masked letters in lower case (`blastx::report::lower_row_masks`);
-            // the tables count them as the letters they are.
+            // query's row shows its masked letters in lower case
+            // (`blastx::report::lower_row_masks`); the tables count them as the letters they are.
             let on_rows = match program {
                 Program::Rpsblast | Program::Rpstblastn => record
                     .query_seq

@@ -4,5 +4,5 @@
 - `rpstblastn` with `-outfmt` 5 or 13 to 16: where a subject cannot be read, so that its hit is written without
   the alignment, the number of identities is now that of NCBI BLAST+, which leaves out the masked letters of the
   query (`-seg yes`, `-lcase_masking`).
-- `rpstblastn` checks a file of the profile database again when it changes during a run: a damaged file is an error,
-  where the search went on with it before.
+- `rpstblastn` checks an `.aux`, `.loo` or `.rps` file of the profile database whole again when it changes during a
+  run: a damaged file is an error, where some damage went unseen before.

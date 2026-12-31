@@ -2240,11 +2240,11 @@ Rebuilding less:
   only, so their pieces are the ranges and the fences). The letters come from the packed subject (`LOSAT_X_BNSTORE`) or
   from the record's letters (`-subject_loc`, `-outfmt 11`), in parts of 128 Ki bases on the search pool
   (`x_subject_store.rs` `x_record_blastna_ranges`). The buffer is an ordinary allocation with room for the whole
-  record, made where the whole letters were, and written only as far as the pieces need: the whole letters took the free
-  room that a table of the preliminary stage leaves. Measured before (all cDNAs against 3R, one thread): a mapped buffer
-  came on top of that room (+3 MB max RSS), and one of the pieces' own size moved the other tables (+4 MB). Tests: `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also
-  with `LOSAT_X_BNTBRANGEPAD=16`), the two tests of `tests/blastn_db_search.rs` whose extension passes an end of the
-  ranges, the unit test of `x_record_blastna_ranges`. @@NUM@@
+  record, made once for both traces and written only as far as the pieces need. Measured before with other buffers
+  (all cDNAs against 3R, one thread, max RSS): a mapped one +3 MB, one of the pieces' own size for every batch +4 MB.
+  Tests: `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also with
+  `LOSAT_X_BNTBRANGEPAD=16`), the two tests of `tests/blastn_db_search.rs` whose extension passes an end of the ranges,
+  the unit test of `x_record_blastna_ranges`. @@NUM@@
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume

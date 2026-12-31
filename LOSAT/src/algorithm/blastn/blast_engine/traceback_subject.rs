@@ -539,11 +539,10 @@ pub(super) fn trace_record<const UNGAPPED: bool, R>(
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): the letters of a subject set's record in the ranges of its HSPs
-/// (`x_record_blastna_ranges`), in a buffer with room for the whole record that is written only as
-/// far as the ranges need: allocated where the whole letters would be, at their size, it lies where
-/// they would lie, and touches no memory that they would not. A buffer of the ranges' own size, which
-/// differs from one query batch to the next, moved the search's other tables in the heap: max RSS
-/// rose by 4 MB (all fruit fly cDNAs against one chromosome arm, one thread).
+/// (`x_record_blastna_ranges`), in a buffer with room for the whole record, allocated once for both
+/// traces at the size of the whole letters, and written only as far as the pieces need. With a
+/// buffer of the pieces' own size, new for every query batch, max RSS rose by 4 MB (all fruit fly
+/// cDNAs against one chromosome arm, one thread).
 pub(super) struct RecordLetters {
     length: usize,
     ranges: Vec<(usize, usize)>,
@@ -592,10 +591,9 @@ impl RecordLetters {
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): whether the record `subject` of a subject set is decoded in the
-/// ranges of its HSPs `hits` only. Its whole letters are read of a record below `x_tb_range_min`
-/// bases, with no HSP, and with the switch at `0`. `false` too for a database's sequence, which
-/// comes with its letters or has none here (`database::traceback_listed` and
-/// `BlastnDatabase::with_blastna` decode it).
+/// ranges of its HSPs `hits` only: not a record below `x_tb_range_min` bases or without an HSP, and
+/// none with the switch at `0`. `false` too for a database's sequence, which comes with its letters
+/// or has none here (`database::traceback_listed` and `BlastnDatabase::with_blastna` decode it).
 pub(super) fn x_record_in_ranges(subject: &BlastnSubjectRef<'_>, hits: &[PrelimHit]) -> bool {
     let record = subject.store.is_some() || subject.letters.is_some();
     if !record || subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {

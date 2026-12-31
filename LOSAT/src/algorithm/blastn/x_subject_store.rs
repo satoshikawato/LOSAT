@@ -337,8 +337,8 @@ const RANGE_PIECE: usize = 128 * 1024;
 /// subject `store` or its `letters`: the bases of `pieces`, one byte each, with `FENCE_SENTRY`
 /// before and after each range that does not reach an end of the record, and zero elsewhere, as
 /// `SequenceBlock::x_nucleotide_blastna_ranges` gives those of a database's sequence. Decoded on the
-/// threads of `pool` (`decode_pieces`) into `out`, whose letters before are dropped; they are never
-/// more than the whole letters, so room for `length` bases holds them.
+/// threads of `pool` (`decode_pieces`) into `out`, in place of what it held; the bases of
+/// `pieces` are never more than the record's, so room for `length` bases holds them.
 pub(crate) fn x_record_blastna_ranges(
     store: Option<&PackedNucleotide>,
     letters: Option<&[u8]>,

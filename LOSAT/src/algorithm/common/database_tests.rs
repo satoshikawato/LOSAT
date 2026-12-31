@@ -2844,6 +2844,46 @@ fn partial_ranges_are_ncbis() {
     );
 }
 
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNTBRANGE): `x_partial_ranges_held` gives the ranges of
+// `x_partial_ranges`, and its parts hold the bases of every range with its fences and of every
+// read, and no others.
+#[test]
+fn held_parts_are_the_ranges_their_fences_and_the_reads() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    for case in 0..2_000 {
+        let length = 1 + next(200_000);
+        let (mut spans, mut reads) = (Vec::new(), Vec::new());
+        for _ in 0..next(40) {
+            let from = next(length);
+            let to = from + 1 + next((length - from).min(500));
+            let to = to.min(length);
+            spans.push((from, to));
+            reads.push((
+                from.saturating_sub(next(6_000)),
+                (to + next(6_000)).min(length),
+            ));
+        }
+        let (ranges, held) = x_partial_ranges_held(spans.clone(), reads.clone(), length);
+        assert_eq!(ranges, x_partial_ranges(spans, length), "case {case}");
+        assert_eq!(ranges.len(), held.len(), "case {case}");
+        let fenced = ranges
+            .iter()
+            .map(|&(from, to)| (from.saturating_sub(1), to + 1));
+        let all = reads.into_iter().chain(fenced).collect();
+        assert_eq!(
+            crate::seqdb::BasePieces::new(held, length),
+            crate::seqdb::BasePieces::new(all, length),
+            "case {case}"
+        );
+    }
+}
+
 // blast_traceback.c:1346-1363: a translated HSP's span, turned over the sequence for a frame
 // below 0, clipped to it.
 #[test]

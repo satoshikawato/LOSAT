@@ -2354,30 +2354,25 @@ where
         let fetch_error =
             |error| shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
-        // The letters of NCBI's partial fetch of `ranges` (with fences), in the pieces of the
-        // sequence that hold them and what the alignments of `kept` can read (`reads`), so that a
-        // kernel sees the bytes of a buffer of the whole length. Where NCBI fetches whole
-        // (`partial` false; EXPERIMENT LOSAT_X_BNTBRANGE) the ranges keep the whole sequence's
-        // letters. `whole_runs`: the runs of the whole sequence where they do not descend and no
-        // read passes their data (EXPERIMENT LOSAT_X_BNTBRANGE: decoded once), else `None`.
-        let slices = |ranges: &[(usize, usize)],
+        // The ranges of NCBI's partial fetch for `spans` (one for each HSP of `kept`) and their
+        // letters (with fences), in the pieces of the sequence that hold them and what the
+        // alignments of `kept` can read (`reads`), so that a kernel sees the bytes of a buffer of
+        // the whole length. Where NCBI fetches whole (`partial` false; EXPERIMENT
+        // LOSAT_X_BNTBRANGE) the ranges keep the whole sequence's letters. `whole_runs`: the runs
+        // of the whole sequence where they do not descend and no read passes their data
+        // (EXPERIMENT LOSAT_X_BNTBRANGE: decoded once), else `None`.
+        let slices = |spans: Vec<(usize, usize)>,
                       whole_runs: Option<&[crate::seqdb::AmbiguityRun]>|
-         -> Result<(Vec<u8>, BasePieces)> {
-            let mut parts = reads(kept, length);
-            // Each range with its fences.
-            parts.extend(
-                ranges
-                    .iter()
-                    .map(|&(from, to)| (from.saturating_sub(1), to + 1)),
-            );
-            let pieces = BasePieces::new(parts, length);
+         -> Result<(Vec<(usize, usize)>, Vec<u8>, BasePieces)> {
+            let (ranges, held) = shared::x_partial_ranges_held(spans, reads(kept, length), length);
+            let pieces = BasePieces::new(held, length);
             let mut blastna = stored
-                .x_blastna_ranges(ranges, &pieces, partial, whole_runs)
+                .x_blastna_ranges(&ranges, &pieces, partial, whole_runs)
                 .map_err(fetch_error)?;
             if let Some(masks) = &masks {
-                mask_hard_letters(&mut blastna, masks, ranges, |at| pieces.place(at));
+                mask_hard_letters(&mut blastna, masks, &ranges, |at| pieces.place(at));
             }
-            Ok((blastna, pieces))
+            Ok((ranges, blastna, pieces))
         };
         // The traceback of `list` on the letters of the partial fetch, or `None` when an
         // alignment met a fence: NCBI then fetches the whole sequence and traces again. With
@@ -2416,8 +2411,7 @@ where
         // Whether the lists are traced in turn, on the slices of NCBI's partial fetch first.
         let mut in_turn = partial && damaged;
         if x_in_ranges {
-            let ranges = shared::x_partial_ranges(spans(kept), length);
-            let (blastna, pieces) = slices(&ranges, Some(&runs))?;
+            let (ranges, blastna, pieces) = slices(spans(kept), Some(&runs))?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
             // With `partial` NCBI's extension stops at the same fence, and its result stands.
             let walk: Option<&[(usize, usize)]> = if partial { None } else { Some(&[]) };
@@ -2429,12 +2423,9 @@ where
             // whole sequence and meet no fence. The re-evaluation's extension over identical
             // letters can leave the ranges; it gives what it gives on the whole sequence unless a
             // fence stops it, and then the sequence is traced again below.
-            let again = traced.is_none().then(|| {
-                let kept_reads = reads(kept, length);
-                shared::x_partial_ranges(kept_reads, length)
-            });
+            let mut again = None;
             let mut held = [pieces.bases(), 0];
-            if let Some(again) = &again {
+            if traced.is_none() {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
                 // NCBI keeps the lists that it traced on its partial fetch before the first fenced
                 // one, where the fence of `ranges` silently stopped an extension. So with
@@ -2443,9 +2434,10 @@ where
                 // of it on the whole sequence.
                 in_turn = partial && lists(kept).len() > 1;
                 let ends: &[(usize, usize)] = if in_turn { &ranges } else { &[] };
-                let (blastna, pieces) = slices(again, Some(&runs))?;
+                let (second, blastna, pieces) = slices(reads(kept, length), Some(&runs))?;
                 traced = on_slices(scratch, &blastna, &pieces, kept, Some(ends));
                 held[1] = pieces.bases();
+                again = Some(second);
             }
             if x_tb_range_log() {
                 x_tb_range_count(length, &ranges, again.as_deref(), held, traced.is_none());
@@ -2467,8 +2459,7 @@ where
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
             // NCBI's batch of the sequence, its lists in turn: on the slices until a list meets a
             // fence; NCBI then fetches the whole sequence once, for that list and the later ones.
-            let ranges = shared::x_partial_ranges(spans(kept), length);
-            let (mut blastna, pieces) = slices(&ranges, (!damaged).then_some(&runs[..]))?;
+            let (_, mut blastna, pieces) = slices(spans(kept), (!damaged).then_some(&runs[..]))?;
             let mut whole = false;
             let mut traced = Vec::new();
             for list in lists(kept) {

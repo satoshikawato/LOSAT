@@ -1508,26 +1508,71 @@ pub(crate) fn x_partial_ranges_padded(
     length: usize,
     pad: usize,
 ) -> Vec<(usize, usize)> {
+    x_merged_ranges(
+        spans.into_iter().map(|span| (span, ())),
+        length,
+        pad,
+        |_, ()| (),
+    )
+    .into_iter()
+    .map(|(range, ())| range)
+    .collect()
+}
+
+/// `x_partial_ranges_padded` of spans that each carry a value, which `join` adds to that of the
+/// range that the span is merged into.
+fn x_merged_ranges<T>(
+    spans: impl IntoIterator<Item = ((usize, usize), T)>,
+    length: usize,
+    pad: usize,
+    join: impl Fn(&mut T, T),
+) -> Vec<((usize, usize), T)> {
     #[allow(non_snake_case)]
     let (OVERHANG, MINGAP) = (pad, pad);
-    let mut ranges: Vec<(usize, usize)> = spans
+    let mut ranges: Vec<((usize, usize), T)> = spans
         .into_iter()
-        .map(|(from, to)| {
-            (
+        .map(|((from, to), value)| {
+            let range = (
                 from.saturating_sub(OVERHANG).min(length),
                 to.saturating_add(OVERHANG).min(length),
-            )
+            );
+            (range, value)
         })
         .collect();
-    ranges.sort_unstable_by_key(|range| range.0);
-    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
-    for (from, to) in ranges {
+    ranges.sort_unstable_by_key(|(range, _)| range.0);
+    let mut merged: Vec<((usize, usize), T)> = Vec::with_capacity(ranges.len());
+    for ((from, to), value) in ranges {
         match merged.last_mut() {
-            Some(last) if from <= last.1.saturating_add(MINGAP) => last.1 = last.1.max(to),
-            _ => merged.push((from, to)),
+            Some((last, held)) if from <= last.1.saturating_add(MINGAP) => {
+                last.1 = last.1.max(to);
+                join(held, value);
+            }
+            _ => merged.push(((from, to), value)),
         }
     }
     merged
+}
+
+/// No NCBI counterpart (EXPERIMENT LOSAT_X_BNTBRANGE): the `x_partial_ranges` of `spans` and, for
+/// each, the bases that a buffer decoded in them holds for it: the range, the fence on each side of
+/// it, and what is read for each of its spans (`reads`, in the order of `spans`; each holds its
+/// span, so that these bases have no gap).
+pub(crate) fn x_partial_ranges_held(
+    spans: Vec<(usize, usize)>,
+    reads: Vec<(usize, usize)>,
+    length: usize,
+) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    debug_assert_eq!(spans.len(), reads.len());
+    let spans = spans.into_iter().zip(reads);
+    x_merged_ranges(spans, length, x_tb_range_pad(), |held, read| {
+        *held = (held.0.min(read.0), held.1.max(read.1));
+    })
+    .into_iter()
+    .map(|(range, read)| {
+        let fenced = (range.0.saturating_sub(1), range.1 + 1);
+        (range, (read.0.min(fenced.0), read.1.max(fenced.1)))
+    })
+    .unzip()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1346-1363

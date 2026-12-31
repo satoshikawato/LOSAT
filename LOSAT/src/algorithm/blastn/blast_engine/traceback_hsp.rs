@@ -31,7 +31,7 @@ use super::{
     format_gap_edit_ops_for_trace, greedy_gapped_alignment_with_traceback, stats_from_edit_ops,
     x_fence, AdjustedSubject, BlastIntervalTree, BlastnHsp, BlastnTiming, GapAlignScratch,
     GreedyAlignScratch, IndexMethod, PrelimHit, QueryContext, TreeHsp, XAheadScratch,
-    XSpecTraceback, MAX_TOTAL_GAPS,
+    XSpecTraceback, MAX_SUBJECT_OFFSET, MAX_TOTAL_GAPS,
 };
 use crate::common::GapEditOp;
 #[cfg(all(
@@ -188,7 +188,9 @@ pub(super) fn prepare_traceback(
 ///   window of 11 letters can pass the end of a shorter HSP by up to 10: the pad that
 ///   `x_partial_ranges` adds on both sides (`x_tb_range_pad`, never below 16) holds them;
 /// - its alignment reads inside the range that `adjust_subject_range` keeps, which depends on the
-///   start's diagonal alone: that of the seed, or of one end of the preliminary HSP. The greedy
+///   start's diagonal alone: that of the seed, or of one end of the preliminary HSP. On a subject
+///   of 90000 letters or more it is the letters from 3000 before the query's start on that diagonal
+///   to 3000 after its end, so the first and the last diagonal give the span. The greedy
 ///   aligner of a start outside that range reads between the start and the range at most
 ///   (`SeqPointer::right_of`, `left_of`);
 /// - the re-evaluation scores the alignment inside it, and the identities are counted inside the
@@ -207,40 +209,29 @@ pub(super) fn x_trace_read_span(
     query_len: i32,
     length: usize,
 ) -> (usize, usize) {
-    let Ok(subject_length) = i32::try_from(length) else {
+    if length < MAX_SUBJECT_OFFSET as usize || length > i32::MAX as usize {
         return (0, length);
-    };
-    let mut from = prelim.prelim_ss as i64;
-    let mut to = prelim.prelim_se as i64;
-    let seed = (prelim.seed_ss, prelim.seed_qs);
-    let seed = (seed != (0, 0)).then_some(seed);
-    if let Some((s, _)) = seed {
-        from = from.min(s as i64 - 12);
-        to = to.max(s as i64 + 13);
     }
-    let ends = [
-        (prelim.prelim_ss, prelim.prelim_qs),
-        (prelim.prelim_se, prelim.prelim_qe),
-    ];
-    for (s, q) in seed.into_iter().chain(ends) {
-        let right = s as i64 + i64::from(query_len) - i64::from(q) + i64::from(MAX_TOTAL_GAPS);
-        if right > i64::from(i32::MAX) {
-            return (0, length);
-        }
-        let mut s_adjusted = s as i32;
-        let mut kept = subject_length;
-        let shift = i64::from(adjust_subject_range(
-            &mut s_adjusted,
-            &mut kept,
-            q,
-            query_len,
-        ));
-        let end = shift + i64::from(kept);
-        from = from.min(s as i64).min(shift).min(end);
-        to = to.max(s as i64).max(shift).max(end);
+    let (ss, se) = (prelim.prelim_ss as i64, prelim.prelim_se as i64);
+    let (mut from, mut to) = (ss.min(se), ss.max(se));
+    let (first, last) = (
+        ss - i64::from(prelim.prelim_qs),
+        se - i64::from(prelim.prelim_qe),
+    );
+    let (mut first, mut last) = (first.min(last), first.max(last));
+    if (prelim.seed_ss, prelim.seed_qs) != (0, 0) {
+        let s = prelim.seed_ss as i64;
+        let diagonal = s - i64::from(prelim.seed_qs);
+        (from, to) = (from.min(s - 12), to.max(s + 13));
+        (first, last) = (first.min(diagonal), last.max(diagonal));
     }
-    let bound = i64::from(subject_length);
-    (from.clamp(0, bound) as usize, to.clamp(0, bound) as usize)
+    let end = last + i64::from(query_len) + i64::from(MAX_TOTAL_GAPS);
+    if end > i64::from(i32::MAX) {
+        return (0, length);
+    }
+    let place = |at: i64| at.clamp(0, length as i64) as usize;
+    let start = first - i64::from(MAX_TOTAL_GAPS);
+    (place(from.min(start)), place(to.max(end)))
 }
 
 /// NCBI's `adjusted_subject` and `adjusted_s_length` of the traceback that starts at `start`, on

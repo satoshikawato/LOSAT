@@ -1,6 +1,7 @@
 'use strict';
 // Unit tests for LOSAT Web Cloudflare Workers Static Assets deployment tooling:
-//   - web/deploy/cloudflare.config.ts
+//   - web/deploy/cloudflare.config.ts, output.mjs and missing-file.mjs (with the `cf` and the local Workers runtime that
+//     `npm ci` in web/deploy installs; without them this test is skipped, but not in CI)
 //   - web/tools/check_web_dist.mjs
 //   - web/tools/check_deploy_headers.mjs
 //   - the job `deploy-tools` of .github/workflows/web.yml, and what it checks in web.yml and the workflows that web.yml
@@ -11,8 +12,9 @@
 const assert = require('node:assert/strict');
 const { execFile, spawnSync } = require('node:child_process');
 const { createHash, randomBytes } = require('node:crypto');
-const { appendFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { appendFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
+const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
 const { extname, join, resolve } = require('node:path');
 const test = require('node:test');
@@ -716,7 +718,11 @@ async function withMockSite(options, fn) {
     }
     if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
     if (!entry) {
-      res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
+      // The code of the site's Worker (web/deploy/missing-file.mjs) answers. `options.withoutCode`: for how many requests of a
+      // path the previous version does, which had none, so that the 404 has the Cache-Control of `_headers`.
+      const headers = { ...pathHeaders(reqPath, rules), 'Content-Type': 'text/plain' };
+      if (nth > (options.withoutCode ?? 0)) headers['Cache-Control'] = 'no-store';
+      res.writeHead(options.missingStatus ?? 404, headers);
       res.end('Not found');
       return;
     }
@@ -1225,11 +1231,88 @@ test('checkDeployedSite asks again for a file of the release that got 404, and o
     assert.deepEqual(result.errors, ['/favicon.svg: expected HTTP 200, got 404']);
     assert.equal(site.plainRequests['/favicon.svg'], 1);
   });
-  // The unknown path that must return 404 is asked for once.
+  // An unknown path that must return 404 is asked for once.
   await withMockSite({}, async (url, site) => {
     assert.equal((await check(url)).ok, true);
-    assert.equal(site.plainRequests['/__losat_missing_probe__'], 1);
+    for (const path of MISSING_PROBES) assert.equal(site.plainRequests[path], 1);
   });
+});
+
+/** The paths that no release has and that checkDeployedSite asks for. */
+const MISSING_PROBES = ['/__losat_missing_probe__', '/assets/__losat_missing_probe__.js', '/engine/__losat_missing_probe__'];
+
+test('checkDeployedSite refuses a 404 that a browser may keep', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+  await withMockSite({ withoutCode: Infinity }, async (url) => {
+    const { errors } = await check(url);
+    assert.equal(errors.length, 3, errors.join('\n'));
+    for (const [at, given] of ['none', 'public, max-age=31536000, immutable', 'public, max-age=31536000, immutable'].entries()) {
+      assert.ok(errors[at].startsWith(`${MISSING_PROBES[at]}: expected the 404 with Cache-Control no-store, got ${given}`), errors[at]);
+    }
+  });
+  // For a moment after a deploy the version before it may answer.
+  await withMockSite({ withoutCode: 1 }, async (url, site) => {
+    const result = await check(url);
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    for (const path of MISSING_PROBES) assert.equal(site.plainRequests[path], 2);
+  });
+});
+
+const CF = join(REPO_ROOT, 'web/deploy/node_modules/.bin/cf');
+
+test('Cloudflare takes what output.mjs writes, serves the files as before, and gives no 404 that a browser may keep', {
+  skip: process.env.CI || existsSync(CF) ? false : 'no `npm ci` in web/deploy',
+}, async (t) => {
+  const { writeOutput } = await import('../deploy/output.mjs');
+  const { REQUIRED_DIST_FILES } = await distToolPromise;
+  const { checkDeployedSite } = await deployToolPromise;
+  const root = mkdtempSync(join(tmpdir(), 'losat-web-output-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'built'));
+  const dist = makeValidDist(join(root, 'built'), REQUIRED_DIST_FILES);
+  const worker = join(root, '.cloudflare/output/v1/workers/default');
+  const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
+  const cf = (cwd, ...args) => {
+    const env = { ...process.env, CF_SEND_TELEMETRY: 'false', CLOUDFLARE_DEPENDENCIES_INSTRUMENTATION: 'false' };
+    const { status, stdout, stderr } = spawnSync(process.execPath, [CF, ...args], { cwd, encoding: 'utf8', env });
+    assert.equal(status, 0, stdout + stderr);
+    return stdout + stderr;
+  };
+
+  // The pinned cf reads the output, with its code. A dry run sends nothing.
+  writeOutput({ root, dist, isPreview: false });
+  assert.match(cf(root, 'deploy', '--prebuilt', '--dry-run'), /env\.ASSETS/);
+  const { env, manifest, ...rest } = read(join(worker, 'worker.config.json'));
+
+  // The site is served by Cloudflare's own router and file server.
+  const { Miniflare } = createRequire(realpathSync(CF))('miniflare');
+  const [code] = Object.keys(manifest.modules);
+  const host = new Miniflare({
+    port: 0,
+    cf: false,
+    telemetry: { enabled: false },
+    workers: [{
+      config: {
+        ...rest,
+        env,
+        assets: { ...rest.assets, directory: join(worker, 'assets'), hasUserWorker: true },
+        manifest: { mainModule: manifest.mainModule, modules: { [code]: { type: 'esm', contents: readFileSync(join(worker, 'bundle', code), 'utf8') } } },
+      },
+    }],
+  });
+  t.after(() => host.dispose());
+  const url = (await host.ready).origin;
+  const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, distDir: dist, retries: 1 });
+  assert.deepEqual(result.errors, []);
+  // The other headers of the site stay on the 404.
+  const missing = await fetch(`${url}/assets/missing.js`);
+  assert.deepEqual([missing.status, missing.headers.get('Cross-Origin-Embedder-Policy')], [404, 'require-corp']);
+
+  // A preview is of its own kind, without the domain.
+  writeOutput({ root, dist, isPreview: true });
+  assert.equal(read(join(root, '.cloudflare/output/v1/config.json')).buildContext.isPreview, true);
+  assert.equal(read(join(worker, 'worker.config.json')).domains, undefined);
 });
 
 test('checkDeployedSite waits for the 404s of the whole check within one bound', async () => {

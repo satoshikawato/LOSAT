@@ -8,14 +8,17 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ENGINE_REPOSITORY } from './engine.mjs';
+import { writeOutput } from './output.mjs';
 import { run } from './run.mjs';
 import { SITE } from './site.ts';
 
 const WEB = resolve(import.meta.dirname, '..');
+const DIST = join(WEB, 'app', 'dist');
 const SITE_URL = `https://${SITE.domain}`;
 
-/** Runs `cf` with this folder's cloudflare.config.ts. */
+/** Runs a `cf` command that publishes web/app/dist, as output.mjs prepares it. */
 function cf(args, stdout) {
+  writeOutput({ root: import.meta.dirname, dist: DIST, isPreview: args[0] === 'previews' });
   return run(join(import.meta.dirname, 'node_modules', '.bin', 'cf'), args, {
     cwd: import.meta.dirname,
     env: { ...process.env, CF_SEND_TELEMETRY: 'false', CLOUDFLARE_DEPENDENCIES_INSTRUMENTATION: 'false' },
@@ -28,7 +31,7 @@ function check(...site) {
   run(process.execPath, [
     join(WEB, 'tools', 'check_deploy_headers.mjs'),
     ...site,
-    '--dist', join(WEB, 'app', 'dist'),
+    '--dist', DIST,
     '--headers', join(WEB, 'app', 'public', '_headers'),
   ]);
 }
@@ -72,7 +75,7 @@ async function publish() {
   if (await isOutdated()) return;
   const preview = join(temporary, 'preview.json');
   try {
-    writeFileSync(preview, cf(['previews', 'deploy', '../app/dist', '--preview-name', 'check'], 'pipe'));
+    writeFileSync(preview, cf(['previews', 'deploy', '--prebuilt', '--preview-name', 'check'], 'pipe'));
     check('--cf-json', preview, '--expect-noindex');
   } catch (error) {
     // The build of a newer commit may have put its own preview in the place of this one: no failure of this build.
@@ -85,7 +88,7 @@ async function publish() {
   const dashboard = `the Cloudflare dashboard (the Worker ${SITE.worker}, Deployments)`;
   outcome = `See in ${dashboard} whether ${SITE_URL} has the new release.`;
   // It writes no JSON.
-  cf(['deploy', '../app/dist'], 'inherit');
+  cf(['deploy', '--prebuilt'], 'inherit');
   outcome = `${SITE_URL} has the new release, but the check of it failed. The version before it can be brought back in ${dashboard}.`;
   check('--url', SITE_URL);
   console.log(`\n${SITE_URL} is published and checked.`);

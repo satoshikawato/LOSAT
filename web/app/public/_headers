@@ -13,6 +13,7 @@
 # rule: Cloudflare's own Cache-Control for a static asset is `public, max-age=0, must-revalidate`,
 # with an ETag, so a browser asks again at every use. /release.json and /sw.js must stay so, or a
 # browser would learn of a new release late (web/tools/check_deploy_headers.mjs checks the live site).
+# Cloudflare gives a 404 the headers of its path too: web/deploy/missing-file.mjs makes it `no-store`.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 # The engine modules, stored as gzip files (build/reactors.ts): their file names carry the

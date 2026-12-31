@@ -34,7 +34,10 @@
 //      header `_headers` gives them (immutable `Cache-Control` included); the body decompresses as
 //      gzip to a module whose SHA-256 starts with the 16 hex digits of the file's name and, with
 //      `--dist`, equals that of the module in the dist file of that name.
-//   5. Required public metadata and license files return 200, and an unknown path returns 404.
+//   5. Required public metadata and license files return 200. An unknown path returns 404 with `Cache-Control: no-store`
+//      (web/deploy/missing-file.mjs), also under /assets/ and /engine/, whose files are immutable: a browser that kept such a
+//      404 would not ask for the file again when it is there. An answer without it is asked again like a 404 of 3, as the
+//      host may still answer from a version that had no such code.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -292,13 +295,13 @@ function secondsSince(started) {
 /**
  * `GET` of a file of this release (`headers`: the request headers), asked again when the host answers 404, as
  * right after an upload it may answer 200 to the request for a file and 404 to the next (retryUntil: up to
- * `context.retry.retries` attempts, the waits of waitForRoot). Only 404 is asked again; any other status is the
- * answer at once. All the 404 waits of one check share one bound, `context.retry.budgetMs`, which
+ * `context.retry.retries` attempts, the waits of waitForRoot). Only 404 is asked again, or what `again` names; any other
+ * answer is taken at once. All the 404 waits of one check share one bound, `context.retry.budgetMs`, which
  * `context.retry.waitedMs` counts: a request whose next wait would pass it takes its 404 as the answer, so a site
  * that lacks many files does not wait for each. Returns the answer of `getUnderDeadline` and the `attempts` and
  * `seconds` that it took.
  */
-async function getRetrying404(context, sitePath, headers) {
+async function getRetrying404(context, sitePath, headers, again = ({ status }) => status === 404) {
   const { fetchImpl, normalizedBase, timeoutMs, retry } = context;
   const started = Date.now();
   let attempts = 0;
@@ -306,7 +309,7 @@ async function getRetrying404(context, sitePath, headers) {
   const answer = await retryUntil(retry.retries, retry.retryDelayMs, async (attempt) => {
     attempts = attempt;
     last = await getUnderDeadline(fetchImpl, normalizedBase, sitePath, headers, timeoutMs);
-    if (last.status !== 404) return last;
+    if (!again(last)) return last;
     const wait = retry.retryDelayMs * attempt;
     if (retry.waitedMs + wait > retry.budgetMs) return last;
     retry.waitedMs += wait;
@@ -563,12 +566,16 @@ async function checkServedBuild(context) {
     assertHeadersMatch(publicPath, resp.headers, pathHeaders(publicPath, rules), errors);
   }
 
-  // 5. Missing route returns 404 (confirms `notFoundHandling: "none"`).
-  const missingPath = '/__losat_missing_probe__';
-  checkedPaths.push(missingPath);
-  const missingResp = await getUnderDeadline(fetchImpl, normalizedBase, missingPath, undefined, timeoutMs);
-  if (missingResp.status !== 404) {
-    errors.push(`${missingPath}: expected HTTP 404, got ${missingResp.status}`);
+  // 5. Unknown paths return 404 (confirms `notFoundHandling: "none"`), which no browser keeps (missing-file.mjs).
+  for (const missingPath of ['/__losat_missing_probe__', '/assets/__losat_missing_probe__.js', '/engine/__losat_missing_probe__']) {
+    checkedPaths.push(missingPath);
+    const kept = ({ status, headers }) => status === 404 && headers.get('Cache-Control') !== 'no-store';
+    const resp = await getRetrying404(context, missingPath, undefined, kept);
+    if (resp.status !== 404) {
+      errors.push(`${missingPath}: expected HTTP 404, got ${resp.status}`);
+    } else if (kept(resp)) {
+      errors.push(`${missingPath}: expected the 404 with Cache-Control no-store, got ${resp.headers.get('Cache-Control') ?? 'none'}${afterAttempts(resp)}`);
+    }
   }
 }
 

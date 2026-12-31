@@ -610,13 +610,19 @@ async function checkout(t) {
   const dir = temporary(t);
   const calls = join(dir, 'calls');
   const dist = join(root, 'web/app/dist');
+  write(dist, 'index.html', 'the site');
   command(join(dir, 'bin'), 'npm', `${NOTE("args.slice(0, 2).join(' ')", `{
     reactors: process.env.LOSAT_WEB_REACTORS, analytics: process.env.LOSAT_WEB_GA_MEASUREMENT_ID,
     engine: fs.existsSync(process.env.LOSAT_WEB_REACTORS ?? '') ? fs.readdirSync(process.env.LOSAT_WEB_REACTORS).sort() : undefined,
   }`)}
     if (name === 'run build') { fs.mkdirSync('app/dist', { recursive: true }); fs.writeFileSync('app/dist/index.html', 'new'); }
     process.exit(fails ? 1 : 0);`);
-  command(join(root, 'web/deploy/node_modules/.bin'), 'cf', `${NOTE("args[0] === 'deploy' ? 'production' : 'preview'", '{ telemetry: process.env.CF_SEND_TELEMETRY }')}
+  command(join(root, 'web/deploy/node_modules/.bin'), 'cf', `${NOTE("args[0] === 'deploy' ? 'production' : 'preview'", `{
+    telemetry: process.env.CF_SEND_TELEMETRY,
+    isPreview: JSON.parse(fs.readFileSync('.cloudflare/output/v1/config.json', 'utf8')).buildContext.isPreview,
+    worker: fs.readdirSync('.cloudflare/output/v1/workers/default').sort(),
+    page: fs.readFileSync('.cloudflare/output/v1/workers/default/assets/index.html', 'utf8'),
+  }`)}
     process.stdout.write(name === 'preview' ? '{"preview":"url"}' : 'progress');
     if (process.env.PUSH_DURING === name) {
       require('node:child_process').execFileSync('git', ['-C', ${JSON.stringify(github)}, 'commit', '-q', '--allow-empty', '-m', 'a push']);
@@ -716,8 +722,11 @@ test('deploy.mjs: preview, check, production, check, and the first failure stops
   assert.equal(status, 0, output);
   assert.deepEqual(names(calls), steps);
   const [preview, checkPreview, production, checkProduction] = calls;
-  assert.deepEqual(preview.args, ['previews', 'deploy', '../app/dist', '--preview-name', 'check']);
-  assert.deepEqual(production.args, ['deploy', '../app/dist']);
+  assert.deepEqual(preview.args, ['previews', 'deploy', '--prebuilt', '--preview-name', 'check']);
+  assert.deepEqual(production.args, ['deploy', '--prebuilt']);
+  // What each publishes (output.mjs): `cf` refuses the output of the other kind.
+  assert.deepEqual([preview.isPreview, production.isPreview], [true, false]);
+  for (const { worker, page } of [preview, production]) assert.deepEqual([worker, page], [['assets', 'bundle', 'worker.config.json'], 'the site']);
   for (const { cwd, telemetry } of [preview, production]) assert.deepEqual([cwd, telemetry], [join(root, 'web/deploy'), 'false']);
   assert.equal(checkPreview.json, '{"preview":"url"}');
   assert.ok(checkPreview.args.includes('--expect-noindex'));

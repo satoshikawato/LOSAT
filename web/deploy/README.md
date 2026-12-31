@@ -16,6 +16,13 @@ newer commit. Each push to `main` must therefore be built: set no build watch pa
 Pull requests and other branches publish nothing. The job `deploy-tools` of `.github/workflows/web.yml`
 tests these scripts and checks.
 
+The Worker has code for one case, a request for a file that the site does not have (`missing-file.mjs`): it
+answers 404 with `Cache-Control: no-store`, so that no browser keeps the 404 of a file that was missing for a
+moment. All files of the site are served without it. `output.mjs` puts that code, the built site and the
+configuration into `web/deploy/.cloudflare/output`, which `deploy.mjs` publishes with `cf ... --prebuilt`:
+`cf` itself takes no folder of files for a Worker that has code. For that reason `cloudflare.config.ts` names no
+`entrypoint`.
+
 `site.ts` holds the Worker's name, the domain and the Google Analytics ID
 ([docs/web/analytics.md](../../docs/web/analytics.md)); `cloudflare.config.ts` is the host's configuration.
 

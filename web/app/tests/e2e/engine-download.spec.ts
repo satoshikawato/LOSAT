@@ -115,7 +115,7 @@ test('an engine file that never comes ends with its name and the remedy, and the
 });
 
 test('an engine file that was missing for a moment is asked again at the next press, past the browser cache', async ({ page, site }) => {
-  // The site gives a 404 under /engine/ with the `immutable` of public/_headers, as losat.app does: the browser keeps it.
+  // The site gives a 404 under /engine/ with the `immutable` of public/_headers, as a host does that lacks web/deploy/missing-file.mjs: the browser keeps it.
   const serial = engineFile('serial');
   site.instead.set(serial.path, undefined);
   await page.goto(`${site.origin}/`);

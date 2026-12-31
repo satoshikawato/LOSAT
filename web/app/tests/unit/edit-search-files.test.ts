@@ -58,6 +58,8 @@ interface FileOption {
   readonly read: (run: RunSnapshot) => string | undefined;
   /** What the message of "Edit Search" says of the file that has to be chosen again. */
   readonly asks: { readonly text: string; readonly notApplied: readonly string[] };
+  /** The form puts the run's file back: the page has a copy of it. */
+  readonly comesBack?: true;
 }
 
 const queryFile = (flag: string, source: 'pssm' | 'msa'): FileOption => ({
@@ -99,6 +101,8 @@ const FILES: readonly FileOption[] = [
     choose: (form, file) => form.draft.setStrategy(file),
     read: (run) => run.strategy?.sha256,
     asks: option('-import_search_strategy'),
+    // The file can be the run's query and subject, so it comes back as they do.
+    comesBack: true,
   },
   {
     flag: '-taxidlist',
@@ -129,10 +133,10 @@ const FILES: readonly FileOption[] = [
 /** The file that the form has for the option. */
 const chosen = (form: SettingsForm, flag: string) => chosenFor(form.draft.state.get())[flag];
 
-describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, choose, read, asks }) => {
+describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, choose, read, asks, comesBack }) => {
   const file = (text: string, lastModified = T) => new File([text], 'my.txt', { lastModified });
 
-  it('asks for its file where the form has another one of that name, size and time', async () => {
+  it('asks for its file, or puts it back, where the form has another one of that name, size and time', async () => {
     const form = await opened();
     choose(form, file('9606'));
     const run = await search(form, 'first');
@@ -142,6 +146,11 @@ describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, c
 
     // Both files were searched, so nothing is lost.
     expect(await edit(form, run)).toBeUndefined();
+    if (comesBack) {
+      expect(message(form)).toBeUndefined();
+      expect(read(await search(form, 'third'))).toBe(read(run));
+      return;
+    }
     expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
     expect(chosen(form, flag)).toBeUndefined();
 
@@ -162,26 +171,34 @@ describe.each(FILES)('Edit Search of a run with $flag', ({ flag, form: opened, c
     await form.draft.idle();
     expect(await edit(form, run)).toBeUndefined();
     expect(message(form)).toBeUndefined();
-    expect(chosen(form, flag)).toBe(copy);
+    // The page holds the bytes of a strategy file once (`SearchDraft.setStrategy`).
+    if (comesBack) expect(read(await search(form, 'second'))).toBe(read(run));
+    else expect(chosen(form, flag)).toBe(copy);
   });
 
-  it('asks for its file where the form has it under another name', async () => {
+  it('asks for its file, or puts it back, where the form has it under another name', async () => {
     const form = await opened();
     choose(form, file('9606'));
     const run = await search(form, 'first');
     choose(form, new File(['9606'], 'other.txt', { lastModified: T }));
     await search(form, 'second');
     expect(await edit(form, run)).toBeUndefined();
-    expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
+    if (comesBack) expect((chosen(form, flag) as File).name).toBe('my.txt');
+    else expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
   });
 
-  it('asks for its file where the one of the form cannot be read any more', async () => {
+  it('asks for its file, or puts its copy back, where the one of the form cannot be read any more', async () => {
     const form = await opened();
     const mine = file('9606');
     choose(form, mine);
     const run = await search(form, 'first');
     mine.arrayBuffer = () => Promise.reject(new Error('The requested file could not be read'));
     await edit(form, run);
+    if (comesBack) {
+      expect(message(form)).toBeUndefined();
+      expect(read(await search(form, 'second'))).toBe(read(run));
+      return;
+    }
     expect(message(form)).toMatchObject({ kind: 'partial', ...asks });
     expect(chosen(form, flag)).toBeUndefined();
   });

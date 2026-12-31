@@ -1,4 +1,4 @@
-// Main-thread side of the Data worker: a DataGateway, and the engine's describe/start/validate,
+// Main-thread side of the Data worker: a DataGateway, and the engine's describe/start/validate/strategyInputs,
 // whose calls run in the worker. A worker that could not start, or that ended, rejects every call
 // with an UnavailableError, and the page is told (line WQA's sweep, D1 and D2, 2026-11-19): it
 // ends without an error event when the browser ends it, which the release of the Web Lock of its

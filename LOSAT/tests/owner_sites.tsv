@@ -494,6 +494,7 @@ scope	LOSAT/src/seqid/relation.rs	scope_index	4	4
 scope	LOSAT/src/writedb/asn_defline.rs	lookup	14	13	#2069: TseFeatureIndex::ref_chain asks whether a reference's Seq-id is a tie of the scope before the passes of a title (a tie leaves the chain to each pass, whose own chain goes through bio_of), as CSeqdesc_CI::x_CheckRef resolves the reference with the scope (c++/src/objmgr/seqdesc_ci.cpp:84-98)
 web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1	
 web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	
+web-wait	web/app/tests/e2e/press-after-change.spec.ts	waitForTimeout	1	0	#2605: the press must come with no frame due, and WebKit draws frames for a while after the last one needed: no state of the page tells their end (no NCBI counterpart: LOSAT Web's own form)
 web-wait	web/app/tests/e2e/results.spec.ts	waitForTimeout	3	3	
 web-wait	web/app/tests/e2e/screens.spec.ts	waitForTimeout	2	2	
 web-wait	web/app/tests/e2e/search.spec.ts	waitForTimeout	1	1	

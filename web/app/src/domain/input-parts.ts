@@ -1,7 +1,7 @@
 // The words for what an input that is not the user's file as given is made of (InputSnapshot.from; line WQA's D22,
 // 2026-11-23): the run's Run details, its header and its Outputs say which records a file left out.
-import { recordKeyAt, sameRecordId, type RecordKey, type RecordKeys } from 'losat/domain';
-import type { InputPart } from './run';
+import { recordKeyAt, sameRecordId, type InputRole, type RecordKey, type RecordKeys } from 'losat/domain';
+import { isSupplied, type InputPart, type RunSnapshot } from './run';
 
 /** The most IDs a sentence names, and a part keeps; the rest are counted. */
 export const MOST_LEFT_OUT_IDS = 3;
@@ -56,6 +56,11 @@ export function inputLabel(input: { readonly name: string; readonly from?: reado
   if (input.from === undefined) return input.name;
   const names = input.from.map((part) => part.name).join(' + ');
   return leavesOut(input.from) ? `${names}, some records left out` : names;
+}
+
+/** What the list of downloads calls the file of a run's input: by its option, or its role where a search strategy file supplied it. */
+export function inputFileLabel(run: Pick<RunSnapshot, InputRole | 'supplied'>, role: InputRole): string {
+  return `${run[role].name} (${isSupplied(run, role) ? '' : '-'}${role})`;
 }
 
 /**

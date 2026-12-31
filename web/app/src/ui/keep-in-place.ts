@@ -1,6 +1,6 @@
 // What is being read keeps its place in the window as the page changes above it. The Alignments read their Ranges'
 // sections as they come into view, and show the selected HSP's in its Range: each makes its block longer or shorter, and
-// moved what is below it, the Dot Plot among it, by as much. The browsers' own scroll anchoring is not in WebKit, and is
+// moved what is below it, the Dot Plot among it, by as much. The browsers' own scroll anchoring (in WebKit since 27) is
 // left out for the Alignments (styles.css), so the page keeps the place itself, the same in every browser.
 //
 // One place is kept for every change: the reader's place when the reader is at a part of the page that keeps one (the

@@ -148,7 +148,7 @@ test('a run of two searches that its format 0 search fails shows the warnings of
   await pickRun(page, 1);
   const status = page.getByTestId('results-status');
   await expect(status).toContainText('Run 1 failed: subject record 2 has a title of punctuation');
-  await expect(status).toContainText('The run keeps the warnings written before the error.');
+  await expect(status).toContainText('The run keeps the outputs written before the error. It keeps the warnings written before the error.');
   const shown = await page.getByTestId('results-failed-diagnostics').evaluate((element) => element.textContent ?? '');
   expect(shown).toBe('Warning: [blastp] Subject_1 empty record: Subject sequence contains no data\n');
   expect(await runOptions(page)).toEqual(['-num_alignments', '0']);

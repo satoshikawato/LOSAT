@@ -17,6 +17,7 @@
 //! `PrelimBatch` and `TraceBatch`, made once per batch (per subject: `special_subject`'s copies).
 
 use super::batch_setup::BatchCutoffs;
+use super::db_pass;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
 use super::query_batches::{BatchHandOver, BatchHashes, HasHashes};
 use super::traceback_subject::{self, TraceBatch};
@@ -33,6 +34,7 @@ use super::{
     SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
+use crate::algorithm::common::database::PASS_BATCHES;
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -85,6 +87,14 @@ impl HasHashes for SubjectState {
 }
 
 impl database::KeptResult<SubjectState> for DbSequence {
+    fn begin_block((_, scratch): &mut SubjectState) {
+        scratch.diag_hashes.begin_block();
+    }
+
+    fn block_searched((_, scratch): &SubjectState, counted: &[u64; PASS_BATCHES]) {
+        scratch.diag_hashes.block_searched(counted);
+    }
+
     /// The chunks of the block's last sequences that wait for a record.
     fn end_of_block((_, scratch): &mut SubjectState) -> Option<Self> {
         let chunks = scratch.diag_hashes.end_of_block()?;
@@ -805,7 +815,17 @@ impl SubjectPasses<'_> {
         } else {
             let mut collector =
                 PrelimHitCollector::new(self.prelim_batch.queries.len(), self.prelim_hitlist_size);
+            // (The lists of the guesses that a pass gives up are of no more use, `db_pass.rs`. The two
+            // writers above keep what they have to the end.)
+            let live = self.prelim_batch.query_batches.live.as_deref();
+            let mut queries = collector.hit_lists.len();
             self.prelim_into::<UNGAPPED, _>(lookup_tables, &mut |oid, prelim| {
+                if let Some(live) = live.map(db_pass::LiveBatches::queries) {
+                    if live < queries {
+                        collector.hit_lists[live..].fill_with(|| None);
+                        queries = live;
+                    }
+                }
                 collector.add(oid, prelim)
             })?;
             Ok(collector.hit_lists)
@@ -865,6 +885,7 @@ impl SubjectPasses<'_> {
                 let handed_over = Arc::clone(&owner.handed_over);
                 let new_scratch = |used: database::ScratchUse| {
                     let mut state = self.new_scratch();
+                    (state.1.diag_hashes).follow(self.prelim_batch.query_batches);
                     if unordered_hash && used == database::ScratchUse::Worker {
                         state.1.diag_hashes.begin_worker(&handed_over);
                     }
@@ -927,7 +948,7 @@ impl SubjectPasses<'_> {
                                 },
                             ),
                             &mut |ordinal: u32, found: DbSequence| {
-                                let prelim_hits = owner.hand_over(
+                                let mut prelim_hits = owner.hand_over(
                                     ordinal,
                                     found,
                                     database,
@@ -940,6 +961,7 @@ impl SubjectPasses<'_> {
                                         Some(prelim_hits)
                                     },
                                 );
+                                self.prelim_batch.query_batches.keep_live(&mut prelim_hits);
                                 if !prelim_hits.is_empty() {
                                     sink(ordinal as usize, prelim_hits);
                                 }

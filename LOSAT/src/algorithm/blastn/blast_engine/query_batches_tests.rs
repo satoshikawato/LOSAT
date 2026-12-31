@@ -303,14 +303,14 @@ struct Found {
     settled: Vec<(usize, Settled)>,
 }
 
-/// A search of `queries` in one lookup table, each query a batch of its own when `each_a_batch`,
-/// else all of them one.
-fn search(
+/// A search of `queries`, all of them one NCBI batch where `one_query_batch` says so: its rows and what
+/// it counted.
+fn searched(
     queries: &[(&str, &[u8])],
     subjects: &Subjects,
     way: Way<'_>,
-    each_a_batch: bool,
-) -> Found {
+    one_query_batch: bool,
+) -> (String, Counts) {
     let queries: Vec<_> = queries.iter().map(|&(id, l)| (id.to_string(), l)).collect();
     let queries = read_fasta(Program::Blastn, Role::Query, &fasta(&queries)).unwrap();
     let threads = way.threads.to_string();
@@ -335,7 +335,7 @@ fn search(
     let crate::cli::Commands::Blastn(mut args) = cli.command else {
         panic!("a BLASTN command")
     };
-    args.one_query_batch = true;
+    args.one_query_batch = one_query_batch;
     args.window_size = way.window;
     let (mut counts, mut report, mut diagnostics) = (Counts::default(), Vec::new(), Vec::new());
     let mut outputs = ReportOutputs {
@@ -351,8 +351,6 @@ fn search(
         hits: None,
         observer: Some(&mut counts),
     };
-    let noted = Arc::new(Noted::default());
-    EACH_QUERY_A_BATCH.set(each_a_batch.then(|| Arc::clone(&noted)));
     let result = if way.db {
         crate::api::search_database(
             crate::cli::Commands::Blastn(args),
@@ -367,13 +365,27 @@ fn search(
         let subjects = read_fasta(Program::Blastn, Role::Subject, &subjects.fasta).unwrap();
         run_local_blastn(args, &queries, &QueryEnd::Input, &subjects, &mut outputs)
     };
-    EACH_QUERY_A_BATCH.set(None);
     drop(outputs);
     result.unwrap();
+    (String::from_utf8(report).unwrap(), counts)
+}
+
+/// A search of `queries` in one lookup table, each query a batch of its own when `each_a_batch`,
+/// else all of them one.
+fn search(
+    queries: &[(&str, &[u8])],
+    subjects: &Subjects,
+    way: Way<'_>,
+    each_a_batch: bool,
+) -> Found {
+    let noted = Arc::new(Noted::default());
+    EACH_QUERY_A_BATCH.set(each_a_batch.then(|| Arc::clone(&noted)));
+    let (rows, counts) = searched(queries, subjects, way, true);
+    EACH_QUERY_A_BATCH.set(None);
     assert_eq!(counts.tables, 1, "one lookup table: {way:?}");
     let settled = noted.0.lock().unwrap().clone();
     Found {
-        rows: String::from_utf8(report).unwrap(),
+        rows,
         counts: counts.batches,
         settled,
     }
@@ -718,13 +730,11 @@ fn befores() -> impl Iterator<Item = usize> {
     (40..).filter(move |before| soon(before + 114) && soon(before + PIECE + 60 + 114))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941
-// The hand-over in ordinal order of two batches in one table: subjects where one batch's check
-// passes and the other's does not, either way round, and where both do not; whose second scan
-// passes or finds a difference; and where a passing batch's lengths decide a later subject while the
-// other batch is searched again.
-#[test]
-fn each_batch_in_one_table_is_handed_over_as_alone() {
+/// Two queries, and subjects where one batch's check passes and the other's does not, either way round,
+/// and where both do not; whose second scan passes or finds a difference; and where a passing batch's
+/// lengths decide a later subject while the other batch is searched again. The last letters are more
+/// random ones.
+fn handed_over() -> ([Planted; 2], Vec<Vec<u8>>, Letters) {
     let mut random = Letters(11);
     let a = Planted::new(
         &mut random,
@@ -759,6 +769,14 @@ fn each_batch_in_one_table_is_handed_over_as_alone() {
         // Letters for the blocks of a database, which have 4 KiB or more.
         subjects.extend((0..6).map(|_| random.take(3_000)));
     }
+    ([a, b], subjects, random)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941
+// The hand-over in ordinal order of two batches in one table (`handed_over`).
+#[test]
+fn each_batch_in_one_table_is_handed_over_as_alone() {
+    let ([a, b], subjects, _) = handed_over();
     let subjects = Subjects::new("batches_handed_over", &subjects);
     use Settled::{Changed, Same, Stands};
     for (options, differs) in [
@@ -785,6 +803,67 @@ fn each_batch_in_one_table_is_handed_over_as_alone() {
                 &[]
             };
             assert_eq!(settled, expected, "{way:?}");
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-301
+// A pass over a database of two batches, the second one a guess that comes true: the loop takes what the
+// pass found for it, or searches it when the pass gave it up after some blocks. The subjects are those of
+// `handed_over`, so that checks of a batch given up do not pass either.
+#[test]
+fn a_guess_that_a_pass_gives_up_is_searched_by_the_loop() {
+    use super::super::db_pass::tests::with_passes;
+    let ([a, b], subjects, mut random) = handed_over();
+    // One thread's blocks have 1 MiB: a sequence of more letters after half of the subjects.
+    let mut blocks = subjects.clone();
+    blocks.insert(subjects.len() / 2, random.take(4_300_000));
+    let queries: &[(&str, &[u8])] = &[("a", &a.letters), ("b", &b.letters)];
+    for (name, subjects, threads) in [
+        ("guess_given_up_1", blocks, &[1][..]),
+        ("guess_given_up", subjects, &[2, 4]),
+    ] {
+        let subjects = Subjects::new(name, &subjects);
+        for options in [
+            &["megablast"][..],
+            &["megablast", "-ungapped"],
+            &["megablast", "-culling_limit", "1"],
+            &[
+                "megablast",
+                "-best_hit_overhang",
+                "0.1",
+                "-best_hit_score_edge",
+                "0.1",
+            ],
+            &["blastn"],
+            &["dc-megablast"],
+        ] {
+            for &threads in threads.iter().filter(|&&threads| POOL || threads == 1) {
+                let way = Way {
+                    options,
+                    window: None,
+                    threads,
+                    db: true,
+                };
+                let run = |on, most| {
+                    let search = || searched(queries, &subjects, way, false);
+                    let ((rows, counts), passes) = with_passes(on, most, search);
+                    ((rows, counts.batches), passes)
+                };
+                let (alone, none) = run(false, None);
+                assert_eq!(none, [0; 5], "{way:?}");
+                assert!(
+                    alone.1.len() == 2 && alone.1[1] > 10,
+                    "{way:?} {:?}",
+                    alone.1
+                );
+                let (taken, passes) = run(true, None);
+                assert_eq!(passes, [1, 1, 1, 0, 0], "{way:?}");
+                assert_eq!(taken, alone, "{way:?}");
+                let (given_up, passes) = run(true, Some(2));
+                assert_eq!(given_up, alone, "{way:?} {passes:?}");
+                assert_eq!(passes, [1, 1, 0, 0, 1], "{way:?}");
+            }
         }
     }
 }

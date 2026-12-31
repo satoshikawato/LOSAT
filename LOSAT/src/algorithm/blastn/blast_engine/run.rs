@@ -9935,12 +9935,14 @@ enum BatchStage<'a> {
         setup_only: bool,
     },
     /// The preliminary search of the batch about to be searched and of the batches guessed after it, in
-    /// one table (`db_pass.rs`): the masks of all their queries, the end of each batch's queries, and
-    /// the shape that every batch has. The set-up of the first batch has made its checks.
+    /// one table (`db_pass.rs`): the masks of all their queries, the end of each batch's queries, the
+    /// shape that every batch has, and which of them are searched still. The set-up of the first batch
+    /// has made its checks.
     Pass {
         query_masks: &'a [Vec<MaskedInterval>],
         query_ends: &'a [usize],
         shape: &'a BatchShape,
+        live: &'a Arc<db_pass::LiveBatches>,
     },
 }
 
@@ -12019,7 +12021,7 @@ fn run_in_pool(
                     reading: &reading,
                     input_end,
                     last,
-                    largest: sizes.largest(),
+                    sizes: &sizes,
                 },
             }),
         );

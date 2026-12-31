@@ -166,6 +166,12 @@ pub(super) trait KeptResult<T>: XWaitingBytes + Sized {
         allow(dead_code)
     )]
     fn end_of_block(scratch: &mut T) -> Option<Self>;
+
+    /// The start of the search of a block on `scratch`.
+    fn begin_block(_scratch: &mut T) {}
+
+    /// The end of the search of a block on `scratch`, which counted `counted` (`ScanEnd::counted`).
+    fn block_searched(_scratch: &T, _counted: &[u64; shared::PASS_BATCHES]) {}
 }
 
 #[cfg(test)]
@@ -1904,7 +1910,7 @@ fn block_subject<'a>(
 /// `search` has one call site, where the compiler inlines it: with an instance for each it was a
 /// call per sequence in some builds (25 instructions). `found` runs only for a sequence with a
 /// result.
-fn search_block<T, R>(
+fn search_block<T, R: KeptResult<T>>(
     database: &BlastnDatabase,
     range: BlockRange,
     bytes: &mut Vec<u8>,
@@ -1920,6 +1926,7 @@ fn search_block<T, R>(
     // EXPERIMENT (LOSAT_X_BNUNITS): scheduling only; no NCBI counterpart.
     let of_many = crate::utils::threading::XItemOfMany::here();
     of_many.set(block.len() > 1);
+    R::begin_block(scratch);
     for i in 0..block.len() {
         let ordinal = block.range.first_ordinal + i as u32;
         let subject = block_subject(&block, i).map_err(read_error)?;
@@ -1931,7 +1938,9 @@ fn search_block<T, R>(
             found(ordinal, result);
         }
     }
-    let end = ScanEnd::of_block(range, block.len(), stopped, extensions.counts());
+    let counted = extensions.counts();
+    R::block_searched(scratch, &counted);
+    let end = ScanEnd::of_block(range, block.len(), stopped, counted);
     x_done_kept_block(block, bytes).map_err(read_error)?;
     Ok(end)
 }

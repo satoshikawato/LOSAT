@@ -63,20 +63,7 @@ impl Input {
                 .collect()
         };
         std::fs::write(dir.path().join("db.fa"), fasta(&records)).unwrap();
-        let made = Command::new(env!("CARGO_BIN_EXE_losat"))
-            .current_dir(dir.path())
-            .args([
-                "makeblastdb",
-                "-in",
-                "db.fa",
-                "-dbtype",
-                "nucl",
-                "-out",
-                "db",
-            ])
-            .output()
-            .expect("run LOSAT makeblastdb");
-        assert!(made.status.success(), "{made:?}");
+        make_database(dir.path());
         let queries = (0..count)
             .map(|query| {
                 let mut own = letters.take(QUERY);
@@ -99,6 +86,24 @@ impl Input {
     fn write_queries(&self) {
         std::fs::write(self.dir.path().join("q.fa"), fasta(&self.queries)).unwrap();
     }
+}
+
+/// The database `db` of the records of `db.fa` in `dir`.
+fn make_database(dir: &Path) {
+    let made = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .current_dir(dir)
+        .args([
+            "makeblastdb",
+            "-in",
+            "db.fa",
+            "-dbtype",
+            "nucl",
+            "-out",
+            "db",
+        ])
+        .output()
+        .expect("run LOSAT makeblastdb");
+    assert!(made.status.success(), "{made:?}");
 }
 
 fn reverse_complement(letters: &mut [u8]) {
@@ -140,6 +145,7 @@ struct Passes {
     guesses: u64,
     taken: u64,
     refused: u64,
+    dropped: u64,
 }
 
 impl Passes {
@@ -160,6 +166,7 @@ impl Passes {
                 "guesses" => found.guesses = value,
                 "taken" => found.taken = value,
                 "refused" => found.refused = value,
+                "dropped" => found.dropped = value,
                 _ => panic!("{field}"),
             }
         }
@@ -238,6 +245,7 @@ const TRUE_GUESSES: Passes = Passes {
     guesses: 3,
     taken: 3,
     refused: 0,
+    dropped: 0,
 };
 
 #[test]
@@ -382,6 +390,60 @@ fn a_batch_cut_otherwise_drops_its_guesses() {
     let (run, passes) = same(&input, &["-outfmt", "6"], &[("CHUNK_SIZE", CHUNK)]);
     assert_eq!(run.code, Some(0));
     assert!(passes.refused >= 1, "{passes:?}");
+}
+
+/// A database of 5,000,000 letters, two blocks of one thread and more of several, each of whose 200
+/// records has a tandem repeat of the first batch's queries: every two of them give hits on a hundred
+/// diagonals. The blocks before the last one then show that the mixer will cut the second batch far below its
+/// largest size, at which the guesses are cut, and the pass gives them up.
+#[test]
+fn a_pass_gives_up_the_guesses_that_the_mixer_will_not_cut() {
+    let dir = unique_dir("db-pass-given-up");
+    let mut letters = Letters(0x2545_F491_4F6C_DD1D);
+    let repeat = b"ACCTG".repeat(60);
+    let subjects: Vec<_> = (0..200)
+        .map(|s| {
+            let mut own = letters.take(25_000);
+            own[9_000..9_000 + repeat.len()].copy_from_slice(&repeat);
+            (format!("s{s}"), own)
+        })
+        .collect();
+    let queries: Vec<_> = (0..6 + 155 + 50)
+        .map(|query| {
+            let mut own = letters.take(QUERY);
+            if query < 6 {
+                own[300..300 + repeat.len()].copy_from_slice(&repeat);
+            } else {
+                let from = 11_000 + 17 * query;
+                own[500..700].copy_from_slice(&subjects[query % 200].1[from..from + 200]);
+            }
+            (format!("q{query}"), own)
+        })
+        .collect();
+    let input = Input { dir, queries };
+    std::fs::write(input.dir.path().join("db.fa"), fasta(&subjects)).unwrap();
+    make_database(input.dir.path());
+    input.write_queries();
+    let options = [
+        "-outfmt",
+        "6",
+        "-dust",
+        "no",
+        "-ungapped",
+        "-max_target_seqs",
+        "3",
+    ];
+    let (run, passes) = same(&input, &options, &[("CHUNK_SIZE", "140000")]);
+    assert_eq!(run.code, Some(0), "{}", run.messages);
+    let given_up = Passes {
+        passes: 1,
+        guesses: 2,
+        taken: 0,
+        refused: 0,
+        dropped: 2,
+    };
+    assert_eq!(passes, given_up);
+    assert!(run.stdout.len() > 20_000);
 }
 
 #[test]

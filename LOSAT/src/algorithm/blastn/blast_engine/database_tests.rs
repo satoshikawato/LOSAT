@@ -1912,7 +1912,10 @@ fn a_block_says_whether_it_has_several_sequences() {
         };
         next = range.end_ordinal();
         let mut seen = Vec::new();
-        let search = |_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| Some((ordinal, helped()));
+        // (The ordinal id, and whether a helper came.)
+        let search = |_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| {
+            Some(u64::from(ordinal) << 1 | u64::from(helped()))
+        };
         search_block(
             &database,
             range,
@@ -1926,8 +1929,9 @@ fn a_block_says_whether_it_has_several_sequences() {
         .unwrap();
         assert!(!seen.is_empty());
         let one = seen.len() == 1;
-        for (ordinal, helped) in seen {
-            assert_eq!(helped, one, "sequence {ordinal}");
+        for found in seen {
+            let helped = found & 1 == 1;
+            assert_eq!(helped, one, "sequence {}", found >> 1);
             waited += usize::from(!helped);
             alone += usize::from(helped);
         }

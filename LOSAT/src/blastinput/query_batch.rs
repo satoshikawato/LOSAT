@@ -61,16 +61,37 @@ impl BatchSizeMixer {
     /// followed by the smallest batch.
     pub fn batch_size(&mut self, hits: Option<i32>) -> i32 {
         if let Some(hits) = hits.filter(|&hits| hits >= 0) {
-            let ratio = f64::from(hits.wrapping_add(1)) / f64::from(self.batch_size);
-            self.ratio = if self.ratio < 0.0 {
-                ratio
-            } else {
-                Self::MIX_IN * ratio + (1.0 - Self::MIX_IN) * self.ratio
-            };
-            self.batch_size = crate::core::blast_util::ncbi_int4_from_double(
-                f64::from(self.target_hits) / self.ratio,
-            );
+            self.batch_size = crate::core::blast_util::ncbi_int4_from_double(self.mixed(hits));
         }
+        self.within_bounds()
+    }
+
+    /// `batch_size` after a batch that has made `hits` extensions so far and may make more: a size
+    /// beyond `Int4`, which only a count this low gives, is the largest here.
+    fn batch_size_so_far(&mut self, hits: i32) -> i32 {
+        if hits >= 0 {
+            let size = self.mixed(hits);
+            self.batch_size = if size > f64::from(i32::MAX) {
+                self.max_batch_size
+            } else {
+                size as i32
+            };
+        }
+        self.within_bounds()
+    }
+
+    /// The size, before its conversion, after a batch of `hits` extensions, which go into the ratio.
+    fn mixed(&mut self, hits: i32) -> f64 {
+        let ratio = f64::from(hits.wrapping_add(1)) / f64::from(self.batch_size);
+        self.ratio = if self.ratio < 0.0 {
+            ratio
+        } else {
+            Self::MIX_IN * ratio + (1.0 - Self::MIX_IN) * self.ratio
+        };
+        f64::from(self.target_hits) / self.ratio
+    }
+
+    fn within_bounds(&mut self) -> i32 {
         if self.batch_size > self.max_batch_size {
             self.batch_size = self.max_batch_size;
             self.ratio = -1.0;
@@ -130,6 +151,23 @@ impl LoopBatchSizes {
         match self {
             Self::Fixed(size) => *size,
             Self::Mixed { mixer, .. } => mixer.max_batch_size as u32,
+        }
+    }
+
+    /// The size of the next batch if the batch being searched, whose extensions so far are
+    /// `extensions` (`Int4`, as `searched` gets them), made no more. More of them make it smaller.
+    pub(crate) fn searched_so_far(&mut self, extensions: i32) -> u32 {
+        if let Self::Mixed { size, mixer } = self {
+            *size = mixer.batch_size_so_far(extensions) as u32;
+        }
+        self.current()
+    }
+
+    /// The extensions that a batch of the mixer's size is meant to make; `None` with a fixed size.
+    pub(crate) fn target_extensions(&self) -> Option<u64> {
+        match self {
+            Self::Fixed(_) => None,
+            Self::Mixed { mixer, .. } => Some(mixer.target_hits as u64),
         }
     }
 

@@ -5503,7 +5503,7 @@ fn open_search_database(
     // open and the output file exists) and before the test for an empty query.
     let database = match resolved.db.as_deref() {
         Some(name) => {
-            let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
+            let keeps_scope = crate::report::db_subject::FormatThrow::first_keeps_scope(
                 outputs.formats.first().map(|format| format.outfmt),
             );
             let program = resolved.program_name();
@@ -5533,11 +5533,7 @@ fn open_search_database(
             )?
             .reading_tax_names(looks_tax_names_up(args, resolved, outputs))
             .showing_gis(args.show_gis)
-            .keeping_scope(
-                keeps_scope,
-                separate_xml2,
-                run_record_keeps(resolved, outputs),
-            );
+            .keeping_scope(keeps_scope, run_record_keeps(resolved, outputs));
             let rps = resolved.rps_search.is_some();
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
             // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:96-171
@@ -7427,9 +7423,10 @@ fn blastp_xml_failing_query(
 ///   before round 1's prefetch (`deltablast_app.cpp:404-416`), so the arrival of the first
 ///   section makes the `-db` report that the batch before held, and writes the texts of its
 ///   loads, before that prefetch's texts; LOSAT's walk loads them there (`HeldCarry::made_first`)
-///   but writes their texts at the arrival of the batch's round 1, after the prefetch's. Elsewhere
-///   every
-///   call takes the held report's `Hit`s of its database and hands its own on (psiblast's
+///   but writes their texts at the arrival of the batch's round 1, after the prefetch's. The one
+///   warning of a short `taxdb.btd` is no such text (`TaxdbRun::loads_write_texts`): with it the
+///   run is written, and may lack the warning where NCBI posts it at one of these loads. Elsewhere
+///   every call takes the held report's `Hit`s of its database and hands its own on (psiblast's
 ///   rounds, deltablast's results of round 1, its later rounds and its domain sections:
 ///   `held_report::HeldCarries`), and the report's loads write their texts where NCBI makes it
 ///   (`BlastpDatabase::held_arrival`).
@@ -8685,7 +8682,7 @@ fn search_after_formatter(
                 // With `-db` each block's call checks its own reported subjects before its own
                 // first byte (`run_call`: the generated and display ids of the queries, the
                 // parsed reports, the tabular ids, the Seq-annot prefetch, the taxonomy
-                // database and its cache), as NCBI's batch loop formats each batch after its
+                // database), as NCBI's batch loop formats each batch after its
                 // search (`blastp_app.cpp` below): a LOSAT refusal in a later block comes after
                 // the reports of the blocks before (DECISIONS X-98-1: the form of Q-F1-REFUSAL =
                 // A, drop-in DECISIONS 44, X2c), and a failure that NCBI makes in a batch

@@ -1846,7 +1846,7 @@ fn a_tblastx_call_places_the_seq_aligns_of_a_shared_id_by_the_subjects_own_lengt
 /// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[5, 6]`, `[6, 7, 18]` and `[0, 6, 7]`
 /// writes the bytes of its call alone, which are the command line's (SAM but for its `@PG` command
 /// line; TBLASTX's pairwise report writes the found query since line RG item X7-3 PR-D, rows
-/// `db.x73.tbx.own_lcl.mp2d.f0` and `db.x73.tbx.weak_pir.mp2d.f0`). Step 5: TBLASTN's protein
+/// `db.x73.tbx.own_lcl.mp1d.f0h` and `db.x73.tbx.weak_pir.mp2na1.f0g`). Step 5: TBLASTN's protein
 /// queries of the same ids against `kcn`, and BLASTX's nucleotide queries against `kcp`, write the
 /// Seq-annots, the organism report, a table of ids and the pairwise report alone (`[8, 18]`,
 /// `[18, 6 qaccver saccver sseqid]`, `[0, 8]`, `[8, 0]`; the pairwise report since X7-3 PR-D, rows
@@ -8271,8 +8271,7 @@ fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
 /// The searches of one record as a query and as a subject under `-parse_deflines` in the
 /// query-anchored formats, and in the pairwise format (`-outfmt 0`) of the first gap row (rows of
 /// `tests/db_search_manifest`:
-/// `db.of1.tx.self.f1` and `.f4`, `db.of1.tx.self.ql.f1`, `db.of1.tx.self.noseg.f1`,
-/// `db.of1.tx.throw.si.f1`, `.si.q2.f3` and `.il.f4`,
+/// `db.of1.tx.self.ql.f1` and `.mts1.f1`, `db.of1.tx.throw.si.f1`, `.si.b1.f2` and `.il.f4`,
 /// `db.of1.bn.selfrc.f1`, `db.of1.bn.selfrc.lc.f3`, `db.of1.bp.self1.f1` to `.f4`; and a record
 /// with a gap line and one of its defline and letters, which NCBI's reader makes one record:
 /// `tests/outfmt0_manifest.tsv` `pd.self.gap.tblastx.0`, `.1`, `.s.1` and `.s.4` (line RG-XT item
@@ -8467,8 +8466,8 @@ fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
 /// Line RG-XT items lib-two-read-tx-anchored and lib-refusal-order-fmt together: a record read as
 /// a query by one `read_inputs` call and as a subject by another, in a query batch before the
 /// batch of a later query that the subjects find as a record with other contents, is one record
-/// with it in the reports of the batches before (TBLASTX `-outfmt 1`, the search of row
-/// `db.of1.tx.self.f1`), and the refusal of the later query ends the
+/// with it in the reports of the batches before (TBLASTX `-outfmt 1`, as row
+/// `db.of1.tx.self.b1.f1`), and the refusal of the later query ends the
 /// search in its batch (`Error::Search`, in the words of `read_inputs`' refusal of one reading of
 /// both), where the command line's run of those queries and a record that its reader fails on in
 /// that place fails: the command line's report up to its error. The batches: the record and four

@@ -3560,8 +3560,8 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
 // form): what NCBI's run reads of a subject that a query reports (`rank_read`): nothing in a batch
 // that the run does not reach, whatever its prefetch or its loads would read (the CLI test of a
 // run restricted by a taxid list,
-// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, and the rows
-// `db.runend.bp.nva.6s` and `db.runend.tx.nvw.6s` tell Never from SeqAligns too:
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, and the row
+// `db.runend.bp.nva.6s` tell Never from SeqAligns too:
 // `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
 // reads it; the Seq-aligns alone where neither does.
 #[test]

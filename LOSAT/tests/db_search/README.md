@@ -1201,7 +1201,7 @@ hit's row where the reports read their subjects one by one, and makes it a Biose
 prefetch loads them (`report::db_subject::HitLoads::anchored_row_in`). The so pair (rows `.pf1.so.1`) is one
 Bioseq read one by one, its rows mixed, where the prefetch makes it two (rows `.so.1`); so is BLASTN's rep pair (rows
 `.pf1.rep.1`, `.rep.1`).
-One run whose query batches do both (line WPUB SORT22B; rows `db.sortjoin.tblastx.mix.b1000.1`, `.mix.b1300.1`):
+One run whose query batches do both (line WPUB SORT22B; row `db.sortjoin.tblastx.mix.b1300.1`):
 `ids/make_sortjoin_fasta.py` also writes `ids/nsort_q4.fna`, a query without hits at `-evalue 1e-10` (q0) and three
 copies of `nsort_q.fna` (t1 to t3). With `-out` (device `out-stdout-merged`) the command line writes each query batch
 as a call of its own, and `PRE_FETCH_SEQS_LIMIT=3` with `BATCH_SIZE=1000` or `1300` leaves the prefetch of one batch
@@ -4457,7 +4457,7 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   (`ns_ur.fa`'s records with `gb||LOCUSW` first): a record with hits in an earlier batch is held by its own id and
   shown as itself in a later batch whose prefetch is off (`*.held.f6`: `q_yxx.fa` and `nq_yxx.fa` with
   `PRE_FETCH_SEQS_LIMIT=1`, `q_a.fa` against `ns_gr.fa` with `PRE_FETCH_SEQS_LIMIT=2`), while a record new to that batch
-  finds the earlier one (`nq_yx.fa`, `db.x7.s7.tx.xb.reject`); fix round 1 of review 2, probes in
+  finds the earlier one (`nq_yx.fa`, `db.x7.s7.tx.xb`); fix round 1 of review 2, probes in
   `blastdb-ids-20261021/R/ad70/s7wkrv2/work/p/` (a1, a3, tx1) and `R/ad70/fix1/probe/` (tx5).
 - `q_yxf.fa` (`qy` = `emb||LOCUSZ`'s letters, `qx` = `gb||LOCUSZ`'s, then `qf` = both records' letters): with
   `PRE_FETCH_SEQS_LIMIT=1` both records are held from earlier batches when `qf`'s batch (prefetch off) reads them, and
@@ -5091,3 +5091,17 @@ NCBI BLAST+ 2.17.0 from `LOSAT/tests/db_search/sh1_ids`:
 of `g`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
     makeblastdb -in ../db_search/sh1_ids/t.faa -dbtype prot -parse_seqids -title t -out ../db_search/sh1_ids/t
+
+## TBLASTX rows whose ids meet, or whose id NCBI does not find (line RG-ID item E1, #2579)
+
+TBLASTX (and BLASTN with a TBLASTX search strategy) writes each hit with the title, ids, length and letters of the sequence
+that was hit (`AGENTS.md` rule 3). Where the sections above say what NCBI's own run writes for a TBLASTX row (another
+record's title or letters, `Unknown`, length 0, a hit left out or joined with the next one, a stop at a database without an
+accession table, the line `Error pre-fetching sequence data`), or that LOSAT refuses the search, the row's frozen bytes are now those
+of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and `ncbi-changed:` of the row's covers cell
+(`db_search_manifest/README.md`). About 430 rows that tested the same thing as a row that is left were taken out, so a TBLASTX row
+named above may be gone; the rows of the other programs are as they were.
+
+- `of1/txself_q.fa`, `of1/txrep2_q.fa`: copies of `of1/txself.fa` and `of1/txrep2.fa`, the queries of rows whose query is
+  the `-subject` file too (`db.of1.tx.self.ql.f1`, `db.of1.tx.throw.si.f1`): the judge gives the two files new ids apart.
+- `db.sortjoin.tblastx.default.join.1`: `db.sortjoin.tblastx.pf1.join.1` without PRE_FETCH_SEQS_LIMIT.

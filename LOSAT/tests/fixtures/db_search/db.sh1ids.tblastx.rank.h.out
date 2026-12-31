@@ -29,7 +29,7 @@ Sequences producing significant alignments:                          (Bits)  Val
 
 <a title="Show report for AAA00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00001.1 </a>rec0                                                       <a href=#AAA00001.1>296</a>     1e-84  1
 fill0 filler0                                                         <a href=#fill0>271</a>     4e-77  1
-<a title="Show report for AAA00001" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001?report=genbank&log$=nucltop&blast_rank=3&RID=" >AAA00001 </a>Unknown                                                      255     2e-72  1
+<a title="Show report for AAA00001" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001?report=genbank&log$=nucltop&blast_rank=3&RID=" >AAA00001 </a>rec1                                                         <a href=#AAA00001>255</a>     2e-72  1
 fill1 filler1                                                         <a href=#fill1>216</a>     1e-60  1
 <a title="Show report for AAA00001.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001.2?report=genbank&log$=nucltop&blast_rank=5&RID=" >AAA00001.2 </a>rec2                                                       <a href=#AAA00001.2>190</a>     9e-53  1
 fill2 filler2                                                         <a href=#fill2>182</a>     3e-50  1
@@ -93,8 +93,35 @@ Query  181  ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  330
 Sbjct  601  ELPDAAHMCSPPQKWHKMDLMAQEFIYACRSGVKRTHFQPEPQYAKWLAH  750
 
 
-Sequence with id AAA00001 no longer exists in database...alignment skipped
-Sequence with id AAA00001 no longer exists in database...alignment skipped
+><a title="Show report for AAA00001" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >AAA00001</a><a name=AAA00001></a> rec1
+Length=750
+
+ Score = 255 bits (552),  Expect = 2e-72
+ Identities = 97/110 (88%), Positives = 99/110 (90%), Gaps = 0/110 (0%)
+ Frame = +1/+1
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
+            RVRRTWHGTSYGER+FDVC P  GYATDCCHIYA M WHT LSADRKQVDK+ITLADWEP
+Sbjct  1    RVRRTWHGTSYGERIFDVCMPMIGYATDCCHIYAYMCWHTQLSADRKQVDKLITLADWEP  180
+
+Query  181  ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  330
+            ELPDAA  CS PQDWHKMDLM QEFIEACRSGVHRTHFQPEPQHAKWL H
+Sbjct  181  ELPDAACKCSVPQDWHKMDLMDQEFIEACRSGVHRTHFQPEPQHAKWLLH  330
+
+
+ Score = 250 bits (540),  Expect = 1e-70
+ Identities = 95/110 (86%), Positives = 96/110 (87%), Gaps = 0/110 (0%)
+ Frame = +1/+1
+
+Query  1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
+            R+RRTWHGTSYGERLFDVCYPRY  ATDCC IYARM  HTIL ADRK   KMITLADWEP
+Sbjct  421  RLRRTWHGTSYGERLFDVCYPRYNPATDCCWIYARMTGHTILVADRKMFQKMITLADWEP  600
+
+Query  181  ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLAH  330
+            ELPDAAHHCSPPQDWHKM LM QEFIEAC SG H THFQPEPQHAKWLAH
+Sbjct  601  ELPDAAHHCSPPQDWHKMGLMHQEFIEACGSGSHETHFQPEPQHAKWLAH  750
+
+
 >fill1<a name=fill1></a> filler1
 Length=750
 
@@ -124,7 +151,7 @@ Query  181  ELPDAAHHCSPPQDWHKMDLMAQEFIEACRSGVHRTHFQPEPQHAKWLA  327
 Sbjct  181  ELPAAAHHPSPPQDHEKMDLMAFEGPRAIESGVHRHHFQPEPQHAKWLA  327
 
 
-><a title="Show report for AAA00001.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001.2?report=genbank&log$=nuclalign&blast_rank=6&RID=0" >AAA00001.2</a><a name=AAA00001.2></a> rec2
+><a title="Show report for AAA00001.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00001.2?report=genbank&log$=nuclalign&blast_rank=5&RID=0" >AAA00001.2</a><a name=AAA00001.2></a> rec2
 Length=750
 
  Score = 190 bits (410),  Expect = 9e-53

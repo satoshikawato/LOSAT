@@ -10,13 +10,13 @@ q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	2	298
 q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	298	2
 q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	129	1
 q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	300	166
-q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	1	300
-q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	3	299
-q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	299	3
-q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	2	298
-q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	298	2
-q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	129	1
-q1	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	300	166
+q1	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	98.000	1	300
+q1	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.980	3	299
+q1	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.980	299	3
+q1	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.980	2	298
+q1	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.980	298	2
+q1	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.674	129	1
+q1	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.778	300	166
 # TBLASTX 2.17.0+
 # Query: q2 second query
 # Database: tests/db_search/hr2w2/vbn tests/db_search/hr2w2/van
@@ -29,11 +29,11 @@ q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	98.990	2	298
 q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	98.990	298	2
 q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	129	1
 q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	300	166
-q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	99.000	1	300
-q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	98.990	299	3
-q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	98.990	3	299
-q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	98.990	2	298
-q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	98.990	298	2
-q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	129	1
-q2	gi|9101|ref|NM_900001.1|	gi|9101|ref|NM_900001.1|	S1 record	100.000	300	166
+q2	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.000	1	300
+q2	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	96.970	299	3
+q2	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	96.970	3	299
+q2	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	96.970	2	298
+q2	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	96.970	298	2
+q2	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.674	129	1
+q2	ref|NM_900001.1|	ref|NM_900001.1|	S2 record	97.778	300	166
 # BLAST processed 2 queries

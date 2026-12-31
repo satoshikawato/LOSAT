@@ -20,7 +20,8 @@ Length=960
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  NIdent
 
 JHT00002.1 record two                                                 270      2184   59%    1e-76  1  31%       
-1ABC_A record one                                                     275      3139   47%    8e-78  1  31%       
+1ABC_A record one                                                     275      1592   47%    8e-78  1  31%       
+1ABC record one again                                                 268      1546   47%    7e-76  1  30%       
 
 
 

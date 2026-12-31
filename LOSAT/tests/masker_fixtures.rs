@@ -1217,37 +1217,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Attempt to access NULL pointer",
         losat_err: "at the sacc or saccver of its row",
     },
-    // A Seq-align subject whose lookup in the database throws on the id itself (gnl|PIG|abc, a
-    // general id of a string tag), at -outfmt 6 (line DBID pig-bf-throws): NCBI's prefetch warns,
-    // its scope gets no Bioseq, and it stops with the same null-pointer exception at the first
-    // row's subject accession, after the row's first field.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pig_rps_6",
-        kind: "FailedLookup",
-        ncbi_status: 255,
-        ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "whose lookup in the database throws on the id itself",
-    },
-    // The same with the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`): no warning before it.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "piglim_rps_0_6",
-        kind: "FailedLookup",
-        ncbi_status: 255,
-        ncbi_err: "Attempt to access NULL pointer",
-        losat_err: "whose lookup in the database throws on the id itself",
-    },
-    // Such a subject at -outfmt 0 with -show_gis: its description line prints a GI that NCBI never
-    // sets, as that of a subject that nothing holds (`r_bn_subjlcl_gis0`).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigo_aaa_qm_0_gis",
-        kind: "Undecided",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "of a subject Seq-id whose lookup in the database throws on the id itself",
-    },
     // An object after one with such a subject, where the database sequences that NCBI's prefetch
     // loaded before the throw decide what it does (review 2 S1): NCBI posts the bad bytes of a
     // definition line in the wrong place only where such a sequence was read.
@@ -1269,18 +1238,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         ncbi_err: "Warning: Error pre-fetching sequence data\nWarning: Error pre-fetching sequence data",
         losat_err: "data loader gives that sequence for the id only if it was loaded",
     },
-    // The second id in a report where NCBI's order of loads decides, which LOSAT does not follow:
-    // only the row's own query id loads its sequence (`pigl_rowac_*`); the description table reads
-    // the id before a later hit's load gives it to the alignments (`pigl_late_0_fmt0`; a sort that
-    // puts that hit first is NCBI's report, `pigl_late_0_sh3`).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigl_late_0_fmt0",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
-    },
     // The same second id where a sort changes the order of the reads: SAM's (`pigl_sam_*`); where
     // `-sorthits` puts it before the hit whose load gives it to the alignments (`pigl_unr_*`); and
     // with more descriptions than alignments (`pigl_axl_*`).
@@ -1290,30 +1247,6 @@ static REFUSED_ROWS: &[RefusedRow] = &[
         kind: "NotCovered",
         ncbi_status: 1,
         ncbi_err: "Invalid choice selection",
-        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigl_sam_late_0_17",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigl_unr_0_sh3",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "pigl_axl_0_d3a2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
         losat_err: "NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
     },
     // The archive of `r_bn_subjlcl_6` at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
@@ -3119,13 +3052,14 @@ fn every_refused_row_names_its_refusal_and_ncbi_s_record_fits_it() {
 
 /// Every row of `own/` (LOSAT's bytes where NCBI's record shows another sequence than the one
 /// aligned) differs from NCBI's record, is a row of the table and says why (`own/reasons.tsv`:
-/// row, reason, archive); a reason has its files.
+/// row, reason, archive); a reason has its files. A row has no NCBI record only where the archive's
+/// queries are locations: NCBI's `blast_formatter` can ask NCBI's servers for them and is not run.
 #[test]
 fn every_own_row_differs_from_ncbi_s_record_and_has_its_reason() {
     let program = "blast_formatter";
     let dir = fixtures(program).join("own");
     let reasons = fs::read_to_string(dir.join("reasons.tsv")).unwrap();
-    let mut named = Vec::new();
+    let (mut named, mut unrecorded) = (Vec::new(), Vec::new());
     for line in reasons.lines().filter(|line| !line.starts_with('#')) {
         let fields: Vec<&str> = line.split('\t').collect();
         let [name, reason, archive] = fields[..] else {
@@ -3135,6 +3069,14 @@ fn every_own_row_differs_from_ncbi_s_record_and_has_its_reason() {
             reason.contains(' ') && fixtures(program).join(archive).is_file(),
             "{name}: own/reasons.tsv without a reason or its archive"
         );
+        if !fixtures(program).join(format!("ncbi/{name}.rc")).exists() {
+            let text = fs::read_to_string(fixtures(program).join(archive)).unwrap();
+            assert!(
+                text.contains("queries seq-loc-list {"),
+                "{name}: no NCBI record"
+            );
+            unrecorded.push(name);
+        }
         named.push(name);
     }
     let rows: Vec<String> = cases(program).into_iter().map(|case| case.name).collect();
@@ -3162,9 +3104,9 @@ fn every_own_row_differs_from_ncbi_s_record_and_has_its_reason() {
             .join("refused")
             .join(format!("{name}.err"));
         assert!(!refused.exists(), "{name}: in own/ and refused/");
-        assert_ne!(
-            own_row(program, name),
-            Some(ncbi_row(program, name)),
+        assert!(
+            unrecorded.contains(&name.as_str())
+                || own_row(program, name) != Some(ncbi_row(program, name)),
             "{name}: LOSAT's bytes are NCBI's: the row needs no file in own/"
         );
     }

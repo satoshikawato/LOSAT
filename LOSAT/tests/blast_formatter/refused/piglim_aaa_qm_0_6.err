@@ -1,1 +1,1 @@
-Error: the tabular output formats (6, 7, 10 and 20) of a BLAST archive with a hit whose Seq-id finds no sequence in the database, after another hit whose ids NCBI BLAST+ writes for it are not supported by LOSAT's BLAST_FORMATTER
+Error: the tabular output formats (6, 7, 10 and 20) of a BLAST archive with a hit on whose Seq-id NCBI BLAST+'s lookup in the database fails, also where the database holds the sequence, and which its report leaves out are not supported by LOSAT's BLAST_FORMATTER

@@ -1114,6 +1114,8 @@ impl Document {
         };
         let mut tax_printer = taxdb_notes.printer();
         let holds_back = self.writer.holds_back();
+        // Only a PSSM object holds a later round of the query before it.
+        let later_round = matches!(request_queries, Queries::Pssm(_));
         let object_subjects = ObjectSubjects {
             subjects: &subjects,
             names: &subject_names,
@@ -1133,7 +1135,7 @@ impl Document {
             // report is held until NCBI makes it (`flush_held_iters`), any other is written now.
             if is_xml2 {
                 if holds_back {
-                    if ends_held(&self.held_iters, q_stale.result_id.as_ref()) {
+                    if ends_held(&self.held_iters, q_stale.result_id.as_ref(), later_round) {
                         flush_held_iters(
                             &mut self.held_iters,
                             &mut self.writer,
@@ -1301,12 +1303,15 @@ impl Document {
         let ancillary = Ancillary::of_archive((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0, psi_task, false);
         let obj_stats = XmlStats::of_archive(&ancillary, 0);
         let holds_back = self.writer.holds_back();
+        // The held report is that of the last query of the object before.
+        let same_query = self.stale_queries.len() == 1;
 
         for q_idx in 0..self.stale_queries.len() {
             if holds_back {
                 if ends_held(
                     &self.held_iters,
                     self.stale_queries[q_idx].result_id.as_ref(),
+                    same_query,
                 ) {
                     flush_held_iters(
                         &mut self.held_iters,
@@ -1399,15 +1404,21 @@ impl Document {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2385
-/// Whether NCBI's held XML2/JSON report of `held` ends before the results of the query id
-/// `result_id` (`StaleQuery::result_id`): it holds results and their first one's query id does
-/// not match `result_id` (`CSeq_id::Match`; no id matches none).
-fn ends_held(held: &[HeldIter<'_>], result_id: Option<&ParsedSeqId>) -> bool {
-    held.first()
-        .is_some_and(|first| match (first.result_id.as_deref(), result_id) {
-            (Some(a), Some(b)) => compare(a, b) != Sic::Yes,
-            _ => true,
-        })
+/// Whether the held XML2/JSON report of `held` ends before the results of the query id
+/// `result_id` (`StaleQuery::result_id`): it holds results, and either the archive does not tell
+/// that these are of the same query (`same_query`: a later round's object, or one without queries
+/// after an object of one query), or the first one's query id does not match `result_id`
+/// (`CSeq_id::Match`; no id matches none). NCBI asks for the match alone, and so shows a query
+/// under the title, length and masks of another one whose id matches (two searches of a
+/// `Query_1`; PD-LOSAT-NCBI-DEFECTS #2577).
+fn ends_held(held: &[HeldIter<'_>], result_id: Option<&ParsedSeqId>, same_query: bool) -> bool {
+    held.first().is_some_and(|first| {
+        !same_query
+            || match (first.result_id.as_deref(), result_id) {
+                (Some(a), Some(b)) => compare(a, b) != Sic::Yes,
+                _ => true,
+            }
+    })
 }
 
 /// The subjects `sources` of a hit's Seq-aligns of their own `-subject` Bioseq (`own`: index

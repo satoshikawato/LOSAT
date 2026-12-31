@@ -399,6 +399,45 @@ fn archive_with_db(name: &str) -> String {
     archive(name).replace("database \"db/", &format!("database \"{folder}"))
 }
 
+/// The queries that the reports of `-outfmt 15` of `text` show: one report after the other, the
+/// title of the query of each of its searches or rounds.
+fn reported_queries(text: &str) -> Vec<Vec<String>> {
+    let line = ["-archive", "-", "-outfmt", "15"].map(std::ffi::OsString::from);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
+    let out = String::from_utf8(out).unwrap();
+    let title = |at: &str| at.split('"').nth(1).unwrap().to_owned();
+    (out.split("\"report\":").skip(1))
+        .map(|report| {
+            report
+                .split("\"query_title\":")
+                .skip(1)
+                .map(title)
+                .collect()
+        })
+        .collect()
+}
+
+// Two searches, each of a query `Query_1`; psiblast with two queries `lcl|qa`, two rounds each; the
+// two rounds of one query of deltablast. The ids match in all three: only the rounds are one report.
+#[test]
+fn a_report_holds_the_rounds_of_one_query_alone() {
+    let two = |title: &str| vec![title.to_owned(); 2];
+    assert_eq!(
+        reported_queries(&archive("own_join")),
+        [["one first plain"], ["two second plain"]]
+    );
+    assert_eq!(
+        reported_queries(&archive_with_db("own_two")),
+        [two("first title"), two("second title")]
+    );
+    assert_eq!(
+        reported_queries(&archive_with_db("own_dl")),
+        [two("the user query")]
+    );
+}
+
 fn assert_ends(text: &str, formats: &[&str], message: &str) {
     for format in formats {
         let (status, written, err) = formatted(text, format);

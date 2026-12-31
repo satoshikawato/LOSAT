@@ -8,3 +8,5 @@
   raises `LosatError` with that count too, which is `None` for every other call. The object is
   flushed at the end and never closed, only the calling thread calls it, and it may call pylosat
   itself. Outfmt 13 and 14, which write side files, need `Search.run_to_file`.
+  `Session.run_into(query, outfmt=, output=)` does the same against the session's open database;
+  its object may not use that session.

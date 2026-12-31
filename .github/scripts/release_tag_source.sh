@@ -4,7 +4,7 @@
 # usage: release_tag_source.sh <version> <true|false: does this run upload>
 #
 # A publishing run builds the commit it was started on; this script fetches the release's tag to
-# compare and checks out nothing (LOSAT/tests/test_prepare_release_candidate_v020.py: no workflow
+# compare and checks out nothing (LOSAT/tests/test_prepare_release_candidate.py: no workflow
 # checks out an input ref). The check passes when this commit is the tag v<version>, or differs from
 # it only under .github/. The uploads are started on the tag (the environments pypi and crates-io
 # accept main and tags v*), and publish-crate.yml also compares its package with the release's

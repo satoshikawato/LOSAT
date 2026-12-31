@@ -642,7 +642,7 @@ NCBI の行番号は固定した tree（NCBI BLAST+ 2.17.0、`598d8ae6`）のも
 | 1 | `SubjectHits` が値を持つ。NCBI の表に行の無い subject（`SubjectScores::row` が `None`）は値なし（2026-12-26 注: Rust は結果側の `Outcome::subject_row`、`Batch::subject_row` で引く。`SubjectHits` は dev のまま。#2338） | `SubjectHits` に同じ値を、丸めずに | 既にある（ABI v2 の stream 15、[`docs/web/abi_v2.md`](web/abi_v2.md) §8）。変えない |
 | 2 | ツールと `run` は変えない。`run_collect` は項目の中で決める | `SearchError`、`InputError` が、失敗までの出力（ツールは標準出力、検索は書きかけの報告）と診断の byte を属性で持つ。`message_bytes` はそのまま | 失敗した run の診断（stream 3）と、`-logfile` と `-export_search_strategy` の file（stream 8）を host は既に保つ（ABI v2 §5）。変えない |
 | 3 | ある。record の報告の id（`api::Id`）を足す（受け入れ条件により binding では作らない。`FastaRecord::local_id` は `Query_N`） | `Search.read`。records（番号、id、題、長さ、読み手の警告）を返し、`run`、`batches`、`run_to_file` に `Sequences` の代わりに渡せる | LOSAT Web には record の一覧がある（`register` の `records`：番号、題の最初の語、長さ。ABI v2 §4、§9）。id は報告の id ではなく、読み手の警告は run の stream 3。変えない |
-| 4 | ある（`run`） | `Search.run_into(query, subject, outfmt=, output=)`。出力先を閉じるのは呼び出し側で、返り値は診断を持つ。書き込みのたびに中断の要求を確かめる案は項目の中で確かめる（2026-12-31 注: 検索は自分のスレッドで走り、報告を最大 1 MiB の塊で渡す。`write` と `flush` を呼ぶのは呼び出し側のスレッドだけで、出力先の中から pylosat を呼べる。返り値は `FileOutcome`。書き込みで中断の要求を確かめる案は、binding の決定の第 4 項を改めるので、項目 8 に移した） | 既にある（`EngineGateway.run` は出力を `RunOutputSink` に 1 MiB ずつ送る）。変えない |
+| 4 | ある（`run`） | `Search.run_into(query, subject, outfmt=, output=)`。出力先を閉じるのは呼び出し側で、返り値は診断を持つ。書き込みのたびに中断の要求を確かめる案は項目の中で確かめる（2026-12-31 注: 検索は自分のスレッドで走り、報告を最大 1 MiB の塊で渡す。`write` と `flush` を呼ぶのは呼び出し側のスレッドだけで、出力先の中から pylosat を呼べる。返り値は `FileOutcome`。`Session.run_into` も同じで、出力先の中からその session は使えない。書き込みで中断の要求を確かめる案は、binding の決定の第 4 項を改めるので、項目 8 に移した） | 既にある（`EngineGateway.run` は出力を `RunOutputSink` に 1 MiB ずつ送る）。変えない |
 | 5 | `Search` に DB の解決の入口（形は項目の中で決める）。返す値は §18.2 の項目 5 のもので、不足は検索と同じ `Error` | `Search.resolve(db)`。値を属性で返す。不足は検索と同じ例外（DB が無い時は `SearchError`）と `message_bytes` | 変えない。LOSAT Web の `DatabaseSnapshot`（`web/app/src/domain/run.ts`）は host が自分で調べた値を持つ。engine の値に替えるかは Web の線が決め、この項目の完了条件には入れない |
 | 6 | `Outcome`、`Batch` からメッセージ（query の番号、round、深刻度、文）を読める（`query_messages`、`messages_of`）。`diagnostics` はそのまま | 同じ値を渡す。項目 2 の例外は失敗までのメッセージも持つ | ABI v2 に載せるには stream を足して版を上げる（`docs/web/abi_v2.md` §10）。画面で使うかは Web の線が決め、この項目の完了条件には入れない |
 | 7 | 27 列の値を返す入口（形は項目の中で決める） | `run(..., columns=[...])`、`batches(..., columns=[...])` | HSP record（stream 1、ABI v2 §8）は変えない。報告にしか無い列は今も報告の stream で受け取れる |
@@ -681,6 +681,16 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 - engine を変える PR は、dev との時間とメモリの比較の表を本文に載せる。
 - ガイドの現行機能の部分のうち manual に無い手順（相互最上位、上位対象、`qcovs` による被覆、アーカイブの再整形、バイト比較、座標と長さの単位の表、「ヒットなし」と「検索していない」の区別、Biopython の `SeqRecord` からの入力、Biopython 1.86 で消えた `Bio.Blast.Applications` からの移行）は、事実確認の訂正を入れてから `docs/manual/src/libraries/python.md` に足す。
 
+### 18.7 コマンドラインにあって API に無いプログラム（2026-12-29）
+
+保守者は 2026-12-29 に、`rpsblast`、`rpstblastn`、`deltablast`、`rpsbproc`、`makeprofiledb`、`blastdb_aliastool`、`blastdbcheck` を API に足すと決めた（`Q-API-GAPS=A`、`Q-API-DBTOOLS=A`）。2026-12-31 に、これを v0.3.0 の条件にした。§18.2 の先頭の規則が、ここの項目にも掛かる。これらを求める外部の利用者は見つかっていない。
+
+| 項目 | Rust（`losat::api`） | Python（`pylosat`） | NCBI の対応物 | 受け入れ条件 |
+|---|---|---|---|---|
+| DB の道具 3 つ | `run_makeprofiledb`、`run_blastdb_aliastool`、`run_blastdbcheck`。形は `run_makembindex` と同じ（引数の語、標準入力の代わりの reader、標準出力と標準エラーの代わりの writer） | `makeprofiledb`、`blastdb_aliastool`、`blastdbcheck` | `makeprofiledb.cpp:1920-1923`、`blastdb_aliastool.cpp:704-707`、`blastdbcheck.cpp:1555-1559` の `main` | 作る file、標準出力、標準エラー、失敗の文が、同じ commit のコマンドラインと一致する。`blastdbcheck` の無作為抽出は呼び出しごとに変わるので、抽出の無い検査で比べる |
+
+LOSAT Web には足さない。
+
 ## 19. 検索セッション（DB とスレッドを開いたままの検索、2026-12-25 の開発方針）
 
 ### 19.1 保守者の決定
@@ -708,7 +718,15 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 
 > search.open_session(db)でDBとスレッドプールを確保し、候補が決まるたびにsession.run(queries)で結果を受け取る。繰り返しの最後に解放する。既知の答えを再利用するキャッシュは、引き続きアプリ側で管理する。
 
-最終的な名前と、開く時に固定する物は、B（§19.6）で決めて、その時にこの節に記録する（`search.open_session(db)` と `session.run(queries)` は文書の案で、確定ではない）。
+最終的な名前と、開く時に固定する物（B で決めた。2026-12-30、委任による判断）：
+
+- Rust：`losat::api::open_session(&Search, database, diagnostics)` が `Session` を返す。`Session` の `run`、`run_collect`、`run_to_file`、`batches`（と、失敗の前に書いた物も返す `run_collect_written`、`batches_written`）は、同じ名前の関数と同じ結果を返す。query は `Queries`（`new`、`packed`、`pssm`、`msa`、または `InputRecords::queries`）で渡すので、呼び出しが別の DB を名指すことはできない。`Session` を落とすと DB を閉じる。
+- Python：`Search.open_session(Database(...))` が `Session` を返す。`run`、`run_to_file`、`batches` は `Search` の同じ名前の method から subject を除いた引数を取る。`close` か `with` で閉じる。1 つのセッションの呼び出しは 1 つずつ走り、別の thread の呼び出しは待つ。終わっていない `Batches` がある間の呼び出しは `RuntimeError`。
+- 開く時に固定する物：`Search`（program と全部の option）、DB の名前、設定ファイル、`BLASTDB` と作業 directory。検索が必要な時に読む環境変数（`BATCH_SIZE` など）は、これまでどおり呼び出しごとに読む。
+- 開く時の検査は、どの呼び出しも拒む物だけを拒む。query や format で決まる検査は呼び出しがする。
+- 設定ファイルについてのメッセージは、開く時に 1 度だけ出る。option と DB についてのメッセージは、`run` と同じく呼び出しごとに出る。
+- DB の更新：呼び出しの始めに、読んだファイルと探した場所を 1 つずつ見直す（装置、inode、大きさ、変更時刻）。違いがあれば DB を開き直す。検索の途中の書き換えと、これらが全部同じままの書き換えは分からない。NCBI の process は DB を見直さないので、対応物は無い。
+- 失敗：検索の失敗は次の呼び出しに影響しない。panic の後と、DB のファイルが開けないか読めなかった後は、次の呼び出しが DB を開き直す。
 
 ### 19.3 受け入れ条件
 
@@ -753,3 +771,5 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 作業線は LIB-SESSION。順は S1（今のコードの事実）→ S4（設計）→ S5（実装。PR は下の A と B）で、測定は並行して行う。実装の PR は `dev` への 2 本：A（branch `lib-session-proto`：1 回の呼び出しの中で DB を 1 度だけ開き、スレッドプールを 1 度だけ作り、既にある入口をその上に置く）、その後に B（branch `lib-session-open`：公開のセッション（Rust と pylosat））。
 
 2026-12-27 注: A は、`run_batches` の batch をまたいでプールを保つ形を取りやめた（委任による判断、`docs/decisions/OWNER_DECISIONS.d/2431.md`）。DB とプールの両方を保つ版を ws の 8 スレッドで dev（6eced5f69d）と比べると、blastp の query 1 件の呼び出しが 15.4 → 19.6 ms、`-seqidlist`（1,000 配列）で query 1 件ずつの 40 batch が 1062 → 1342 ms と遅くなった。はっきり速くなった 1 行（core_nt にリストを使う blastn）は、プールの無い 1 スレッドでも速い。1 件の分は検索を別のスレッドへ移す費用とみられる（dev も新しいスレッドから呼ぶと 19.0 ms）。40 batch の分の原因は分かっていない。A に残るのは、呼び出しの中で DB を 1 度だけ開くこと。セッション（B）が DB とスレッドプールを保つことは変わらず、保つプールの速さは B で測る。
+
+2026-12-30 注: B の `Session` は DB と設定を保つ。スレッドプールは、`run` と同じく呼び出しごとに作る。保つプールは A の測定で遅くなる場合があったので、呼び出しごとの待ち時間を 1、2、8 スレッドで測った（c129727c78、blastp、query 1 件ずつ 1,000 回、ws）。検索そのものがほとんど無い DB（80 文字の配列 1 本）でも、8 スレッドの呼び出しは 1 スレッドより 0.71 ms 長いだけで、保つプールで減らせるのは多くてもこの分になる（10 MB の DB の 5.5 ms の呼び出しの 13 %、2 スレッドでは 2 %）。A で試した形は、検索を別のスレッドへ移すだけで 1 件に約 4 ms を足した。そこで B はプールを保たない。文書の文「DBとスレッドプールを保持する」のうちプールの分は、保守者がこの数字を見て、保たずに今の形で完成とすると決めた（2026-12-31、`docs/decisions/OWNER_DECISIONS.d/2561.md`）。

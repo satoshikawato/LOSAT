@@ -1,5 +1,5 @@
 import type { ProgramId } from 'losat/domain';
-import { inputsRenamedIn, namesDiffer, optionValue, twoFilesOfOneName, type CommandInputs } from './argv';
+import { inputsRenamedIn, namesDiffer, optionValue, shellWord, twoFilesOfOneName, type CommandInputs } from './argv';
 
 /**
  * Whether NCBI BLAST+ refuses the argv of a search that LOSAT runs, so that no command of BLAST+ can be shown for it: the
@@ -27,7 +27,8 @@ interface NamedFile {
  * under LOSAT's alone (`ncbi` undefined), where a command reads a file under a name of its own (`renamedInputs`): which file
  * to decompress, or to copy, to which name, and why; undefined where none does. Read from the commands as shown. A file
  * that is both query and subject is named once; where two files of the search have one name, the role says which. A copy
- * that one of two commands needs says which.
+ * that one of two commands needs says which. Each file name is written as the commands write it (`shellWord`): in quotes
+ * where a shell needs them, so that the note and the command name a file alike and a space at a name's end is seen.
  */
 export function commandInputsNote(argv: readonly string[], inputs: CommandInputs, losat: readonly string[], ncbi?: readonly string[]): string | undefined {
   const all: NamedFile[] = [];
@@ -49,11 +50,12 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
   const decompressed = all.filter((file) => file.decompress);
   const said = (file: NamedFile) => {
     const which = decompressed.some((other) => other !== file && other.name === file.name) ? `the ${file.role} ` : '';
-    return `${which}${file.name} to ${file.to}`;
+    return `${which}${shellWord(file.name)} to ${shellWord(file.to)}`;
   };
   const sentences = decompressed.length === 0 ? [] : [`NCBI BLAST+ does not read compressed files: decompress ${decompressed.map(said).join(' and ')} first.`];
   const twoFiles = twoFilesOfOneName(argv, inputs);
   for (const file of all.filter((other) => !other.decompress)) {
+    const [name, to] = [shellWord(file.name), shellWord(file.to)];
     const inAll = file.commands.size === shown;
     const whose = file.commands.has('losat') ? 'the losat command' : "NCBI BLAST+'s command";
     if (file.role === 'subject' && twoFiles) {
@@ -65,12 +67,12 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
       // files there (REV-NCBICMD7 N1).
       const { inCase, atEnd } = namesDiffer(query, subject);
       const where = [inCase ? 'case is ignored' : '', atEnd ? 'the dots and spaces at the end of a name are dropped, as Windows drops them' : ''].filter((part) => part !== '').join(' and ');
-      const names = where === '' ? 'The query and the subject are two files of one name' : `The query ${query} and the subject ${subject} are two files of one name where ${where}`;
-      sentences.push(`${names}: copy the subject ${file.name} to ${file.to} ${inAll ? 'first' : `for ${whose}`}.`);
+      const names = where === '' ? 'The query and the subject are two files of one name' : `The query ${shellWord(query)} and the subject ${shellWord(subject)} are two files of one name where ${where}`;
+      sentences.push(`${names}: copy the subject ${name} to ${to} ${inAll ? 'first' : `for ${whose}`}.`);
     } else {
       // "a file named results", "the query file results": not the results of a search (REV-NCBICMD3 N2).
       const writes = inAll ? (shown === 2 ? 'Both commands write' : 'The command writes') : `${whose === 'the losat command' ? 'The losat command' : whose} writes`;
-      sentences.push(`${writes} a file named ${file.name}: copy the ${file.twice ? '' : `${roleWord(argv, file.role)} `}file ${file.name} to ${file.to} first.`);
+      sentences.push(`${writes} a file named ${name}: copy the ${file.twice ? '' : `${roleWord(argv, file.role)} `}file ${name} to ${to} first.`);
     }
   }
   return sentences.length === 0 ? undefined : sentences.join(' ');

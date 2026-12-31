@@ -210,6 +210,7 @@ fn assert_pool_frames(seq: &[u8], window: usize, id: u8, pool: &SearchPool<'_>) 
         },
         code,
         pool,
+        &mut Vec::new(),
     );
     assert_eq!(got.len(), expected.len(), "{what}");
     for (g, e) in got.iter().zip(&expected) {
@@ -382,7 +383,14 @@ fn windows_run_on_the_pool_threads() {
             workers.wait_until(|workers| workers.len() >= 2);
             out.copy_from_slice(&seq[from..from + out.len()]);
         };
-        same(&x_frames_on_pool(seq.len(), 32, &fill, &code, pool));
+        same(&x_frames_on_pool(
+            seq.len(),
+            32,
+            &fill,
+            &code,
+            pool,
+            &mut Vec::new(),
+        ));
         assert_eq!(calls.load(Ordering::SeqCst), windows);
         assert_eq!(
             in_pool_of_three.load(Ordering::SeqCst),
@@ -407,7 +415,14 @@ fn windows_run_on_the_pool_threads() {
         };
         if threads == 1 {
             crate::utils::threading::with_search_pool(1, "tblastx", |pool| {
-                same(&x_frames_on_pool(seq.len(), 32, &fill, &code, pool));
+                same(&x_frames_on_pool(
+                    seq.len(),
+                    32,
+                    &fill,
+                    &code,
+                    pool,
+                    &mut Vec::new(),
+                ));
                 Ok(())
             })
             .unwrap();
@@ -418,6 +433,7 @@ fn windows_run_on_the_pool_threads() {
                 &fill,
                 &code,
                 &SearchPool::x_serial(),
+                &mut Vec::new(),
             ));
         }
         assert_eq!(on_workers.load(Ordering::SeqCst), 0, "threads {threads}");
@@ -461,7 +477,8 @@ fn windows_of_the_subjects_of_a_loop_run_on_its_threads() {
                         workers[s].wait_until(|workers| workers.len() >= 2);
                         out.copy_from_slice(&seq[from..from + out.len()]);
                     };
-                    let frames = x_frames_on_pool(seq.len(), 32, &fill, &code, pool);
+                    let frames =
+                        x_frames_on_pool(seq.len(), 32, &fill, &code, pool, &mut Vec::new());
                     assert!(made[s].set(frames).is_ok(), "a subject is taken once");
                     batch.close_without_units(s);
                 }
@@ -506,7 +523,14 @@ fn assert_packed_frames(
             packed.len(),
             code.id()
         );
-        let got = x_frames_on_pool(len, window, &XStoredBases { view, direct }, code, pool);
+        let got = x_frames_on_pool(
+            len,
+            window,
+            &XStoredBases { view, direct },
+            code,
+            pool,
+            &mut Vec::new(),
+        );
         assert_eq!(got.len(), expected.len(), "{what}");
         for (g, e) in got.iter().zip(&expected) {
             assert_eq!(
@@ -589,5 +613,73 @@ fn a_packed_window_is_a_multiple_of_twelve() {
     let view = PackedRef::x_stored(&[0x1b; 8], 32, &[]);
     let bases = XStoredBases { view, direct: true };
     let code = GeneticCode::from_id(1);
-    x_frames_on_pool(32, 8, &bases, &code, &SearchPool::x_serial());
+    x_frames_on_pool(
+        32,
+        8,
+        &bases,
+        &code,
+        &SearchPool::x_serial(),
+        &mut Vec::new(),
+    );
+}
+
+/// The frames made in the memory of an earlier subject's (`x_keep_frames`), which had more, fewer,
+/// longer or shorter ones, are those made new: every field. Frames of 1 MiB or more are not kept.
+#[test]
+fn frames_in_the_memory_of_an_earlier_subject_are_the_same() {
+    let code = GeneticCode::from_id(1);
+    let pool = SearchPool::x_serial();
+    let mut kept = Vec::new();
+    for (n, len) in [40, 3, 900, 0, 5, 30_000, 4, 700_000, 2, 61, 60, 1_300]
+        .into_iter()
+        .enumerate()
+    {
+        let seq: Vec<u8> = (0..len)
+            .map(|i| b"ACGTTGCAAN"[(i * (n + 3) + i / 7) % 10])
+            .collect();
+        let fill = |from: usize, out: &mut [u8]| {
+            out.copy_from_slice(&seq[from..from + out.len()]);
+        };
+        let frames = x_frames_on_pool(len, X_FRAME_WINDOW, &fill, &code, &pool, &mut kept);
+        assert!(kept.is_empty(), "len {len}");
+        let expected = generate_frames(&seq, &code);
+        assert_eq!(
+            format!("{frames:?}"),
+            format!("{expected:?}"),
+            "len {len} after others"
+        );
+        let several = !frames.is_empty();
+        x_keep_frames(&mut kept, frames);
+        assert_eq!(kept.is_empty(), !several || len == 700_000, "len {len}");
+    }
+}
+
+/// Frames of 1 MiB or more, made in the mapped buffers that longer and shorter subjects gave to the
+/// pool (`x_keep_frames`; other tests may take some first), are those made new; a thread keeps none.
+#[test]
+fn long_frames_in_lent_buffers_are_the_same() {
+    let code = GeneticCode::from_id(1);
+    let pool = SearchPool::x_serial();
+    let mut kept = Vec::new();
+    for (n, len) in [3_300_000, 3_200_001, 3_400_002].into_iter().enumerate() {
+        let seq: Vec<u8> = (0..len)
+            .map(|i| b"ACGTTGCAAN"[(i * (n + 3) + i / 7) % 10])
+            .collect();
+        let fill = |from: usize, out: &mut [u8]| {
+            out.copy_from_slice(&seq[from..from + out.len()]);
+        };
+        let frames = x_frames_on_pool(len, X_FRAME_WINDOW, &fill, &code, &pool, &mut kept);
+        let expected = generate_frames(&seq, &code);
+        assert_eq!(frames.len(), expected.len());
+        for (got, want) in frames.iter().zip(&expected) {
+            assert_eq!((got.frame, got.aa_len), (want.frame, want.aa_len));
+            assert!(got.aa_seq == want.aa_seq, "len {len} frame {}", got.frame);
+        }
+        if n == 1 {
+            x_free_frames(frames);
+        } else {
+            x_keep_frames(&mut kept, frames);
+        }
+        assert!(kept.is_empty(), "len {len}");
+    }
 }

@@ -70,7 +70,9 @@ pub struct ResolvedDatabase {
 ///
 /// `inputs` are those of the search: [`Inputs::database`] with a name (the query records can be
 /// empty: `Inputs::database(&[], "core_nt")`), or [`Inputs::strategy`] for the database of a
-/// search strategy. The query is not read. Inputs of subject records are an [`Error::Argv`].
+/// search strategy. The query is not read; with a name alone (no query records, query file or
+/// pattern), a psiblast search with the options of an alignment query (`-msa_master_idx`,
+/// `-ignore_msa_master`) resolves too. Inputs of subject records are an [`Error::Argv`].
 ///
 /// The error is the one of [`run`](super::run()) for the same failure of the start or of the
 /// database (no such database, an id list that the database cannot serve, the id of a masking
@@ -121,6 +123,16 @@ pub fn resolve_database(
                 .into(),
         ));
     }
+    // A name alone is read as the opening of a session reads it, with a query of the kind that the
+    // argv's options need (`Search::opening`).
+    let name_alone = inputs.query.is_empty()
+        && inputs.query_file.is_none()
+        && inputs.phi_pattern.is_none()
+        && inputs.strategy.is_none();
+    let inputs = match name_alone {
+        true => search.opening(inputs.subject_name),
+        false => inputs,
+    };
     let mut start = CallStart::new(search, inputs, &[], None, &mut *diagnostics)?;
     // The call's own diagnostic stream, which `run_end` reads.
     let _run = start.enter();

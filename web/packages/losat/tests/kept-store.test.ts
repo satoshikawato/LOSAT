@@ -185,6 +185,24 @@ for (const shared of [false, true]) {
       expect(() => under(MIB)).toThrow('Array buffer allocation failed');
     });
 
+    it('gives a read its bytes where every frame is held, and keeps nothing of it', () => {
+      const sizes = [400 * P];
+      const buffer = makeStore(sizes, 1, shared, KEEP_BYTES);
+      const t = threadOf(buffer, sizes);
+      t.touch(0, 0, 128);
+      t.take();
+      // The frames' words follow the store's 10, the files' and the pages'; PINS is a frame's second.
+      const hold = (pins: number) => new Int32Array(buffer, 4 * (10 + 2 + 400), 4 * 128).forEach((_, k, words) => k % 4 === 1 && (words[k] = pins));
+      hold(1);
+      t.get(0, 300 * P, 302 * P);
+      t.get(0, 300 * P, 302 * P);
+      expect(t.take()).toEqual([[0, 300, 302], [0, 300, 302]]);
+      hold(0);
+      t.get(0, 300 * P, 302 * P);
+      t.get(0, 300 * P, 302 * P);
+      expect(t.take()).toEqual([[0, 300, 302]]);
+    });
+
     it('refuses a file larger than the one that it was made for, whose pages would be the next file\'s', () => {
       const t = threadOf(makeStore([P, P], 1, shared), [2 * P, P]);
       expect(() => t.get(0, P, 2 * P)).toThrow("a file is larger than the run's store was made for");
@@ -415,6 +433,23 @@ describe('threads that read at the same time', () => {
     // Two reads of 2 MiB (32 pages) from page 1 on: as far as a thread reads on.
     expect(b!.answers).toMatchObject([{ reads: [[P, 33 * P], [33 * P, 65 * P]], right: true }]);
     expect(a!.answers).toMatchObject([{ reads: [[0, P]], right: true }]);
+  });
+
+  it('the pages that a waiting thread read, gone before a read used them, do not make the store grow', async () => {
+    const sizes = [100 * P, 3000 * P];
+    const buffer = makeStore(sizes, 2, true) as SharedArrayBuffer;
+    const { threads: [a, b], store, held, letGo } = run(sizes, 2, buffer);
+    a!.ask(0, 0, 10, { hold: true });
+    await held();
+    b!.ask(0, 5, 10);
+    await until(() => expect(store.waiting).toBe(1));
+    letGo();
+    await until(() => expect([a!.answers.length, b!.answers.length]).toEqual([1, 1]));
+    const t = threadOf(buffer, sizes);
+    t.touch(1, 0, 600);
+    t.touch(0, 1, 60);
+    expect(pagesRead(t.reads.filter(([file]) => file === 0))).toBeGreaterThan(50);
+    expect(t.store.keptBytes).toBe(2 * KEEP_BYTES);
   });
 
   it('a thread whose read of the pages after those being read fails reports nothing, and a thread that needs them reads them', async () => {

@@ -571,6 +571,17 @@ describe("the run's working directory", () => {
 });
 
 describe("the bytes that a run's reads keep: one store for the run, which its threads share", () => {
+  it('makes no larger store than its run needs (a check of a tool, which reads little)', () => {
+    const file = { size: 100 * 1024 * 1024 } as File;
+    const directory = new RunDirectory();
+    directory.open([{ name: 'db.nsq', file }], { keep: KEEP_BYTES });
+    expect(directory.kept!.byteLength).toBeLessThan(KEEP_BYTES + 1024 * 1024);
+    directory.open([{ name: 'db.nsq', file }]);
+    expect(directory.kept!.byteLength).toBeGreaterThan(file.size);
+    directory.open([]);
+    expect(directory.kept).toBeUndefined();
+  });
+
   /** fd_pread of `length` bytes at `offset` through `g`, checked against `bytes`. */
   function preadChecked(g: ReturnType<typeof guest>, fd: number, bytes: Uint8Array, offset: number, length: number) {
     g.view().setUint32(3072, 4096, true);

@@ -63,7 +63,7 @@ const HEAD_INTS = 10;
 // Then the first page of each file and the number of pages, then the pages' words, then the frames' words, then the bytes.
 
 /**
- * A page's word: 0 where no read used it yet (never kept, or read ahead and gone); FILLING while a thread reads it; the
+ * A page's word: 0 for one never kept, given up, or gone before a read used it; FILLING while a thread reads it; the
  * frame plus 1; -2 less GONE when it went.
  */
 const FILLING = -1;
@@ -97,7 +97,7 @@ function layoutOf(files: number, pages: number, frames: number) {
   return { pagesAt, framesAt, ints, bytesAt, bytes: bytesAt + frames * PAGE_BYTES };
 }
 
-/** A store of `frames` frames or, where the browser refuses it, of the first half, quarter ... that it grants, KEEP_BYTES at least. */
+/** A store of `frames` frames or, where the browser refuses it, of the first half, quarter ... that it grants, more than half of KEEP_BYTES. */
 function allocate(files: number, pages: number, frames: number, shared: boolean): { buffer: ArrayBuffer | SharedArrayBuffer; frames: number } {
   for (let count = frames; ; count = Math.ceil(count / 2)) {
     const { bytes } = layoutOf(files, pages, count);

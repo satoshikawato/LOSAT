@@ -1321,9 +1321,8 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
 // ---- OF5c review fixes (DECISIONS 35) ----
 
 /// The inputs of the probes `W1` of the OF5c review: three query batches (BLASTX reads batches of 10,002 bases) of
-/// which the third carries an invalid residue (a reader warning), and a `-subject` file with a title of
-/// punctuation alone (`, ,`) on a sequence without a hit, which makes BLASTX hold its output.
-fn write_hold_inputs(work: &Path, third_query: &str) -> (PathBuf, PathBuf) {
+/// which the third is `third_query`, and a `-subject` file whose second sequence has no hit.
+fn write_three_batches(work: &Path, third_query: &str) -> (PathBuf, PathBuf) {
     let protein = "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
     let codons: std::collections::HashMap<char, &str> = [
         ('A', "GCT"),
@@ -1368,7 +1367,7 @@ fn write_hold_inputs(work: &Path, third_query: &str) -> (PathBuf, PathBuf) {
         &[
             ("s1 subject", protein.to_string()),
             (
-                ", ,",
+                "s2 no hit",
                 "WQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNM".to_string(),
             ),
         ],
@@ -1376,18 +1375,18 @@ fn write_hold_inputs(work: &Path, third_query: &str) -> (PathBuf, PathBuf) {
     (query, subject)
 }
 
-/// DECISIONS 35 S1 (OF5c review, probe `W1` and its later-batch-failure variant): a run that holds its side files
-/// opens each one when NCBI does, so a directory in the place of side file 1 stops the run when the first report
+/// DECISIONS 35 S1 (OF5c review, probe `W1` and its later-batch-failure variant): a run opens each side file
+/// when NCBI does, so a directory in the place of side file 1 stops the run when the first report
 /// is written (a `-subject` run writes it when the second arrives), with NCBI's message alone: the third batch is
 /// not read, so neither its reader warning nor its failure comes first. The directory stays and the master is empty.
 #[test]
-fn blastx_hold_stops_at_an_unopenable_side_file_before_it_reads_the_later_batches() {
+fn blastx_stops_at_an_unopenable_side_file_before_it_reads_the_later_batches() {
     let warned = format!("{}ACGTJJACGT{}", "ACGT".repeat(2400), "ACGT".repeat(100));
     for (format, extension) in [("13", "json"), ("14", "xml")] {
         for (label, third) in [("warning", warned.as_str()), ("bad batch", "ACGT%%%%")] {
             for threads in ["1", "4", "8", "16"] {
-                let work = temp_dir("holdearly");
-                let (query, subject) = write_hold_inputs(&work, third);
+                let work = temp_dir("early");
+                let (query, subject) = write_three_batches(&work, third);
                 let out = work.join("o.out");
                 let side = work.join(format!("o.out_1.{extension}"));
                 fs::create_dir(&side).unwrap();
@@ -1436,14 +1435,14 @@ fn blastx_hold_stops_at_an_unopenable_side_file_before_it_reads_the_later_batche
     }
 }
 
-/// The same run with nothing in the way writes the two files and the master, the third query's warning
-/// included: the early check leaves no file of its own and changes no byte.
+/// The same run with nothing in the way writes the files and the master, and no other file, the third
+/// query's warning included.
 #[test]
-fn blastx_hold_with_free_side_files_writes_them_all_and_the_check_leaves_nothing_else() {
+fn blastx_with_free_side_files_writes_them_all_and_nothing_else() {
     let warned = format!("{}ACGTJJACGT{}", "ACGT".repeat(2400), "ACGT".repeat(100));
     for (format, extension) in [("13", "json"), ("14", "xml")] {
-        let work = temp_dir("holdfree");
-        let (query, subject) = write_hold_inputs(&work, &warned);
+        let work = temp_dir("free");
+        let (query, subject) = write_three_batches(&work, &warned);
         let out = work.join("o.out");
         // an existing side file is replaced; a higher number stays
         fs::write(
@@ -1501,7 +1500,7 @@ fn blastx_hold_with_free_side_files_writes_them_all_and_the_check_leaves_nothing
 }
 
 /// A write to a side file that fails after it was opened (the file is a link to `/dev/full`) posts NCBI 2.17.0's
-/// errors in all five programs and in BLASTX with and without a hold (line RG item T6a, survey T6 D8; PD exception 7
+/// errors in all five programs (line RG item T6a, survey T6 D8; PD exception 7
 /// withdrawn): a document that NCBI's file buffer writes before its end fails there, the buffer's write fault
 /// (`Error: (802.5) [<program>] CObjectOStream: error at byte <N>: stack is empty: write fault`), and the run stops
 /// with an empty master and no side file after the failed one; a document that the file's buffer holds to its end
@@ -1528,51 +1527,43 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
         db_sprot.to_str().unwrap().to_string(),
     );
     let strs = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-    // (label, arguments before -outfmt, whether the run holds)
-    let cases: Vec<(&str, Vec<String>, bool)> = vec![
+    // (label, arguments before -outfmt)
+    let cases: Vec<(&str, Vec<String>)> = vec![
         (
             "blastp -subject",
             strs(&["blastp", "-query", &query, "-subject", &sprot]),
-            false,
         ),
         (
             "blastp -db",
             strs(&["blastp", "-query", &query, "-db", &db_sprot]),
-            false,
         ),
         (
             "blastn -subject",
             strs(&["blastn", "-query", &qnucl, "-subject", &snucl]),
-            false,
         ),
         (
             "blastn -db",
             strs(&["blastn", "-query", &qnucl, "-db", &db_snucl]),
-            false,
         ),
         (
             "tblastn -subject",
             strs(&["tblastn", "-query", &query, "-subject", &snucl]),
-            false,
         ),
         (
             "tblastn -db",
             strs(&["tblastn", "-query", &query, "-db", &db_snucl]),
-            false,
         ),
         (
             "tblastx -subject",
             strs(&[
                 "tblastx", "-query", &qnucl, "-subject", &snucl, "-evalue", "1e-20",
             ]),
-            false,
         ),
         (
             "tblastx -db",
             strs(&[
                 "tblastx", "-query", &qnucl, "-db", &db_snucl, "-evalue", "1e-20",
             ]),
-            false,
         ),
         (
             "blastx -subject",
@@ -1585,7 +1576,6 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
                 "-evalue",
                 "1e-5",
             ]),
-            false,
         ),
         (
             "blastx -db",
@@ -1596,27 +1586,12 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
                 "-db",
                 &db_sprot,
             ]),
-            false,
         ),
-        // the hold: the subject file has a title of punctuation alone on a sequence without a hit
-        ("blastx -subject, hold", Vec::new(), true),
     ];
     for (format, extension) in [("13", "json"), ("14", "xml")] {
-        for (label, args, hold) in &cases {
+        for (label, args) in &cases {
             let work = temp_dir("devfull");
             let mut args = args.clone();
-            if *hold {
-                let (query, subject) = write_hold_inputs(&work, &"ACGT".repeat(2600));
-                args = strs(&[
-                    "blastx",
-                    "-query",
-                    query.to_str().unwrap(),
-                    "-subject",
-                    subject.to_str().unwrap(),
-                    "-evalue",
-                    "1e-5",
-                ]);
-            }
             let out = work.join("o.out");
             std::os::unix::fs::symlink("/dev/full", work.join(format!("o.out_1.{extension}")))
                 .unwrap();

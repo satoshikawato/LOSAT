@@ -1,8 +1,8 @@
 //! BLAST XML2 and JSON (outfmt 16 and 15) of BLASTX: what the frozen-fixture rows cannot show.
 //! The `-subject` report that NCBI holds back one query (a failed batch loses it), the run that stops
-//! at its first batch (the prolog alone), and the searches LOSAT refuses before the first byte (a title
-//! of punctuation alone, on which NCBI crashes; a query that is not a regular file, DECISIONS 22), with
-//! the output held in memory when a later batch can still refuse (DECISIONS 21), and the taxonomy
+//! at its first batch (the prolog alone), the reports LOSAT refuses where NCBI makes them, after the
+//! reports before (a title of punctuation alone, on which NCBI crashes; a damaged taxonomy record), a
+//! query that is not a regular file (DECISIONS 22), and the taxonomy
 //! database of a `-db` taxid (DECISIONS 28). The titles, taxonomy names and `-db` names with a byte >=
 //! 0x80 or a control byte are written as NCBI writes them: the rows `db.xb.blastx.*` and
 //! `db.x16_bx_taxid.nonascii.*` of `db_search_manifest/blastx.tsv`, `tests/xml_dbname.rs` and
@@ -236,9 +236,8 @@ fn a_query_of_an_unsearched_batch_lists_no_masks() {
 /// Design §5.2 row 22 for BLASTX (`blastx_{sub,db}_badbatch_fmt{15,16}`): the third query's batch fails to
 /// read. `-db` has written the reports of the two queries before it; `-subject` only the first one's (the
 /// second is held back and lost), and neither has an epilog. `dbtax` is a `-db` search with the taxonomy
-/// database on the search path: the output is written batch by batch there too (the taxonomy database holds
-/// no name LOSAT would refuse, DECISIONS 32), and the run that ends with the reader error has written the
-/// batches before it.
+/// database on the search path: the run that ends with the reader error has written the batches before it
+/// there too.
 #[test]
 fn a_failed_batch_keeps_the_db_report_and_loses_the_held_subject_report() {
     equals_frozen(
@@ -283,10 +282,23 @@ fn a_query_without_a_sequence_leaves_the_prolog_alone() {
 /// The title of punctuation that NCBI's `x_CleanAndCompress` reads past the end of.
 const PUNCTUATION: &[u8] = b", ,";
 
-fn refused(output: &Output, what: &str, label: &str) {
+/// The start of the document `plain` (outfmt 15 or 16) with its first report, as a run leaves it that
+/// stops at its second (`badbatch_blastx_*`).
+fn first_report(plain: &[u8], format: &str) -> String {
+    let text = String::from_utf8(plain.to_vec()).expect("UTF-8");
+    let end = match format {
+        "15" => "\n  }\n",
+        _ => "\n</BlastOutput2>\n",
+    };
+    let at = text.find(end).expect("the first report's end") + end.len();
+    text[..at].to_string()
+}
+
+/// `output` ends with LOSAT's refusal of `what`, after `written` on standard output.
+fn refused(output: &Output, what: &str, written: &str, label: &str) {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
-    assert!(output.stdout.is_empty(), "{label}: nothing is written");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), written, "{label}");
     assert!(
         stderr.contains(&format!(
             "{what} with punctuation that NCBI BLAST+ 2.17.0 crashes on when it makes the definition line is not supported by LOSAT's BLASTX"
@@ -295,9 +307,9 @@ fn refused(output: &Output, what: &str, label: &str) {
     );
 }
 
-/// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone) is refused for 15 and 16 as for 5,
-/// before the first byte, also when the title is that of a later query batch or of a subject that only a
-/// later batch hits.
+/// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone) is refused in 15 and 16 where NCBI
+/// makes the report that shows it: a first report leaves nothing, a second one the first report, in the
+/// same batch and in a later one, for a query's title and for that of a subject.
 #[test]
 fn a_title_of_punctuation_is_refused_in_15_and_16() {
     let dir = temp_dir("q2");
@@ -333,12 +345,20 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
                     };
                     let mut records: Vec<(&[u8], &[u8])> =
                         vec![(b"q1 ok", filler), (b"q2 ok", nucleotide.as_bytes())];
+                    fasta(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
+                    let written = match position {
+                        0 => String::new(),
+                        _ => {
+                            fasta(&query, &records);
+                            first_report(&run().stdout, format)
+                        }
+                    };
                     records[position].0 = PUNCTUATION;
                     fasta(&query, &records);
-                    fasta(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
                     refused(
                         &run(),
                         "a query title",
+                        &written,
                         &format!("{format} {threads} {position} {later_batch}"),
                     );
                 }
@@ -351,16 +371,22 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
                     (b"q2 ok", nucleotide.as_bytes()),
                 ],
             );
-            fasta(
-                &subject,
-                &[
-                    (b"s1 ok", OTHER_PROTEIN.as_bytes()),
-                    (PUNCTUATION, PROTEIN.as_bytes()),
-                ],
-            );
+            let subjects = |title: &[u8]| {
+                fasta(
+                    &subject,
+                    &[
+                        (b"s1 ok", OTHER_PROTEIN.as_bytes()),
+                        (title, PROTEIN.as_bytes()),
+                    ],
+                );
+            };
+            subjects(b"s2 ok");
+            let written = first_report(&run().stdout, format);
+            subjects(PUNCTUATION);
             refused(
                 &run(),
                 "a subject title",
+                &written,
                 &format!("{format} {threads} subject"),
             );
         }
@@ -369,7 +395,7 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
 }
 
 /// DECISIONS 22 (superseded 2026-12-01) for 15 and 16: a query that is not a regular file cannot be read
-/// twice (the pre-scan of the titles, DECISIONS 21), so the run copies it into an unnamed temporary file
+/// twice (the read before the search), so the run copies it into an unnamed temporary file
 /// first and writes the bytes of the same query as a regular file, as NCBI does.
 #[cfg(unix)]
 #[test]
@@ -486,9 +512,42 @@ fn a_taxdb_name_outside_us_ascii_in_a_later_batch_is_written_as_ncbi_writes_it()
     }
 }
 
-/// DECISIONS 32: the output of a `-db` search with the taxonomy database on the search path is held in memory
-/// only when some sequence of the database has a taxid whose lookup would be refused (the pre-pass,
-/// `algorithm::common::database::taxdb_may_refuse`, unit-tested in `taxdb_prepass_tests`). `db/sprot_mixtax` is
+/// A damaged taxonomy record that a later batch's reports need (`names_past_page`: the record of 9606, first
+/// reported by the second batch, lies past NCBI's mapping of `taxdb.btd`) is refused at that batch: the first
+/// batch's report is written, as BLASTN's is.
+#[test]
+fn a_damaged_taxonomy_record_of_a_later_batch_leaves_the_reports_before() {
+    let dir = fixtures();
+    let taxdb =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/t5b/taxdb/names_past_page");
+    for format in ["15", "16"] {
+        for threads in ["1", "4"] {
+            let args = [
+                "blastx",
+                "-query",
+                "qnx_late.fna",
+                "-db",
+                "db/sprot_tax",
+                "-num_threads",
+                threads,
+                "-outfmt",
+                format,
+            ];
+            let written = first_report(&run_in(&dir, &args, &[]).stdout, format);
+            let output = run_in(&dir, &args, &[("BLASTDB", taxdb.to_str().unwrap())]);
+            let case = format!("{format} {threads}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
+            assert!(
+                stderr.contains("the taxonomy record of taxid 9606"),
+                "{case}: {stderr}"
+            );
+            assert_eq!(String::from_utf8_lossy(&output.stdout), written, "{case}");
+        }
+    }
+}
+
+/// A `-db` search looks up the taxids of the sequences that it reports and of no other. `db/sprot_mixtax` is
 /// `sprot.faa` with taxid 10090 and a third protein, never hit, with taxid 9606; `qnx_late.fna` is two batches
 /// (the second hits the first two sequences). With the `good` taxonomy database or with `high_bytes_utf8` (the
 /// name of 9606 has bytes >= 0x80) the run writes what NCBI BLAST+ 2.17.0 writes

@@ -610,6 +610,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
                 queries.a, queries.b
             ),
         );
+        let noletters = write(&dir.0, &format!("{program}.noletters"), ">qc no letters\n");
         let bad_subject = write(
             &dir.0,
             &format!("{program}.s"),
@@ -646,6 +647,20 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
                 NO_DATA,
                 1,
             );
+            // A run that stops before its first report leaves what the command line's leaves: the
+            // start of the document, which NCBI writes before the search.
+            let mut command_line = search(program, &noletters, &base, &[], "1");
+            clear_environment(&mut command_line);
+            let command_line = run(command_line, outfmt, &dir.0);
+            let stopped = library(&noletters, &base, outfmt);
+            not_refused(&what("noletters"), &stopped, outfmt, 1, NO_DATA, 0);
+            assert!(!stopped.stdout.is_empty(), "{}", what("noletters"));
+            assert_eq!(
+                String::from_utf8_lossy(&stopped.stdout),
+                String::from_utf8_lossy(&command_line.stdout),
+                "{}",
+                what("noletters")
+            );
             // The second batch's title, written in the epilog.
             let later = with_title(
                 &dir.0,
@@ -679,18 +694,39 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
 /// is its run alone (line RG-XT X7-2h unit U1b, `api::alone`; the call was refused until then): the
 /// call fails as its first format alone, with that run's error and bytes, and the other format
 /// holds what the call's search wrote of it, the start of its own run alone.
-/// (BLASTP's default batches of 10,000 letters make a batch of each 10,000-residue query; the
-/// last batch has no letters, which NCBI fails.)
+/// (BLASTP's default batches of 10,000 letters, and BLASTX's of 10,002, make a batch of each
+/// 10,000-residue query, BLASTX's back-translated; the last batch has no letters, which NCBI
+/// fails.)
 #[test]
 fn a_library_call_with_outfmt_5_fails_as_its_first_format_alone_at_the_held_title() {
-    use losat::api::{read_inputs, run, validate, Inputs, Program};
+    use losat::api::Program;
     let proteins = random_proteins(3, 10_000);
-    let query = format!(
-        ">qa plain\n{}\n>{PUNCTUATION}\n{}\n>qc no letters\n",
-        proteins[0], proteins[1]
-    );
-    let subject = format!(">s1 plain\n{}\n", &proteins[0][..300]);
-    let search = validate(Program::Blastp, &[]).expect("blastp");
+    for program in [Program::Blastp, Program::Blastx] {
+        let query = |protein: &String| match program {
+            Program::Blastx => back_translate(protein),
+            _ => protein.clone(),
+        };
+        fails_as_its_first_format_alone(
+            program,
+            &query(&proteins[0]),
+            &query(&proteins[1]),
+            &proteins[0][..300],
+        );
+    }
+}
+
+/// The calls of the test above of `program`, with the queries `qa` and `qb` and a subject that `qa`
+/// hits.
+fn fails_as_its_first_format_alone(
+    program: losat::api::Program,
+    qa: &str,
+    qb: &str,
+    subject: &str,
+) {
+    use losat::api::{read_inputs, run, validate, Inputs};
+    let query = format!(">qa plain\n{qa}\n>{PUNCTUATION}\n{qb}\n>qc no letters\n");
+    let subject = format!(">s1 plain\n{subject}\n");
+    let search = validate(program, &[]).expect("the program");
     let (queries, subjects) =
         read_inputs(&search, query.as_bytes(), subject.as_bytes()).expect("the records");
     let call = |formats: &[&str]| {

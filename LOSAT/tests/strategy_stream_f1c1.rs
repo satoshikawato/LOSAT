@@ -32,7 +32,7 @@
 //!     and large single-batch requests (> 8,191 B) faulting at `byte 12128` (`ncbieaa`) or
 //!     `line N: <stack>: write fault` (`ncbi2na` `~ByteBlock()` unwind);
 //!   - pipe shared sinks (`/dev/stdout`, `-out /dev/stdout -export_search_strategy /dev/stdout`,
-//!     `/dev/stdout -out F`, and `blastx`/`rpstblastn` held `outfmt 5/15/16` interleaving);
+//!     `/dev/stdout -out F`, and `blastx`/`rpstblastn` `outfmt 5/15/16` interleaving);
 //!   - regular-file, `./F`, symlink (`L -> F`), `/dev/stdout` file, and `>>` append (`dsoapp` /
 //!     `bothapp`, where `/dev/stdout` opens `O_TRUNC` and erases pre-existing `PRE\n`, matching
 //!     NCBI's output starting with `Blast4-request ::= {`);

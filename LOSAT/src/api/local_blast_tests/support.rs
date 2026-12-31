@@ -1507,10 +1507,10 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
 /// batch ends there, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
 /// audit of the `-subject` finds checks): where the finds are resolved before the batch's search
 /// (`query_batch::SubjectFinds::resolve`: BLASTP's and TBLASTN's
-/// `QueryBatches::resolve_run_finds`, BLASTN's `resolve_subject_finds`, BLASTX's
+/// `QueryBatches::resolve_run_finds`, BLASTX's
 /// `SubjectRecords::resolve`) or where the batch's reported pairs are checked after it
 /// (`report::query_bioseq::check` with `Named::Record`: BLASTP's and BLASTX's
-/// `check_subject_finds`, BLASTN's `check_batch_subject_finds`, TBLASTN's `SubjectFound::check`). LOSAT's call of `outfmt` alone (FailsAlone), the library's
+/// `check_subject_finds`, TBLASTN's `SubjectFound::check`). LOSAT's call of `outfmt` alone (FailsAlone), the library's
 /// and LOSAT Web's (which takes the hits), of `program` with `options` against
 /// `tests/db_search/x76/kcp.fa` (`kcn.fa` where the subjects are nucleotide) for the records of
 /// `query`, a find of which `outfmt` refuses (rows `db.x76.*.reject`), a record of `pad` letters
@@ -1742,7 +1742,8 @@ pub(super) fn assert_later_batch_find_as_alone(
 /// Seq-align's record coordinates, as NCBI BLAST+ 2.17.0 writes them: every row of the subject shows
 /// the letters of its query's row (outfmt 0's rows, outfmt 6's `sseq` and its identities), the
 /// interval's start shifting only the subject's own searched letters (line WUX item D-59-1,
-/// 2026-12-18; rows `db.x76.*.sloc*`; the row `slen` already was the found query's).
+/// 2026-12-18; rows `db.x76.*.sloc*`; the row `slen` already was the found query's). BLASTN shows the
+/// record itself, so `length` is the record's, whose letters are the same.
 pub(super) fn assert_found_subject_rows_at_records(argv: &[&str], locs: &[&str], length: usize) {
     const FIELDS: &str = "6 slen length nident qseq sseq";
     for loc in locs {
@@ -1832,7 +1833,8 @@ pub(super) fn sseq_as_query_slices(table: &str, query: &str) -> Vec<String> {
 /// and subject row as the custom tabular report of the same call writes them (`sstart send nident
 /// sseq`, which NCBI BLAST+ 2.17.0 writes, `db.x76.*.sloc*` rows), for a pair whose Seq-align
 /// `-subject_loc`'s remap moves as for one it keeps at the searched coordinates (line WUX item
-/// D-59-3, 2026-12-18). BLASTN and TBLASTX show the `-subject` record itself, at its own coordinates, in both.
+/// D-59-3, 2026-12-18). BLASTN and TBLASTX show the `-subject` record itself, at its own
+/// coordinates, in both.
 pub(super) fn assert_hit_records_as_table(
     program: &str,
     queries: &[&str],
@@ -1954,9 +1956,12 @@ impl OwnRecord {
     }
 
     /// Whether the row's `sseqid` names this record alone: each of its parts is one of the record's
-    /// Seq-ids.
+    /// Seq-ids (the chain of a pdb id without one is a blank).
     fn has_id(&self, sseqid: &str) -> bool {
-        let mut parts = sseqid.split('|').filter(|part| !part.is_empty()).peekable();
+        let mut parts = sseqid
+            .split('|')
+            .filter(|part| !part.trim().is_empty())
+            .peekable();
         parts.peek().is_some() && parts.all(|part| self.ids.split('|').any(|own| own == part))
     }
 
@@ -2212,4 +2217,75 @@ pub(super) fn assert_pairwise_title(argv: &[&str], line: &str) {
     assert_eq!(result, Ok(()), "{argv:?}");
     let report = String::from_utf8_lossy(&sinks[0]);
     assert!(report.contains(line), "{argv:?}: {line:?}: {report}");
+}
+
+/// The search of `program` of the query `pdb|1AB1|A` against `pdbn`, whose first record has that
+/// Seq-id, and `pdbndualx`, whose second record has it as one of two (NCBI BLAST+ 2.17.0 writes
+/// `pdbn`'s record for it, and fails to load it alone): every hit is written with its own title and
+/// letters. Each record differs from the query in one codon (`record_letters` of `make_pdbchain.py`).
+pub(super) fn assert_two_hits_with_the_querys_pdb_id_are_their_own_records(program: &str) {
+    let query = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.fna");
+    let changed = |codon: usize| {
+        let mut letters = query.clone();
+        letters[3 * codon..3 * codon + 3].copy_from_slice(b"TGG");
+        letters
+    };
+    let (first, second) = (changed(10), changed(20));
+    let own = [
+        OwnRecord::new("pdb|1AB1|A", &first),
+        OwnRecord::new("pdb|1AB2|A", &second),
+        OwnRecord::new("gb|AB600001.1| first", &first),
+        OwnRecord::new("pdb|1AB1|A|pdb|1AB1|B dual", &second),
+    ];
+    let argv = [
+        "losat",
+        program,
+        "-db",
+        "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
+        "-query",
+        "tests/db_search/pdbchain/q_pdb1ab1.fna",
+        "-parse_deflines",
+        "-query_loc",
+        "1-600",
+        "-evalue",
+        "1e-10",
+    ];
+    assert_formats_as_alone(&argv, &["0", "6", "5"].map(|outfmt| (outfmt, false)));
+    let reported = [
+        "pdb|1AB1|A",
+        "pdb|1AB2|A",
+        "gb|AB600001.1|",
+        "pdb|1AB1|A|pdb|1AB1|B",
+    ];
+    assert_rows_show_their_records(&argv, &own, &reported);
+}
+
+/// The search of `program` of q0 (`t5/hd_q0.fna`), which hits `gb|DUP00001.1|` of `nds`, a record
+/// that `ndo_same` before it holds with a UTF8String title: no format, beside another, has a line of
+/// its own, and the rows are `nds`'s record's.
+pub(super) fn assert_no_format_reads_another_copy(program: &str) {
+    let database = db_search_volumes(&["t5/ndo_same", "t5/nds"]);
+    let argv = [
+        "losat",
+        program,
+        "-query",
+        "tests/db_search/t5/hd_q0.fna",
+        "-db",
+        &database,
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
+    ];
+    for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
+        let (refused, receivers) = assert_receivers_as_alone(&argv, &formats);
+        assert_eq!(refused, [None, None], "{formats:?}");
+        assert!(
+            receivers.iter().all(Vec::is_empty),
+            "{formats:?}: {receivers:?}"
+        );
+    }
+    let letters = fixture_letters("tests/db_search/t5/hd_q0.fna");
+    let own = OwnRecord::new("gb|DUP00001.1| subject record", &letters);
+    assert_rows_show_their_records(&argv, &[own], &["gb|DUP00001.1|"]);
 }

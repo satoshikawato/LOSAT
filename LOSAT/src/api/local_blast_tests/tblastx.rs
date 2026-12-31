@@ -5,9 +5,9 @@
 use super::support::{
     assert_failing_first_batch_ends_the_run, assert_formats_as_alone,
     assert_later_receivers_as_alone, assert_observer_ranges, assert_pairwise_title,
-    assert_receivers_as_alone, assert_rows_show_their_records, assert_tabular_ranges,
-    database_own_records, db_search_volumes, fasta_own_records, fixture_letters, fixture_sequence,
-    reader_records, run_formats, OwnRecord, Run, TempFasta, KCN,
+    assert_rows_show_their_records, assert_tabular_ranges, database_own_records, db_search_volumes,
+    fasta_own_records, fixture_letters, fixture_sequence, reader_records, run_formats, OwnRecord,
+    Run, TempFasta, KCN,
 };
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
@@ -944,46 +944,11 @@ fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
     super::support::assert_all_failed_at_the_sums_check_ends_there("tblastx");
 }
 
-// TBLASTX: the query `pdb|1AB1|A` against `pdbn`, whose first record has that Seq-id, and `pdbndualx`,
-// whose second record has it as one of two (NCBI BLAST+ 2.17.0 writes `pdbn`'s record for it, and
-// fails to load it alone): every hit is written with its own title and letters. Each record differs
-// from the query in one codon (`record_letters` of `make_pdbchain.py`).
+// TBLASTX: two database sequences with the query's Seq-id `pdb|1AB1|A`
+// (`assert_two_hits_with_the_querys_pdb_id_are_their_own_records`).
 #[test]
 fn two_hits_with_the_querys_pdb_id_are_each_their_own_record() {
-    let query = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.fna");
-    let changed = |codon: usize| {
-        let mut letters = query.clone();
-        letters[3 * codon..3 * codon + 3].copy_from_slice(b"TGG");
-        letters
-    };
-    let (first, second) = (changed(10), changed(20));
-    let own = [
-        OwnRecord::new("pdb|1AB1|A", &first),
-        OwnRecord::new("pdb|1AB2|A", &second),
-        OwnRecord::new("gb|AB600001.1| first", &first),
-        OwnRecord::new("pdb|1AB1|A|pdb|1AB1|B dual", &second),
-    ];
-    let argv = [
-        "losat",
-        "tblastx",
-        "-db",
-        "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
-        "-query",
-        "tests/db_search/pdbchain/q_pdb1ab1.fna",
-        "-parse_deflines",
-        "-query_loc",
-        "1-600",
-        "-evalue",
-        "1e-10",
-    ];
-    assert_formats_as_alone(&argv, &["0", "6", "5"].map(|outfmt| (outfmt, false)));
-    let reported = [
-        "pdb|1AB1|A",
-        "pdb|1AB2|A",
-        "gb|AB600001.1|",
-        "pdb|1AB1|A|pdb|1AB1|B",
-    ];
-    assert_rows_show_their_records(&argv, &own, &reported);
+    super::support::assert_two_hits_with_the_querys_pdb_id_are_their_own_records("tblastx");
 }
 
 // TBLASTX: a `-subject` record whose display id is the query's (gi|91008|lcl|kcd8 for lcl|kcd8, row
@@ -1413,30 +1378,7 @@ fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
 // the warning of its title. TBLASTX looks no hit up, so no format has a line of its own.
 #[test]
 fn no_format_reads_another_copy_of_its_hit() {
-    let database = db_search_volumes(&["t5/ndo_same", "t5/nds"]);
-    let argv = [
-        "losat",
-        "tblastx",
-        "-query",
-        "tests/db_search/t5/hd_q0.fna",
-        "-db",
-        &database,
-        "-evalue",
-        "1e-5",
-        "-max_target_seqs",
-        "1",
-    ];
-    for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
-        let (refused, receivers) = assert_receivers_as_alone(&argv, &formats);
-        assert_eq!(refused, [None, None], "{formats:?}");
-        assert!(
-            receivers.iter().all(Vec::is_empty),
-            "{formats:?}: {receivers:?}"
-        );
-    }
-    let letters = fixture_letters("tests/db_search/t5/hd_q0.fna");
-    let own = OwnRecord::new("gb|DUP00001.1| subject record", &letters);
-    assert_rows_show_their_records(&argv, &[own], &["gb|DUP00001.1|"]);
+    super::support::assert_no_format_reads_another_copy("tblastx");
 }
 
 // Review rvM70 L1 (line RG-KB item X7-3 PR-D, Decision C of the merge of line RG-XT item X7-6):

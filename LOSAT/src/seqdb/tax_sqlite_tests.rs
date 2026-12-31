@@ -1,6 +1,6 @@
 use super::*;
 use crate::seqdb::exercise_tests::{read_sqlite, tax_tree, TREE_TAXIDS};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn sorted(db: &TaxonomySqlite<'_, impl ReadAt + ?Sized>, taxid: i32) -> Vec<i32> {
     let mut got = db
@@ -125,12 +125,28 @@ fn the_pages_outside_the_trees_are_counted() {
     }
 }
 
+/// SQLite gives the index another rowid in `sqlite_master` when a table was made before it and
+/// dropped: NCBI's two statements all the same.
+#[test]
+fn the_rowids_of_the_two_statements_may_be_any() {
+    let mut file = tax_tree();
+    let want = sorted(&TaxonomySqlite::open(&file).unwrap(), 1);
+    // The rowid follows the payload size, a varint of one or two bytes.
+    for (offset, rowid) in [(108, 2), (110, 127)] {
+        let row = be16(&file, offset);
+        let at = row + if file[row] < 0x80 { 1 } else { 2 };
+        assert_eq!(usize::from(file[at]), (offset - 106) / 2);
+        file[at] = rowid;
+    }
+    assert_eq!(sorted(&TaxonomySqlite::open(&file).unwrap(), 1), want);
+}
+
 /// Every other form, and a file cut short, ends in the one error when it opens.
 // NCBI unit test (598d8ae6): c++/src/algo/blast/unit_tests/seqdb_reader/seqdb_tax4blast_unit_test.cpp:102-109 InvalidSQLiteDatabase
 #[test]
 fn a_file_of_another_form_is_refused() {
     type Change = fn(&mut Vec<u8>);
-    let cases: [(&str, Change); 17] = [
+    let cases: [(&str, Change); 16] = [
         ("empty", |f| f.clear()),
         ("not a database", |f| f[0] = b's'),
         ("cut in page 1", |f| f.truncate(PAGE_SIZE - 1)),
@@ -141,10 +157,6 @@ fn a_file_of_another_form_is_refused() {
         ("a write-ahead log", |f| f[18..20].fill(2)),
         ("reserved bytes", |f| f[20] = 8),
         ("a third schema row", |f| f[104] = 3),
-        ("another rowid", |f| {
-            let row = be16(f, 110);
-            f[row + 1] = 3;
-        }),
         ("other white space", |f| put(f, "    taxid ", "\t   taxid ")),
         ("other letter case", |f| {
             put(f, "CREATE TABLE", "create table")
@@ -224,8 +236,9 @@ fn a_damaged_index_is_refused() {
     }
 }
 
-/// A page whose header, cell offsets or child page numbers are damaged gives the error or the right
-/// answer, never another one: every bit of the headers and page numbers, a bit of each offset's bytes.
+/// A page of this file, which has no free pages, whose header, cell offsets or child page numbers
+/// are damaged gives the error or the right answer, never another one: every bit of the headers and
+/// page numbers, a bit of each offset's bytes.
 #[test]
 fn a_damaged_page_frame_never_gives_another_answer() {
     let tree = tax_tree();
@@ -273,6 +286,91 @@ fn a_damaged_page_frame_never_gives_another_answer() {
         }
     }
     assert!(refused > 3000, "{refused}");
+}
+
+/// The bytes of `data`, whose reads from `from` fail as the system's do
+/// ([`ReadError::Unreadable`]).
+struct FailsFrom<'a> {
+    data: &'a [u8],
+    from: u64,
+}
+
+impl ReadAt for FailsFrom<'_> {
+    fn len(&self) -> u64 {
+        self.data.len() as u64
+    }
+
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), ReadError> {
+        if offset + buf.len() as u64 > self.from {
+            return Err(ReadError::Unreadable(crate::seqdb::SeqDbError::Read {
+                path: PathBuf::from("taxonomy4blast.sqlite3"),
+                source: std::io::Error::from_raw_os_error(5),
+            }));
+        }
+        ReadAt::read_exact_at(self.data, buf, offset)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/db/sqlite/sqlitewrapp.cpp:649-655 (cited at
+// `QueryReadFailure`)
+/// A read that the system fails after the sanity check, while the query steps, is
+/// `ReadError::Unreadable` of `descendants`, for which the callers write NCBI's texts
+/// (`QueryReadFailure`: NCBI BLAST+ 2.17.0 with the reads of `tests/db_search/taxfilter`'s file
+/// failing with EIO from offset 4096, line WQA D18b round 2, probe L3); one that fails at the
+/// sanity check is `Unreadable` of `open`, which the callers take as a file that is not there.
+#[test]
+fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let data = std::fs::read(tests.join("db_search/taxfilter/taxonomy4blast.sqlite3")).unwrap();
+    let late = FailsFrom {
+        data: &data,
+        from: 4096,
+    };
+    let db = TaxonomySqlite::open(&late).expect("the sanity check reads page 1 alone");
+    let error = db
+        .descendants(9606)
+        .expect_err("the reads from offset 4096 fail");
+    assert!(matches!(
+        error,
+        ReadError::Unreadable(crate::seqdb::SeqDbError::Read { .. })
+    ));
+    let early = FailsFrom {
+        data: &data,
+        from: 100,
+    };
+    assert!(matches!(
+        TaxonomySqlite::open(&early),
+        Err(ReadError::Unreadable(_))
+    ));
+    let root = crate::ncbi_exception::NCBI_BUILD_ROOT;
+    let place = |line: u32, kind: &str, function: &str| {
+        format!(
+            "    T0 \"{root}/src/db/sqlite/sqlitewrapp.cpp\", line {line}: Error: \
+             (CSQLITE_Exception::{kind}) ncbi::{function}() - "
+        )
+    };
+    let ncbi_finalize = format!(
+        "Error: (1010.3) [blastp] [Error in x_Finalize()] Exception: NCBI C++ Exception:\n\
+         {}Error from sqlite3: [266] disk I/O error\n\
+         {}Cannot finalize statement\n\n",
+        place(193, "eStmtFinalize", "s_ProcessErrorCode"),
+        place(684, "eStmtFinalize", "CSQLITE_Statement::x_Finalize"),
+    );
+    assert_eq!(
+        String::from_utf8(QueryReadFailure::finalize_post("blastp")).unwrap(),
+        crate::wording::losat_text(&ncbi_finalize)
+    );
+    let ncbi_step = format!(
+        "NCBI C++ Exception:\n\
+         {}Error from sqlite3: [266] disk I/O error\n\
+         {}Error stepping through statement results\n",
+        place(193, "eStmtStep", "s_ProcessErrorCode"),
+        place(762, "eStmtStep", "CSQLITE_Statement::Step"),
+    );
+    assert_eq!(
+        String::from_utf8(QueryReadFailure::step().what()).unwrap(),
+        crate::wording::losat_text(&ncbi_step)
+    );
 }
 
 /// Every width and constant of the file format's integers, and what is no taxid.

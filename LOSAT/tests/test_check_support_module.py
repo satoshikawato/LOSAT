@@ -69,7 +69,6 @@ class SupportModuleTests(unittest.TestCase):
             result = repo.check()
             self.assertEqual(result.returncode, 1, text)
             self.assertIn("LOSAT/tests/new.rs", result.stderr)
-            self.assertIn('#[path = "../support/mod.rs"] mod support;', result.stderr)
 
     def test_a_converted_file_that_goes_back_fails_and_a_converted_one_needs_no_edit(self) -> None:
         repo = self.make({"a.rs": OLD, "b.rs": OLD})

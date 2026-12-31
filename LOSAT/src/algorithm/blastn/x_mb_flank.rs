@@ -50,6 +50,8 @@ const BITS_PER_POSITION: usize = 16;
 const MAX_HALF: usize = 8;
 /// No NCBI counterpart: the word starts that one job of a build on the pool marks.
 const JOB: usize = 1 << 16;
+/// No NCBI counterpart: the words between the prefetch of an element and its marks (`mark`).
+const WAIT: usize = 32;
 /// No NCBI counterpart: the multipliers of the hashes of `element` and `side_bits`.
 const MULTIPLIER: u64 = 0x9E37_79B9_7F4A_7C15;
 const SIDE_MULTIPLIER: u64 = 0xD6E8_FEB8_6659_FD93;
@@ -75,7 +77,7 @@ fn side_bits(letters: u64, side: u64) -> u64 {
 /// No NCBI counterpart: the element of `len` that the lookup word `cell` chooses.
 #[inline(always)]
 fn element(cell: u64, len: usize) -> usize {
-    ((cell.wrapping_mul(MULTIPLIER) >> 32) * len as u64 >> 32) as usize
+    (((cell.wrapping_mul(MULTIPLIER) >> 32) * len as u64) >> 32) as usize
 }
 
 impl XFlanks {
@@ -119,16 +121,15 @@ impl XFlanks {
         if super::x_mb_lookup_par::pool_threads().is_some() {
             use rayon::prelude::*;
             jobs.par_iter().for_each(|&(q, a, b)| {
-                mark(words.queries_blastna[q], a, b, lut, half, |cell, m| {
-                    shared[element(cell, len)].fetch_or(m, Ordering::Relaxed);
+                mark(words.queries_blastna[q], a, b, lut, half, shared, |e, m| {
+                    e.fetch_or(m, Ordering::Relaxed);
                 });
             });
             return Some(Self::of(marks, half, lut));
         }
         for &(q, a, b) in &jobs {
-            mark(words.queries_blastna[q], a, b, lut, half, |cell, m| {
+            mark(words.queries_blastna[q], a, b, lut, half, shared, |e, m| {
                 // (one thread: no locked instruction)
-                let e = &shared[element(cell, len)];
                 e.store(e.load(Ordering::Relaxed) | m, Ordering::Relaxed);
             });
         }
@@ -192,34 +193,57 @@ fn as_atomic(marks: &mut [u64]) -> &[AtomicU64] {
     all
 }
 
-/// No NCBI counterpart: calls `set(lookup word, bits)` for each side of the lookup words of `seq`
-/// that start in `a..b`, where the side's `half` letters are in the sequence and none of them is
-/// ambiguous (such a side matches no subject letters).
+/// No NCBI counterpart: calls `set(element, bits)` once for each lookup word of `seq` that starts in
+/// `a..b`, with the bits of both sides: of a side whose `half` letters are in the sequence and none
+/// of them ambiguous (another side matches no subject letters). The elements lie anywhere in the
+/// table: each is asked for `WAIT` words before it is set.
 #[inline(always)]
-fn mark(seq: &[u8], a: usize, b: usize, lut: usize, half: usize, mut set: impl FnMut(u64, u64)) {
+fn mark(
+    seq: &[u8],
+    a: usize,
+    b: usize,
+    lut: usize,
+    half: usize,
+    marks: &[AtomicU64],
+    set: impl Fn(&AtomicU64, u64),
+) {
     let n = lut + half;
-    let (word, all) = ((1u64 << (2 * lut)) - 1, (1u64 << (2 * n)) - 1);
-    let from = a.saturating_sub(half);
-    let to = (b - 1 + n).min(seq.len());
+    let all = (1u64 << (2 * n)) - 1;
     let (mut code, mut run) = (0u64, 0usize);
-    for (i, &base) in seq[..to].iter().enumerate().skip(from) {
-        if base & BLAST2NA_MASK != 0 {
-            run = 0;
-            continue;
+    // the left bits of the last words, by start, until their right letters are read
+    let mut lefts = [0u64; MAX_HALF];
+    // (no bits: a place not yet taken)
+    let mut waiting = [(0usize, 0u64); WAIT];
+    let mut next = 0;
+    for i in a.saturating_sub(half)..b - 1 + n {
+        // (a place past the end ends the run, as an ambiguous letter does)
+        let base = seq.get(i).copied().unwrap_or(BLAST2NA_MASK);
+        code = (code << 2 | u64::from(base & 3)) & all;
+        run = if base & BLAST2NA_MASK == 0 {
+            run + 1
+        } else {
+            0
+        };
+        let full = run >= n;
+        // the last `n` letters: the word that starts at `i + 1 - n` and its right side ...
+        if i + 1 >= a + n {
+            let right = if full { side_bits(code, 1) } else { 0 };
+            let bits = lefts[(i + 1 - n) % MAX_HALF] | right;
+            if bits != 0 {
+                let at = element(code >> (2 * half), marks.len());
+                prefetch(marks.as_ptr().wrapping_add(at));
+                let (at, bits) = std::mem::replace(&mut waiting[next % WAIT], (at, bits));
+                set(&marks[at], bits);
+                next += 1;
+            }
         }
-        code = (code << 2 | u64::from(base)) & all;
-        run += 1;
-        if run < n {
-            continue;
+        // ... and a left side and the word that starts at `i + 1 - lut`
+        if i + 1 >= a + lut {
+            lefts[(i + 1 - lut) % MAX_HALF] = if full { side_bits(code, 0) } else { 0 };
         }
-        // the last `n` letters: a side and the word that starts at `i + 1 - lut`, and the word that
-        // starts at `i + 1 - n` and a side
-        if (a..b).contains(&(i + 1 - lut)) {
-            set(code & word, side_bits(code, 0));
-        }
-        if (a..b).contains(&(i + 1 - n)) {
-            set(code >> (2 * half), side_bits(code, 1));
-        }
+    }
+    for (at, bits) in waiting {
+        set(&marks[at], bits);
     }
 }
 

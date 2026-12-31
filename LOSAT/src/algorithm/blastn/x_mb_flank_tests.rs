@@ -104,7 +104,7 @@ fn no_pair_that_the_extension_keeps_is_dropped() {
                 }
                 let masked = masks[case % 4]
                     .iter()
-                    .any(|m| q_at < 1_500 && q_at + lut > m.start as usize);
+                    .any(|m| q_at < 1_500 && q_at + lut > m.start);
                 if masked {
                     continue;
                 }

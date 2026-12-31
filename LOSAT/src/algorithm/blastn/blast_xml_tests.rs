@@ -381,21 +381,15 @@ fn a_post_writes_the_waiting_start_only_through_the_tie_of_standard_output() {
             bytes: Vec::new(),
             tied,
         };
-        let mut writer = StartFirst {
-            inner: &mut output,
-            start: b"start".to_vec(),
-        };
+        let mut writer = StartFirst::new(&mut output, b"start".to_vec());
         assert_eq!(writer.tied_to_posts(), tied);
         writer.flush().unwrap();
-        let left = writer.start.clone();
+        let left = writer.holds_start();
         writer.ncbi_flush().unwrap();
         writer.write_all(b" report").unwrap();
         assert_eq!(
             (left, output.bytes),
-            (
-                if tied { Vec::new() } else { b"start".to_vec() },
-                b"start report".to_vec()
-            ),
+            (!tied, b"start report".to_vec()),
             "tied {tied}"
         );
     }

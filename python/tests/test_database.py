@@ -507,16 +507,16 @@ def test_blastdbcheck_writes_the_report_of_the_command_line(
 # directories of `BLASTDB`, the others under LOSAT/tests.
 LISTS = ("blastdbcmd/j/lst", "blastdbcmd/j/jd")
 RESOLVED = [
-    ("blastp", "seqdb/db/prot_v5", 1, 0),
+    ("blastp", "db_search/paja", 1, 0),
     ("blastx", "blastdbcmd/j/lst/dv4", 3, 1),
     ("psiblast", "blastdbcmd/j/lst/pal", 2, 1),
-    ("blastp", "seqdb/db/prot_v5 blastdbcmd/j/lst/pal", 3, 1),
-    ("blastn", "seqdb/db/nucl_v5", 1, 0),
+    ("blastp", "db_search/paja blastdbcmd/j/lst/dv4", 4, 1),
+    ("blastn", "blastdbcmd/j/lst/n5", 1, 0),
     ("tblastn", "blastn_mb_index/in/mv", 3, 1),
-    ("tblastx", "seqdb/db/nucl_v5 blastn_mb_index/in/mv", 4, 1),
+    ("tblastx", "blastdbcmd/j/lst/n5 blastn_mb_index/in/mv", 4, 1),
     ("blastp", "p5", 1, 0),
     ("blastx", "dv4 am12", 4, 1),
-    ("blastn", "n4 n5", 2, 0),
+    ("blastn", "n4", 1, 0),
 ]
 
 
@@ -609,8 +609,8 @@ FAILURES = [
     (".pos", {"negative_seqidlist": "{L}"}, "db.pos", True),
     (".ptf", {"taxids": "9606", "no_taxid_expansion": True}, "db.ptf", False),
     ("whole", {"taxids": "1", "no_taxid_expansion": True}, "Taxonomy ID(s) not found in", False),
-    ("whole", {"db_soft_mask": 30}, "Masking algorithm ID 30 is not supported in", False),
-    ("whole", {"db_hard_mask": 30, "taxids": "9606"}, "Masking algorithm ID 30", True),
+    ("whole", {"db_soft_mask": "30"}, "Masking algorithm ID 30 is not supported in", False),
+    ("whole", {"db_hard_mask": "30", "taxids": "9606"}, "Masking algorithm ID 30", True),
 ]
 
 

@@ -378,7 +378,7 @@ test('checkWebDist reuses app/build/headers.ts and rejects duplicate _headers pa
   });
 });
 
-test('checkWebDist wants /engine/* kept for good, /assets/* for an hour to a day, and no file whose name has no digest', async () => {
+test('checkWebDist wants /engine/* kept for good, /assets/* for a day to a week, and no file whose name has no digest', async () => {
   const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
   const immutable = '  Cache-Control: public, max-age=31536000, immutable';
   const source = readFileSync(SOURCE_HEADERS, 'utf8');
@@ -397,26 +397,29 @@ test('checkWebDist wants /engine/* kept for good, /assets/* for an hour to a day
     // Without the /assets/* rule, or with too short a time, a page that has lost its connection cannot start its workers
     // again. With too long a time a browser keeps the "not found" of a file that was missing for a moment as long.
     const assetsRule = /^(\/assets\/\*\n) {2}Cache-Control: ([^\n]*)\n/m;
-    const assetsErrors = (got) => [`dist/_headers must let browsers keep /assets/* for at least an hour and at most a day, but /assets/chunk-00000000.js gets ${got}`];
+    const assetsErrors = (got) => [`dist/_headers must let browsers keep /assets/* for at least a day and at most a week, but /assets/chunk-00000000.js gets ${got}`];
     assert.deepEqual(errorsWith(source.replace(assetsRule, '')), assetsErrors('no Cache-Control'));
     for (const [caching, holds] of [
-      ['public, max-age=3600', true],
-      ['public, max-age=3599', false],
+      ['public, max-age=86400', true],
+      ['public, max-age=86399', false],
       ['public, max-age=0, must-revalidate', false],
       ['public', false],
-      ['public, max-age=86401', false],
+      ['public, max-age=604801', false],
       ['public, max-age=31536000, immutable', false],
-      ['public, max-age=86400, immutable', false],
+      ['public, max-age=604800, immutable', false],
     ]) {
       assert.deepEqual(errorsWith(source.replace(assetsRule, `$1  Cache-Control: ${caching}\n`)), holds ? [] : assetsErrors(JSON.stringify(caching)), caching);
     }
     // Nor a file of another folder. The engine's files may be kept for good, and must be.
     mkdirSync(join(distDir, 'other'));
     writeFileSync(join(distDir, 'other', 'part-Ab12_x-9.js'), '1;\n');
-    assert.deepEqual(errorsWith(`${source}/other/*\n  Cache-Control: max-age=86400\n`), []);
-    assert.deepEqual(errorsWith(`${source}/other/*\n${immutable}\n`), [
-      'dist/_headers lets browsers keep other/part-Ab12_x-9.js longer than a day (public, max-age=31536000, immutable), and with it a "not found" of it: only /engine/ may be kept so',
-    ]);
+    assert.deepEqual(errorsWith(`${source}/other/*\n  Cache-Control: max-age=604800\n`), []);
+    // `public` alone leaves the time to the browser.
+    for (const caching of ['public, max-age=31536000, immutable', 'max-age=604801', 'public']) {
+      assert.deepEqual(errorsWith(`${source}/other/*\n  Cache-Control: ${caching}\n`), [
+        `dist/_headers lets browsers keep other/part-Ab12_x-9.js for more than a week, or without a limit (${caching}), and with it a "not found" of it: only /engine/ may be kept so`,
+      ]);
+    }
     rmSync(join(distDir, 'other'), { recursive: true });
     assert.deepEqual(errorsWith(source.replace(', immutable', '')), ['dist/_headers must set an immutable Cache-Control rule on /engine/*']);
 
@@ -756,7 +759,9 @@ async function withMockSite(options, fn) {
   // file is still the older one while `/` is already the new one.
   // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
   // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
-  // `options.plainStatuses` the same for the requests without `If-None-Match`.
+  // `options.plainStatuses` the same for the requests without `If-None-Match`. `options.missingHeaders` has by path the
+  // headers of its 404 beside those of `_headers`, `options.olderMissing` those of the first such 404s, in order (a host that
+  // still answers with the version before).
   const site = { rootRequests: 0, requests: [], conditionalRequests: {}, plainRequests: {} };
   const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'entry/index-0ldBu1ld.js') };
 
@@ -789,7 +794,7 @@ async function withMockSite(options, fn) {
     if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
     if (!entry) {
       // As Cloudflare does: the headers of the path, and no Cache-Control of its own.
-      res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain', ...pathHeaders(reqPath, rules), ...options.missingHeaders?.[reqPath] });
+      res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain', ...pathHeaders(reqPath, rules), ...(options.olderMissing?.[reqPath]?.shift() ?? options.missingHeaders?.[reqPath]) });
       res.end('Not found');
       return;
     }
@@ -1218,11 +1223,11 @@ test('checkDeployedSite catches missing COEP on 304, missing noindex, missing im
   });
 });
 
-test('checkDeployedSite wants the files that the page names asked for again at every use, later ones kept for an hour to a day, and no 404 kept longer', async () => {
+test('checkDeployedSite wants the files that the page names asked for again at every use, later ones kept for a day to a week, and no 404 kept longer', async () => {
   const { checkDeployedSite } = await deployToolPromise;
   const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
   const forGood = 'public, max-age=31536000, immutable';
-  const day = 'public, max-age=86400';
+  const week = 'public, max-age=604800';
   for (const path of [`/${BUNDLE}`, `/${STYLES}`]) {
     for (const caching of [forGood, 'public, max-age=60', undefined]) {
       await withMockSite({ changed: { [path]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
@@ -1230,15 +1235,26 @@ test('checkDeployedSite wants the files that the page names asked for again at e
         assert.deepEqual(errors, [`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching ?? '')}`]);
       });
     }
+    await withMockSite({ changed: { [path]: { headers: { 'Cross-Origin-Resource-Policy': 'cross-origin' } } } }, async (url) => {
+      assert.ok((await check(url)).errors.includes(`${path}: header Cross-Origin-Resource-Policy expected "same-origin", got "cross-origin"`));
+    });
     await withMockSite({ changed: { [path]: { headers: { ETag: undefined } } } }, async (url) => {
       assert.deepEqual((await check(url)).errors, [`${path}: missing ETag header on 200 response (cannot test 304 revalidation)`]);
     });
   }
-  for (const caching of [forGood, 'public, max-age=0, must-revalidate', 'public, max-age=3599', undefined]) {
+  // So must it for the page itself and for a public file, whose names stay.
+  for (const path of ['/', '/favicon.svg']) {
+    for (const caching of [forGood, week]) {
+      await withMockSite({ changed: { [path]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
+        assert.deepEqual((await check(url)).errors, [`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`]);
+      });
+    }
+  }
+  for (const caching of [forGood, 'public, max-age=0, must-revalidate', 'public, max-age=86399', undefined]) {
     await withMockSite({ changed: { [`/${CHUNK}`]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
       assert.deepEqual((await check(url)).errors, [
-        caching === undefined ? `/${CHUNK}: missing header Cache-Control` : `/${CHUNK}: header Cache-Control expected ${JSON.stringify(day)}, got ${JSON.stringify(caching)}`,
-        `/${CHUNK}: a browser must keep it for at least an hour and at most a day, but Cache-Control is ${JSON.stringify(caching ?? '')}`,
+        caching === undefined ? `/${CHUNK}: missing header Cache-Control` : `/${CHUNK}: header Cache-Control expected ${JSON.stringify(week)}, got ${JSON.stringify(caching)}`,
+        `/${CHUNK}: a browser must keep it for at least a day and at most a week, but Cache-Control is ${JSON.stringify(caching ?? '')}`,
       ]);
     });
   }
@@ -1264,15 +1280,33 @@ test('checkDeployedSite wants the files that the page names asked for again at e
     [entryProbe, 'max-age=60', ''],
     [entryProbe, 'public', ''],
     [assetsProbe, undefined, undefined],
-    [assetsProbe, day, undefined],
-    [assetsProbe, 'max-age=86401', ' longer than a day'],
-    [assetsProbe, forGood, ' longer than a day'],
+    [assetsProbe, week, undefined],
+    [assetsProbe, 'max-age=604801', ' longer than a week'],
+    [assetsProbe, forGood, ' longer than a week'],
   ]) {
     await withMockSite({ missingHeaders: { [probe]: caching === undefined ? {} : { 'Cache-Control': caching } } }, async (url, site) => {
       const result = await check(url);
       assert.deepEqual(result.errors, kept === undefined ? [] : [`${probe}: a browser would keep this 404${kept}: Cache-Control is ${JSON.stringify(caching)}`]);
       assert.ok(result.checkedPaths.includes(probe));
       assert.equal(site.plainRequests[probe], 1);
+    });
+  }
+});
+
+test('checkDeployedSite asks again for a file that is missing while the version before may still answer', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const older = { 'Cache-Control': 'public, max-age=31536000, immutable' };
+  for (const probe of ['/assets/__losat_missing_probe__.js', '/entry/__losat_missing_probe__.js']) {
+    const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+    await withMockSite({ olderMissing: { [probe]: [older, older] } }, async (url, site) => {
+      assert.deepEqual((await check(url)).errors, []);
+      assert.equal(site.plainRequests[probe], 3);
+    });
+    await withMockSite({ missingHeaders: { [probe]: older } }, async (url, site) => {
+      const { errors } = await check(url);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], new RegExp(`^${probe}: a browser would keep this 404.* after 3 attempts over \\d+ s$`));
+      assert.equal(site.plainRequests[probe], 3);
     });
   }
 });

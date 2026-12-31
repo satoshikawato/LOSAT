@@ -16,12 +16,12 @@
 //      lists: a browser keeps a release for offline use only when every file has its listed SHA-256, so a host
 //      that rewrites the page would leave LOSAT without that. With `--dist`, both files are those of the dist.
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
-//   3. The scripts and style sheets that `/` names (`/entry/*`) return 200 with every header `_headers` gives them, an
-//      ETag, and a `Cache-Control` that makes a browser ask again at every use (point 5 says why). One file of
+//   3. `/` and the scripts and style sheets that it names (`/entry/*`) return 200 with every header `_headers` gives
+//      them, an ETag, and a `Cache-Control` that makes a browser ask again at every use (point 5 says why). One file of
 //      `/assets/` that they load later returns 200 with every header `_headers` gives it, and with a `Cache-Control`
-//      that lets a browser keep it for at least an hour and at most a day. Conditional `If-None-Match` requests on `/`, all these files and both `/engine/*.wasm.gzip` files
-//      return `304 Not Modified` while still carrying COOP, COEP, CORP, and CSP (WebKit/Safari blocks
-//      restarting the Engine worker when a 304 omits COEP/CORP).
+//      that lets a browser keep it for at least a day and at most a week. Conditional `If-None-Match` requests on `/`,
+//      all these files and both `/engine/*.wasm.gzip` files return `304 Not Modified` while still carrying COOP, COEP,
+//      CORP, and CSP (WebKit/Safari blocks restarting the Engine worker when a 304 omits COEP/CORP).
 //      A request for a file of this release (these files, an engine file, a public file) that gets 404, and a
 //      conditional request that gets 404, is asked again (the host may not yet serve a file that it has just
 //      uploaded), with the backoff of `/`, but within one bound shared by the whole check: the waits after 404s add
@@ -36,9 +36,11 @@
 //      header `_headers` gives them (immutable `Cache-Control` included); the body decompresses as
 //      gzip to a module whose SHA-256 starts with the 16 hex digits of the file's name and, with
 //      `--dist`, equals that of the module in the dist file of that name.
-//   5. Required public metadata and license files return 200, and an unknown path returns 404. Under `/entry/` that 404 lets
-//      no browser keep it: a page whose script was missing for a moment would stay empty at later visits. Under `/assets/`
-//      a browser keeps it for at most a day.
+//   5. Required public metadata and license files return 200 with a `Cache-Control` that makes a browser ask again at every
+//      use, and an unknown path returns 404. Under `/entry/` that 404 lets no browser keep it: a page whose script was
+//      missing for a moment would stay empty at later visits. Under `/assets/` a browser keeps it for at most a week. An
+//      unknown path is asked for again, within the bound of point 3, while the answer is another: the host may still
+//      answer with the version before, whose 404 has the headers of its own `_headers`.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -82,9 +84,9 @@ const PAGE_FILE_RE = /<(?:script\b[^>]*\bsrc|link\b(?=[^>]*\brel=["']stylesheet[
  * Attempts at `GET /` and the base of their linear backoff: waits of 2, 4, ..., 18 s, 90 s in all, so a new
  * version that takes a minute or more to reach the host's edge is still checked, and a site that never shows it
  * fails within about two minutes. A site that already serves it passes at the first attempt. The requests for the
- * files of this release that get 404 (getRetrying404) use the same attempts and base, but all of them together
+ * files of this release that get 404 and for unknown paths (getRetrying) use the same attempts and base, but all together
  * wait at most the 90 s of `/` by default (`retryDelayMs * retries * (retries - 1) / 2`): at worst the check
- * waits about 90 s for `/` and 90 s for those 404s, well inside the 20 minutes that Cloudflare gives a build.
+ * waits about 90 s for `/` and 90 s for those, well inside the 20 minutes that Cloudflare gives a build.
  */
 const DEFAULT_RETRIES = 10;
 const DEFAULT_RETRY_DELAY_MS = 2000;
@@ -163,9 +165,12 @@ function assertHeadersMatch(sitePath, actualHeaders, expectedMap, errors, label 
   }
 }
 
-/** Whether `caching`, a Cache-Control, makes a browser ask the site again at every use. */
-function asksAgain(caching) {
-  return keptSeconds(caching) === 0;
+/** Wants a Cache-Control that makes a browser ask the site again at every use. */
+function assertAsksAgain(sitePath, headers, errors) {
+  const caching = headers.get('Cache-Control') ?? '';
+  if (keptSeconds(caching) !== 0) {
+    errors.push(`${sitePath}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`);
+  }
 }
 
 function discoverDistEnginePaths(distDir) {
@@ -305,12 +310,12 @@ function secondsSince(started) {
  * `GET` of a file of this release (`headers`: the request headers), asked again when the host answers 404, as
  * right after an upload it may answer 200 to the request for a file and 404 to the next (retryUntil: up to
  * `context.retry.retries` attempts, the waits of waitForRoot). Only 404 is asked again; any other status is the
- * answer at once. All the 404 waits of one check share one bound, `context.retry.budgetMs`, which
- * `context.retry.waitedMs` counts: a request whose next wait would pass it takes its 404 as the answer, so a site
- * that lacks many files does not wait for each. Returns the answer of `getUnderDeadline` and the `attempts` and
- * `seconds` that it took.
+ * answer at once. For an unknown path, whose 404 is wanted, `again` says which answers are asked again. All these waits
+ * of one check share one bound, `context.retry.budgetMs`, which `context.retry.waitedMs` counts: a request whose next
+ * wait would pass it takes the answer that it has, so a site that lacks many files does not wait for each. Returns the
+ * answer of `getUnderDeadline` and the `attempts` and `seconds` that it took.
  */
-async function getRetrying404(context, sitePath, headers) {
+async function getRetrying(context, sitePath, headers, again = ({ status }) => status === 404) {
   const { fetchImpl, normalizedBase, timeoutMs, retry } = context;
   const started = Date.now();
   let attempts = 0;
@@ -318,7 +323,7 @@ async function getRetrying404(context, sitePath, headers) {
   const answer = await retryUntil(retry.retries, retry.retryDelayMs, async (attempt) => {
     attempts = attempt;
     last = await getUnderDeadline(fetchImpl, normalizedBase, sitePath, headers, timeoutMs);
-    if (last.status !== 404) return last;
+    if (!again(last)) return last;
     const wait = retry.retryDelayMs * attempt;
     if (retry.waitedMs + wait > retry.budgetMs) return last;
     retry.waitedMs += wait;
@@ -327,14 +332,14 @@ async function getRetrying404(context, sitePath, headers) {
   return { ...(answer ?? last), attempts, seconds: secondsSince(started) };
 }
 
-/** The end of an error `got 404` of a request that getRetrying404 asked again. */
+/** The end of an error `got 404` of a request that getRetrying asked again. */
 function afterAttempts(response) {
   if (response.status !== 404 || response.attempts < 2) return '';
   return ` after ${response.attempts} attempts over ${response.seconds} s`;
 }
 
 /**
- * Asks for `sitePath` with `If-None-Match: etag` (getRetrying404) and checks the 304. Any other status than 304 is
+ * Asks for `sitePath` with `If-None-Match: etag` (getRetrying) and checks the 304. Any other status than 304 is
  * an error at once.
  */
 async function checkRevalidation304(context, sitePath, etag, expectedHeaders) {
@@ -343,7 +348,7 @@ async function checkRevalidation304(context, sitePath, etag, expectedHeaders) {
     errors.push(`${sitePath}: missing ETag header on 200 response (cannot test 304 revalidation)`);
     return;
   }
-  const response = await getRetrying404(context, sitePath, { 'If-None-Match': etag });
+  const response = await getRetrying(context, sitePath, { 'If-None-Match': etag });
   if (response.status !== 304) {
     errors.push(`${sitePath} (If-None-Match): expected HTTP 304, got ${response.status}${afterAttempts(response)}`);
     return;
@@ -359,7 +364,7 @@ async function checkRevalidation304(context, sitePath, etag, expectedHeaders) {
  * Checks a live deployed LOSAT Web URL against `web/app/public/_headers`.
  * Returns `{ ok, url, errors, checkedPaths }`. `/` is tried up to `retries` times (waitForRoot). After `/`, a GET of
  * the bundle, an engine file or a public file, or a conditional request, that gets 404 is asked again, within one
- * bound of `retryDelayMs * retries * (retries - 1) / 2` for the waits of all (getRetrying404). After `/`, a request that
+ * bound of `retryDelayMs * retries * (retries - 1) / 2` for the waits of all (getRetrying). After `/`, a request that
  * fails (no complete answer within `timeoutMs`, or a network error) ends the check: the result is not ok, and its
  * errors are those found so far followed by that request's error, which names its path and cause.
  */
@@ -405,7 +410,7 @@ export async function checkDeployedSite(baseUrl, options = {}) {
       checkedPaths,
     };
   }
-  // The 404 waits of the whole check share the bound of the waits of `/` (getRetrying404).
+  // The 404 waits of the whole check share the bound of the waits of `/` (getRetrying).
   const retry = { retries, retryDelayMs, budgetMs: (retryDelayMs * retries * (retries - 1)) / 2, waitedMs: 0 };
   const context = {
     fetchImpl,
@@ -450,7 +455,7 @@ function pageErrors(list, page, html) {
  * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the release's list and service worker,
  * the bundle, the engine files, the public files and the 404 route. Adds what it finds to `errors`; a failed request
  * throws (getUnderDeadline). The GETs of the bundle, the engine files and the public files, and the conditional
- * requests, are asked again on 404 (getRetrying404).
+ * requests, are asked again on 404 (getRetrying).
  */
 async function checkServedBuild(context) {
   const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths } = context;
@@ -459,6 +464,7 @@ async function checkServedBuild(context) {
   checkedPaths.push('/');
   const rootExpected = pathHeaders('/', rules);
   assertHeadersMatch('/', rootResponse.headers, rootExpected, errors);
+  assertAsksAgain('/', rootResponse.headers, errors);
   if (expectNoindex) {
     const robots = rootResponse.headers.get('X-Robots-Tag') ?? '';
     if (!/\bnoindex\b/i.test(robots)) {
@@ -483,10 +489,7 @@ async function checkServedBuild(context) {
       errors.push(`${path}: expected Content-Type ${types.join(' or ')}, got ${JSON.stringify(type)}`);
     }
     assertHeadersMatch(path, resp.headers, pathHeaders(path, rules), errors);
-    const caching = resp.headers.get('Cache-Control') ?? '';
-    if (!asksAgain(caching)) {
-      errors.push(`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`);
-    }
+    assertAsksAgain(path, resp.headers, errors);
     if (distDir) {
       const distFile = join(distDir, path.slice(1));
       if (!existsSync(distFile)) errors.push(`${path}: ${distFile} does not exist, so the body cannot be compared`);
@@ -505,7 +508,7 @@ async function checkServedBuild(context) {
   if (!pageFiles.some((path) => path.endsWith('.js'))) errors.push('/: no module <script src="..."> asset found in HTML');
   for (const path of pageFiles) {
     checkedPaths.push(path);
-    const resp = await getRetrying404(context, path, undefined);
+    const resp = await getRetrying(context, path, undefined);
     if (resp.status !== 200) {
       errors.push(`${path}: expected HTTP 200, got ${resp.status}${afterAttempts(resp)}`);
       unread += 1;
@@ -513,10 +516,7 @@ async function checkServedBuild(context) {
     }
     const expected = pathHeaders(path, rules);
     assertHeadersMatch(path, resp.headers, expected, errors);
-    const caching = resp.headers.get('Cache-Control') ?? '';
-    if (!asksAgain(caching)) {
-      errors.push(`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`);
-    }
+    assertAsksAgain(path, resp.headers, errors);
     for (const [name] of resp.body.toString('utf8').matchAll(ENGINE_FILENAME_RE)) discovered.add(`/${name}`);
     later ??= ASSET_RE.exec(resp.body.toString('utf8'))?.[0];
     await checkRevalidation304(context, path, resp.headers.get('ETag'), expected);
@@ -527,13 +527,13 @@ async function checkServedBuild(context) {
   } else {
     const path = `/${later}`;
     checkedPaths.push(path);
-    const resp = await getRetrying404(context, path, undefined);
+    const resp = await getRetrying(context, path, undefined);
     if (resp.status !== 200) errors.push(`${path}: expected HTTP 200, got ${resp.status}${afterAttempts(resp)}`);
     else {
       assertHeadersMatch(path, resp.headers, pathHeaders(path, rules), errors);
       const caching = resp.headers.get('Cache-Control') ?? '';
       if (!assetsCachingHolds(caching)) {
-        errors.push(`${path}: a browser must keep it for at least an hour and at most a day, but Cache-Control is ${JSON.stringify(caching)}`);
+        errors.push(`${path}: a browser must keep it for at least a day and at most a week, but Cache-Control is ${JSON.stringify(caching)}`);
       }
       await checkRevalidation304(context, path, resp.headers.get('ETag'), pathHeaders(path, rules));
     }
@@ -547,7 +547,7 @@ async function checkServedBuild(context) {
   }
   for (const enginePath of enginePaths) {
     checkedPaths.push(enginePath);
-    const resp = await getRetrying404(context, enginePath, { 'Accept-Encoding': BROWSER_ACCEPT_ENCODING });
+    const resp = await getRetrying(context, enginePath, { 'Accept-Encoding': BROWSER_ACCEPT_ENCODING });
     if (resp.status !== 200) {
       errors.push(`${enginePath}: expected HTTP 200, got ${resp.status}${afterAttempts(resp)}`);
       continue;
@@ -586,26 +586,27 @@ async function checkServedBuild(context) {
   // 4. Required public metadata & license files.
   for (const publicPath of PUBLIC_FILES_TO_CHECK) {
     checkedPaths.push(publicPath);
-    const resp = await getRetrying404(context, publicPath, undefined);
+    const resp = await getRetrying(context, publicPath, undefined);
     if (resp.status !== 200) {
       errors.push(`${publicPath}: expected HTTP 200, got ${resp.status}${afterAttempts(resp)}`);
       continue;
     }
     assertHeadersMatch(publicPath, resp.headers, pathHeaders(publicPath, rules), errors);
+    assertAsksAgain(publicPath, resp.headers, errors);
   }
 
   // 5. Unknown paths return 404 (confirms `notFoundHandling: "none"`), and no browser may keep the one of a page's file, nor
-  // that of a later part longer than a day. A 404 without Cache-Control is not kept: it has nothing that tells a browser how
+  // that of a later part longer than a week. A 404 without Cache-Control is not kept: it has nothing that tells a browser how
   // long it holds.
   const probe = '__losat_missing_probe__';
   for (const [missingPath, seconds] of [[`/${probe}`, Infinity], [`${ENTRY_FOLDER}${probe}.js`, 0], [`/assets/${probe}.js`, KEPT_AT_MOST_SECONDS]]) {
     checkedPaths.push(missingPath);
-    const missingResp = await getUnderDeadline(fetchImpl, normalizedBase, missingPath, undefined, timeoutMs);
-    const caching = missingResp.headers.get('Cache-Control');
+    const kept = ({ headers }) => (headers.has('Cache-Control') ? (keptSeconds(headers.get('Cache-Control')) ?? Infinity) : 0);
+    const missingResp = await getRetrying(context, missingPath, undefined, (resp) => resp.status !== 404 || kept(resp) > seconds);
     if (missingResp.status !== 404) {
-      errors.push(`${missingPath}: expected HTTP 404, got ${missingResp.status}`);
-    } else if (caching !== null && (keptSeconds(caching) ?? Infinity) > seconds) {
-      errors.push(`${missingPath}: a browser would keep this 404${seconds === 0 ? '' : ' longer than a day'}: Cache-Control is ${JSON.stringify(caching)}`);
+      errors.push(`${missingPath}: expected HTTP 404, got ${missingResp.status}${afterAttempts(missingResp)}`);
+    } else if (kept(missingResp) > seconds) {
+      errors.push(`${missingPath}: a browser would keep this 404${seconds === 0 ? '' : ' longer than a week'}: Cache-Control is ${JSON.stringify(missingResp.headers.get('Cache-Control'))}${afterAttempts(missingResp)}`);
     }
   }
 }

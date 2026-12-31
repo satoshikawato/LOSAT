@@ -74,9 +74,12 @@ export function keptSeconds(caching: string): number | undefined {
  * The longest time for any file but the engine's: a "not found" gets the headers of its path, so a browser keeps it as long
  * as the file. Only the engine's loader asks past a kept one.
  */
-export const KEPT_AT_MOST_SECONDS = 24 * 60 * 60;
-/** The shortest time for a file of /assets/: a page that has lost its connection starts its workers from the HTTP cache. */
-const ASSETS_KEPT_AT_LEAST_SECONDS = 60 * 60;
+export const KEPT_AT_MOST_SECONDS = 7 * 24 * 60 * 60;
+/**
+ * The shortest time for a file of /assets/: a tab that has lost its connection, or whose release is no longer the site's,
+ * starts its workers from the HTTP cache.
+ */
+const ASSETS_KEPT_AT_LEAST_SECONDS = 24 * 60 * 60;
 
 /** Whether this Cache-Control lets a browser keep a file of /assets/ long enough, and not too long. */
 export function assetsCachingHolds(caching: string): boolean {

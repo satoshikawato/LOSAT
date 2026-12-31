@@ -7,11 +7,12 @@
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 # What Vite writes (the JavaScript chunks, the fonts, the worker scripts), but the script and the
-# style sheet that index.html names: a browser may keep these for a day. Their file names carry a
-# digest of their content, so a changed file gets a new URL, and a day is not for that: Cloudflare
+# style sheet that index.html names: a browser may keep these for a week. Their file names carry a
+# digest of their content, so a changed file gets a new URL, and the week is not for that: Cloudflare
 # gives a 404 the headers of its path too, so a browser also keeps the "not found" of a file that
-# was missing for a moment, and that has to end. Without any time here a page that has lost its
-# connection could start no worker again where the browser does not store LOSAT.
+# was missing for a moment, and that has to end. Where the browser does not store LOSAT, a tab starts
+# its workers again from what the browser kept: when its connection is lost or a newer release is out,
+# it can do so for as long as this time lasts.
 # A page without its script stays empty, and no code of LOSAT runs that could ask again. The two
 # files that index.html names are therefore in a folder without a rule, /entry/
 # (src/domain/release.ts, ENTRY_FOLDER), though their names carry a digest too.
@@ -22,7 +23,7 @@
 # a browser would learn of a new release late, or keep a "not found"
 # (web/tools/check_deploy_headers.mjs checks the live site).
 /assets/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=604800
 # The engine modules, stored as gzip files (build/reactors.ts): their file names carry the
 # SHA-256 of the module, so a changed module gets a new URL and a browser may keep these for
 # good; a later visit reads them from the browser's HTTP cache. They alone may be immutable: their

@@ -13,8 +13,8 @@
 //      is on the file as stored and served: an engine file is the compressed module.
 //   4. `dist/_headers` matches `web/app/public/_headers` byte for byte and stays within
 //      Cloudflare's `_headers` rule and line-length limits; it lets browsers keep `/engine/*` for good
-//      (`immutable`), `/assets/*` for at least an hour (a page that has lost its connection needs its worker
-//      scripts) and at most a day, and nothing else longer than a day: the host gives a missing file the headers
+//      (`immutable`), `/assets/*` for at least a day (a tab that has lost its connection needs its worker
+//      scripts) and at most a week, and nothing else longer than a week: the host gives a missing file the headers
 //      of its path, so a browser keeps "not found" as long. It lets them keep no file whose name carries no digest
 //      of its content, nor a file that index.html names, whose script imports no other file statically: the page
 //      would stay empty.
@@ -313,7 +313,7 @@ export function checkWebDist(distDir, options = {}) {
       const wrong = assets.find((path) => !assetsCachingHolds(pathHeaders(path, rules)['Cache-Control'] ?? ''));
       if (wrong !== undefined) {
         const caching = pathHeaders(wrong, rules)['Cache-Control'];
-        errors.push(`dist/_headers must let browsers keep /assets/* for at least an hour and at most a day, but ${wrong} gets ${caching === undefined ? 'no Cache-Control' : JSON.stringify(caching)}`);
+        errors.push(`dist/_headers must let browsers keep /assets/* for at least a day and at most a week, but ${wrong} gets ${caching === undefined ? 'no Cache-Control' : JSON.stringify(caching)}`);
       }
       // A browser does not ask again for a file that it may keep, so it may keep only a file whose URL
       // changes with its content: one whose name carries its digest. `release.json` and
@@ -329,7 +329,7 @@ export function checkWebDist(distDir, options = {}) {
         }
         // /assets/ has its own rule above; the engine's loader asks past a "not found" that the browser keeps.
         if (!/^(?:assets|engine)\//.test(file.rel) && !((keptSeconds(caching) ?? Infinity) <= KEPT_AT_MOST_SECONDS)) {
-          errors.push(`dist/_headers lets browsers keep ${file.rel} longer than a day (${caching}), and with it a "not found" of it: only /engine/ may be kept so`);
+          errors.push(`dist/_headers lets browsers keep ${file.rel} for more than a week, or without a limit (${caching}), and with it a "not found" of it: only /engine/ may be kept so`);
         }
       }
       // What loads before LOSAT's code runs, which could ask past a "not found" that the browser keeps.

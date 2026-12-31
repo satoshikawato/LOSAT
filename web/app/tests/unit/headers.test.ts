@@ -38,11 +38,11 @@ describe('_headers', () => {
     );
   });
 
-  it('lets browsers keep the engine modules for good and what Vite writes into assets/ for a day, and nothing else', () => {
+  it('lets browsers keep the engine modules for good and what Vite writes into assets/ for a week, and nothing else', () => {
     for (const [path, caching] of [
       ['/engine/losat-web-threads-0123456789abcdef.wasm.gzip', 'public, max-age=31536000, immutable'],
-      ['/assets/ResultsPanel-01234567.js', 'public, max-age=86400'],
-      ['/assets/inter-latin-400-normal-01234567.woff2', 'public, max-age=86400'],
+      ['/assets/ResultsPanel-01234567.js', 'public, max-age=604800'],
+      ['/assets/inter-latin-400-normal-01234567.woff2', 'public, max-age=604800'],
     ] as const) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBe(caching);
@@ -63,17 +63,17 @@ describe('_headers', () => {
     expect(kept).toEqual(CONTENT_NAMED_FOLDERS.filter((folder) => folder !== ENTRY_FOLDER).map((folder) => `${folder}*`));
   });
 
-  it('reads how long a browser may keep a file, and wants an hour to a day for assets/', () => {
+  it('reads how long a browser may keep a file, and wants a day to a week for assets/', () => {
     for (const [caching, seconds, holds] of [
-      ['public, max-age=86400', 86400, true],
-      ['Max-Age=3600', 3600, true],
-      ['public, max-age=3599', 3599, false],
-      ['public, max-age=86401', 86401, false],
-      ['public, max-age=86400, immutable', Infinity, false],
+      ['public, max-age=604800', 604800, true],
+      ['Max-Age=86400', 86400, true],
+      ['public, max-age=86399', 86399, false],
+      ['public, max-age=604801', 604801, false],
+      ['public, max-age=604800, immutable', Infinity, false],
       ['public, max-age=0, must-revalidate', 0, false],
-      ['no-cache, max-age=86400', 0, false],
+      ['no-cache, max-age=604800', 0, false],
       ['no-store', 0, false],
-      ['public, s-maxage=86400', undefined, false],
+      ['public, s-maxage=604800', undefined, false],
       ['', undefined, false],
     ] as const) {
       expect([keptSeconds(caching), assetsCachingHolds(caching)], caching).toEqual([seconds, holds]);

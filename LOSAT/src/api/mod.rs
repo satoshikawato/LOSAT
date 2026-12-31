@@ -152,7 +152,8 @@
 //!   [`Error::Search`] then, with the command line's text after `Error: `, whatever the call's
 //!   inputs. With `-dryrun` ([`Search::dry_run`]) a call ends after the start, the settings and the
 //!   parse of the argv with the call's kind of subject (`-subject_loc` with a database fails as
-//!   without `-dryrun`): no record or `-outfmt` value is read, no report is written. The versions
+//!   without `-dryrun`): no record or `-outfmt` value is read, no report is written
+//!   ([`resolve_database`], which searches nothing, finds the database all the same). The versions
 //!   and `-xmlhelp`, whose texts only the command line writes, are refused ([`validate`]); the
 //!   tools print the versions. [`validate`] parses the argv without the start, which runs with each
 //!   search: an argv that the parser refuses makes no `-logfile` file (the command line's start has
@@ -236,6 +237,8 @@
 //!   [`Role`], [`FastaRecord`], [`PackedRecords`], [`Inputs`], [`InputRecords`], [`QueryEnd`],
 //!   [`QueryError`]
 //! - The options: [`validate`], [`Search`], [`API_OWNED`], [`Strategy`]
+//! - The database of a search before it runs: [`resolve_database`], [`ResolvedDatabase`],
+//!   [`Molecule`]
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
 //!   [`run_batches`], [`run_batches_written`]
 //! - The session: [`open_session`], [`Session`], [`Queries`]
@@ -264,6 +267,7 @@ mod parts;
 pub(crate) mod held;
 pub(crate) mod local_blast;
 mod program;
+mod resolve;
 mod run;
 mod search;
 mod session;
@@ -286,6 +290,7 @@ pub use input::{
 };
 pub use packed::PackedRecords;
 pub use program::Program;
+pub use resolve::{resolve_database, Molecule, ResolvedDatabase};
 pub(crate) use run::{report_counts_of, search_database, search_groups};
 pub use run::{
     run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryMessage,

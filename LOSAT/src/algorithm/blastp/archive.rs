@@ -48,10 +48,7 @@ impl crate::report::archive::strategy::StrategyArgs for BlastpArgs {
                 num_descriptions: self.num_descriptions,
                 num_alignments: self.num_alignments,
             },
-            database: self.db.as_deref().map(|v| {
-                crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(v))
-                    .to_vec()
-            }),
+            database: self.database_name(),
         }
     }
 }
@@ -134,9 +131,7 @@ pub(crate) fn handle_for(
     }
     // NCBI keeps the name without the white space at its ends (`NStr::TruncateSpaces`,
     // blast_args.cpp:2472-2476), and the request's `database` is that name.
-    let database = args.db.as_deref().map(|v| {
-        crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(v)).to_vec()
-    });
+    let database = args.database_name();
     Some(ArchiveHandle::for_program(
         &option_inputs(args),
         database.as_deref(),

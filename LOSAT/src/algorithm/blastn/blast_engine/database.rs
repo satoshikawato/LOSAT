@@ -1086,16 +1086,19 @@ impl BlastnDatabase {
         opened: Option<OpenedDatabase>,
     ) -> Result<Self> {
         let name = name.as_ref();
-        let mut db = shared::open_database_or(opened, name, Self::SEQTYPE, settings, app.name())?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            crate::seqdb::SearchProfiles::None,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles: crate::seqdb::SearchProfiles::None,
+                program: app.name(),
+                app: app.ncbi_name(),
+            },
+            opened,
             diagnostics,
-            app.name(),
-            app.ncbi_name(),
         )?;
         Ok(Self {
             db,

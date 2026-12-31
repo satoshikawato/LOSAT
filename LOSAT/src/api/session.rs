@@ -387,4 +387,4 @@ mod change_tests;
 
 #[cfg(test)]
 #[path = "profile_files_tests.rs"]
-mod profile_files_tests;
+pub(super) mod profile_files_tests;

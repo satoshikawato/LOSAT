@@ -478,6 +478,21 @@ impl Volume {
             .ok_or_else(|| self.index.sequence_changed(oid, 2))
     }
 
+    /// `protein_length` of every sequence of the volume, from one read of their offsets. Offsets that
+    /// one read does not give are read one by one, for the error of the first sequence that has one.
+    pub(crate) fn protein_lengths(&self) -> Result<Vec<u32>, SeqDbError> {
+        let count = self.num_oids();
+        let offsets = self.index.sequence_offsets(0, count).unwrap_or_default();
+        let lengths: Option<Vec<u32>> = offsets
+            .windows(2)
+            .map(|ends| ends[1].checked_sub(ends[0])?.checked_sub(1))
+            .collect();
+        match lengths {
+            Some(lengths) if lengths.len() == count as usize => Ok(lengths),
+            _ => (0..count).map(|oid| self.protein_length(oid)).collect(),
+        }
+    }
+
     fn protein_seq_bounds(&self, oid: u32) -> Result<(u64, u64), SeqDbError> {
         self.check_range(oid, oid.saturating_add(1))?;
         self.index.sequence_range(oid)

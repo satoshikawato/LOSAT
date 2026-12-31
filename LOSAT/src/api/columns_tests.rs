@@ -348,9 +348,12 @@ fn a_tab_in_an_id_or_a_title_moves_no_value() {
 /// that of a search without columns, and the columns beside `btop` keep their values.
 #[test]
 fn a_tab_among_the_letters_moves_no_value() {
-    let letters: Vec<u8> = (0..6u64)
-        .flat_map(|at| (0..50u64).map(move |n| (n * n * 7 + at * n * 13 + at) % 251))
-        .map(|n| b"ACGT"[(n % 4) as usize])
+    let mut state = 1u32;
+    let letters: Vec<u8> = (0..300)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            b"ACGT"[(state >> 24) as usize % 4]
+        })
         .collect();
     let mut tabbed = letters.clone();
     tabbed[150] = b'\t';

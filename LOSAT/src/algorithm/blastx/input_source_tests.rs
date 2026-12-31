@@ -26,7 +26,6 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
         hold_skipped: false,
         batch_size: usize::MAX,
         count: None,
-        blank_batch: true,
     });
     while !source.end() {
         match source.next_sequence_upper(lowercase, &mut |_| Ok(())) {
@@ -124,7 +123,6 @@ fn the_run_waits_before_each_read_of_the_input() {
             hold_skipped: false,
             batch_size: 1,
             count: None,
-            blank_batch: true,
         },
         &mut |records| {
             let titles = records.iter().map(|record| record.title.clone());
@@ -136,7 +134,6 @@ fn the_run_waits_before_each_read_of_the_input() {
             events.borrow_mut().push(b"wait".to_vec());
             Ok(true)
         },
-        ReadError::into_app_error,
     )
     .unwrap();
     let expected: Vec<&[u8]> = vec![b"wait", b"a", b"wait", b"b", b"wait", b"c"];
@@ -165,7 +162,6 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 hold_skipped: false,
                 batch_size: 0,
                 count: None,
-                blank_batch: true,
             },
             &mut |records| {
                 events.borrow_mut().push(format!("batch {}", records.len()));
@@ -176,7 +172,6 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 events.borrow_mut().push("wait".to_string());
                 Ok(readable)
             },
-            ReadError::into_app_error,
         )
         .unwrap();
         events.into_inner()
@@ -212,7 +207,6 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 hold_skipped: false,
                 batch_size: 1,
                 count: None,
-                blank_batch: true,
             },
             &mut |records| {
                 batches.push(
@@ -228,7 +222,6 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 waits += 1;
                 Ok(waits != fail_at)
             },
-            ReadError::into_app_error,
         )
         .unwrap();
         (waits, batches)
@@ -284,7 +277,6 @@ fn batches_of(
             hold_skipped: false,
             batch_size,
             count: None,
-            blank_batch: true,
         },
         &mut |records| {
             batches.push(records.to_vec());
@@ -292,7 +284,6 @@ fn batches_of(
         },
         &mut |_| Ok(()),
         &mut no_wait,
-        ReadError::into_app_error,
     )
     .unwrap();
     batches
@@ -380,25 +371,12 @@ fn a_last_batch_of_skipped_records_is_delivered_empty() {
 }
 
 // Blank lines alone, an input without a record, are one batch without a query; an input without
-// a line gives no batch; ABI v1's read gives none for either.
+// a line gives no batch.
 #[test]
 fn an_input_of_no_record_gives_one_empty_batch_or_none() {
     assert_eq!(batches_of(b"\n\n", None, 10, false).len(), 1);
     assert!(batches_of(b"\n\n", None, 10, false)[0].is_empty());
     assert!(batches_of(b"", None, 10, false).is_empty());
-    let mut web = Vec::new();
-    read_web_queries(
-        b"\n\n",
-        false,
-        10,
-        &mut |records| {
-            web.push(records.len());
-            Ok(())
-        },
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    assert!(web.is_empty());
 }
 
 // The read delivers each batch and drops it: it holds one reader batch, not the file. Under
@@ -426,7 +404,6 @@ fn a_read_frees_each_batch_once_delivered() {
             hold_skipped: false,
             batch_size: 1,
             count: None,
-            blank_batch: true,
         },
         &mut |records| {
             held_before.push(ids.iter().filter(|id| id.upgrade().is_some()).count());
@@ -442,7 +419,6 @@ fn a_read_frees_each_batch_once_delivered() {
         },
         &mut |_| Ok(()),
         &mut no_wait,
-        ReadError::into_app_error,
     )
     .unwrap();
     assert_eq!(held_before, vec![0, 0, 0]);

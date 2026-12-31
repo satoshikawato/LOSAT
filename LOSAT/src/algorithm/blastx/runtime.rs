@@ -336,7 +336,7 @@ thread_local! {
 }
 
 // No NCBI counterpart: reads the flag above; it does not change any value NCBI computes.
-/// True inside `x_search_internal_serial`.
+/// True inside `x_search_unit_serial`.
 pub(crate) fn x_inner_serial() -> bool {
     X_INNER_SERIAL.with(std::cell::Cell::get)
 }
@@ -364,19 +364,10 @@ impl Drop for XInnerSerial {
 // NCBI runs the single-threaded search (CPrelimSearchRunner) when IsMultiThreaded() is false. This
 // is search_internal run on one thread, whatever thread that is, so that several batches can run
 // side by side.
-/// `search_internal` as the one-thread search, whatever thread it is called on. The caller runs
-/// several of these side by side; each takes the serial path of every stage (the Web's, `web.rs`).
-#[cfg(all(feature = "parallel", any(losat_web_abi_v1, test)))]
-pub(crate) fn x_search_internal_serial<'a>(
-    records: &[FastaRecord],
-    subjects: impl Into<Subjects<'a>>,
-    options: &ResolvedOptions,
-) -> Result<Vec<BatchResults>> {
-    x_search_unit_serial(records, subjects, options, None, None)
-}
-
-/// `x_search_internal_serial` for one unit of a reader batch of several, prepared in phase 1
-/// (`reader_batch.rs`); `None`: `records` are the reader batch (or the whole batch is one unit).
+/// `search_internal` as the one-thread search, whatever thread it is called on: the caller runs
+/// several of these side by side, and each takes the serial path of every stage. For one unit of a
+/// reader batch of several, `prep` is what phase 1 prepared (`reader_batch.rs`); `None`: `records`
+/// are the reader batch (or the whole batch is one unit).
 /// `scan_end` as in `x_search_unit_in_pool`. Its callers are the several-batches-at-a-time paths,
 /// which need a pool (`parallel`).
 #[cfg(feature = "parallel")]

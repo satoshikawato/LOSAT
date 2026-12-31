@@ -577,7 +577,6 @@ fn reader_batches(
         hold_skipped: false,
         batch_size,
         count,
-        blank_batch: true,
     });
     for record in query_records {
         let query = from_shared_ref(record, lowercase)?;

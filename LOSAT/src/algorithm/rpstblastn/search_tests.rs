@@ -527,9 +527,18 @@ fn window_errors(
     database: &BlastxDatabase,
     batches: &[&[FastaRecord]],
 ) -> Vec<Option<std::result::Result<(), String>>> {
+    next_window_errors(search, database, batches, &mut RpsVolumeSetup::new(PROGRAM))
+}
+
+/// `window_errors` of a window of a run whose windows before have left `setup`.
+fn next_window_errors(
+    search: &TranslatedRpsSearch,
+    database: &BlastxDatabase,
+    batches: &[&[FastaRecord]],
+    setup: &mut RpsVolumeSetup,
+) -> Vec<Option<std::result::Result<(), String>>> {
     let options = options(&[]);
     let volumes = RpsVolumeSet::of(database.x_seqdb());
-    let mut setup = RpsVolumeSetup::new(PROGRAM);
     let units = RpsUnits::of(database.x_seqdb(), database.statistics(), 0, 0, PROGRAM).unwrap();
     search
         .search_window(
@@ -538,7 +547,7 @@ fn window_errors(
             database,
             &volumes,
             &units,
-            &mut setup,
+            setup,
             &crate::utils::threading::SearchPool::x_serial(),
             &RpsWorkers::new(1),
         )
@@ -1027,4 +1036,38 @@ fn only_the_first_footer_shows_the_redos_k() {
         footer_gapped_k(&[None, None], &karlin_k, 0.041, true),
         [0.041; 2]
     );
+}
+
+// A window opens each volume's files anew: a file that changed since the window before is read
+// and checked again (`RpsVolumeSetup::open`; `reopen` would search on with what is kept).
+#[test]
+fn a_file_changed_between_two_windows_of_a_run_is_checked_again() {
+    let (dir, database) = rps_database("rps_mini", &[], "win");
+    let search = TranslatedRpsSearch {
+        search: RpsSearch::default(),
+        ungapped: false,
+        several_volumes: false,
+        costs: None,
+        strategy_db_length: None,
+        units: None,
+        strategy: false,
+    };
+    let hit = [hit_record()];
+    let mut setup = RpsVolumeSetup::new(PROGRAM);
+    for _ in 0..2 {
+        let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
+        assert!(matches!(outcome[0], Some(Ok(()))), "{outcome:?}");
+    }
+    let aux = dir.join("rps_mini.aux");
+    let text = std::fs::read_to_string(&aux).unwrap();
+    let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
+    // The set-up reads a file again where its times differ.
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    std::fs::write(&aux, format!("BLOSUM45\n14\n2\n{values}")).unwrap();
+    let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
+    assert!(
+        matches!(&outcome[0], Some(Err(error)) if error.contains("whose volumes differ in the matrix")),
+        "{outcome:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

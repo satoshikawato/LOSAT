@@ -1978,11 +1978,11 @@ impl<'a> BatchScopes<'a> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:349-371
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:73-83
 /// An RPSTBLASTN run's search for its opened `database`, given to the options of each of its
-/// formats (`args::RpsTblastnSearch::for_database`, once per run), whose refusals of the
-/// database's files come before the first byte of the reports; and what each batch's RPS set-up
-/// writes into the options handle, which the requests of the archive and of the search strategy
-/// hold (`OptionsHandle::pass`): the search for the database knows its volumes' costs and its
-/// units' database length. Nothing for BLASTX.
+/// formats (`args::RpsTblastnSearch::for_database`, once per run), whose refusals of what
+/// the opening of the database's files reads come before the first byte of the reports; and what
+/// each batch's RPS set-up writes into the options handle, which the requests of the archive and of
+/// the search strategy hold (`OptionsHandle::pass`): the search for the database knows its volumes'
+/// costs and its units' database length. Nothing for BLASTX.
 pub(super) fn set_up_rps(
     formats: &mut [super::args::ResolvedOptions],
     database: Option<&BlastxDatabase>,
@@ -4467,7 +4467,7 @@ fn x_flow(
 
 /// The formatting handler's warnings of a BLASTX run with output format `outfmt`
 /// (`ReportCounts::warnings`).
-pub(crate) fn warnings_of(args: &BlastxArgs, outfmt: i32) -> Vec<u8> {
+fn warnings_of(args: &BlastxArgs, outfmt: i32) -> Vec<u8> {
     crate::blastinput::report_counts::report_counts_from(
         args.formatting.hitlist_start_count(),
         outfmt,

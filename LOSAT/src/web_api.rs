@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::slice;
 use std::sync::{Mutex, OnceLock};
@@ -11,13 +10,10 @@ mod v1_input;
 mod v1_tblastx;
 
 use crate::algorithm::blastp::args::{BlastpCompBasedStats, BlastpSegSpec};
-// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-use crate::algorithm::{blastn, blastp, blastx, tblastn, tblastx};
-use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+use crate::algorithm::{blastn, blastp, tblastn, tblastx};
 
 static LAST_RESULT: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
 static LAST_ERROR: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
-static FASTA_STORE: OnceLock<Mutex<FastaStore>> = OnceLock::new();
 
 fn last_result() -> &'static Mutex<Vec<u8>> {
     LAST_RESULT.get_or_init(|| Mutex::new(Vec::new()))
@@ -25,57 +21,6 @@ fn last_result() -> &'static Mutex<Vec<u8>> {
 
 fn last_error() -> &'static Mutex<Vec<u8>> {
     LAST_ERROR.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:606-617
-//
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-fn fasta_store() -> &'static Mutex<FastaStore> {
-    FASTA_STORE.get_or_init(|| Mutex::new(FastaStore::default()))
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-struct StoredFasta {
-    bytes: Vec<u8>,
-    label: String,
-}
-
-#[derive(Default)]
-struct FastaStore {
-    next_handle: i32,
-    entries: HashMap<i32, StoredFasta>,
-}
-
-impl FastaStore {
-    fn insert(&mut self, records: usize, label: String, bytes: Vec<u8>) -> Result<i32, String> {
-        if records == 0 {
-            return Err("FASTA store input did not contain any records".to_string());
-        }
-        if self.next_handle <= 0 {
-            self.next_handle = 1;
-        }
-        let handle = self.next_handle;
-        self.next_handle = self
-            .next_handle
-            .checked_add(1)
-            .ok_or_else(|| "FASTA store handle space exhausted".to_string())?;
-        self.entries.insert(handle, StoredFasta { label, bytes });
-        Ok(handle)
-    }
-
-    fn release(&mut self, handle: i32) -> Result<(), String> {
-        if self.entries.remove(&handle).is_some() {
-            Ok(())
-        } else {
-            Err(format!("unknown FASTA handle: {handle}"))
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-    fn clear(&mut self) {
-        self.entries.clear();
-        self.next_handle = 1;
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:260-266
@@ -109,31 +54,6 @@ unsafe fn read_str<'a>(ptr: *const u8, len: usize, name: &str) -> Result<&'a str
     // with their byte lengths; null is handled above and UTF-8 is validated below.
     let bytes = slice::from_raw_parts(ptr, len);
     std::str::from_utf8(bytes).map_err(|err| format!("{name} is not valid UTF-8: {err}"))
-}
-
-unsafe fn read_bytes<'a>(ptr: *const u8, len: usize, name: &str) -> Result<&'a [u8], String> {
-    if ptr.is_null() {
-        if len == 0 {
-            return Ok(&[]);
-        }
-        return Err(format!("{name} pointer is null"));
-    }
-    // Safety: JS passes pointers allocated in this module's linear memory along
-    // with their byte lengths; null is handled above.
-    Ok(slice::from_raw_parts(ptr, len))
-}
-
-/// The records of a stored input, which the store only counts: each run reads the stored bytes
-/// with the reader of its program and role (`run_pair_handles`). The store does not know the
-/// molecule, so it reads with protein flags, which take every nucleotide letter.
-fn count_stored_records(bytes: &[u8]) -> Result<usize, String> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-651
-    read_all(
-        &mut FastaInputSource::from_bytes(bytes, ReaderConfig::subject("BLASTP", true, false)),
-        &mut |_| Ok(()),
-    )
-    .map(|records| records.len())
-    .map_err(|err| format!("failed to parse stored FASTA: {err}"))
 }
 
 fn parse_extra_args(raw: &str) -> Vec<&str> {
@@ -773,14 +693,6 @@ fn run_pair(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-651
     match program {
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-        "blastx" => blastx::web::run_pair(
-            blastx::web::parse_args(&extra).map_err(engine_error)?,
-            query_fasta.as_bytes(),
-            subject_fasta.as_bytes(),
-            "subject",
-        )
-        .map_err(engine_error),
         "blastp" => {
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastp_args.cpp:71-115
             v1_blastp::run_web_pair(
@@ -824,103 +736,8 @@ fn run_pair(
             tblastn::web::parse_args(&extra).map_err(engine_error)?,
             query_fasta.as_bytes(),
             subject_fasta.as_bytes(),
-            "query",
-            "subject",
         )
         .map_err(engine_error),
-        other => Err(format!("unsupported LOSAT program: {other}")),
-    }
-}
-
-fn run_pair_handles(
-    program: &str,
-    query_handle: i32,
-    subject_handle: i32,
-    outfmt: &str,
-    extra_args: &str,
-) -> Result<Vec<u8>, String> {
-    let mut extra = parse_extra_args(extra_args);
-    let outfmt = web_outfmt_or_default(outfmt);
-    extra.push("-outfmt");
-    extra.push(outfmt);
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:606-617
-    //
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-    match program {
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-        "blastx" => {
-            let store = fasta_store()
-                .lock()
-                .map_err(|_| "FASTA store mutex poisoned".to_string())?;
-            let query = store
-                .entries
-                .get(&query_handle)
-                .ok_or_else(|| format!("unknown query FASTA handle: {query_handle}"))?;
-            let subject = store
-                .entries
-                .get(&subject_handle)
-                .ok_or_else(|| format!("unknown subject FASTA handle: {subject_handle}"))?;
-            blastx::web::run_pair(
-                blastx::web::parse_args(&extra).map_err(engine_error)?,
-                &query.bytes,
-                &subject.bytes,
-                &subject.label,
-            )
-            .map_err(engine_error)
-        }
-        "blastp" => {
-            let store = fasta_store()
-                .lock()
-                .map_err(|_| "FASTA store mutex poisoned".to_string())?;
-            let query = store
-                .entries
-                .get(&query_handle)
-                .ok_or_else(|| format!("unknown query FASTA handle: {query_handle}"))?;
-            let subject = store
-                .entries
-                .get(&subject_handle)
-                .ok_or_else(|| format!("unknown subject FASTA handle: {subject_handle}"))?;
-            v1_blastp::run_web_pair_bytes(
-                parse_blastp_args(
-                    &extra,
-                    std::path::PathBuf::new(),
-                    std::path::PathBuf::new(),
-                    std::path::PathBuf::new(),
-                )?,
-                &query.bytes,
-                &subject.bytes,
-                &query.label,
-                &subject.label,
-            )
-            .map_err(engine_error)
-        }
-        // The stored bytes, read by the CLI's reader of each role (`tblastn::web`); the labels
-        // are the names the report shows for the inputs.
-        "tblastn" => {
-            let store = fasta_store()
-                .lock()
-                .map_err(|_| "FASTA store mutex poisoned".to_string())?;
-            let query = store
-                .entries
-                .get(&query_handle)
-                .ok_or_else(|| format!("unknown query FASTA handle: {query_handle}"))?;
-            let subject = store
-                .entries
-                .get(&subject_handle)
-                .ok_or_else(|| format!("unknown subject FASTA handle: {subject_handle}"))?;
-            tblastn::web::run_pair(
-                tblastn::web::parse_args(&extra).map_err(engine_error)?,
-                &query.bytes,
-                &subject.bytes,
-                &query.label,
-                &subject.label,
-            )
-            .map_err(engine_error)
-        }
-        "blastn" | "tblastx" => Err(format!(
-            "FASTA handle API is not yet ported for {program}; use losat_web_run_pair"
-        )),
         other => Err(format!("unsupported LOSAT program: {other}")),
     }
 }
@@ -941,68 +758,6 @@ pub unsafe extern "C" fn losat_web_dealloc(ptr: *mut u8, len: usize) {
     // Safety: `ptr` must come from `losat_web_alloc(len)`, which creates a Vec
     // with capacity `len` and transfers ownership to the caller.
     drop(Vec::from_raw_parts(ptr, 0, len));
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn losat_web_store_fasta(
-    fasta_ptr: *const u8,
-    fasta_len: usize,
-    label_ptr: *const u8,
-    label_len: usize,
-) -> i32 {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-651
-    let fasta_bytes = match read_bytes(fasta_ptr, fasta_len, "FASTA") {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-    let label = match read_str(label_ptr, label_len, "FASTA label") {
-        Ok(value) => value.to_string(),
-        Err(err) => return set_error(err),
-    };
-    let records = match count_stored_records(fasta_bytes) {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-    match fasta_store()
-        .lock()
-        .map_err(|_| "FASTA store mutex poisoned".to_string())
-        .and_then(|mut store| store.insert(records, label, fasta_bytes.to_vec()))
-    {
-        Ok(handle) => {
-            last_error().lock().expect("error mutex poisoned").clear();
-            handle
-        }
-        Err(err) => set_error(err),
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn losat_web_release_fasta(handle: i32) -> i32 {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-    match fasta_store()
-        .lock()
-        .map_err(|_| "FASTA store mutex poisoned".to_string())
-        .and_then(|mut store| store.release(handle))
-    {
-        Ok(()) => {
-            last_error().lock().expect("error mutex poisoned").clear();
-            0
-        }
-        Err(err) => set_error(err),
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn losat_web_clear_fasta_store() -> i32 {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-    match fasta_store().lock() {
-        Ok(mut store) => {
-            store.clear();
-            last_error().lock().expect("error mutex poisoned").clear();
-            0
-        }
-        Err(_) => set_error("FASTA store mutex poisoned"),
-    }
 }
 
 #[no_mangle]
@@ -1049,39 +804,6 @@ pub unsafe extern "C" fn losat_web_run_pair(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn losat_web_run_pair_handles(
-    program_ptr: *const u8,
-    program_len: usize,
-    query_handle: i32,
-    subject_handle: i32,
-    outfmt_ptr: *const u8,
-    outfmt_len: usize,
-    extra_args_ptr: *const u8,
-    extra_args_len: usize,
-) -> i32 {
-    let program = match read_str(program_ptr, program_len, "program") {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-    let outfmt = match read_str(outfmt_ptr, outfmt_len, "outfmt") {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-    let extra_args = match read_str(extra_args_ptr, extra_args_len, "extra args") {
-        Ok(value) => value,
-        Err(err) => return set_error(err),
-    };
-
-    match run_pair_handles(program, query_handle, subject_handle, outfmt, extra_args) {
-        Ok(output) => {
-            set_result(output);
-            0
-        }
-        Err(err) => set_error(err),
-    }
-}
-
-#[no_mangle]
 pub extern "C" fn losat_web_result_ptr() -> *const u8 {
     last_result()
         .lock()
@@ -1108,11 +830,6 @@ pub extern "C" fn losat_web_error_len() -> usize {
 pub extern "C" fn losat_web_clear() {
     last_result().lock().expect("result mutex poisoned").clear();
     last_error().lock().expect("error mutex poisoned").clear();
-}
-
-#[no_mangle]
-pub extern "C" fn losat_web_has_direct_api() -> i32 {
-    1
 }
 
 #[cfg(test)]

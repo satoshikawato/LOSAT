@@ -2208,7 +2208,7 @@ pub(super) fn records(
 /// are grouped by hit list size and by the cut of the hit lists (`search_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
 /// with other formats, may search twice, and so does rpsblast for a call that mixes the formats
-/// whose search counts the identities again (0 to 7 without a field list, 5, 13 to 16, 18) with
+/// whose search counts the identities again (0 to 7 without a field list, 13 to 16, 18) with
 /// the others (field lists, 8 to 12, 20). The HSP records, the statistics and the
 /// search messages are those of the first search (that of the first format above 4 where
 /// `-num_descriptions` or `-num_alignments` is given and the call has one, else the first requested

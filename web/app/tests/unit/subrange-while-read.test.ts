@@ -1,0 +1,150 @@
+// The subrange fields while the inputs are read: what "Load settings" and "Edit Search" put into them, and what the user types
+// meanwhile. A search that is started takes what the fields show at the press.
+import { describe, expect, it } from 'vitest';
+import type { DatasetRecord } from '../../src/domain/dataset';
+import type { RegionText } from '../../src/domain/region';
+import RegionPicker from '../../src/ui/RegionPicker.vue';
+import { settingsForm, type SettingsForm } from './support/settings-form';
+import { renderHtml } from './support/ssr';
+import { until } from './support/wait';
+
+const record = (id: string, letters = 400) => `>${id}\n${'ACGT'.repeat(letters / 4)}\n`;
+const fasta = (name: string, text: string) => new File([text], name);
+const settings = (...options: string[]) =>
+  new File([JSON.stringify({ format: 'LOSAT Web search settings', schema: 1, program: 'blastn', threads: 'auto', options })], 's.json');
+
+/** BLASTN with a query and a subject of 400 letters that are read, and a hold on the readings that follow. */
+async function openForm() {
+  const form = settingsForm({ validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }) });
+  form.draft.setPaste('query', record('q1'));
+  form.draft.setPaste('subject', record('s1'));
+  await form.draft.idle();
+  const gates: Array<{ readonly role: string; readonly open: () => void }> = [];
+  const index = form.data.indexSource.bind(form.data);
+  let held = false;
+  form.data.indexSource = async (...call) => {
+    if (held) await new Promise<void>((open) => gates.push({ role: call[1].role, open }));
+    return index(...call);
+  };
+  return {
+    form,
+    gates,
+    hold: () => (held = true),
+    /** Lets the held readings go: those of `role`, or all, and holds none any more. */
+    release: (role?: string) => {
+      if (role === undefined) held = false;
+      for (const gate of [...gates]) {
+        if (role !== undefined && gate.role !== role) continue;
+        gates.splice(gates.indexOf(gate), 1);
+        gate.open();
+      }
+    },
+  };
+}
+const shown = ({ draft }: SettingsForm) => draft.region('query');
+const type = ({ draft }: SettingsForm, change: Partial<RegionText>) => draft.setRegion('query', { start: '', stop: '', ...draft.region('query'), ...change });
+const searchedWith = async (form: SettingsForm) => (await form.search())[0]!.argv.join(' ');
+
+describe('the subrange fields while settings come into the form', () => {
+  it.each([
+    ['without a subrange', [], undefined],
+    ['with one', ['-query_loc', '20-40'], { start: '20', stop: '40' }],
+  ] as const)('"Load settings" of a file %s shows it at once, and keeps what is typed until the inputs are read', async (_name, options, first) => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setRegion('query', { start: '2', stop: '8' });
+    hold();
+    const load = form.files.load(settings('-parse_deflines', '-subject_loc', '5-390', ...options));
+    await until(() => gates.length === 2);
+    expect([shown(form), form.draft.region('subject')]).toEqual([first, { start: '5', stop: '390' }]);
+    type(form, { start: '10' });
+    type(form, { stop: '300' });
+    const search = searchedWith(form);
+    release();
+    await load;
+    const argv = await search;
+    expect(argv).toContain('-query_loc 10-300');
+    expect(argv).toContain('-subject_loc 5-390');
+    expect(shown(form)).toEqual({ start: '10', stop: '300' });
+  });
+
+  it('puts the subrange of a run on its input as soon as that is read, while the other still is', async () => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setRegion('query', { start: '20', stop: '40' });
+    const [run] = await form.search();
+    form.draft.setPaste('query', '');
+    form.draft.setPaste('subject', '');
+    await form.draft.idle();
+    hold();
+    const edit = form.files.edit(run!);
+    await until(() => gates.length === 2);
+    release('query');
+    await until(() => form.sources('query')[0]!.status === 'ready');
+    expect(shown(form)).toEqual({ start: '20', stop: '40' });
+    type(form, { stop: '50' });
+    release();
+    expect(await edit).toBe(true);
+    expect(shown(form)).toEqual({ start: '20', stop: '50' });
+  });
+
+  it('refuses a search that was started on a subrange that the record turns out to be too short for', async () => {
+    const { form, gates, hold, release } = await openForm();
+    hold();
+    const load = form.files.load(settings('-parse_deflines', '-query_loc', '20-900'));
+    await until(() => gates.length === 2);
+    const pressed = form.draft.submit();
+    release();
+    await load;
+    expect(await pressed).toEqual({ ok: false, message: 'Query region: The stop must be between 1 and 400, the length of the record.' });
+    expect(shown(form)).toEqual({ start: '20', stop: '900' });
+  });
+});
+
+describe('the subrange fields while a second file is read', () => {
+  it('go at once when it is read for the first time, as its number of records is not known', async () => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.setRegion('query', { start: '10', stop: '300' });
+    hold();
+    form.draft.addFiles('query', [fasta('b.fa', record('b1', 40))]);
+    expect([form.draft.regionRecord('query'), form.draft.notInSettings()]).toEqual([undefined, []]);
+    await until(() => gates.length === 1);
+    const search = searchedWith(form);
+    release();
+    expect(await search).not.toContain('-query_loc');
+    form.draft.removeSource('query', form.sources('query')[1]!.key);
+    expect(shown(form)).toEqual({ start: '10', stop: '300' });
+  });
+
+  it('stay away when it is known to have several records, and is read again', async () => {
+    const { form, gates, hold, release } = await openForm();
+    form.draft.addFiles('query', [fasta('b.fa', record('b1', 40) + record('b2', 40))]);
+    await form.draft.idle();
+    // Only the pasted record is left while the file's are left out.
+    const { key } = form.sources('query')[1]!;
+    form.draft.setIncluded('query', key, [0, 1], false);
+    expect(form.draft.regionRecord('query')?.id).toBe('q1');
+    form.draft.setIncluded('query', key, [0, 1], true);
+    await form.draft.idle();
+    hold();
+    form.draft.setExtra('-parse_deflines');
+    await until(() => gates.length === 3);
+    expect(form.draft.regionRecord('query')).toBeUndefined();
+    release();
+    await form.draft.idle();
+  });
+});
+
+it('refuses no subrange by the length of an earlier reading', async () => {
+  const html = (reading: boolean) =>
+    renderHtml(RegionPicker, {
+      draft: {},
+      role: 'query',
+      title: 'Query subrange',
+      record: { id: 'p1', length: 84 } as DatasetRecord,
+      reading,
+      region: { start: '1', stop: '120' },
+      unit: 'aa',
+    });
+  expect(await html(false)).toContain('The stop must be between 1 and 84');
+  expect(await html(false)).toContain('aria-invalid="true"');
+  expect(await html(true)).not.toMatch(/must be between|aria-invalid="true"/);
+});

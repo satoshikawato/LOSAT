@@ -2935,8 +2935,8 @@ describe('ResultsBrowser: the rows of the CSV file of the Descriptions', () => {
     const { results, madeAsked } = setup({ made: new NotMadeError('blast_formatter refused') });
     await results.open('r1');
     // The first request has the answer from the tool, the second from the page.
-    for (const _ of [1, 2]) {
-      const [row] = await read(results.descriptions([2]));
+    for (const source of [results.descriptions([2]), results.descriptions([2])]) {
+      const [row] = await read(source);
       expect(row).toMatchObject({ missing: 'The description and alignments of this subject are not shown: blast_formatter refused.' });
       expect(subjectOf(results, 2).noHeading).toBe('missing' in row! ? row.missing : undefined);
     }

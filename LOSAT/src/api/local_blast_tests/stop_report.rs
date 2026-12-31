@@ -146,7 +146,7 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
 }
 
 /// The walk of the loads of a call whose formats end apart where a load throws, which the programs
-/// that answer such formats in one search take (`HitLoads::unordered`).
+/// that answer such formats in one walk take (`HitLoads::unordered`).
 const UNORDERED: &[&str] = &["unordered subjects"];
 
 /// Each program, `-db` and `-subject`, at 1 and 4 threads. In a child with a taxonomy database on the

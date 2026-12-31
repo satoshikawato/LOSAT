@@ -78,9 +78,9 @@ export const ENGINE_CHECK_TIMEOUT = 60_000;
  * the others wait for that one. The one wait for a tool tab's check in the e2e tests (`ENGINE_CHECK_TIMEOUT`, which the
  * wait adds to the test's time limit; tests/unit/e2e-waits.test.ts holds the specs to it). A check asked within the last 150 ms (the draft's debounce) has
  * not started yet: until it does, the state is the answer to the words before (`idle` before the tab's first check),
- * which `answered` accepts.
+ * which `answered` accepts. `checking`: until the engine has the check, which a file that does not answer keeps there.
  */
-export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnswer | 'answered' = 'answered'): Promise<void> {
+export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnswer | 'answered' | 'checking' = 'answered'): Promise<void> {
   const check = page.getByTestId(`${panel.slice(0, -'-panel'.length)}-argv-validation`);
   const state = answer === 'answered' ? /^(idle|ok|invalid|unavailable)$/ : answer;
   await withStepTime(ENGINE_CHECK_TIMEOUT, () => expect(check).toHaveAttribute('data-state', state, { timeout: ENGINE_CHECK_TIMEOUT }));

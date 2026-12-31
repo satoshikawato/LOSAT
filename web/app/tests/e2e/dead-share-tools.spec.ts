@@ -136,13 +136,12 @@ for (const { tab, prefix, fill, remove } of CHECKED) {
     await waitStatus(page, 1, 'completed');
     // Chosen once more by a change of the form, and removed with no press.
     await openToolTab(page, tab);
-    const check = page.getByTestId(`${prefix}-argv-validation`);
     if ((await page.getByTestId(`${prefix}-options-toggle`).getAttribute('aria-expanded')) !== 'true') await page.getByTestId(`${prefix}-options-toggle`).click();
     const extra = page.getByTestId(`${prefix}-param-extra`);
     await extra.fill(`${await extra.inputValue()} `);
-    await expect(check).toHaveAttribute('data-state', 'checking');
+    await checked(page, `${prefix}-panel`, 'checking');
     await page.getByTestId(remove).click();
-    await expect(check).not.toHaveAttribute('data-state', 'checking');
+    await checked(page, `${prefix}-panel`, 'answered');
     await page.getByTestId('tab-search').click();
     await submit(page);
     await waitStatus(page, 2, 'completed');

@@ -680,7 +680,7 @@ input[type='radio'] {
 }
 
 .option-lead {
-  white-space: nowrap;
+  white-space: pre;
 }
 
 /* Search screen */
@@ -2032,8 +2032,31 @@ pre.output {
 
 /* A new run scrolls to this heading (ResultsPanel.vue, showHeading). It stops below the window's edge, within the heading's own
    margin: Chromium and WebKit round the scroll to a whole pixel, which cut a heading at a part of a pixel at the edge itself. */
-.results > h2 {
+.results-head > h2 {
+  margin: 0;
   scroll-margin-top: 8px;
+}
+
+/* "Results" with "Save session" and "Open session…" at the end of its line; under it what they say (SessionFileActions). */
+.results-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 12px 0 8px;
+}
+
+.session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-left: auto;
+}
+
+.session-progress,
+.results-head > .settings-message {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 /* The results' groups: the header block, Filter Results, the sections of Hits and the other views. */
@@ -2637,7 +2660,7 @@ label.inline {
 
 /* W4b: the Alignments, after NCBI's block of a subject and its Ranges. The view keeps the Range in
    view in place itself as sections are read and Ranges added (keep-in-place.ts, keepRangesInPlace),
-   the same in every browser: the browsers' own scroll anchoring (not in WebKit) is left out for the
+   the same in every browser: the browsers' own scroll anchoring (WebKit's since 27) is left out for the
    blocks. */
 .alignments {
   overflow-anchor: none;
@@ -2802,6 +2825,11 @@ pre.range-text > .output-chunk {
 .details-list dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* A name, a command or a value as it is typed (CommandText, Run details): two spaces in a row are two, a tab is a tab. */
+.as-typed {
+  white-space: pre-wrap;
 }
 
 .command-line {

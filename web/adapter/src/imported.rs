@@ -3,11 +3,11 @@
 //!
 //! The engine's import (`losat::web_adapter::import_strategy`) renders every query and subject
 //! of the strategy as FASTA text. LOSAT Web reads the arguments of an argv again at each of its
-//! entries (`start`, `validate`, `register_inputs`, `run`) and in several places of each, so that
+//! entries (`start`, `validate`, `register_inputs`, `strategy`, `run`) and in several places of each, so that
 //! an import for each reading was a full render of the strategy's sequences each time. The import
 //! of a run is held here instead, where the run's state is: the arguments that it made, and the
-//! texts, which only `register_inputs` reads and which it takes (`Supplied::take`) so that the
-//! adapter holds them no longer than the reading of the records.
+//! texts, which `register_inputs` reads and `losat_web2_strategy` sends (`emit_inputs`), and which
+//! each takes (`Supplied::take`) so that the adapter holds them no longer than that call.
 //!
 //! The import is a function of the argv's arguments and the strategy file's bytes: an entry is
 //! the import of one argv and one registered file (or of a name that no file is registered under),
@@ -20,9 +20,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use losat::web_adapter::Commands;
+use losat::web_adapter::{Commands, RecordInterval};
 
-use crate::run::Program;
+use crate::emit::{emit, CHUNK, STREAM_RESPONSE, STREAM_STRATEGY_INPUTS};
+use crate::run::{database_of, Program};
+use crate::store::{ROLE_QUERY, ROLE_SUBJECT};
 
 /// The queries and the subjects (FASTA bytes) that the strategy carries and the argv does not
 /// override with its own `-query` or `-subject`: empty for an input that the strategy does not
@@ -60,7 +62,7 @@ struct Imported {
     program: Program,
     /// The arguments of the import, without the sequence texts, or the import's failure.
     command: Result<Commands, Failure>,
-    /// The texts of the import, until `register_inputs` takes them.
+    /// The texts of the import, until a call takes them (`Supplied::take`).
     texts: RefCell<Option<Texts>>,
 }
 
@@ -153,6 +155,12 @@ pub fn end_run() {
     drop(dropped);
 }
 
+/// Whether this thread holds an import.
+#[cfg(test)]
+pub fn holds() -> bool {
+    HELD.with(|held| held.borrow().is_some())
+}
+
 /// What the argv's import supplies to its run: the arguments and the program of the import, and
 /// the strategy's inputs.
 pub struct Supplied {
@@ -191,8 +199,8 @@ impl Supplied {
     }
 
     /// The texts of the strategy's queries and subjects, for the reading of the run's inputs
-    /// (`register_inputs`): taken from the import, which then holds none. A second reading of
-    /// the same import makes them again.
+    /// (`register_inputs`) or for the host (`emit_inputs`): taken from the import, which then holds
+    /// none. A second reading of the same import makes them again.
     pub fn take(&self) -> Result<Texts, String> {
         if let Some(texts) = self.imported.texts.borrow_mut().take() {
             return Ok(texts);
@@ -209,5 +217,85 @@ impl Supplied {
         import_once(self.imported.unapplied.clone(), Some(&file))
             .map(|(_, texts)| texts)
             .map_err(|failure| failure_text(&failure))
+    }
+
+    /// The database that the strategy names and the argv does not override.
+    fn database(&self) -> Option<String> {
+        if database_of(&self.imported.unapplied).is_some() {
+            return None;
+        }
+        let command = self.imported.command.as_ref().ok()?;
+        database_of(command).map(|name| name.to_string_lossy().into_owned())
+    }
+
+    /// The range that the strategy's queries are searched in, as `-query_loc` counts it (from 1,
+    /// closed; no end: each record's last letter). `None` where the strategy has none, and where
+    /// the argv gives `-query` or `-query_loc`: the import then takes none from the strategy.
+    fn query_range(&self) -> Option<(usize, Option<usize>)> {
+        let range = losat::web_adapter::import_query_range(self.imported.command.as_ref().ok()?)?;
+        // The engine's reading of a bound that the strategy lacks, on a record without an end.
+        match losat::web_adapter::record_interval(&range, usize::MAX) {
+            RecordInterval::Letters { from, to } => {
+                Some((from + 1, (to < usize::MAX - 1).then(|| to + 1)))
+            }
+            RecordInterval::Empty | RecordInterval::PastEnd => None,
+        }
+    }
+}
+
+/// The strategy file that `words` import, as `losat_web2_strategy` gives it: the *strategy* JSON on
+/// stream 2, then the sequences that a run of `words` would read from the file, on stream 17 (the
+/// texts that `register_inputs` reads in place of the host's bytes, `Supplied::take`). Nothing of
+/// the import is held after the call. Its error is the import's, the one that `validate` gives, or
+/// says that the argv reaches no import (`run::strategy_import`).
+pub fn emit_inputs(words: &[&str]) -> Result<(), String> {
+    let result = send_inputs(words);
+    end_run();
+    result
+}
+
+fn send_inputs(words: &[&str]) -> Result<(), String> {
+    let supplied = crate::run::strategy_import(words)?;
+    let database = supplied.database();
+    let range = supplied.query_range();
+    let Texts { queries, subjects } = supplied.take()?;
+    let mut response = format!(
+        "{{\"program\":\"{}\",\"query\":{},\"query_range\":",
+        supplied.program().name(),
+        !queries.is_empty()
+    );
+    match range {
+        Some((from, Some(to))) => response.push_str(&format!("[{from},{to}]")),
+        Some((from, None)) => response.push_str(&format!("[{from},null]")),
+        None => response.push_str("null"),
+    }
+    response.push_str(",\"subject\":");
+    response.push_str(match (&database, subjects.is_empty()) {
+        (Some(_), _) => "\"database\"",
+        (None, false) => "\"sequences\"",
+        (None, true) => "null",
+    });
+    response.push_str(",\"database\":");
+    match &database {
+        Some(name) => crate::json::string(&mut response, name),
+        None => response.push_str("null"),
+    }
+    response.push('}');
+    emit(STREAM_RESPONSE, response.as_bytes());
+    send_text(ROLE_QUERY, queries);
+    send_text(ROLE_SUBJECT, subjects);
+    Ok(())
+}
+
+/// Sends `text` on stream 17 in frames of at most `CHUNK` bytes, and drops it.
+fn send_text(role: u32, text: Vec<u8>) {
+    let head = role.to_le_bytes();
+    let most = CHUNK - head.len();
+    let mut frame = Vec::with_capacity(head.len() + text.len().min(most));
+    for part in text.chunks(most) {
+        frame.clear();
+        frame.extend_from_slice(&head);
+        frame.extend_from_slice(part);
+        emit(STREAM_STRATEGY_INPUTS, &frame);
     }
 }

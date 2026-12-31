@@ -1850,16 +1850,16 @@ fn search_database(
     args.html_links = html_links;
     let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, &mut *held)?
         .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let searched = search(
-        args,
-        query_records,
-        query_end.reading(),
-        query_range,
-        SubjectSource::Database(&database),
-        outputs,
-    );
-    held.give_back(database);
-    searched
+    held.search_opened(database, |database| {
+        search(
+            args,
+            query_records,
+            query_end.reading(),
+            query_range,
+            SubjectSource::Database(database),
+            outputs,
+        )
+    })
 }
 
 /// Each requested format as NCBI parses `-outfmt` before its option handlers run, and LOSAT's

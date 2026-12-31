@@ -1816,17 +1816,17 @@ fn search_database(
             .map_or(args.num_threads, |options| options.num_threads),
         outputs.formats.iter().map(|format| format.outfmt),
     )?;
-    let searched = search_opened_database(
-        args,
-        queries,
-        &database,
-        (&choices, resolved),
-        query_range,
-        archive,
-        outputs,
-    );
-    held.give_back(database);
-    searched
+    held.search_opened(database, |database| {
+        search_opened_database(
+            args,
+            queries,
+            database,
+            (&choices, resolved),
+            query_range,
+            archive,
+            outputs,
+        )
+    })
 }
 
 /// `search_database` from the opened database `database` on.

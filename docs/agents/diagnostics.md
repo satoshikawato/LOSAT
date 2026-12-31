@@ -1081,8 +1081,8 @@ Same values, faster computation:
   output hashes. Platform checks hash `=0` on the Linux and macOS arm64 runners (mode `nodpneon2`);
   the mode `dpneon2` was equal to the default on both arm64 runners in every run since 2026-10-15.
 - GREEDYFAST (graduated 2026-10-22; no variable, no `LOSAT_X_GREEDYSHADOW`, no `X_GREEDY_TEST_MODE`
-  hook; always on) megablast greedy alignment, one distance in three passes of 256 cells (two on x86_64 CPUs with
-  AVX2 since `LOSAT_X_GREEDYROWFUSE`), match extension 8 bases at a time, on an unpacked subject (`x_greedy_row` in
+  hook; always on) megablast greedy alignment, one distance in passes over blocks of 256 cells (three; two
+  with `LOSAT_X_GREEDYROWFUSE`), match extension 8 bases at a time, on an unpacked subject (`x_greedy_row` in
   `blastn/alignment/greedy.rs`).
   `x_greedy_row` runs every traceback call and the score-only calls the fused loop (GREEDYFUSE) declines;
   the ported distance loop stays only for lengths that do not fit the slices (no production call passes
@@ -5095,17 +5095,15 @@ Scheduling (each value computed by one thread with the original function; order 
   above take the store only where that switch does not act.
 - `LOSAT_X_GREEDYROWFUSE=1` (BLASTN megablast, the distances of the non-affine greedy alignment that `x_greedy_row` runs:
   every traceback, and the score-only calls the fused loop GREEDYFUSE declines; speed; in the strict set from the pull
-  request that added it, 2026-10-24; `=0` runs `x_greedy_row_avx2`, the three passes) runs one distance in two passes per
-  block of 256 diagonals instead of three on x86_64 CPUs with AVX2, BMI1, BMI2 and LZCNT
-  (`blastn/alignment/x_greedy_row_fuse.rs`, argument in its header). Pass 1 also keeps each diagonal's eight-byte load
+  request that added it, 2026-10-24; `=0` runs the three passes) runs one distance in two passes per
+  block of 256 diagonals instead of three, on every target since perf/spd-arm-greedy (class always; until then on x86_64
+  CPUs with AVX2, BMI1, BMI2 and LZCNT only, which have a build of their own) (`blastn/alignment/x_greedy_row_fuse.rs`, argument in its header). Pass 1 also keeps each diagonal's eight-byte load
   offsets and whether either lies outside its sequence; the eight-byte slide test, which pass 2 ran as a vector loop over
   the block whose lanes went back and forth between vector and general registers (line F s5, probe P6), runs as scalar
   code inside the pass over the diagonals, for the surviving diagonals only. The same cells, state and
-  `x_greedy_cell_slow` calls in the same order; the unit tests compare the two builds and the plain build on random single
-  distances and on whole traceback alignments. Other CPUs and targets (wasm32, aarch64, x86_64 without AVX2) run the three
-  passes (`x_greedy_row_any`) as before; their machine code is unchanged, as is that of `x_greedy_row_avx2` (only the
-  dispatcher `x_greedy_row` changed). With `LOSAT_X_STATS`, once a greedy row ran, `[X_STATS] GREEDYROWFUSE
-  kernel=fused|avx2|plain fused_rows=N` gives the build every row of the process took and the rows of the fused build
+  `x_greedy_cell_slow` calls in the same order; the unit tests compare the two forms, in the
+  plain builds and in the AVX2 ones, on random single distances and on whole traceback alignments. With `LOSAT_X_STATS`, once a greedy row ran, `[X_STATS] GREEDYROWFUSE
+  kernel=fused|avx2|plain fused_rows=N` gives the form every row of the process took (`avx2`, `plain`: the three passes) and the rows of the two passes
   (counted only with the variable). Measured 2026-10-24 on the workstation against `dev` 375afb0a (outputs and max RSS
   identical in every arm; `perf stat` counts `:u`): at one thread (node 0, one pinned core, HT sibling idle, warmed 3 s; 3
   rounds, the arm order reversed every other round; Sakai x MG1655 also 16 rounds on node 1) megablast of Sakai against

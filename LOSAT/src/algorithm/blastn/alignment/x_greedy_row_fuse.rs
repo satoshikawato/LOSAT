@@ -1,6 +1,6 @@
 //! No NCBI counterpart: one distance of the megablast greedy alignment (`x_greedy_row`) in two
-//! passes per block of the band instead of three, for x86-64 CPUs with AVX2/BMI/LZCNT
-//! (`LOSAT_X_GREEDYROWFUSE`; `=0` runs `x_greedy_row_avx2`, the three passes).
+//! passes per block of the band instead of three (`LOSAT_X_GREEDYROWFUSE`; `=0` runs the three
+//! passes, `x_greedy_row_any` or its AVX2 build).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537-553,571-614
 //!
@@ -42,9 +42,9 @@
 //!
 //! So both forms hand pass 3 the same slide length (or -1) for every surviving diagonal, and pass
 //! 3 does the same with it. A dropped diagonal (`start < 0`) never reads the slide length in
-//! either form. The unit tests below compare this function with `x_greedy_row_avx2` and with the
-//! plain build on single distances (every cell of the row, the state, the return value) and on
-//! whole traceback alignments (rows, `max_score`, edit script, seed, lengths, return value).
+//! either form. The unit tests below compare the two forms, in every build the CPU runs, on single
+//! distances (every cell of the row, the state, the return value) and on whole traceback
+//! alignments (rows, `max_score`, edit script, seed, lengths, return value).
 
 #![allow(clippy::too_many_arguments)]
 

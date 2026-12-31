@@ -231,10 +231,10 @@ fn run(f: RowFn, r: &Row) -> (bool, Vec<i32>, XGreedyRowState) {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537-553,571-614
 /// Single distances on random rows: the two passes leave the return value, every cell of
 /// the row (stale cells included) and every field of the state that the three passes
-/// (`LOSAT_X_GREEDYROWFUSE=0`) leave, in the plain builds and in those of an AVX2 CPU. The generator must reach the
-/// eight-byte test's outcomes (a slide length, a long slide, a stop at the fence byte, offsets
-/// outside a sequence), rows of several blocks, rows with fewer than eight bytes or the fence
-/// hit on entry, and fence stops.
+/// (`LOSAT_X_GREEDYROWFUSE=0`) leave, in the plain builds and in those of an AVX2 CPU. The
+/// generator must reach the eight-byte test's outcomes (a slide length, a long slide, a stop at
+/// the fence byte, offsets outside a sequence), rows of several blocks, rows with fewer than
+/// eight bytes or the fence hit on entry, and fence stops.
 #[test]
 fn x_greedy_row_fused_matches_three_passes_on_random_rows() {
     let rows: usize = std::env::var("LOSAT_FUZZ_CASES")

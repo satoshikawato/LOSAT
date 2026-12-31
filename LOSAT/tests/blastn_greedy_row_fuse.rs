@@ -4,9 +4,10 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537,571-573
 //! The switch chooses between two forms of one distance of `BLAST_GreedyAlign`: three passes (`=0`)
 //! or two (the unit tests compare them on single distances and whole alignments). x86-64 CPUs with
-//! AVX2, BMI1, BMI2 and LZCNT run either in a build for them. So the report must not depend on it, and with `LOSAT_X_STATS` the `[X_STATS] GREEDYROWFUSE kernel= fused_rows=` line says which
-//! build ran and how many distances the fused build ran. Every traceback runs the rows; the
-//! preliminary stage runs its own fused loop (GREEDYFUSE).
+//! AVX2, BMI1, BMI2 and LZCNT run either in a build for them. So the report must not depend on it,
+//! and with `LOSAT_X_STATS` the `[X_STATS] GREEDYROWFUSE kernel= fused_rows=` line says which form
+//! ran and how many distances the two passes ran. Every traceback runs the rows; the preliminary
+//! stage runs its own fused loop (GREEDYFUSE).
 //!
 //! Searches: NZ_CP006932 against itself (the frozen NCBI 2.17.0 report of
 //! `src/algorithm/blastn/blast_engine/megablast_xdrop_tests.rs`), and Sakai against MG1655

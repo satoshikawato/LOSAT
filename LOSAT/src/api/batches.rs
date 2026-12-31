@@ -861,11 +861,12 @@ impl Batches<'_> {
         };
         let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
         let mut report = io::sink();
-        let mut column_writers = match &self.columns {
-            Some(asked) => asked.columns.writers(),
-            None => Vec::new(),
-        };
-        let mut column_rows = RowRanges::new(&column_writers);
+        // The reports of the columns that the records do not hold (`with_columns`).
+        let mut column_reports = self.columns.as_ref().map(|asked| {
+            let writers = asked.columns.writers();
+            let rows = RowRanges::new(&writers);
+            (writers, rows)
+        });
         // The batch's messages are gathered, so that a later batch's repeat of the run's own
         // messages is cut before they go where the run's messages go (`RunLog::route`: tblastx's
         // `-logfile` file), on the way of a failure too.
@@ -873,14 +874,15 @@ impl Batches<'_> {
             let mut on_hits = |hits| collected.push(hits);
             let mut sink = self.log.sink(&mut diagnostics, false);
             let mut with_rows;
-            let (formats, events): (_, &mut (dyn FormatObserver + Send)) = match &self.columns {
-                Some(asked) if !column_writers.is_empty() => {
+            let columns = self.columns.as_ref().zip(column_reports.as_mut());
+            let (formats, events): (_, &mut (dyn FormatObserver + Send)) = match columns {
+                Some((asked, (writers, rows))) if !writers.is_empty() => {
                     with_rows = ColumnObserver {
                         batch: &mut observer,
                         part: |batch| batch.parts.current(),
-                        rows: &mut column_rows,
+                        rows,
                     };
-                    (asked.columns.outputs(&mut column_writers), &mut with_rows)
+                    (asked.columns.outputs(writers), &mut with_rows)
                 }
                 _ => (
                     vec![FormatOutput {
@@ -944,10 +946,8 @@ impl Batches<'_> {
             }
         };
         let mut hsps = finished.hsps;
-        if let Some(asked) = &mut self.columns {
-            let cut = asked
-                .columns
-                .cut(column_writers, column_rows, &hsps, &finished.lengths);
+        if let Some((asked, (writers, rows))) = self.columns.as_mut().zip(column_reports) {
+            let cut = asked.columns.cut(writers, rows, &hsps, &finished.lengths);
             match cut {
                 Ok(values) => asked.values = Some(values),
                 Err(fault) => {

@@ -1,7 +1,8 @@
 //! The shared vector of web ABI v1's TBLASTN (`tests/fixtures/web_v1_tblastn/cases.tsv`): its
 //! expected files are the bytes `losat tblastn` writes for each case, so `losat_web_run_pair`
-//! (`src/web_api.rs`, whose tests run on wasm32-wasip1 in the web workflow) and `tblastn::web::run_pair` (`src/algorithm/tblastn/web.rs`) are held to the
-//! command line through them. When the vector was made (2026-11-04), every case but the two
+//! (`src/web_api.rs`, whose tests run on wasm32-wasip1 in the web workflow) and
+//! `tblastn::web::run_pair` (`src/algorithm/tblastn/web.rs`) are held to the command line through
+//! them. When the vector was made (2026-11-04), every case but the two
 //! parser errors (LOSAT's own messages) was also byte-identical to NCBI BLAST+ 2.17.0 tblastn, on
 //! standard output and standard error. ABI v1 keeps those two messages (it is frozen); the command
 //! line now reads its arguments with NCBI's reader (line RG item K4i-2b), whose report the test

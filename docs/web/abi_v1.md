@@ -143,7 +143,7 @@ the label in the error message.
 
 ABI v1 was frozen as a whole (plan TD-1). The Owner's answer Q5=A of 2026-12-31 takes out the parts
 that gbdraw, the only host of ABI v1, does not call; everything else stays as it was
-([`OWNER_DECISIONS.d/99999.md`](../decisions/OWNER_DECISIONS.d/99999.md)). A module built from an
+([`OWNER_DECISIONS.d/2627.md`](../decisions/OWNER_DECISIONS.d/2627.md)). A module built from an
 older source (LOSAT v0.2.0 among them) still has them.
 
 | Removed | What it did | Now |

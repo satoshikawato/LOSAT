@@ -392,8 +392,8 @@ impl<R: Read> QueryStream<R> {
 // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:100-104
 /// The records of `source`, read one at a time and cut into reader batches (`BatchCutter`), given
 /// to `deliver`; an input without a line gives no batch. A reader error is turned into the run's
-/// error (`ReadError::into_app_error`). The run waits (`wait`) where NCBI's loop reads the input next: before the
-/// first read, and after each batch delivered while the input has not ended (the end of its
+/// error (`ReadError::into_app_error`). The run waits (`wait`) where NCBI's loop reads the input
+/// next: before the first read, and after each batch delivered while the input has not ended (the end of its
 /// stream was not seen, NCBI's `eofbit`: its next read is the first of the next batch). Once the
 /// end was seen, with the last batch's last record, NCBI's loop reads no more: its test of the
 /// end answers from the stream's state. Where the wait finds the input unreadable (`cin` bad),

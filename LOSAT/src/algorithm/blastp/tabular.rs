@@ -36,7 +36,7 @@ use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
     coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
     TabularField, TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec,
-    TabularSubject, TabularTaxonomy, TabularWriter,
+    TabularSubject, TabularTaxonomy, TabularWriter, RPS_FORMATTER_MATRIX,
 };
 use crate::report::tax_report::HolderTaxLines;
 
@@ -1461,20 +1461,18 @@ fn write_tabular_rows<const RPS: bool>(
             }
         }
     }
-    // rpsblast's options carry no matrix name (the `.aux` matrix goes to the search's options
-    // only), so NCBI's formatter has no matrix and counts the identities as the positives.
-    // deltablast's formatter, which also writes the domain sections of `-show_domain_hits`, has
+    // rpsblast's formatter has no matrix (`RPS_FORMATTER_MATRIX`). deltablast's formatter, which also writes the domain sections of `-show_domain_hits`, has
     // deltablast's `-matrix` (`formatter_app`).
     //
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:238
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3552-3556
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1017-1020
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     let table = TabularWriter::new(
         spec,
         crate::blastinput::app::Program::Blastp,
         tab.program_version,
-        (tab.formatter_app != BlastpApp::Rpsblast).then_some(tab.matrix),
+        match tab.formatter_app {
+            BlastpApp::Rpsblast => RPS_FORMATTER_MATRIX,
+            _ => Some(tab.matrix),
+        },
     );
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.

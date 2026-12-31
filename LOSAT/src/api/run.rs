@@ -179,7 +179,8 @@ pub struct HspRecord {
     /// The columns of identical letters (`nident`).
     pub num_ident: usize,
     /// The columns of a positive score (`positive`): the identities in a nucleotide search,
-    /// which has no scoring matrix.
+    /// which has no scoring matrix, and in rpsblast, whose tables have none either (the
+    /// `Positives` of its outfmt 0 are more).
     pub num_positives: usize,
     /// The columns of different letters (`mismatch`): `length - num_ident - gaps`, as NCBI
     /// computes it. Below zero where a subject's stored gap character faces a gap of the query,
@@ -2130,18 +2131,22 @@ pub(super) fn records(
             let counts = record.query_range_lengths(0);
             // rpsblast's search of a custom table, an archive or a Seq-annot keeps the identities
             // of the searched letters in its hits, which are fewer where the query is masked
-            // (`rps_counts_again`): the record counts them on the rows, as the tables do.
+            // (`rps_counts_again`): the record counts them on the rows, as the tables do, whose
+            // positives are the identities.
             let on_rows = match (program, &record.query_seq, &record.subject_seq) {
                 (Program::Rpsblast, Some(query), Some(subject)) => {
-                    Some(crate::report::tabular::row_identities(
+                    Some(crate::report::tabular::row_counts(
                         query.as_bytes(),
                         subject.as_bytes(),
                         hit.gap_info.as_deref().unwrap_or_default(),
+                        crate::report::tabular::RPS_FORMATTER_MATRIX,
                     ))
                 }
                 _ => None,
             };
-            let num_ident = on_rows.unwrap_or(hit.num_ident);
+            // BLASTN's hits have no positives: its reports show the identities.
+            let (num_ident, num_positives) =
+                on_rows.unwrap_or((hit.num_ident, record.positives.unwrap_or(hit.num_ident)));
             HspRecord {
                 index,
                 q_idx,
@@ -2176,10 +2181,9 @@ pub(super) fn records(
                 subject_length,
                 length: counts.length,
                 num_ident,
-                // BLASTN's hits have no positives: its reports show the identities.
-                num_positives: record.positives.unwrap_or(num_ident),
+                num_positives,
                 mismatch: match on_rows {
-                    Some(ident) => counts.length as i64 - (ident + counts.gaps) as i64,
+                    Some((ident, _)) => counts.length as i64 - (ident + counts.gaps) as i64,
                     None => hit.mismatch,
                 },
                 gap_open: counts.gap_opens,

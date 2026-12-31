@@ -613,6 +613,7 @@ fn the_inputs_and_options_of_other_programs_are_refused() {
         &["-bogus", "1"][..],
         &["-evalue", "x"],
         &["-matrix", "PAM30"],
+        &["-in_pssm", "x"],
     ] {
         let case = Case::new("mask.faa", databases.name("rps_mini"), options);
         let error = validate(case.program, options).unwrap_err();
@@ -633,44 +634,51 @@ fn the_inputs_and_options_of_other_programs_are_refused() {
         records.database(&case.db).phi_pattern(b"ID x\nPA A.\n"),
     ] {
         let error = run_collect(&search, inputs, &["6"]).unwrap_err();
-        assert!(error.to_string().contains(case.program.name()), "{error}");
+        assert!(matches!(error, Error::Argv(_)), "{error:?}");
+        assert!(
+            error
+                .to_string()
+                .ends_with(&format!(", not by {}", case.program.name())),
+            "{error}"
+        );
     }
-    for option in [
-        "-import_search_strategy",
-        "-export_search_strategy",
-        "-in_pssm",
-        "-db",
-    ] {
+    for option in ["-import_search_strategy", "-export_search_strategy", "-db"] {
         let error = validate(case.program, &[option, "x"]).unwrap_err();
         assert!(matches!(error, Error::Argv(_)), "{option}: {error}");
         assert!(error.to_string().contains(option), "{option}: {error}");
     }
 }
 
-/// `s_idx` is the OID in the whole database, also where an alias takes a range of its OIDs.
+/// `s_idx` is the OID in the whole database, also where an alias takes a range of its OIDs; a hit
+/// outside the range fails with the command line's refusal.
 #[test]
 fn the_subject_index_is_the_oid() {
     let databases = Databases::of(&["rps_mini3v", "fo3rps3v"]);
-    let options = &["-evalue", "10", "-dbsize", "100000"];
-    let ids = |db: &str| {
-        let case = Case::new("q40.faa", databases.name(db), options);
-        let mut ids: Vec<(usize, Vec<u8>)> = case
-            .records(&["6"])
-            .iter()
-            .map(|hsp| (hsp.s_idx, hsp.subject_id.as_bytes().to_vec()))
-            .collect();
-        ids.sort();
-        ids.dedup();
-        ids
+    let subjects = |db: &str, options: &[&str]| {
+        let mut subjects: Vec<(usize, Vec<u8>)> =
+            Case::new("q649.faa", databases.name(db), options)
+                .records(&["6"])
+                .iter()
+                .map(|hsp| (hsp.s_idx, hsp.subject_id.as_bytes().to_vec()))
+                .collect();
+        subjects.sort();
+        subjects.dedup();
+        subjects
     };
-    let (whole, range) = (ids("rps_mini3v"), ids("fo3rps3v"));
-    assert!(!range.is_empty());
-    assert!(range.len() < whole.len(), "{} {}", range.len(), whole.len());
+    let whole = subjects("rps_mini3v", &["-evalue", "10"]);
+    assert!(whole.len() > 1, "{whole:?}");
     // `FIRST_OID 3` of the alias counts from 1.
-    assert!(range.iter().all(|(oid, _)| *oid >= 2), "{range:?}");
-    for subject in &range {
-        assert!(whole.contains(subject), "{subject:?} of {whole:?}");
-    }
+    let range = subjects("fo3rps3v", &["-evalue", "1e-10"]);
+    assert_eq!(range, [(2, b"CDD:103".to_vec())]);
+    assert!(whole.contains(&range[0]), "{whole:?}");
+
+    let error = Case::new("q649.faa", databases.name("fo3rps3v"), &["-evalue", "10"])
+        .check_failure("6")
+        .to_string();
+    assert!(
+        error.contains("outside the RPS-BLAST database's alias"),
+        "{error}"
+    );
 }
 
 /// The rows of the subjects (`Inputs::subject_rows`) are those of outfmt 0's description table.

@@ -69,7 +69,7 @@ def profile_database(directory: Path) -> str:
 def test_rpsblast_searches_a_profile_database(losat, tmp_path):
     query, database = engine_file("fasta/rps/mask.faa"), profile_database(tmp_path)
     # With the lower case masked, outfmt 6 and a table of columns come from two searches.
-    formats = ["0", "6", "6 qseqid sseqid nident mismatch evalue"]
+    formats = ["0", "6", "6 qaccver saccver nident mismatch evalue"]
     outcome = pylosat.Search("rpsblast", lcase_masking=True).run(
         pylosat.Sequences.from_fasta(query), pylosat.Database(database), outfmt=formats
     )

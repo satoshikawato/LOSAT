@@ -811,14 +811,15 @@ fn a_damaged_taxonomy_database_is_reported_by_every_call() {
         }
         for file in [&b"no database"[..], &damaged] {
             std::fs::write(taxids, file).unwrap();
-            assert_opening_fails_as_alone(&search, text(&database), one);
+            let error = assert_opening_fails_as_alone(&search, text(&database), one);
+            assert!(error.contains(crate::seqdb::tax_sqlite::REFUSAL), "{error}");
         }
     }
 }
 
 /// The opening of a session of `search` and `database` fails, with what the call of `ask` alone
-/// gives for `-outfmt 0`: its error, its diagnostics and the file of `-logfile`.
-fn assert_opening_fails_as_alone(search: &Search, database: &str, ask: Ask<'_>) {
+/// gives for `-outfmt 0`: its error, its diagnostics and the file of `-logfile`. The error's text.
+fn assert_opening_fails_as_alone(search: &Search, database: &str, ask: Ask<'_>) -> String {
     let mut diagnostics = Vec::<u8>::new();
     let error = open_session(search, database, &mut diagnostics).expect_err("the opening fails");
     let files = made_files();
@@ -830,6 +831,7 @@ fn assert_opening_fails_as_alone(search: &Search, database: &str, ask: Ask<'_>) 
         "{search:?}"
     );
     assert_eq!(files, made_files(), "{search:?}: the log");
+    error.to_string()
 }
 
 /// Writes a registry file of the working directory that NCBI cannot read (a `.ncbirc` of one

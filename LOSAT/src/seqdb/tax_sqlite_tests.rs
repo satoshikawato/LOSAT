@@ -71,6 +71,60 @@ fn be16(file: &[u8], at: usize) -> usize {
     usize::from(u16::from_be_bytes([file[at], file[at + 1]]))
 }
 
+/// [`tax_tree`] made longer by pages that no tree holds and nothing reads.
+struct Longer(Vec<u8>, u64);
+
+impl Longer {
+    fn new(pages: u32, free: u32, auto_vacuum: bool) -> Self {
+        let mut tree = tax_tree();
+        tree[28..32].copy_from_slice(&pages.to_be_bytes());
+        tree[36..40].copy_from_slice(&free.to_be_bytes());
+        tree[55] = u8::from(auto_vacuum);
+        Longer(tree, u64::from(pages) * PAGE_SIZE as u64)
+    }
+}
+
+impl ReadAt for Longer {
+    fn len(&self) -> u64 {
+        self.1
+    }
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), ReadError> {
+        self.0.read_exact_at(buf, offset)
+    }
+}
+
+/// Free pages, the page of SQLite's locks (page 262,145) and pointer-map pages (2, 822, ...) are in
+/// no tree of a sound file; a page more or less is damage.
+#[test]
+fn the_pages_outside_the_trees_are_counted() {
+    let tree = tax_tree();
+    let own = (tree.len() / PAGE_SIZE) as u32;
+    let want = sorted(&TaxonomySqlite::open(&tree).unwrap(), 1);
+    // (pages, free pages, auto-vacuum)
+    for (pages, free, auto_vacuum) in [
+        (own + 3, 3, false),
+        (own + 1, 0, true),
+        (821, 820 - own, true),
+        (822, 820 - own, true),
+        (262_144, 262_144 - own, false),
+        (262_145, 262_144 - own, false),
+        (262_145, 262_144 - own - 320, true),
+    ] {
+        let name = format!("{pages} pages, {free} free, auto-vacuum {auto_vacuum}");
+        let file = Longer::new(pages, free, auto_vacuum);
+        assert_eq!(
+            sorted(&TaxonomySqlite::open(&file).unwrap(), 1),
+            want,
+            "{name}"
+        );
+        for free in [free + 1, free.wrapping_sub(1)] {
+            let file = Longer::new(pages, free, auto_vacuum);
+            let error = TaxonomySqlite::open(&file).unwrap().descendants(1);
+            assert_eq!(error.expect_err(&name).to_string(), REFUSAL, "{name}");
+        }
+    }
+}
+
 /// Every other form, and a file cut short, ends in the one error when it opens.
 // NCBI unit test (598d8ae6): c++/src/algo/blast/unit_tests/seqdb_reader/seqdb_tax4blast_unit_test.cpp:102-109 InvalidSQLiteDatabase
 #[test]
@@ -123,8 +177,21 @@ fn a_damaged_index_is_refused() {
     let child = be_uint(&tree[first_child..first_child + 4]) as usize;
     let leaf = (child - 1) * PAGE_SIZE;
     let entry = leaf + be16(&tree, leaf + 8);
+    let schema = tree.windows(INDEX_SQL.len());
+    let root_number = schema.clone().position(|w| w == INDEX_SQL.as_bytes());
+    let root_number = root_number.unwrap() - 1;
+    assert_eq!(usize::from(tree[root_number]), root);
+    let fewer = |page: usize| ((be16(&tree, page + 3) - 1) as u16).to_be_bytes();
     // (offset, bytes)
-    let cases: [(&str, usize, &[u8]); 14] = [
+    let cases: [(&str, usize, &[u8]); 18] = [
+        (
+            "the root is a leaf of the tree",
+            root_number,
+            &[child as u8],
+        ),
+        ("the root is the table's", root_number, &[2]),
+        ("a leaf that lost its last cell", leaf + 3, &fewer(leaf)),
+        ("a root that lost its last cell", at + 3, &fewer(at)),
         ("the root is no index page", at, &[13]),
         ("a leaf is no index page", leaf, &[0]),
         ("more cells than a page holds", leaf + 3, &[0xff, 0xff]),
@@ -155,6 +222,57 @@ fn a_damaged_index_is_refused() {
         let error = db.descendants(1).expect_err(name);
         assert_eq!(error.to_string(), REFUSAL, "{name}");
     }
+}
+
+/// A page whose header, cell offsets or child page numbers are damaged gives the error or the right
+/// answer, never another one: every bit of the headers and page numbers, a bit of each offset's bytes.
+#[test]
+fn a_damaged_page_frame_never_gives_another_answer() {
+    let tree = tax_tree();
+    // The three trees of the fixture: every entry of the index is below one of them.
+    let answer = |file: &Vec<u8>| -> Result<Vec<Vec<i32>>, ReadError> {
+        let db = TaxonomySqlite::open(file)?;
+        [1, 3, 77].map(|t| db.descendants(t)).into_iter().collect()
+    };
+    let want = answer(&tree).unwrap();
+    let mut refused = 0;
+    for page in (PAGE_SIZE..tree.len()).step_by(PAGE_SIZE) {
+        let first_offset = match tree[page] {
+            2 | 5 => 12,
+            10 => 8,
+            // A leaf of the table, which nothing reads.
+            _ => continue,
+        };
+        let offsets = page + first_offset..page + first_offset + 2 * be16(&tree, page + 3);
+        let mut flips: Vec<(usize, u8)> = Vec::new();
+        let mut whole: Vec<usize> = (page..offsets.start).collect();
+        if first_offset == 12 {
+            let children = offsets.clone().step_by(2);
+            whole.extend(
+                children
+                    .flat_map(|at| (0..4).map(move |i| (at, i)))
+                    .map(|(at, i)| page + be16(&tree, at) + i),
+            );
+        }
+        flips.extend(
+            whole
+                .iter()
+                .flat_map(|&at| (0..8).map(move |bit| (at, 1 << bit))),
+        );
+        flips.extend(offsets.map(|at| (at, 1 << (at % 8))));
+        for (at, bit) in flips {
+            let mut file = tree.clone();
+            file[at] ^= bit;
+            match answer(&file) {
+                Ok(got) => assert!(got == want, "byte {at}, bit {bit}: another answer"),
+                Err(error) => {
+                    assert_eq!(error.to_string(), REFUSAL);
+                    refused += 1;
+                }
+            }
+        }
+    }
+    assert!(refused > 3000, "{refused}");
 }
 
 /// Every width and constant of the file format's integers, and what is no taxid.

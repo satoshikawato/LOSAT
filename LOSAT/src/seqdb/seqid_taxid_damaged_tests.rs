@@ -2,8 +2,8 @@
 //!
 //! The first two tests build the damage that once drove a reader to allocate or loop far past
 //! what the file holds: the volume tables of the LMDB file of version 5 (`tax_files::volumes`)
-//! and the string ISAM index of version 4 (`StringIsam::load_data`). Each case was a process abort (a failed allocation) or a loop
-//! that did not end before the fix; now each is an error.
+//! and the string ISAM index of version 4 (`StringIsam::load_data`). Each case was a process abort
+//! (a failed allocation) or a loop that did not end before the fix; now each is an error.
 //!
 //! The sweeps after them damage, in the form of `damaged_files_tests.rs` (whose generator, cases
 //! and temporary directory they share; the reading functions are in `exercise_tests.rs`), the id

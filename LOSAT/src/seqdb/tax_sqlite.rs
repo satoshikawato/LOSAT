@@ -15,10 +15,13 @@
 //! to 2026-12-30) has it. Any other file, and a damaged one, is refused with [`REFUSAL`], an
 //! approved difference: `PD-LOSAT-NCBI-DEFECTS #2645` (Owner 2026-12-31).
 //!
-//! Damage is found where it is read: each index page that a query reads must hold integer entries
-//! in ascending order, between the entries of its parent page that enclose it.
+//! Damage is found where it is read: each index page that a query reads must be filled exactly by
+//! its cells and free bytes, and hold integer entries in ascending order, between the entries of its
+//! parent page that enclose it. The first query also counts the pages of the two trees, by their
+//! interior pages (0.4 % of NCBI's file): a wrong page number may lead to a sound page that holds a
+//! part of the index only. A value changed to another that fits its place does not show.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -141,7 +144,12 @@ struct Page {
 /// A `taxonomy4blast.sqlite3` of NCBI's form, opened for reading.
 pub struct TaxonomySqlite<'r, R: ReadAt + ?Sized> {
     src: &'r R,
+    table_root: u32,
     index_root: u32,
+    /// The number of pages that belong to neither tree ([`pages_outside_trees`]).
+    outside: u64,
+    /// Whether [`TaxonomySqlite::check_trees`] has passed.
+    checked: Cell<bool>,
     cache: RefCell<Vec<Option<(u32, Rc<Page>)>>>,
 }
 
@@ -151,6 +159,20 @@ fn refused() -> ReadError {
 
 fn be_uint(b: &[u8]) -> u32 {
     b.iter().fold(0, |a, &c| (a << 8) | u32::from(c))
+}
+
+/// The number of pages of a sound file whose first page is `header` that are in no tree: page 1, the
+/// free ones, the page at 2^30 bytes, which SQLite leaves unused for its locks, and with auto-vacuum
+/// the pointer map, page 2 and every 820th after it (file format sections 1.3 to 1.5 and 1.8).
+fn pages_outside_trees(header: &[u8; PAGE_SIZE]) -> u64 {
+    const POINTER_MAP_STEP: u64 = PAGE_SIZE as u64 / 5 + 1;
+    let pages = u64::from(be_uint(&header[28..32]));
+    let mut outside = 1 + u64::from(be_uint(&header[36..40]));
+    outside += u64::from(pages * PAGE_SIZE as u64 > 1 << 30);
+    if be_uint(&header[52..56]) != 0 {
+        outside += (pages - 1).div_ceil(POINTER_MAP_STEP);
+    }
+    outside
 }
 
 /// A size or serial type below 2^14 as SQLite writes it (file format section 1.6, varint).
@@ -212,6 +234,35 @@ fn entry(cell: &[u8]) -> Option<Entry> {
     (rowid == taxid && usize::from(size) == 4 + body.len() - rest.len()).then_some(entry)
 }
 
+/// The free bytes of a page whose cell offsets end at `end` (file format section 1.6): the gap up to
+/// the first cell, the fragments, and the chain of free blocks, each `(next block, size)`.
+fn free_bytes(data: &[u8], end: usize) -> Option<usize> {
+    let gap = (be_uint(&data[5..7]) as usize).checked_sub(end)?;
+    let mut free = gap + usize::from(data[7]);
+    let mut block = be_uint(&data[1..3]) as usize;
+    while block != 0 {
+        let head = data.get(block..block + 4)?;
+        let next = be_uint(&head[..2]) as usize;
+        if next != 0 && next <= block {
+            return None;
+        }
+        free += be_uint(&head[2..]) as usize;
+        block = next;
+    }
+    Some(free)
+}
+
+/// The child pages of an interior page of a table or an index.
+fn child_pages(data: &[u8]) -> Option<Vec<u32>> {
+    let cells = be_uint(&data[3..5]) as usize;
+    let child = |at: usize| Some(be_uint(data.get(at..at + 4)?));
+    data.get(12..12 + 2 * cells)?
+        .chunks_exact(2)
+        .map(|offset| child(be_uint(offset) as usize))
+        .chain([child(8)])
+        .collect()
+}
+
 impl Page {
     /// File format section 1.6: the type (2 interior, 10 leaf), the number of cells at 3, the last
     /// child at 8 of an interior page, then the offsets of the cells.
@@ -227,14 +278,18 @@ impl Page {
             entries: Vec::with_capacity(cells),
             children: Vec::new(),
         };
+        // A page that has lost a cell from its list is not filled.
+        let mut filled = at + 2 * cells + free_bytes(data, at + 2 * cells)?;
         for offset in data.get(at..at + 2 * cells)?.chunks_exact(2) {
             let mut cell = data.get(be_uint(offset) as usize..)?;
             if interior {
                 let (child, rest) = cell.split_at_checked(4)?;
                 page.children.push(be_uint(child));
                 cell = rest;
+                filled += 4;
             }
             let entry = entry(cell)?;
+            filled += 1 + usize::from(cell[0]);
             if page.entries.last().is_some_and(|last| *last >= entry) {
                 return None;
             }
@@ -243,7 +298,7 @@ impl Page {
         if interior {
             page.children.push(be_uint(&data[8..12]));
         }
-        Some(page)
+        (filled == PAGE_SIZE).then_some(page)
     }
 }
 
@@ -265,14 +320,18 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             return Err(refused());
         }
         let cell = |at: usize| page.get(be_uint(&page[at..at + 2]) as usize..);
-        let index_root = cell(108)
+        let table_root = cell(108)
             .and_then(|cell| root_page(cell, 1, "table", "TaxidInfo", TABLE_SQL))
-            .and(cell(110))
+            .ok_or_else(refused)?;
+        let index_root = cell(110)
             .and_then(|cell| root_page(cell, 2, "index", "TaxidInfoCompositeIdx_parent", INDEX_SQL))
             .ok_or_else(refused)?;
         Ok(TaxonomySqlite {
             src,
+            table_root,
             index_root,
+            outside: pages_outside_trees(&page),
+            checked: Cell::new(false),
             cache: RefCell::new(vec![None; CACHE_SLOTS]),
         })
     }
@@ -284,15 +343,60 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 return Ok(Rc::clone(page));
             }
         }
+        let page = Rc::new(Page::of(&self.read(number)?).ok_or_else(refused)?);
+        self.cache.borrow_mut()[slot] = Some((number, Rc::clone(&page)));
+        Ok(page)
+    }
+
+    fn read(&self, number: u32) -> Result<[u8; PAGE_SIZE], ReadError> {
         let end = u64::from(number) * PAGE_SIZE as u64;
         if number == 0 || end > self.src.len() {
             return Err(refused());
         }
         let mut data = [0u8; PAGE_SIZE];
         self.src.read_exact_at(&mut data, end - PAGE_SIZE as u64)?;
-        let page = Rc::new(Page::of(&data).ok_or_else(refused)?);
-        self.cache.borrow_mut()[slot] = Some((number, Rc::clone(&page)));
-        Ok(page)
+        Ok(data)
+    }
+
+    /// The first query's check that the two trees hold every page that they should.
+    fn check_trees(&self) -> Result<(), ReadError> {
+        if !self.checked.get() {
+            let trees = self.tree_pages(self.table_root, 5, 13)?
+                + self.tree_pages(self.index_root, 2, 10)?;
+            if self.outside + trees != self.file_pages() {
+                return Err(refused());
+            }
+            self.checked.set(true);
+        }
+        Ok(())
+    }
+
+    fn file_pages(&self) -> u64 {
+        self.src.len() / PAGE_SIZE as u64
+    }
+
+    /// The number of pages of the tree below `root`, whose page types are `interior` and `leaf`. Of
+    /// the leaves, all on one level, it reads the first.
+    fn tree_pages(&self, root: u32, interior: u8, leaf: u8) -> Result<u64, ReadError> {
+        let mut level = vec![root];
+        let mut pages = 0;
+        loop {
+            pages += level.len() as u64;
+            // A damaged tree may lead back to a page above.
+            if pages > self.file_pages() {
+                return Err(refused());
+            }
+            let mut below = Vec::new();
+            for (i, &number) in level.iter().enumerate() {
+                let data = self.read(number)?;
+                if i == 0 && data[0] == leaf {
+                    return Ok(pages);
+                }
+                let children = (data[0] == interior).then(|| child_pages(&data)).flatten();
+                below.extend(children.ok_or_else(refused)?);
+            }
+            level = below;
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
@@ -348,6 +452,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         if taxid <= 0 {
             return Ok(Vec::new());
         }
+        self.check_trees()?;
         // The queue and the output are one list: `found[at..]` is still to expand.
         let mut found = vec![taxid];
         let mut seen = HashSet::from([taxid]);

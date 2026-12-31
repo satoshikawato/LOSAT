@@ -1666,9 +1666,23 @@ export class SearchDraft {
    */
   private regionIdentity(role: InputRole): string | undefined {
     const only = this.onlyRecord(role);
-    if (only === undefined) return undefined;
-    const { sourceId } = only.source.base!;
-    return `${only.source.key}|${sourceId}|${only.source.parser}|${recordExclusionKey(only.record)}`;
+    return only === undefined ? undefined : `${regionSource(only.source)}${recordExclusionKey(only.record)}`;
+  }
+
+  /**
+   * The region that comes back once the role's source is read again, on the one record that has a region and is not left out;
+   * undefined where another source gives a record already. Whether the source has more records is not known until it is read.
+   */
+  private regionBeingRead(role: InputRole): RegionText | undefined {
+    const { sources, regions } = this.role(role);
+    if (sources.some((source) => source.status === 'ready' && includedCountOf(source) > 0)) return undefined;
+    const kept = sources
+      .filter((source) => source.status === 'indexing')
+      .flatMap((source) => {
+        const from = regionSource(source);
+        return Object.entries(regions ?? {}).filter(([key]) => key.startsWith(from) && !source.excludedKeys.has(key.slice(from.length)));
+      });
+    return kept.length === 1 ? kept[0]![1] : undefined;
   }
 
   /** The parameters of the argv: the form's, MSA options (in MSA mode), database filters (in Database mode), and the regions'. */
@@ -1867,9 +1881,10 @@ export class SearchDraft {
     }
     for (const role of ROLES) {
       if ((role === 'query' ? querySource : subjectSource) !== 'fasta') continue;
-      const [region, record] = [this.region(role), this.regionRecord(role)];
-      if (region === undefined || record === undefined || (region.start.trim() === '' && region.stop.trim() === '')) continue;
-      const problem = regionProblem(region, record.length);
+      const record = this.regionRecord(role);
+      const region = this.region(role) ?? this.regionBeingRead(role);
+      if (region === undefined || (region.start.trim() === '' && region.stop.trim() === '')) continue;
+      const problem = record === undefined ? `the ${role} is still being read` : regionProblem(region, record.length);
       if (problem !== undefined) left.push(`${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${reason(problem, '')})`);
     }
     return left;
@@ -3868,6 +3883,11 @@ function reselectDatabaseForKind(database: SubjectDatabaseDraft, kind: SequenceK
   const { selected: _prev, ...rest } = database;
   void _prev;
   return Object.freeze(nextSelected === undefined ? rest : { ...rest, selected: nextSelected });
+}
+
+/** The part of a region's key (`regionIdentity`) that its source gives: its bytes and the kind of the reader. */
+function regionSource({ key, sourceId, parser }: DraftSource): string {
+  return `${key}|${sourceId}|${parser}|`;
 }
 
 /** Whether the form holds inputs: a pasted text (accessions too), a FASTA source, or a chosen local database. */

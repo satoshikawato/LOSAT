@@ -922,7 +922,7 @@ describe('SearchDraft inputs', () => {
         validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
       });
       draft.setPaste('query', '>q1\nACGTACGTAC\n');
-      draft.addFiles('subject', [file('s.fa', '>s1\nACGTACGTACGTACGT\n>s2\nACGTACGTAC\n')]);
+      draft.addFiles('subject', [file('s.fa', '>s1\nACGTACGTACGTACGT\n>s1\nACGTACGTAC\n')]);
       await draft.idle();
       draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], false);
       await draft.idle();
@@ -947,12 +947,46 @@ describe('SearchDraft inputs', () => {
       expect(draft.parameters()).toEqual(both);
       expect(await draft.submit()).toMatchObject({ ok: true });
       expect(requests[0]![0]!.parameters).toEqual(both);
-      // The other record of the file, and a text pasted anew with the same first line, have no region.
+      // The other record of the file, of the same ID, and a text pasted anew with the same first line, have no region.
       draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], true);
       draft.setIncluded('subject', sourceOf(draft, 'subject').key, [1], false);
       draft.setPaste('query', '>q1\nTTTTTTTTTT\n');
       await draft.idle();
       expect([draft.region('query'), draft.region('subject')]).toEqual([undefined, undefined]);
+    });
+
+    it('says that Save settings leaves a region out while its record is read again', async () => {
+      const { draft, data } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      draft.setPaste('query', '>q1\nACGTACGTAC\n');
+      draft.addFiles('subject', [file('s.fa', '>s1\nACGTACGTACGTACGT\n>s1\nACGTACGTAC\n')]);
+      await draft.idle();
+      const subject = sourceOf(draft, 'subject').key;
+      draft.setIncluded('subject', subject, [1], false);
+      draft.setRegion('subject', { start: '1', stop: '4' });
+      draft.setIncluded('subject', subject, [1], true);
+      draft.setIncluded('subject', subject, [0], false);
+      draft.setRegion('query', { start: '2', stop: '8' });
+      draft.setRegion('subject', { start: '3', stop: '9' });
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual([]);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const indexSource = data.indexSource.bind(data);
+      data.indexSource = async (sourceId, reader) => {
+        await gate;
+        return indexSource(sourceId, reader);
+      };
+      draft.setExtra('-parse_deflines');
+      await until(() => sourceOf(draft, 'subject').status === 'indexing');
+      expect(draft.settings().options).toEqual(['-parse_deflines']);
+      // Of the file, the region of the record that is left out is not named.
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query is still being read)', '-subject_loc 3-9 (the subject is still being read)']);
+      release();
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual([]);
+      expect(draft.settings().options).toEqual(expect.arrayContaining(['-query_loc', '2-8', '-subject_loc', '3-9']));
     });
 
     it('keeps parseDeflines and triggers no rescan when a mid-edit argv fails to parse (Finding 3)', async () => {

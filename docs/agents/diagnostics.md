@@ -5648,9 +5648,9 @@ Scheduling (each value computed by one thread with the original function; order 
   chunk's diagonal hash. A stage from a later grid point of its chunk (`LOSAT_X_BNUNITS`'s split) goes on after the
   stage on the chunk's thread alone: on that thread's map, or with partitions on theirs, which take over that map's
   entries live at the point (`DiagLatest::each_live`, `take_over`, argument (viii) in the header); with
-  `LOSAT_X_BNDCONE=0` the general loop folded the seeds before the point on the chains, and the stage goes on there. So
-  `LOSAT_X_DIAGLV2`'s memo is not made there (its strips path runs with `-db_soft_mask` on masks out of order,
-  whose chunks go to the chains, and with `LOSAT_X_DCLATEST=0`); the
+  `LOSAT_X_BNDCONE=0` the general loop folded the seeds before the point on the chains, and the stage goes on there.
+  A stage on the maps makes no memo of `LOSAT_X_DIAGLV2` (its strips path runs with `-db_soft_mask` on masks out of
+  order, whose chunks go to the chains, with `LOSAT_X_DCLATEST=0`, and after a split with `LOSAT_X_BNDCONE=0`); the
   reference fold outside the stage keeps the chains. The strips stage's chains take their window once per chunk
   without NCBI's step to 0 (`diag_hash_insert_window`: 2w - wl + 1 below the word length wl), so with
   `-window_size` w in the band 2w + 2 < wl (w at most 6, 7 or 9 for templates 16, 18 or 21) they can drop

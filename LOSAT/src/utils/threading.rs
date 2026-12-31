@@ -1555,7 +1555,7 @@ impl<'a> XHelpers<'a> {
         }
     }
 
-    /// Before the scan of the chunk on its thread alone: unless a stage is `wanted` (the scan then has the
+    /// Before the reference scan of the chunk: unless a stage is `wanted` (the scan then has the
     /// split hook), the chunk is out of every stage's scope and cannot be helped, so its offers
     /// close.
     pub(crate) fn close_unless_wanted(&self) {

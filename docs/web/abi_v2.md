@@ -78,10 +78,11 @@ time and holds one window of each input; of the text it keeps besides only the l
 archive needs (§5, stream 13). A long line of letters (from between 1 and 2 MiB on; a record whose letters are on one line is
 one line) is read where the letters of its record are kept, and becomes letters there. So a record takes about its own
 length, however its letters lie on lines, and the records of an input together about the input's length and that of the runs
-that gap lines (`>?100`) stand for. Three kinds take more while they are read: a record whose runs are longer than what the
-input still has takes twice its length; a first line of letters without a defline before it is kept a second time until its
-end; and in an input that mixes ends of lines (LF, CR LF, CR), every line behind the first other end is read into a buffer of
-its own, which doubles as it grows, beside the letters.
+that gap lines (`>?100`) stand for. Three kinds take more while they are read: a record whose runs do not fit in what is left
+of the module's block for the input's bytes (they are longer than the bytes still to come, or earlier runs have used that
+room) takes twice its length; a first line of letters without a defline before it is kept a second time until its end; and in
+an input with a CR alone among lines that end in LF or CR LF, or a LF alone among lines that end in CR, every line behind it
+is read into a buffer of its own, which doubles as it grows, beside the letters.
 
 The bytes of an input must be the same at every read of a call: the module may read parts of the text more than once. A
 read that fails because the file changed is a read that the host could not make (`FileReaderSync` in Chromium, and in

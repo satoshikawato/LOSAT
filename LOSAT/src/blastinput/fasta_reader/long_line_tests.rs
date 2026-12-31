@@ -195,6 +195,22 @@ fn a_long_line_cut_where_it_is_blank_is_a_blank_line() {
     }
 }
 
+/// The run of a gap line can leave a rest that is too short for the next record, whose letters then go on
+/// in a longer block, on one line or on many.
+#[test]
+fn letters_that_outgrow_the_rest_go_on_in_a_longer_block() {
+    let line = Bytes(11).line(2 * reader::SEQ_DATA_KEPT + 112_345, true);
+    let wrapped = line.chunks(80).collect::<Vec<_>>().join(&b"\n"[..]);
+    for (letters, case) in [(&line, "one line"), (&wrapped, "lines of 80")] {
+        let text = [b">a\n", &line[..], b"\n>?50000\n>b\n", letters, b"\n"].concat();
+        same(&text, case);
+        let config = ReaderConfig::subject("BLASTN", false, true);
+        let mut hosted = FastaInputSource::from_reader(Hosted(&text), config);
+        readings(&mut hosted);
+        assert!(hosted.reader.lines.outgrown() > 0, "{case}");
+    }
+}
+
 /// The block of a long line starts with the letters before it and holds all that the input has. At the
 /// record's end the reader has its own buffers back, and the rest of the block, which is long enough for
 /// the next long record; after a short record it is cut to what the input still has.

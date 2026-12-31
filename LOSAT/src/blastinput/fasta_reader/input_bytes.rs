@@ -72,6 +72,9 @@ pub struct ToTheEnd {
     /// The lines that were long ones.
     #[cfg(test)]
     pub(super) long_lines: usize,
+    /// The times that letters outgrew their block.
+    #[cfg(test)]
+    pub(super) outgrown: usize,
 }
 
 /// A long line, in its record's block.

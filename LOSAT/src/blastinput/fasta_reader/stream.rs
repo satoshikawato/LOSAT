@@ -17,7 +17,8 @@ const CUT: usize = 32;
 const LONGEST: usize = (1 << 31) - (2 << 16);
 
 /// `ToTheEnd`: the length of a block for all of the input's last `bytes`, with `CUT` for every record that
-/// can still have a block, so that the rest of a block holds all that follows its record.
+/// can still have a block, so that the rest of a block holds all that follows its record, but for the
+/// runs of gap lines.
 fn to_the_end(bytes: usize) -> usize {
     bytes
         .saturating_add(bytes / (SEQ_DATA_KEPT / CUT))
@@ -237,9 +238,9 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
 
     /// `ToTheEnd`: a record's `letters`, `SEQ_DATA_KEPT` or more with the `more` bytes that come behind
     /// them, go on in a block: the rest of the last one, or, where there is none that holds them, one for
-    /// these bytes and all that the input still has (`to_the_end`). Letters that outgrow their block, which
-    /// takes an input of about 2^31 bytes, get a longer one. Where a block is not to be had, `letters` grow
-    /// as a `Vec` does.
+    /// these bytes and all that the input still has (`to_the_end`). Letters that outgrow their block, a
+    /// rest that the runs of a gap line made short or one of an input of about 2^31 bytes, get a longer
+    /// one. Where a block is not to be had, `letters` grow as a `Vec` does.
     #[cold]
     #[inline(never)]
     fn take_block(&mut self, letters: &mut Vec<u8>, more: usize) {
@@ -254,6 +255,10 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
         let room = to_the_end(length.saturating_add(self.left()));
         let state = self.growth.state_mut();
         if state.letters.is_some() {
+            #[cfg(test)]
+            {
+                state.outgrown += 1;
+            }
             let _ = letters.try_reserve_exact(room.saturating_sub(letters.len()));
             return;
         }
@@ -308,6 +313,10 @@ impl<R: Read, G: Growth> FastaStream<R, G> {
             if line.capacity() - line.len() < left.min(self.input.capacity()) {
                 let room = to_the_end(line.len().saturating_add(left));
                 let _ = line.try_reserve_exact(room.saturating_sub(line.len()));
+                #[cfg(test)]
+                {
+                    self.growth.state_mut().outgrown += 1;
+                }
             }
             return 0;
         }
@@ -889,6 +898,12 @@ impl<R: Read, G: Growth> LineReader<R, G> {
     #[cfg(test)]
     pub(super) fn rest(&self) -> usize {
         self.stream.growth.state().rest.capacity()
+    }
+
+    /// `ToTheEnd::outgrown`.
+    #[cfg(test)]
+    pub(super) fn outgrown(&self) -> usize {
+        self.stream.growth.state().outgrown
     }
 
     /// `ToTheEnd::long_lines`.

@@ -9,8 +9,8 @@
 //! jobs, runs of consecutive chunks of at most `MAX_DBSEQ_LEN` letters (a batch of one job, or
 //! LOSAT_X_BNFEWSUBJ's serial chunks, on this thread; else the batch's jobs on the pool, a scratch
 //! per worker, each job's chunks in order), and each chunk's list merged into the subject's in
-//! chunk order (`merge_prelim_hit_lists`; those of a worker's subject on a one-hit diagonal hash at
-//! the subject's hand-over, `diag_spec.rs`), then the subject best-hit filter; then the subject's
+//! chunk order (`merge_prelim_hit_lists`; the pool's lists of a worker's subject on a one-hit
+//! diagonal hash at the subject's hand-over, `diag_spec.rs`), then the subject best-hit filter; then the subject's
 //! list reaped by the preliminary e-value or, under matrix-only scoring, by raw score
 //! (`reap_prelim`), and, in an ungapped search, finished (`finish_ungapped_prelim`).
 //!
@@ -1803,8 +1803,8 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool, const DEFERRED
 /// chunk's offset and overlap), then the subject best-hit filter (`-subject_besthit`). Returns the
 /// subject's list. On a one-hit diagonal hash the merge of a batch also makes each chunk's decisions
 /// those of the one-thread table (`diag_spec.rs`). A worker's table does not have that table's
-/// history: there the chunks' lists are not merged, the list returned is empty, and what the chunks'
-/// searches found stays in the table for the subject's hand-over (`DiagHashTable::apart`), which calls
+/// history: there the lists of the pool's batches are not merged, the list returned is empty, and
+/// what the chunks' searches found stays in the table for the subject's hand-over (`DiagHashTable::apart`), which calls
 /// this function with it and the history: then the chunks are merged, not searched
 /// (`merge_kept_chunks`).
 /// `HARD`: the chunks come from the subject's hard ranges (a database sequence of a search with

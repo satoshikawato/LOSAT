@@ -558,8 +558,8 @@ where
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
 /// Sequence `ordinal` read again, as a block of its own, and given to `search` as the preliminary
 /// stage gave it (`block_subject`): the hand-over in ordinal order searches a sequence again on
-/// the one-thread diagonal table when a worker's search of it made other decisions
-/// (`diag_spec.rs`). `bytes` is the block buffer of the one who searches again, and `extensions`
+/// the one-thread diagonal table when a worker's search of it made other decisions, and merges the
+/// chunks of a long one (`diag_spec.rs`). `bytes` is the block buffer of the one who searches again, and `extensions`
 /// counts the initial hits that this search saves (`StageBlock::extensions`).
 pub(super) fn search_again<T>(
     database: &BlastnDatabase,

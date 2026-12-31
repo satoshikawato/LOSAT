@@ -124,17 +124,19 @@
 //! subject's own table, when that table has it. Both hand over the lengths after them
 //! (`HandOver::After`).
 //!
-//! A worker's long sequence, whose chunks the pool searches, is merged at its hand-over: until then
-//! each chunk's list and what its search hands over stay apart (`DiagHashTable::apart`,
+//! A worker's long sequence, whose chunks the pool searches, is merged at its hand-over (but the
+//! first of the pass, whose history is known, and one that a MegaBLAST database index covers, whose
+//! word finder reads no table: the worker merges these as their chunks come). Until then each
+//! chunk's list and what its search hands over stay apart (`DiagHashTable::apart`,
 //! `HandOver::Apart`). The hand-over puts the history at the sequence's start into its table and
 //! merges the chunks in order (`OrdinalCheck::merge_apart`), as a subject whose own table has the
 //! history does: a chunk that does not pass is scanned a second time, and searched again where that
 //! refuses it, alone and before its list is merged. So the threads' timing decides nothing here.
 //!
 //! Most sequences pass with any lengths: every reach of their chunks is 0. Such a sequence is never
-//! searched again, so its hand-over can wait: its chunks' words stay with the worker, and come with
-//! the next record of the same worker's block or, after the last one, with the block
-//! (`hand_over_kept`, `HandOver::Later`, `end_of_block`).
+//! searched again, so its hand-over can wait, but where its chunks are apart: its chunks' words stay
+//! with the worker, and come with the next record of the same worker's block or, after the last one,
+//! with the block (`hand_over_kept`, `HandOver::Later`, `end_of_block`).
 //!
 //! The memory it takes, beside the chains (`ChunkWords`): 4 bytes for a chunk (a hard range is a
 //! chunk); when it made two cells or more in some buckets, 4 bytes more and 4 for each of them (12
@@ -1257,7 +1259,8 @@ impl DiagHashTable {
 
     /// `hand_over` of a database's sequence on a worker's table, `kept` when it has preliminary
     /// HSPs. One whose chunks pass with any lengths waits for the next hand-over (at the latest
-    /// `end_of_block`): `HandOver::Later` when it is kept, `None` when there is nothing to keep.
+    /// `end_of_block`): `HandOver::Later` when it is kept, `None` when there is nothing to keep. A long
+    /// one whose chunks are apart never waits: its list is made at its hand-over.
     #[inline]
     pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<HandOver> {
         if !known && self.apart.is_empty() {

@@ -69,7 +69,8 @@ impl DbSequence {
     /// The HSPs of a sequence searched on a worker's table (`begin_spec`) and what its search on
     /// `scratch` hands over (`known`: `begin_first` gave its table); nothing when it has no HSP and
     /// its chunks pass with any lengths, as it then changes no hit list and its chunks come with a
-    /// later record (`DiagHashTable::hand_over_kept`).
+    /// later record (`DiagHashTable::hand_over_kept`; a long one whose chunks are apart always gives
+    /// one).
     #[inline(never)]
     fn of_worker(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
         let chunks = scratch.diag_hash.hand_over_kept(known, !hits.is_empty())?;
@@ -158,7 +159,8 @@ impl OrdinalOwner {
     /// The preliminary HSPs of database sequence `ordinal` at its hand-over: those of its search,
     /// or those of its search again or of its chunks' merge (`search_again`; `search`, the stage's
     /// kernel) on the sequence read again (`database::search_again`; of a long one that is its
-    /// length and its last byte, and a chunk's letters where the chunk is searched again). Every
+    /// length, its last byte and its stored masks, a chunk's letters where the chunk is searched
+    /// again, and the whole sequence with LOSAT_X_BNREAD=0). Every
     /// sequence handed over is one that NCBI's scan reads, so what is counted again goes to the
     /// batch's count, to which the count of the sequence's block is added after the scan
     /// (`ScanEnd::counted`).
@@ -483,9 +485,9 @@ impl SubjectPasses<'_> {
     /// threads search all subjects of the batch and then hand them over, or, with
     /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones
     /// (with `LOSAT_X_BNHANDANY`, one of the threads hands over the results that are there; only
-    /// that one waits for the others' last results); the hand-over searches a subject again on the
-    /// one-thread diagonal table when a worker's search of it made other decisions
-    /// (`OrdinalOwner::search_again`).
+    /// that one waits for the others' last results); the hand-over searches a subject, or a chunk of
+    /// a long one, again on the one-thread diagonal table when a worker's search of it made other
+    /// decisions, and merges the chunks of a long one (`OrdinalOwner::search_again`).
     fn search_subjects<const UNGAPPED: bool>(
         &self,
         kept: Option<&[(u32, Vec<PrelimHit>)]>,
@@ -545,7 +547,8 @@ impl SubjectPasses<'_> {
                     (found, state.1.diag_hash.hand_over(known))
                 };
                 // The hand-over in subject order: a subject whose chunks make other decisions than
-                // the one-thread table's is searched again on that table.
+                // the one-thread table's is searched again on that table, and a long one's chunks
+                // are merged there.
                 let mut hand_over = |item: usize,
                                      (found, chunks): (
                     (Option<SubjectHits>, Vec<PrelimHit>),

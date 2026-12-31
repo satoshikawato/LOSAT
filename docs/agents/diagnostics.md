@@ -2330,7 +2330,7 @@ Rebuilding less:
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= live_max=
   ahead_scratch_max= joined= offers=` gives those chunks on a pool (the switch's side), how many of their stages ran
   with helpers from the start, from a later point or not at all (`none=`: the chunk's thread scanned it alone, a
-  dc-megablast chunk in its one-thread stage), the most chunk hit lists alive at once (from a chunk's claim to its list's merge) across
+  dc-megablast chunk in its one-thread stage), the most chunk hit lists alive at once (from a chunk's claim to its list's merge, or to where it is kept for its subject's hand-over) across
   one query batch's subjects, the largest over the run, the most look-ahead scratches of one query batch's
   board alive at once, the largest over the run (fewer than the threads), the late participants over the run (`joined=`: the helpers,
   claimants or idle threads, that a stage took after its start, `XHelpers::late`) and the claimants' offers that a

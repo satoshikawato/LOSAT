@@ -413,12 +413,13 @@ fn searched_again(stderr: &str) -> (u64, u64) {
 }
 
 /// Short and long sequences in turn, as a database and as subjects: a tiny one, one of three chunks
-/// with a dense sequence in the second, a dense one, and one of two chunks with a dense sequence in
-/// the second. The chunks with a dense sequence decide otherwise than on the one-thread table, and
-/// they alone are searched again: fewer letters than those of the first long sequence. Sixteen
-/// threads can have both long sequences in work at once. `LOSAT_X_BNUNITS=0` merges by batches of
-/// chunks, and `LOSAT_X_BNREAD=0` gives the hand-over the whole sequence. On a database cut short in
-/// its first long sequence the search ends with one thread's error.
+/// with the first dense sequence in the second, a short one, and one of two chunks with the second
+/// dense sequence in the second. The chunks with a dense sequence decide otherwise than on the
+/// one-thread table, and they alone are searched again: at least their letters, and fewer than those
+/// of the first long sequence. Sixteen threads can have both long sequences in work at once.
+/// `LOSAT_X_BNUNITS=0` merges by batches of chunks, and `LOSAT_X_BNREAD=0` gives the hand-over the
+/// whole sequence. On a database cut short in its first long sequence, whose last byte is read with
+/// its block, the search ends with one thread's error.
 #[test]
 fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
     let dir = unique_dir("losat-diag-history-turns");
@@ -428,13 +429,18 @@ fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
     let first = long_sequence(
         &mut prng,
         10_400_000,
-        &[String::new(), dense[1].clone(), String::new()],
+        &[String::new(), dense[0].clone(), String::new()],
     );
     let second = long_sequence(&mut prng, 5_400_000, &[String::new(), dense[1].clone()]);
     let subjects = dir.join("subjects.fa");
     write_fasta(
         &subjects,
-        &[TINY.as_bytes(), &first, dense[0].as_bytes(), &second],
+        &[
+            TINY.as_bytes(),
+            &first,
+            dense[0][..2000].as_bytes(),
+            &second,
+        ],
     );
     let db = dir.join("db");
     make_database(&subjects, &db, None);
@@ -456,8 +462,9 @@ fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
             .1;
             let (again, letters) = searched_again(&stderr);
             assert!(again >= 2, "{option} {switches:?}: {again} searched again");
+            // (The chunk of 5,000,000 letters of the first long sequence, the last one of the second.)
             assert!(
-                letters < first.len() as u64,
+                (5_400_000..first.len() as u64).contains(&letters),
                 "{option} {switches:?}: {letters} letters searched again, {again} times"
             );
         }

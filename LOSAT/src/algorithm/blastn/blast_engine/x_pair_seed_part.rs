@@ -146,9 +146,9 @@ fn merge_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_PAIRPARMERGE"))
 }
 
-/// No NCBI counterpart (scheduling only, LOSAT_X_PAIRPARMERGE): the ranges of strips per thread of
-/// the pool in `hits_by_strips` (more ranges than threads, so that a range with many hits does not
-/// hold the others back).
+/// No NCBI counterpart (scheduling only, LOSAT_X_PAIRPARMERGE): the least number of ranges of strips
+/// per thread of the pool in `hits_by_strips` (more ranges than threads, so that a range with many
+/// hits does not hold the others back); a stage of many hits has more, one per `MERGE_BACK` hits.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1860,15 +1860,20 @@ fn hits_of_lists(
             1
         };
         if threads >= 2 && strips >= 2 {
-            hits_by_strips_on_pool(hits, lists, strips, threads * MERGE_RANGES_PER_THREAD);
+            let total: usize = lists.iter().map(|list| list.n).sum();
+            let ranges = (threads * MERGE_RANGES_PER_THREAD).max(total / MERGE_BACK);
+            hits_by_strips_on_pool(hits, lists, strips, ranges);
             return;
         }
     }
     hits_by_strips_here(hits, lists, strips, runs);
 }
 
-/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of a partition that a range of the merge has
-/// read when it gives their pages back (128 KiB of hits, 32 KiB of keys; the rest at its end).
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of a partition that the merge has read when
+/// it gives their pages back (128 KiB of hits, 32 KiB of keys; the rest at its end), and the hits of
+/// a range of the merge on the pool, about (at least a strip): the ranges are taken in order, so the
+/// hits held twice are those of the ranges in work, one per thread, and at most a sixteenth of the
+/// stage's (`RangesRead::STEPS`).
 const MERGE_BACK: usize = 4096;
 
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of one partition of a stage and their keys
@@ -1953,6 +1958,10 @@ fn hits_by_strips_here(
     hits_of_strips(lists, 0..strips, &mut cur, &ends, runs, |hit| {
         hits.push(hit)
     });
+    // (the pages that `hits_of_strips` has not given back)
+    for (list, &end) in lists.iter().zip(&ends) {
+        list.give_back(0, 0..end);
+    }
     // every key is of one of the stage's strips
     assert!(cur == ends);
 }
@@ -1960,7 +1969,10 @@ fn hits_by_strips_here(
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): `hits_by_strips` on the current pool with the
 /// strips cut into `ranges` ranges of equal strip counts (at most one per strip). A range starts
 /// each partition's cursor at its first key of the range's first strip (binary search) and
-/// writes its hits into its own slice of the spare capacity of `hits`.
+/// writes its hits into its own slice of the spare capacity of `hits`. A job per thread takes the
+/// ranges in order, and the pages of the partitions' lists go back when every range before a point
+/// has ended (`RangesRead`): a range's hits of one partition are often less than a page, which only
+/// the ranges on both sides of it can give back together.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1997,26 +2009,41 @@ fn hits_by_strips_on_pool(
         slices.push(slice);
         rest = tail;
     }
+    let jobs = rayon::current_num_threads().min(ranges);
+    let (todo, read) = (
+        Mutex::new(slices.into_iter().enumerate()),
+        Mutex::new(RangesRead::new(ranges)),
+    );
     rayon::scope(|scope| {
-        for (r, slice) in slices.into_iter().enumerate() {
-            let (bounds, starts) = (&bounds, &starts);
-            scope.spawn(move |_| {
-                let mut cur = starts[r].clone();
+        for _ in 0..jobs {
+            scope.spawn(|_| {
                 let mut runs = Vec::new();
-                let mut k = 0usize;
-                hits_of_strips(
-                    lists,
-                    bounds[r]..bounds[r + 1],
-                    &mut cur,
-                    &starts[r + 1],
-                    &mut runs,
-                    |hit| {
-                        slice[k].write(hit);
-                        k += 1;
-                    },
-                );
-                // the range wrote every element of its slice, and only those
-                assert!(k == slice.len() && cur == starts[r + 1]);
+                loop {
+                    let next = lock(&todo).next();
+                    let Some((r, slice)) = next else { break };
+                    let mut cur = starts[r].clone();
+                    let mut k = 0usize;
+                    hits_of_strips(
+                        lists,
+                        bounds[r]..bounds[r + 1],
+                        &mut cur,
+                        &starts[r + 1],
+                        &mut runs,
+                        |hit| {
+                            slice[k].write(hit);
+                            k += 1;
+                        },
+                    );
+                    // the range wrote every element of its slice, and only those
+                    assert!(k == slice.len() && cur == starts[r + 1]);
+                    let back = lock(&read).ended(r, &before);
+                    if let Some(back) = back {
+                        let ends = starts[back.start].iter().zip(&starts[back.end]);
+                        for (list, (&start, &end)) in lists.iter().zip(ends) {
+                            list.give_back(0, start..end);
+                        }
+                    }
+                }
             });
         }
         // EXPERIMENT (LOSAT_X_BNUNITS): the threads asleep in `x_flow_wait` run these jobs.
@@ -2030,11 +2057,62 @@ fn hits_by_strips_on_pool(
     unsafe { hits.set_len(len0 + total) };
 }
 
+/// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): which ranges of `hits_by_strips_on_pool` have ended,
+/// and up to which one the pages of the partitions' lists have gone back.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct RangesRead {
+    ended: Vec<bool>,
+    /// every range before this one has ended
+    all_before: usize,
+    /// the pages of the ranges before this one have gone back
+    back: usize,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl RangesRead {
+    /// The stage's hits are given back in at most this many steps, and one more at the end (a step
+    /// is two system calls per partition).
+    const STEPS: usize = 16;
+
+    fn new(ranges: usize) -> Self {
+        RangesRead {
+            ended: vec![false; ranges],
+            all_before: 0,
+            back: 0,
+        }
+    }
+
+    /// Range `r` has ended: the ranges whose pages its thread gives back now, each once and only
+    /// when every range before them has ended too, a `STEPS`th of the stage's hits or the rest at
+    /// its end; `before[i]` counts the hits of the ranges before range `i`.
+    fn ended(&mut self, r: usize, before: &[usize]) -> Option<std::ops::Range<usize>> {
+        self.ended[r] = true;
+        while self.ended.get(self.all_before) == Some(&true) {
+            self.all_before += 1;
+        }
+        let (from, to) = (self.back, self.all_before);
+        let (hits, total) = (before[to] - before[from], before[self.ended.len()]);
+        let last = to == self.ended.len();
+        if from == to || (!last && hits < total.div_ceil(Self::STEPS)) {
+            return None;
+        }
+        self.back = to;
+        Some(from..to)
+    }
+}
+
 /// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the hits of strips `strips` in key order, passed
 /// to `put`: for each strip, every partition's run of keys below the next strip's from `cur[p]`
 /// on (which moves past it) is gathered in `runs` and sorted (`hits_by_strips`). The strips' hits of
 /// partition p end at `ends[p]`: no key from there on is read, as the range that has it may have
-/// given its page back. The hits read are given back, `MERGE_BACK` of a partition at a time.
+/// given its page back. The hits read are given back, `MERGE_BACK` of a partition at a time; the
+/// caller gives back the rest, with the pages at both ends.
 fn hits_of_strips(
     lists: &[PartHits],
     strips: std::ops::Range<usize>,
@@ -2077,9 +2155,6 @@ fn hits_of_strips(
                 held[p] = cur[p];
             }
         }
-    }
-    for (p, list) in lists.iter().enumerate() {
-        list.give_back(first[p], held[p]..cur[p]);
     }
 }
 

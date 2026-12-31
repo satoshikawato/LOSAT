@@ -275,6 +275,102 @@ fn the_merge_gives_the_partitions_pages_back_as_it_reads_them() {
     }
 }
 
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE, LOSAT_X_BNMAPPED): the pages that hold the hits of two
+// ranges go back too, on a pool and on one thread: 16 partitions of 20,000 hits in mapped lists, cut into
+// 200 ranges, so that a range has 100 hits of a partition, less than a page of 4 KiB. After the
+// merge no page of the lists is held but for the 64 KiB at both ends of each, which the test leaves
+// out (a list's first and last pages may stay). Ranges that gave back only the pages whole inside
+// them left all of these.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn the_pages_between_two_ranges_of_the_merge_go_back() {
+    use crate::utils::x_mapped::{x_page_held, x_reserve_mapped};
+    let (parts, n, strips) = (16usize, 20_000usize, 200usize);
+    let make = || -> Vec<PartHits> {
+        (0..parts)
+            .map(|p| {
+                let (mut hits, mut keys) = (Vec::new(), Vec::new());
+                x_reserve_mapped(&mut hits, 40_000);
+                x_reserve_mapped(&mut keys, 140_000);
+                for j in 0..n {
+                    let strip = j * strips / n;
+                    keys.push(((strip as u64) << 32) | (parts * j + p) as u64);
+                    hits.push(hit_of(parts * j + p));
+                }
+                PartHits::of(hits, keys)
+            })
+            .collect()
+    };
+    let held = |lists: &[PartHits]| -> usize {
+        // (the system's page is at most 64 KiB: `PartHits::give_back`)
+        let inner = |base: usize, bytes: usize| {
+            (base + (1 << 16)..(base + bytes).saturating_sub(1 << 16))
+                .step_by(4096)
+                .filter(|&at| x_page_held(at))
+                .count()
+        };
+        lists
+            .iter()
+            .map(|list| {
+                inner(list.hits.as_ptr() as usize, n * size_of::<UngappedHit>())
+                    + inner(list.keys.as_ptr() as usize, n * size_of::<u64>())
+            })
+            .sum()
+    };
+    let lists = make();
+    assert!(held(&lists) > parts * 100, "the lists are there before");
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    let mut hits = Vec::new();
+    pool.install(|| hits_by_strips_on_pool(&mut hits, &lists, strips, strips));
+    let in_order = |hits: &[UngappedHit]| {
+        assert!(hits
+            .iter()
+            .map(|hit| hit.seed_q_off as usize)
+            .eq(0..parts * n));
+    };
+    in_order(&hits);
+    assert_eq!(held(&lists), 0, "on a pool");
+    let (lists, mut hits) = (make(), Vec::new());
+    hits_by_strips_here(&mut hits, &lists, strips, &mut Vec::new());
+    in_order(&hits);
+    assert_eq!(held(&lists), 0, "on one thread");
+}
+
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge whose pages go back
+// (`RangesRead`): never one that a range before it still reads, each once, all of them by the end, in
+// at most `STEPS` steps and one more: random hit counts, some ranges empty, ended in random orders.
+#[test]
+fn a_range_goes_back_once_and_after_every_range_before_it() {
+    let mut rng = Lcg(0x2601_0041);
+    for round in 0..200u64 {
+        let ranges = 1 + (rng.next() % 60) as usize;
+        let mut before = vec![0usize];
+        for _ in 0..ranges {
+            let hits = if round % 4 == 0 { 0 } else { rng.next() % 5 };
+            before.push(before[before.len() - 1] + hits as usize);
+        }
+        let mut order: Vec<usize> = (0..ranges).collect();
+        for i in (1..ranges).rev() {
+            order.swap(i, (rng.next() % (i as u64 + 1)) as usize);
+        }
+        let (mut read, mut ended) = (RangesRead::new(ranges), vec![false; ranges]);
+        let (mut back, mut steps) = (0usize, 0usize);
+        for r in order {
+            ended[r] = true;
+            if let Some(of) = read.ended(r, &before) {
+                assert_eq!(of.start, back, "each range once, in order");
+                assert!(of.end > of.start && ended[..of.end].iter().all(|&e| e));
+                (back, steps) = (of.end, steps + 1);
+            }
+        }
+        assert_eq!(back, ranges);
+        assert!(steps <= RangesRead::STEPS + 1, "{steps} steps");
+    }
+}
+
 // No NCBI counterpart (LOSAT_X_BNMAPPED): the merge of a stage grows its list as the seed stages'
 // pushes do (`x_reserve_ungapped` with `x_bn_mapped()`), so that a long list is a mapped buffer
 // and goes back to the system when the chunk's gapped stage has read it, whichever way the hits came:

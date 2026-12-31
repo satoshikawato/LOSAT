@@ -2780,39 +2780,91 @@ fn path_of(path: &[u8]) -> PathBuf {
     PathBuf::from(std::str::from_utf8(path).unwrap())
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:809-813
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
 // PD-LOSAT-NCBI-DEFECTS exception #2598
-/// An alias file that names the volume of its own name as `./more` is the database that the name
-/// `more` gives, in the working directory: each other name of its `DBLIST` counts once, where NCBI
-/// counts it again at each of its passes over the alias file (about 2,000).
+/// An alias file that names the volume of its own name as `./more` or `../x/more` opens where NCBI
+/// opens it, in its folder (also through a link of the folder), as the database of the bare name
+/// `more`: each other name of its `DBLIST` counts once, where NCBI counts it at each pass. From
+/// another folder, by an absolute name, without the volume, and in a ring of several alias files it
+/// is the error, whatever volume of that name the working directory holds.
 #[cfg(unix)]
 #[test]
-fn an_alias_file_that_names_its_volume_by_another_spelling_is_read_once() {
+fn an_alias_file_that_names_its_own_volume_opens_in_its_folder_only() {
     use super::super::SearchPath;
+    use super::{list_volume_paths, LocalCopy};
     let dir = crate::utils::test_dir::TempDir::unique("alias-own");
+    let root = std::fs::canonicalize(&*dir).unwrap();
+    std::fs::create_dir_all(root.join("x")).unwrap();
+    std::fs::create_dir_all(root.join("away")).unwrap();
+    std::os::unix::fs::symlink("x", root.join("link")).unwrap();
     let db = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
-    for ext in ["pin", "phr", "psq"] {
-        std::fs::copy(
-            db.join(format!("ord.pdb.{ext}")),
-            dir.join(format!("more.{ext}")),
-        )
-        .unwrap();
-        std::fs::copy(
-            db.join(format!("prot_v4.{ext}")),
-            dir.join(format!("other.{ext}")),
-        )
-        .unwrap();
-    }
-    let search = SearchPath::new(&dir, None, None);
-    let read = |own: &str| {
-        std::fs::write(dir.join("more.pal"), format!("DBLIST {own} other\n")).unwrap();
-        let opened = SeqDb::open_in(b"more", SeqType::Protein, &search).unwrap();
-        let volumes = super::info_volumes(b"more", SeqType::Protein, &search).unwrap();
-        (opened.printed_num_seqs(), opened.title().to_vec(), volumes)
+    let volume = |from: &str, to: &str| {
+        for ext in ["pin", "phr", "psq"] {
+            let to = root.join(format!("{to}.{ext}"));
+            std::fs::copy(db.join(format!("{from}.{ext}")), to).unwrap();
+        }
     };
-    let plain = read("more");
+    volume("ord.pdb", "x/more");
+    volume("prot_v4", "x/other");
+    volume("prot_v4", "away/more");
+    let write = |name: &str, dblist: &str| {
+        std::fs::write(root.join("x").join(name), format!("DBLIST {dblist}\n")).unwrap();
+    };
+    let base = |name: &str| root.join(name).into_os_string().into_encoded_bytes();
+    let read = |cwd: &str| -> Result<_, SeqDbError> {
+        let search = SearchPath::new(&root.join(cwd), None, None);
+        let opened = SeqDb::open_in(&base("x/more"), SeqType::Protein, &search)?;
+        let volumes = super::info_volumes(&base("x/more"), SeqType::Protein, &search)?;
+        Ok((opened.printed_num_seqs(), opened.title().to_vec(), volumes))
+    };
+    let removed = |cwd: &str| {
+        let cwd = base(cwd);
+        let search = || SearchPath::new(path_of(&cwd).as_path(), None, None);
+        let listed = list_volume_paths(
+            &base("x/more"),
+            SeqType::Protein,
+            LocalCopy::NotedIn(&cwd),
+            &search,
+            |_| (),
+        );
+        listed.unwrap().1.map(|listed| listed.files)
+    };
+    let recursive = |error: SeqDbError| {
+        assert_eq!(
+            String::from_utf8(error.ncbi_message().unwrap()).unwrap(),
+            "Illegal configuration: DB alias files are mutually recursive."
+        );
+    };
+    write("more.pal", "more other");
+    let (plain, files) = (read("x").unwrap(), removed("x").unwrap());
     assert_eq!(plain.0.to_string(), "14");
-    for own in ["./more", ".//more", "././more"] {
-        assert_eq!(read(own), plain, "{own}");
+    for own in ["./more", ".//more", "././more", "../x/more", "../link/more"] {
+        write("more.pal", &format!("{own} other"));
+        for cwd in ["x", "link"] {
+            assert_eq!(read(cwd).unwrap(), plain, "{own} in {cwd}");
+            assert_eq!(removed(cwd).unwrap(), files, "{own} in {cwd}");
+        }
+        recursive(read("away").unwrap_err());
+        recursive(removed("away").unwrap_err());
     }
+    for own in ["x/more", "x/./more", "link/more"] {
+        write("more.pal", &format!("{} other", root.join(own).display()));
+        recursive(read("x").unwrap_err());
+        recursive(removed("x").unwrap_err());
+    }
+    write("more.pal", "b");
+    write("b.pal", "./more other");
+    recursive(read("x").unwrap_err());
+    // Eight alias files that each name all of them.
+    let all: Vec<String> = (0..8).map(|at| format!("./all{at}")).collect();
+    for at in 0..8 {
+        volume("ord.pdb", &format!("x/all{at}"));
+        write(&format!("all{at}.pal"), &all.join(" "));
+    }
+    write("more.pal", "all0");
+    recursive(read("x").unwrap_err());
+    write("more.pal", "./more other");
+    std::fs::remove_file(root.join("x/more.pin")).unwrap();
+    recursive(read("x").unwrap_err());
 }

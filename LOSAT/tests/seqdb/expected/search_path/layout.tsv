@@ -208,3 +208,31 @@ text	ring/pair.pal	DBLIST ./left ../ring/right\n
 text	ring/left.pal	DBLIST ./third\n
 text	ring/right.pal	DBLIST sub/../third\n
 text	ring/third.pal	TITLE named by two alias files\nDBLIST own\n
+dir	ring/x
+dir	ring/z
+dir	ring/w
+symlink	ring	ring_link
+text	ring/own_dot.pal	DBLIST {R}/ring/./own_dot\n
+text	ring/own_link.pal	DBLIST {R}/ring_link/own_link\n
+text	ring/abs_a.pal	DBLIST abs_b\n
+text	ring/abs_b.pal	DBLIST {R}/ring/./abs_a\n
+text	ring/x/top.pal	DBLIST back_a\n
+text	ring/x/back_a.pal	DBLIST back_b\n
+text	ring/z/back_b.pal	DBLIST ../x/back_a\n
+text	ring/up_own.pal	TITLE an alias that names itself through the folder above\nDBLIST ../ring/up_own\n
+text	ring/nest.pal	DBLIST up_own\n
+copy	ord.pdb.pin	ring/own_dot.pin
+copy	ord.pdb.phr	ring/own_dot.phr
+copy	ord.pdb.psq	ring/own_dot.psq
+copy	ord.pdb.pin	ring/own_link.pin
+copy	ord.pdb.phr	ring/own_link.phr
+copy	ord.pdb.psq	ring/own_link.psq
+copy	ord.pdb.pin	ring/abs_a.pin
+copy	ord.pdb.phr	ring/abs_a.phr
+copy	ord.pdb.psq	ring/abs_a.psq
+copy	ord.pdb.pin	ring/up_own.pin
+copy	ord.pdb.phr	ring/up_own.phr
+copy	ord.pdb.psq	ring/up_own.psq
+copy	ord.pdb.pin	ring/w/back_a.pin
+copy	ord.pdb.phr	ring/w/back_a.phr
+copy	ord.pdb.psq	ring/w/back_a.psq

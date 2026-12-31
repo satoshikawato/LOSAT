@@ -73,6 +73,12 @@ f20_alias_ring_of_three	empty	{R}/ring	<none>	three_a	error	\e	\e	\e	Illegal con
 f21_alias_names_its_volume_by_another_spelling	empty	{R}/ring	<none>	own	error	\e	\e	\e	Illegal configuration: DB alias files are mutually recursive.	2	65536 open files	\e
 f22_one_alias_file_linked_in_two_dirs	empty	{R}/ring	<none>	linked	ok	one alias file in two folders	3	{R}/ring/sub/linked.pal	\e	0	\e	\e
 f23_two_aliases_name_a_third	ring	<unset>	<none>	pair	ok	named by two alias files; named by two alias files	8	{R}/ring/./left.pal | {R}/ring/../ring/right.pal	\e	0	65536 open files	\e
+f24_alias_names_itself_absolutely_with_a_dot	ring	<unset>	<none>	own_dot	error	\e	\e	\e	Illegal configuration: DB alias files are mutually recursive.	2	\e	\e
+f25_alias_names_itself_through_a_linked_dir	ring	<unset>	<none>	own_link	error	\e	\e	\e	Illegal configuration: DB alias files are mutually recursive.	2	\e	\e
+f26_alias_ring_with_an_absolute_name	ring	<unset>	<none>	abs_a	error	\e	\e	\e	Illegal configuration: DB alias files are mutually recursive.	2	\e	\e
+f27_alias_ring_found_along_the_search_path	ring/w	{R}/ring/x:{R}/ring/z	<none>	top	error	\e	\e	\e	Illegal configuration: DB alias files are mutually recursive.	2	\e	\e
+f28_alias_names_its_volume_through_the_dir_above	ring	<unset>	<none>	nest	ok	an alias that names itself through the folder above	4	{R}/ring/up_own.pal	\e	0	\e	\e
+f29_alias_names_its_volume_from_elsewhere	empty	{R}/ring	<none>	up_own	error	\e	\e	\e	Illegal configuration: DB alias files are mutually recursive.	2	\e	\e
 g01_unset	empty	<unset>	<none>	nothere	error	\e	\e	\e	No alias or index file found for protein database [nothere] in search path [{R}/empty::]. Please verify the spelling of the BLAST database and its molecule type.	2	\e	\e
 g02_one_dir	empty	{R}/b1	<none>	nothere	error	\e	\e	\e	No alias or index file found for protein database [nothere] in search path [{R}/empty:{R}/b1:]. Please verify the spelling of the BLAST database and its molecule type.	2	\e	\e
 g03_two_dirs	empty	{R}/b1:{R}/b2	<none>	nothere	error	\e	\e	\e	No alias or index file found for protein database [nothere] in search path [{R}/empty:{R}/b1:{R}/b2:]. Please verify the spelling of the BLAST database and its molecule type.	2	\e	\e

@@ -10,6 +10,8 @@
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1-1560
 //! The rows whose output depends on the time-seeded random sample (`seed` not `-`) are skipped
 //! here; a crate-internal test covers them.
+//! Every row runs through the library API too (`losat::api::run_blastdbcheck`, by
+//! `examples/library_command_line`), but for those skipped; it refuses `-xmlhelp`.
 
 #![cfg(unix)]
 
@@ -19,6 +21,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::library_examples::example_binary;
 
 mod temp_support;
 use temp_support::empty_home;
@@ -355,8 +359,9 @@ fn command(binary: &Path, cwd: &Path, home: &Path, row: &Row) -> Command {
     command
 }
 
-/// The run of `losat blastdbcheck` for `row` in the fresh run directory `dir`.
-fn run(dir: &Path, row: &Row) -> Run {
+/// The run of `binary` (`losat`, or the library's example) with `blastdbcheck` for `row` in the
+/// fresh run directory `dir`.
+fn run(binary: &Path, dir: &Path, row: &Row) -> Run {
     let dir = fresh_run_dir(dir);
     build(&dir, row);
     let before = listing(&dir);
@@ -367,19 +372,14 @@ fn run(dir: &Path, row: &Row) -> Run {
         .collect();
     let io = dir.with_extension("io");
     fs::create_dir_all(&io).unwrap();
-    let mut child = command(
-        Path::new(env!("CARGO_BIN_EXE_losat")),
-        &cwd,
-        &dir.join("home"),
-        row,
-    )
-    .arg("blastdbcheck")
-    .args(&arguments)
-    .stdin(Stdio::null())
-    .stdout(fs::File::create(io.join("out")).unwrap())
-    .stderr(fs::File::create(io.join("err")).unwrap())
-    .spawn()
-    .unwrap();
+    let mut child = command(binary, &cwd, &dir.join("home"), row)
+        .arg("blastdbcheck")
+        .args(&arguments)
+        .stdin(Stdio::null())
+        .stdout(fs::File::create(io.join("out")).unwrap())
+        .stderr(fs::File::create(io.join("err")).unwrap())
+        .spawn()
+        .unwrap();
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -561,16 +561,24 @@ fn expected_widened(name: &str) -> Run {
     (out, Vec::new(), rc, String::new())
 }
 
-#[test]
-fn blastdbcheck_gives_ncbis_bytes() {
+/// The library API's refusal of `-xmlhelp`.
+const XMLHELP_REFUSAL: &[u8] = b"Error: the option -xmlhelp runs on the command line of LOSAT's \
+    BLASTDBCHECK only: the library API and the Web engine do not write NCBI's XML description of \
+    the arguments\n";
+
+/// The rows whose run by `binary` differs from NCBI's, but for those that the clock seeds
+/// (`seed`), which no run of a process repeats (`library`: the example, which ends every failure
+/// with exit status 1).
+fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
+    let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
     for row in rows() {
         if row.seed != "-" {
             continue;
         }
         let name = row.id.clone();
-        let dir = scratch(&name);
-        let got = run(&dir, &row);
+        let dir = scratch(&format!("{tag}-{name}"));
+        let got = run(binary, &dir, &row);
         if must_refuse(&name) {
             let refused = got.2 == 1
                 && got.1.starts_with(b"Error: ")
@@ -588,11 +596,18 @@ fn blastdbcheck_gives_ncbis_bytes() {
             }
             continue;
         }
-        let want = if APPROVED_WIDENED_OVERFLOW.contains(&name.as_str()) {
+        let mut want = if APPROVED_WIDENED_OVERFLOW.contains(&name.as_str()) {
             expected_widened(&name)
         } else {
             expected(&name)
         };
+        if library {
+            want.2 = i32::from(want.2 != 0);
+            if words(&row.args).iter().any(|word| word == "-xmlhelp") {
+                // The library API writes no XML of the arguments: it refuses the option.
+                want = (Vec::new(), XMLHELP_REFUSAL.to_vec(), 1, String::new());
+            }
+        }
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, expected {}\nLOSAT stdout: {:?}\nexpected stdout:  {:?}\n\
@@ -611,9 +626,24 @@ fn blastdbcheck_gives_ncbis_bytes() {
             let _ = fs::remove_dir_all(&dir);
         }
     }
+    differ
+}
+
+#[test]
+fn blastdbcheck_gives_ncbis_bytes() {
+    let differ = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
     assert!(
         differ.is_empty(),
         "rows that differ from expected: {differ:?}"
+    );
+}
+
+#[test]
+fn blastdbcheck_through_the_library_gives_the_command_line_s_bytes() {
+    let differ = rows_that_differ(&example_binary("library_command_line"), true);
+    assert!(
+        differ.is_empty(),
+        "rows that differ through the library: {differ:?}"
     );
 }
 

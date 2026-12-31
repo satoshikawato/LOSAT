@@ -4,8 +4,8 @@
 //! A run (the command line's, or one library call, `api::held`) opens its `-db` database at its
 //! first search and each later search reads that object. Each program's one open function
 //! (`BlastpDatabase::open_held` and its siblings) opens through [`HeldDatabase::open`], with its
-//! own opening (`open_restricted`) as the closure, and the search gives the database back at its
-//! end ([`HeldDatabase::give_back`]).
+//! own opening (`open_restricted`) as the closure, and searches it in
+//! [`HeldDatabase::search_opened`], which gives the database back at the search's end.
 //!
 //! # Reuse proof
 //!
@@ -32,6 +32,9 @@
 //! - the program's own fields are proved, and made again where a search writes them, at
 //!   [`SearchDatabase::begin_own_fields`], whose exhaustive pattern does not build when a field is
 //!   added until it is put there;
+//! - its files are those of the opening: a run reads them as NCBI's process does, whatever becomes
+//!   of their names; a session drops the held databases before a call where a file has changed
+//!   (`utils::files_read`);
 //! - the opening's writes (the list's and the alias files' warnings) are written again where the
 //!   later search would open the database (`report::archive::DiagnosticWrites::write_again`).
 
@@ -82,8 +85,10 @@ pub(crate) struct HeldDatabase<D> {
     sized: Option<OpenedDatabase>,
     /// The total length of the mixer's first size ([`HeldDatabase::total_length`]), once read: the
     /// name records' sum (`names_total_length`: each name opened alone, without the list), the
-    /// same for every search of the run.
+    /// same for every search of the run. The 0 of an opening that failed is not kept.
     total: Option<i64>,
+    /// Whether the search only opens the database ([`HeldDatabase::set_only_opens`]).
+    only_opens: bool,
 }
 
 /// The held database and what a later search starts from ([`HeldDatabase`]).
@@ -106,17 +111,22 @@ impl<D> Default for HeldDatabase<D> {
             opened: None,
             sized: None,
             total: None,
+            only_opens: false,
         }
     }
 }
 
 impl<D: SearchDatabase> HeldDatabase<D> {
+    /// The type of the sequences of the program's `-db`.
+    pub(crate) const SEQTYPE: SeqType = D::SEQTYPE;
+
     /// Drops what is held for another `-db` value than `name`, so that the database `name` is
     /// opened. The searches of one run ask for one name (`api::held`).
     fn hold_for(&mut self, name: &[u8]) {
         if self.name != name {
             *self = Self {
                 name: name.to_vec(),
+                only_opens: self.only_opens,
                 ..Self::default()
             };
         }
@@ -176,9 +186,36 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         Ok(database)
     }
 
-    /// Takes the database back after its search ([`HeldDatabase::open`]), for the run's later
-    /// searches.
-    pub(crate) fn give_back(&mut self, database: D) {
+    // No NCBI counterpart: NCBI's application opens its database for its one run; the opening of a
+    // library session (`api::open_session`) is the run of a search up to this point.
+    /// Whether the next searches end once their database is open and given back
+    /// ([`HeldDatabase::search_opened`]): the opening search of a library session
+    /// (`api::open_session`), which alone sets it.
+    pub(crate) fn set_only_opens(&mut self, only: bool) {
+        self.only_opens = only;
+    }
+
+    /// `search` of `database`, which the program's opening gave ([`HeldDatabase::open`]): each
+    /// program's one step from its opened database on. The database is given back for the run's
+    /// later searches, after an error too: what the search changed in it is given back before the
+    /// next, but for a later query batch ([`HeldDatabase::open`]). A session's opening search ends
+    /// here, before `search` ([`HeldDatabase::set_only_opens`]).
+    pub(crate) fn search_opened(
+        &mut self,
+        database: D,
+        search: impl FnOnce(&D) -> Result<()>,
+    ) -> Result<()> {
+        let searched = match self.only_opens {
+            true => Ok(()),
+            false => search(&database),
+        };
+        self.give_back(database);
+        searched
+    }
+
+    /// Takes the database back after its search ([`HeldDatabase::search_opened`]), for the run's
+    /// later searches.
+    fn give_back(&mut self, database: D) {
         if let Some(opened) = self.opened.as_mut() {
             opened.database = Some(database);
         }
@@ -205,12 +242,13 @@ impl<D: SearchDatabase> HeldDatabase<D> {
             (Some(database), _) => names_total_length(database.db(), name, masks),
             // An opening handed to the next search: its total, as `open_for_total` reads it of its
             // own opening (0 where it failed).
-            (None, Some(opened)) => opened
-                .as_ref()
-                .map_or(0, |db| names_total_length(db, name, masks)),
+            (None, Some(Ok(db))) => names_total_length(db, name, masks),
+            (None, Some(Err(_))) => return 0,
             (None, None) => {
                 let (total, opened) = open_for_total(name, D::SEQTYPE, settings, masks);
-                self.sized = Some(opened);
+                if self.sized.insert(opened).is_err() {
+                    return total;
+                }
                 total
             }
         };
@@ -232,6 +270,14 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         self.hold_for(name);
         debug_assert!(!self.holds_database(), "a held database opened again");
         self.sized = Some(opened);
+    }
+
+    // No NCBI counterpart: a run of NCBI's application ends with the error of its opening.
+    /// Drops the error of an opening made for a search that did not take it (the batches of
+    /// `api::run_batches` dropped before their first), which belongs to the run that made it: the
+    /// next call of a library session is a run of its own (`api::open_session`).
+    pub(crate) fn drop_failed_opening(&mut self) {
+        self.sized.take_if(|opened| opened.is_err());
     }
 
     /// The database that the next search reads, where a search opened it and gave it back.

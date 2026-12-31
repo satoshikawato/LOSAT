@@ -333,7 +333,7 @@ impl Volume {
     pub(super) fn has_seqid_index(&self) -> bool {
         ["og", "os", "si", "ni"]
             .iter()
-            .any(|ext| with_extension(&self.base, self.index.seqtype, ext).is_file())
+            .any(|ext| super::alias::exists(&with_extension(&self.base, self.index.seqtype, ext)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
@@ -476,6 +476,21 @@ impl Volume {
             .and_then(|bytes| bytes.checked_sub(1))
             .and_then(|residues| u32::try_from(residues).ok())
             .ok_or_else(|| self.index.sequence_changed(oid, 2))
+    }
+
+    /// `protein_length` of every sequence of the volume, from one read of their offsets. Offsets that
+    /// one read does not give are read one by one, for the error of the first sequence that has one.
+    pub(crate) fn protein_lengths(&self) -> Result<Vec<u32>, SeqDbError> {
+        let count = self.num_oids();
+        let offsets = self.index.sequence_offsets(0, count).unwrap_or_default();
+        let lengths: Option<Vec<u32>> = offsets
+            .windows(2)
+            .map(|ends| ends[1].checked_sub(ends[0])?.checked_sub(1))
+            .collect();
+        match lengths {
+            Some(lengths) if lengths.len() == count as usize => Ok(lengths),
+            _ => (0..count).map(|oid| self.protein_length(oid)).collect(),
+        }
     }
 
     fn protein_seq_bounds(&self, oid: u32) -> Result<(u64, u64), SeqDbError> {
@@ -2851,37 +2866,6 @@ impl Volume {
             &|oid, record, path| {
                 self.kept_lines(oid, record, path, decode_defline_taxids(record, path, oid))
             },
-            visit,
-        )
-    }
-
-    /// `visit_defline_taxids` with the decoder of `defline_set` (`header::decode_full`), which
-    /// reads the definition lines of any Seq-ids, parsed ones too: the taxid of every definition
-    /// line, 0 for none (item T: the check of NCBI's taxonomy cache,
-    /// `algorithm::common::database::TaxdbRun::cache_collision`).
-    pub(super) fn visit_defline_set_taxids(
-        &self,
-        first: u32,
-        end: u32,
-        piece_bytes: u64,
-        visit: &mut dyn FnMut(u32, Result<Vec<i32>, SeqDbError>) -> bool,
-    ) -> bool {
-        let taxids = |set: crate::seqid::DeflineSet| -> Vec<i32> {
-            set.deflines
-                .iter()
-                .map(|defline| defline.taxid.unwrap_or(0))
-                .collect()
-        };
-        self.visit_headers(
-            first,
-            end,
-            piece_bytes,
-            &|oid| {
-                self.read_header_record(oid, &self.hdr, |record, path| {
-                    self.decode_kept_set(oid, record, path).map(taxids)
-                })
-            },
-            &|oid, record, path| self.decode_kept_set(oid, record, path).map(taxids),
             visit,
         )
     }

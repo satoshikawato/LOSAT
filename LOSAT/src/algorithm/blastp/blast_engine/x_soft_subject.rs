@@ -116,7 +116,7 @@ fn scan_standard<K: XCell>(
 /// first, which NCBI tests on that chunk's fresh diagonals.
 #[cold]
 #[inline(never)]
-pub(super) fn x_for_each_hit(
+pub(crate) fn x_for_each_hit(
     lookup: &BlastpRuntimeLookup,
     subject: &[u8],
     subject_length: usize,
@@ -326,7 +326,7 @@ fn call_candidate<F>(
 /// distance as its context test reads it in the offsets of the hit's batch
 /// (`common::diag_entry::batch_context_distance`; as it is on one ring, whose batch starts at 0).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn x_scan_two_hit_ranges<T, F>(
+pub(crate) fn x_scan_two_hit_ranges<T, F>(
     lookup: &BlastpRuntimeLookup,
     subject: &[u8],
     subject_length: usize,

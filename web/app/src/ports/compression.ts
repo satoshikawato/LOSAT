@@ -8,7 +8,8 @@ export interface Compression {
   gzip(blocks: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array>;
   /**
    * The bytes that a gzip file holds, in order. It throws when the gzip data is damaged or cut short (often only at its
-   * end, where the checksum is); leaving the iteration early stops reading the file, whatever it would still inflate to.
+   * end, where the checksum is); leaving the iteration early stops reading the file, whatever it would still inflate to. So does
+   * `signal`, also while a read of the file does not answer; the iteration then throws its reason.
    */
-  gunzip(file: Blob): AsyncIterable<Uint8Array>;
+  gunzip(file: Blob, signal?: AbortSignal): AsyncIterable<Uint8Array>;
 }

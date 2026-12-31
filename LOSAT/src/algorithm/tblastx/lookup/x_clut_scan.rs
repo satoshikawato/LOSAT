@@ -40,6 +40,8 @@ use super::*;
 #[cfg(target_arch = "x86_64")]
 use crate::algorithm::tblastx::x_scan_byte::vector::{X_LIST_STEP, X_MASK_POS};
 #[cfg(target_arch = "x86_64")]
+use crate::utils::x_hint::prefetch;
+#[cfg(target_arch = "x86_64")]
 use std::cell::RefCell;
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
@@ -508,13 +510,13 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                         .zip(&s_off[..listed])
                     {
                         // Cache hints only (as in `for_each_cell`).
-                        x_prefetch(
+                        prefetch(
                             starts
                                 .as_ptr()
                                 .wrapping_add(window[X_STARTS_AHEAD] as usize),
                         );
                         let later = starts[window[X_HITS_AHEAD] as usize] as usize;
-                        x_prefetch(self.hits.as_ptr().wrapping_add(later));
+                        prefetch(self.hits.as_ptr().wrapping_add(later));
                         if !x_copy_cell(
                             self.cell(window[0] as usize),
                             s as usize,

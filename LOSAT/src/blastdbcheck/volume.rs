@@ -217,7 +217,7 @@ impl<'a> Volume<'a, '_> {
     /// process there (`Diag::closed`: `Stop::Closed`).
     fn post(&mut self, texts: Vec<String>) -> Result<(), Stop> {
         for text in texts {
-            self.diag.err_post(&text);
+            self.diag.taxdb_post(&text);
         }
         self.closed()
     }
@@ -651,7 +651,7 @@ impl<'a> Volume<'a, '_> {
         if !has_set || set.deflines.is_empty() {
             return Ok(Some(Failure::own("bioseq", "no bioseq")));
         }
-        if let Some(failure) = self.bioseq(at, oid as u32, set)? {
+        if let Some(failure) = self.bioseq(at, set)? {
             return Ok(Some(failure));
         }
         if self.flags.taxids && !has_taxid(oid, set)? {
@@ -706,12 +706,7 @@ impl<'a> Volume<'a, '_> {
     /// The rest of `GetBioseq` of the OID at `at` whose definition lines are `set`: its length
     /// (none for no letters or negative signed 32-bit length), a nucleotide's letters with its
     /// ambiguities, and the taxonomy lookups of its sources, whose texts are posted.
-    fn bioseq(
-        &mut self,
-        at: SeqLocation,
-        oid: u32,
-        set: &DeflineSet,
-    ) -> Result<Option<Failure>, Stop> {
+    fn bioseq(&mut self, at: SeqLocation, set: &DeflineSet) -> Result<Option<Failure>, Stop> {
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1386
         // `x_GetSequence`'s length, as `GetSequence` read it (the null pointer's -1).
         let len = match self.db.seqtype() {
@@ -732,7 +727,7 @@ impl<'a> Volume<'a, '_> {
                 return Failure::of("bioseq", &error).map(Some);
             }
         }
-        match self.run.bioseq_texts(self.db, oid, set, None) {
+        match self.run.bioseq_texts(self.db, set, None) {
             Ok(texts) => {
                 self.post(texts)?;
                 Ok(None)

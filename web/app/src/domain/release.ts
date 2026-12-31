@@ -15,10 +15,17 @@ export const RELEASE_META = 'losat-release';
  */
 export const RELEASE_FORMAT = 1;
 /**
- * The folders whose files are named by their content (Vite's files, the engine modules): one name never means two
- * contents, and _headers marks them immutable (tests/unit/headers.test.ts compares the two).
+ * The folder of the files that index.html itself names, its script and its style sheet (vite.config.ts puts them there).
+ * _headers says nothing of their caching, so a browser asks the site for them at every visit. The host gives a missing file
+ * the headers of its path: might a browser keep them, one that was once told "not found" would keep that answer, and no code
+ * of LOSAT would run to ask again.
  */
-export const CONTENT_NAMED_FOLDERS: readonly string[] = ['/assets/', '/engine/'];
+export const ENTRY_FOLDER = '/entry/';
+/**
+ * The folders whose files are named by their content (Vite's files, the engine modules): one name never means two contents,
+ * so _headers may let browsers keep them, and does but for ENTRY_FOLDER (tests/unit/headers.test.ts compares the two).
+ */
+export const CONTENT_NAMED_FOLDERS: readonly string[] = [ENTRY_FOLDER, '/assets/', '/engine/'];
 
 export interface ReleaseFile {
   /** The path on the site: "/assets/…", and "/" for index.html, as the host serves it. */

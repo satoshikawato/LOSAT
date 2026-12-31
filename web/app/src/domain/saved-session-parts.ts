@@ -3,7 +3,8 @@
 // together once, in the memory that it keeps; the runs' outputs go to the Data worker instead.
 import type { FastaReader, InputRole, RecordIds, RecordKeys } from 'losat/domain';
 import type { InputSnapshot } from './run';
-import { runBlocks, sharedBlocks, SessionFileError, type PlacedBlock, type SessionManifest, type SessionRun } from './saved-session';
+import { sessionBlocks, SessionFileError, type PlacedBlock, type SessionManifest, type SessionRun } from './saved-session';
+import { formatBytes } from './units';
 
 const LF = 0x0a;
 
@@ -12,10 +13,10 @@ export type RecordPlaces = Pick<InputSnapshot, 'recordStarts' | 'recordEnds'>;
 
 /** The blocks of a file that the page keeps, in the file's order. */
 const keptBlocks = (manifest: SessionManifest): readonly PlacedBlock[] =>
-  [...sharedBlocks(manifest), ...manifest.runs.flatMap((run, k) => runBlocks(run, k + 1))].filter(({ block }) => block.kind !== 'stream');
+  sessionBlocks(manifest).filter(({ block }) => block.kind !== 'stream');
 
 /** The bytes of the page's memory that the file takes: its blocks, and for each table the ends of its IDs. */
-export const memoryOf = (manifest: SessionManifest): number =>
+const memoryOf = (manifest: SessionManifest): number =>
   keptBlocks(manifest).reduce((sum, { length }) => sum + length, manifest.tables.reduce((sum, { records }) => sum + 8 * records, 0));
 
 export class SessionParts {
@@ -32,7 +33,7 @@ export class SessionParts {
       this.ends = manifest.tables.map(({ records }) => new Float64Array(records));
     } catch {
       this.held.clear();
-      throw new SessionFileError(`The session file cannot be opened: the browser has no memory for the ${memoryOf(manifest)} bytes of its sequences and files.`);
+      throw new SessionFileError(`This browser tab has no memory for the ${formatBytes(memoryOf(manifest))} of its sequences and files.`);
     }
   }
 

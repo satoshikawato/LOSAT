@@ -80,8 +80,8 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The argv words of a call that takes an argv (`start`, `validate`, `register_inputs`, `run`,
-/// `tool`), read once the process's environment is the one that the host gives at this call
+/// The argv words of a call that takes an argv (`start`, `validate`, `register_inputs`, `strategy`,
+/// `run`, `tool`), read once the process's environment is the one that the host gives at this call
 /// (`run::read_host_environment`, docs/web/abi_v2.md §3): each call of a run finds the files
 /// along the search path of the run's `BLASTDB` and reads the run's `TZ`, not those of an earlier
 /// run of the instance, so `validate` refuses what the run refuses (line WQA D35, 2026-11-30). As
@@ -91,8 +91,10 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
     Ok(words(text(ptr, len, "argv")?))
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 24 since `register` and `register_inputs` take
-/// the length of each input and ask the host for its bytes (`losat_host.input_read`, `input.rs`);
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 25 since `losat_web2_strategy`, which gives the
+/// program and the inputs of a search strategy file, its sequences on stream 17
+/// (`emit::STREAM_STRATEGY_INPUTS`); 24 since `register` and `register_inputs` take the
+/// length of each input and ask the host for its bytes (`losat_host.input_read`, `input.rs`);
 /// 23 since the *scan*, *register* and *inputs*
 /// answers give their records as columns on stream 16 (`emit::STREAM_RECORD_COLUMNS`,
 /// `columns::ColumnWriter`) and only their number and the reader's error on stream 2 (line
@@ -150,7 +152,7 @@ unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, Stri
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    24
+    25
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -242,6 +244,21 @@ pub unsafe extern "C" fn losat_web2_validate(argv_ptr: *const u8, argv_len: usiz
         })
         // A refused argv starts no run: its import of a search strategy is dropped.
         .inspect_err(|_| imported::end_run())?;
+        Ok(0)
+    })
+}
+
+/// Gives what the search strategy file of the argv (`-import_search_strategy NAME`, registered as
+/// kind 3) supplies to its run (`imported::emit_inputs`): the *strategy* JSON on stream 2 and the
+/// strategy's sequences on stream 17. Fails with the CLI's message where the import does, and with
+/// a sentence of its own for an argv that reaches no import (`run::strategy_import`).
+///
+/// # Safety
+/// The pointer arguments must describe readable buffers of the given lengths.
+#[no_mangle]
+pub unsafe extern "C" fn losat_web2_strategy(argv_ptr: *const u8, argv_len: usize) -> i32 {
+    guarded(|| {
+        imported::emit_inputs(&call_argv(argv_ptr, argv_len)?)?;
         Ok(0)
     })
 }

@@ -1652,7 +1652,7 @@ fn the_scientific_name_follows_the_taxid_and_an_unknown_taxid_leaves_the_id_alon
     let xml = one_hsp_named(b"t", Xml2Target::Database, 9606, Xml2Kind::Single16, &empty);
     assert!(xml.contains("<sciname></sciname>"), "{xml}");
     // not found: the description is the id alone, the hit keeps its length
-    let missing = HitTaxonomy::NotFound(Vec::new());
+    let missing = HitTaxonomy::NotFound;
     let xml = one_hsp_named(
         b"t",
         Xml2Target::Database,

@@ -1,3 +1,5 @@
+<!-- description: Apply SEG low-complexity masking to protein FASTA or BLAST databases with LOSAT segmasker, adjusting -window, -locut, -hicut, and ASN.1 mask formats. -->
+
 # segmasker
 
 `losat segmasker` (`segmasker` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) masks low-complexity regions in protein FASTA files or BLAST databases using SEG, matching NCBI `segmasker` 1.0.0 byte for byte across all eight output formats. Like NCBI `segmasker`, it runs the `blastp`/`blastx` SEG filter without merging overlapping segments.

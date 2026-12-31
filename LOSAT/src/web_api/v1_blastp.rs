@@ -10,20 +10,6 @@ use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{OutputSink, ReportOutputs};
 use crate::report::OutputFormat;
 
-pub(super) fn run_web_pair(
-    args: BlastpArgs,
-    query_fasta: &str,
-    subject_fasta: &str,
-) -> Result<Vec<u8>> {
-    run_web_pair_bytes(
-        args,
-        query_fasta.as_bytes(),
-        subject_fasta.as_bytes(),
-        "",
-        "",
-    )
-}
-
 /// The tabular fields that ABI v1's BLASTP wrote (before line CLI C2 moved BLASTP to the shared
 /// tabular writer, which writes every one of NCBI's fields): its arguments are frozen (plan TD-1),
 /// so a field outside them stays its error.
@@ -81,12 +67,10 @@ pub(super) fn v1_output_format(
     Ok((format, fields))
 }
 
-pub(super) fn run_web_pair_bytes(
+pub(super) fn run_web_pair(
     args: BlastpArgs,
-    query_fasta: &[u8],
-    subject_fasta: &[u8],
-    query_label: &str,
-    subject_label: &str,
+    query_fasta: &str,
+    subject_fasta: &str,
 ) -> Result<Vec<u8>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:484-490
     //
@@ -94,8 +78,8 @@ pub(super) fn run_web_pair_bytes(
     // NCBI reference (598d8ae6): c++/include/algo/blast/api/local_blast.hpp:76-78
     // Web ABI v1 runs the same local search as the CLI and keeps the report in memory.
     check_web_v1_request(&args)?;
-    let subjects = read_subjects(subject_fasta, "BLASTP", true)?;
-    let queries = read_queries(query_fasta, "BLASTP", true)?;
+    let subjects = read_subjects(subject_fasta.as_bytes(), "BLASTP", true)?;
+    let queries = read_queries(query_fasta.as_bytes(), "BLASTP", true)?;
     let mut output = Vec::new();
     let outfmt = crate::utils::os_bytes::os_str_bytes(&args.outfmt).into_owned();
     let mut stderr = std::io::stderr();
@@ -105,8 +89,8 @@ pub(super) fn run_web_pair_bytes(
         &queries,
         &crate::api::QueryEnd::Input,
         &subjects,
-        query_label,
-        subject_label,
+        "",
+        "",
         &mut outputs,
     )?;
     Ok(output)

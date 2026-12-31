@@ -501,6 +501,9 @@ fn scan_by(
 // other case starts near the limit of the offset, so that `table` clears the cells on the way.
 // Control: a kept table whose offset does not grow gives other lists, so the units do meet the
 // cells that others left.
+// Then the kept table of a search with a window of 5, whose cells with a flag may hold what is a
+// pending mark in the batched scan (x_tbx_extbatch.rs), meets the same unit of a search with the
+// window 40 in every loop: `table` clears it.
 #[test]
 fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
     let alphabets = [aa("ACDEKLMNPQRSTVWY"), aa("AKLE"), aa("ACW")];
@@ -508,6 +511,7 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
     let serial = crate::utils::threading::SearchPool::x_serial();
     let mut rng = Rng(0x6b65_7074_7ab1_e001);
     let (mut saved, mut masked_units, mut control_differs) = (0usize, 0usize, 0usize);
+    let mut marks_left = 0usize;
     let mut by_form = [0usize; LOOPS];
     for case in 0..6 {
         let abc = &alphabets[case % 3];
@@ -627,6 +631,46 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             let plain = scan_by(&pp, 0, &unit, &inp, &mut XScratch::new(false));
             control_differs += usize::from(stale != plain);
         }
+        // A thread's next search has another window: a unit after the first unit of a table of a
+        // search with a window of 5.
+        let of_unit = |i: usize| (i / 6, i % 6);
+        for (g, f) in (0..6 * pp.groups.len()).map(of_unit) {
+            if pp.groups[g].lookup.longest_chain <= 0 {
+                continue;
+            }
+            let chunk = SubjectChunk {
+                offset: 0,
+                length: s_frames[f].aa_len,
+                overlap: 0,
+                ncbi_length: s_frames[f].aa_len as i32,
+                overlap_past_list: false,
+            };
+            pp.mask_rule = None;
+            for form in 0..LOOPS {
+                let small = XSubject { window: 5, ..inp };
+                let default = XSubject { window: 40, ..inp };
+                let mut kept = XScratch::new(false);
+                kept.table(longest + source.len(), 0, 5, false);
+                kept.next_offset = 5;
+                scan_by(
+                    &pp,
+                    0,
+                    &pp.x_unit(&small, f, 0, chunk, g),
+                    &small,
+                    &mut kept,
+                );
+                marks_left += (kept.diag.iter())
+                    .filter(|cell| cell.flag() != 0 && cell.last_hit() < BATCH as i32)
+                    .count();
+                let unit = pp.x_unit(&default, f, 0, chunk, g);
+                let got = scan_by(&pp, form, &unit, &default, &mut kept);
+                let mut fresh = XScratch::new(false);
+                let want = scan_by(&pp, form, &unit, &default, &mut fresh);
+                assert_eq!(got, want, "case {case} group {g} frame {f} form {form}");
+                let length = chunk.length;
+                assert_eq!(kept.x_left(length, 40), fresh.x_left(length, 40));
+            }
+        }
         // Cleared on the way in the cases near the limit only.
         assert_eq!(resets > 0, near_limit, "case {case}: {resets} resets");
         assert!(resets <= 1 && kept.next_offset < i32::MAX / 8);
@@ -634,5 +678,6 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
     assert!(saved > 1_000, "saved {saved}");
     assert!(by_form.iter().all(|&n| n > 0), "saved by loop {by_form:?}");
     assert!(masked_units > 50, "masked units {masked_units}");
+    assert!(marks_left > 0, "no cell that reads as a pending mark");
     assert!(control_differs > 10, "control differs {control_differs}");
 }

@@ -31,176 +31,32 @@
 //! the cells), the sparse one its first protein (455 residues; 1.66 %, a table that kept the
 //! branch under the old rule); the subjects are the first 150 proteins of the related AP027133.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::support::{counts, losat, DenseAndSparse, LosatCommand, Run};
 
 const OFF: (&str, &str) = ("LOSAT_X_BPCLUTSCANBF", "0");
 const REFERENCE_TABLE: (&str, &str) = ("LOSAT_X_BPCLUT", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
+/// Records of 1, 3 and 4 residues (shorter than a word of 5) after the proteins of the subjects.
+const SHORT_SUBJECTS: &str = ">short1\nM\n>short3\nMKV\n>short4\nMKVL\n";
+
+/// Standard error without the `[X_STATS]` lines.
+fn messages(run: &Run) -> String {
+    run.stderr
+        .lines()
+        .filter(|line| !line.starts_with("[X_STATS]"))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastp_fast_scan_bf_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
+/// The number after `name=` in the `[X_STATS] BPFLAT` line, or `None` without that line.
+fn flat(run: &Run, name: &str) -> Option<u64> {
+    counts(&run.stderr, "[X_STATS] BPFLAT ", [name]).map(|[number]| number)
 }
 
-/// Records `from..to` (0-based) of a FASTA file, as text.
-fn records(name: &str, from: usize, to: usize) -> String {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut out = String::new();
-    let mut record = 0;
-    for line in text.lines() {
-        if line.starts_with('>') {
-            record += 1;
-        }
-        if record > from && record <= to {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    assert!(record >= to, "{name} has fewer than {to} records");
-    out
-}
-
-/// The inputs of the searches, removed when dropped.
-struct Inputs {
-    dir: PathBuf,
-    dense: PathBuf,
-    sparse: PathBuf,
-    subject: PathBuf,
-    db: PathBuf,
-}
-
-impl Inputs {
-    fn new() -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
-        let dense = dir.join("dense.faa");
-        let sparse = dir.join("sparse.faa");
-        let subject = dir.join("subject.faa");
-        std::fs::write(&dense, records("AP027131.faa", 0, 30)).unwrap();
-        std::fs::write(&sparse, records("AP027131.faa", 0, 1)).unwrap();
-        // Records of 1, 3 and 4 residues (shorter than a word of 5) follow the proteins.
-        let mut subjects = records("AP027133.faa", 0, 150);
-        subjects.push_str(">short1\nM\n>short3\nMKV\n>short4\nMKVL\n");
-        std::fs::write(&subject, subjects).unwrap();
-        let db = dir.join("db");
-        let made = losat(&[], &dir.join("worker.log"))
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&subject)
-            .args(["-dbtype", "prot", "-out"])
-            .arg(&db)
-            .output()
-            .expect("run LOSAT makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        Inputs {
-            dir,
-            dense,
-            sparse,
-            subject,
-            db,
-        }
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The binary with `env` as its only variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// names `worker_log`, in a directory the caller removes: a binary built with the
-/// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
-/// soon as a search has more than one thread, and it selects nothing.
-fn losat(env: &[(&str, &str)], worker_log: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", worker_log)
-        .envs(env.iter().copied());
-    command
-}
-
-struct Run {
-    stdout: Vec<u8>,
-    stderr: String,
-    code: Option<i32>,
-}
-
-impl Run {
-    /// Standard error without the `[X_STATS]` lines.
-    fn messages(&self) -> String {
-        self.stderr
-            .lines()
-            .filter(|line| !line.starts_with("[X_STATS]"))
-            .map(|line| format!("{line}\n"))
-            .collect()
-    }
-
-    /// The number after `name=` in the `[X_STATS] BPFLAT` line, or `None` without that line.
-    fn flat(&self, name: &str) -> Option<u64> {
-        let line = self
-            .stderr
-            .lines()
-            .find(|line| line.starts_with("[X_STATS] BPFLAT "))?;
-        let key = format!(" {name}=");
-        let at = line
-            .find(&key)
-            .unwrap_or_else(|| panic!("no {name} in {line}"))
-            + key.len();
-        Some(
-            line[at..]
-                .split(|c: char| !c.is_ascii_digit())
-                .next()
-                .unwrap()
-                .parse()
-                .unwrap(),
-        )
-    }
-}
-
-/// `blastp` with `env` (the worker log is in a directory of its own, removed after the run).
+/// `blastp` with `env`.
 fn blastp(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let worker_log = temp_path("worker");
-    std::fs::create_dir_all(&worker_log).unwrap();
-    let output = losat(env, &worker_log.join("worker.log"))
-        .arg("blastp")
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    let _ = std::fs::remove_dir_all(&worker_log);
-    Run {
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+    losat().arg("blastp").args(args).vars(env).run()
 }
 
 /// Default and `=0` (and, on one case, the reference compressed table) give the same report and
@@ -208,9 +64,9 @@ fn blastp(args: &[&str], env: &[(&str, &str)]) -> Run {
 /// sparse query: the default takes the branch-free list on both tables.
 #[test]
 fn blastp_fast_reports_do_not_depend_on_the_branch_free_list() {
-    let inputs = Inputs::new();
+    let inputs = DenseAndSparse::new("blastp_fast_scan_bf_inputs", SHORT_SUBJECTS);
     let subject = inputs.subject.to_str().unwrap();
-    let db = inputs.db.to_str().unwrap();
+    let db = inputs.db.as_str();
     // The `xstats` feature counts the subjects; a build without it prints no BPFLAT line.
     let counted = cfg!(feature = "xstats");
     for (query, dense) in [(&inputs.dense, true), (&inputs.sparse, false)] {
@@ -256,7 +112,7 @@ fn blastp_fast_reports_do_not_depend_on_the_branch_free_list() {
                 let on_stats = blastp(&args, &[STATS]);
                 assert_eq!(on_stats.code, Some(0), "{case} stats: {}", on_stats.stderr);
                 assert!(on_stats.stdout == on.stdout, "{case} stats: report differs");
-                assert_eq!(on_stats.messages(), on.stderr, "{case} stats: messages");
+                assert_eq!(messages(&on_stats), on.stderr, "{case} stats: messages");
                 let off_stats = blastp(&args, &[STATS, OFF]);
                 assert_eq!(
                     off_stats.code,
@@ -269,7 +125,7 @@ fn blastp_fast_reports_do_not_depend_on_the_branch_free_list() {
                     "{case} off stats: report differs"
                 );
                 assert_eq!(
-                    off_stats.messages(),
+                    messages(&off_stats),
                     on.stderr,
                     "{case} off stats: messages"
                 );
@@ -286,15 +142,15 @@ fn blastp_fast_reports_do_not_depend_on_the_branch_free_list() {
                 );
                 // The reference table runs none of the flat table's loops.
                 assert_eq!(
-                    reference_stats.flat("lean"),
+                    flat(&reference_stats, "lean"),
                     None,
                     "{case}: {}",
                     reference_stats.stderr
                 );
                 if counted {
                     let loops = ["lean", "fseed", "bf", "branch"];
-                    let on_n = loops.map(|name| on_stats.flat(name));
-                    let off_n = loops.map(|name| off_stats.flat(name));
+                    let on_n = loops.map(|name| flat(&on_stats, name));
+                    let off_n = loops.map(|name| flat(&off_stats, name));
                     let msg = format!("{case}: {}", on_stats.stderr);
                     // Each subject is scanned once per search (150 proteins and the three short
                     // records). Default: the proteins take the list two offsets per step, the
@@ -309,9 +165,9 @@ fn blastp_fast_reports_do_not_depend_on_the_branch_free_list() {
                     assert_eq!(off_n[3], Some(153), "{msg}");
                     assert_eq!(off_n[..3], [Some(0); 3], "{msg}");
                 } else {
-                    assert_eq!(on_stats.flat("lean"), None, "{case}: {}", on_stats.stderr);
+                    assert_eq!(flat(&on_stats, "lean"), None, "{case}: {}", on_stats.stderr);
                     assert_eq!(
-                        off_stats.flat("branch"),
+                        flat(&off_stats, "branch"),
                         None,
                         "{case}: {}",
                         off_stats.stderr
@@ -325,7 +181,7 @@ fn blastp_fast_reports_do_not_depend_on_the_branch_free_list() {
 /// Exact blastp builds no compressed table: the same report with `=0`.
 #[test]
 fn exact_blastp_does_not_depend_on_the_switch() {
-    let inputs = Inputs::new();
+    let inputs = DenseAndSparse::new("blastp_fast_scan_bf_inputs", SHORT_SUBJECTS);
     let args = [
         "-query",
         inputs.sparse.to_str().unwrap(),

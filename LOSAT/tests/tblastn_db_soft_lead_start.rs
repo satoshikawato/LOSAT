@@ -20,7 +20,9 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
+
+use crate::support::{fixture, scratch, LosatCommand, Run};
 
 /// Length of the chunked long sequence (frame +1 has 5,100,000 residues, split into two chunks).
 const LONG_LEN: usize = 15_300_000;
@@ -146,44 +148,17 @@ fn format_asnt(local_ids: &[u32]) -> String {
     text
 }
 
-/// Runs `losat` with `LOSAT_*` and NCBI search-changing env vars stripped, preserving
-/// `LOSAT_BLASTX_WORKER_LOG` for `blastx-worker-probe` builds.
+/// The `losat` binary in the cleaned environment, run from `dir`.
 fn losat(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "RAYON_NUM_THREADS"
-                    | "BLASTDB"
-                    | "ARCHIVE_FORMAT"
-                    | "WINDOW_MASKER_PATH"
-                    | "BLAST_USAGE_REPORT"
-                    | "BL2SEQ_LEGACY"
-                    | "CTOOLKIT_COMPATIBLE"
-                    | "OLD_FSC"
-                    | "ADAPTIVE_CBS"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .current_dir(dir)
-        .env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
+    let mut command = crate::support::losat();
+    command.current_dir(dir);
     command
 }
 
 fn build_db(dir: &Path, name: &str, keep_fasta: bool) {
     let fasta_name = format!("{name}.fna");
     let asnt_name = format!("{name}.asnt");
-    let output = losat(dir)
+    losat(dir)
         .args([
             "makeblastdb",
             "-in",
@@ -195,13 +170,7 @@ fn build_db(dir: &Path, name: &str, keep_fasta: bool) {
             "-mask_data",
             &asnt_name,
         ])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb {name}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .ok();
     if !keep_fasta {
         std::fs::remove_file(dir.join(&fasta_name)).unwrap();
     }
@@ -214,7 +183,7 @@ fn run_search(
     extra: &[&str],
     outfmt: &str,
     threads: u32,
-) -> Output {
+) -> Run {
     let query = if program == "tblastn" {
         "q.faa"
     } else {
@@ -233,15 +202,13 @@ fn run_search(
             "no",
         ])
         .args(extra)
-        .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run losat search")
+        .args(["-outfmt", outfmt])
+        .threads(threads)
+        .run()
 }
 
 fn expected_fixture(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastn_db_soft_lead_start")
-        .join(format!("{name}.6.out"));
+    let path = fixture("tblastn_db_soft_lead_start").join(format!("{name}.6.out"));
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
@@ -257,12 +224,12 @@ fn check_row_case(
     let want = expected_fixture(fixture);
     for threads in [1, 4] {
         let output = run_search(dir, program, db, extra, outfmt, threads);
-        if !output.status.success() || !output.stderr.is_empty() || output.stdout != want {
+        if output.code != Some(0) || !output.stderr.is_empty() || output.stdout != want {
             failed.push(format!(
-                "{fixture} at {threads} threads: status={} stderr={} stdout={}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr),
-                String::from_utf8_lossy(&output.stdout),
+                "{fixture} at {threads} threads: status={:?} stderr={} stdout={}",
+                output.code,
+                output.stderr,
+                output.text(),
             ));
         }
     }
@@ -272,30 +239,13 @@ fn check_refusal_case(dir: &Path, db: &str, oid: u32, failed: &mut Vec<String>) 
     let want_msg = format!("TBLASTN: database sequence {oid}, frame 1: {REFUSAL_SUFFIX}");
     for threads in [1, 4] {
         let output = run_search(dir, "tblastn", db, &["-window_size", "0"], "6", threads);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if output.status.code() != Some(1)
-            || !output.stdout.is_empty()
-            || !stderr.contains(&want_msg)
-        {
+        let (stdout, stderr) = (output.text(), &output.stderr);
+        if output.code != Some(1) || !output.stdout.is_empty() || !stderr.contains(&want_msg) {
             failed.push(format!(
-                "refusal {db} at {threads} threads: status={} stdout={stdout} stderr={stderr}",
-                output.status,
+                "refusal {db} at {threads} threads: status={:?} stdout={stdout} stderr={stderr}",
+                output.code,
             ));
         }
-    }
-}
-
-fn test_work_dir(tag: &str) -> (PathBuf, bool) {
-    match std::env::var_os("TBLASTN_DB_SOFT_LEAD_START_DIR") {
-        Some(dir) => (PathBuf::from(dir), true),
-        None => (
-            std::env::temp_dir().join(format!(
-                "losat-tblastn-db-soft-lead-start-{tag}-{}",
-                std::process::id()
-            )),
-            false,
-        ),
     }
 }
 
@@ -317,14 +267,19 @@ const W0_CBS0_ARGS: &[&str] = &["-window_size", "0", "-comp_based_stats", "0"];
 const UNG_W0_ARGS: &[&str] = &["-ungapped", "-comp_based_stats", "0", "-window_size", "0"];
 
 fn with_work_dir(tag: &str, body: impl FnOnce(&Path, bool, &mut Vec<String>)) {
-    let (dir, kept) = test_work_dir(tag);
+    let (dir, temporary) = match std::env::var_os("TBLASTN_DB_SOFT_LEAD_START_DIR") {
+        Some(dir) => (PathBuf::from(dir), None),
+        None => {
+            let temporary = scratch(&format!("losat-tblastn-db-soft-lead-start-{tag}"));
+            (temporary.to_path_buf(), Some(temporary))
+        }
+    };
+    let kept = temporary.is_none();
     std::fs::create_dir_all(&dir).unwrap();
     write_queries(&dir);
     let mut failed = Vec::new();
     body(&dir, kept, &mut failed);
-    if !kept {
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
+    drop(temporary);
     assert!(failed.is_empty(), "{failed:#?}");
 }
 

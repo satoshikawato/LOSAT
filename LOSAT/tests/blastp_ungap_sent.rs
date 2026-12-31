@@ -24,166 +24,39 @@
 //! the first 150 proteins of the related AP027133, so there are long walks and HSPs; the variants
 //! run on the first 5 and 40.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-mod temp_support;
-use temp_support::TempPath;
-
-mod reach_support;
+use crate::support::{fasta, first_records, losat, test_file, Inputs, LosatCommand, Reach, Run};
 
 const OFF: (&str, &str) = ("LOSAT_X_BPUNGAPSENT", "0");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastp_ungap_sent_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
 /// The first `n` records of a FASTA file, as text.
 fn head(name: &str, n: usize) -> String {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut out = String::new();
-    let mut records = 0;
-    for line in text.lines() {
-        if line.starts_with('>') {
-            records += 1;
-            if records > n {
-                break;
-            }
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    assert_eq!(records, n + 1, "{name} has more than {n} records");
-    out
+    first_records(&fasta(name), n)
 }
 
-/// The inputs of the searches, removed when dropped.
-struct Inputs {
-    dir: PathBuf,
-    query: PathBuf,
-    subject: PathBuf,
-    db: PathBuf,
+/// The inputs of the given query and subject FASTA texts, and the database of the subjects.
+fn inputs_of(query_text: String, subject_text: String) -> Inputs {
+    Inputs::of_texts(
+        "losat_blastp_ungap_sent",
+        &query_text,
+        &subject_text,
+        "prot",
+    )
 }
 
-impl Inputs {
-    fn new() -> Self {
-        Self::of(head("AP027131.faa", 30), head("AP027133.faa", 150))
-    }
-
-    /// The inputs of the given query and subject FASTA texts.
-    fn of(query_text: String, subject_text: String) -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
-        let query = dir.join("query.faa");
-        let subject = dir.join("subject.faa");
-        std::fs::write(&query, query_text).unwrap();
-        std::fs::write(&subject, subject_text).unwrap();
-        let db = dir.join("db");
-        let (mut command, _log) = losat(&[]);
-        let made = command
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&subject)
-            .args(["-dbtype", "prot", "-out"])
-            .arg(&db)
-            .output()
-            .expect("run LOSAT makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        Inputs {
-            dir,
-            query,
-            subject,
-            db,
-        }
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The binary with `env` as its only variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// names a file of its own: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one thread,
-/// and it selects nothing.
-fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = TempPath::keep_on_failure(temp_path("worker.log"));
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied());
-    (command, log)
-}
-
-struct Run {
-    /// The worker log of the search: kept when the test panics, removed with the run otherwise.
-    _log: TempPath,
-    stdout: Vec<u8>,
-    stderr: String,
-    code: Option<i32>,
-}
-
-impl Run {
-    /// Standard error without the diagnostic lines (`[TIMING]`).
-    fn messages(&self) -> String {
-        self.stderr
-            .lines()
-            .filter(|line| !line.starts_with("[TIMING]"))
-            .map(|line| format!("{line}\n"))
-            .collect()
-    }
+/// The inputs of the searches.
+fn full_inputs() -> Inputs {
+    inputs_of(head("AP027131.faa", 30), head("AP027133.faa", 150))
 }
 
 fn blastp(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let (mut command, log) = losat(env);
-    let output = command
-        .arg("blastp")
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    Run {
-        _log: log,
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+    losat().arg("blastp").args(args).vars(env).run()
 }
 
 /// Default and `=0` give the same report, on `-subject` and `-db` at 1 and 2 threads; the
 /// default run takes the path.
 #[test]
 fn reports_do_not_depend_on_the_sentinel_extension() {
-    let inputs = Inputs::new();
+    let inputs = full_inputs();
     let query = inputs.query.to_str().unwrap();
     let subject = inputs.subject.to_str().unwrap();
     let db = inputs.db.to_str().unwrap();
@@ -201,7 +74,7 @@ fn reports_do_not_depend_on_the_sentinel_extension() {
                 "-num_threads",
                 threads,
             ];
-            let reach = reach_support::Reach::new("bpungapsent");
+            let reach = Reach::new("bpungapsent");
             let on = blastp(&args, &[reach.var()]);
             assert_eq!(on.code, Some(0), "{source} n{threads}: {}", on.stderr);
             assert!(!on.stdout.is_empty(), "{source} n{threads}: no hits");
@@ -248,7 +121,7 @@ fn with_high_codes(text: &str, every: usize) -> String {
 /// run reports hits (an empty report would compare nothing). Returns the sides that the default
 /// run took: the path, the closure it replaces.
 fn assert_same(what: &str, args: &[&str], taken: Option<bool>) -> (bool, bool) {
-    let reach = reach_support::Reach::new("bpungapsent-v");
+    let reach = Reach::new("bpungapsent-v");
     let on = blastp(args, &[reach.var()]);
     assert_eq!(on.code, Some(0), "{what}: {}", on.stderr);
     assert!(!on.stdout.is_empty(), "{what}: an empty report");
@@ -268,7 +141,7 @@ fn assert_same(what: &str, args: &[&str], taken: Option<bool>) -> (bool, bool) {
 /// `-ungapped`.
 #[test]
 fn blastp_fast_reports_do_not_depend_on_the_sentinel_extension() {
-    let inputs = Inputs::new();
+    let inputs = full_inputs();
     let query = inputs.query.to_str().unwrap();
     let subject = inputs.subject.to_str().unwrap();
     let db = inputs.db.to_str().unwrap();
@@ -312,7 +185,7 @@ fn blastp_fast_reports_do_not_depend_on_the_sentinel_extension() {
 /// subjects, on both tables.
 #[test]
 fn other_word_sizes_and_high_codes_take_the_path() {
-    let inputs = Inputs::of(head("AP027131.faa", 5), head("AP027133.faa", 40));
+    let inputs = inputs_of(head("AP027131.faa", 5), head("AP027133.faa", 40));
     let query = inputs.query.to_str().unwrap();
     let subject = inputs.subject.to_str().unwrap();
     let db = inputs.db.to_str().unwrap();
@@ -342,7 +215,7 @@ fn other_word_sizes_and_high_codes_take_the_path() {
             );
         }
     }
-    let high = Inputs::of(
+    let high = inputs_of(
         with_high_codes(&head("AP027131.faa", 5), 37),
         with_high_codes(&head("AP027133.faa", 40), 53),
     );
@@ -380,7 +253,7 @@ fn other_word_sizes_and_high_codes_take_the_path() {
 /// report of `=0`. Far from the bound the side is asserted; near it only the agreement.
 #[test]
 fn xdrop_at_the_bound_gives_the_reports_of_the_reference() {
-    let inputs = Inputs::of(head("AP027131.faa", 3), head("AP027133.faa", 40));
+    let inputs = inputs_of(head("AP027131.faa", 3), head("AP027133.faa", 40));
     let query = inputs.query.to_str().unwrap();
     for task in ["blastp", "blastp-fast"] {
         for (xdrop, taken) in [
@@ -440,7 +313,7 @@ fn with_lower_case_runs(text: &str, every: usize, run: usize) -> String {
 /// take the closure it replaces.
 #[test]
 fn lower_case_subjects_take_the_path() {
-    let inputs = Inputs::of(
+    let inputs = inputs_of(
         head("AP027131.faa", 5),
         with_lower_case_runs(&head("AP027133.faa", 40), 90, 15),
     );
@@ -469,7 +342,7 @@ fn lower_case_subjects_take_the_path() {
 /// `ov_atha` with another matrix than BLOSUM62), take the path.
 #[test]
 fn masked_databases_take_the_path() {
-    let masked = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dbmaskp");
+    let masked = test_file("db_search/dbmaskp");
     let far = ["-evalue", "1000", "-comp_based_stats", "0"];
     for (db, query, mask, options) in [
         ("ps5", "qp.faa", "-db_soft_mask", &[][..]),

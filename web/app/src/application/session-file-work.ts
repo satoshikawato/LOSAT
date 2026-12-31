@@ -5,13 +5,13 @@ import { openSession, textBytesToRead } from '../domain/saved-session-open';
 import { loadedResult, loadedRuns, notInFile, savedSession, sessionToSave, type SavedRun } from '../domain/saved-session-runs';
 import type { SessionParts } from '../domain/saved-session-parts';
 import { formatBytes } from '../domain/units';
+import { untilAborted } from '../domain/until-aborted';
 import type { Compression } from '../ports/compression';
 import type { DataGateway } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import type { Coordinator, OpenedRun } from './coordinator';
 import { isToolRun } from './run-kept';
 import { noneSavedMessage, openedMessage, runsText, savedMessage, type NotSaved } from './session-file-words';
-import { untilAborted } from './until-aborted';
 import type { SessionFileWork, SessionMessage, SessionProgress } from './session-file';
 
 export interface SessionFileDeps {

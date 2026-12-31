@@ -34,77 +34,30 @@
 
 #![cfg(feature = "parallel")]
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
+
+use crate::support::{
+    argument, fasta, letters, losat, makeblastdb, records, scratch, write_fasta, LosatCommand,
+    Record, Run, TempPath,
+};
 
 const SWITCH: (&str, &str) = ("LOSAT_X_BXFLOW", "1");
 /// The switch off: the waves (the switch is in the strict set, so a run without it flows).
 const OFF: (&str, &str) = ("LOSAT_X_BXFLOW", "0");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The letters of a one-record FASTA fixture.
-fn genome(name: &str) -> Vec<u8> {
-    let text = std::fs::read(fixture(name)).expect("read fixture");
-    text.split(|&byte| byte == b'\n')
-        .filter(|line| !line.starts_with(b">"))
-        .flat_map(|line| {
-            line.iter()
-                .copied()
-                .filter(|byte| !byte.is_ascii_whitespace())
-        })
-        .collect()
-}
-
-/// A file name in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastx_flow_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// A FASTA file in the temporary directory, removed when dropped.
-struct TempFasta(PathBuf);
-
-impl TempFasta {
-    fn new(tag: &str, records: &[(String, Vec<u8>)]) -> Self {
-        let path = temp_path(&format!("{tag}.fa"));
-        let mut text = Vec::new();
-        for (title, letters) in records {
-            text.extend_from_slice(format!(">{title}\n").as_bytes());
-            for line in letters.chunks(70) {
-                text.extend_from_slice(line);
-                text.push(b'\n');
-            }
-        }
-        std::fs::write(&path, text).expect("write temporary FASTA");
-        TempFasta(path)
-    }
-
-    fn path(&self) -> &str {
-        self.0.to_str().expect("UTF-8 temporary path")
-    }
-}
-
-impl Drop for TempFasta {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
+/// A FASTA file of `records` in a directory of its own: the directory and the file's path.
+fn temp_fasta<T: AsRef<str>>(tag: &str, records: &[(T, Vec<u8>)]) -> (TempPath, String) {
+    let dir = scratch("blastx-flow");
+    let path = argument(&write_fasta(dir.join(format!("{tag}.fa")), records, 70));
+    (dir, path)
 }
 
 /// 55 queries cut from AP027131, 1,500 to 3,900 letters each, and the 30,000-letter query
 /// `long 30 kb` as record 25.
-fn queries() -> Vec<(String, Vec<u8>)> {
-    let letters = genome("AP027131.fasta");
-    let mut records: Vec<(String, Vec<u8>)> = (0..55)
+fn queries() -> Vec<Record> {
+    let genome = letters(&fasta("AP027131.fasta"));
+    let letters = genome.as_bytes();
+    let mut records: Vec<Record> = (0..55)
         .map(|index| {
             let start = index * 10_000;
             let length = 1_500 + (index * 373) % 2_400;
@@ -125,24 +78,18 @@ fn queries() -> Vec<(String, Vec<u8>)> {
 /// are more than the 64 subjects of a task of the subject flow (`LOSAT_X_BXSUBJFLOW`), so a batch
 /// searched with the pool inside runs them as the flow of four tasks, one per thread at four
 /// threads, as the first 400 ran as seven.
-fn subject() -> TempFasta {
-    let text = std::fs::read_to_string(fixture("AP027131.faa")).expect("read fixture");
-    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(title) = line.strip_prefix('>') {
-            records.push((title.to_string(), Vec::new()));
-        } else if let Some(record) = records.last_mut() {
-            record.1.extend_from_slice(line.trim().as_bytes());
-        }
-    }
-    let records: Vec<_> = records.into_iter().step_by(3).collect();
-    TempFasta::new("subject", &records)
+fn subject() -> (TempPath, String) {
+    let records: Vec<Record> = records(&fasta("AP027131.faa"))
+        .into_iter()
+        .step_by(3)
+        .collect();
+    temp_fasta("subject", &records)
 }
 
 /// The queries with the reader's warnings in later batches: hyphens in a line of record 30, a
 /// title ending with 24 nucleotide letters at record 36, and invalid residues (digits and `X`)
 /// in lines of record 44.
-fn queries_with_warnings() -> Vec<(String, Vec<u8>)> {
+fn queries_with_warnings() -> Vec<Record> {
     let mut records = queries();
     records[30].1.insert(100, b'-');
     records[30].1.insert(101, b'-');
@@ -152,98 +99,57 @@ fn queries_with_warnings() -> Vec<(String, Vec<u8>)> {
     records
 }
 
-struct Run {
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-    code: Option<i32>,
-    /// The `-out` file, if the arguments name one.
-    file: Option<Vec<u8>>,
-}
-
-impl Run {
-    fn stderr_text(&self) -> String {
-        String::from_utf8_lossy(&self.stderr).into_owned()
-    }
-
-    /// The report: standard output, or the `-out` file.
-    fn report(&self) -> &[u8] {
-        self.file.as_deref().unwrap_or(&self.stdout)
-    }
+/// The report of a run: standard output, or the `-out` file.
+fn report<'a>(run: &'a Run, file: &'a Option<Vec<u8>>) -> &'a [u8] {
+    file.as_deref().unwrap_or(&run.stdout)
 }
 
 /// One `losat blastx` run with `args`, after `-evalue 1e-5` unless they set `-evalue` (fewer weak
 /// hits for the redo; the switch does not read it), with `env` as its only variables that choose
-/// a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` is a file of its own: a binary built with the `blastx-worker-probe`
-/// feature (`cargo test --all-features`, as in CI) needs that file name as soon as a search has
-/// more than one thread, and it selects nothing.
-fn blastx(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let log = temp_path("worker.log");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
+/// a code path. The second value is the `-out` file, if the arguments name one.
+fn blastx(args: &[&str], env: &[(&str, &str)]) -> (Run, Option<Vec<u8>>) {
+    let mut command = losat();
     command.arg("blastx");
     if !args.contains(&"-evalue") {
         command.args(["-evalue", "1e-5"]);
     }
-    let output = command
-        .args(args)
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let _ = std::fs::remove_file(&log);
+    let run = command.args(args).vars(env).run();
     let file = args
         .iter()
         .position(|&arg| arg == "-out")
         .map(|at| std::fs::read(args[at + 1]).unwrap_or_default());
-    Run {
-        stdout: output.stdout,
-        stderr: output.stderr,
-        code: output.status.code(),
-        file,
-    }
+    (run, file)
 }
 
 /// The run with the switch gives what the run without it gives (the report, standard error
 /// byte for byte, the exit status); returns the run without it. Unless `fails`, that run must
 /// have succeeded and written a report, so that the comparison cannot pass vacuously.
 fn same_as_without(what: &str, args: &[&str], fails: bool) -> Run {
-    let reference = blastx(args, &[OFF]);
+    let (reference, reference_file) = blastx(args, &[OFF]);
     if fails {
         assert_ne!(
             reference.code,
             Some(0),
             "{what}: the search must fail\n{}",
-            reference.stderr_text()
+            reference.stderr
         );
     } else {
         assert_eq!(
             reference.code,
             Some(0),
             "{what}: the reference search failed\n{}",
-            reference.stderr_text()
+            reference.stderr
         );
         assert!(
-            !reference.report().is_empty(),
+            !report(&reference, &reference_file).is_empty(),
             "{what}: the reference search wrote no report"
         );
     }
-    let run = blastx(args, &[SWITCH]);
+    let (run, file) = blastx(args, &[SWITCH]);
     assert_eq!(
-        run.code,
-        reference.code,
+        run.code, reference.code,
         "{what}: exit status\n{}",
-        run.stderr_text()
+        run.stderr
     );
     assert!(
         run.stdout == reference.stdout,
@@ -251,12 +157,8 @@ fn same_as_without(what: &str, args: &[&str], fails: bool) -> Run {
         run.stdout.len(),
         reference.stdout.len()
     );
-    assert!(run.file == reference.file, "{what}: the -out file differs");
-    assert_eq!(
-        run.stderr_text(),
-        reference.stderr_text(),
-        "{what}: standard error"
-    );
+    assert!(file == reference_file, "{what}: the -out file differs");
+    assert_eq!(run.stderr, reference.stderr, "{what}: standard error");
     reference
 }
 
@@ -273,7 +175,7 @@ fn query_ids(report: &[u8]) -> usize {
 }
 
 fn assert_warnings(run: &Run) {
-    let stderr = run.stderr_text();
+    let stderr = &run.stderr;
     for expected in [
         "Hyphens are invalid and will be ignored",
         "Title ends with at least 20 valid nucleotide characters",
@@ -289,8 +191,8 @@ fn assert_warnings(run: &Run) {
 // pool in the batches searched alone: module comment).
 #[test]
 fn every_thread_count_and_outfmt_gives_the_reports_without_the_switch() {
-    let query = TempFasta::new("q", &queries_with_warnings());
-    let subject = subject();
+    let (_query_dir, query) = temp_fasta("q", &queries_with_warnings());
+    let (_subject_dir, subject) = subject();
     for (threads, outfmt, evalue) in [
         ("2", "6", "10"),
         ("3", "6", "1e-5"),
@@ -301,9 +203,9 @@ fn every_thread_count_and_outfmt_gives_the_reports_without_the_switch() {
     ] {
         let args = [
             "-query",
-            query.path(),
+            &query,
             "-subject",
-            subject.path(),
+            &subject,
             "-evalue",
             evalue,
             "-outfmt",
@@ -324,41 +226,40 @@ fn every_thread_count_and_outfmt_gives_the_reports_without_the_switch() {
 // outfmt 6), at the thread count where the bound is reached.
 #[test]
 fn an_out_file_gives_the_report_without_the_switch() {
-    let query = TempFasta::new("q", &queries_with_warnings());
-    let subject = subject();
+    let (_query_dir, query) = temp_fasta("q", &queries_with_warnings());
+    let (_subject_dir, subject) = subject();
     for outfmt in ["0", "6"] {
-        let out = temp_path("out.txt");
-        let out_text = out.to_str().expect("UTF-8 path");
+        let dir = scratch("blastx-flow-out");
+        let out_text = argument(&dir.join("out.txt"));
         let args = [
             "-query",
-            query.path(),
+            &query,
             "-subject",
-            subject.path(),
+            &subject,
             "-outfmt",
             outfmt,
             "-num_threads",
             "2",
             "-out",
-            out_text,
+            &out_text,
         ];
         let run = same_as_without(&format!("-out outfmt {outfmt}"), &args, false);
         assert!(run.stdout.is_empty());
         assert_warnings(&run);
-        let _ = std::fs::remove_file(&out);
     }
 }
 
 // `-max_target_seqs 1`.
 #[test]
 fn one_target_sequence_gives_the_reports_without_the_switch() {
-    let query = TempFasta::new("q", &queries_with_warnings());
-    let subject = subject();
+    let (_query_dir, query) = temp_fasta("q", &queries_with_warnings());
+    let (_subject_dir, subject) = subject();
     for threads in ["2", "4"] {
         let args = [
             "-query",
-            query.path(),
+            &query,
             "-subject",
-            subject.path(),
+            &subject,
             "-max_target_seqs",
             "1",
             "-outfmt",
@@ -379,16 +280,16 @@ fn one_target_sequence_gives_the_reports_without_the_switch() {
 // switch (the batches searched past the error are dropped).
 #[test]
 fn an_error_at_a_later_batch_comes_as_without_the_switch() {
-    let subject = subject();
+    let (_subject_dir, subject) = subject();
     let mut records = queries_with_warnings();
     records.insert(40, ("bad record".to_string(), b"@@@@@@@@".to_vec()));
-    let query = TempFasta::new("bad", &records);
+    let (_query_dir, query) = temp_fasta("bad", &records);
     for (threads, outfmt) in [("2", "6"), ("3", "6"), ("4", "0")] {
         let args = [
             "-query",
-            query.path(),
+            &query,
             "-subject",
-            subject.path(),
+            &subject,
             "-outfmt",
             outfmt,
             "-num_threads",
@@ -399,9 +300,9 @@ fn an_error_at_a_later_batch_comes_as_without_the_switch() {
         // The batches before the bad record were reported, with the warning of record 30.
         assert!(!run.stdout.is_empty(), "{what}: nothing reported");
         assert!(
-            run.stderr_text().contains("Hyphens are invalid"),
+            run.stderr.contains("Hyphens are invalid"),
             "{what}:\n{}",
-            run.stderr_text()
+            run.stderr
         );
     }
 }
@@ -409,34 +310,15 @@ fn an_error_at_a_later_batch_comes_as_without_the_switch() {
 // A protein database made by `losat makeblastdb` as the subject, at three threads.
 #[test]
 fn a_database_gives_the_reports_without_the_switch() {
-    let query = TempFasta::new("q", &queries_with_warnings());
-    let dir = temp_path("db");
-    std::fs::create_dir_all(&dir).expect("make the database directory");
-    let name = dir.join("subject");
-    let name = name.to_str().expect("UTF-8 path");
-    let proteins = subject();
-    let made = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .args([
-            "makeblastdb",
-            "-in",
-            proteins.path(),
-            "-dbtype",
-            "prot",
-            "-out",
-            name,
-        ])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        made.status.success(),
-        "{}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+    let (_query_dir, query) = temp_fasta("q", &queries_with_warnings());
+    let dir = scratch("blastx-flow-db");
+    let (_subject_dir, proteins) = subject();
+    let name = makeblastdb(Path::new(&proteins), "prot", &dir.join("subject"), &[]);
     let args = [
         "-query",
-        query.path(),
+        &query,
         "-db",
-        name,
+        &name,
         "-outfmt",
         "6",
         "-num_threads",
@@ -444,7 +326,6 @@ fn a_database_gives_the_reports_without_the_switch() {
     ];
     let run = same_as_without("-db threads 3", &args, false);
     assert_warnings(&run);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -452,15 +333,15 @@ fn fewer_batches_than_threads_give_the_reports_without_the_switch() {
     // The first three pieces: one batch, and the first twelve: three batches. At four threads
     // every batch is one of the input's last `threads`, searched with the pool inside; at two the
     // first of the three is searched as a task of its own.
-    let subject = subject();
+    let (_subject_dir, subject) = subject();
     for (count, threads) in [(3, "4"), (12, "4"), (12, "2")] {
         let records: Vec<_> = queries().into_iter().take(count).collect();
-        let query = TempFasta::new("few", &records);
+        let (_query_dir, query) = temp_fasta("few", &records);
         let args = [
             "-query",
-            query.path(),
+            &query,
             "-subject",
-            subject.path(),
+            &subject,
             "-outfmt",
             "6",
             "-num_threads",

@@ -35,9 +35,11 @@
 //!   merge that keeps the HSPs in place lists 32, 31, 30. LOSAT prints NCBI's bytes at 1 and 4
 //!   threads.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
+
+use crate::support::{
+    crate_dir, fixture, losat, scratch, write_fasta, LosatCommand, Run, TempPath,
+};
 
 /// The subject's length and the two places of the segment (nt, 0-based).
 const SUBJECT_LENGTH: usize = 15_000_300;
@@ -47,36 +49,16 @@ const TIE_SEGMENT: &[u8] = b"TGGTGTCATTATATGTTT";
 const TIE_SEGMENT_START: usize = 432;
 const TIE_A_RUN: (usize, usize) = (3000, 30);
 
-fn manifest_path(relative: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
-}
-
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_tblastx_chunk_merge_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// The subject of 15,000,300 letters named `name`, in a directory removed when dropped (it also
-/// holds the search's worker log).
+/// The subject of 15,000,300 letters named `name`, in a directory of its own (`scratch`).
 struct Subject {
-    dir: PathBuf,
     path: PathBuf,
+    _dir: TempPath,
 }
 
 impl Subject {
     /// A subject of A with the sequence of the FASTA file `segment` at `SEGMENT_STARTS`.
     fn new(segment: &str, name: &str) -> Self {
-        let text = std::fs::read_to_string(manifest_path(segment)).expect("read the segment");
-        let segment: Vec<u8> = text
-            .lines()
-            .filter(|line| !line.starts_with('>'))
-            .flat_map(|line| line.trim().bytes())
-            .collect();
+        let segment = crate::support::letters(&crate_dir().join(segment)).into_bytes();
         let mut sequence = vec![b'A'; SUBJECT_LENGTH];
         for start in SEGMENT_STARTS {
             sequence[start..start + segment.len()].copy_from_slice(&segment);
@@ -95,66 +77,23 @@ impl Subject {
     }
 
     fn write(sequence: &[u8], name: &str) -> Self {
-        let mut fasta = Vec::with_capacity(SUBJECT_LENGTH + SUBJECT_LENGTH / 80 + 64);
-        fasta.extend_from_slice(format!(">{name}\n").as_bytes());
-        for line in sequence.chunks(80) {
-            fasta.extend_from_slice(line);
-            fasta.push(b'\n');
-        }
-        let dir = temp_path(name);
-        std::fs::create_dir_all(&dir).expect("create the directory");
-        let path = dir.join(format!("{name}_s.fna"));
-        std::fs::write(&path, fasta).expect("write the subject");
-        Subject { dir, path }
+        let dir = scratch(&format!("losat_tblastx_chunk_merge_{name}"));
+        let path = write_fasta(dir.join(format!("{name}_s.fna")), &[(name, sequence)], 80);
+        Subject { path, _dir: dir }
     }
 }
 
-impl Drop for Subject {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// `losat tblastx` from LOSAT/ with no `LOSAT_*` variable but `LOSAT_BLASTX_WORKER_LOG` (a binary
-/// built with the `blastx-worker-probe` feature needs that file name once a search has more than
-/// one thread; it selects nothing; the log is in the subject's directory) and none of the other
-/// variables that change a search (the list of `tests/blastn_window_masker.rs`).
-fn tblastx(query: &str, subject: &Subject, args: &[&str], threads: u32) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "RAYON_NUM_THREADS"
-                    | "BLASTDB"
-                    | "ARCHIVE_FORMAT"
-                    | "WINDOW_MASKER_PATH"
-                    | "BLAST_USAGE_REPORT"
-                    | "BL2SEQ_LEGACY"
-                    | "CTOOLKIT_COMPATIBLE"
-                    | "OLD_FSC"
-                    | "ADAPTIVE_CBS"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env("LOSAT_BLASTX_WORKER_LOG", subject.dir.join("worker.log"))
+/// `losat tblastx` from LOSAT/, whatever its exit status is.
+fn tblastx(query: &str, subject: &Subject, args: &[&str], threads: u32) -> Run {
+    losat()
+        .current_dir(crate_dir())
         .arg("tblastx")
         .args(["-query", query, "-subject"])
         .arg(&subject.path)
         .args(args)
-        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT")
+        .args(["-outfmt", "6"])
+        .threads(threads)
+        .run()
 }
 
 /// `c3`: the merges of HSPs of length -1 with their copies found by the other part give NCBI's
@@ -162,10 +101,8 @@ fn tblastx(query: &str, subject: &Subject, args: &[&str], threads: u32) -> Outpu
 #[test]
 fn one_hit_hsps_of_negative_length_merge_across_parts_as_ncbi() {
     let subject = Subject::new("tests/fasta/outfmt0/x2b_c3_s.fna", "c3_big");
-    let expected = std::fs::read(manifest_path(
-        "tests/fixtures/tblastx_chunk_merge/c3_big.ncbi_2.17.0.fmt6.out",
-    ))
-    .expect("read NCBI's report");
+    let expected = std::fs::read(fixture("tblastx_chunk_merge/c3_big.ncbi_2.17.0.fmt6.out"))
+        .expect("read NCBI's report");
     for threads in [1, 4] {
         let output = tblastx(
             "tests/fasta/outfmt0/x2b_c3_q.fna",
@@ -184,11 +121,7 @@ fn one_hit_hsps_of_negative_length_merge_across_parts_as_ncbi() {
             ],
             threads,
         );
-        assert!(
-            output.status.success(),
-            "threads {threads}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert_eq!(output.code, Some(0), "threads {threads}: {}", output.stderr);
         assert!(output.stderr.is_empty(), "threads {threads}: stderr");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
@@ -219,10 +152,10 @@ fn a_merge_with_lengths_adding_up_to_zero_is_refused() {
             ],
             threads,
         );
-        assert_eq!(output.status.code(), Some(1), "threads {threads}");
+        assert_eq!(output.code, Some(1), "threads {threads}");
         assert!(output.stdout.is_empty(), "threads {threads}: no report");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            output.stderr,
             "Error: TBLASTX -window_size 0: a one-hit ungapped alignment whose length is 0 or less \
              meets another in the overlap of two 5,000,000-letter parts of a subject frame, and \
              their lengths add up to 0 (NCBI BLAST+ divides by that sum when it merges them; its \
@@ -237,10 +170,8 @@ fn a_merge_with_lengths_adding_up_to_zero_is_refused() {
 #[test]
 fn tied_hsps_across_parts_come_out_in_ncbis_order() {
     let subject = Subject::tie("tie2_big");
-    let expected = std::fs::read(manifest_path(
-        "tests/fixtures/tblastx_chunk_merge/tie2_big.ncbi_2.17.0.fmt6.out",
-    ))
-    .expect("read NCBI's report");
+    let expected = std::fs::read(fixture("tblastx_chunk_merge/tie2_big.ncbi_2.17.0.fmt6.out"))
+        .expect("read NCBI's report");
     for threads in [1, 4] {
         let output = tblastx(
             "tests/fixtures/tblastx_chunk_merge/tie2_q.fna",
@@ -248,11 +179,7 @@ fn tied_hsps_across_parts_come_out_in_ncbis_order() {
             &["-seg", "no", "-evalue", "1e30"],
             threads,
         );
-        assert!(
-            output.status.success(),
-            "threads {threads}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert_eq!(output.code, Some(0), "threads {threads}: {}", output.stderr);
         assert!(output.stderr.is_empty(), "threads {threads}: stderr");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),

@@ -1,3 +1,5 @@
+<!-- description: Reformat saved BLAST -outfmt 11 archives into pairwise, HTML, tabular, XML, JSON, SAM, or organism reports without re-running via LOSAT blast_formatter. -->
+
 # blast_formatter
 
 `losat blast_formatter` (`blast_formatter` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) formats reports from a saved BLAST archive (`-outfmt 11`). For `-subject` and `-db` archives of `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, protein PHI-BLAST (`psiblast -phi_pattern`), `rpsblast`, `rpstblastn` and PSI-TBLASTN (saved by NCBI `blast_formatter -rid`), it writes NCBI `blast_formatter` 2.17.0's Seq-aligns, tabular, pairwise and query-anchored (also `-html`), structured XML and JSON (`5`, `13`–`16`) and organism reports, and SAM for `blastn`, apart from the differences below.

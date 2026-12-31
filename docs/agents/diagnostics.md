@@ -1206,10 +1206,11 @@ Same values, faster computation:
   (Node, serial reactor, 8 rounds in one process, the same reactor with `=0`): the whole search x0.984 and x0.967
   of the cycles, the report stage x0.63 and x0.46. TBLASTN was not timed.
 - DUSTFAST, DUSTRING (graduated 2026-10-22; no variables, no `LOSAT_X_DUSTSHADOW`) DUST perfect-interval
-  list built in one merge, window kept in a ring buffer. Always run: `TripletWindow::find_perfect` is the
-  merge (the literal `std::list` port was deleted), and `DustMasker::mask_subsequence` uses the ring buffer
-  for a window of at most 64; `mask_subsequence_reference`, the port of `CSymDustMasker::operator()`, runs
-  for a larger window. The unit test compares the ring buffer with that port on random sequences.
+  list built in one merge, window kept in a ring buffer. Always run: `find_perfect` is the
+  merge (the literal `std::list` port was deleted), and `DustMasker::mask_range` uses the ring buffer (the
+  window is at most 64, `DustParams::new`). `DustMasker::mask_range_reference`, the port of
+  `CSymDustMasker::operator()`, is test code (`utils/dust_tests.rs`): the unit test compares the ring buffer
+  with it on random sequences.
 - `LOSAT_X_DUSTREG=1` (DUST: BLASTN's query masking in every task, `dustmasker`, and the sdust step of
   `windowmasker`; speed; in the strict set from the pull request that added it, 2026-11-23: on unless it is `0`)
   the symdust loop in `utils/x_dust_regs.rs` (`DustMasker::x_mask_range_regs`). `XTripletWindow` kept the

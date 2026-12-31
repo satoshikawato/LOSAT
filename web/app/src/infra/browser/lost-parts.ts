@@ -5,7 +5,7 @@
 // asked for before the next load of the page starts anything. Where all parts load, it asks for nothing.
 //
 // Not learnt of: the two scripts that the Engine worker starts (threads, their memory), as that worker is the package's and
-// runs none of the application's code. A search completes without them.
+// runs none of the application's code. Without them a search runs on one thread, with the reason (runtime.ts there).
 import { IMMUTABLE_FOLDERS } from '../../domain/release';
 
 /** Begins `window.name`, which a tab keeps through a reload, also where the browser blocks the site's data. */

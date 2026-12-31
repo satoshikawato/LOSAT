@@ -431,14 +431,25 @@ impl<'a> BatchScopes<'a> {
     /// scope, which then holds that query's batch alone (the loop reset it after the query
     /// before). The batch is the one whose searched queries hold `at` (`query_batches` are in the
     /// order of their searched queries, `batch_records`).
+    ///
+    /// Where NCBI joins that query's result to the held report, of an earlier batch, and LOSAT does
+    /// not (`query_batch::same_held_id`: `gb|X.1|B` after `gb|X.1|A`), the scope is that in which
+    /// NCBI makes the report, which the query is not in: that of the later query of another Seq-id
+    /// (`held_report_maker`), or without one the epilog's, which finds no query.
     pub(super) fn arrival_scope(self, at: usize) -> MakingScope<'a> {
         let batch = Self::batch_holding(self.query_batches, at);
+        let query = self
+            .reports
+            .query_scopes
+            .map_or(at, |scopes| scopes.first() + at);
+        if let Some(next) = self.reports.scope_records.and_then(|scope| scope.next) {
+            if let Some(maker) = next.maker_past(query) {
+                return self.maker_scope(maker);
+            }
+        }
         MakingScope {
             scopes: self,
-            query: self
-                .reports
-                .query_scopes
-                .map_or(at, |scopes| scopes.first() + at),
+            query: Some(query),
             batch,
             records: batch.map(|batch| self.scope_records(&batch.searched, true)),
             index: std::cell::OnceCell::new(),
@@ -455,22 +466,26 @@ impl<'a> BatchScopes<'a> {
     /// (`MakingScope::lookup`). `None` where the call does not know that batch (no rounds), or no
     /// later query makes the report (the epilog does).
     pub(super) fn later_scope(self) -> Option<MakingScope<'a>> {
-        let (scope, next) = self
-            .reports
-            .scope_records
-            .and_then(|scope| Some((scope, scope.next?.batch()?)))?;
-        let records = match self.xml {
+        let next = self.reports.scope_records?.next?.batch()?;
+        Some(self.maker_scope(Some(next)))
+    }
+
+    /// The scope of the batch of the later query `maker` whose result makes a held report after
+    /// NCBI's loop drops the report's batch, or without one the epilog's, which holds no query.
+    fn maker_scope(self, maker: Option<super::NextBatch>) -> MakingScope<'a> {
+        let records = maker.zip(self.reports.scope_records);
+        let records = records.map(|(maker, scope)| match self.xml {
             true => scope.records,
-            false => &scope.records[next.start.min(next.end)..next.end.min(scope.records.len())],
-        };
-        Some(MakingScope {
+            false => &scope.records[maker.start.min(maker.end)..maker.end.min(scope.records.len())],
+        });
+        MakingScope {
             scopes: self,
-            query: next.query,
+            query: maker.map(|maker| maker.query),
             batch: None,
-            records: Some(records),
+            records,
             index: std::cell::OnceCell::new(),
             handles: std::cell::OnceCell::new(),
-        })
+        }
     }
 }
 
@@ -478,7 +493,8 @@ impl<'a> BatchScopes<'a> {
 /// that of the call's query whose report's arrival makes it (`BatchScopes::arrival_scope`), or of
 /// the later batch whose query makes it where a round's call hands the report on
 /// (`BatchScopes::later_scope`).
-/// `query`: the run's searched query whose scope it is (`QueryScopes::of_query`); `batch`: the
+/// `query`: the run's searched query whose scope it is (`QueryScopes::of_query`; `None`: a scope
+/// that holds no query, `BatchScopes::maker_scope`); `batch`: the
 /// call's batch of that query (an arrival's), whose records the found query's record is
 /// (`BatchScopes::found_record`); `records`: the query records of the batch's numbered scope
 /// (`BatchScopes::records_scope`; `None`: the call does not have that batch), whose index
@@ -486,7 +502,7 @@ impl<'a> BatchScopes<'a> {
 /// their ids (`handles`) at the first `Hit` whose keys find several of them (`lookup`).
 pub(super) struct MakingScope<'a> {
     scopes: BatchScopes<'a>,
-    query: usize,
+    query: Option<usize>,
     batch: Option<&'a RangedBatch>,
     records: Option<&'a [FastaRecord]>,
     index: std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
@@ -511,6 +527,11 @@ impl<'a> MakingScope<'a> {
             (Some(Found::Query { item, .. }), Some(batch)) => {
                 self.scopes.found_record(&batch.searched, item)
             }
+            // A later batch's scope (`BatchScopes::maker_scope`): its own numbered records.
+            (Some(Found::Query { item, .. }), None) => self
+                .records
+                .and_then(|records| records.get(item))
+                .map(crate::report::query_bioseq::QueryRecordRef::of),
             _ => None,
         })
     }
@@ -532,7 +553,7 @@ impl<'a> MakingScope<'a> {
         match self.scopes.reports.query_scopes {
             Some(scopes) => {
                 let keys = subject.reported_keys();
-                scopes.run().of_query(self.query).found(keys)?;
+                scopes.run().of_query(self.query?).found(keys)?;
                 Some(self.records.and_then(|records| {
                     self.narrow_to_first_added(
                         records,

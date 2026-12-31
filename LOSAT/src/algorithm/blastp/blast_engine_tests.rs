@@ -4394,24 +4394,33 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
     ));
 }
 
-/// The report of a query is made by the next query of its accession and version under another name
-/// or type, which heads a report of its own (`PD-LOSAT-NCBI-DEFECTS #2558`), not by the query after
-/// the two; a repeat joins it.
+/// A query of the held report's accession and version under another name heads a report of its own
+/// (`PD-LOSAT-NCBI-DEFECTS #2558`): the report before it is then made at its arrival, in the scope of
+/// the query after it, whose result makes NCBI's joined report (`LaterMaker::maker_past`).
 #[test]
-fn a_query_of_another_name_or_type_makes_the_held_report() {
-    for (second, maker) in [
-        ("gb|X12345.1|B", 1),
-        ("gb|X12345.1|", 1),
-        ("ref|X12345.1|A", 1),
-        ("gb|X12345.1|a", 2),
+fn a_held_report_is_made_in_ncbis_scope_before_a_query_of_another_name() {
+    for (second, third, maker, past) in [
+        ("gb|X12345.1|B", "lcl|c", Some(2), Some(Some(2))),
+        ("gb|X12345.1|", "lcl|c", Some(2), Some(Some(2))),
+        // The epilog makes NCBI's report.
+        ("gb|X12345.1|B", "gb|X12345.1|A", None, Some(None)),
+        // NCBI's `Match` tells `ref` from `gb`.
+        ("ref|X12345.1|A", "lcl|c", Some(1), None),
+        // A repeat joins the report.
+        ("gb|X12345.1|a", "lcl|c", Some(2), None),
     ] {
-        let fasta = format!(">gb|X12345.1|A a\nMKVLAW\n>{second} b\nMKVL\n>lcl|c c\nMKVLAW\n");
+        let fasta = format!(">gb|X12345.1|A a\nMKVLAW\n>{second} b\nMKVL\n>{third} c\nMKV\n");
         let (batches, searched) = scoped_batches(fasta.as_bytes(), &[1, 1, 1]);
-        assert_eq!(
-            held_report_maker(&batches, &searched, 0),
-            Some(maker),
-            "{second}"
-        );
+        assert_eq!(held_report_maker(&batches, &searched, 0), maker, "{second}");
+        let later = LaterMaker {
+            batches: &batches,
+            searched: &searched,
+            last: 0,
+        };
+        let found = later
+            .maker_past(1)
+            .map(|made| made.map(|batch| batch.query));
+        assert_eq!(found, past, "{second} {third}");
     }
 }
 

@@ -88,6 +88,8 @@ mod psiblast_phi_long;
 mod psiblast_pssm_files;
 #[path = "../psiblast_pssm_read_order.rs"]
 mod psiblast_pssm_read_order;
+#[path = "../psiblast_query_names.rs"]
+mod psiblast_query_names;
 #[path = "../psiblast_taxdb_blocks.rs"]
 mod psiblast_taxdb_blocks;
 #[path = "../pssm_cell_build.rs"]

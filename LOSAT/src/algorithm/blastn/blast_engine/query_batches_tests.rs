@@ -219,6 +219,12 @@ struct Subjects {
 
 impl Subjects {
     fn new(name: &str, subjects: &[Vec<u8>]) -> Self {
+        Self::with_masks(name, subjects, &[])
+    }
+
+    /// `new`, with `masks` (first and last letter) of the first subject in the database, stored in
+    /// this order as those of algorithm 11.
+    fn with_masks(name: &str, subjects: &[Vec<u8>], masks: &[(usize, usize)]) -> Self {
         let records: Vec<(String, &[u8])> = subjects
             .iter()
             .enumerate()
@@ -230,15 +236,30 @@ impl Subjects {
         std::fs::create_dir_all(&dir).unwrap();
         let (records, db) = (dir.join("s.fa"), dir.join("db"));
         std::fs::write(&records, &fasta).unwrap();
+        let mask_file = dir.join("masks.asnt");
+        let mut arguments = vec![
+            "-in",
+            records.to_str().unwrap(),
+            "-dbtype",
+            "nucl",
+            "-out",
+            db.to_str().unwrap(),
+        ];
+        if !masks.is_empty() {
+            let intervals: Vec<String> = masks
+                .iter()
+                .map(|(from, to)| format!("{{ from {from}, to {to}, id local id 1 }}"))
+                .collect();
+            let text = format!(
+                "Blast-db-mask-info ::= {{ algo-id 2, algo-program dust, algo-options \"step back\", \
+                 masks {{ masks {{ packed-int {{ {} }} }}, more FALSE }} }}\n",
+                intervals.join(", ")
+            );
+            std::fs::write(&mask_file, text).unwrap();
+            arguments.extend(["-mask_data", mask_file.to_str().unwrap()]);
+        }
         crate::api::run_makeblastdb(
-            &[
-                "-in",
-                records.to_str().unwrap(),
-                "-dbtype",
-                "nucl",
-                "-out",
-                db.to_str().unwrap(),
-            ],
+            &arguments,
             &mut std::io::empty(),
             &mut Vec::new(),
             &mut Vec::new(),
@@ -467,26 +488,81 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
     }
 }
 
+/// The splits of a long subject's scan (`TEST_SPLITS`) and where its stage then runs: in strips from
+/// its start, from the check numbered `at` of the scan of the thread that has it, and by that thread
+/// alone.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn split_at(at: usize) -> Option<super::super::x_bnunits::TestSplit> {
+    Some(super::super::x_bnunits::TestSplit {
+        seg: 32,
+        at,
+        checks: 0,
+    })
+}
+
+/// Searches `a` and `b` as two batches in one table at 4 threads, with the scan of the subject `key`
+/// split so; the rows and counts must be those of one-thread searches of each alone, and the scan
+/// one of `kernel` that ran as `splits` say (without a split only where `idle`: the threads can be
+/// busy with other subjects when it starts).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+fn strips_as_each_alone(
+    [a, b]: [&[u8]; 2],
+    (subjects, key, idle): (&Subjects, &str, bool),
+    (options, kernel, db): (&[&str], &str, bool),
+    splits: &[(
+        Option<super::super::x_bnunits::TestSplit>,
+        super::super::x_bnunits::ChunkStage,
+    )],
+) {
+    use super::super::x_bnunits::{TestRecord, TEST_SPLITS};
+    let one = Way {
+        options,
+        window: None,
+        threads: 1,
+        db,
+    };
+    let alone_a = search(&[("a", a)], subjects, one, false);
+    let alone_b = search(&[("b", b)], subjects, one, false);
+    for &(split, stage) in splits {
+        let record = TestRecord {
+            split,
+            ..TestRecord::default()
+        };
+        TEST_SPLITS.lock().unwrap().push((key.to_string(), record));
+        let way = Way { threads: 4, ..one };
+        let both = search(&[("a", a), ("b", b)], subjects, way, true);
+        let mut splits = TEST_SPLITS.lock().unwrap();
+        let at = splits.iter().position(|(id, _)| id == key).unwrap();
+        let (_, record) = splits.remove(at);
+        drop(splits);
+        let what = format!("{key} {way:?} {split:?} {:?}", both.settled);
+        let alone = [alone_a.counts[0], alone_b.counts[0]];
+        assert_eq!(both.counts, alone, "{what}");
+        assert!(alone[0] >= 10 && alone[1] >= 10, "{what}");
+        assert_eq!(
+            both.rows,
+            [&alone_a.rows[..], &alone_b.rows].concat(),
+            "{what}"
+        );
+        if idle || split.is_some() {
+            assert_eq!(record.stages.first(), Some(&stage), "{what}");
+        }
+        assert!(record.kinds.iter().all(|&kind| kind == kernel), "{what}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941,1673-1684
-// The same matches in one long subject, whose scan the threads share (`x_pair_seed.rs`): in strips from
-// its start, from a point where the scan of the thread that has it stopped, and by that thread alone;
-// as the only subject and after others, where the hashes have no one-thread history.
+// The same matches in one long subject, whose scan the threads share (`x_pair_seed.rs`), as the only
+// subject and after others, where the hashes have no one-thread history.
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
 fn batches_in_one_table_fold_the_strips_of_a_long_subject_as_each_alone() {
-    use super::super::x_bnunits::{ChunkStage, TestRecord, TestSplit, TEST_SPLITS};
+    use super::super::x_bnunits::ChunkStage;
     let ([a, b], mut subjects) = matches_of_one_bucket(12_000, true);
     let long = subjects.swap_remove(0);
     let mut random = Letters(17);
     let mut others: Vec<Vec<u8>> = (0..12).map(|_| random.take(3_000)).collect();
     others.push(long.clone());
-    let split = |at| {
-        Some(TestSplit {
-            seg: 32,
-            at,
-            checks: 0,
-        })
-    };
     for (name, subjects) in [("strips_alone", vec![long]), ("strips_after", others)] {
         let key = format!("{name}_{}", subjects.len() - 1);
         let subjects = Subjects::new(name, &subjects);
@@ -498,50 +574,45 @@ fn batches_in_one_table_fold_the_strips_of_a_long_subject_as_each_alone() {
             (&["dc-megablast"], "two_stage"),
         ] {
             for db in [false, true] {
-                let (window, threads) = (None, 1);
-                let one = Way {
-                    options,
-                    window,
-                    threads,
-                    db,
-                };
-                let alone_a = search(&[("a", &a)], &subjects, one, false);
-                let alone_b = search(&[("b", &b)], &subjects, one, false);
-                for (split, stage) in [
-                    (None, ChunkStage::Start),
-                    (split(0), ChunkStage::Split),
-                    (split(9), ChunkStage::Split),
-                    (split(usize::MAX), ChunkStage::Reference),
-                ] {
-                    let record = TestRecord {
-                        split,
-                        ..TestRecord::default()
-                    };
-                    TEST_SPLITS.lock().unwrap().push((key.clone(), record));
-                    let way = Way { threads: 4, ..one };
-                    let both = search(&[("a", &a), ("b", &b)], &subjects, way, true);
-                    let mut splits = TEST_SPLITS.lock().unwrap();
-                    let at = splits.iter().position(|(id, _)| *id == key).unwrap();
-                    let (_, record) = splits.remove(at);
-                    drop(splits);
-                    let what = format!("{name} {way:?} {split:?} {:?}", both.settled);
-                    let alone = [alone_a.counts[0], alone_b.counts[0]];
-                    assert_eq!(both.counts, alone, "{what}");
-                    assert!(alone[0] >= 10 && alone[1] >= 10, "{what}");
-                    assert_eq!(
-                        both.rows,
-                        [&alone_a.rows[..], &alone_b.rows].concat(),
-                        "{what}"
-                    );
-                    // (After others the threads can be busy with them when the scan starts.)
-                    if name == "strips_alone" || split.is_some() {
-                        assert_eq!(record.stages.first(), Some(&stage), "{what}");
-                    }
-                    assert!(record.kinds.iter().all(|&kind| kind == kernel), "{what}");
-                }
+                strips_as_each_alone(
+                    [&a, &b],
+                    (&subjects, &key, name == "strips_alone"),
+                    (options, kernel, db),
+                    &[
+                        (None, ChunkStage::Start),
+                        (split_at(0), ChunkStage::Split),
+                        (split_at(9), ChunkStage::Split),
+                        (split_at(usize::MAX), ChunkStage::Reference),
+                    ],
+                );
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941,1673-1684
+// A subject whose stored soft masks are out of order: the scan ranges step back, so dc-megablast's
+// strips fold into the diagonal hashes and read the memo of their latest inserts (`x_diag_lv.rs`),
+// which the reference scan before the split (three of the ten copies) does not keep: the stage makes
+// the memo of every batch's hash again.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn a_stage_after_a_split_makes_the_memo_of_every_batchs_hash_again() {
+    use super::super::x_bnunits::ChunkStage;
+    let ([a, b], mut subjects) = matches_of_one_bucket(12_000, true);
+    let long = subjects.swap_remove(0);
+    assert!(long.len() > 100_000);
+    let masks = [(60_000, 60_099), (20_000, 20_099)];
+    let subjects = Subjects::with_masks("strips_step_back", &[long], &masks);
+    strips_as_each_alone(
+        [&a, &b],
+        (&subjects, "strips_step_back_0", true),
+        (&["dc-megablast", "-db_soft_mask", "11"], "two_stage", true),
+        &[
+            (None, ChunkStage::Start),
+            (split_at(1_300), ChunkStage::Split),
+        ],
+    );
 }
 
 /// Three matches of a query with a piece of a subject whose diagonals share a bucket: the letters

@@ -25,6 +25,7 @@ import {
   type ToolControl,
 } from 'losat';
 import type { EngineDownloadProgress, FileInflater, RecordLetterReader, RecordScanner, WholeFileInflater } from 'losat/ports';
+import { askAgainForLostParts } from '../browser/lost-parts';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
@@ -35,6 +36,8 @@ import type { EngineDownloadPost } from './methods';
 import type { RpcEndpoint } from './rpc';
 import { serveDataWorker } from './serve';
 import { sessionParts } from './session-parts';
+
+void askAgainForLostParts();
 
 const token = crypto.randomUUID();
 const locks = 'locks' in navigator ? (navigator.locks as unknown as SessionLocks) : undefined;

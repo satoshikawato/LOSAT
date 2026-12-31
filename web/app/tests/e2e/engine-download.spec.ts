@@ -152,6 +152,46 @@ for (const [name, extension] of [['script', '.js'], ['style sheet', '.css']] as 
   });
 }
 
+// What loads later is kept for good, and so is its "not found" in Chromium: "Reload the page" did not help before
+// (src/infra/browser/lost-parts.ts). Here the file is still missing when the page asks for it again.
+for (const [name, sentence] of [
+  ['ResultsPanel', 'The Results tab could not be loaded. Reload the page.'],
+  ['data-worker', 'LOSAT could not start the part that keeps the results. Reload the page.'],
+] as const) {
+  test(`after a reload the page has the part that was missing for a moment (${name})`, async ({ page, site, browserName }) => {
+    const path = `/assets/${readdirSync(join(DIST, 'assets')).find((file) => file.startsWith(`${name}-`) && file.endsWith('.js'))!}`;
+    site.instead.set(path, undefined);
+    await page.goto(`${site.origin}/`);
+    await expect(page.getByTestId('losat-unavailable')).toHaveText(sentence);
+    await expect.poll(() => page.evaluate(() => window.name)).toContain(path);
+    const before = site.asked.filter((asked) => asked === path).length;
+    // The load itself and the one question after it; Chromium answers a second load of the file from its cache.
+    if (browserName === 'chromium') expect(before).toBe(2);
+    site.instead.delete(path);
+    await page.reload();
+    await paste(page, 'query', QUERY);
+    await paste(page, 'subject', SUBJECT);
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await page.getByTestId('tab-results').click();
+    await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+    expect(await page.evaluate(() => window.name)).toBe('');
+    if (browserName === 'chromium') expect(site.asked.filter((asked) => asked === path)).toHaveLength(before + 1);
+  });
+}
+
+test('where all parts load, the page asks for each once', async ({ page, site }) => {
+  await page.goto(`${site.origin}/`);
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await page.getByTestId('tab-results').click();
+  const parts = site.asked.filter((path) => path.startsWith('/assets/'));
+  expect(parts.length).toBeGreaterThan(5);
+  expect(parts.filter((path, i) => parts.indexOf(path) !== i)).toEqual([]);
+});
+
 test('a search whose module loader gets no script fails at the limit', async ({ page, site }) => {
   // The page itself starts this worker.
   await page.addInitScript(SHORT_LIMIT);

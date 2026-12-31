@@ -8401,7 +8401,8 @@ Scheduling (each value computed by one thread with the original function; order 
   up to 2^17 letters and six groups above, which is still the result where the pool wants three or more (from 65.45 kb
   in place of 65.54). The board hands out the units of a subject's widest group first (`XUnitOrder`): with four or five
   groups for six contexts some groups are twice as wide as others, and a wide unit taken last left threads waiting. That
-  order has no switch (`=0` has it too, with six equal groups), and a batch that `LOSAT_X_TBXQSLICE` cuts keeps unit order.
+  order has no switch (`=0` has it too; the six groups of one query are equal), and a batch that `LOSAT_X_TBXQSLICE` cuts
+  keeps unit order.
   Measured 2026-12-30 and -31 on the workstation with the number of groups forced (7 rounds after a warm-up round, medians
   of the per-round ratios against the rule before, max RSS as the mean of the ratios, reports identical in every run).
   One thread, 63 rows of queries of 28-130 kb of seven genome sets, 23 with another number: 60-65 kb (one group to two)

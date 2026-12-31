@@ -1961,19 +1961,23 @@ struct XUnitOrder {
 ))]
 impl XUnitOrder {
     /// The order of `units` units that are listed group by group for each chunk of each frame
-    /// (`run_subject_units`), from the spans of the groups that have units. Unit order where there
-    /// are no spans (LOSAT_X_TBXQSLICE cuts the batch: `groups` is empty) or `units` is not a
-    /// whole number of such rows.
-    fn new(spans: impl Iterator<Item = usize>, units: usize) -> Self {
+    /// (`run_subject_units`), from the spans of the groups that have units. Unit order for one
+    /// group, for none (LOSAT_X_TBXQSLICE cuts the batch: `groups` is empty) and where `units` is
+    /// not a whole number of such rows.
+    fn new(mut spans: impl Iterator<Item = usize>, units: usize) -> Self {
         let unit_order = Self {
             place: [0; X_MAX_GROUPS],
             groups: 1,
             rows: units,
         };
+        // One group is the case of very many short subjects: nothing more is done for it.
+        let (Some(first), Some(second)) = (spans.next(), spans.next()) else {
+            return unit_order;
+        };
         let mut place = [0; X_MAX_GROUPS];
         let mut widths = [0; X_MAX_GROUPS];
         let mut groups = 0;
-        for span in spans {
+        for span in [first, second].into_iter().chain(spans) {
             if groups == X_MAX_GROUPS {
                 return unit_order;
             }
@@ -1987,7 +1991,7 @@ impl XUnitOrder {
             place[at] = groups;
             groups += 1;
         }
-        if groups == 0 || units % groups != 0 {
+        if units % groups != 0 {
             return unit_order;
         }
         Self {
@@ -1999,6 +2003,9 @@ impl XUnitOrder {
 
     /// The unit handed out as number `k` (below the number of units); another one for each `k`.
     fn unit(&self, k: usize) -> usize {
+        if self.groups == 1 {
+            return k;
+        }
         (k % self.rows) * self.groups + self.place[k / self.rows]
     }
 }

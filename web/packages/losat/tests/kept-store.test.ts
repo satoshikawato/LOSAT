@@ -267,8 +267,8 @@ describe('the store of a run of several threads', () => {
     expect(() => new KeptStore(new ArrayBuffer(2 * P))).toThrow("a run's store is made by makeStore");
   });
 
-  it('begins with KEEP_BYTES for each thread, and reads ahead as many MiB as it has threads, at most AHEAD_BYTES', () => {
-    for (const [threads, most] of [[2, 2 * MIB], [8, AHEAD_BYTES], [32, AHEAD_BYTES]] as const) {
+  it('begins with KEEP_BYTES for each thread, and reads AHEAD_BYTES ahead, half of it with one thread', () => {
+    for (const [threads, most] of [[1, MIB], [2, AHEAD_BYTES], [32, AHEAD_BYTES]] as const) {
       const sizes = [threads * KEEP_BYTES + 64 * MIB];
       const reads: number[] = [];
       const store = new KeptStore(makeStore(sizes, threads, true));
@@ -487,7 +487,7 @@ describe('threads that read at the same time', () => {
     letGo();
     await until(() => expect([a!.answers.length, b!.answers.length]).toEqual([1, 1]));
     expect(b!.answers[0]!.right).toBe(true);
-    expect(b!.answers[0]!.reads[0]).toEqual([P, 49 * P]);
+    expect(b!.answers[0]!.reads[0]).toEqual([P, 33 * P]);
     c!.ask(0, 2 * P, 2 * P + 10);
     await until(() => expect(c!.answers.length).toBe(1));
     expect(c!.answers[0]).toMatchObject({ right: true });

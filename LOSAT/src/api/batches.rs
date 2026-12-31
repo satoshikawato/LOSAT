@@ -621,12 +621,15 @@ impl Batches<'_> {
     /// [`take_columns`](Self::take_columns) gives those that the batch's records do not hold
     /// ([`Column::in_record`](super::Column::in_record)). A value is the text or the number of its
     /// column in the command line's `-outfmt "6 std <columns>"`, and the batches are those of a
-    /// search without columns, with two exceptions:
+    /// search without columns, with three exceptions:
     ///
     /// - A batch fails where that report fails: `sallacc`, for example, where a definition line of
     ///   a subject has no Seq-id.
     /// - `Batch::diagnostics` has that report's warnings: the one of a taxonomy name without a
     ///   taxonomy database (`taxdb`).
+    /// - `qcovs` and `qcovus` can be refused for a query that finds two sequences with matching
+    ///   ids, where only a later batch shows that they are copies of one record; the command
+    ///   line, which searches all queries in one run, writes them.
     ///
     /// `sscinames` and `scomnames` have an entry for each taxid, `N/A` where it has no name, as
     /// the report has with `staxids` beside them. A subject that the report cannot look up has the

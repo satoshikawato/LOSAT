@@ -114,8 +114,9 @@ fn a_stop_in_a_dc_megablast_scan_of_one_thread_leaves_the_other_parts() {
             let path = "disc strip scans";
             let [[all, scanned]] = times_from_a_stop_at(&search, &case, path, [path]);
             assert!(all > 2 && scanned == 1, "{table}: {scanned} of {all} parts");
-            let watched = case.inputs().stop(&StopSignal::new());
-            let watched = run_collect(&search, watched, case.formats).expect("search");
+            let signal = StopSignal::new();
+            let inputs = case.inputs().stop(&signal);
+            let watched = run_collect(&search, inputs, case.formats).expect("search");
             let alone = run_collect(&search, case.inputs(), case.formats).expect("search");
             assert_eq!(watched, alone, "{table}");
         }

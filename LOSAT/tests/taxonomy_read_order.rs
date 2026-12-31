@@ -875,7 +875,7 @@ fn a_dropped_querys_load_gives_the_warning_of_a_short_btd() {
 // whose load met it first (the first with a prefetch, else the second, whose PSSM reads the
 // sequence), and once on standard error (AGENTS.md rule 3, damaged files; it ended with an error at
 // first). blast_formatter reads the archives as those of a sound taxonomy database, and writes
-// psiblast's own report where the run has one archive.
+// psiblast's own table where the run has one archive.
 #[test]
 fn a_psiblast_archive_holds_the_one_warning_of_a_short_btd() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
@@ -941,7 +941,8 @@ fn a_psiblast_archive_holds_the_one_warning_of_a_short_btd() {
                 formatted == report("sound", &sound.stdout, outfmt),
                 "{case} {outfmt}"
             );
-            if archives.len() == 1 {
+            // The reports for reading differ, NCBI's too: psiblast's names its round.
+            if archives.len() == 1 && outfmt != "0" {
                 assert!(formatted == search(short, outfmt).stdout, "{case} {outfmt}");
             }
         }

@@ -556,13 +556,13 @@ fn a_damaged_taxonomy_databases_text_is_a_post() {
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
-        let posts: Vec<&str> = stderr
-            .lines()
-            .filter(|line| line.to_lowercase().contains("tax"))
-            .collect();
-        assert_eq!(posts.len(), 1, "{stderr}");
+        // On the line of the volume whose sequence is looked up, as NCBI's; nothing else is posted.
+        let (_, rest) = stderr.split_once("tt.00.idx...").expect("the first volume");
+        let post = rest.lines().next().unwrap();
+        assert!(post.starts_with(start) && post.ends_with(end), "{stderr}");
+        let others = stderr.replacen(post, "", 1);
         assert!(
-            posts[0].starts_with(start) && posts[0].ends_with(end),
+            !others.contains("Warning: ") && !others.contains("Error: "),
             "{stderr}"
         );
     }

@@ -2645,9 +2645,8 @@ Rebuilding less:
   cells after its backbone and eight zero hits after its overflow array so that the load stays inside the allocation
   (the padding is in no count, `longest_chain` or presence bit). The spares of the block search keep the vectors of one
   width (`XAaSpares::give16`, `x_make_room` with the width); a spare of the other width is dropped, not reused.
-  `LOSAT_X_BPLK16SHADOW=1` (diagnostic, never in the set): for each table of 16-bit hits the reference builder also
-  builds the table of 32-bit hits and the two are compared cell by cell (same `num_used`, same hit list, same pv,
-  `longest_chain` and fields; the padding is zero), panicking with the cell's index on a difference. Lib tests
+  Lib tests, which compare the two tables cell by cell (same `num_used`, same hit list, same pv, `longest_chain` and
+  fields; the padding is zero):
   `table_of_u16_hits_equals_the_table_of_i32_hits` (short queries, a low-complexity query, the block at 65,535 and
   65,536 letters), `spares_serve_the_builds_of_both_widths` and
   `scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits` (every cell test and scan of the fused

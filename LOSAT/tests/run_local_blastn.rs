@@ -6,12 +6,9 @@
 //! docs/evidence/losat_web_e1a/capture_outputs.py.) The entry's own contract (its observer, its
 //! refusals, its errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/blastn.rs`.
 
-mod run_local_support;
-
-use std::process::Command;
-
+use crate::support::losat;
+use crate::support::run_local::{cli_out_path, fixture_sequence, Files, TempFasta, Written};
 use losat::api::{Outcome, Program};
-use run_local_support::{cli_out_path, fixture_sequence, Files, TempFasta, Written};
 
 const FORMATS: [&str; 12] = [
     "0", "6", "7", "8", "9", "12", "5", "15", "16", "11", "17", "17 SQ SR",
@@ -138,7 +135,7 @@ impl Inputs {
     /// The CLI output file and standard error of one single-format run, as written.
     fn cli_raw(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
         let out = cli_out_path(&self.query.0, outfmt);
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let output = losat()
             .arg("blastn")
             .arg("-query")
             .arg(&self.query.0)
@@ -149,7 +146,6 @@ impl Inputs {
             .arg(outfmt)
             .arg("-out")
             .arg(&out)
-            .env_remove("LOSAT_TIMING")
             .output()
             .expect("run LOSAT CLI");
         assert!(output.status.success(), "CLI failed: {output:?}");

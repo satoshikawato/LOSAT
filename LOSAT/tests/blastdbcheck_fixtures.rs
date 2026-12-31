@@ -11,7 +11,7 @@
 //! The rows whose output depends on the time-seeded random sample (`seed` not `-`) are skipped
 //! here; a crate-internal test covers them.
 //! Every row runs through the library API too (`losat::api::run_blastdbcheck`, by
-//! `examples/library_command_line`), but for those skipped.
+//! `examples/library_command_line`), but for those skipped; it refuses `-xmlhelp`.
 
 #![cfg(unix)]
 
@@ -561,6 +561,11 @@ fn expected_widened(name: &str) -> Run {
     (out, Vec::new(), rc, String::new())
 }
 
+/// The library API's refusal of `-xmlhelp`.
+const XMLHELP_REFUSAL: &[u8] = b"Error: the option -xmlhelp runs on the command line of LOSAT's \
+    BLASTDBCHECK only: the library API and the Web engine do not write NCBI's XML description of \
+    the arguments\n";
+
 /// The rows whose run by `binary` differs from NCBI's, but for those that the clock seeds
 /// (`seed`), which no run of a process repeats (`library`: the example, which ends every failure
 /// with exit status 1).
@@ -598,6 +603,10 @@ fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
         };
         if library {
             want.2 = i32::from(want.2 != 0);
+            if words(&row.args).iter().any(|word| word == "-xmlhelp") {
+                // The library API writes no XML of the arguments: it refuses the option.
+                want = (Vec::new(), XMLHELP_REFUSAL.to_vec(), 1, String::new());
+            }
         }
         if got != want {
             eprintln!(

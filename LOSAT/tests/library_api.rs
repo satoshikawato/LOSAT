@@ -6825,7 +6825,19 @@ fn a_database_tools_failed_output_is_an_error_of_that_call_alone() {
                 "BLAST failed to write output\n",
                 "{name} ({kind:?})"
             );
-            assert!(run() == before, "{name}: the call after {kind:?}");
+            let after = run();
+            assert!(
+                (&after.1, &after.2) == (&before.1, &before.2),
+                "{name}: the diagnostics and files of the call after {kind:?}"
+            );
+            // makeprofiledb stops at the closed pipe with the old database deleted, as the
+            // command line does, so the call after it finds none to delete.
+            let output = if name == "makeprofiledb" {
+                run().0
+            } else {
+                after.0
+            };
+            assert!(output == before.0, "{name}: the output after {kind:?}");
         }
     }
 }

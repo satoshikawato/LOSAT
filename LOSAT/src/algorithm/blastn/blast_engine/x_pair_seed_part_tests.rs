@@ -360,7 +360,7 @@ fn a_range_goes_back_once_and_after_every_range_before_it() {
         let (mut back, mut steps) = (0usize, 0usize);
         for r in order {
             ended[r] = true;
-            if let Some(of) = read.ended(r, &before) {
+            if let Some(of) = read.take_back(r, &before) {
                 assert_eq!(of.start, back, "each range once, in order");
                 assert!(of.end > of.start && ended[..of.end].iter().all(|&e| e));
                 (back, steps) = (of.end, steps + 1);

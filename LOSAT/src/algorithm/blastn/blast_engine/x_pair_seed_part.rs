@@ -2036,7 +2036,7 @@ fn hits_by_strips_on_pool(
                     );
                     // the range wrote every element of its slice, and only those
                     assert!(k == slice.len() && cur == starts[r + 1]);
-                    let back = lock(&read).ended(r, &before);
+                    let back = lock(&read).take_back(r, &before);
                     if let Some(back) = back {
                         let ends = starts[back.start].iter().zip(&starts[back.end]);
                         for (list, (&start, &end)) in lists.iter().zip(ends) {
@@ -2091,7 +2091,7 @@ impl RangesRead {
     /// Range `r` has ended: the ranges whose pages its thread gives back now, each once and only
     /// when every range before them has ended too, a `STEPS`th of the stage's hits or the rest at
     /// its end; `before[i]` counts the hits of the ranges before range `i`.
-    fn ended(&mut self, r: usize, before: &[usize]) -> Option<std::ops::Range<usize>> {
+    fn take_back(&mut self, r: usize, before: &[usize]) -> Option<std::ops::Range<usize>> {
         self.ended[r] = true;
         while self.ended.get(self.all_before) == Some(&true) {
             self.all_before += 1;

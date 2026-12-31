@@ -6798,8 +6798,15 @@ fn a_database_tools_failed_output_is_an_error_of_that_call_alone() {
         let run = || {
             let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
             let result = tool(&words, &mut std::io::empty(), &mut output, &mut diagnostics);
-            assert_eq!(result, Ok(()), "{name}");
-            (output, diagnostics, profile_database_files(&folder))
+            // Where no taxonomy database is found, no database passes blastdbcheck: its result is only
+            // compared from call to call.
+            if name != "blastdbcheck" {
+                assert_eq!(result, Ok(()), "{name}");
+            }
+            (
+                output,
+                (result, diagnostics, profile_database_files(&folder)),
+            )
         };
         if name == "makeprofiledb" {
             run();
@@ -6827,8 +6834,8 @@ fn a_database_tools_failed_output_is_an_error_of_that_call_alone() {
             );
             let after = run();
             assert!(
-                (&after.1, &after.2) == (&before.1, &before.2),
-                "{name}: the diagnostics and files of the call after {kind:?}"
+                after.1 == before.1,
+                "{name}: the result, diagnostics and files of the call after {kind:?}"
             );
             // makeprofiledb stops at the closed pipe with the old database deleted, as the
             // command line does, so the call after it finds none to delete.

@@ -469,7 +469,7 @@ def test_makeprofiledb_writes_the_database_of_the_command_line(tmp_path, losat, 
 
 
 def test_blastdb_aliastool_writes_the_alias_of_the_command_line(tmp_path, losat):
-    databases = " ".join(engine_file(name) for name in ("seqdb/db/prot_v5", "db_search/paja"))
+    databases = " ".join(engine_file(name) for name in ("seqdb/db/prot_v4", "db_search/paja"))
     words = ("-dblist", databases, "-dbtype", "prot", "-title", "both", "-out")
     output = pylosat.blastdb_aliastool(*words, str(tmp_path / "api"))
     stdout, stderr = losat("blastdb_aliastool", *words, str(tmp_path / "cli"))
@@ -480,14 +480,19 @@ def test_blastdb_aliastool_writes_the_alias_of_the_command_line(tmp_path, losat)
     assert output.diagnostics_bytes.replace(b"/api", b"/cli") == stderr
 
 
-def test_blastdbcheck_writes_the_report_of_the_command_line(tmp_path, losat, losat_exit):
-    words = ("-db", engine_file("seqdb/db/prot_v5"), "-dbtype", "prot", "-full")
+def test_blastdbcheck_writes_the_report_of_the_command_line(
+    tmp_path, losat, losat_exit, monkeypatch
+):
+    words = ("-db", engine_file("fixtures/blastdb_aliastool/in/p5"), "-dbtype", "prot", "-full")
+    # The check looks up the sequences' taxa: a folder without taxonomy files fails it.
+    monkeypatch.setenv("BLASTDB", engine_file("fixtures/blastdbcheck/files/tax/good"))
     output = pylosat.blastdbcheck(*words)
     assert (output.bytes, output.diagnostics_bytes) == losat("blastdbcheck", *words)
     assert output.bytes
-    words = ("-db", str(tmp_path / "none"), "-dbtype", "prot")
-    status, stdout, stderr = losat_exit("blastdbcheck", *words)
-    assert status != 0
-    with pytest.raises(pylosat.SearchError) as raised:
-        pylosat.blastdbcheck(*words)
-    assert (raised.value.output_bytes, raised.value.diagnostics_bytes) == (stdout, stderr)
+    monkeypatch.setenv("BLASTDB", str(tmp_path))
+    for failing in (words, ("-db", str(tmp_path / "none"), "-dbtype", "prot")):
+        status, stdout, stderr = losat_exit("blastdbcheck", *failing)
+        assert status != 0
+        with pytest.raises(pylosat.SearchError) as raised:
+            pylosat.blastdbcheck(*failing)
+        assert (raised.value.output_bytes, raised.value.diagnostics_bytes) == (stdout, stderr)

@@ -423,22 +423,22 @@ pub(crate) fn disc_scan_groups<const FIRST: i32, const T: usize>(
             [a, b, c, d] => [a, b, c, d],
             _ => std::array::from_fn(|g| bytes.get(g).copied().unwrap_or(0)),
         };
-        // the accumulator after each group's byte, shifted for each place in the group
-        let (mut lo, mut hi) = ([0u32; DISC_WORDS], [0u32; DISC_WORDS]);
-        for (g, b) in bytes.into_iter().enumerate() {
+        // the accumulator after each group's byte, in halves; the places' shifts are in the loop below,
+        // so that the halves go into it as values: written one by one to memory, a vector load would
+        // wait for the writes
+        let accums = bytes.map(|b| {
             accum = (accum << 8) | u64::from(b);
-            for k in 0..4 {
-                let shifted = accum >> (6 - 2 * k);
-                lo[4 * k + g] = shifted as u32;
-                hi[4 * k + g] = (shifted >> 32) as u32;
-            }
-        }
+            accum
+        });
+        let (lo, hi) = (accums.map(|a| a as u32), accums.map(|a| (a >> 32) as u32));
         let cells = std::array::from_fn(|t| {
             let template_type = DiscTemplateType::from_value(FIRST + t as i32);
             let mut cells = [0u32; DISC_WORDS];
-            for ((cell, &lo), &hi) in cells.iter_mut().zip(&lo).zip(&hi) {
-                let accum = (u64::from(hi) << 32) | u64::from(lo);
-                *cell = compute_discontiguous_index(accum, template_type);
+            for (k, cells) in cells.chunks_exact_mut(4).enumerate() {
+                for ((cell, &lo), &hi) in cells.iter_mut().zip(&lo).zip(&hi) {
+                    let accum = (u64::from(hi) << 32) | u64::from(lo);
+                    *cell = compute_discontiguous_index(accum >> (6 - 2 * k), template_type);
+                }
             }
             cells
         });

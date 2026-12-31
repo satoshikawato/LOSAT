@@ -26,7 +26,7 @@ use crate::report::archive::options::{Param, ParamValue, RemoteOptions};
 use crate::report::archive::read::options::{BuiltOptions, EProgram};
 use crate::report::archive::read::request::{Bioseq, Queries};
 use crate::report::archive::read::results::MaskRange;
-use crate::report::archive::read::Search;
+use crate::report::archive::read::{Search, Stop};
 use crate::report::archive::writer::{
     write_archive_document, write_param, write_read, KaBlock, QueryList, RequestSource,
     ResultsSource, FLUSH_BYTES,
@@ -378,10 +378,11 @@ pub(super) fn write_archive(
     if search_options.program == EProgram::Mapper {
         return Err(Refusal::Program(EProgram::Mapper.task_name()).into());
     }
-    let sets = search
-        .results
-        .alignment_sets(&search.request.queries)
-        .map_err(stop_error)?;
+    // The hits are copied in their order: whose they are, only their proof asks.
+    match search.results.alignment_sets(&search.request.queries) {
+        Ok(_) | Err(Stop::HitsOutOfOrder) => {}
+        Err(stop) => return Err(stop_error(stop)),
+    }
     let query_ids = search.request.queries.query_ids().map_err(stop_error)?;
     let raw_masks = search
         .results
@@ -446,11 +447,7 @@ pub(super) fn write_archive(
         [KaBlock::missing(false), KaBlock::missing(true)]
     };
 
-    let all_alignments = search.results.alignments();
-    let alignments: Vec<V<'_>> = sets
-        .into_iter()
-        .flat_map(|range| all_alignments[range].iter().copied())
-        .collect();
+    let alignments = search.results.alignments();
     let masks = convert_to_remote_masks(raw_masks, search_options.program);
     let program_options =
         build_program_options(search_options, database.is_some(), endpoints.required);

@@ -74,8 +74,8 @@ pub(crate) enum Stop {
     /// NCBI's code reads memory its input does not decide (an element past the end of a
     /// `vector`, `front()` of an empty `list`): where.
     Undefined(&'static str),
-    /// Alignments whose query the archive does not tell (`Results::alignment_sets`): refused, where
-    /// NCBI gives them to another query or drops them.
+    /// Alignments or masks whose query the archive does not tell (`QueryIds::assign`): refused,
+    /// where NCBI gives them to another query or drops them.
     HitsOutOfOrder,
     /// An element stated as `NULL` in a list of `CRef<>`s (`V::holds_null_element`: the reader
     /// keeps it as the empty reference NCBI's list holds), which NCBI's code dereferences where

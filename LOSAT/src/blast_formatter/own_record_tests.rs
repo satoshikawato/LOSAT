@@ -267,14 +267,17 @@ fn a_query_without_hits_proves_no_record() {
     assert_refused(&ranged(&shorter, 194), &FORMATS, lost);
 }
 
+const UNTOLD: &str = "does not tell which query each hit or mask is of";
+
 // blastp -parse_deflines. own_qdrop: the queries gi|2|gb|AAA00003|, gb|AAA00003| and lcl|3, of
 // which the archive holds the first in the places of the first two. own_qtwice: one query twice.
+// d75_pq3b: hits under an id that no query has. `-outfmt 11` copies the archive, each hit in its
+// place.
 #[test]
 fn hits_that_no_one_query_is_told_for_are_refused() {
-    let formats = [&FORMATS[..], &["11"]].concat();
-    for name in ["own_qdrop", "own_qtwice"] {
-        let untold = "does not tell which query each hit is of";
-        assert_refused(&archive(name), &formats, untold);
+    for name in ["own_qdrop", "own_qtwice", "d75_pq3b"] {
+        assert_refused(&archive(name), &FORMATS, UNTOLD);
+        assert_written(&archive(name), &["11"]);
     }
 }
 

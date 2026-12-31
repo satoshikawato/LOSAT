@@ -1067,10 +1067,6 @@ fn the_queries_of_each_form_are_read() {
     assert_eq!(sets(&[one.clone(), gb(""), two.clone()]), untold);
     assert_eq!(sets(&[two, one.clone()]), untold);
     assert_eq!(sets(&[one, "local str \"r\"".to_string()]), untold);
-    // Two queries of one id: where the hits of the first end is not in the archive.
-    let twice = "seq-loc-list { whole local str \"q\", whole local str \"q\" }";
-    let twice = request(twice, "database \"db\"", "");
-    assert_eq!(results.alignment_sets(&twice.queries), untold);
     let null_first = request(
         "seq-loc-list { null NULL, int { from 0, to 9, id local str \"q\" } }",
         "database \"db\"",
@@ -1082,6 +1078,80 @@ fn the_queries_of_each_form_are_read() {
             "a null query id where NCBI groups the alignments by query"
         ))
     );
+}
+
+/// A request with one query location of each of the ids `ids`.
+fn located(ids: &[&str]) -> Request {
+    let locs: Vec<String> = ids.iter().map(|id| format!("whole {id}")).collect();
+    let locs = format!("seq-loc-list {{ {} }}", locs.join(", "));
+    request(&locs, "database \"db\"", "")
+}
+
+const A: &str = "local str \"a\"";
+const B: &str = "local str \"b\"";
+const C: &str = "local str \"c\"";
+
+/// The hits are told where only one choice of queries keeps their order. Of two queries of one id
+/// the archive does not hold the second's record.
+#[test]
+fn the_order_of_the_hits_tells_their_queries() {
+    let sets = |queries: &[&str], hits: &[&str]| {
+        let aligns: Vec<String> = (hits.iter())
+            .map(|id| {
+                format!(
+                    "{{ type partial, dim 2, segs denseg {{ numseg 1, ids {{ {id}, \
+                     local str \"s\" }}, starts {{ 0, 0 }}, lens {{ 5 }} }} }}"
+                )
+            })
+            .collect();
+        results(&format!("alignments {{ {} }}", aligns.join(", ")))
+            .alignment_sets(&located(queries).queries)
+    };
+    let untold = Err(Stop::HitsOutOfOrder);
+    for hits in [&[A, B, A][..], &[A, B], &[B], &[]] {
+        assert_eq!(sets(&[A, B, A], hits), untold);
+    }
+    assert_eq!(sets(&[A, B, C], &[A, A, C]), Ok(vec![0..2, 2..2, 2..3]));
+    assert_eq!(sets(&[A, B], &[]), Ok(vec![0..0, 0..0]));
+    // A hit of no query, and hits in another order.
+    assert_eq!(sets(&[A, B], &[A, C]), untold);
+    assert_eq!(sets(&[A, B], &[A, B, A]), untold);
+    // A looser id is of the one query that it matches; of two, the order can tell.
+    let [bare, one, two] = ["", ", version 1", ", version 2"]
+        .map(|version| format!("genbank {{ accession \"ABC12345\"{version} }}"));
+    let (bare, one, two) = (bare.as_str(), one.as_str(), two.as_str());
+    let hits = [A, bare, one, bare, B];
+    assert_eq!(sets(&[A, one, B], &hits), Ok(vec![0..1, 1..4, 4..5]));
+    assert_eq!(sets(&[one, two], &[one, bare]), untold);
+    assert_eq!(sets(&[one, B, two], &[bare]), untold);
+    assert_eq!(sets(&[one, B, two], &[B, bare]), Ok(vec![0..0, 0..1, 1..2]));
+}
+
+/// The masks of queries of one id, as the hits; a mask whose id no query has keeps its place.
+#[test]
+fn the_order_of_the_masks_tells_queries_of_one_id() {
+    let masks = |queries: &[&str], ids: &[&str]| {
+        let masks: Vec<String> = (ids.iter())
+            .map(|id| {
+                format!(
+                    "{{ locations {{ packed-int {{ {{ from 1, to 2, id {id} }} }} }}, frame plus1 }}"
+                )
+            })
+            .collect();
+        let request = located(queries);
+        let query_ids = request.queries.query_ids().unwrap();
+        results(&format!("masks {{ {} }}", masks.join(", ")))
+            .masks(queries.len(), query_ids, || Ok(true))
+            .map(|masks| masks.iter().map(Vec::len).collect::<Vec<_>>())
+    };
+    let untold = Err(Stop::HitsOutOfOrder);
+    assert_eq!(masks(&[A, B, A], &[A, A, B, A]), Ok(vec![2, 1, 1]));
+    assert_eq!(masks(&[A, B, A], &[B, A]), Ok(vec![0, 1, 1]));
+    assert_eq!(masks(&[A, B, A], &[A]), untold);
+    assert_eq!(masks(&[A, A], &[A, A]), untold);
+    assert_eq!(masks(&[A, B, A], &[A, C, A]), untold);
+    assert_eq!(masks(&[A, A, B], &[C, B]), Ok(vec![1, 0, 1]));
+    assert_eq!(masks(&[A, B, C], &[C, A]), Ok(vec![1, 0, 1]));
 }
 
 /// The hit list size of the options built for an archive's request.

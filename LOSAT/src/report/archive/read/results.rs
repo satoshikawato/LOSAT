@@ -82,65 +82,47 @@ impl Results {
     }
 
     /// `GetSeqAlignSets()`: for each query of `queries` in order (its id: `Queries::query_ids`),
-    /// the alignments of that query, as a range of [`Results::alignments`]. The alignments are
-    /// cut where the id of their first row changes; each query takes the next run when its id is
-    /// the run's, else no alignment. NCBI's looser match of two ids (`CSeq_id::Compare`), which
-    /// takes `gb|X|` and `gb|X.1|` for one, holds unless two queries have exactly these ids.
-    /// Refused where that does not tell each hit's query: two queries of one id, a hit whose id only
-    /// matches several queries, a run left over.
-    /// (`GetResultSet` then gives one empty set when there is no query: `alignments.resize(1)`.)
+    /// the alignments of that query, as a range of [`Results::alignments`]. The alignments are in
+    /// the order of the queries; the id of their first row names the query
+    /// ([`QueryIds::assign`]). Refused where that does not tell each hit's query, and where two
+    /// queries have one id, also without hits: NCBI's search writes the record of the first in both
+    /// places, so the second's letters and title are not in the archive. (NCBI gives each
+    /// query the next run of alignments of one id when the id matches its own, and drops the runs
+    /// left; with no query, `GetResultSet` gives one empty set: `alignments.resize(1)`.)
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:405-468
-    // (A null query id, `(*it)->Compare`, is dereferenced only while a run is left.)
     pub(crate) fn alignment_sets(&self, queries: &Queries) -> Result<Vec<Range<usize>>, Stop> {
+        let mut runs: Vec<(usize, &ParsedSeqId)> = Vec::new();
         let alignments = self.alignments();
-        let ids: Vec<&ParsedSeqId> = (alignments.iter())
-            .map(|align| seq_align_id(*align, 0))
-            .collect::<Result<_, _>>()?;
+        for (at, align) in alignments.iter().enumerate() {
+            let id = seq_align_id(*align, 0)?;
+            if runs.last().is_none_or(|(_, run)| *run != id) {
+                runs.push((at, id));
+            }
+        }
         let query_ids = QueryIds::new(queries.query_ids()?);
         if query_ids.shared {
             return Err(Stop::HitsOutOfOrder);
         }
-        let mut runs: Vec<(Range<usize>, &ParsedSeqId)> = Vec::new();
-        for (at, &id) in ids.iter().enumerate() {
-            let last = runs.last_mut();
-            if last.as_ref().is_none_or(|(_, run)| *run != id) && query_ids.several(id) {
-                return Err(Stop::HitsOutOfOrder);
-            }
-            if last.is_some_and(|(_, run)| query_ids.goes_on(id, run)) {
-                runs.last_mut().expect("the run that goes on").0.end = at + 1;
-            } else {
-                runs.push((at..at + 1, id));
-            }
-        }
-        let mut sets = Vec::with_capacity(query_ids.ids.len());
+        let ids: Vec<&ParsedSeqId> = runs.iter().map(|(_, id)| *id).collect();
+        let places = query_ids.assign(&ids)?;
+        // The first alignment of a query after `q`, else the end.
         let mut next = 0;
-        for query in &query_ids.ids {
-            match runs.get(next) {
-                Some((run, first)) => {
-                    let query = query.ok_or(Stop::NullPointer(
-                        "a null query id where NCBI groups the alignments by query",
-                    ))?;
-                    if query_ids.same(first, query) {
-                        sets.push(run.clone());
-                        next += 1;
-                    } else {
-                        sets.push(run.start..run.start);
-                    }
-                }
-                None => sets.push(alignments.len()..alignments.len()),
+        let mut start = 0;
+        let sets = (0..query_ids.ids.len()).map(|q| {
+            while places.get(next).is_some_and(|&place| place <= q) {
+                next += 1;
             }
-        }
-        // NCBI drops the runs left; they are hits of a query.
-        if next < runs.len() {
-            return Err(Stop::HitsOutOfOrder);
-        }
-        Ok(sets)
+            let end = runs.get(next).map_or(alignments.len(), |(at, _)| *at);
+            std::mem::replace(&mut start, end)..end
+        });
+        Ok(sets.collect())
     }
 
     /// `GetMasks()`: the masked ranges of each of the `num_queries` queries
     /// (`Queries::num_queries`) of the ids `query_ids` (`Queries::query_ids`). The masks are taken in
-    /// order: a mask whose first location's id is not the previous mask's belongs to the next query
-    /// of exactly that id, or where no query has it, as NCBI's, to the next query; each interval of
+    /// order: a mask whose first location's id is not the previous mask's belongs to the query
+    /// of exactly that id (of two queries of one id as [`QueryIds::assign`] tells, else refused), or
+    /// where no query has it, as NCBI's, to the next query; each interval of
     /// that location (a `packed-int`) is a range, its frame the mask's for a program that translates
     /// the query (`query_translated`, asked only when there are masks), else none.
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:489-546
@@ -164,6 +146,15 @@ impl Results {
         };
         let translated = query_translated()?;
         let query_ids = QueryIds::new(query_ids);
+        let held = |id: &&ParsedSeqId| query_ids.first.contains_key(id);
+        let mut told = Vec::new();
+        if query_ids.shared {
+            let ids = masks
+                .items()
+                .filter_map(|mask| seq_loc_id(mask.field(member::blast4_mask::LOCATIONS).item(0)?));
+            told = query_ids.assign(&ids.filter(held).collect::<Vec<_>>())?;
+        }
+        let mut told = told.into_iter();
         let mut previous: Option<&ParsedSeqId> = None;
         let mut index = 0;
         for mask in masks.items() {
@@ -176,12 +167,15 @@ impl Results {
             let current = seq_loc_id(first);
             let current =
                 current.ok_or(Stop::NullPointer("a mask whose first location has no id"))?;
-            if !previous
+            if query_ids.shared && held(&current) {
+                index = told.next().expect("a place for each id that a query has");
+                previous = Some(current);
+            } else if !previous
                 .as_mut()
                 .is_some_and(|last| query_ids.goes_on(current, last))
             {
                 let next = previous.map_or(0, |_| index + 1);
-                index = query_ids.next(current, next).unwrap_or(next);
+                index = query_ids.first.get(current).copied().unwrap_or(next);
                 previous = Some(current);
             }
             let ranges = out
@@ -316,10 +310,49 @@ impl<'a> QueryIds<'a> {
         QueryIds { ids, first, shared }
     }
 
-    /// Whether `id` is of the query of `other`: equal, or a match of NCBI's where no query has
-    /// exactly `id`.
-    fn same(&self, id: &ParsedSeqId, other: &ParsedSeqId) -> bool {
-        id == other || (!self.first.contains_key(id) && compare(id, other) == Sic::Yes)
+    /// The query of each of `ids`, which are in the order of the queries: one of exactly the id, or
+    /// where no query has it, one whose id NCBI matches to it (`CSeq_id::Compare`: `gb|X|` and
+    /// `gb|X.1|`). Refused where no choice of queries keeps the order, or more than one does.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:405-468
+    // (A null query id, `(*it)->Compare`, is dereferenced only while a run is left.)
+    fn assign(&self, ids: &[&ParsedSeqId]) -> Result<Vec<usize>, Stop> {
+        let is_of = |id: &ParsedSeqId, exact: bool, query: &ParsedSeqId| {
+            id == query || (!exact && compare(id, query) == Sic::Yes)
+        };
+        let mut only = !self.shared;
+        // Each id's first possible query, from the left.
+        let mut places = Vec::with_capacity(ids.len());
+        let mut at = 0;
+        for id in ids {
+            let exact = self.first.contains_key(id);
+            only &= exact;
+            loop {
+                let query = self.ids.get(at).ok_or(Stop::HitsOutOfOrder)?;
+                let query = query.ok_or(Stop::NullPointer(
+                    "a null query id where NCBI groups the alignments by query",
+                ))?;
+                if is_of(id, exact, query) {
+                    break;
+                }
+                at += 1;
+            }
+            places.push(at);
+        }
+        if only {
+            return Ok(places);
+        }
+        // Each id's last possible query, from the right: another one leaves two choices.
+        let mut end = self.ids.len();
+        for (id, &place) in ids.iter().zip(&places).rev() {
+            let exact = self.first.contains_key(id);
+            let of = |query: &Option<&ParsedSeqId>| query.is_some_and(|q| is_of(id, exact, q));
+            let last = self.ids[..end].iter().rposition(of);
+            if last != Some(place) {
+                return Err(Stop::HitsOutOfOrder);
+            }
+            end = place + 1;
+        }
+        Ok(places)
     }
 
     /// Whether `id` goes on with the run of `run`, a query's exact id once one was in it: equal,
@@ -334,23 +367,6 @@ impl<'a> QueryIds<'a> {
             *run = id;
         }
         goes_on
-    }
-
-    /// Whether `id` is no query's and matches the ids of several.
-    fn several(&self, id: &ParsedSeqId) -> bool {
-        let matches = || {
-            self.first
-                .keys()
-                .filter(|held| compare(held, id) == Sic::Yes)
-        };
-        !self.first.contains_key(id) && matches().nth(1).is_some()
-    }
-
-    /// The query of exactly `id`: the first from `from` on, else the first.
-    fn next(&self, id: &ParsedSeqId, from: usize) -> Option<usize> {
-        let first = *self.first.get(id)?;
-        let later = (self.ids.iter().skip(from)).position(|held| *held == Some(id));
-        Some(later.map_or(first, |at| from + at))
     }
 }
 

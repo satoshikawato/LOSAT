@@ -5773,6 +5773,8 @@ pub(super) fn print_object(
                 query_row
             };
             // A subject whose lookup throws: NCBI's row has the ids of the hit before.
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:863-870
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1374-1378
             if rows.last_found().is_some()
                 && subjects.sources[s_idx].load_throws().is_some()
                 && spec.has_any(&SUBJECT_ID_FIELDS)

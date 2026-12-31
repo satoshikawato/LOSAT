@@ -5,6 +5,7 @@
 //! not have, Arrow and pickle, stays here and out of `LOSAT/`.
 
 mod records;
+mod resolve;
 mod search;
 mod session;
 mod sink;
@@ -242,6 +243,7 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(search::run, module)?)?;
     module.add_function(wrap_pyfunction!(search::run_to_file, module)?)?;
     module.add_function(wrap_pyfunction!(search::run_into, module)?)?;
+    module.add_function(wrap_pyfunction!(resolve::resolve, module)?)?;
     module.add_function(wrap_pyfunction!(search::makeblastdb, module)?)?;
     module.add_function(wrap_pyfunction!(search::blastdbcmd, module)?)?;
     module.add_function(wrap_pyfunction!(search::dustmasker, module)?)?;

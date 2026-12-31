@@ -1,3 +1,5 @@
+<!-- description: LOSAT stops with exit status 1 on unsupported NCBI BLAST+ options and inputs, including -remote, -entrez_query, and per-tool limits, instead of guessing. -->
+
 # What LOSAT refuses
 
 LOSAT stops with an error (exit status `1`, unless noted) for each case below instead of running a substitute. Use NCBI BLAST+ for these cases, except where the row says that NCBI BLAST+ fails there too (by the code `[crash]` or `[undef]`, or in words).

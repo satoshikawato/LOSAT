@@ -1,3 +1,5 @@
+<!-- description: Fix common LOSAT errors: unsupported options, missing BLAST databases, shim conflicts, compressed inputs, macOS blocks, Windows shims, and WASI host issues. -->
+
 # Troubleshooting
 
 Common issues in LOSAT v0.2.0. For unlisted problems, see [Where to report a problem](#where-to-report-a-problem).
@@ -126,7 +128,7 @@ Text `-seqidlist` or `-negative_seqidlist` files print `Warning: [blastp] To obt
 
 `-query`, `-subject` and `makeblastdb -in` files named `.gz`, `.bz2` or `.zst` inflate by suffix alone. A file with those suffixes that is not really compressed fails before searching (`-query: 'x.fa.gz' is named .gz but is not gzip data`, exit status 1); rename or decompress it. Search programs write the inflated copy next to the input; if that folder refuses it or has no room, they use `TMPDIR`, so point it to a folder with room (`makeblastdb` streams without a copy; [Environment variables](environment.md#temporary-files)); WASI has no `TMPDIR` ([below](#wasi-host-problems)).
 
-A `.bz2` or `.zst` file cut short is read without an error up to what its decoder gave out before the cut (which can end well before the cut, since bzip2 emits nothing for an incomplete block): if a database or query looks shorter than expected, test the file (`bzip2 -t`, `zstd -t`) or fetch it again. A `.gz` file cut inside a member's header, right after it or inside its compressed data fails (`is named .gz but is not gzip data (...)`), except for the short-cut and trailing-8-byte cases that `makeblastdb` accepts ([Compressed inputs](differences.md#compressed--query--subject-and--in)).
+A `.bz2` or `.zst` file cut short, by an interrupted download for example, fails (`is named .zst but ends too early: its zstd data is cut short`, exit status 1): fetch it again, or compress the original again. A `.gz` file cut inside a member's header, right after it or inside its compressed data fails (`is named .gz but is not gzip data (...)`), except for the short-cut and trailing-8-byte cases that `makeblastdb` accepts ([Compressed inputs](differences.md#compressed--query--subject-and--in)).
 
 ## macOS blocks the downloaded program
 

@@ -1,3 +1,5 @@
+<!-- description: Run BLAST searches in Python without a subprocess using LOSAT's pylosat library, returning CLI reports and zero-copy Arrow HSP tables for pandas and Polars. -->
+
 # Python (`pylosat`)
 
 `pylosat` runs LOSAT in-process on CPython 3.10 and later, taking CLI options and FASTA input and returning byte-for-byte CLI reports plus a zero-copy HSP table for pandas, Polars, and PyArrow.

@@ -244,3 +244,52 @@ fn a_lookup_after_a_pick_by_address_depends_on_it() {
         Some(Some(Finds::One(1)))
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-130
+// A row of `nident` alone whose Seq-align counts no identity, which NCBI reads no sequence for:
+// LOSAT looks both rows up to count them, and a subject that no Bioseq holds leaves the row the
+// Seq-align's count and the reads of the rows after it. Where NCBI reads the sequences (a count
+// above 0, or another field of the alignment) that lookup throws and the object ends.
+#[test]
+fn a_row_counted_again_ends_no_report_where_its_subject_is_not_found() {
+    use crate::blastinput::app::FormatChoice;
+    let row = |num_ident: u32| {
+        let text = format!(
+            "Seq-align ::= {{ type partial, dim 2, score {{ {{ id str \"num_ident\", value int \
+             {num_ident} }} }}, segs denseg {{ dim 2, numseg 1, ids {{ local str \"q1\", local \
+             str \"s1\" }}, starts {{ 0, 10 }}, lens {{ 5 }} }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    let walk = |fields: &str, num_ident: u32, subject_found: bool| {
+        let choice = FormatChoice {
+            number: 6,
+            spec: fields.as_bytes().to_vec(),
+            delimiter: Vec::new(),
+        };
+        let spec = TabularSpec::of_formatter(&choice).expect("a tabular format");
+        let rows = RowLookups {
+            spec: &spec,
+            blastn: false,
+            ungapped: false,
+        };
+        let value = row(num_ident);
+        let mut found = vec![true, subject_found].into_iter();
+        let aligns = [V::new(named::SEQ_ALIGN, &value)];
+        let goes_on = iter_set(&aligns, false).all(|align| {
+            rows.walk(&align, |_, read| {
+                assert!(read == Read::Handle);
+                found.next().expect("a lookup of each row")
+            })
+        });
+        (goes_on, found.len())
+    };
+    // Whether the report goes on, and the lookups left of the two.
+    assert_eq!(walk("nident", 0, true), (true, 0));
+    assert_eq!(walk("nident", 0, false), (true, 0));
+    assert_eq!(walk("nident", 4, false), (false, 0));
+    assert_eq!(walk("nident length", 0, false), (false, 0));
+}

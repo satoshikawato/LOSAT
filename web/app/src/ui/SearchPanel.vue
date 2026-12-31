@@ -44,6 +44,7 @@ import LosatLoader from './LosatLoader.vue';
 import ParameterField from './ParameterField.vue';
 import ParameterForm from './ParameterForm.vue';
 import SettingsMessage from './SettingsMessage.vue';
+import StartCancel from './StartCancel.vue';
 
 const props = defineProps<{
   draft: SearchDraft;
@@ -164,6 +165,9 @@ watch(
 );
 /** Where the latest search was asked for: its message is shown next to that button, while it is shown. */
 const submittedFrom = ref<'top' | 'bottom'>('top');
+/** The two buttons, which get the focus of the Cancel beside them as it goes. */
+const runTop = ref<HTMLButtonElement>();
+const runBottom = ref<HTMLButtonElement>();
 const messageBelow = computed(() => submittedFrom.value === 'bottom' && open.value);
 
 /**
@@ -339,6 +343,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
 
     <div class="blast-row">
       <button
+        ref="runTop"
         class="primary-action"
         data-testid="run-losat"
         :aria-disabled="state.submitting || undefined"
@@ -346,6 +351,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       >
         <LosatLoader v-if="state.submitting" />{{ buttonLabel }}
       </button>
+      <StartCancel :starting="state.submitting && !messageBelow" @cancel="draft.cancelSubmit()" @focus-lost="runTop?.focus()" />
       <p class="search-summary-line" data-testid="search-summary-line">
         <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
       </p>
@@ -441,6 +447,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
         <ParameterForm :model="formModel" />
         <div class="blast-row">
           <button
+            ref="runBottom"
             class="primary-action"
             data-testid="run-losat-bottom"
             :aria-disabled="state.submitting || undefined"
@@ -448,6 +455,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
           >
             <LosatLoader v-if="state.submitting" />{{ buttonLabel }}
           </button>
+          <StartCancel :starting="state.submitting && messageBelow" @cancel="draft.cancelSubmit()" @focus-lost="runBottom?.focus()" />
           <p class="search-summary-line">
             <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
           </p>

@@ -96,3 +96,5 @@ mod pssm_cell_build;
 mod run_local_blastp;
 #[path = "../run_local_blastp_blocks.rs"]
 mod run_local_blastp_blocks;
+#[path = "../support/mod.rs"]
+mod support;

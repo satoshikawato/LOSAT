@@ -519,6 +519,11 @@ export function tooLargeText(state: DraftState, role: InputRole, { error, check,
   return `${why} To search it, use the search strategy file with ${programById(readingProgram(state)).label} and make a BLAST database of it there.`;
 }
 const PASTE_KEY = 'paste';
+
+/** Whether the FASTA of a role is at most its box, with nothing but white space in it. */
+function isBlankBox({ paste, sources }: RoleDraft): boolean {
+  return paste.trim() === '' && sources.every(({ key }) => key === PASTE_KEY);
+}
 /** More bytes than a compressed file has beyond its text where the text does not compress. */
 const COMPRESSED_MORE = 65_536;
 /** Bytes of a source read for its preview, and the lines shown. */
@@ -2022,10 +2027,11 @@ export class SearchDraft {
     for (const role of ROLES) {
       let parts: readonly string[];
       // An input of the run's search strategy file: the form's own goes, which would take its place.
-      const supplied = isSupplied(run, role);
+      // So does a box of white space where the run read a file of it: with the strategy file back, the box would give way to that file.
+      const given = isSupplied(run, role) || (run.strategy !== undefined && isBlankBox(state[role]));
       if (role === 'query' && run.queryFile !== undefined) parts = await this.unsearchedQueryFile(state, runs);
       else if (role === 'subject' && run.database !== undefined) parts = unsearchedDatabase(state, runs);
-      else if (!supplied && (await this.holdsInput(state[role], run[role], fastaParser(programById(run[role].reader?.program ?? run.program), role)))) {
+      else if (!given && (await this.holdsInput(state[role], run[role], fastaParser(programById(run[role].reader?.program ?? run.program), role)))) {
         kept.push(role);
         continue;
       } else parts = await this.unsearchedSources(state[role], inputs);
@@ -3351,10 +3357,10 @@ export class SearchDraft {
    * the command line, but it does not take the place of what a search strategy file supplies for the role.
    */
   ownSources(role: InputRole): readonly DraftSource[] {
-    const { paste, sources } = this.role(role);
+    const draft = this.role(role);
     const supply = this.supply();
     const supplies = supply?.[role] !== undefined || (role === 'subject' && supply !== undefined && supply.databases.length > 0);
-    return supplies && paste.trim() === '' && sources.every(({ key }) => key === PASTE_KEY) ? [] : sources;
+    return supplies && isBlankBox(draft) ? [] : draft.sources;
   }
 
   /**

@@ -839,6 +839,24 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     expect(Array.from(draft.state.get().subject.sources[0]!.base!.records.lengths)).toEqual([40]);
   });
 
+  it('searches the empty file that a run read again after Edit Search, also where the box holds the same white space', async () => {
+    await form('blastn.sub');
+    draft.addFiles('query', [new File([' \n\n'], 'blank.fa')]);
+    const { snapshot } = await run();
+    expect(snapshot.supplied?.roles).toEqual(['subject']);
+    expect(snapshot.query.records.count).toBe(0);
+    draft.removeSource('query', draft.state.get().query.sources[0]!.key);
+    draft.setPaste('query', ' \n\n');
+    await draft.idle();
+    expect(draft.giver('query')).toBe('strategy');
+    await edit(snapshot);
+    expect(draft.giver('query')).toBe('sequences');
+    const again = (await run()).snapshot;
+    expect(again.argv).toEqual(snapshot.argv);
+    expect(again.query.records.count).toBe(0);
+    expect(again.supplied?.roles).toEqual(['subject']);
+  });
+
   it('searches what the file supplies beside a box of spaces and line ends, which is an input without records where it supplies nothing', async () => {
     const card = async (role: 'query' | 'subject') =>
       (await renderHtml(InputPanel, { draft, state: draft.state.get(), role, subjectDatabase: { state: new Store({ status: 'idle' }), runs: session.coordinator.state } })).includes(`${role}-source-0`);

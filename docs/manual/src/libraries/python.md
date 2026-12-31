@@ -38,7 +38,7 @@ outcome.diagnostics                     # what the command line writes to its st
 
 ## What it runs
 
-`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, and `blast_formatter` ([below](#database-and-masking-tools)). `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
+`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` ([below](#tools)). `deltablast`, `rpsblast`, `rpstblastn`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
 
 ## Options
 
@@ -103,7 +103,7 @@ written = search.run_to_file(query, subject, outfmt="14", path="report.xml")
 print(written.diagnostics)
 ```
 
-`search.batches(query, subject)` runs one NCBI query batch at a time, holding one batch in memory while yielding the full search's rows and stats. With a `Database`, one call opens it once for all its batches; each further call, including `search.run`, opens it again. The call closes the database after its last batch, or when the iterator is deleted before that. Leaving the loop stops the search:
+`search.batches(query, subject)` runs one NCBI query batch at a time, holding one batch in memory while yielding the full search's rows and stats. With a `Database`, one call opens it once for all its batches, and each further `Search` call (`search.run` included) opens it again, even while a session is open; the calls of a session share one opening ([Searching one database many times](#searching-one-database-many-times)). A `search.batches` call closes the database after its last batch, or when the iterator is deleted before that. Leaving the loop stops the search:
 
 ```python
 batches = search.batches(query, subject)
@@ -114,9 +114,42 @@ for batch in batches:
 
 Searches release the GIL. Ctrl-C takes effect between query batches (`batches` and reportless `run`) or when `run` returns (with reports).
 
-## Database and masking tools
+## Searching one database many times
 
-`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, and `blast_formatter` take CLI words plus `input=` (text or bytes for stdin: in-memory FASTA databases, `blastdbcmd -entry_batch -`, in-memory masking, [`-outfmt 11` archive reformatting](#re-formatting-a-saved-archive)) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`). `makeblastdb` requires `-title` with stdin.
+Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again. A `Session` has `run`, `run_to_file`, and `batches`. They take the arguments of the `Search` methods of the same names without the subject, and give the same results and errors. A session takes a `Database`, not subject records. Calling `close()` or leaving the `with` block closes the database.
+
+Sessions help when the next query depends on the last result:
+
+```python
+import pylosat
+
+search = pylosat.Search("blastp", evalue=1e-5)
+query = pylosat.Sequences.from_fasta("seed.faa")
+seen = set()
+
+with search.open_session(pylosat.Database("db")) as session:
+    for _ in range(5):
+        outcome = session.run(query, outfmt="6")
+        print(outcome.reports[0].text, end="")
+        hit = next((h for h in outcome.hsps if h.s_idx not in seen and h.subject_aligned), None)
+        if hit is None:
+            break
+        seen.add(hit.s_idx)
+        seq = hit.subject_aligned.replace("-", "")
+        query = pylosat.Sequences.from_pairs([(hit.subject_id, seq)])
+```
+
+When all queries are known at the start, make one call with all of them. For short queries it is much faster: 1,000 `blastp` queries of 50 to 150 letters on a 10 MB database at 1 thread took 7.8 s in one call and 30 s one by one, with a session or without. The longer the queries, the smaller the gain. A session saves only the opening: about 0.1 ms a call for a database of one volume, and about 7 ms for one of 256 volumes. It does not make the search itself faster and does not keep threads between calls.
+
+The options, the database, the configuration files, `BLASTDB`, and the working directory in which the name is looked up are fixed at the opening. Messages about configuration files come once, with the opening (`session.diagnostics`), not with the calls. If `BLASTDB` holds a relative directory, it follows the working directory, so after `os.chdir` a call may not find its files.
+
+If the database changes on disk, the next call opens it again; a call that is already running does not notice the change. A call that fails leaves the session usable. A session runs one call at a time: a call from a second thread waits, and a call raises `RuntimeError` while a `Batches` of the session is unfinished. Take a `Batches` to its end, or delete it (`del batches`) before the next call if you left its loop early. Several sessions can search at the same time.
+
+## Tools
+
+`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` take CLI words plus `input=` (text or bytes for stdin) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`), matching the `losat` command, except that `-xmlhelp` is refused.
+
+Use `input=` for in-memory FASTA databases (`makeblastdb` requires `-title` with stdin), `blastdbcmd -entry_batch -`, in-memory masking, profile file lists (`makeprofiledb -in - -out NAME`), ID lists (`blastdb_aliastool -seqid_file_in - -seqid_file_out FILE`), and [`-outfmt 11` archive reformatting](#re-formatting-a-saved-archive). For `rpsbproc`, omit `-i` to process an `rpsblast` or `rpstblastn` `-outfmt 11` archive in memory; `-d` sets the folder with its domain data files. By default `blastdbcheck` checks a random sample of up to 200 sequences in each volume; `-full` checks every sequence ([what it tests](../programs/blastdbcheck.md#what-it-tests)). A database that fails the check raises `SearchError`, whose `output_bytes` holds the report.
 
 ```python
 pylosat.makeblastdb("-dbtype", "prot", "-title", "proteins", "-out", "proteins", input=fasta_text)
@@ -134,7 +167,7 @@ The errors that LOSAT reports derive from `LosatError`: `error.message_bytes` ho
 
 Every exception also carries what the call wrote before it failed, as bytes, apart from the error's message (empty bytes when it wrote nothing, as for a search's refused option or an input that does not open), and the queries' search messages given by then:
 
-- `error.diagnostics_bytes`: what the CLI writes to stderr before its error. An `InputError` comes before the search starts; the CLI, which reads its subjects before it opens its query, writes nothing before that error, unless its start or what it reads before that input writes something or fails first (a malformed `.ncbirc` line, a `-conffile` that does not load, a refused `-outfmt` value, a `-db` taxid or seqid list, the reader's warnings of the subject records, a subject record refused for the format under `-parse_deflines`; a `-logfile` file, which the CLI opens first and where tblastx writes the error): there the exception is not the CLI's. The CLI then writes a search's error: the message as it is when it is NCBI's (`diagnostics_bytes + message_bytes` is then its stderr; tblastx with `-logfile` writes the error to that file), `Error: `, the message and a newline for LOSAT's own refusals (one with causes in its `Caused by:` form), the message and its last newlines for the others. A tool writes its error there itself, a refused option too, so this is its whole stderr. `run` without reports gives the whole call's diagnostics, earlier batches included; a failing step of `batches` gives what its own batch wrote, the earlier batches having given theirs (the call's are `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`). For both, `Offset error at end of taxdb file.` (from a damaged taxonomy database) comes with every batch that looks up the database's last entry, so it can come more often than from the CLI, and an error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`) comes without the run's warnings that the CLI writes before it.
+- `error.diagnostics_bytes`: what the CLI writes to stderr before its error. An `InputError` comes before the search starts; the CLI, which reads its subjects before it opens its query, writes nothing before that error, unless its start or what it reads before that input writes something or fails first (a malformed `.ncbirc` line, a `-conffile` that does not load, a refused `-outfmt` value, a `-db` taxid or seqid list, the reader's warnings of the subject records, a subject record refused for the format under `-parse_deflines`; a `-logfile` file, which the CLI opens first and where tblastx writes the error): there the exception is not the CLI's. The CLI then writes a search's error: the message as it is when it is NCBI's (`diagnostics_bytes + message_bytes` is then its stderr; tblastx with `-logfile` writes the error to that file), `Error: `, the message and a newline for LOSAT's own refusals (one with causes in its `Caused by:` form), the message and its last newlines for the others. A tool writes its error there itself, a refused option too, so this is its whole stderr. `run` without reports gives the whole call's diagnostics, earlier batches included; a failing step of `batches` gives what its own batch wrote, the earlier batches having given theirs (the call's are `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`). For both, an error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`) comes without the run's warnings that the CLI writes before it.
 - `error.output_bytes`: a tool's stdout, such as the records that `blastdbcmd -entry_batch` found before it ends with status 1 on an ID it does not find; `b""` for searches.
 - `error.reports`: for `run` with reports, one `(outfmt, bytes)` per requested format in the requested order, holding for a format whose search ran the reports of the query batches before the failure, as the CLI's stdout holds them, and `b""` for one whose search did not start; `[]` otherwise (`run_to_file` leaves its report in the file).
 - `error.query_messages`: the `QueryMessage` values given before the failure: for `run`, those of earlier query batches too (with reports, the first search's); for a failing step of `batches`, those of its own batch. `[]` otherwise, as for `run_to_file` and the tools.
@@ -218,7 +251,7 @@ Merging overlapping or touching intervals counts each covered subject position o
 
 ### Re-formatting a saved archive
 
-Save a BLAST archive (`-outfmt 11`) to generate other formats or column sets later without re-running the search, using [`blast_formatter`](#database-and-masking-tools) ([`blast_formatter` reference](../programs/blast_formatter.md)):
+Save a BLAST archive (`-outfmt 11`) to generate other formats or column sets later without re-running the search, using [`blast_formatter`](#tools) ([`blast_formatter` reference](../programs/blast_formatter.md)):
 
 ```python
 saved = search.run(query, subject, outfmt=["11", "6"])

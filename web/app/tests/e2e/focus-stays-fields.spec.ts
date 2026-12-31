@@ -346,8 +346,26 @@ test.describe('ColumnPicker', () => {
     await tabForward(page);
     await expect(delimiter).toHaveValue(';');
     await expect(command).toContainText('delim=;');
+    // A delimiter cannot hold a space (`6 delim=, foo` is the delimiter `,` and a column foo): the box said `,` and the command
+    // had foo. It is said beside the box, which shows the command's delimiter, until the box is typed in again.
+    const problem = page.getByTestId('output-delimiter-problem');
+    for (const typed of [', qseqid', ' ']) {
+      await delimiter.fill(typed);
+      await expect(problem).toHaveCount(0);
+      await tabForward(page);
+      await expect.poll(() => problem.textContent()).toBe(`"${typed}" is not used: a delimiter cannot be a space or have one in it.`);
+      await expect(delimiter).toHaveValue(';');
+      await expect(command).toContainText("-outfmt '6 delim=; std qcovs evalue'");
+    }
+    // A tab is no space around it: `,` and a tab are the delimiter, and the command shows the tab (`innerText`).
+    await delimiter.fill(' ,\t ');
+    await tabForward(page);
+    await expect(delimiter).toHaveValue(',\t');
+    await expect(problem).toHaveCount(0);
+    expect(await command.evaluate((element) => (element as HTMLElement).innerText)).toContain("-outfmt '6 delim=,\t std qcovs evalue'");
     // Another format has its own.
     await page.getByTestId('output-format').selectOption('7');
+    await expect(problem).toHaveCount(0);
     await expect(delimiter).toHaveValue('');
   });
 });

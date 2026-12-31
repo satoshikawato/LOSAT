@@ -205,16 +205,18 @@ fn a_domain_sections_messages_name_deltablast() {
     let counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/seqdb/taxdb/offset_last_past_end");
-    let names = TabularNames::for_report(
-        crate::report::tax_report::TaxNamesDb::new(
-            Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(
-                crate::seqdb::SearchPath::new(&dir, Some(dir.as_os_str()), None),
-            )),
-            None,
-            |error: crate::seqdb::SeqDbError, _: &str| anyhow::anyhow!("{error}"),
-        ),
-        Some("deltablast"),
-    );
+    let names = || {
+        TabularNames::for_report(
+            crate::report::tax_report::TaxNamesDb::new(
+                Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(
+                    crate::seqdb::SearchPath::new(&dir, Some(dir.as_os_str()), None),
+                )),
+                None,
+                |error: crate::seqdb::SeqDbError, _: &str| anyhow::anyhow!("{error}"),
+            ),
+            Some("deltablast"),
+        )
+    };
     let spec = custom_tabular_spec("6 qseqid", BlastpApp::Rpsblast).unwrap();
     let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
         vec![Some(Arc::from(&b"BL_ORD_ID:0"[..]))];
@@ -232,6 +234,8 @@ fn a_domain_sections_messages_name_deltablast() {
     // The standard error of the organism report of the section's call (rpsblast's) that the
     // formatter of `formatter_app` writes.
     let organism_report_posts = |formatter_app: BlastpApp| {
+        // A run's own: the warning comes once a run.
+        let names = names();
         let tab = BlastpTabular {
             spec,
             app: BlastpApp::Rpsblast,
@@ -302,9 +306,7 @@ fn a_domain_sections_messages_name_deltablast() {
         let err = organism_report_posts(formatter_app);
         assert!(
             err.starts_with("Warning: q1\n")
-                && err.contains(&format!(
-                    "Error: [{name}] Error: Offset error at end of taxdb file.\n"
-                ))
+                && err.contains(&crate::seqdb::taxdb::tests::short_btd_fixture(name))
                 && !err.contains(&format!("[{other}]")),
             "{formatter_app:?}: {err}"
         );

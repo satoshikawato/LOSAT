@@ -161,6 +161,37 @@ fn a_run_s_arg_exception_is_reported_after_the_usage_with_its_backlog() {
     );
 }
 
+/// `Diag::taxdb_post`: NCBI's texts of the taxonomy database are posts of severity `Error`, LOSAT's
+/// warning of a short taxdb.btd is one of severity `Warning`, each with the application's prefix.
+#[test]
+fn the_warning_of_a_short_btd_is_no_error_of_a_tool() {
+    use crate::seqdb::taxdb::{tests, MSG_WRONG_MAGIC};
+    static TOOL: Tool = Tool {
+        program: "blastdbcmd",
+        refusal_name: "BLASTDBCMD",
+        help: "",
+        post_prefix: Some("blastdbcmd"),
+        ncbi_version: "1.0.0",
+        components: &[],
+        help_full: None,
+        short_description: None,
+        dry_run: None,
+        closed_pipe_ends_run: true,
+    };
+    let taxdb = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/seqdb/taxdb/offset_last_past_end");
+    let mut stderr = Vec::new();
+    let mut diag = Diag::new(&DiagTarget::Stderr, &mut stderr, &TOOL);
+    diag.taxdb_post(MSG_WRONG_MAGIC);
+    diag.taxdb_post(&tests::short_btd_message(&taxdb, 99990));
+    let warning = tests::short_btd_line(&taxdb, 99990, Some("blastdbcmd"));
+    assert!(warning.starts_with("Warning: [blastdbcmd] The taxonomy database is damaged"));
+    assert_eq!(
+        String::from_utf8(stderr).unwrap(),
+        format!("Error: [blastdbcmd] Error: Tax database file has wrong magic number.\n{warning}")
+    );
+}
+
 /// A run of blastdb_aliastool and blastdbcheck in the process (`run_with`, `run_app_target`) is no
 /// process that SIGPIPE ends (line RG item T8c, review 3's N1): a diagnostics writer that returns
 /// `BrokenPipe` gives the exit status and the output that a `Vec` writer gives. In both runs the
@@ -255,6 +286,64 @@ fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// NCBI's `cerr` keeps its bad bit after a failed write (`ncbidiag.cpp:6695-6696`, cited at
+// `report::ostream::Cerr`): on the command line no later text of NCBI's reaches a standard error
+// that failed once and then takes bytes, whether the program's run ends at a closed pipe
+// (dustmasker) or not (blast_formatter), also after NCBI's process ignores SIGPIPE
+// (`ignore_sigpipe`). LOSAT's refusal is written, and a caller's writer gets each text.
+#[test]
+fn a_standard_error_that_failed_once_takes_no_later_text_of_the_command_line() {
+    /// A stream whose first write fails.
+    #[derive(Default)]
+    struct FailsOnce {
+        failed: bool,
+        taken: Vec<u8>,
+    }
+    impl Write for FailsOnce {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if !std::mem::replace(&mut self.failed, true) {
+                return Err(std::io::ErrorKind::Other.into());
+            }
+            self.taken.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let refusal = "Error: refused\n";
+    let runs: [(&str, fn(&mut Diag), String); 3] = [
+        ("the command line", |_| {}, refusal.to_string()),
+        (
+            "SIGPIPE ignored",
+            |diag| diag.ignore_sigpipe(),
+            refusal.to_string(),
+        ),
+        (
+            "a caller's",
+            |diag| diag.in_a_callers_process(),
+            format!("second\nthird\n{refusal}"),
+        ),
+    ];
+    for program in ["dustmasker", "blast_formatter"] {
+        for (run, set, expected) in &runs {
+            let mut stderr = FailsOnce::default();
+            let mut diag = Diag::new(&DiagTarget::Stderr, &mut stderr, tool(program).unwrap());
+            set(&mut diag);
+            diag.post("first");
+            diag.post("second");
+            diag.cerr(b"third\n");
+            assert_eq!(diag.refuse("refused"), 1);
+            assert!(diag.cerr_failed() && !diag.closed());
+            assert_eq!(
+                &String::from_utf8(stderr.taken).unwrap(),
+                expected,
+                "{program}: {run}"
+            );
+        }
+    }
 }
 
 // What LOSAT Web's start of a tool's argv says the run prints (`web_adapter::tool_prints`, line WQA

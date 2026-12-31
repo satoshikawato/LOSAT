@@ -1,15 +1,16 @@
 //! The values of a batch's subject search that `search_query_batch` sets before its subjects: the
-//! progress bar and the hit list sizes, the diagnostic flags, the scoring and X-dropoffs of the
-//! extensions, the schedule of the subjects on the search pool (`subject_schedule`), and the
-//! hit-saving options. `SubjectPasses` (`subject_passes.rs`) and `search_query_batch` read them.
+//! progress bar and the hit list sizes, the diagnostic flags, the scoring and the ungapped
+//! X-dropoffs of the extensions (the gapped pair is made in `BatchShape` and only checked here),
+//! the schedule of the subjects on the search pool (`subject_schedule`), and the hit-saving
+//! options. `SubjectPasses` (`subject_passes.rs`) and `search_query_batch` read them.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1334-1607
 //! (`BLAST_PreliminarySearchEngine`, the set-up before its subject loop);
 //! c++/src/algo/blast/core/blast_hits.c:43-71 (`GetPrelimHitlistSize`);
-//! c++/src/algo/blast/core/blast_parameters.c:422-490 (`BlastExtensionParametersNew`, the gapped
-//! X-dropoffs) and :158-277 (`BlastInitialWordParametersNew`, the ungapped X-dropoff and the
-//! score table of the word extension); c++/src/algo/blast/core/blast_stat.c:1052-1130
-//! (`BlastScoreBlkNuclMatrixCreate`); c++/src/algo/blast/api/prelim_stage.cpp:141-203
+//! c++/src/algo/blast/core/blast_parameters.c:158-277 (`BlastInitialWordParametersNew`, the
+//! ungapped X-dropoff and the score table of the word extension);
+//! c++/src/algo/blast/core/blast_stat.c:1052-1130 (`BlastScoreBlkNuclMatrixCreate`);
+//! c++/src/algo/blast/api/prelim_stage.cpp:141-203
 //! (`CBlastPrelimSearch::x_LaunchMultiThreadedSearch`, the threads of the subjects).
 //!
 //! This module is a child of `run` for the types and modules it keeps private (`SubjectSource`,
@@ -122,9 +123,8 @@ pub(super) struct SubjectSearchEnv {
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1334-1607
 /// (`BLAST_PreliminarySearchEngine`, before its subject loop),
-/// c++/src/algo/blast/core/blast_hits.c:43-71 (`GetPrelimHitlistSize`),
-/// c++/src/algo/blast/core/blast_parameters.c:422-490 (`BlastExtensionParametersNew`) and
-/// :158-277 (`BlastInitialWordParametersNew`).
+/// c++/src/algo/blast/core/blast_hits.c:43-71 (`GetPrelimHitlistSize`) and
+/// c++/src/algo/blast/core/blast_parameters.c:158-277 (`BlastInitialWordParametersNew`).
 pub(super) fn subject_search_env<const UNGAPPED: bool>(
     inputs: &SubjectEnvInputs<'_>,
 ) -> Result<SubjectSearchEnv> {

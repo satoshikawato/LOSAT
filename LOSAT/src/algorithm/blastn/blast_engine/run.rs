@@ -341,8 +341,8 @@ mod batch_setup;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185 (the lookup table) and
 // c++/src/algo/blast/core/blast_parameters.c:166-233,455-482 (the diagonal container and the
 // gapped X-dropoffs).
-// What a query batch's search decides once from its queries (a child module, so that it uses the
-// private types of this file).
+// What a query batch's search decides once from its queries (its tests use the private types of
+// this file).
 #[path = "batch_shape.rs"]
 mod batch_shape;
 use batch_shape::BatchShape;

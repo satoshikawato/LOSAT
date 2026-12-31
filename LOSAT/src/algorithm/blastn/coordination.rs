@@ -24,7 +24,10 @@ use crate::blastinput::fasta_reader::{FastaRecord, InputRecord};
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
 
-/// NCBI's three nucleotide lookup tables (`BlastChooseNaLookupTable`'s `ELookupTableType`).
+/// The three nucleotide lookup tables that a BLASTN search takes. `BlastChooseNaLookupTable` can
+/// also return `eNaHashLookupTable`, for read mapping only.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LookupTableKind {
     Small,
@@ -540,7 +543,7 @@ impl LookupShape {
     /// last unmasked offset is `max_q_off` (`compute_lookup_query_stats`), for words of
     /// `effective_word_size`.
     ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c (BlastChooseNaLookupTable)
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185 (`BlastChooseNaLookupTable`)
     /// - Uses total query length (approx_table_entries) and max query offset
     /// - Handles discontiguous template forcing MB lookup
     pub(crate) fn of(

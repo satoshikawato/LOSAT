@@ -1,7 +1,9 @@
-//! The shape of a query batch's search: what NCBI decides once for a batch from its queries
-//! before it reads a subject. That is the lookup table (its kind and width, and with them a
-//! two-stage or direct table and the scan step: `coordination::LookupShape`), the word finder's
-//! diagonal container (an array, or a hash above 8000 letters) and the gapped X-dropoff pair.
+//! The shape of a query batch's search: three of the decisions that NCBI makes once for a batch
+//! from its queries, before it reads a subject. They are the lookup table (its kind and width, and
+//! with them a two-stage or direct table and the scan step: `coordination::LookupShape`), the word
+//! finder's diagonal container (an array, or a hash above 8000 letters) and the gapped X-dropoff
+//! pair. The ungapped X-dropoff of each context is not in it (`subject_env`'s `x_dropoff_init`):
+//! two batches of equal shape can differ in those.
 //! `search_query_batch` makes the value once (`BatchShape::of`), after the batch's Karlin-Altschul
 //! blocks, and reads each of these from it.
 //!
@@ -13,7 +15,7 @@ use crate::algorithm::blastn::coordination::{LookupShape, TaskConfig};
 use crate::algorithm::blastn::scoring::{gap_x_dropoffs, ContextKarlin};
 use crate::core::blast_util::ncbi_int4_from_double;
 
-/// What NCBI decides once for a query batch's search (the module's doc).
+/// Three of NCBI's decisions for a query batch's search (the module's doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BatchShape {
     pub(super) lookup: LookupShape,

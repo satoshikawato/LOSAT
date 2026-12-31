@@ -90,38 +90,81 @@ impl Case {
         }
     }
 
-    /// The case with one more query, which has no letters.
-    pub(super) fn and_empty_query(mut self) -> Self {
-        self.query
-            .extend(records(self.program, Role::Query, &[b""]));
+    /// The case with one more query before its own, which the search warns of: unknown letters
+    /// alone, which find nothing, or for psiblast, which ends with an error at such a query, its
+    /// first query with an `O`.
+    pub(super) fn after_query_with_warning(mut self) -> Self {
+        let letters = match self.program {
+            Program::Psiblast => {
+                let mut letters = self.query[0].seq().to_vec();
+                letters[10] = b'O';
+                letters
+            }
+            Program::Blastp | Program::Tblastn => b"X".repeat(60),
+            _ => b"N".repeat(60),
+        };
+        let query = records(self.program, Role::Query, &[&letters]);
+        self.query.splice(0..0, query);
         self
     }
 
     /// The case with a database of its subjects, made in `folder`.
     pub(super) fn of_database(self, folder: &std::path::Path) -> Self {
+        self.of_made_database(folder, &[], |index| format!("s{index}"))
+    }
+
+    /// `of_database` of a database with parsed Seq-ids, whose reports walk the loads of NCBI's
+    /// data loader by them: accessions, which a prefetch resolves one by one (it resolves local
+    /// ids, whose order LOSAT does not know, as one group).
+    pub(super) fn of_parsed_database(self, folder: &std::path::Path) -> Self {
+        let protein = self.has_protein_subjects();
+        self.of_made_database(folder, &["-parse_seqids"], |index| {
+            if protein {
+                format!("gb|AAA{:05}.1|", index + 1)
+            } else {
+                format!("gb|AB{:06}.1|", index + 1)
+            }
+        })
+    }
+
+    fn has_protein_subjects(&self) -> bool {
+        matches!(
+            self.program,
+            Program::Blastp | Program::Blastx | Program::Psiblast
+        )
+    }
+
+    /// The case with a database of its subjects, which `makeblastdb` makes in `folder` with
+    /// `options`, each with the id that `id` gives for its index.
+    fn of_made_database(
+        self,
+        folder: &std::path::Path,
+        options: &[&str],
+        id: impl Fn(usize) -> String,
+    ) -> Self {
         std::fs::create_dir_all(folder).expect("database folder");
         let fasta = folder.join("subject.fa");
         let mut text = Vec::new();
         for (index, record) in self.subject.iter().enumerate() {
-            text.extend_from_slice(format!(">s{index}\n").as_bytes());
+            text.extend_from_slice(format!(">{}\n", id(index)).as_bytes());
             text.extend_from_slice(record.seq());
             text.push(b'\n');
         }
         std::fs::write(&fasta, text).expect("subject file");
-        let protein = matches!(
-            self.program,
-            Program::Blastp | Program::Blastx | Program::Psiblast
-        );
         let database = folder.join("db").display().to_string();
+        let fasta = fasta.display().to_string();
+        let kind = if self.has_protein_subjects() {
+            "prot"
+        } else {
+            "nucl"
+        };
+        let argv = [
+            &["-in", &fasta, "-dbtype", kind, "-out", &database],
+            options,
+        ]
+        .concat();
         crate::api::run_makeblastdb(
-            &[
-                "-in",
-                &fasta.display().to_string(),
-                "-dbtype",
-                if protein { "prot" } else { "nucl" },
-                "-out",
-                &database,
-            ],
+            &argv,
             &mut std::io::empty(),
             &mut Vec::new(),
             &mut Vec::new(),

@@ -9,6 +9,7 @@ use std::path::Path;
 use super::stop_support::{part, search, step, watched, Case};
 use super::support::{fixture_letters, fixture_sequence, read_records, temp_path};
 use crate::api::{run, run_batches, run_collect, run_to_file, Error, Program, StopSignal};
+use crate::lib_child_support;
 
 /// The six programs of the library, each with the options of its searches here.
 const PROGRAMS: [(Program, &[&str]); 6] = [
@@ -113,9 +114,15 @@ fn ends_at(
     }
 }
 
-/// The units of the report stage that `program` takes through `run_collect`, `-db` or `-subject`.
+/// The units of the report stage that `program` takes through `run_collect`: with `-subject` and
+/// several formats, or with a `-db` of parsed Seq-ids, a taxonomy database on the search path and
+/// one format (the walk of the loads leaves out the reports of formats that end apart where a load
+/// throws, `FormatThrow::and`), whose short report may be one write.
 fn paths(program: Program, database: bool) -> Vec<&'static str> {
-    let mut paths = vec!["rows", "writes"];
+    let mut paths = vec!["rows"];
+    if !database {
+        paths.push("writes");
+    }
     if database {
         paths.extend([
             "walked reports",
@@ -128,13 +135,26 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
             Program::Blastn | Program::Blastx => &["reported subjects"],
             _ => &["shown subjects"],
         });
+        // The run's record of a batch's loads, for a later batch or round. BLASTN and TBLASTX make
+        // it where they write each batch's reports before the next (`run` of one format), BLASTP
+        // and TBLASTN never: they hold their batches.
+        if matches!(program, Program::Blastx | Program::Psiblast) {
+            paths.push("recorded subjects");
+        }
     }
     paths
 }
 
-/// Each program, `-db` and `-subject`, at 1 and 4 threads.
+/// Each program, `-db` and `-subject`, at 1 and 4 threads. In a child with a taxonomy database on the
+/// search path: without one BLASTP's prefetch posts nothing, and LOSAT does not follow it.
 #[test]
 fn a_stop_after_the_search_ends_each_step_of_the_reports() {
+    let test = "a_stop_after_the_search_ends_each_step_of_the_reports";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    let taxdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", &taxdb)]) {
+        return;
+    }
     watched("a_stop_after_the_search_ends_each_step", || {
         let folder = temp_path("stop_report_db");
         let mut wrong = Vec::new();
@@ -142,7 +162,8 @@ fn a_stop_after_the_search_ends_each_step_of_the_reports() {
             for database in [false, true] {
                 let mut case = case(program);
                 if database {
-                    case = case.of_database(&folder.join(program.name()));
+                    case = case.of_parsed_database(&folder.join(program.name()));
+                    case.formats = &["0"];
                 } else if program == Program::Psiblast {
                     // (NCBI has no archive of a PSSM's search of `-subject`)
                     case.formats = &["0", "5", "6"];
@@ -249,7 +270,7 @@ fn a_stopped_call_makes_no_later_side_file() {
     });
 }
 
-/// A batch of `run_batches`, which writes no report.
+/// The batches of `run_batches`, which write no report: psiblast's are its queries.
 #[test]
 fn a_stop_after_the_search_of_a_batch_ends_its_records() {
     watched("a_stop_after_the_search_of_a_batch", || {
@@ -264,9 +285,9 @@ fn a_stop_after_the_search_of_a_batch_ends_its_records() {
                 ends_at(&mut wrong, &name, threads, &paths, &|signal| {
                     let mut batches =
                         run_batches(&search, case.inputs().stop(signal)).expect("start");
-                    let first = batches.next().expect("a batch");
-                    assert_eq!(batches.next(), None, "{name}");
-                    first.map(drop)
+                    let ended = batches.try_for_each(|batch| batch.map(drop));
+                    assert!(batches.next().is_none(), "{name}: a batch after the end");
+                    ended
                 });
             }
         }
@@ -337,8 +358,11 @@ fn a_stop_in_one_report_leaves_the_next_unwritten() {
     });
 }
 
-/// The diagnostics of a call stopped at the batch's prefetch, where the programs write what NCBI
-/// wrote before an error there: nothing is written once the caller asked.
+/// The diagnostics of a call that is stopped after a query that the search warns of, which finds
+/// nothing and is a batch of its own (but psiblast's, which has hits): a program that holds the
+/// first batch's warnings writes them before an error of the second, as NCBI did, but nothing once
+/// the caller asked. A call of several formats gives its diagnostics at its end
+/// (`ReportOutputs::search_formats_alone`): what the search posted before the stop alone.
 #[test]
 fn a_stopped_call_writes_no_diagnostics_after_the_stop() {
     struct Late<'a>(&'a StopSignal, Vec<u8>, usize);
@@ -353,42 +377,79 @@ fn a_stopped_call_writes_no_diagnostics_after_the_stop() {
             Ok(())
         }
     }
-    watched(
-        "a_stopped_call_writes_no_diagnostics_after_the_stop",
-        || {
-            let folder = temp_path("stop_report_diagnostics");
-            for (program, options) in PROGRAMS {
-                // A query without letters: the reader's warning of it is the batch's.
-                let case = case(program)
-                    .and_empty_query()
-                    .of_database(&folder.join(program.name()));
-                let search = search(program, options, 1);
-                for outfmt in ["0", "5", "6", "7", "11", "15"] {
-                    let write = |signal: &StopSignal| {
-                        let mut diagnostics = Late(signal, Vec::new(), 0);
-                        let result = run(
-                            &search,
-                            case.inputs().stop(signal),
-                            &mut [(outfmt, &mut Vec::new())],
-                            &mut diagnostics,
-                        );
-                        step();
-                        (result, diagnostics.1, diagnostics.2)
-                    };
-                    let name = format!("{} -outfmt {outfmt}", program.name());
-                    let (result, whole, _) = write(&StopSignal::at_look(0));
-                    assert_eq!(result, Ok(()), "{name}");
-                    assert!(!whole.is_empty(), "{name}: a warning");
-                    for path in ["prefetched subjects", "writes"] {
-                        let (result, cut, late) = write(&StopSignal::at_path(path));
-                        assert_eq!(late, 0, "{name} at {path}: {result:?}");
-                        assert!(whole.starts_with(&cut), "{name} at {path}");
+    let test = "a_stopped_call_writes_no_diagnostics_after_the_stop";
+    // One query a batch.
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    watched(test, || {
+        let folder = temp_path("stop_report_diagnostics");
+        let mut wrong = Vec::new();
+        for (program, options) in PROGRAMS {
+            let case = case(program)
+                .after_query_with_warning()
+                .of_parsed_database(&folder.join(program.name()));
+            let search = search(program, options, 1);
+            // The stops of calls with a warning, for each path.
+            let mut stops = [("titles", 0), ("prefetched subjects", 0), ("writes", 0)];
+            // One format, whose batches some programs write one by one, and two.
+            for outfmts in [
+                &["0"][..],
+                &["5"],
+                &["6"],
+                &["7"],
+                &["11"],
+                &["15"],
+                &["6", "7"],
+            ] {
+                let write = |signal: &StopSignal| {
+                    let mut diagnostics = Late(signal, Vec::new(), 0);
+                    let mut reports = vec![Vec::new(); outfmts.len()];
+                    let mut formats: Vec<(&str, &mut (dyn std::io::Write + Send))> = Vec::new();
+                    for (outfmt, report) in outfmts.iter().zip(&mut reports) {
+                        formats.push((outfmt, report));
+                    }
+                    let result = run(
+                        &search,
+                        case.inputs().stop(signal),
+                        &mut formats,
+                        &mut diagnostics,
+                    );
+                    step();
+                    (result, diagnostics.1, diagnostics.2)
+                };
+                let name = format!("{} -outfmt {outfmts:?}", program.name());
+                let counting = StopSignal::at_look(0);
+                let (result, whole, _) = write(&counting);
+                assert_eq!(result, Ok(()), "{name}");
+                for (path, stops) in &mut stops {
+                    // (the archive's batches have no prefetch)
+                    if counting.times(path) == 0 {
+                        continue;
+                    }
+                    *stops += usize::from(!whole.is_empty());
+                    let (result, cut, late) = write(&StopSignal::at_path(path));
+                    assert_eq!(result, Err(Error::Stopped), "{name} at {path}");
+                    // What a call of two formats posted before the stop, and gives after it:
+                    // BLASTX the first batch's warning with that batch, the others none before
+                    // the first report (BLASTN holds it then, and would write it at the stop).
+                    let before =
+                        outfmts.len() > 1 && (*path == "writes" || program == Program::Blastx);
+                    if (late > 0 && !before) || !whole.starts_with(&cut) {
+                        let cut = String::from_utf8_lossy(&cut);
+                        wrong.push(format!("{name} at {path}: {late} late writes, {cut:?}"));
                     }
                 }
             }
-            let _ = std::fs::remove_dir_all(&folder);
-        },
-    );
+            for (path, stops) in stops {
+                if stops == 0 {
+                    wrong.push(format!("{}: no warning and {path}", program.name()));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
 }
 
 /// The end of an archive's run with an error of NCBI's writes the error archive into the `-out`

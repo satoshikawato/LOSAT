@@ -124,18 +124,13 @@ fn parts_give_what_one_piece_gives_until_the_stop() {
     };
     let whole = Stop::NONE.parts(&items, 4, numbered);
     assert_eq!(whole, numbered(0, &items));
-    assert_eq!(
-        Stop::NONE
-            .owned_parts(items.clone(), 4, |items| Ok(items))
-            .unwrap(),
-        items
-    );
+    assert_eq!(Stop::NONE.owned_parts(items.clone(), 4, Ok).unwrap(), items);
     for (look, made) in [(0, 10), (3, 8), (1, 0)] {
         let signal = Some(StopSignal::at_look(look));
         let parts = Stop::of(&signal).parts(&items, 4, numbered);
         assert_eq!(parts, whole[..made], "look {look}");
         let signal = Some(StopSignal::at_look(look));
-        let parts = Stop::of(&signal).owned_parts(items.clone(), 4, |items| Ok(items));
+        let parts = Stop::of(&signal).owned_parts(items.clone(), 4, Ok);
         match look {
             0 => assert_eq!(parts.unwrap(), items),
             _ => assert!(parts.unwrap_err().is::<Stopped>(), "look {look}"),

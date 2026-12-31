@@ -182,7 +182,7 @@ impl Columns {
         self.asked.iter().copied()
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1085
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1093-1094
     // (`frames` is set with the counts, `length` one of them)
     /// Sets the report that holds `cut`: the fields that cannot hold a tab, then those that may.
     /// What the fields change in each other's values is the same whatever is asked: `length` is

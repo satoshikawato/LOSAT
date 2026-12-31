@@ -257,6 +257,64 @@ fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// NCBI's `cerr` keeps its bad bit after a failed write (`ncbidiag.cpp:6695-6696`, cited at
+// `report::ostream::Cerr`): on the command line no later text of NCBI's reaches a standard error
+// that failed once and then takes bytes, whether the program's run ends at a closed pipe
+// (dustmasker) or not (blast_formatter), also after NCBI's process ignores SIGPIPE
+// (`ignore_sigpipe`). LOSAT's refusal is written, and a caller's writer gets each text.
+#[test]
+fn a_standard_error_that_failed_once_takes_no_later_text_of_the_command_line() {
+    /// A stream whose first write fails.
+    #[derive(Default)]
+    struct FailsOnce {
+        failed: bool,
+        taken: Vec<u8>,
+    }
+    impl Write for FailsOnce {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if !std::mem::replace(&mut self.failed, true) {
+                return Err(std::io::ErrorKind::Other.into());
+            }
+            self.taken.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let refusal = "Error: refused\n";
+    let runs: [(&str, fn(&mut Diag), String); 3] = [
+        ("the command line", |_| {}, refusal.to_string()),
+        (
+            "SIGPIPE ignored",
+            |diag| diag.ignore_sigpipe(),
+            refusal.to_string(),
+        ),
+        (
+            "a caller's",
+            |diag| diag.in_a_callers_process(),
+            format!("second\nthird\n{refusal}"),
+        ),
+    ];
+    for program in ["dustmasker", "blast_formatter"] {
+        for (run, set, expected) in &runs {
+            let mut stderr = FailsOnce::default();
+            let mut diag = Diag::new(&DiagTarget::Stderr, &mut stderr, tool(program).unwrap());
+            set(&mut diag);
+            diag.post("first");
+            diag.post("second");
+            diag.cerr(b"third\n");
+            assert_eq!(diag.refuse("refused"), 1);
+            assert!(diag.cerr_failed() && !diag.closed());
+            assert_eq!(
+                &String::from_utf8(stderr.taken).unwrap(),
+                expected,
+                "{program}: {run}"
+            );
+        }
+    }
+}
+
 // What LOSAT Web's start of a tool's argv says the run prints (`web_adapter::tool_prints`, line WQA
 // WSR-B2, 2026-12-01): where the run stops, as `run_app_target` and makeblastdb's start read the
 // words.

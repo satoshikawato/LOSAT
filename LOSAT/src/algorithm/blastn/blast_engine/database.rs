@@ -1181,6 +1181,41 @@ impl BlastnDatabase {
             .collect()
     }
 
+    /// The number of OIDs of the database's volumes ([`SeqDb::num_oids`]).
+    pub(super) fn num_oids(&self) -> u32 {
+        self.db.num_oids()
+    }
+
+    // No NCBI counterpart: `CIndexedDb_Old` never compares its index with the database
+    // (PD-LOSAT-NCBI-DEFECTS.d, the order of an old-style index).
+    /// The OIDs in this database of the sequences of the database `name`, one range per volume in
+    /// that database's order; `None` where `name` opens no database, or one with a volume that is
+    /// not in this database.
+    pub(super) fn oids_of_name(&self, name: &[u8]) -> Option<Vec<std::ops::Range<u32>>> {
+        let path = self.db.search_path()?;
+        let (paths, _) =
+            crate::seqdb::SeqDb::volume_and_alias_paths(name, SeqType::Nucleotide, path).ok()?;
+        let mut start = 0;
+        let held: Vec<_> = self
+            .db
+            .volumes()
+            .iter()
+            .map(|volume| {
+                let first = start;
+                start += volume.num_oids();
+                (volume.base(), first..start)
+            })
+            .collect();
+        paths
+            .iter()
+            .map(|vol_name| {
+                let vol_name = crate::utils::os_bytes::path_of_bytes(vol_name);
+                let (_, oids) = held.iter().find(|(base, _)| *base == &*vol_name)?;
+                Some(oids.clone())
+            })
+            .collect()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:453-462
     /// `SeqDB_ResolveDbPath` of `file` on this database's search path: the path of the first
     /// directory that holds the regular file `file` (an absolute `file` as it is), `None` for

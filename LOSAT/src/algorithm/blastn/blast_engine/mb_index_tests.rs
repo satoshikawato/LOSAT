@@ -47,6 +47,26 @@ fn old_style_names_are_ordered_by_base_name() {
     assert_eq!(texts(b"d0/b d1\\a"), host);
 }
 
+/// The databases of an old-style index's names stand in the order of their OIDs; a name whose
+/// sequences are there already is left out, and no order gives an index that leaves OIDs out,
+/// or whose databases' volumes lie between each other.
+#[test]
+fn old_style_names_stand_in_the_order_of_the_database() {
+    let order = |oids: &[&[Range<u32>]], end| {
+        let oids: Vec<Vec<Range<u32>>> = oids.iter().map(|volumes| volumes.to_vec()).collect();
+        names_in_oid_order(&oids, end)
+    };
+    assert_eq!(order(&[&[0..3], &[3..5]], 5), Some(vec![0, 1]));
+    assert_eq!(order(&[&[3..5], &[0..3]], 5), Some(vec![1, 0]));
+    assert_eq!(order(&[&[4..4, 2..3, 3..5], &[0..2]], 5), Some(vec![1, 0]));
+    assert_eq!(order(&[&[0..3], &[0..3]], 3), Some(vec![0]));
+    assert_eq!(order(&[&[0..2], &[0..2, 2..5]], 5), Some(vec![1]));
+    assert_eq!(order(&[&[0..1, 2..3], &[1..2, 3..4]], 4), None);
+    assert_eq!(order(&[&[0..3]], 5), None);
+    assert_eq!(order(&[&[3..5]], 5), None);
+    assert_eq!(order(&[&[0..3], &[2..5]], 5), None);
+}
+
 /// A super header whose number of index volumes NCBI's text-mode read leaves partly unset (on
 /// Windows a Ctrl-Z, here 26 index volumes) is refused (PD-LOSAT-NCBI-DEFECTS #2047), after the
 /// check of its number of sequences, which gives NCBI's error line first; on the other platforms

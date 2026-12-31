@@ -16,6 +16,7 @@
 //! the Owner's answer C to Q-HARDIDX), and LOSAT refuses the index files whose reading NCBI leaves
 //! undefined or crashes on.
 
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -209,7 +210,14 @@ struct Loader<'a> {
 enum Failed {
     Ncbi(NcbiException),
     Refused(String),
+    /// An old-style index whose sequences do not stand in the database's order
+    /// (`Loader::in_database_order`), which NCBI searches with.
+    OtherOrder,
 }
+
+/// Why the index of `Failed::OtherOrder` is not used (LOSAT's words).
+const OTHER_ORDER: &[u8] =
+    b"The MegaBLAST database index does not list the sequences in the database's order.";
 
 /// What a loader found: the index volume whose header `s_CheckMinWordSize` reads, and the
 /// volumes (`volumes_` of `CIndexedDb_New`: each index volume of an indexed database volume
@@ -341,6 +349,7 @@ impl Loader<'_> {
                 Ok(loaded) => return self.check_min_word_size(loaded, word_size),
                 Err(Failed::Ncbi(e)) => result = e.ncbi_what(),
                 Err(Failed::Refused(what)) => return Init::Refused(what),
+                Err(Failed::OtherOrder) => return Init::NotUsed(OTHER_ORDER.to_vec()),
             }
         }
         match self.old_style(indexname) {
@@ -353,6 +362,7 @@ impl Loader<'_> {
                 Init::NotUsed(result)
             }
             Err(Failed::Refused(what)) => Init::Refused(what),
+            Err(Failed::OtherOrder) => Init::NotUsed(OTHER_ORDER.to_vec()),
         }
     }
 
@@ -531,9 +541,10 @@ impl Loader<'_> {
     /// `SeqDB_CompareVolume` order, each `base[,ignored[,first[,last]]]` (volumes 0 to 99 by
     /// default, `atoi` of the numbers), the volumes `<base>.NN.idx` found on the search path
     /// (`SeqDB_ResolveDbPath`), an error line for each volume missing between two found ones;
-    /// an exception when none is found.
+    /// an exception when none is found. NCBI searches with the volumes in that order; here they
+    /// stand in the order of the database's sequences ([`Self::in_database_order`]).
     fn old_style(&mut self, indexnames: &[u8]) -> Result<Loaded, Failed> {
-        let mut index_names: Vec<Vec<u8>> = Vec::new();
+        let mut indexes: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
         for name in old_style_names(indexnames) {
             let Some(volumes) = name.volume_files() else {
                 return Err(Failed::Refused(format!(
@@ -542,6 +553,7 @@ impl Loader<'_> {
                 )));
             };
             let mut last_i: i64 = -1;
+            let mut index_names: Vec<Vec<u8>> = Vec::new();
             for (i, candidate) in volumes {
                 if let Some(found) = self.database.resolve_db_path(&candidate) {
                     if last_i + 1 < i {
@@ -551,12 +563,19 @@ impl Loader<'_> {
                     last_i = i;
                 }
             }
+            if !index_names.is_empty() {
+                indexes.push((name.base, index_names));
+            }
         }
-        match index_names.first() {
+        match indexes
+            .first()
+            .map(|(_, index_names)| index_names[0].clone())
+        {
             Some(first) => Ok(Loaded {
-                first: first.clone(),
+                first,
                 old_style: true,
-                volumes: index_names
+                volumes: self
+                    .in_database_order(indexes)?
                     .into_iter()
                     .map(|path| Entry {
                         path,
@@ -575,6 +594,33 @@ impl Loader<'_> {
                 .concat(),
             ))),
         }
+    }
+
+    // No NCBI counterpart: PD-LOSAT-NCBI-DEFECTS.d, the order of an old-style index.
+    /// The index volumes of `indexes` (the base of each name with its volumes, in NCBI's order) in
+    /// the order of the database's sequences. An old-style index holds no names: the search takes
+    /// its sequences, one volume after another, for the database's. So where every base is the
+    /// name of a database that this one holds, its volumes stand where that database's sequences
+    /// do, and where the databases of the names do not hold this one's sequences one after another
+    /// ([`names_in_oid_order`]) the index is not used. A base that is no such name says nothing
+    /// about its sequences: NCBI's order stays.
+    fn in_database_order(
+        &self,
+        indexes: Vec<(Vec<u8>, Vec<Vec<u8>>)>,
+    ) -> Result<Vec<Vec<u8>>, Failed> {
+        let oids: Option<Vec<_>> = indexes
+            .iter()
+            .map(|(base, _)| self.database.oids_of_name(base))
+            .collect();
+        let Some(oids) = oids else {
+            return Ok(indexes.into_iter().flat_map(|(_, names)| names).collect());
+        };
+        let order =
+            names_in_oid_order(&oids, self.database.num_oids()).ok_or(Failed::OtherOrder)?;
+        Ok(order
+            .into_iter()
+            .flat_map(|at| indexes[at].1.iter().cloned())
+            .collect())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:1098-1120
@@ -609,6 +655,36 @@ impl Loader<'_> {
         }
         Init::Used(loaded)
     }
+}
+
+/// The databases of `oids` (the OIDs of each one's volumes) that hold the OIDs from 0 to `end` one
+/// after another, in that order, a database whose sequences those before it hold left out; `None`
+/// where one database's OIDs do not follow each other, or the databases leave an OID out or hold
+/// one twice otherwise.
+fn names_in_oid_order(oids: &[Vec<Range<u32>>], end: u32) -> Option<Vec<usize>> {
+    let mut spans = Vec::with_capacity(oids.len());
+    for (at, volumes) in oids.iter().enumerate() {
+        let mut volumes = volumes.iter().filter(|oids| !oids.is_empty());
+        let Some(first) = volumes.next() else {
+            continue;
+        };
+        let last = volumes.try_fold(first.end, |end, oids| {
+            (oids.start == end).then_some(oids.end)
+        });
+        spans.push((first.start, std::cmp::Reverse(last?), at));
+    }
+    spans.sort_unstable();
+    let mut next = 0;
+    let mut order = Vec::with_capacity(spans.len());
+    for (start, std::cmp::Reverse(stop), at) in spans {
+        if start == next {
+            order.push(at);
+            next = stop;
+        } else if stop > next {
+            return None;
+        }
+    }
+    (next == end).then_some(order)
 }
 
 /// What `s_GetMinimumSupportedWordSizeByIndex` reads of a file.
@@ -689,9 +765,10 @@ pub(crate) fn old_style_names(indexnames: &[u8]) -> Vec<OldStyleName> {
         return Vec::new();
     }
     let mut dbnames = split_old_style_names(indexnames);
-    // The index numbers its OIDs in this order, and the search takes it for the database's. On
-    // Windows the database's names have only '\\' (`alias::fix_delimiters`), but NCBI sorts these as
-    // typed: `d1/a d0/b` gives each database the seeds of the other there.
+    // Where the names are not the database's, the index numbers its OIDs in this order, and the
+    // search takes it for the database's (`Loader::in_database_order`). On Windows the database's
+    // names have only '\\' (`alias::fix_delimiters`), but NCBI sorts these as typed: `d1/a d0/b`
+    // gives each database the seeds of the other there.
     let rules = PathRules::HOST;
     let host_form = |name: &[u8]| -> Vec<u8> {
         let host = |&byte: &u8| match rules.is_dir_separator(byte) {

@@ -4766,8 +4766,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT/tests/blastn_mb_csr.rs` checks both sides of the rule on whole searches, and the `megablast-csr` case of
   `LOSAT/tests/check_wasm_threading.py` (nightly, release readiness) one above it in WebAssembly.
 - `LOSAT_X_MBFLANK=1` (BLASTN, the tile scan (`LOSAT_X_BNSCANTILE`) of a contiguous table laid out as packed CSR
-  (`LOSAT_X_BNCSRPACK`) whose word is longer than its lookup word, speed; in the strict set from the pull request that
-  added it, 2026-12-31 (mb-word-flanks); `=0` reads the run of every lookup hit) tests a hit's neighbouring letters
+  (`LOSAT_X_BNCSRPACK`) whose word is longer than its lookup word, speed; in the strict set from #2656
+  (mb-word-flanks); `=0` reads the run of every lookup hit) tests a hit's neighbouring letters
   before the scan hands it to the ring (`blastn/x_mb_flank.rs`). The word extension keeps a pair of offsets only when
   query and subject match over the whole word, so on one side of the lookup word at least half of the letters that the
   word has more than it match; up to 8 of them are tested (megablast: 8 of 16). The build marks each lookup word of the
@@ -4780,7 +4780,8 @@ Scheduling (each value computed by one thread with the original function; order 
   with the lookup table. The elements of a tile's hits come in while the next tile's words are read. The strip scan of
   `LOSAT_X_PAIRPAR` does not test (the marks are built, as the table does not know its scans), and neither does a run
   with diagnostics (`LOSAT_DEBUG_BLASTN`, `LOSAT_TRACE_BLASTN_*`, `BLEMIR_DEBUG`), which show the hits that the
-  extension drops.
+  extension drops. Measured (16 threads, a query of 5.5 Mb, timed): 1.424 to 0.998 s on ref_prok_rep_genomes.00; no gain
+  on a database of 125 Mb, where the marks are 16 % more memory (#2656).
 - `LOSAT_X_MBHITPF=1` (BLASTN, every task, x86_64 and aarch64, the loop over the offset pairs of `search_query_batch`, not the seed
   stage of `LOSAT_X_PAIRPAR`; speed; in the strict set from the pull request that added it, 2026-10-30 (perf/mb-csr12): on unless it is `0`) prefetches the query line of
   the hit 16 places on (`x_mb_hit_prefetch`, `X_HIT_AHEAD`). A hit's first extension reads the query at a place its

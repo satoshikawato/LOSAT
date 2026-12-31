@@ -94,6 +94,12 @@ In rare settings on alignments of more than about 32,768 matched bases (gap cost
 
 When definition lines give one accession prefix two of `gb`, `emb` and `dbj`, custom tabular fields (`sseqid` with `-db`; `qseqid` with `-parse_deflines`; `sseqid` and `sallseqid` with `-subject -parse_deflines`) and `-outfmt` 5, 8, 9, 11, 12 and 13–16 print the stored type in LOSAT (matching NCBI with `OBJECTS_PACK_TEXTID=0`). NCBI can print another type (e.g. `gb|AF000002.1|` for `emb|AF000002.1|`). Default tabular fields do not show this.
 
+### `tblastx` shows the sequence that was hit
+
+In `tblastx` (and in `blastn` running a `tblastx` search strategy), LOSAT writes every hit with the title, IDs, tax IDs, length, letters and percent identity of the sequence that was hit, in every output format, with `-db` and `-subject`; E-values, scores, coordinates and the hits found are NCBI's. Two different sequences are two hits, while copies of one record (same definition lines except for tax IDs, same letters) remain one hit, as in NCBI. `tblastx` does not write `Error pre-fetching sequence data` for a hit; the message stays when a file of the taxonomy database cannot be read.
+
+NCBI BLAST+ looks each hit up again by its ID. When two sequences share an ID, or a query and a subject do, NCBI can show the other sequence's title, length and identity (for example, 100.000% identity in NCBI against 98.500% in LOSAT for a hit with 3 mismatches in 200, beside the same E-value), write two sequences as one hit, or leave alignments out or stop in `-outfmt 1`–`4`. When the lookup fails (the common case: `-db "a b"` where `a` was made with `-parse_seqids` and `b` without), NCBI writes `Unknown`, leaves the hit or report out, or stops. Record: [the decision record for `tblastx` showing the sequence that was hit](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md).
+
 ### `-taxids` expansion, and an accession on very many sequences
 
 - `-taxids 1` (the root), with `-db` or in `blastdbcmd`, expands to every taxid in the taxonomy file and finishes; NCBI searches without end.

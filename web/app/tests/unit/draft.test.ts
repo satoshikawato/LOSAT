@@ -987,6 +987,17 @@ describe('SearchDraft inputs', () => {
       await draft.idle();
       expect(draft.notInSettings()).toEqual([]);
       expect(draft.settings().options).toEqual(expect.arrayContaining(['-query_loc', '2-8', '-subject_loc', '3-9']));
+      // A reading that fails has no record either; with another input that gives a record, the region is not in force.
+      data.indexSource = async (sourceId, reader) => {
+        if (sourceId === sourceOf(draft, 'query').sourceId || sourceId === sourceOf(draft, 'subject').sourceId) throw new Error('changed on the disk');
+        return indexSource(sourceId, reader);
+      };
+      draft.setExtra('');
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query could not be read)', '-subject_loc 3-9 (the subject could not be read)']);
+      draft.addFiles('subject', [file('t.fa', '>t1\nACGTACGTAC\n')]);
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query could not be read)']);
     });
 
     it('keeps parseDeflines and triggers no rescan when a mid-edit argv fails to parse (Finding 3)', async () => {

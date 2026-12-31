@@ -10,4 +10,4 @@
   (`-title -logfile`). It went by the log's option, so `-in w.fa -logfile-file ' w.fa'` put them into
   the input. With `-logfile-file FILE`, a run that ends before the log is opened (a missing input
   database, no usable name or title) leaves no empty FILE, and the error for an empty name reads as
-  NCBI's. `-logfile FILE` works as before.
+  NCBI's. `-logfile FILE` with an ordinary name works as before.

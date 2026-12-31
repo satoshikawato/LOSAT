@@ -1568,7 +1568,7 @@ fn open_new_database(
     // `CSeqDB` finds the new database along its search path and names that path in the message
     // of a database that is not there: the current directory, `BLASTDB` and the registry entry
     // `[BLAST] BLASTDB` (`registry_blastdb`, of the application settings that the callers of
-    // `run_in` read before the build: the command line through `run_with`, the library's
+    // `run_in` read before the build: the command line through `run`, the library's
     // `run_makeblastdb` and LOSAT Web through `api::tools::makeblastdb_call`). The path is made
     // only where the answer depends on it (`SearchPath::find_db`): the name is not rooted, the
     // working directory is not read, or the database is not there.
@@ -1767,7 +1767,7 @@ impl Write for CoutLog<'_> {
     }
 }
 
-/// The registry entry `[BLAST] BLASTDB` of `settings` that `run_with` takes (its bytes): `None`
+/// The registry entry `[BLAST] BLASTDB` of `settings` that `run_in` takes (its bytes): `None`
 /// when the registry has no such entry (`ApplicationSettings::blastdb`).
 pub(crate) fn registry_blastdb(settings: &ApplicationSettings) -> Option<&[u8]> {
     settings.blastdb.as_deref()

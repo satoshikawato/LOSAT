@@ -720,7 +720,13 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
 fn only_another_records_letters_keep_the_engines_count_of_nident_alone() {
     let keeps = |fields: &str, engine_ident: usize, other: bool| {
         let asked = std::cell::Cell::new(false);
-        let kept = spec(ReportFormat::Tabular, fields).keeps_engine_count(engine_ident, || {
+        let choice = FormatChoice {
+            number: 6,
+            spec: fields.as_bytes().to_vec(),
+            delimiter: Vec::new(),
+        };
+        let spec = blastp_spec(ReportFormat::Tabular, &choice).unwrap();
+        let kept = spec.keeps_engine_count(engine_ident, || {
             asked.set(true);
             other
         });

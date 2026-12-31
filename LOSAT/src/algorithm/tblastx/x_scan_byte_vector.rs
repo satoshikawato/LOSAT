@@ -205,6 +205,18 @@ pub(super) unsafe fn candidates_vector<T: XCand, const MASK: bool>(
     list(index, presence, cand, block_first)
 }
 
+// No NCBI counterpart: the size of a step's candidate list.
+/// The bits set in `mask`, a step's mask (below 256), for the block lister of
+/// `lookup::x_clut_scan`.
+///
+/// # Safety
+/// `mask` is below 256; the CPU has the vector forms.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+pub(crate) unsafe fn step_bits(mask: usize) -> usize {
+    bits_set(mask)
+}
+
 // No NCBI counterpart: how many words `list_mask` takes at a time; NCBI tests one word at a time.
 /// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_mask` (the bits of a step's mask, the
 /// bytes of a row of `X_MASK_POS`; the block lister of `lookup::x_clut_scan` asserts it is 8).

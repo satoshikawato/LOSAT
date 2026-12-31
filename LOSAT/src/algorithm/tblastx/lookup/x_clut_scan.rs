@@ -37,11 +37,20 @@
 //! the call runs `scan_subject`.
 
 use super::*;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 use crate::algorithm::tblastx::x_scan_byte::vector::{X_LIST_STEP, X_MASK_POS};
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 use crate::utils::x_hint::prefetch;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 use std::cell::RefCell;
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
@@ -80,7 +89,10 @@ pub(crate) fn x_clutblock_print_summary() {
 /// EXPERIMENT (LOSAT_X_CLUTBLOCK): whether the scans of the compressed tables of tblastn and blastx
 /// run by blocks (module text): a switch of the strict set, on unless it is `0`, on CPUs with AVX2
 /// and POPCNT only (off x86-64 nothing reads it: the callers run `scan_subject`).
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 fn x_block_scan_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| x_block_scan_cpu() && crate::utils::xswitch::on("LOSAT_X_CLUTBLOCK"))
@@ -88,23 +100,38 @@ fn x_block_scan_on() -> bool {
 
 // No NCBI counterpart: the CPU's features; they change no value NCBI computes.
 /// Whether the CPU runs [`x_list_avx2`]: AVX2 and POPCNT.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 fn x_block_scan_cpu() -> bool {
-    std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
+    crate::algorithm::tblastx::x_scan_byte::vector_detected()
 }
 
 /// Word starts listed before their cells are copied.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 const X_SCAN_BLOCK: usize = 4096;
 /// The places of a list: a block's starts, then `X_STARTS_AHEAD` read only as cache hints (written
 /// 0); they also hold the eight entries a step stores at the list's end.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 const X_SCAN_ROOM: usize = X_SCAN_BLOCK + X_STARTS_AHEAD;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 const _: () = assert!(X_STARTS_AHEAD >= 8 && X_HITS_AHEAD <= X_STARTS_AHEAD);
 // A row of `X_MASK_POS` has `X_LIST_STEP` bytes: the eight that one `_mm_loadl_epi64` of
 // `x_list_avx2` reads.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 const _: () = assert!(X_LIST_STEP == 8);
 
 // No NCBI counterpart: the list of a block (the starts NCBI's scan tests); NCBI copies each cell as
@@ -113,7 +140,10 @@ const _: () = assert!(X_LIST_STEP == 8);
 /// alphabet's size and word size of the last table checked, with their digits where they fit
 /// ([`x_scan_digits`]), so that a call on the same table compares 1 KiB instead of checking 256
 /// letters.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 struct XScanList {
     index: Vec<u32>,
     s_off: Vec<u32>,
@@ -123,7 +153,10 @@ struct XScanList {
     checked_digits: Option<[u8; 32]>,
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 impl XScanList {
     const fn new() -> Self {
         XScanList {
@@ -156,7 +189,10 @@ impl XScanList {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 thread_local! {
     // No NCBI counterpart: the scratch of the block lister of this thread (33 KiB).
     static X_SCAN_LIST: RefCell<XScanList> = const { RefCell::new(XScanList::new()) };
@@ -165,7 +201,10 @@ thread_local! {
 // No NCBI counterpart: the table's fields the listing reads.
 /// What the listing reads of a table: its scaled letters, presence bits and shift, the alphabet's
 /// size and its number of cell bounds.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 struct XScanTable<'a> {
     scaled: &'a [i32; 256],
     pv: &'a [u32],
@@ -174,7 +213,10 @@ struct XScanTable<'a> {
     starts: usize,
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 impl<'a> XScanTable<'a> {
     // No NCBI counterpart: reads the table's fields.
     fn new<H: XQueryOffset>(table: &'a XFlatCompressedLookup<H>) -> Self {
@@ -218,7 +260,10 @@ impl<'a> XScanTable<'a> {
 /// outside the alphabet, where the listing reads the letters as NCBI's scan does: the scaled
 /// letters of the codes below 32 are -1 or a digit below `A` times `A^(W - 1)`, and those of the
 /// codes from 32 are -1 (the listing marks those codes as outside the alphabet); else `None`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 fn x_scan_digits<const W: usize>(scaled: &[i32; 256], alphabet: u32) -> Option<[u8; 32]> {
     let a = i64::from(alphabet);
     let scale = a.pow(W as u32 - 1);
@@ -373,10 +418,138 @@ unsafe fn x_list_avx2<const W: usize>(
     listed
 }
 
+#[cfg(target_arch = "x86_64")]
+use x_list_avx2 as x_list;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+use x_list_neon as x_list;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:274-341
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:859-909
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:55-57 (PV_TEST)
+/// [`x_list_avx2`]'s listing with NEON: the same arguments, starts and entries.
+///
+/// # Safety
+///
+/// As `x_list_avx2`'s for `digits` and `table`; every aarch64 CPU has NEON.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+unsafe fn x_list_neon<const W: usize>(
+    table: &XScanTable<'_>,
+    digits: &[u8; 32],
+    letters: &[u8],
+    b0: u32,
+    index: &mut [u32],
+    s_off: &mut [u32],
+) -> usize {
+    use std::arch::aarch64::*;
+    const { assert!(matches!(W, 5..=7)) };
+    let n = letters.len() + 1 - W;
+    assert!(n <= X_SCAN_BLOCK && index.len() >= n + 8 && s_off.len() >= n + 8);
+    debug_assert!(table.covers::<W>());
+    let a = table.alphabet;
+    // SAFETY: the loads read whole arrays of their lengths.
+    unsafe {
+        let digits = vld1q_u8_x2(digits.as_ptr());
+        let outside = vdupq_n_u8(0xFF);
+        let top = vdupq_n_u8((a - 1) as u8);
+        let weight = vdupq_n_u8(a as u8);
+        let a2 = vdupq_n_u16((a * a) as u16);
+        let a4 = vdupq_n_u16((a * a * a * a) as u16);
+        let bit = vld1_u8([1u8, 2, 4, 8, 16, 32, 64, 128].as_ptr());
+        let bytes = vreinterpretq_u8_u32(vdupq_n_u32(0x0302_0100));
+        let four_bytes = vdupq_n_u8(4);
+        let shift = vdupq_n_s32(-(table.pv_bts as i32));
+        let pv = table.pv.as_ptr();
+        let mut listed = 0usize;
+        let mut k = 0usize;
+        while k < n {
+            let input = if k + 16 <= letters.len() {
+                vld1q_u8(letters.as_ptr().add(k))
+            } else {
+                let mut tail = [0u8; 16];
+                tail[..letters.len() - k].copy_from_slice(&letters[k..]);
+                vld1q_u8(tail.as_ptr())
+            };
+            // A code from 32 keeps 0xFF.
+            let mapped = vqtbx2q_u8(outside, digits, input);
+            let bad = vcgtq_u8(mapped, top);
+            let bad = vorrq_u8(bad, vextq_u8::<1>(bad, bad));
+            let bad = vorrq_u8(bad, vextq_u8::<2>(bad, bad));
+            let skip = match W {
+                5 => vorrq_u8(bad, vextq_u8::<1>(bad, bad)),
+                6 => vorrq_u8(bad, vextq_u8::<2>(bad, bad)),
+                _ => vorrq_u8(bad, vextq_u8::<3>(bad, bad)),
+            };
+            let live = u32::from(vaddv_u8(vbic_u8(bit, vget_low_u8(skip))));
+            let d = vminq_u8(mapped, top);
+            let next = vextq_u8::<1>(d, d);
+            let p = vmlal_u8(
+                vmovl_u8(vget_low_u8(d)),
+                vget_low_u8(next),
+                vget_low_u8(weight),
+            );
+            let q = vmlal_high_u8(vmovl_high_u8(d), next, weight);
+            let four = vmlaq_u16(p, vextq_u16::<2>(p, q), a2);
+            let high = match W {
+                5 => vmovl_u8(vget_low_u8(vextq_u8::<4>(d, d))),
+                6 => vextq_u16::<4>(p, q),
+                _ => vmlaq_u16(
+                    vextq_u16::<4>(p, q),
+                    vmovl_u8(vget_low_u8(vextq_u8::<6>(d, d))),
+                    a2,
+                ),
+            };
+            let ix0 = vmlal_u16(
+                vmovl_u16(vget_low_u16(four)),
+                vget_low_u16(high),
+                vget_low_u16(a4),
+            );
+            let ix1 = vmlal_high_u16(vmovl_high_u16(four), high, a4);
+            let mut each = [0u32; 8];
+            let mut place = [0u32; 8];
+            vst1q_u32(each.as_mut_ptr(), ix0);
+            vst1q_u32(each.as_mut_ptr().add(4), ix1);
+            vst1q_u32(place.as_mut_ptr(), vshlq_u32(ix0, shift));
+            vst1q_u32(place.as_mut_ptr().add(4), vshlq_u32(ix1, shift));
+            let mut bits = 0u32;
+            let mut j = 0;
+            while j < 8 {
+                let word = *pv.add(place[j] as usize);
+                bits |= ((word >> (each[j] & PV_ARRAY_MASK as u32)) & 1) << j;
+                j += 1;
+            }
+            if n - k < 8 {
+                bits &= (1u32 << (n - k)) - 1;
+            }
+            let mask = (bits & live) as usize;
+            let at = vld1_u8(X_MASK_POS.0[mask].as_ptr());
+            let at2 = vcombine_u8(vzip1_u8(at, at), vzip2_u8(at, at));
+            let sel0 = vmlaq_u8(bytes, vzip1q_u8(at2, at2), four_bytes);
+            let sel1 = vmlaq_u8(bytes, vzip2q_u8(at2, at2), four_bytes);
+            let ix = uint8x16x2_t(vreinterpretq_u8_u32(ix0), vreinterpretq_u8_u32(ix1));
+            let first = vdupq_n_u32(b0 + k as u32);
+            let wide = vmovl_u8(at);
+            let (out, off) = (
+                index.as_mut_ptr().add(listed),
+                s_off.as_mut_ptr().add(listed),
+            );
+            vst1q_u8(out.cast(), vqtbl2q_u8(ix, sel0));
+            vst1q_u8(out.add(4).cast(), vqtbl2q_u8(ix, sel1));
+            vst1q_u32(off, vaddw_u16(first, vget_low_u16(wide)));
+            vst1q_u32(off.add(4), vaddw_high_u16(first, wide));
+            listed += crate::algorithm::tblastx::x_scan_byte::vector::step_bits(mask);
+            k += 8;
+        }
+        listed
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:496-500
 /// The `len` letters of `subject` from `from`, read as 0 past its end (`scan_subject`'s padded
 /// word), in `padded` where they pass it.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 fn x_block_letters<'a>(
     subject: &'a [u8],
     from: usize,
@@ -408,7 +581,10 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
         array_size: i32,
         s_range: &mut [i32; 3],
     ) -> i32 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        ))]
         if x_block_scan_on() {
             // SAFETY: x_block_scan_on is true only where the CPU has AVX2 and POPCNT.
             let scanned = unsafe {
@@ -431,7 +607,10 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     /// # Safety
     ///
     /// The CPU has AVX2 and POPCNT.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
     unsafe fn x_scan_blocks(
         &self,
         subject: &[u8],
@@ -468,7 +647,10 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     /// # Safety
     ///
     /// The CPU has AVX2 and POPCNT.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
     #[inline(never)]
     unsafe fn x_scan_blocks_of<const W: usize>(
         &self,
@@ -502,7 +684,7 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                     // SAFETY: the CPU has AVX2 and POPCNT (the caller's), and `digits` is the
                     // table's (XScanList::digits: covers, x_scan_digits).
                     let listed =
-                        unsafe { x_list_avx2::<W>(&table, &digits, letters, first, index, s_off) };
+                        unsafe { x_list::<W>(&table, &digits, letters, first, index, s_off) };
                     index[listed..listed + X_STARTS_AHEAD].fill(0);
                     let starts = &self.starts;
                     for (window, &s) in index[..listed + X_STARTS_AHEAD]
@@ -538,6 +720,12 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
     }
 }
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(all(
+    test,
+    any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    )
+))]
 #[path = "x_clut_scan_tests.rs"]
 mod tests;

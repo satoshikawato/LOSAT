@@ -7980,12 +7980,13 @@ Scheduling (each value computed by one thread with the original function; order 
   elsewhere, and for the tables the branch-free scan takes, the scan before. aarch64 has the vector forms but keeps NCBI's loop here: on Linux
   arm64 runners (Neoverse-N2, one core, 2026-12-31, same output) searches with the vector forms took x1.02-1.03 of the
   time with it on AP027131 x AP027133, x1.02 with gencode 4 and x1.01-1.02 on AP027131 x EDL933. On WebAssembly
-  (2026-12-31; the build and the way of `LOSAT_X_TBNSCANBYTE`'s entry, `-evalue 1e-5`, same output) wall x0.917 with a
-  20-kb query x MG1655, x0.959 with a 100-kb query x AP027133 and x0.985-0.987 on AP027131 x MG1655; on the tables with
-  the most candidates, AP027131 x AP027133, x1.003 (28 rounds on two cores, 95 % interval of the median 1.000-1.005;
-  middle half of the rounds 0.999-1.007), with gencode 4 x1.001 and x1.005 (5 and 8 rounds, 0.956-1.010). No single
-  part is behind it: with `LOSAT_X_COPYHOLD=0`, `LOSAT_X_LISTSTEP=0` or `LOSAT_X_CHAINRUN=0` AP027131 x AP027133 takes
-  x1.004, x1.006 and x1.007. So the vector forms stay there. Timed on the
+  (2026-12-31 and 2027-01-01; the build and the way of `LOSAT_X_TBNSCANBYTE`'s entry, `-evalue 1e-5`, same output) wall
+  x0.917 with a 20-kb query x MG1655, x0.959 with a 100-kb query x AP027133 and x0.987 and x0.985 on AP027131 x MG1655;
+  with the same table and the subject whose words have about twice as many hits, AP027131 x AP027133, x1.007 (5 rounds)
+  and x1.003 (28 rounds on two cores, 95 % interval of the median 1.000-1.005, middle half of the rounds 0.999-1.007),
+  with gencode 4 x1.001 and x1.005 (5 and 8 rounds, 0.956-1.010). The rise is inside the spread of the rounds and the
+  other searches take less, so the vector forms stay there. With `LOSAT_X_COPYHOLD=0`, `LOSAT_X_LISTSTEP=0` or
+  `LOSAT_X_CHAINRUN=0` AP027131 x AP027133 takes x1.004, x1.006 and x1.007 (the same 28 rounds). Timed on the
   workstation (ad-DT-5, line DT;
   one booked core of node 0, same output in every run): ViPTreeGen's `-num_threads 1` searches, wall
   time against dev 817cb3049 (warm-up and 5 rounds, arms alternating): Autographivirales.40 x0.970
